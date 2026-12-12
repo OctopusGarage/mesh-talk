@@ -168,7 +168,7 @@ CLI/RPC configuration and supported-version boundaries.
 | Relay storage and federation       | [`postoffice/mod.rs`](../crates/mesh-talk-core/src/postoffice/mod.rs), [`federation.rs`](../crates/mesh-talk-core/src/postoffice/federation.rs)                                                                                                                                                         | Store only accepted opaque events, enforce age/capacity rules and reconcile eligible inventories under explicit trust.                                                                                                       |
 | Relay operator/runtime             | [`bin/mesh-talk-node/federation_config.rs`](../crates/mesh-talk-core/src/bin/mesh-talk-node/federation_config.rs), [`federation_runtime.rs`](../crates/mesh-talk-core/src/bin/mesh-talk-node/federation_runtime.rs)                                                                                     | Validate shared public enrollment, serialize configuration edits and bound seed probing/reconciliation.                                                                                                                      |
 | Files and completion               | [`node/files.rs`](../crates/mesh-talk-core/src/node/files.rs), [`file_consent.rs`](../crates/mesh-talk-core/src/node/file_consent.rs), [`file_consent_store.rs`](../crates/mesh-talk-core/src/node/file_consent_store.rs), [`file_completion.rs`](../crates/mesh-talk-core/src/node/file_completion.rs) | Bind consent to the exact offer/revision, keep decisions durable, verify encrypted chunks and publish valid completion independently of file-card arrival.                                                                   |
-| Calls                              | [`node/call.rs`](../crates/mesh-talk-core/src/node/call.rs), [`frontend/src/store/calls.ts`](../frontend/src/store/calls.ts)                                                                                                                                                                            | Send ephemeral device-addressed signals over a fresh live Noise connection; manage separate WebRTC media and capture cleanup. No mailbox-signaling fallback exists.                                                          |
+| Calls                              | [`node/call.rs`](../crates/mesh-talk-core/src/node/call.rs), [`frontend/src/store/calls.ts`](../frontend/src/store/calls.ts)                                                                                                                                                                            | Send ephemeral device-addressed signals over direct Noise or a call-capable relay; manage separate WebRTC media and capture cleanup.                                                          |
 | Pairing and sibling sync           | [`node/linking.rs`](../crates/mesh-talk-core/src/node/linking.rs), [`account_sync.rs`](../crates/mesh-talk-core/src/node/account_sync.rs), [`account_sync_policy.rs`](../crates/mesh-talk-core/src/node/account_sync_policy.rs)                                                                         | Enroll via an authorized code, apply device-local sync categories and reconcile certified siblings over an authenticated reachable source.                                                                                   |
 | Desktop settings/bootstrap         | [`src-tauri/src/settings.rs`](../src-tauri/src/settings.rs), [`runtime_bootstrap.rs`](../src-tauri/src/runtime_bootstrap.rs)                                                                                                                                                                            | Persist owner/device choices, preserve legacy defaults, apply startup options before discovery and coordinate live changes with the core.                                                                                    |
 | Desktop roster IPC                 | [`chat_commands/models.rs`](../src-tauri/src/chat_commands/models.rs)                                                                                                                                                                                                                                   | Project `PeerRecord` through one conversion; expose direct-route capability separately from LAN provenance.                                                                                                                  |
@@ -386,6 +386,8 @@ Online at their 15-second deadline; cross-network observations at 120 seconds
 without a new valid public observation. Explicit withdrawal remains immediate. Route retention is independent: authenticated
 routes remain dial candidates for 300 seconds and routed candidates for 120 seconds.
 Transport-only authentication cannot renew the public observation deadline.
+Direct DM payload and receipt dials require current direct endpoint evidence or recent authentication for the exact device and endpoint. A directory observation refreshes the mailbox path. Historical addresses remain available to the bounded reconnection probe. With no roster entry, a recipient dial may reconnect to the exact saved IP and signed listening port of a locally allowed account through the same bounded historical authentication path. A relay-only roster entry disables this fallback.
+
 Historical-route authentication probes run once per device, with its addresses
 sharing the existing bounded route race. Their five-second schedule starts at
 the beginning of each round, without overlapping rounds or appending another
@@ -693,7 +695,7 @@ separate consumer of this evidence contract.
 3. **Authenticate identities independently of routes.** Full device/account bindings survive address changes. Tailscale identity, a friendly name and an IP address cannot replace Mesh Talk authentication.
 4. **Separate visibility from authority.** Presence opt-in does not grant DM permissions, account secrets, group membership, file approval or historical access.
 5. **Equal relay roles with explicit trust.** There is no global primary relay. Automatic candidate discovery is compatible with explicit device pins or mutually verified operator-approved network memberships; discovery itself does not authorize federation. Network mode binds expiring authority-signed memberships to Noise device identities and a local revocation snapshot before any bulk exchange; it never falls back to pin-only admission.
-6. **Direct first, custody while needed.** Attempt the direct path first. Relay-enabled devices can also retain encrypted custody while exact recipient delivery is outstanding. Group recovery custody is independently useful after direct fanout.
+6. **Direct first, custody while needed.** For an ordinary DM, the sender attempts direct delivery when it has a route to the recipient device. Even on the same LAN, a sender with post-office sending enabled can upload an encrypted copy to an eligible office while the direct attempt is still in progress. Office acceptance allows direct delivery to continue. A valid receipt from the target device ends pending delivery work for that copy. Group recovery custody is independently useful after direct fanout.
 7. **Endpoint-owned delivery truth.** Valid recipient confirmation is distinct from local acceptance, relay custody, successful sync and human reading. One group member or sibling cannot acknowledge another destination's work.
 8. **Soft preference and recoverable failure.** A preference orders candidates; failure permits alternatives. A usable alternative needs a surviving onward graph, and later operations can return to the healthy preference.
 9. **Opaque, temporary relay storage.** Relays cannot decrypt inner content without separately holding an authorized recipient's keys. They can observe metadata and can delay/drop copies. Thirty days is an upper age bound, not guaranteed archival retention.
@@ -741,7 +743,7 @@ Settings apply per client device. Shared account identity does not silently appl
 | **Preferred post office**                | Automatic                 | Order a directly reachable LAN or routed/Tailscale relay first, retaining alternatives. A saved unavailable choice remains a preference for later recovery.                                                                                                                                               |
 | **Invisible mode**                       | Off                       | Suppress public discovery/directory presence and apply the separate explicit private-contact/account/group admission rules.                                                                                                                                                                               |
 | **Channel: Share a copy**                | On for accepted members   | Permit serving authorized retained group history. Off does not prevent receiving one's own events, but can interrupt a member-sync chain.                                                                                                                                                                 |
-| **Calls**                                | Off                       | Enable desktop call UI/signaling. A live direct application signaling route and separate WebRTC media route are still required.                                                                                                                                                                           |
+| **Calls**                                | Off                       | Enable desktop call UI/signaling. A live device signaling route and separate WebRTC media route are required.                                                                                                                                                                           |
 | **Sibling sync categories**              | Device-local policy       | Independently control supported history, attachment/profile/settings catch-up categories between certified devices. They do not turn an arbitrary relay into a sibling.                                                                                                                                   |
 
 The desktop persists and applies the new network settings at startup through `RuntimeNetworkOptions`; older SDK startup entry points keep compatible defaults. The CLI exposes its documented flags and commands, not every desktop switch. Do not assume an identically named CLI option exists for each UI control.
@@ -1189,13 +1191,47 @@ transient chunks after its durable local copy is verified.
 
 ### Ordinary file custody
 
-Direct attachment recovery assigns bounded, disjoint sequence attempts to
-authorized device sources. An exact response must match the requested file,
+See the [attachment transfer architecture](attachment-transfer.md) for the
+end-to-end behavior shared by both modes and their payload-specific implementations.
+
+The durable download queue owns receive consent, bounded work admission and
+exact-revision completion for both attachment modes. A fresh eligible small
+download can yield one bulk attempt per running pass. Cancellation preserves
+the bulk ticket and durable checkpoints. Actual file workers hold their
+runtime admission until they retire. The native and signed readers own
+framing, storage and resume evidence. Immediate and
+background private sends use the same exact-device and eligible-relay route
+selection. Optional capacity previews affect route choice when an alternate
+exists. The selected relay applies its payload-specific write admission.
+Signed payload capacity estimates share the same per-record allowance, with
+receiver-specific write margin applied separately. Incoming private completion
+controls and subsequent completion queries use the same manifest-bound proof
+selection. Attachment progress and save readiness share the retained-byte
+observation while leaving each payload reader in charge of its durable evidence.
+
+Direct attachment recovery assigns bounded, disjoint signed sequence attempts
+or plaintext range pages to authorized device sources. An exact response must match the requested file,
 signed author and sequence before normal event admission. A relay continues to
 serve opaque mailbox bodies by their outer IDs. When one of those bodies adds
 a retained attachment block, it wakes the direct recovery owner, which checks
 the same durable log before issuing further requests. Competing relays defer an
-already active mailbox-body request without consuming its cursor.
+already active mailbox-body request without consuming its cursor. A direct
+request and an opaque mailbox request can overlap before the inner event is
+identified. A bounded runtime hint can avoid fetching the exact wrapper after
+the inner chunk is durably retained on a direct route. The mailbox still
+requires exact outer identity and current local retention. Durable admission
+preserves one retained inner record.
+
+The group-file retry turn admits up to two recipient jobs and shares the
+existing two relay connection slots across them. A stalled relay handshake
+for one admitted recipient does not prevent the other recipient from starting.
+The turn advances its cursor at admission and preserves both launch deadlines
+if it is cancelled. A successful candidate settles the exact captured request
+without waiting for other relays. Candidates share a bounded per-recipient turn
+scaled to the manifest and capped at one minute, with separate encrypted
+mailbox step deadlines. Route setup may overlap, with one payload publisher
+per recipient job. The owner cancels other candidates once a relay confirms
+custody and retains the existing authorization and retry checks.
 
 The group-file retry owner distinguishes paid bounded preparation from an
 unavailable dependency. A stale checkpoint preserves the launch backoff;
@@ -1282,6 +1318,8 @@ or chunk download. Both observe meaningful network, route, availability and grou
 changes; outgoing custody also observes committed file changes. Existing gates,
 transport limits and participant stop/join ownership remain authoritative. The
 public one-shot `pull_pending_files` API still performs both directions.
+Outgoing custody shares two relay exchange slots across at most two recipient
+jobs. While one job uses a relay, another job can try a different eligible relay.
 Custody eligibility requires retained signed ciphertext chunks and the original
 self-authored final chunk header. UI progress and export may instead use a managed
 plaintext copy after ciphertext reclamation; that local availability must never
@@ -1645,6 +1683,10 @@ active-transfer acceptance remain separate from simulated policy assertions.
 
 ### E. Files, folders, consent and completion
 
+This sequence illustrates the default encrypted transfer. The
+[attachment transfer architecture](attachment-transfer.md#push-pull-and-destination-selection)
+specifies when each endpoint starts an offer, body transfer or recovery.
+
 ```mermaid
 sequenceDiagram
   participant A as Sender A
@@ -1655,13 +1697,19 @@ sequenceDiagram
   B->>B: Persist decision bound to exact offer and revision
   B->>P: Encrypted signed approval or decline
   P->>A: Admit valid current decision
-  A->>P: Permitted encrypted chunks
+  Note over A,B: A direct route can work without a post office
+  B->>P: Request missing chunks when pulling
+  A->>P: Provide permitted encrypted chunks
   P->>B: Recover chunks and verify integrity
   B->>P: Exact eligible completion control
   P->>A: Validate completion and update sender state
 ```
 
-The middle participant describes the appropriate feature transport; it is not a plaintext-reading intermediary. Offers, consent controls, manifests, chunks and completion have distinct validation rules. Approving one offer must not authorize another sender, file, recipient or superseded revision. A file card is not completed byte delivery. Chunk completion and saving/exporting to a user path remain separate operations.
+The middle participant represents a direct or opaque sync path. An optional
+post office can stage authorized encrypted data before local download approval.
+Offers, consent controls, manifests, chunks and completion each have validation
+rules. Approval binds the exact sender, file, recipient and revision. A file
+card, durable custody, device completion and export each carry separate evidence.
 
 A retry can reuse the IDs from a completely examined receive queue while the
 leased database source epoch remains current. The per-owner cache holds eight
@@ -1679,6 +1727,16 @@ proof or keys remains available for retry.
 
 Consent/completion controls can travel in encrypted mailboxes without a direct client listener. Decisions persist independently so a sender restart before approval can recover. Invalid controls, stale revisions, failed durable writes and interrupted transfers must preserve correct pending state. File chunks share recipient-aware relay alternatives and must recheck current permission before continued transfer. Folder packaging and safe export paths retain the file subsystem's own limits.
 
+#### Opt-in direct plaintext attachments
+
+Private and group attachment manifests can explicitly select `PlainTcp`. Noise
+authenticates the connection and protects control frames. File bytes between those
+frames are readable on the payload route and at a post office holding plaintext
+custody. A source must authorize the exact manifest and recipient before serving
+ranges. The receiver only acknowledges a completed file after verifying and
+publishing it. See the [attachment transfer architecture](attachment-transfer.md)
+for native I/O, digest pages, checkpointing, scheduling and custody implementation.
+
 ### F. Calls: live signaling and separate media
 
 ```mermaid
@@ -1694,12 +1752,25 @@ sequenceDiagram
   B->>B: Release capture and peer connection
 ```
 
-Current `send_call_signal` is ephemeral, device-addressed and uses a fresh live Noise connection. It does not append signals to the durable message log or upload them to post-office mailboxes. A participant visible only through opaque federation therefore does not automatically have a usable call-signaling path. WebRTC then needs its own permitted ICE/media path; post offices supply no TURN service. Text/file relay success proves neither requirement.
+Device-addressed call signals use direct Noise when available or an authenticated, short-lived sealed envelope via a call-capable office and at most one trusted federation hop. A destination device confirms ringing. Signals stay outside durable mailboxes. ICE negotiates WebRTC media independently using host candidates and optional site-managed STUN/TURN. See [deployment and limits](post-office-federation.md#one-to-one-call-deployment).
+
+Distributed group voice negotiates per-speaker UDP tracks through the same
+authenticated group signaling path. Source devices encrypt 20 ms G.711 frames
+with a fresh AES-GCM key per generation and sign the ciphertext with ephemeral
+P-256. The source sends keys only to admitted listeners. A shared relay receives
+a separate transport capability. It verifies subscriber reachability, forwards
+without decoding, and sends at most one upstream copy per active downstream
+site and track. Each native generation has a lease; reducing the roster retires
+the source's previous key before further transmission. An eight-device room
+retains all seven remote voices. The native endpoints keep no packet history.
+See [site configuration](post-office-federation.md#distribute-conference-audio-at-a-site).
 
 The call store owns non-trickle SDP preparation. It sends an offer or answer only
 after native ICE gathering completes with a usable local candidate. The existing
 twenty-second call timer also bounds outgoing preparation after media capture;
-ringing and accepted-call timers retain their existing ownership. Hangup,
+the first authenticated ringing receipt and the selected answer each start a
+new bounded phase, so transit latency does not consume the entire answering or
+media setup window. Repeated receipts cannot extend a phase. Hangup,
 timeout and session teardown abort the exact peer connection's pending gathering
 wait before closing it. Every settlement removes its native and cancellation
 listeners, and a late completion cannot signal for or terminate a replacement
@@ -2328,7 +2399,7 @@ flowchart LR
 | S6  | A/B/D share a group; D offline; B has **Share a copy** on.                    | Group membership is not advertised by UDP discovery.                                                                                                                                                                                  | D may recover authorized events from B or its own opaque mailbox. P/Q cannot become sync members. **Current model.**                                                                                                                                                                          |
 | S7  | Same group, but B disables **Share a copy** and A is offline.                 | Discovery may still show B online.                                                                                                                                                                                                    | B does not serve its retained group history; D needs another authorized sharing member or relay copy. **Current.**                                                                                                                                                                            |
 | S8  | A sends a file to D via federated P/Q.                                        | Encrypted offers, consented bytes and sender-observed completion have loopback and dated physical recovery evidence; see [S8](#s8--cross-site-file-offer-and-bytes) and [the evidence tracker](#implementation-and-evidence-tracker). | A card receipt is not file completion. The 2026-10-16 four-host/two-site run verified 130,000 bytes, matching SHA-256 and completion through surviving R→Q→S after preferred-relay outage and sender restart. Three independent sites and arbitrary large-folder workloads remain unverified. |
-| S9  | A calls D across sites.                                                       | Signaling may use available application paths.                                                                                                                                                                                        | Media requires an independent WebRTC ICE route. P/Q are not TURN; encrypted text delivery does not prove a call works. **Current boundary.**                                                                                                                                                  |
+| S9  | A calls D across sites.                                                       | Signaling may use available application paths.                                                                                                                                                                                        | Media requires an independent WebRTC ICE route. Sites can provision TURN alongside P/Q. Confirm the selected ICE pair and remote playback. **Current boundary.**                                                                                                                                                  |
 | S10 | A has two devices, one on X and one on Y.                                     | Each device has its own presence, settings and identity under one account.                                                                                                                                                            | Roster groups the devices by account; delivery and recipient receipts remain device-specific where required. Full sibling history/settings sync needs its own authenticated path. **Current boundary.**                                                                                       |
 | S11 | Two trusted relays hold duplicate copies of one event.                        | Directory may contain multiple routes to one verified device.                                                                                                                                                                         | Recipient validates and deduplicates by event identity; the UI shows one person/device, not one entry per relay. **Required deduplication invariant; validate each new fallback path.**                                                                                                       |
 | S12 | Accepted group members span X, Y and Z; B↔C and D↔E use Tailscale; no relays. | Only directly connected member pairs discover each other; LAN rosters do not cross.                                                                                                                                                   | A→B→C→D→E→F can propagate by authorized group-log reconciliation while each bridge holds and shares its copy. Six-member Noise/TCP loopback coverage verifies the chain; physical three-site Tailscale coverage remains pending. **Implemented / physically conditional.**                    |
@@ -2812,14 +2883,14 @@ sequenceDiagram
   participant A as App A
   participant P as Post office P
   participant D as App D
-  Note over A,P: Directory/mailbox visibility cannot provide call signaling
-  A->>D: Live direct Noise TCP offer, only with a real route
-  D-->>A: Live direct answer and candidates
+  A->>P: Sealed device-addressed offer
+  P->>D: Live delivery through an eligible office
+  D-->>A: Authenticated answer and candidates via live route
   A->>D: Separate WebRTC ICE and DTLS media
   D-->>A: Return audio/video on negotiated media path
 ```
 
-**Result:** current signaling is ephemeral and has no post-office fallback. If A and D have only opaque relay reachability, a successful text exchange does not establish a usable call. A direct signaling path and a separate working media path are both required; P is not TURN.
+**Result:** A current relay call route can carry authenticated signaling. ICE still needs a working media path, which may use a separately provisioned TURN service.
 
 #### S10 — two devices under one account
 
@@ -4015,7 +4086,7 @@ A client and relay on the mini are different application identities but share on
 | Federation             | Untrusted denial, version fallback, origin expiry, duplicates, multi-hop graph, partition/rejoin and alternate route with exact recipient result.               |
 | Group propagation      | Accepted/removed/new member authority, sharing off, sender stop, adjacent member chain, duplicate paths and offline holder recovery.                            |
 | Files/folders          | Exact consent revision, failed durable decision, sender/recipient restart, chunk integrity, completion binding, route failover and safe export.                 |
-| Calls                  | Live direct signaling authentication, unknown/unreachable target, real ICE/DTLS/media, hangup/timeout and capture cleanup on each claimed platform.             |
+| Calls                  | Direct and relayed device authentication, unknown/unreachable target, actual ICE/DTLS/media, blocked transit, hangup/timeout and capture cleanup on each claimed platform.             |
 | Pairing/siblings       | Wrong/expired/single-use code, concurrent enrollment, full-key/certificate binding, old-session revocation, lost-response retry and category-controlled replay. |
 | Session manager        | Shared capacity, direction progress, identity/account/role changes, stale policy, canceled borrower, idle EOF/expiry and unexpected frames.                     |
 
@@ -4210,3 +4281,22 @@ Do not close a healthy framed stream or acknowledge the obsolete comparison as
 complete. Staleness before admission, staleness with no admitted record, and
 non-staleness storage failures retain their explicit error paths. No invalidated
 view may serve further exports or publish a retained cursor.
+
+
+### Group meeting member media paths
+
+A path is scoped to one group, meeting, connection and unordered pair of admitted devices.
+Both devices grant their own ICE credentials to the same participating carrier. The carrier
+selects interfaces from direct peer routes and pins each source address and UDP port after an
+authenticated ICE Binding request. An endpoint signs and seals negotiation routed by a member.
+Only the endpoints terminate DTLS-SRTP. A carrier holds at most six pairs, each with two UDP sockets,
+a 2 KiB datagram limit and a 256 packet/second budget per direction. A busy output drops the
+datagram. Meeting exit, retiring a device, runtime or lock changes and a 30-second idle deadline
+release the path. An inactive meeting has no packet worker. For adaptive peers the original
+offerer samples one connected audio leg every four seconds. Three consecutive active windows
+above 8% loss or 450 ms RTT can initiate one alternative per minute. During a trial both
+connections use the same microphone and only one remote stream plays. A two-second comparison
+requires advancing audio on both connections and either halved loss or a 30% RTT improvement
+within the loss guard. The participants acknowledge a switch before retiring the original.
+An unsuccessful trial restores the original leg. Old clients use ordinary ICE negotiation. Browser acceptance must check both
+directions of an isolated pair and continued audio at the third device across recovery.

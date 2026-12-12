@@ -213,6 +213,9 @@ test("a thousand conversations remain scrollable and selectable", async ({
   await enter(page, "huge");
   const nav = page.getByTestId("conversation-nav");
   await expect(nav).toBeVisible();
+  expect(
+    await nav.evaluate((el) => getComputedStyle(el).overscrollBehaviorY),
+  ).toBe("contain");
   expect(await nav.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(
     true,
   );

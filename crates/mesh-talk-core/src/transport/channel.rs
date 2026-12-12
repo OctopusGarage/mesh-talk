@@ -26,7 +26,8 @@ type TestFrameObserver = dyn Fn(bool, &[u8]) + Send + Sync;
 /// An established, authenticated, encrypted channel to one peer.
 pub struct SecureChannel<S> {
     _diagnostics: super::diagnostics::ChannelLifetime,
-    stream: S,
+    // An interrupted native send takes the stream out of service permanently.
+    stream: Option<S>,
     session: Session,
     peer: VerifiedPeer,
     io_admission: Option<IoAdmission>,
@@ -62,7 +63,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SecureChannel<S> {
     /// byte or EOF terminates the connection; framing must never resume after it.
     pub(crate) async fn watch_disconnect(&mut self) -> Result<(), TransportError> {
         let mut byte = [0u8; 1];
-        match self.stream.read(&mut byte).await? {
+        match self.stream_mut()?.read(&mut byte).await? {
             0 => Ok(()),
             _ => Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
@@ -160,7 +161,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SecureChannel<S> {
         }
         Ok(Self {
             _diagnostics: super::diagnostics::ChannelLifetime::new(),
-            stream,
+            stream: Some(stream),
             session,
             peer,
             io_admission: None,
@@ -272,7 +273,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SecureChannel<S> {
 
         Ok(Self {
             _diagnostics: super::diagnostics::ChannelLifetime::new(),
-            stream,
+            stream: Some(stream),
             session,
             peer,
             io_admission: None,
@@ -343,6 +344,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SecureChannel<S> {
     pub fn io_admitted(&self) -> bool {
         self.io_admission.as_ref().is_none_or(|a| (a.check)())
     }
+    fn stream_mut(&mut self) -> std::io::Result<&mut S> {
+        self.stream.as_mut().ok_or_else(retired_stream)
+    }
+
     /// Encrypted application-frame bytes written on this connection, including
     /// the four-byte length prefix. The Noise handshake is excluded.
     pub fn sent_frame_bytes(&self) -> u64 {
@@ -364,6 +369,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SecureChannel<S> {
         ) -> Result<(), TransportError>
         + Send,
     ) -> Result<(), TransportError> {
+        self.stream.as_ref().ok_or_else(retired_stream)?;
         if let Some(admission) = self.io_admission.clone() {
             let bytes = tokio::time::timeout(std::time::Duration::from_secs(10), async {
                 let _guard = admission.gate.read().await;
@@ -371,7 +377,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SecureChannel<S> {
                     return Err(TransportError::AdmissionDenied);
                 }
                 let ct = self.encrypt_if(plaintext, &mut authorize)?;
-                write_frame(&mut self.stream, &ct).await?;
+                write_frame(self.stream_mut()?, &ct).await?;
                 Ok(ct.len() as u64 + 4)
             })
             .await
@@ -384,7 +390,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SecureChannel<S> {
             return Ok(());
         }
         let ct = self.encrypt_if(plaintext, &mut authorize)?;
-        write_frame(&mut self.stream, &ct).await?;
+        write_frame(self.stream_mut()?, &ct).await?;
         self.sent_frame_bytes = self.sent_frame_bytes.saturating_add(ct.len() as u64 + 4);
         super::diagnostics::frame(true, ct.len() + 4);
         #[cfg(test)]
@@ -415,7 +421,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SecureChannel<S> {
         if self.io_admission.as_ref().is_some_and(|a| !(a.check)()) {
             return Err(TransportError::AdmissionDenied);
         }
-        let ct = read_frame(&mut self.stream).await?;
+        let ct = read_frame(self.stream_mut()?).await?;
         if self.io_admission.as_ref().is_some_and(|a| !(a.check)()) {
             return Err(TransportError::AdmissionDenied);
         }
@@ -428,20 +434,89 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SecureChannel<S> {
 }
 
 impl SecureChannel<tokio::net::TcpStream> {
+    /// Read the exact payload length negotiated by the authenticated file protocol.
+    pub(crate) async fn read_plain_file_chunk<'a>(
+        &mut self,
+        receiver: &'a mut super::plain_file::ReceiveFile,
+        file: &std::fs::File,
+        offset: u64,
+        len: usize,
+    ) -> Result<&'a [u8], super::plain_file::ReceiveError> {
+        use super::plain_file::ReceiveError;
+        if !self.io_admitted() {
+            return Err(ReceiveError::Channel(TransportError::AdmissionDenied));
+        }
+        let stream = self
+            .stream_mut()
+            .map_err(|error| ReceiveError::Channel(error.into()))?;
+        let bytes = receiver.receive(stream, file, offset, len).await?;
+        if !self.io_admitted() {
+            return Err(ReceiveError::Channel(TransportError::AdmissionDenied));
+        }
+        Ok(bytes)
+    }
+
+    /// Send one negotiated file range. Like a Noise frame, this write holds
+    /// admission for only one bounded transfer unit.
+    pub(crate) async fn send_plain_file_chunk(
+        &mut self,
+        file: &std::fs::File,
+        offset: u64,
+        len: usize,
+    ) -> Result<(), TransportError> {
+        let admission = self.io_admission.clone();
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            let _guard = match &admission {
+                Some(admission) => Some(admission.gate.read().await),
+                None => None,
+            };
+            if !self.io_admitted() {
+                return Err(TransportError::AdmissionDenied);
+            }
+            let stream = self.stream.take().ok_or_else(retired_stream)?;
+            #[cfg(windows)]
+            let stream = super::plain_file::transmit_file(
+                stream,
+                file,
+                offset,
+                len,
+                self.reception_capacity(),
+            )
+            .await?;
+            #[cfg(not(windows))]
+            let stream = {
+                let mut stream = stream;
+                send_file_range(&mut stream, file, offset, len).await?;
+                stream
+            };
+            self.stream = Some(stream);
+            Ok(())
+        })
+        .await
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "file chunk write"))?
+    }
+
     #[cfg(test)]
     pub(crate) fn tcp_keepalive_enabled(&self) -> bool {
-        socket2::SockRef::from(&self.stream).keepalive().unwrap()
+        socket2::SockRef::from(self.stream.as_ref().unwrap())
+            .keepalive()
+            .unwrap()
     }
 
     /// Observe inbound bytes without consuming any encrypted frame. Once data
     /// is ready the owner leaves idle state before starting framed reception.
     pub(crate) async fn inbound_frame_ready(&self) -> std::io::Result<()> {
         let mut byte = [0u8; 1];
-        self.stream.peek(&mut byte).await.map(|_| ())
+        self.stream
+            .as_ref()
+            .ok_or_else(retired_stream)?
+            .peek(&mut byte)
+            .await
+            .map(|_| ())
     }
 
     pub(crate) fn tcp_peer_addr(&self) -> std::io::Result<std::net::SocketAddr> {
-        self.stream.peer_addr()
+        self.stream.as_ref().ok_or_else(retired_stream)?.peer_addr()
     }
 
     /// A reusable session has no unsolicited bytes. EOF, pending frames and
@@ -452,8 +527,113 @@ impl SecureChannel<tokio::net::TcpStream> {
     /// socket errors all require a fresh handshake rather than nonce reuse.
     pub(crate) fn idle_tcp_alive(&self) -> bool {
         let mut byte = [0u8; 1];
-        matches!(self.stream.try_read(&mut byte), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock)
+        self.stream.as_ref().is_some_and(|stream| {
+            matches!(stream.try_read(&mut byte), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock)
+        })
     }
+}
+
+fn retired_stream() -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::NotConnected,
+        "retired native file channel",
+    )
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+async fn send_file_range(
+    stream: &mut tokio::net::TcpStream,
+    file: &std::fs::File,
+    mut offset: u64,
+    mut len: usize,
+) -> std::io::Result<()> {
+    while len != 0 {
+        let written = stream
+            .async_io(tokio::io::Interest::WRITABLE, || {
+                super::plain_file::with_staged_file_io(|| {
+                    loop {
+                        match kernel_send_file_range(stream, file, offset, len) {
+                            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
+                                continue;
+                            }
+                            result => break result,
+                        }
+                    }
+                })
+            })
+            .await?;
+        if written == 0 {
+            return Err(std::io::ErrorKind::UnexpectedEof.into());
+        }
+        offset += written as u64;
+        len -= written;
+    }
+    Ok(())
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn kernel_send_file_range(
+    stream: &tokio::net::TcpStream,
+    file: &std::fs::File,
+    offset: u64,
+    len: usize,
+) -> std::io::Result<usize> {
+    use std::os::fd::AsRawFd as _;
+    // Both descriptors remain open throughout the syscall. The offset and
+    // count are local, and the source is a read-only snapshot for this transfer.
+    #[cfg(target_os = "linux")]
+    {
+        let mut offset = offset as libc::off_t;
+        // SAFETY: the descriptors and offset pointer are valid for this call.
+        let result =
+            unsafe { libc::sendfile(stream.as_raw_fd(), file.as_raw_fd(), &mut offset, len) };
+        if result >= 0 {
+            return Ok(result as usize);
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let mut written = len as libc::off_t;
+        // SAFETY: the descriptors and length pointer are valid. No headers or trailers.
+        let result = unsafe {
+            libc::sendfile(
+                file.as_raw_fd(),
+                stream.as_raw_fd(),
+                offset as libc::off_t,
+                &mut written,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if result == 0 {
+            return Ok(written as usize);
+        }
+        let error = std::io::Error::last_os_error();
+        if written > 0
+            && matches!(
+                error.kind(),
+                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
+            )
+        {
+            return Ok(written as usize);
+        }
+        Err(error)
+    }
+    #[cfg(target_os = "linux")]
+    Err(std::io::Error::last_os_error())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+async fn send_file_range(
+    stream: &mut tokio::net::TcpStream,
+    file: &std::fs::File,
+    offset: u64,
+    len: usize,
+) -> std::io::Result<()> {
+    use tokio::io::AsyncWriteExt as _;
+    let mut bytes = vec![0; len];
+    super::net::read_file_at(file, offset, &mut bytes)?;
+    stream.write_all(&bytes).await
 }
 
 /// Whether this side sends or receives its auth message first.
@@ -844,5 +1024,74 @@ mod tests {
         let result = SecureChannel::connect(client_io, &a, None).await;
         assert!(matches!(result, Err(TransportError::Io(_))));
         let _ = server.await;
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_file_tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::time::Duration;
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio::sync::Semaphore;
+    use tokio::time::timeout;
+
+    #[tokio::test]
+    async fn cancelled_native_send_retires_the_channel_and_returns_capacity() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let (connected, accepted) = tokio::join!(
+            TcpStream::connect(listener.local_addr().unwrap()),
+            listener.accept(),
+        );
+        let connected = connected.unwrap();
+        let (accepted, _) = accepted.unwrap();
+        socket2::SockRef::from(&connected)
+            .set_send_buffer_size(4096)
+            .unwrap();
+        socket2::SockRef::from(&accepted)
+            .set_recv_buffer_size(4096)
+            .unwrap();
+        let sender_id = DeviceIdentity::generate();
+        let receiver_id = DeviceIdentity::generate();
+        let (sender, receiver) = timeout(Duration::from_secs(5), async {
+            tokio::join!(
+                SecureChannel::connect(connected, &sender_id, None),
+                SecureChannel::accept(accepted, &receiver_id),
+            )
+        })
+        .await
+        .unwrap();
+        let mut sender = sender.unwrap();
+        let receiver = receiver.unwrap();
+        let capacity = Arc::new(Semaphore::new(1));
+        sender.retain_connection_permits(vec![capacity.clone().acquire_owned().await.unwrap()]);
+        let file = tempfile::tempfile().unwrap();
+        let size = 16 * 1024 * 1024;
+        file.set_len(size as u64).unwrap();
+
+        {
+            let send = sender.send_plain_file_chunk(&file, 0, size);
+            tokio::pin!(send);
+            tokio::select! {
+                result = &mut send => panic!("unread native send completed before cancellation: {result:?}"),
+                result = timeout(Duration::from_secs(5), receiver.inbound_frame_ready()) => {
+                    result.unwrap().unwrap();
+                }
+            }
+        }
+
+        assert!(!sender.idle_tcp_alive());
+        assert!(
+            sender
+                .send(b"must never follow a partial file")
+                .await
+                .is_err()
+        );
+        drop(sender);
+        timeout(Duration::from_secs(5), capacity.acquire())
+            .await
+            .expect("Windows must reap the cancelled native send")
+            .unwrap()
+            .forget();
     }
 }

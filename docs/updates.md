@@ -77,6 +77,8 @@ native resources stay live until Windows accepts the installer launch. Prepared 
 installation requires downloading again. Restart requests use Tauri's lifecycle handling and macOS
 LaunchServices rather than launching a child that inherits the login agent's process group.
 
+macOS builds sign the complete application with its configured bundle identifier. Before release, the macOS collector verifies the signed app inside the selected DMG and the updater packaging step verifies the extracted app before signing its archive. Both use the same identity check as local packaging.
+
 No paid Apple Developer ID or Windows publisher certificate is required for updater signatures.
 These signatures authenticate update bytes; they do not grant administrator rights or remove
 Gatekeeper/SmartScreen warnings for unsigned distribution. The system may request a password or
@@ -212,11 +214,38 @@ checksumming and signing the ZIP. It verifies the converted image and keeps
 it only when smaller. The ARM64 installer requires Apple silicon, which
 supports this disk-image format. Intel macOS uses UDBZ (bzip2) for older macOS installations, with the same
 verification and smaller-image selection. The updater payload is collected separately;
-the release verifier still checks that its executable matches the manual DMG.
+the release verifier checks that its executable, launcher artwork and complete
+signed default-icon kit match the manual DMG. The standard Tauri pre-bundle hook
+includes the macOS kit before either role is created; native collection rejects
+missing images, declaration/version/architecture mismatches and invalid nested
+signatures. The kit adds no updater authority, runtime download or idle work. See
+[built-in defaults](CUSTOMIZATION_PACKS.md#built-in-defaults-on-macos).
 
 Linux release links discard ordinary ELF symbols before building the native
 installers. The producer checks the executable inside the AppImage. Preserve
 dynamic symbols and the existing DEB/AppImage code and constant comparison.
+
+For Noble amd64 native call qualification, build the private WebRTC engine in
+a fresh Ubuntu 24.04 amd64 build root with authenticated Noble source packages
+enabled. Run [build.sh](../scripts/release/linux-call-runtime/build.sh) as root
+inside that disposable environment. On a Noble amd64 packaging host with
+Python 3.12, dpkg-dev and patchelf, run
+`scripts/release/linux-call-runtime/package.sh STOCK.deb BUILD_ROOT OUTPUT.deb`
+against the corresponding stock Mesh Talk build. The candidate installs the
+private engine, helper processes and media plugins alongside the application.
+It preserves the package identity and uses a separate GStreamer registry.
+Reinstalling the stock DEB restores the distribution engine.
+
+The pinned engine requires independent security maintenance. Keep this candidate
+outside the stable updater until the release owner qualifies supported platforms,
+tracks upstream fixes and publishes the corresponding sources. Measure the
+compressed and installed delta for each candidate. The Noble test build added
+about 27.7 MB compressed and 145 MiB installed for WebKitGTK, JavaScriptCore
+and the GStreamer libraries/plugins. Exercise cold plugin discovery and verify
+that the WebKit media process resolves the same private codec-parser library
+as the plugin scanner after loading distribution plugins. Verify decoded video,
+simultaneous recording, playback, sustained bidirectional packets and device
+release through the installed desktop before accepting a runtime update.
 
 Retain the desktop HTTP client's hybrid TLS key exchange capability when
 considering crypto-provider consolidation.
@@ -301,6 +330,12 @@ from the download table rather than finding installers among automatic-update an
 The template owner is `.github/release-notes.md`; `scripts/release/render-notes.mjs` applies
 the existing source identity and Stable/Nightly rules to every link and verification command.
 
+When correcting an installation instruction on a published release, update this
+template and the Stable/Nightly rendering tests in
+`scripts/diagnostics/release-notes.test.mjs` as part of the correction.
+GitHub release-body edits apply only to that release. Keep actionable first-run
+steps alongside the download verification instructions for both channels.
+
 The project site requests GitHub's latest Stable release metadata and presents
 its desktop ZIP packages directly. It accepts only published full releases,
 exact unsuffixed desktop archive names and matching GitHub asset URLs. Relays,
@@ -374,7 +409,7 @@ verifiers. Stable and Nightly reuse the same platform matrix and verification ow
 - Ordinary branch dispatches without either publication flag still produce private workflow
   artifacts only. Nightly publication rejects tag refs, other branches and simultaneous Stable
   publication requests. Only trusted main-branch code may use publication credentials.
-- Preflight requires the existing exact-source CI/health/E2E/security checks before expensive
+- Preflight requires the exact-source workspace CI, Gitleaks and CodeQL checks before expensive
   Nightly builds. Missing or pending required checks are polled once per minute for up to four
   hours on the selected source SHA, so CI finishing after the scheduled start can proceed
   automatically. Completed unsuccessful checks, open scanning alerts and API errors fail
@@ -426,7 +461,8 @@ test the chosen main-branch source, and use the existing `vX.Y.Z` draft build an
 **publish_release** process.
 A Nightly release is not promoted by changing its prerelease flag or renaming its assets. Stable
 publication retains its source-check, artifact-verification and container gates.
-Current-source acceptance includes ASan and mutation-runner contracts. Stable
+Health, UI and backend E2E, ASan and mutation contracts remain premerge checks.
+Both channels use the same three main-push workflow owners for source acceptance. Stable
 rechecks that same policy immediately before public container upload and final
 release publication, after all intervening verification/build preparation; a newly
 failed or pending source check prevents the corresponding public mutation. Nightly tags
@@ -579,6 +615,9 @@ publication to repair a follow-up dispatch.
 For a missing next-target PR after publication, run maintenance with the exact published
 `stable_tag`. Inspect Actions logs, release/tag source SHA and the resulting PR; retry the
 owning workflow rather than bypassing version or source checks.
+Preparation reads the draft by its GitHub release ID after creation or recovery.
+A missing draft read retries four times over 15 seconds; identity, source and
+permission failures stop the build dispatch.
 An incomplete or failed draft stays unpublished. Hosted automation acceptance must establish
 manual intent/exact-source checks, draft-only behavior, explicit build dispatch and next-target
 PR creation; local mocked tests do not prove GitHub settings or real signing/publication.

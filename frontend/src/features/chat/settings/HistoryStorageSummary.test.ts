@@ -36,6 +36,10 @@ function deferred<T>() {
 it("shows storage and a quiet review reminder without changing retention", async () => {
   mocks.usage.mockResolvedValue({ bytes: 2 * 1024 ** 3, complete: true });
   await render();
+  expect(host.textContent).toContain("History data");
+  expect(host.textContent).toContain(
+    "Attachment contents, including favorites, are excluded.",
+  );
   expect(host.textContent).toContain("2 GiB");
   expect(host.textContent).toContain("Review your history retention");
   expect(mocks.usage).toHaveBeenCalledOnce();

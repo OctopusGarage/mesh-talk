@@ -32,6 +32,8 @@ pub(crate) struct ReceivedStore {
     reception_owner: Option<ParticipantEventOwner>,
     #[cfg(test)]
     fail_once_after: std::cell::Cell<Option<usize>>,
+    #[cfg(test)]
+    pub(super) fail_plaintext_install_for_test: bool,
 }
 fn decode(row: repository::StoredRow) -> Result<ReceivedEntry, LogError> {
     let id = row
@@ -120,6 +122,8 @@ impl ReceivedStore {
             reception_owner,
             #[cfg(test)]
             fail_once_after: std::cell::Cell::new(None),
+            #[cfg(test)]
+            fail_plaintext_install_for_test: false,
         })
     }
     /// Migration may initialize this source before account adoption publishes.
@@ -185,6 +189,9 @@ impl ReceivedStore {
     }
     #[cfg(test)]
     fn check_failure_for_test(&self) -> Result<(), LogError> {
+        if self.fail_plaintext_install_for_test {
+            return Err(std::io::Error::other("injected plaintext install failure").into());
+        }
         if let Some(remaining) = self.fail_once_after.get() {
             if remaining == 0 {
                 self.fail_once_after.set(None);
@@ -829,7 +836,7 @@ pub(in crate::node) fn note_message_reception(
         } else {
             ContentKind::Attachment
         };
-        (kind, manifest.size())
+        (kind, manifest.original_size())
     } else {
         let envelope = (!group)
             .then(|| super::DmEnvelope::decode(&entry.plaintext))

@@ -156,10 +156,13 @@ class Desktop {
   }
   async install(artwork, version) {
     await this.openStickers();
+    if (!await this.execute("return !!document.querySelector('[data-testid=sticker-pack-manage]');")) await this.click("sticker-pack-switcher");
+    await this.click("sticker-pack-manage");
+    await this.element("pack-manager-sticker");
     // Standard webview File/Change events exercise the real ZIP parser/store;
     // no application IPC or store method is replaced. OS file picker is excluded.
-    await this.execute("const details=document.querySelector('[data-testid=sticker-panel] details');details.open=true;const input=details.querySelector('input[type=file]'),data=new DataTransfer();data.items.add(new File([Uint8Array.from(atob(arguments[0]),c=>c.charCodeAt(0))],'native-sticker.zip',{type:'application/zip'}));input.files=data.files;input.dispatchEvent(new Event('change',{bubbles:true}));", [Buffer.from(artwork.zip).toString("base64")]);
-    await until("production pack import committed", () => this.execute("return !!document.querySelector(arguments[0])&&document.querySelector('[data-testid=pack-manager-sticker]').textContent.includes(arguments[1]);", [selector(`sticker-pack-${PACK}`), `v${version}`]));
+    await this.execute("const input=document.querySelector('[data-testid=pack-manager-sticker] input[type=file]'),data=new DataTransfer();data.items.add(new File([Uint8Array.from(atob(arguments[0]),c=>c.charCodeAt(0))],'native-sticker.zip',{type:'application/zip'}));input.files=data.files;input.dispatchEvent(new Event('change',{bubbles:true}));", [Buffer.from(artwork.zip).toString("base64")]);
+    await until("production pack import committed", () => this.execute("return [...document.querySelectorAll('[data-testid=pack-manager-sticker] button')].some(button=>button.getAttribute('aria-label')?.endsWith('Native Sticker Acceptance')&&button.parentElement.textContent.includes(arguments[0]));", [`v${version}`]));
     await this.invoke("register_sticker_source", { owner: this.owner, account: this.account, name: artwork.name, bytes: Array.from(artwork.bytes) });
     await this.click("composer-emoji");
   }
@@ -189,6 +192,7 @@ export async function runNativeStickerAcceptance() {
   async function sendCase(kind) {
     const prior = new Set((await sender.history(receiver.account)).map(row => row.id));
     await sender.openStickers();
+    await sender.click("sticker-pack-switcher");
     await sender.click(`sticker-pack-${PACK}`);
     await sender.click(`sticker-option-pack:${PACK}:${kind === "repeat" ? "replaced" : kind}`);
     const sent = await until("new intentional sticker accepted", async () => (await sender.history(receiver.account)).find(row => row.file?.media && !prior.has(row.id)));

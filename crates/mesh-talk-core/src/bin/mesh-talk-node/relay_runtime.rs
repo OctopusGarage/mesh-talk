@@ -286,7 +286,7 @@ pub(super) async fn run(
                                     mesh_talk_core::transport::net::set_tcp_keepalive(&stream);
                                     let channel=tokio::time::timeout(Duration::from_secs(10),SecureChannel::accept(stream,&identity)).await
                                         .map_err(|_|IndexedRelayError::Protocol("relay handshake deadline exceeded".into()))??;
-                                    endpoint.serve_connection_checked(channel,Some(&identity)).await
+                                    endpoint.serve_tcp_connection_checked(channel,&identity).await
                                 });
                             }
                             Err(error)=>break Err(Box::new(error) as Box<dyn std::error::Error>),

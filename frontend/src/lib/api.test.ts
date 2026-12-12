@@ -277,9 +277,9 @@ describe("auth command mapping", () => {
       owner: "owner-1",
     });
   });
-  it("auto_login / clear_saved_session take no args", async () => {
+  it("auto_login requests saved-login guidance and clear_saved_session takes no args", async () => {
     await auth.autoLogin();
-    expect(invoke).toHaveBeenCalledWith("auto_login");
+    expect(invoke).toHaveBeenCalledWith("auto_login", { showSavedLogin: true });
     await auth.clearSavedSession();
     expect(invoke).toHaveBeenCalledWith("clear_saved_session");
   });

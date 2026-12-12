@@ -5,12 +5,7 @@ import { Button } from "@/components/ui/button";
 import { notifications } from "@/lib/api/notifications";
 import { useNotificationPermission } from "@/lib/notify";
 
-/** One presentation of OS authorization, reused by settings and the reminder. */
-export function NotificationPermissionHelp({
-  message = false,
-}: {
-  message?: boolean;
-}) {
+export function NotificationPermissionHelp() {
   const { t } = useTranslation();
   const active = useRef(false);
   useEffect(() => {
@@ -24,6 +19,7 @@ export function NotificationPermissionHelp({
   const requesting = useNotificationPermission((s) => s.requesting);
   const refresh = useNotificationPermission((s) => s.refresh);
   const enable = useNotificationPermission((s) => s.enable);
+  const [attempted, setAttempted] = useState(false);
   const [opening, setOpening] = useState(false);
   const [openFailed, setOpenFailed] = useState(false);
   const [opened, setOpened] = useState(false);
@@ -32,7 +28,7 @@ export function NotificationPermissionHelp({
   const allowed = status === "granted";
   const title = t(`notificationPermission.${status ?? "checking"}`);
   const instructions = t(
-    status === "prompt" && permission?.platform === "macos"
+    status === "prompt" && !attempted && permission?.platform === "macos"
       ? "notificationPermission.macFirstRequest"
       : `notificationPermission.instructions.${permission?.platform ?? "other"}`,
   );
@@ -57,7 +53,7 @@ export function NotificationPermissionHelp({
           <p className="font-medium text-foreground">{title}</p>
           <p className="text-muted-foreground">
             {t(
-              `notificationPermission.${allowed ? "allowedHint" : message ? "messageHint" : "settingsHint"}`,
+              `notificationPermission.${allowed ? "allowedHint" : "settingsHint"}`,
             )}
           </p>
         </div>
@@ -66,12 +62,15 @@ export function NotificationPermissionHelp({
         <div className="space-y-2 pl-6">
           <p className="text-muted-foreground">{instructions}</p>
           <div className="flex flex-wrap items-center gap-1.5">
-            {status === "prompt" ? (
+            {status === "prompt" && (
               <Button
                 type="button"
                 size="sm"
                 disabled={busy}
-                onClick={() => void enable(() => active.current)}
+                onClick={() => {
+                  setAttempted(true);
+                  void enable(() => active.current);
+                }}
               >
                 {t(
                   requesting
@@ -79,31 +78,30 @@ export function NotificationPermissionHelp({
                     : "notificationPermission.allow",
                 )}
               </Button>
-            ) : (
-              permission?.can_open_settings && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={busy}
-                  onClick={async () => {
-                    setOpening(true);
-                    setOpenFailed(false);
-                    setOpened(false);
-                    try {
-                      await notifications.openSettings();
-                      setOpened(true);
-                    } catch {
-                      setOpenFailed(true);
-                    } finally {
-                      setOpening(false);
-                    }
-                  }}
-                >
-                  {t("notificationPermission.openSettings")}
-                  <ExternalLink aria-hidden="true" />
-                </Button>
-              )
+            )}
+            {permission?.can_open_settings && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={opening}
+                onClick={async () => {
+                  setOpening(true);
+                  setOpenFailed(false);
+                  setOpened(false);
+                  try {
+                    await notifications.openSettings();
+                    setOpened(true);
+                  } catch {
+                    setOpenFailed(true);
+                  } finally {
+                    setOpening(false);
+                  }
+                }}
+              >
+                {t("notificationPermission.openSettings")}
+                <ExternalLink aria-hidden="true" />
+              </Button>
             )}
             <Button
               type="button"

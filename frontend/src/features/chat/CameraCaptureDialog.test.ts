@@ -9,11 +9,33 @@ let host: HTMLDivElement;
 const stop = vi.fn();
 const confirm = vi.fn();
 const getUserMedia = vi.fn();
-const stream = () =>
-  ({
+const enumerateDevices = vi.fn();
+const endedListeners: Array<() => void> = [];
+const stream = (deviceId = "camera") => {
+  const videoTrack = {
+    getSettings: () => ({ facingMode: "user", deviceId }),
+    addEventListener: (
+      event: string,
+      listener: EventListenerOrEventListenerObject,
+    ) => {
+      if (event === "ended") endedListeners.push(listener as () => void);
+    },
+  };
+  return {
     getTracks: () => [{ stop }],
-    getVideoTracks: () => [{ getSettings: () => ({ facingMode: "user" }) }],
-  }) as unknown as MediaStream;
+    getVideoTracks: () => [videoTrack],
+  } as unknown as MediaStream;
+};
+const cameraDevice = (
+  deviceId: string,
+  label: string,
+  kind: MediaDeviceKind = "videoinput",
+) =>
+  ({
+    deviceId,
+    label,
+    kind,
+  }) as MediaDeviceInfo;
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("URL", {
@@ -22,7 +44,7 @@ beforeEach(() => {
   });
   Object.defineProperty(navigator, "mediaDevices", {
     configurable: true,
-    value: { getUserMedia, enumerateDevices: vi.fn().mockResolvedValue([]) },
+    value: { getUserMedia, enumerateDevices },
   });
   vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
@@ -33,6 +55,8 @@ beforeEach(() => {
   );
   stop.mockClear();
   confirm.mockClear();
+  endedListeners.length = 0;
+  enumerateDevices.mockReset().mockResolvedValue([]);
   getUserMedia.mockReset().mockResolvedValue(stream());
   host = document.createElement("div");
   document.body.append(host);
@@ -112,6 +136,240 @@ it("offers recovery when permission is denied without requesting audio", async (
     document.querySelector('[data-testid="camera-pick-image"]'),
   ).not.toBeNull();
   expect(getUserMedia.mock.calls[0][0].audio).toBe(false);
+});
+
+it("prefers the built-in camera and opens Continuity Camera only after selection", async () => {
+  const devices = [
+    cameraDevice("phone", "iPhone Continuity Camera"),
+    cameraDevice("audio", "Built-in Microphone", "audioinput"),
+    cameraDevice("usb", ""),
+    cameraDevice("builtin", "FaceTime HD Camera"),
+  ];
+  enumerateDevices.mockResolvedValue(devices);
+  getUserMedia.mockImplementation((constraints: MediaStreamConstraints) => {
+    const video = constraints.video as MediaTrackConstraints;
+    const id = (video.deviceId as ConstrainDOMStringParameters | undefined)
+      ?.exact;
+    return Promise.resolve(stream(String(id ?? "automatic")));
+  });
+
+  await render();
+  await vi.waitFor(() => expect(enumerateDevices).toHaveBeenCalledTimes(2));
+
+  expect(getUserMedia).toHaveBeenCalledTimes(1);
+  expect(getUserMedia.mock.calls[0][0].audio).toBe(false);
+  expect(getUserMedia.mock.calls[0][0].video).toMatchObject({
+    deviceId: { exact: "builtin" },
+  });
+  expect(
+    document
+      .querySelector<HTMLButtonElement>('[data-testid="camera-device-builtin"]')
+      ?.getAttribute("aria-pressed"),
+  ).toBe("true");
+  expect(
+    document.querySelector('[data-testid="camera-device-external"]')
+      ?.textContent,
+  ).toContain("Camera 2");
+  expect(
+    document.querySelector('[data-testid="camera-device-continuity"]'),
+  ).not.toBeNull();
+  expect(
+    document.querySelector('[data-testid="camera-device-audio"]'),
+  ).toBeNull();
+
+  await click("camera-device-builtin");
+  expect(getUserMedia).toHaveBeenCalledOnce();
+  await click("camera-device-continuity");
+  await vi.waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(2));
+  expect(getUserMedia.mock.calls[1][0].video).toMatchObject({
+    deviceId: { exact: "phone" },
+  });
+
+  const video = document.querySelector("video")!;
+  await act(async () => video.dispatchEvent(new Event("loadeddata")));
+  expect(
+    document.querySelector('[data-testid="camera-switch"]'),
+  ).not.toBeNull();
+  await click("camera-switch");
+  await vi.waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(3));
+  expect(getUserMedia.mock.calls[2][0].video).toMatchObject({
+    deviceId: { exact: "usb" },
+  });
+});
+
+it("tries another local camera when the preferred built-in device fails", async () => {
+  enumerateDevices.mockResolvedValue([
+    cameraDevice("phone", "iPhone Continuity Camera"),
+    cameraDevice("builtin", "Integrated Camera"),
+    cameraDevice("usb", "USB Camera"),
+  ]);
+  getUserMedia.mockImplementation((constraints: MediaStreamConstraints) => {
+    const video = constraints.video as MediaTrackConstraints;
+    const id = (video.deviceId as ConstrainDOMStringParameters | undefined)
+      ?.exact;
+    if (id === "builtin")
+      return Promise.reject(new DOMException("busy", "NotReadableError"));
+    return Promise.resolve(stream(String(id ?? "automatic")));
+  });
+
+  await render();
+  await vi.waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(2));
+
+  expect(getUserMedia.mock.calls[0][0].video).toMatchObject({
+    deviceId: { exact: "builtin" },
+  });
+  expect(getUserMedia.mock.calls[1][0].video).toMatchObject({
+    deviceId: { exact: "usb" },
+  });
+  expect(
+    getUserMedia.mock.calls.some(([options]) =>
+      JSON.stringify(options.video).includes("phone"),
+    ),
+  ).toBe(false);
+  expect(document.querySelector('[role="alert"]')).toBeNull();
+});
+
+it("retries the selected local camera after its active track ends", async () => {
+  enumerateDevices.mockResolvedValue([
+    cameraDevice("builtin", "Built-in Camera"),
+    cameraDevice("phone", "iPhone Continuity Camera"),
+  ]);
+  getUserMedia.mockImplementation((constraints: MediaStreamConstraints) => {
+    const video = constraints.video as MediaTrackConstraints;
+    const id = (video.deviceId as ConstrainDOMStringParameters | undefined)
+      ?.exact;
+    return Promise.resolve(stream(String(id ?? "automatic")));
+  });
+
+  await render();
+  await vi.waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(1));
+  expect(endedListeners).toHaveLength(1);
+
+  await act(async () => endedListeners[0]());
+  await vi.waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(2));
+
+  expect(stop).toHaveBeenCalled();
+  expect(getUserMedia.mock.calls[1][0].video).toMatchObject({
+    deviceId: { exact: "builtin" },
+  });
+});
+
+it("uses generic camera constraints when enumeration is unavailable", async () => {
+  enumerateDevices.mockRejectedValue(new Error("device list unavailable"));
+
+  await render();
+  await vi.waitFor(() => expect(getUserMedia).toHaveBeenCalledOnce());
+
+  expect(getUserMedia.mock.calls[0][0].video).toMatchObject({
+    facingMode: "user",
+  });
+  await vi.waitFor(() => expect(enumerateDevices).toHaveBeenCalledTimes(2));
+  expect(document.querySelector('[role="alert"]')).toBeNull();
+});
+
+it("keeps Continuity Camera out of automatic fallback and retries after a local failure", async () => {
+  enumerateDevices.mockResolvedValue([
+    cameraDevice("phone", "iPhone Continuity Camera"),
+    cameraDevice("builtin", "Internal Camera"),
+  ]);
+  getUserMedia
+    .mockRejectedValueOnce(new DOMException("busy", "NotReadableError"))
+    .mockResolvedValue(stream("builtin"));
+
+  await render();
+  await vi.waitFor(() =>
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+      "camera",
+    ),
+  );
+  expect(getUserMedia).toHaveBeenCalledOnce();
+  expect(getUserMedia.mock.calls[0][0].video).toMatchObject({
+    deviceId: { exact: "builtin" },
+  });
+
+  const retry = Array.from(
+    document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'),
+  ).find((button) => button.textContent?.includes("Retry"));
+  expect(retry).toBeDefined();
+  await act(async () => retry!.click());
+  await vi.waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(2));
+
+  expect(getUserMedia.mock.calls[1][0].video).toMatchObject({
+    deviceId: { exact: "builtin" },
+  });
+  expect(document.querySelector('[role="alert"]')).toBeNull();
+});
+
+it("stops before trying another device when enumeration resolves after cancellation", async () => {
+  let resolveDevices!: (devices: MediaDeviceInfo[]) => void;
+  enumerateDevices.mockReturnValue(
+    new Promise<MediaDeviceInfo[]>((resolve) => {
+      resolveDevices = resolve;
+    }),
+  );
+
+  await render();
+  await act(async () => root.render(null));
+  await act(async () =>
+    resolveDevices([cameraDevice("builtin", "Built-in Camera")]),
+  );
+
+  expect(getUserMedia).not.toHaveBeenCalled();
+});
+
+it("ignores a late camera-ended event after the dialog closes", async () => {
+  await render();
+  await vi.waitFor(() => expect(getUserMedia).toHaveBeenCalledOnce());
+  expect(endedListeners).toHaveLength(1);
+
+  await act(async () => root.render(null));
+  await act(async () => endedListeners[0]());
+
+  expect(getUserMedia).toHaveBeenCalledOnce();
+});
+
+it("ignores device labels that arrive after the dialog closes", async () => {
+  let resolveLabels!: (devices: MediaDeviceInfo[]) => void;
+  enumerateDevices
+    .mockResolvedValueOnce([cameraDevice("builtin", "")])
+    .mockReturnValueOnce(
+      new Promise<MediaDeviceInfo[]>((resolve) => {
+        resolveLabels = resolve;
+      }),
+    );
+
+  await render();
+  await vi.waitFor(() => expect(enumerateDevices).toHaveBeenCalledTimes(2));
+  await act(async () => root.render(null));
+  await act(async () =>
+    resolveLabels([cameraDevice("builtin", "Built-in Camera")]),
+  );
+
+  expect(
+    document.querySelector('[data-testid="camera-device-builtin"]'),
+  ).toBeNull();
+});
+
+it("does not acquire the next device after cancellation during a camera request", async () => {
+  enumerateDevices.mockResolvedValue([
+    cameraDevice("builtin", "Built-in Camera"),
+    cameraDevice("usb", "USB Camera"),
+  ]);
+  let rejectCamera!: (error: Error) => void;
+  getUserMedia.mockReturnValue(
+    new Promise<MediaStream>((_, reject) => {
+      rejectCamera = reject;
+    }),
+  );
+
+  await render();
+  await vi.waitFor(() => expect(getUserMedia).toHaveBeenCalledOnce());
+  await act(async () => root.render(null));
+  await act(async () =>
+    rejectCamera(new DOMException("busy", "NotReadableError")),
+  );
+
+  expect(getUserMedia).toHaveBeenCalledOnce();
 });
 
 it("discards a late encoded photo after the dialog closes", async () => {

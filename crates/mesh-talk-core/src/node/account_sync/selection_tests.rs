@@ -2260,6 +2260,121 @@ fn known_account_index_skips_unchanged_group_rows_and_invalidates_erased_routes(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn account_plain_attachment_can_resume_from_a_certified_replica() {
+    use tokio::net::TcpListener;
+    let (dir, replica, receiver) = sibling_nodes();
+    let origin = open_sibling(&dir.path().join("origin"), &Account::generate());
+    replica.set_attachment_global_auto(true).unwrap();
+    replica
+        .set_device_sync_category(SyncCategory::Attachments, true)
+        .unwrap();
+    receiver
+        .set_device_sync_category(SyncCategory::Attachments, true)
+        .unwrap();
+
+    let origin_socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let replica_socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    sibling_peer(&replica, &origin, origin_socket.local_addr().unwrap());
+    sibling_peer(&origin, &replica, replica_socket.local_addr().unwrap());
+    let peer = sibling_peer(&receiver, &replica, replica_socket.local_addr().unwrap());
+    let origin_task = tokio::spawn(
+        origin
+            .clone()
+            .run_accept_loop_without_account_repair(origin_socket),
+    );
+    let replica_task = tokio::spawn(
+        replica
+            .clone()
+            .run_accept_loop_without_account_repair(replica_socket),
+    );
+    let bytes = vec![0xAB; 384 * 1024];
+    let path = dir.path().join("from-origin.bin");
+    std::fs::write(&path, &bytes).unwrap();
+    let (_, file) = origin
+        .enqueue_plain_file_to_account_progress_expiring_if(
+            &replica.account_id(),
+            &path,
+            crate::file::FileKind::File,
+            |_| {},
+            None,
+            |accept| accept(),
+        )
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(15), async {
+        // A bounded direct sync can leave its prepared cursor stale while the
+        // signed manifest is still being installed in the receiving profile.
+        while replica.file_progress(file).unwrap().is_none() {
+            match replica
+                .test_sync_dm_manifest_by_user_id(&origin.user_id())
+                .await
+            {
+                Ok(()) | Err(crate::node::session::SessionError::Store(LogError::StaleCursor)) => {}
+                Err(error) => panic!("original manifest synchronization failed: {error}"),
+            }
+            if replica.file_progress(file).unwrap().is_none() {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        }
+        while !replica.file_ready_to_save(file).unwrap() {
+            origin.test_flush_file_by_conv(file).await;
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("the authorized original sender populated the local replica");
+    origin_task.abort();
+    let _ = origin_task.await;
+
+    let (cards, _, _) = replica.export_sync_records(
+        &receiver.identity.public(),
+        None,
+        false,
+        true,
+        AccountSyncVersion::V2,
+    );
+    receiver
+        .apply_account_history_page(&cards, AccountSyncVersion::V2)
+        .unwrap();
+    replica
+        .set_device_sync_category(SyncCategory::Attachments, false)
+        .unwrap();
+    assert!(matches!(
+        receiver
+            .pull_account_attachment_inner(&peer, file, AccountSyncVersion::V2, true)
+            .await
+            .unwrap(),
+        AttachmentOutcome::SourceDisabled
+    ));
+    assert!(!receiver.file_ready_to_save(file).unwrap());
+    replica
+        .set_device_sync_category(SyncCategory::Attachments, true)
+        .unwrap();
+    receiver
+        .pull_account_attachment_inner(&peer, file, AccountSyncVersion::V2, true)
+        .await
+        .unwrap();
+    let exported = dir.path().join("replicated.bin");
+    receiver.save_file(file, &exported).unwrap();
+    assert_eq!(std::fs::read(&exported).unwrap(), bytes);
+    let downloaded = dir
+        .path()
+        .join("receiver")
+        .join(format!(".raw-{}.bin", hex::encode(file.as_bytes())));
+    let index = dir
+        .path()
+        .join("receiver")
+        .join(format!(".raw-recv-{}.index", hex::encode(file.as_bytes())));
+    assert!(downloaded.is_file() && index.is_file());
+    let conversation = account_conversation_id(&receiver.account_id(), &origin.account_id());
+    receiver.clear_conversation(conversation).unwrap();
+    assert!(!downloaded.exists() && !index.exists());
+    assert!(exported.is_file());
+    replica_task.abort();
+    let _ = replica_task.await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn stalled_account_attachment_does_not_block_history_and_policy_off_cancels_it() {
     use tokio::net::TcpListener;
     let (dir, source, receiver) = sibling_nodes();
@@ -5503,23 +5618,19 @@ async fn sibling_recalls_saved_item(protected_file: bool) {
             chunk_count: 1,
         }
         .encode();
-        for (index, author, payload) in [
-            (41, "ff".repeat(16), protected.plaintext),
-            (42, sibling.user_id(), ordinary),
-            (43, sibling.user_id(), b"malformed manifest".to_vec()),
+        let now = super::super::node::now_millis();
+        let expired = now - super::super::recall::RECALL_WINDOW_MS - 1;
+        for (index, author, payload, wall_clock) in [
+            (41, "ff".repeat(16), protected.plaintext, now),
+            (42, sibling.user_id(), ordinary, expired),
+            (43, sibling.user_id(), b"malformed manifest".to_vec(), now),
         ] {
             let invalid = EventId::new([index; 32]);
             sibling
                 .received_files
                 .lock()
                 .unwrap()
-                .record(
-                    conversation,
-                    author,
-                    super::super::node::now_millis(),
-                    &payload,
-                    invalid,
-                )
+                .record(conversation, author, wall_clock, &payload, invalid)
                 .unwrap();
             assert!(sibling.recall_account(&account, invalid).await.is_err());
             assert!(

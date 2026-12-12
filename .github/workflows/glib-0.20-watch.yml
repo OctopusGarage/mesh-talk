@@ -64,7 +64,7 @@ jobs:
         if: steps.probe.outputs.lifted == 'true'
         working-directory: frontend
         run: |
-          npm ci
+          npm ci --no-audit --no-fund --prefer-offline
           npm run build
 
       - name: Build + test with glib bumped

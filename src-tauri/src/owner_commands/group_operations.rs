@@ -1,5 +1,5 @@
 //! Owner-scoped adapters for account-owned group operations.
-use super::{parse_id, validate_account};
+use super::{AttachmentTransferMode, parse_id, validate_account};
 use crate::{
     chat_commands::{NodeState, parse_channel_id},
     commands::CommandError,
@@ -385,6 +385,7 @@ pub async fn owner_submit_account_group_file<R: tauri::Runtime>(
     progress_key: Option<String>,
     expires_at_ms: Option<u64>,
     protection: Option<MessageProtection>,
+    transfer_mode: Option<AttachmentTransferMode>,
     handle: tauri::AppHandle<R>,
     app: tauri::State<'_, AppState>,
     node: tauri::State<'_, NodeState>,
@@ -414,14 +415,17 @@ pub async fn owner_submit_account_group_file<R: tauri::Runtime>(
                 };
                 let status = runtime
                     .handle()
-                    .submit_account_group_file_if(
+                    .submit_account_group_file_with_mode_if(
                         &expected_account,
                         id,
                         group,
                         std::path::Path::new(&path),
                         kind,
                         expires_at_ms,
-                        protection,
+                        (
+                            protection,
+                            transfer_mode.map(Into::into).unwrap_or_default(),
+                        ),
                         move |p| progress.emit(p.done, p.total),
                         |commit| admission.authorize_accept(runtime, commit),
                     )

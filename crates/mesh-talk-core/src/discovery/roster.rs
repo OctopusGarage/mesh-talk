@@ -394,7 +394,7 @@ impl Roster {
         self.observations.subscribe()
     }
 
-    fn publish_observation(&self) {
+    pub(crate) fn publish_observation(&self) {
         self.observations
             .send_modify(|generation| *generation = generation.wrapping_add(1));
     }

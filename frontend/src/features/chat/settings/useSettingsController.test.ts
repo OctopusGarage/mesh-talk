@@ -4,10 +4,12 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { AppSettings } from "@/lib/types";
 const mocks = vi.hoisted(() => ({
+  runtime: { ready: true, bootFailed: false },
   get: vi.fn(),
   update: vi.fn(),
   autostartEnabled: vi.fn(),
   setAutostart: vi.fn(),
+  setChatLayout: vi.fn(),
   setPrivacy: vi.fn(),
   setCallsEnabled: vi.fn(),
   setNotificationsEnabled: vi.fn(),
@@ -16,6 +18,10 @@ const mocks = vi.hoisted(() => ({
   syncScreenshotShortcuts: vi.fn(),
   owner: "alice",
   auth: { user: { id: "alice" } as { id: string } | null, generation: 0 },
+}));
+vi.mock("@/store/chat", () => ({
+  useChat: (select: (state: typeof mocks.runtime) => unknown) =>
+    select(mocks.runtime),
 }));
 vi.mock("@/lib/api", () => ({ settings: mocks }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
@@ -75,6 +81,7 @@ async function render(open = true) {
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.resetAllMocks();
+  mocks.runtime = { ready: true, bootFailed: false };
   mocks.auth = { user: { id: "alice" }, generation: 0 };
   mocks.get.mockResolvedValue({ ...initial });
   mocks.autostartEnabled.mockResolvedValue(false);
@@ -346,4 +353,38 @@ it("keeps replacement-owner autostart authoritative after stale readback rejecti
   expect(controller.owner).toBe("bob");
   expect(controller.autostart).toEqual({ on: true, loaded: true });
   expect(controller.errors.general).toBeUndefined();
+});
+
+it("waits for startup and loads an already open settings page without a manual retry", async () => {
+  mocks.runtime.ready = false;
+  await render();
+  expect(mocks.get).not.toHaveBeenCalled();
+  expect(controller.loadError).toBeNull();
+  mocks.runtime.ready = true;
+  await render();
+  expect(mocks.get).toHaveBeenCalledTimes(1);
+  expect(controller.settings?.privacy_level).toBe("balanced");
+});
+it("exposes a startup failure and recovers automatically on readiness", async () => {
+  mocks.runtime = { ready: false, bootFailed: true };
+  mocks.get.mockRejectedValueOnce(new Error("node not started"));
+  await render();
+  expect(controller.loadError?.detail).toBe("node not started");
+  mocks.runtime = { ready: true, bootFailed: false };
+  await render();
+  expect(controller.settings?.privacy_level).toBe("balanced");
+});
+
+it("publishes the saved layout even if its canonical readback fails", async () => {
+  await render();
+  mocks.get.mockRejectedValueOnce(new Error("readback unavailable"));
+  await act(async () => {
+    await controller.update({ chat_message_side: "left" }, "appearance");
+  });
+  expect(mocks.setChatLayout).toHaveBeenLastCalledWith({
+    chat_message_side: "left",
+    chat_message_spacing: "comfortable",
+    chat_text_size: "standard",
+  });
+  expect(controller.loadError?.kind).toBe("refresh");
 });

@@ -115,7 +115,7 @@ test("wallpaper stays in place across conversation and composer changes", async 
   ).toBeLessThanOrEqual(1);
 
   await page.getByTestId("composer-more-tools").click();
-  await expect(page.getByRole("toolbar", { name: "Tools" })).toBeVisible();
+  await expect(page.getByRole("group", { name: "Tools" })).toBeVisible();
   const expandedWallpaper = await page.screenshot({ clip });
   expect(
     await maxPixelDrift(page, expandedWallpaper, channelWallpaper),

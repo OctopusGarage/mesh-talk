@@ -1,12 +1,25 @@
-import { Headphones, Mic, MicOff, Phone, PhoneIncoming } from "lucide-react";
+import {
+  ChevronDown,
+  Headphones,
+  Mic,
+  MicOff,
+  Phone,
+  PhoneIncoming,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import {
+  Popover,
+  PopoverTrigger,
+  PopoverContent,
+} from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
 import {
   joinGroupVoice,
   muteGroupVoice,
   startGroupVoice,
   stopGroupVoice,
+  shareGroupVoice,
   useGroupVoice,
 } from "@/store/groupVoice";
 import { useCalls } from "@/store/calls";
@@ -58,20 +71,68 @@ export function GroupVoiceEntry({
   const label = t(canJoin ? "groupVoice.join" : "groupVoice.start");
   const Icon = canJoin ? PhoneIncoming : Phone;
   return (
-    <Button
-      type="button"
-      variant={canJoin ? "default" : "ghost"}
-      size={canJoin ? "sm" : "icon"}
-      aria-label={label}
-      title={label}
-      onClick={() => {
-        if (canJoin) void joinGroupVoice(invite, self, owner);
-        else void startGroupVoice(group, self, owner, memberDevices());
-      }}
-    >
-      <Icon aria-hidden="true" className="h-4 w-4" />
-      {canJoin && label}
-    </Button>
+    <>
+      <Button
+        type="button"
+        variant={canJoin ? "default" : "ghost"}
+        size={canJoin ? "sm" : "icon"}
+        aria-label={label}
+        title={label}
+        onClick={() => {
+          if (canJoin)
+            void joinGroupVoice(invite, self, owner, memberDevices());
+          else void startGroupVoice(group, self, owner, memberDevices());
+        }}
+      >
+        <Icon aria-hidden="true" className="h-4 w-4" />
+        {canJoin && label}
+      </Button>
+      {!canJoin && (
+        <Popover>
+          <PopoverTrigger asChild>
+            <Button
+              type="button"
+              size="icon"
+              variant="ghost"
+              aria-label={t("groupVoice.options")}
+              title={t("groupVoice.options")}
+            >
+              <ChevronDown aria-hidden="true" className="h-3 w-3" />
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent align="end" className="grid">
+            <Button
+              variant="ghost"
+              onClick={() =>
+                void startGroupVoice(
+                  group,
+                  self,
+                  owner,
+                  memberDevices(),
+                  "distributed",
+                )
+              }
+            >
+              {t("groupVoice.distributed")}
+            </Button>
+            <Button
+              variant="ghost"
+              onClick={() =>
+                void startGroupVoice(
+                  group,
+                  self,
+                  owner,
+                  memberDevices(),
+                  "mesh",
+                )
+              }
+            >
+              {t("groupVoice.compatible")}
+            </Button>
+          </PopoverContent>
+        </Popover>
+      )}
+    </>
   );
 }
 
@@ -119,7 +180,8 @@ function RemoteAudio({ stream }: { stream: MediaStream }) {
 
 export function GroupVoiceControls() {
   const { t } = useTranslation();
-  const { active, audio, connected, muted, error } = useGroupVoice();
+  const { active, audio, connected, muted, error, extended, sharing } =
+    useGroupVoice();
   if (!active && !error) return null;
   const muteAction = t(muted ? "groupVoice.unmute" : "groupVoice.mute");
   const MicIcon = muted ? MicOff : Mic;
@@ -151,6 +213,15 @@ export function GroupVoiceControls() {
           >
             <MicIcon aria-hidden="true" />
           </Button>
+          {extended && (
+            <Button
+              variant="secondary"
+              aria-pressed={sharing}
+              onClick={() => shareGroupVoice(!sharing)}
+            >
+              {t("groupVoice.shareMedia")}
+            </Button>
+          )}
           <Button variant="secondary" onClick={() => stopGroupVoice(true)}>
             {t("groupVoice.leave")}
           </Button>

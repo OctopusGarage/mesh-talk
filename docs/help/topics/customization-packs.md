@@ -4,16 +4,19 @@ Use the marketplace or a local ZIP to extend your personal libraries.
 
 ## Choose the right library
 
-- For themes, open **More → Settings → Appearance & language**.
+- For themes, open **More → Settings → Appearance & language → Browse marketplace** and choose **Themes & wallpapers**. You can also browse avatars and stickers here.
 - For avatars, open your [profile](profile.md), select its avatar and open the gallery.
-- For stickers, open **Stickers → Manage sticker packs** in a conversation.
+- For stickers, open **Stickers** in a conversation. Select the current pack name to switch packs or open **Manage sticker packs**. With six or more packs, type part of the pack name to filter the list. An empty picker offers management directly.
 
 These screens offer marketplace installation and **Install ZIP** for a local pack. Read the offered version and choose the appropriate install, reinstall or replace action. Installed packs can be removed from their library.
 
+## Use your own marketplace
+
+Open **Manage marketplaces** in the marketplace or a contextual pack browser. Preview the public HTTPS catalog URL and confirm it. The official catalog is built in; you can add up to eight more for this local user on this device. Refreshing a catalog loads its listings. You choose which packs to install, and removing a source leaves its installed packs available offline. For a disconnected team, distribute the ZIP directly. See [hosting a compatible catalog](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/CUSTOMIZATION_PACKS.md#subscribe-to-additional-marketplaces).
+
 ## Change the desktop app icon
 
-On macOS, Windows or Linux, open **Appearance & language → App icon → Browse
-icon packs**. Open a library and choose a design to apply it wherever the app
+On macOS, Windows or Linux, open **Appearance & language → Browse marketplace → App icon**. Open a library and choose a design to apply it wherever the app
 and your desktop support its artwork. A design may include a Dock or shortcut
 icon, a menu bar or tray icon, a window icon, and the app's logo. Missing artwork
 uses the default. The selection is saved on this device. You can also import
@@ -31,7 +34,7 @@ Appearance and wallpapers can differ with the installed library. Custom colors a
 
 ## Make your own pack
 
-Use the linked format guide and Pack Studio for supported images, ZIP layout, limits and validation. Installing a theme is not a way to run scripts or change messaging permissions.
+Use [Pack Studio](https://octopusgarage.github.io/marketplace/studio/) to build a theme, avatar or sticker ZIP from a source folder, preview the images and validate the archive locally in your browser. Your files stay on your computer. Installing a ZIP privately does not publish it to a marketplace. Installing a theme is not a way to run scripts or change messaging permissions.
 
 ## Further reference
 

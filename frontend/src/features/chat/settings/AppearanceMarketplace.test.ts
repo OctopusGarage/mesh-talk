@@ -1,0 +1,226 @@
+// @vitest-environment jsdom
+import { act, createElement, useContext, useState } from "react";
+import { MarketplaceSourceFilter } from "@/components/usePackMarketplaces";
+import { createRoot } from "react-dom/client";
+import { AppearanceSettings } from "./AppearanceSettings";
+import type { SettingsController } from "./useSettingsController";
+import { usePacks } from "@/store/packs";
+import { useTheme } from "@/lib/theme";
+import { setLanguage } from "@/lib/i18n";
+import { expect, it, vi } from "vitest";
+import {
+  AppearanceMarketplace,
+  type AppearanceMarketCategory,
+} from "./AppearanceMarketplace";
+
+vi.mock("react-i18next", async (original) => ({
+  ...(await original<typeof import("react-i18next")>()),
+  useTranslation: () => ({ t: (key: string) => key, i18n: { language: "en" } }),
+}));
+vi.mock("@/lib/i18n", async (original) => ({
+  ...(await original<typeof import("@/lib/i18n")>()),
+  setLanguage: vi.fn(),
+}));
+vi.mock("@/lib/usePack", () => ({ useThemePreview: () => ({}) }));
+vi.mock("@tauri-apps/api/core", async (original) => ({
+  ...(await original<typeof import("@tauri-apps/api/core")>()),
+  isTauri: () => true,
+  invoke: vi.fn().mockResolvedValue({ customized: false }),
+}));
+vi.mock("./AppIconMarketplace", () => ({
+  AppIconMarketplace: () => createElement("output", null, "icons"),
+}));
+vi.mock("@/components/PackManager", () => ({
+  PackManager: function FilterProbe({
+    kind,
+    category,
+  }: {
+    kind: string;
+    category?: string;
+  }) {
+    const filter = useContext(MarketplaceSourceFilter)!;
+    return createElement(
+      "div",
+      null,
+      createElement("output", null, category ?? kind),
+      createElement(
+        "button",
+        {
+          "data-testid": "select-custom-source",
+          onClick: () => filter[1]("custom"),
+        },
+        filter[0] || "All sources",
+      ),
+    );
+  },
+}));
+
+it("mounts only the requested pack browser and supports both avatar audiences", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  function Hub({ native }: { native: boolean }) {
+    const [category, setCategory] = useState<AppearanceMarketCategory | null>(
+      null,
+    );
+    return createElement(AppearanceMarketplace, {
+      category,
+      onCategoryChange: setCategory,
+      iconMarketplace: native ? createElement("output", null, "icons") : null,
+    });
+  }
+  const toggle = () =>
+    host.querySelector<HTMLButtonElement>(
+      '[data-testid="appearance-marketplace-toggle"]',
+    )!;
+  const switchTo = async (label: string) => {
+    const button = Array.from(host.querySelectorAll("button")).find(
+      (item) => item.textContent === label,
+    )!;
+    await act(async () => button.click());
+  };
+  try {
+    await act(async () => root.render(createElement(Hub, { native: false })));
+    expect(host.querySelector("output")).toBeNull();
+    await act(async () => toggle().click());
+    expect(host.querySelector("output")?.textContent).toBe("theme");
+    expect(host.textContent).not.toContain("settings.appIcon");
+    const sourceControl = () =>
+      host.querySelector<HTMLButtonElement>(
+        '[data-testid="select-custom-source"]',
+      )!;
+    await act(async () => sourceControl().click());
+    await switchTo("packs.marketAvatars");
+    expect(sourceControl().textContent).toBe("custom");
+    expect(host.querySelector("output")?.textContent).toBe("personal");
+    const select = host.querySelector("select")!;
+    await act(async () => {
+      select.value = "group";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(host.querySelector("output")?.textContent).toBe("group");
+    await switchTo("composer.stickers");
+    expect(host.querySelector("output")?.textContent).toBe("sticker");
+    await act(async () => root.render(createElement(Hub, { native: true })));
+    await switchTo("settings.appIcon");
+    expect(host.querySelectorAll("output")).toHaveLength(1);
+    expect(host.querySelector("output")?.textContent).toBe("icons");
+    await act(async () => toggle().click());
+    expect(host.querySelector("output")).toBeNull();
+    await act(async () => toggle().click());
+    expect(sourceControl().textContent).toBe("All sources");
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("opens the requested appearance category, focuses its toggle, and keeps installed themes and wallpaper accessible", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Macintosh");
+  const controller: SettingsController = {
+    owner: null,
+    identity: null,
+    settings: null,
+    saving: false,
+    savedCategory: null,
+    loadError: null,
+    errors: {},
+    autostart: { on: false, loaded: false },
+    reload: vi.fn(),
+    clearError: vi.fn(),
+    update: vi.fn(),
+    setAutostartEnabled: vi.fn(),
+    chooseDownloadDir: vi.fn(),
+    runSettingAction: vi.fn(),
+  };
+  const originalPacks = usePacks.getState();
+  const originalTheme = useTheme.getState();
+  const setTheme = vi.fn();
+  const prepareTheme = vi
+    .fn()
+    .mockResolvedValueOnce(false)
+    .mockResolvedValueOnce(true);
+  usePacks.setState({ packs: [], prepareTheme });
+  useTheme.setState({ set: setTheme, wallpaperEnabled: false });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const click = (name: string) =>
+    act(async () =>
+      [...host.querySelectorAll("button")]
+        .find((button) => button.textContent === name)!
+        .click(),
+    );
+  try {
+    await act(async () =>
+      root.render(createElement(AppearanceSettings, { controller })),
+    );
+    expect(host.textContent).not.toContain("redesign.personalThemes");
+    const language =
+      host.querySelector<HTMLSelectElement>("#setting-language")!;
+    await act(async () => {
+      language.value = "ja";
+      language.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(setLanguage).toHaveBeenCalledWith("ja");
+    const wallpaper =
+      host.querySelector<HTMLButtonElement>("#setting-wallpaper")!;
+    await act(async () => wallpaper.click());
+    expect(wallpaper.getAttribute("aria-checked")).toBe("true");
+    await act(async () =>
+      usePacks.setState({
+        packs: [
+          {
+            format: 1,
+            kind: "theme",
+            base: "dark",
+            colors: {},
+            name: "Forest",
+            id: "forest",
+            version: "1.0.0",
+          },
+        ],
+      }),
+    );
+    expect(host.textContent).toContain("redesign.personalThemes");
+    await click("Forest");
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+      "common.loadFailed",
+    );
+    expect(setTheme).not.toHaveBeenCalled();
+    await click("common.retry");
+    expect(setTheme).toHaveBeenCalledWith("forest");
+    await click("packs.browseThemes");
+    const toggle = host.querySelector(
+      '[data-testid="appearance-marketplace-toggle"]',
+    );
+    expect(document.activeElement).toBe(toggle);
+    expect(host.querySelector("output")?.textContent).toBe("theme");
+    await click("settings.appIconChange");
+    await click("settings.appIconMarketplaceOpen");
+    expect(document.activeElement).toBe(toggle);
+    expect(host.querySelector("output")?.textContent).toBe("icons");
+
+    const panel = document.createElement("div");
+    panel.id = "settings-category-panel";
+    panel.scrollTop = 10;
+    panel.getBoundingClientRect = () => ({ top: 100 }) as DOMRect;
+    host.getBoundingClientRect = () => ({ top: 145 }) as DOMRect;
+    panel.append(host);
+    document.body.append(panel);
+    const section = host.lastElementChild as HTMLElement;
+    section.getBoundingClientRect = () => ({ top: 145 }) as DOMRect;
+    await click("packs.browseThemes");
+    expect(panel.scrollTop).toBe(55);
+    panel.remove();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    usePacks.setState(originalPacks);
+    useTheme.setState(originalTheme);
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  }
+});

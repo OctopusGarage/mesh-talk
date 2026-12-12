@@ -73,6 +73,11 @@ pub(super) fn validate_parent_view(
     witness: &GroupFileWitness,
     transaction: &DeliveryTransaction,
     log: &PersistentEventLog,
+    staged_chain_current: impl FnOnce(
+        crate::eventlog::ConversationId,
+        crate::eventlog::Author,
+        u64,
+    ) -> Result<bool, LogError>,
 ) -> Result<(), LogError> {
     use crate::node::{Node, channel::ChannelBook};
     use std::collections::{HashMap, HashSet};
@@ -158,16 +163,30 @@ pub(super) fn validate_parent_view(
             ));
         }
     }
+    if witness.payload.native_asset_fingerprint().is_some() {
+        // The enclosing delivery owner validates the native replica on its
+        // profile volume. This format has no staged ciphertext event chain.
+        return Ok(());
+    }
     let receipt = &witness.ready;
     if log.fingerprint_and_len(&receipt.file_conv)?
         != (receipt.fingerprint, receipt.event_count as usize)
     {
         return Err(invalid("file ciphertext differs from ready receipt"));
     }
-    if log.events(&receipt.file_conv)?.iter().any(|event| {
-        event.kind != crate::eventlog::EventKind::Message
-            || event.author.ed25519_pub() != &operation.executor.device.ed25519_pub
-    }) {
+    if staged_chain_current(
+        receipt.file_conv,
+        crate::eventlog::Author::from_ed25519(operation.executor.device.ed25519_pub),
+        u64::from(receipt.event_count),
+    )? {
+        return Ok(());
+    }
+    let mut signer_matches = true;
+    log.project_events(&receipt.file_conv, |event| {
+        signer_matches &= event.kind == crate::eventlog::EventKind::Message
+            && event.author.ed25519_pub() == &operation.executor.device.ed25519_pub;
+    })?;
+    if !signer_matches {
         return Err(invalid("file ciphertext belongs to another signer"));
     }
     Ok(())
@@ -513,9 +532,15 @@ mod tests {
     #[test]
     fn member_file_saved_parent_view_validates_exact_source_and_ready_ciphertext() {
         let f = fixture();
-        validate_parent_view(&f.operation, &f.request, &f.witness, &f.body, &f.log).expect(
-            "recovery must validate the saved actual membership and exact local data receipt",
-        );
+        validate_parent_view(
+            &f.operation,
+            &f.request,
+            &f.witness,
+            &f.body,
+            &f.log,
+            |_, _, _| Ok(false),
+        )
+        .expect("recovery must validate the saved actual membership and exact local data receipt");
     }
     #[test]
     fn file_binding_rejects_changed_descriptor_manifest_input_and_receipt() {
@@ -539,7 +564,17 @@ mod tests {
         let f = fixture();
         let mut witness = f.witness.clone();
         witness.ready.fingerprint[0] ^= 1;
-        assert!(validate_parent_view(&f.operation, &f.request, &witness, &f.body, &f.log).is_err());
+        assert!(
+            validate_parent_view(
+                &f.operation,
+                &f.request,
+                &witness,
+                &f.body,
+                &f.log,
+                |_, _, _| Ok(false)
+            )
+            .is_err()
+        );
         let mut request = f.request.clone();
         request.request_id[0] ^= 1;
         assert!(validate_bound(&f.operation, &request, &f.witness, &f.body).is_err());

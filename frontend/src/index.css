@@ -1,15 +1,9 @@
 @import "tailwindcss";
 @config "../tailwind.config.js";
 
-/*! Twemoji country flag artwork: Twitter and contributors, CC-BY-4.0.
- * https://creativecommons.org/licenses/by/4.0/
- * Font: Mozilla twemoji-colr, subset by TalkJS (country-flag-emoji-polyfill 0.1.8).
- * https://github.com/talkjs/country-flag-emoji-polyfill
- * Vendored unchanged; source and license: src/assets/fonts/LICENSE.md.
- */
 @font-face {
   font-family: "Mesh Talk Country Flags";
-  src: url("./assets/fonts/TwemojiCountryFlags.woff2") format("woff2");
+  src: url("./assets/fonts/MeshTalkCountryFlags.woff2") format("woff2");
   font-display: swap;
   unicode-range:
     U+1F1E6-1F1FF, U+1F3F4, U+E0062-E0063, U+E0065, U+E0067, U+E006C, U+E006E,
@@ -824,6 +818,15 @@ html[data-os="macos"] [data-titlebar-inset] {
   }
   .login-panel[data-mode="signin"] > :is(.mt-3, button) {
     grid-column: 1;
+  }
+}
+
+@media (min-width: 640px) and (max-height: 600px) {
+  .login-panel[data-mode="signin"] form {
+    margin-top: 0.5rem;
+  }
+  .login-panel[data-mode="signin"] form > :not(:last-child) {
+    margin-block-end: 0.5rem;
   }
 }
 

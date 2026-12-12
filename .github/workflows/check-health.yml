@@ -6,6 +6,9 @@ name: Code Quality and Health Check
 on:
   workflow_call:
     inputs:
+      verified_sources:
+        type: string
+        default: '{}'
       full:
         type: string
         default: 'true'
@@ -29,13 +32,17 @@ env:
 jobs:
   platform:
     if: ${{ !cancelled() }}
-    name: Portable checks (${{ matrix.os }})
-    runs-on: ${{ (inputs.full || 'true') == 'true' && matrix.os || 'ubuntu-latest' }}
+    name: Portable checks (${{ matrix.lane }})
+    env:
+      VERIFIED_SOURCE: ${{ fromJSON(inputs.verified_sources || '{}')[matrix.os] }}
+    runs-on: ${{ !fromJSON(inputs.verified_sources || '{}')[matrix.os] && (inputs.full || 'true') == 'true' && matrix.os || 'ubuntu-latest' }}
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-26-intel, windows-latest]
+        include:
+          - os: ubuntu-latest
+            lane: portable-a
     defaults:
       run:
         shell: bash
@@ -48,109 +55,99 @@ jobs:
         with:
           full: ${{ (inputs.full || 'true') }}
           upstream_result: ${{ inputs.upstream_result || 'success' }}
+      - name: Record verified PR health results
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE != '' }}
+        shell: bash
+        run: |
+          test "$GITHUB_EVENT_NAME" = push && test "$GITHUB_REF" = refs/heads/main
+          echo "Accepted $VERIFIED_SOURCE for ${{ matrix.os }}" >> "$GITHUB_STEP_SUMMARY"
       - name: Reserve Health cleanup and diagnostic evidence time
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' }}
         run: echo "MESH_HEALTH_DEADLINE_MS=$(( $(date +%s) * 1000 + 23 * 60000 ))" >> "$GITHUB_ENV"
       - uses: actions/setup-node@v7.1.0
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' }}
         with:
           node-version: '22'
           cache: npm
-          cache-dependency-path: frontend/package-lock.json
+          cache-dependency-path: |
+            frontend/package-lock.json
+            tools/help/package-lock.json
       - uses: actions/setup-python@v7
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' }}
         with:
           python-version: '3.12'
       - name: Install pinned native inspection toolchain
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' }}
         run: python scripts/release/sevenzip.py install
       - name: Install frontend dependencies
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' }}
         working-directory: frontend
-        run: npm ci
+        run: npm ci --no-audit --no-fund --prefer-offline
       - name: Check full-source standards and hygiene
-        if: ${{ steps.scope.outputs.full == 'true' && (runner.os == 'Linux') }}
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && (runner.os == 'Linux') }}
         run: |
           node scripts/validation/standards.mjs
           node scripts/check-repository-hygiene.mjs
       - name: Frontend static checks
-        if: ${{ steps.scope.outputs.full == 'true' && (runner.os == 'Linux') }}
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && (runner.os == 'Linux') }}
         working-directory: frontend
         run: |
           npm run format:check
           npm run lint
           npm run typecheck
       - name: Audit frontend dependencies
-        if: ${{ steps.scope.outputs.full == 'true' && (runner.os == 'Linux') }}
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && (runner.os == 'Linux') }}
         working-directory: frontend
         run: npm run audit:ci
 
       - name: Validate public help and MCP
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && (runner.os == 'Linux') }}
         run: |
-          npm ci --prefix tools/help --ignore-scripts
+          npm ci --prefix tools/help --ignore-scripts --no-audit --no-fund --prefer-offline
           node --test tools/help/*.test.mjs
 
       - name: Audit help dependencies
-        if: ${{ steps.scope.outputs.full == 'true' && (runner.os == 'Linux') }}
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && (runner.os == 'Linux') }}
         run: npm audit --prefix tools/help --audit-level=high
 
-      - name: Frontend unit tests and coverage
-        if: ${{ steps.scope.outputs.full == 'true' && (runner.os == 'Linux') }}
-        working-directory: frontend
-        run: npm run test:coverage
-
-      - name: Seal browser unit line map from this run
-        if: ${{ steps.scope.outputs.full == 'true' && (runner.os == 'Linux') }}
-        run: node scripts/ci/unit-coverage-artifact.mjs seal frontend/coverage/lcov.info target/ui-unit-coverage
-
-      - name: Upload browser unit line map
-        if: ${{ steps.scope.outputs.full == 'true' && (runner.os == 'Linux') }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: ui-unit-coverage-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: target/ui-unit-coverage/
-          if-no-files-found: error
-          retention-days: 7
-
-      - name: Upload frontend coverage
-        if: ${{ steps.scope.outputs.full == 'true' && (always() && matrix.os == 'ubuntu-latest') }}
-        continue-on-error: true
-        uses: actions/upload-artifact@v7
-        with:
-          name: frontend-coverage-${{ github.run_attempt }}
-          path: frontend/coverage/
-          if-no-files-found: warn
-
       - name: Delivery and AI eval smoke
-        if: ${{ steps.scope.outputs.full == 'true' && (matrix.os == 'ubuntu-latest') }}
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && (matrix.os == 'ubuntu-latest') }}
         run: |
           make eval-smoke
           node --test scripts/test-ai-eval.mjs
 
       - name: Install Rust for diagnostic Cargo fixtures
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' }}
         uses: dtolnay/rust-toolchain@stable
 
       - name: Native release inspection regression
-        if: ${{ steps.scope.outputs.full == 'true' && (runner.os == 'Linux') }}
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && (runner.os == 'Linux') }}
         run: |
           sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS "$(command -v node)" scripts/ci/ubuntu-apt-source.mjs
           sudo apt-get update -o Acquire::Retries=3 --error-on=any
           sudo apt-get install -y -o Acquire::Retries=3 nsis
 
       - name: Verify native NSIS payload equivalence
-        if: ${{ steps.scope.outputs.full == 'true' && (runner.os == 'Linux') }}
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && (runner.os == 'Linux') }}
         run: python scripts/release/test_native_nsis.py -v
 
       - name: Diagnostic and release gate regressions (all platforms)
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' }}
         shell: bash
         run: |
-          node scripts/validation/stage.mjs diagnostics --profile shared --deadline "$MESH_HEALTH_DEADLINE_MS" --result tmp/health-diagnostics.json -- node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./scripts/diagnostics/node-test-progress.mjs --test-reporter-destination=target/validation/health-progress.jsonl scripts/diagnostics/*.test.mjs scripts/ci/ubuntu-apt-source.test.mjs
+          diagnostics=()
+          while IFS= read -r file; do
+            if ! grep -q '\.github/workflows/' "$file"; then diagnostics+=("$file"); fi
+          done < <(find scripts/diagnostics -maxdepth 1 -name '*.test.mjs' | sort)
+          node scripts/validation/stage.mjs diagnostics --profile shared --deadline "$MESH_HEALTH_DEADLINE_MS" --result tmp/health-diagnostics.json -- \
+            node --test --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=./scripts/diagnostics/node-test-progress.mjs \
+            --test-reporter-destination=target/validation/health-progress.jsonl \
+            "${diagnostics[@]}" scripts/ci/ubuntu-apt-source.test.mjs
 
       - name: Preserve diagnostic execution evidence
-        if: ${{ steps.scope.outputs.full == 'true' && (always()) }}
+        id: evidence
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && (always()) }}
         continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
@@ -161,19 +158,14 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Build retention safeguards (all platforms)
-        if: ${{ steps.scope.outputs.full == 'true' }}
-        run: python3 -m unittest discover -s scripts -p test_build_retention.py -v
+      - name: Verified platform artifact ${{ steps.evidence.outputs.artifact-id }} at ${{ steps.evidence.outputs.artifact-digest }}
+        if: steps.scope.outputs.full == 'true' && github.event_name == 'pull_request' && github.base_ref == 'main' && steps.evidence.outcome == 'success' && steps.evidence.outputs.artifact-id != '' && steps.evidence.outputs.artifact-digest != ''
+        shell: bash
+        run: echo "PR platform evidence uploaded."
 
-      - name: Publish frontend coverage
-        if: ${{ steps.scope.outputs.full == 'true' && (matrix.os == 'ubuntu-latest' && !(github.event_name == 'pull_request' && github.base_ref == 'dev' && github.event.pull_request.user.login == 'dependabot[bot]')) }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
-        with:
-          version: v11.3.2
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: frontend/coverage/lcov.info
-          name: frontend-${{ matrix.os }}-${{ github.run_attempt }}
-          fail_ci_if_error: true
+      - name: Build retention safeguards (all platforms)
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' }}
+        run: python3 -m unittest discover -s scripts -p test_build_retention.py -v
 
   source:
     if: ${{ !cancelled() }}
@@ -200,7 +192,7 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - name: Install documentation validator dependencies
         if: steps.scope.outputs.full == 'false'
-        run: npm ci --prefix frontend --ignore-scripts
+        run: npm ci --prefix frontend --ignore-scripts --no-audit --no-fund --prefer-offline
       - name: Check documentation ownership, whitespace and hygiene
         if: steps.scope.outputs.full == 'false'
         run: |

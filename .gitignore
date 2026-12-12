@@ -130,3 +130,7 @@ docs/superpowers/
 
 # Stable OS lease inodes next to managed SDK snapshots.
 .mesh-*.snapshot-lock
+
+# Local Entire configuration and generated Pi extension.
+/.entire/
+/.pi/extensions/entire/

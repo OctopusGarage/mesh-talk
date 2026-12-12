@@ -5,7 +5,8 @@ use super::*;
 use crate::node::media_store::sync_parent;
 
 const ROW_LIMIT: i64 = 16;
-const STAGING_LIMIT: i64 = (2 * MAX_FILE_SIZE) as i64;
+// Extraction retains both the verified tar and the staged output until publication.
+const STAGING_LIMIT: i64 = 2 * crate::file::directory::MAX_ARCHIVE_BYTES as i64;
 const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS manual_file_exports(
     token TEXT PRIMARY KEY,owner TEXT NOT NULL,account TEXT NOT NULL,device TEXT NOT NULL,
     reserved INTEGER NOT NULL,intent TEXT NOT NULL);
@@ -166,10 +167,7 @@ impl Manual {
                 return Err(NodeError::File("favorite attachment unavailable".into()));
             }
         } else {
-            node.reject_protected_file(self.file)?;
-            if node.expired_received_file(self.file)? {
-                return Err(NodeError::File("file expired".into()));
-            }
+            node.check_attachment_export(self.file)?;
         }
         Ok(())
     }
@@ -478,6 +476,7 @@ impl Node {
                 .ok_or_else(|| NodeError::File("favorite attachment unavailable".into()))?;
             (f.name, f.mime, f.size, false, None)
         } else {
+            self.check_attachment_export(file)?;
             let m = self
                 .files
                 .lock()
@@ -487,10 +486,10 @@ impl Node {
             (
                 m.name().to_owned(),
                 m.mime().to_owned(),
-                m.size(),
+                m.original_size(),
                 !matches!(m.unprotected(), AnyManifest::V1(_))
                     && self.chunk_ids(file)?.total == u64::from(m.chunk_count()),
-                Some(m.checksum()),
+                Some(m.original_checksum()),
             )
         };
         let folder = to_directory && mime == crate::file::directory::MIME;
@@ -690,7 +689,7 @@ impl Node {
     }
 
     /// Inspect the bounded initial snapshot once. The same transaction caps all
-    /// outstanding staging at 16 operations and 8 GiB, including directory extraction.
+    /// outstanding staging at 16 operations and one maximum-sized file, including directory extraction.
     pub fn recover_manual_exports_if(
         &self,
         owner: &str,

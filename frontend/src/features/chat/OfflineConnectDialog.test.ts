@@ -9,6 +9,7 @@ afterEach(() => vi.unstubAllGlobals());
 const mocks = vi.hoisted(() => ({
   probe: vi.fn(),
   rescan: vi.fn(),
+  t: vi.fn((key: string) => key),
 }));
 let changeEndpoint:
   ((event: ChangeEvent<HTMLInputElement>) => void) | undefined;
@@ -17,7 +18,7 @@ vi.mock("@/lib/api", () => ({
 }));
 vi.mock("@/lib/motion", () => ({ useMotionOK: () => false }));
 vi.mock("react-i18next", () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({ t: mocks.t }),
 }));
 vi.mock("@/components/ui/dialog", async () => {
   const { createElement } = await import("react");
@@ -66,6 +67,25 @@ vi.mock("@/components/ui/input", async () => {
 
 import { OfflineConnectDialog } from "./OfflineConnectDialog";
 
+it("does not evaluate translation keys while the dialog is closed", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  mocks.t.mockClear();
+  try {
+    await act(async () =>
+      root.render(
+        createElement(OfflineConnectDialog, {
+          open: false,
+          onOpenChange: () => {},
+        }),
+      ),
+    );
+    expect(mocks.t).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
 it("clears a pending probe when its controlled dialog closes externally", async () => {
   let finish!: () => void;
   mocks.probe.mockReturnValue(
@@ -104,6 +124,46 @@ it("clears a pending probe when its controlled dialog closes externally", async 
     await act(async () => finish());
     await render(true);
     expect(container.textContent).not.toContain("offlineConnect.manualSent");
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("reveals hotspot guidance and can trigger shared-network actions", async () => {
+  mocks.rescan.mockResolvedValue(undefined);
+  const onOpenChange = vi.fn();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(
+        createElement(OfflineConnectDialog, {
+          open: true,
+          includeSharedNetwork: true,
+          onOpenChange,
+        }),
+      ),
+    );
+    expect(container.textContent).toContain("redesign.noSharedNetwork");
+    expect(container.textContent).not.toContain("offlineConnect.hostTitle");
+    const toggle = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent === "offlineConnect.trigger",
+    );
+    expect(toggle).toBeDefined();
+    await act(async () => toggle!.click());
+    expect(container.textContent).toContain("offlineConnect.hostTitle");
+    const announce = container.querySelector<HTMLButtonElement>(
+      '[data-testid="connect-announce"]',
+    );
+    expect(announce).not.toBeNull();
+    await act(async () => announce!.click());
+    expect(mocks.rescan).toHaveBeenCalledTimes(1);
+    const close = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent === "offlineConnect.gotIt",
+    );
+    expect(close).toBeDefined();
+    await act(async () => close!.click());
+    expect(onOpenChange).toHaveBeenCalledWith(false);
   } finally {
     await act(async () => root.unmount());
   }

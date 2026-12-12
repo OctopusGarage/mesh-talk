@@ -17,6 +17,7 @@ enum Change {
     Mode(bool),
     Allow(String, bool),
     Initiate(String),
+    InitiateForCall(String),
     Personal(Option<String>, bool),
 }
 async fn dispatch(
@@ -62,6 +63,13 @@ async fn dispatch(
                     Change::Personal(account, enabled) => {
                         node.set_personal_privacy_guarded(account.as_deref(), enabled, authorize)
                             .await
+                    }
+                    Change::InitiateForCall(account) => {
+                        node.initiate_contact_locally_if(&account, &mut |commit| {
+                            admission.authorize_accept(runtime, commit)
+                        })
+                        .await?;
+                        Ok(())
                     }
                     Change::Initiate(account) => {
                         node.initiate_contact_guarded(&account, authorize).await
@@ -131,11 +139,17 @@ pub async fn set_personal_privacy(
 #[tauri::command]
 pub async fn initiate_privacy_contact(
     owner: String,
+    for_call: Option<bool>,
     account: String,
     app: tauri::State<'_, AppState>,
     node: tauri::State<'_, NodeState>,
 ) -> Result<PrivacyResponse, String> {
-    dispatch(&app, &node, owner, Change::Initiate(account)).await
+    let change = if for_call == Some(true) {
+        Change::InitiateForCall(account)
+    } else {
+        Change::Initiate(account)
+    };
+    dispatch(&app, &node, owner, change).await
 }
 
 #[derive(Serialize)]
@@ -448,6 +462,14 @@ mod tests {
                     serde_json::json!({"owner":"alice", "account":"b".repeat(32)})
                 )
                 .is_err()
+            );
+            assert!(
+                invoke(
+                    "initiate_privacy_contact",
+                    serde_json::json!({"owner":"alice", "account":"b".repeat(32), "forCall":true})
+                )
+                .is_err(),
+                "the call cannot grant reply permission for an unknown account"
             );
             assert!(invoke("get_privacy", serde_json::json!({"ownerId":"alice"})).is_err());
             // Poll until the operation waits for the runtime lifecycle lock, then

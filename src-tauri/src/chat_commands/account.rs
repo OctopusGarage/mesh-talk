@@ -45,7 +45,10 @@ where
     if !rt.discovery_available() || !std::sync::Arc::ptr_eq(&rt.handle(), &node) {
         return Err(CommandError::not_started());
     }
-    Ok(peers.into_iter().map(PeerInfo::from).collect())
+    Ok(peers
+        .into_iter()
+        .map(|peer| PeerInfo::for_node(&node, peer))
+        .collect())
 }
 
 #[tauri::command]

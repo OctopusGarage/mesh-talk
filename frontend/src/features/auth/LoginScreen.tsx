@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { useAppDisplayName } from "@/lib/appIconTheme";
 import { Logo } from "@/components/Logo";
 import { fadeSlideUp, useMotionOK } from "@/lib/motion";
 import { settings as settingsApi } from "@/lib/api";
@@ -23,11 +24,23 @@ import { HelpDialog } from "@/features/help/HelpDialog";
  * clear sign-in form keep first run focused on the account the user is unlocking.
  */
 export function LoginScreen() {
+  const displayName = useAppDisplayName();
   const { t } = useTranslation();
   const ok = useMotionOK();
-  const { login, register, loading, error, clearError } = useAuth();
+  const {
+    login,
+    register,
+    loading,
+    error,
+    clearError,
+    suggestedLoginName,
+    savedLoginPrompt,
+    tryAutoLogin,
+  } = useAuth();
   const [tab, setTab] = useState<"signin" | "register">("signin");
-  const [username, setUsername] = useState("");
+  const [manual, setManual] = useState(false);
+  const saved = tab === "signin" && !manual && !!savedLoginPrompt;
+  const [username, setUsername] = useState(suggestedLoginName ?? "");
   const [password, setPassword] = useState("");
   const [totp, setTotp] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -37,7 +50,8 @@ export function LoginScreen() {
     let active = true;
     let unlisten: (() => void) | undefined;
     void listen<string>("tray-navigate", ({ payload }) => {
-      if (active && payload === "help") setHelpOpen(true);
+      if (active && (payload === "help" || payload === "about"))
+        setHelpOpen(payload === "help");
     })
       .then((stop) => {
         if (active) unlisten = stop;
@@ -92,7 +106,9 @@ export function LoginScreen() {
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setNotice(null);
-    if (tab === "signin") {
+    if (saved) {
+      await tryAutoLogin(totp || undefined);
+    } else if (tab === "signin") {
       await login(username.trim(), password, totp || undefined);
     } else {
       await register(username.trim(), password);
@@ -142,12 +158,12 @@ export function LoginScreen() {
               animate={{ opacity: 1, scale: 1 }}
               transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
             >
-              <Logo size={64} title="Mesh-Talk" />
+              <Logo size={64} />
             </motion.div>
           </div>
 
           <h1 className="font-display text-2xl font-semibold tracking-tight">
-            Mesh-Talk
+            {displayName}
           </h1>
           <p className="mt-1.5 flex items-center gap-1.5 text-[13px] text-muted-foreground">
             <ShieldCheck className="h-3.5 w-3.5 text-verified" />
@@ -211,112 +227,149 @@ export function LoginScreen() {
                 data-testid="login-form"
                 aria-busy={loading}
               >
-                <div className="space-y-2">
-                  <Label htmlFor="username">{t("login.username")}</Label>
-                  <Input
-                    id="username"
-                    data-testid="login-username"
-                    autoFocus
-                    autoComplete="username"
-                    value={username}
-                    disabled={loading}
-                    onChange={(e) => {
-                      setUsername(e.target.value);
-                      setTotp("");
-                      clearError();
-                    }}
-                    className="placeholder:italic"
-                    placeholder={t(
-                      tab === "register"
-                        ? "login.newUsernamePlaceholder"
-                        : "login.usernamePlaceholder",
-                    )}
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="password">{t("login.password")}</Label>
-                  <div className="relative">
-                    <Input
-                      id="password"
-                      data-testid="login-password"
-                      type={showPassword ? "text" : "password"}
-                      className="pr-12 text-foreground placeholder:italic"
-                      aria-describedby="password-guidance"
-                      disabled={loading}
-                      autoComplete={
-                        tab === "signin" ? "current-password" : "new-password"
-                      }
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder={t(
-                        tab === "register"
-                          ? "login.newPasswordPlaceholder"
-                          : "login.passwordPlaceholder",
+                {saved && (
+                  <div className="space-y-2">
+                    <p className="text-sm">
+                      {t(
+                        savedLoginPrompt === "code"
+                          ? "login.savedCode"
+                          : "login.savedRetry",
                       )}
-                    />
+                    </p>
                     <button
                       type="button"
-                      aria-label={t(
-                        showPassword
-                          ? "login.hidePassword"
-                          : "login.showPassword",
-                      )}
-                      aria-pressed={showPassword}
-                      onClick={() => setShowPassword((value) => !value)}
-                      className="absolute inset-y-0 right-0 flex w-11 items-center justify-center rounded-r-md text-foreground/80 hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="text-sm underline"
+                      disabled={loading}
+                      onClick={() => {
+                        setManual(true);
+                        setTotp("");
+                        clearError();
+                      }}
                     >
-                      {showPassword ? (
-                        <EyeOff className="h-4 w-4" aria-hidden="true" />
-                      ) : (
-                        <Eye className="h-4 w-4" aria-hidden="true" />
-                      )}
+                      {t("login.manual")}
                     </button>
                   </div>
-                  <p
-                    id="password-guidance"
-                    className="text-xs leading-5 text-foreground/80"
-                  >
-                    {t(
-                      tab === "register"
-                        ? "login.passwordGuidance"
-                        : "login.signInGuidance",
-                    )}
-                  </p>
-                </div>
-
-                <div className="space-y-1.5 rounded-md bg-muted/50 p-3">
-                  <label className="flex cursor-pointer items-center gap-2 text-sm font-medium text-foreground">
-                    <input
-                      type="checkbox"
-                      data-testid="login-stay-signed-in"
-                      checked={stay}
-                      onChange={(e) => void onStay(e.target.checked)}
-                      disabled={!stayLoaded || staySaving || loading}
-                      className="h-4 w-4 rounded border-input accent-signal"
-                    />
-                    {t("login.staySignedIn")}
-                  </label>
-                  <p className="pl-6 text-xs leading-5 text-foreground/80">
-                    {t(
-                      isMacOverlay()
-                        ? "login.stayMacDescription"
-                        : "login.stayDescription",
-                    )}
-                  </p>
-                </div>
-
-                {tab === "signin" && (
-                  <div>
-                    <Label htmlFor="totp">{t("totp.code")}</Label>
-                    <Input
-                      id="totp"
-                      autoComplete="one-time-code"
-                      value={totp}
-                      onChange={(e) => setTotp(e.target.value)}
-                      disabled={loading}
-                    />
-                  </div>
                 )}
+                {!saved && (
+                  <>
+                    <div className="space-y-2">
+                      <Label htmlFor="username">{t("login.username")}</Label>
+                      <Input
+                        id="username"
+                        data-testid="login-username"
+                        autoFocus
+                        autoComplete="username"
+                        value={username}
+                        disabled={loading}
+                        onChange={(e) => {
+                          setUsername(e.target.value);
+                          setTotp("");
+                          clearError();
+                        }}
+                        className="placeholder:italic"
+                        placeholder={t(
+                          tab === "register"
+                            ? "login.newUsernamePlaceholder"
+                            : "login.usernamePlaceholder",
+                        )}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="password">{t("login.password")}</Label>
+                      <div className="relative">
+                        <Input
+                          id="password"
+                          data-testid="login-password"
+                          type={showPassword ? "text" : "password"}
+                          className="pr-12 text-foreground placeholder:italic"
+                          aria-describedby="password-guidance"
+                          disabled={loading}
+                          autoComplete={
+                            tab === "signin"
+                              ? "current-password"
+                              : "new-password"
+                          }
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          placeholder={t(
+                            tab === "register"
+                              ? "login.newPasswordPlaceholder"
+                              : "login.passwordPlaceholder",
+                          )}
+                        />
+                        <button
+                          type="button"
+                          aria-label={t(
+                            showPassword
+                              ? "login.hidePassword"
+                              : "login.showPassword",
+                          )}
+                          aria-pressed={showPassword}
+                          onClick={() => setShowPassword((value) => !value)}
+                          className="absolute inset-y-0 right-0 flex w-11 items-center justify-center rounded-r-md text-foreground/80 hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          {showPassword ? (
+                            <EyeOff className="h-4 w-4" aria-hidden="true" />
+                          ) : (
+                            <Eye className="h-4 w-4" aria-hidden="true" />
+                          )}
+                        </button>
+                      </div>
+                      <p
+                        id="password-guidance"
+                        className="text-xs leading-5 text-foreground/80"
+                      >
+                        {t(
+                          tab === "register"
+                            ? "login.passwordGuidance"
+                            : "login.signInGuidance",
+                        )}
+                      </p>
+                      {tab === "signin" && (
+                        <details className="text-xs leading-5 text-foreground/80">
+                          <summary className="cursor-pointer font-medium">
+                            {t("login.forgotPassword")}
+                          </summary>
+                          <p className="mt-1">{t("login.findSavedPassword")}</p>
+                        </details>
+                      )}
+                    </div>
+
+                    <div className="space-y-1.5 rounded-md bg-muted/50 p-3">
+                      <label className="flex cursor-pointer items-center gap-2 text-sm font-medium text-foreground">
+                        <input
+                          type="checkbox"
+                          data-testid="login-stay-signed-in"
+                          checked={stay}
+                          onChange={(e) => void onStay(e.target.checked)}
+                          disabled={!stayLoaded || staySaving || loading}
+                          className="h-4 w-4 rounded border-input accent-signal"
+                        />
+                        {t("login.staySignedIn")}
+                      </label>
+                      <p className="pl-6 text-xs leading-5 text-foreground/80">
+                        {t(
+                          isMacOverlay()
+                            ? "login.stayMacDescription"
+                            : "login.stayDescription",
+                        )}
+                      </p>
+                    </div>
+                  </>
+                )}
+                {tab === "signin" &&
+                  (!saved || savedLoginPrompt === "code") && (
+                    <div>
+                      <Label htmlFor="totp">{t("totp.code")}</Label>
+                      <Input
+                        id="totp"
+                        autoComplete="one-time-code"
+                        value={totp}
+                        onChange={(e) => setTotp(e.target.value)}
+                        disabled={loading}
+                      />
+                    </div>
+                  )}
                 {stayError && (
                   <div
                     role="alert"
@@ -345,13 +398,15 @@ export function LoginScreen() {
                     role="alert"
                     className="text-sm font-medium text-destructive"
                   >
-                    {error === "Invalid username or password"
-                      ? t("login.invalidCredentials")
-                      : error.includes("TOTP_REQUIRED")
-                        ? t("totp.required")
-                        : error.includes("TOTP_INVALID")
-                          ? t("totp.invalid")
-                          : error}
+                    {error === "SAVED_LOGIN_CLEANUP_FAILED"
+                      ? t("login.cleanupFailed")
+                      : error === "Invalid username or password"
+                        ? t("login.invalidCredentials")
+                        : error.includes("TOTP_REQUIRED")
+                          ? t("totp.required")
+                          : error.includes("TOTP_INVALID")
+                            ? t("totp.invalid")
+                            : error}
                   </p>
                 )}
                 {notice && (
@@ -369,8 +424,9 @@ export function LoginScreen() {
                     !stayLoaded ||
                     !!stayError ||
                     staySaving ||
-                    !username.trim() ||
-                    !password ||
+                    (saved
+                      ? savedLoginPrompt === "code" && !totp.trim()
+                      : !username.trim() || !password) ||
                     (tab === "register" && password.trim().length < 8)
                   }
                 >
@@ -381,9 +437,11 @@ export function LoginScreen() {
                           ? "login.signingIn"
                           : "login.creatingIdentity",
                       )
-                    : tab === "signin"
-                      ? t("login.signIn")
-                      : t("login.createAndEnter")}
+                    : saved
+                      ? t("login.useSaved")
+                      : tab === "signin"
+                        ? t("login.signIn")
+                        : t("login.createAndEnter")}
                 </Button>
               </form>
             </TabsContent>

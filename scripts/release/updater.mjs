@@ -118,8 +118,11 @@ async function main() {
       output: "release",
       tag: process.env.ARTIFACT_TAG,
       target,
-      sign: (file, version) =>
-        execFileSync(
+      sign: (file, version) => {
+        if (target.endsWith("-apple-darwin")) {
+          execFileSync("bash", ["scripts/release/package-app.sh", "verify-macos-updater", file], { stdio: "inherit" });
+        }
+        return execFileSync(
           process.execPath,
           [
             resolve("frontend/node_modules/@tauri-apps/cli/tauri.js"),
@@ -130,7 +133,8 @@ async function main() {
             file,
           ],
           { stdio: ["ignore", "pipe", "pipe"] },
-        ),
+        );
+      },
     });
   } else if (process.argv[2] === "delta-helper") {
     if (!config.bundle.createUpdaterArtifacts) return;

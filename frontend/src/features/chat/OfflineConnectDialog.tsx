@@ -140,6 +140,7 @@ export function OfflineConnectDialog({
       setShowHotspot(false);
     }
   }, [open, resetAnnounce, resetProbe]);
+  if (!open) return <Dialog open={open} onOpenChange={onOpenChange} />;
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-lg" data-testid="offline-connect-dialog">

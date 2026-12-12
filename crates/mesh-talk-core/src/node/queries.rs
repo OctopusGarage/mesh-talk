@@ -10,6 +10,12 @@ use crate::eventlog::event::{ConversationId, EventId};
 use crate::identity::device::PublicIdentity;
 
 impl Node {
+    /// Encoded message and file-card bytes retained in this local profile's
+    /// transcript stores, including channel history and stored conversation aliases.
+    pub fn history_data_bytes(&self) -> Result<u64, super::NodeError> {
+        Ok(super::transcript_repository::TranscriptRepository::history_data_bytes(&self.storage)?)
+    }
+
     /// Accounts with committed sent, received or file-card history, including
     /// cleared/pruned account and verified legacy device-pair transcripts.
     /// Binding alone is not history. Each read selects at most 128 indexed keys;
@@ -24,6 +30,15 @@ impl Node {
                 .iter()
                 .map(|account| (account.clone(), account_conversation_id(&own, account))),
         )?;
+        {
+            let documents = self.account_documents.lock().expect("documents mutex");
+            result.extend(
+                accounts
+                    .iter()
+                    .filter(|account| documents.call_accounts.contains(*account))
+                    .cloned(),
+            );
+        }
         let pending: std::collections::HashSet<_> = accounts
             .iter()
             .filter(|account| !result.contains(*account))
@@ -55,6 +70,14 @@ impl Node {
             self.legacy_account_conversations(|account| !result.contains(account)),
         )?;
         result.extend(legacy);
+        result.extend(
+            self.account_documents
+                .lock()
+                .expect("documents mutex")
+                .call_accounts
+                .iter()
+                .cloned(),
+        );
         Ok(result)
     }
 
@@ -936,6 +959,7 @@ impl HistoryRow<'_> {
             let manifest =
                 crate::file::decode_manifest(self.plaintext).expect("validated file history");
             Some(FileHistoryInfo {
+                transfer_mode: manifest.transfer_mode(),
                 image_dimensions: manifest.image_dimensions(),
                 file_conv: manifest.file_conv(),
                 name: if manifest.protection().is_some() {
@@ -943,7 +967,7 @@ impl HistoryRow<'_> {
                 } else {
                     manifest.name().to_string()
                 },
-                size: manifest.size(),
+                size: manifest.original_size(),
                 mime: manifest.mime().to_string(),
                 media: crate::node::media_store::manifest_is_media(&manifest),
             })

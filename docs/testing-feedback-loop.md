@@ -99,6 +99,10 @@ startup acknowledgment. A numeric stdout fragment is not a framed identity;
 failed publication must retire the actual created child before reporting failure.
 A real held-write control must reject an exposed empty
 marker and retain its own child handle for cleanup before publication completes.
+For fixtures that exchange on-disk readiness or release markers, observe the
+marker itself within the existing deadline. Directory notifications can be lost
+on macOS and do not establish that a marker has been published. The backend
+fault fixture also requires the real leaf to acknowledge release over IPC.
 Ordinary leader exit starts
 owned-scope retirement. Retire remaining descendants and verify cleanup before
 returning the leader's exit status or releasing resources. This accommodates
@@ -1488,8 +1492,7 @@ its own weekly/manual entry points. Only proven inert documentation PRs use the
 candidates retain every platform diagnostic and product obligation. Direct source and platform checks are required
 individually; no new VM is allocated merely to copy their aggregate result. The
 replacement policy and source-release consumers share
-`scripts/ci/required-checks.mjs`, including current-source ASan and mutation-runner
-acceptance for release; migrate administrator branch protection only
+`scripts/ci/required-checks.mjs`, with separate premerge and release check selections; migrate administrator branch protection only
 after current-source replacement checks pass, as described in
 [quality gates](quality-gates.md). CI retains its weekly Rust run; UI runs full
 browser matrices daily. Dispatch CI and UI when complete hosted verification is
@@ -2046,6 +2049,14 @@ The production read deadlines and eight-second operation receipt bound remain
 unchanged.
 
 ## Measure feedback before tuning capacity
+
+To compare first-pass reliability and time to green across ten main commits, run
+`node scripts/ci/timing-report.mjs OWNER/REPO MAIN_SHA --main-push-history 10`.
+Each first-parent commit uses its own main push workflows. The retry delay runs
+from the first unsuccessful workflow's completion to its second attempt's start.
+It includes any operator delay and does not measure when a person started investigating.
+Time to green spans workflow creation through the latest successful conclusion for
+all observed workflows; a missing run set or unsuccessful push has no green time.
 
 For hosted CI, run `node scripts/ci/timing-report.mjs OWNER/REPO COMMIT_SHA --history 30`, or add `--json` to preserve the raw API snapshot
 in ignored output. It reads all current-attempt jobs and current-source checks

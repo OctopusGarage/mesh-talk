@@ -1,9 +1,14 @@
-import { Image, Palette, Languages } from "lucide-react";
+import { flushSync } from "react-dom";
+import { useState, useRef } from "react";
+import { Palette, Languages } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { Switch } from "@/components/ui/switch";
-import { useTheme } from "@/lib/theme";
 import { ThemePicker } from "../ThemePicker";
-import { AppIconSettings } from "./AppIconSettings";
+import {
+  AppearanceMarketplace,
+  type AppearanceMarketCategory,
+} from "./AppearanceMarketplace";
+import { AppIconSettings, AppIconMarketplacePanel } from "./AppIconSettings";
+import { useAppIconSettings } from "./useAppIconSettings";
 import {
   LANGUAGE_LABELS,
   resolveLanguage,
@@ -12,10 +17,31 @@ import {
   type Language,
 } from "@/lib/i18n";
 import { SettingsRow, SELECT_CLASS } from "./primitives";
-export function AppearanceSettings() {
+import { ChatLayoutSettings } from "./ChatLayoutSettings";
+import type { SettingsController } from "./useSettingsController";
+
+export function AppearanceSettings({
+  controller,
+}: {
+  controller: SettingsController;
+}) {
   const { t, i18n } = useTranslation();
-  const wallpaper = useTheme((s) => s.wallpaperEnabled);
-  const setWallpaper = useTheme((s) => s.setWallpaperEnabled);
+  const icons = useAppIconSettings();
+  const [category, setCategory] = useState<AppearanceMarketCategory | null>(
+    null,
+  );
+  const marketplace = useRef<HTMLDivElement>(null);
+  const openMarketplace = (category: AppearanceMarketCategory) => {
+    // Measure after the selected catalog expands. Only the settings pane should scroll.
+    flushSync(() => setCategory(category));
+    const section = marketplace.current;
+    const panel = section?.closest<HTMLElement>("#settings-category-panel");
+    section?.querySelector("button")?.focus({ preventScroll: true });
+    if (panel && section) {
+      panel.scrollTop +=
+        section.getBoundingClientRect().top - panel.getBoundingClientRect().top;
+    }
+  };
   return (
     <>
       <SettingsRow
@@ -39,34 +65,49 @@ export function AppearanceSettings() {
           </select>
         }
       />
-      <AppIconSettings />
       <div className="pt-2">
-        <h3 className="flex items-center gap-2 text-sm font-medium">
-          <Palette className="h-4 w-4 text-muted-foreground" />
-          {t("settings.theme")}
-        </h3>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="flex items-center gap-2 text-sm font-medium">
+            <Palette className="h-4 w-4 text-muted-foreground" />
+            {t("packs.marketThemes")}
+          </h3>
+          <button
+            type="button"
+            className="min-h-8 text-xs font-medium text-primary hover:underline"
+            onClick={() => openMarketplace("theme")}
+          >
+            {t("packs.browseThemes")}
+          </button>
+        </div>
         <p className="mb-3 mt-1 text-xs text-muted-foreground">
           {t("settings.themeDesc")}
         </p>
         <ThemePicker />
       </div>
-      <SettingsRow
-        id="setting-wallpaper"
-        icon={<Image className="h-4 w-4" />}
-        title={t("redesign.wallpaper")}
-        desc={t("redesign.wallpaperDesc")}
-        control={
-          <Switch
-            id="setting-wallpaper"
-            data-testid="settings-wallpaper"
-            checked={wallpaper}
-            onCheckedChange={setWallpaper}
-          />
-        }
-      />
       <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
         {t("settings.appearanceSyncHint")}
       </p>
+      <AppIconSettings
+        controller={icons}
+        onBrowse={() => openMarketplace("app-icon")}
+      />
+      {controller.settings && (
+        <ChatLayoutSettings
+          settings={controller.settings}
+          update={controller.update}
+        />
+      )}
+      <div ref={marketplace}>
+        <AppearanceMarketplace
+          category={category}
+          onCategoryChange={setCategory}
+          iconMarketplace={
+            icons.surface ? (
+              <AppIconMarketplacePanel controller={icons} />
+            ) : undefined
+          }
+        />
+      </div>
     </>
   );
 }

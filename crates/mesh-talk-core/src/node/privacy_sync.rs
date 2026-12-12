@@ -71,6 +71,83 @@ struct PreparedViewsRetirement {
 }
 
 impl GuardedSyncStore<'_> {
+    /// Commit one ordered window from an authenticated attachment exchange.
+    /// Special admission paths retain their per-event checks and side effects.
+    pub(in crate::node) fn try_ingest_file_window(
+        &mut self,
+        events: &[Event],
+    ) -> Result<bool, LogError> {
+        use super::attachment_consent::ReceiveDecision;
+        use crate::eventlog::repository::STAGING_BATCH;
+
+        let Some(first) = events.first() else {
+            return Ok(false);
+        };
+        let file = first.conversation_id;
+        let author = first.author;
+        if !(2..=STAGING_BATCH).contains(&events.len())
+            || self.denied
+            || self.track_reception
+                && !self.received_work.contains(&file)
+                && self.received_work.len() >= 2
+            || *author.ed25519_pub() == self.node.identity.public().ed25519_pub
+            || events.iter().any(|event| {
+                event.kind != EventKind::Message
+                    || event.conversation_id != file
+                    || event.author != author
+            })
+            || events.windows(2).any(|pair| {
+                pair[0].seq.checked_add(1) != Some(pair[1].seq)
+                    || pair[1].parents.as_slice() != [pair[0].id]
+            })
+        {
+            return Ok(false);
+        }
+
+        let node = self.node;
+        let manifest = node.files.lock().expect("files lock").manifest(file)?;
+        if !manifest.is_some_and(|manifest| {
+            manifest.transfer_mode().is_encrypted()
+                && manifest.protection().is_none()
+                && manifest.kind() == Some(crate::file::FileKind::File)
+        }) {
+            return Ok(false);
+        }
+        if node.attachment_consent_status(file)? != Some(ReceiveDecision::Accepted)
+            || !node.attachment_chunk_author_allowed(file, author.ed25519_pub())?
+        {
+            return Err(LogError::AdmissionRejected(
+                "attachment awaiting recipient approval".into(),
+            ));
+        }
+
+        let privacy = node.privacy.state.read().expect("privacy lock");
+        if privacy
+            .as_ref()
+            .is_some_and(|state| state.policy.snapshot().invisible)
+        {
+            return Ok(false);
+        }
+        let log = node.log.lock().expect("log lock");
+        if log
+            .version_vector(&file)?
+            .keys()
+            .any(|current| *current != author)
+        {
+            return Err(LogError::AdmissionRejected(
+                "attachment chunk stream already belongs to another sender".into(),
+            ));
+        }
+        // The repository checks every signature and parent in the same SQL
+        // transaction and syncs the pack before publishing its indexed frontier.
+        log.repository()?.append_file_chunks(events)?;
+        if self.track_reception {
+            self.received_work.insert(file);
+            self.received_notify.notify_one();
+        }
+        Ok(true)
+    }
+
     /// Reception work is published by accepted payload owners, not by queries.
     pub(in crate::node) fn track_reception(&mut self) {
         self.track_reception = true;
@@ -1430,7 +1507,13 @@ impl SyncStore for GuardedSyncStore<'_> {
                 .attachment_consent_for_peer(*file, *manifest, &self.peer)?
             {
                 super::attachment_consent::ReceiveDecision::Pending => FileConsentStatus::Pending,
-                super::attachment_consent::ReceiveDecision::Accepted => FileConsentStatus::Accepted,
+                super::attachment_consent::ReceiveDecision::Accepted => {
+                    if self.node.encrypted_attachment_receive_available(*file)? {
+                        FileConsentStatus::Accepted
+                    } else {
+                        FileConsentStatus::Pending
+                    }
+                }
                 super::attachment_consent::ReceiveDecision::Declined => FileConsentStatus::Declined,
             },
         )
@@ -1440,8 +1523,19 @@ impl SyncStore for GuardedSyncStore<'_> {
         file: &ConversationId,
         manifest: &EventId,
     ) -> Result<Option<crate::eventlog::Event>, LogError> {
-        self.node
-            .direct_file_consent_control(&self.peer, *file, *manifest)
+        let response = self
+            .node
+            .direct_file_consent_control(&self.peer, *file, *manifest)?;
+        if response.is_some()
+            && self
+                .node
+                .attachment_consent_for_peer(*file, *manifest, &self.peer)?
+                == super::attachment_consent::ReceiveDecision::Accepted
+            && !self.node.encrypted_attachment_receive_available(*file)?
+        {
+            return Ok(None);
+        }
+        Ok(response)
     }
     fn file_message_identity(
         &self,
@@ -1795,8 +1889,9 @@ impl SyncStore for GuardedSyncStore<'_> {
                     .log
                     .lock()
                     .expect("log lock not poisoned")
-                    .events(&event.conversation_id)?
-                    .is_empty();
+                    .count_and_last_id(&event.conversation_id)?
+                    .0
+                    == 0;
                 if first_chunk && (event.seq != 1 || !event.parents.is_empty()) {
                     self.denied = true;
                     return Err(LogError::AdmissionRejected(
@@ -1878,9 +1973,9 @@ impl SyncStore for GuardedSyncStore<'_> {
         if event.kind == EventKind::Message
             && known_file
             && log
-                .events(&event.conversation_id)?
-                .iter()
-                .any(|chunk| chunk.author != event.author)
+                .version_vector(&event.conversation_id)?
+                .keys()
+                .any(|author| *author != event.author)
         {
             self.denied = true;
             return Err(LogError::AdmissionRejected(
@@ -1894,6 +1989,8 @@ impl SyncStore for GuardedSyncStore<'_> {
                     .reception_effects
                     .record_origin_on(c, domain, event, &origin)
             })
+        } else if known_file && event.kind == EventKind::Message {
+            log.append_file_chunk(event)
         } else if matches!(event.kind, EventKind::Message | EventKind::FileManifest) {
             log.append_durable(event)
         } else {

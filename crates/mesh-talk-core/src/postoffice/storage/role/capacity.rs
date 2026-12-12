@@ -49,6 +49,35 @@ impl RelayBlock {
     }
 }
 impl IndexedRelayState {
+    pub(in crate::postoffice) fn file_capacity(
+        &self,
+        estimated_bytes: u64,
+    ) -> Result<mesh_talk_protocol::mailbox::capacity::FileCapacity, LogError> {
+        use mesh_talk_protocol::mailbox::capacity::FileCapacity;
+        let database = self.profile.database();
+        let available = database.read(|connection| {
+            require_ready(connection)?;
+            let charge = self.repository.domain_charge_on(connection)?;
+            let plaintext =
+                crate::postoffice::plain_custody::PlainCustody::reserved_on(connection)?;
+            Ok((super::super::super::MAX_RELAY_BYTES as u64)
+                .saturating_sub(charge.estimated_bytes.saturating_add(plaintext)))
+        })?;
+        let directory = database
+            .storage_path()
+            .parent()
+            .ok_or_else(|| invalid("missing relay storage volume"))?;
+        let remaining = available.min(crate::storage::space::available_bytes(directory)?);
+        let smallest_turn = estimated_bytes.min(crate::file::CHUNK_SIZE as u64 + 2048);
+        Ok(if remaining < smallest_turn {
+            FileCapacity::Unavailable
+        } else if remaining < estimated_bytes {
+            FileCapacity::Partial
+        } else {
+            FileCapacity::Entire
+        })
+    }
+
     #[cfg(test)]
     pub(crate) fn set_limits_for_test(
         &mut self,
@@ -87,6 +116,31 @@ impl IndexedRelayState {
             return Ok(AppendGate::Block(RelayBlock::Impossible));
         }
         let charge = self.repository.domain_charge_on(c)?;
+        let plaintext = crate::postoffice::plain_custody::PlainCustody::reserved_on(c)?;
+        if plaintext != 0
+            && matches!(
+                self.limits
+                    .0
+                    .admit(
+                        charge.event_count,
+                        charge.estimated_bytes.saturating_add(plaintext),
+                        cost,
+                    )
+                    .map_err(|_| LogError::RepositoryCounterExhausted)?,
+                Admission::Backpressure
+            )
+            && matches!(
+                self.limits
+                    .0
+                    .admit(charge.event_count, charge.estimated_bytes, cost)
+                    .map_err(|_| LogError::RepositoryCounterExhausted)?,
+                Admission::Accept
+            )
+        {
+            // The plain-custody expiry owner can release this reservation.
+            // Repeated ciphertext reclamation cannot free plaintext bytes.
+            return Ok(AppendGate::Block(RelayBlock::Backpressure));
+        }
         match self
             .limits
             .0

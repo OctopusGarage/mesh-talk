@@ -614,6 +614,96 @@ async fn historical_route_probes_leave_capacity_for_healthy_foreground_sync() {
 }
 
 #[tokio::test]
+async fn dm_flush_skips_cached_recipient_after_relay_only_discovery() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("alice");
+    let (alice, _) = node(&path);
+    let (bob, _) = node(&dir.path().join("bob"));
+    let old = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = old.local_addr().unwrap();
+    let proof = bob.signed_announce("Bob", address.port());
+    let expected = proof.public();
+    alice
+        .configure_privacy(
+            &path,
+            "pw",
+            &alice.signed_announce("Alice", 1),
+            Arc::new(DiscoveryVisibility::new(true)),
+        )
+        .unwrap();
+    alice
+        .roster
+        .lock()
+        .unwrap()
+        .update(&proof, address.ip(), &alice.user_id());
+    alice
+        .initiate_contact_locally(&bob.account_id())
+        .await
+        .unwrap();
+    {
+        let mut state = alice.privacy.state.write().unwrap();
+        let state = state.as_mut().unwrap();
+        state.routes.record(&expected, address.ip()).unwrap();
+    }
+    let id = alice
+        .enqueue_to_account(&bob.account_id(), b"relay only", None)
+        .await
+        .unwrap();
+    alice.roster.lock().unwrap().forget(&expected);
+    assert!(alice.pinned_return_endpoint(address, &expected));
+    let other_port = if address.port() == 1 { 2 } else { 1 };
+    assert!(!alice.pinned_return_endpoint(
+        std::net::SocketAddr::new(address.ip(), other_port),
+        &expected
+    ));
+    let relay = "127.0.0.1:9".parse().unwrap();
+    {
+        let mut roster = alice.roster.lock().unwrap();
+        assert!(
+            roster
+                .update_relayed(&proof, relay, &alice.user_id())
+                .accepted()
+        );
+    }
+    // The former listener remains open. A regression at the DM call site
+    // therefore produces an observable TCP connection even if Noise fails.
+    tokio::select! {
+        biased;
+        _ = old.accept() => panic!("DM flush dialed the historical recipient endpoint"),
+        _ = alice.flush_delivery(id) => {}
+    }
+    let old = old.into_std().unwrap();
+    assert_eq!(
+        old.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    assert_eq!(
+        alice.delivery_status(id),
+        Some(crate::node::DeliveryStatus::Awaiting)
+    );
+
+    let replacement = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let fresh = bob.signed_announce("Bob", replacement.port());
+    alice
+        .roster
+        .lock()
+        .unwrap()
+        .update(&fresh, replacement.ip(), &alice.user_id());
+    let now = std::time::Instant::now();
+    assert!(alice.current_recipient_endpoint(replacement, &expected, now));
+    assert!(!alice.current_recipient_endpoint(address, &expected, now));
+    assert!(!alice.current_recipient_endpoint(
+        replacement,
+        &expected,
+        now + crate::discovery::roster::PUBLIC_PRESENCE_TTL
+    ));
+}
+
+#[tokio::test]
 async fn historical_probe_rotation_visits_unlaunched_peers_and_rechecks_privacy_after_cancel() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("alice");
@@ -4730,32 +4820,37 @@ async fn certified_sibling_session_ready_ignores_unrelated_held_history() {
     }
     let source = peers[0].clone();
     let client = peers[1].clone();
-    let phases = Arc::new(Mutex::new(std::collections::VecDeque::new()));
-    // Preserve the first negotiation boundaries after the hold independently
-    // of unrelated full-host trace traffic. Diagnostics do not establish readiness.
-    let session_phases = Arc::new(Mutex::new(Vec::new()));
+    // Only the explicit caller inherits this task-local. A host may start its
+    // own exchanges when authentication makes the sibling available.
+    tokio::task_local! {
+        static EXCHANGE_PHASES: Arc<Mutex<Vec<String>>>;
+    }
+    let exchange_phases = Arc::new(Mutex::new(Vec::new()));
+    let responder_phases = Arc::new(Mutex::new(Vec::new()));
     let mut host_ready = Vec::new();
     for (label, node) in [("source", &source), ("client", &client)] {
         let (ready, ready_rx) = tokio::sync::oneshot::channel();
         host_ready.push(ready_rx);
         let ready = Mutex::new(Some(ready));
-        let phases = phases.clone();
-        let session_phases = session_phases.clone();
+        let responder_phases = responder_phases.clone();
         *node.account_client_test_hook.lock().unwrap() = Some(Arc::new(move |_, phase| {
-            {
-                let mut phases = phases.lock().unwrap();
-                if phases.len() == 64 {
-                    phases.pop_front();
-                }
-                phases.push_back(format!("{label}: {phase}"));
-            }
-            if phase.starts_with("responder_first_frame_")
+            if label == "client" {
+                let _ = EXCHANGE_PHASES.try_with(|phases| {
+                    let mut phases = phases.lock().unwrap();
+                    if phases.len() < 64 {
+                        phases.push(phase.clone());
+                    }
+                });
+            } else if phase.starts_with("responder_accept_end")
+                || phase.starts_with("responder_noise_")
+                || phase.starts_with("responder_first_frame_")
                 || phase.starts_with("responder_session_")
-                || phase.starts_with("session_ready_wait_end")
             {
-                let mut session_phases = session_phases.lock().unwrap();
-                if session_phases.len() < 32 {
-                    session_phases.push(format!("{label}: {phase}"));
+                // The explicit dial records its ephemeral port. Match it to
+                // these source records when inspecting an unsuccessful run.
+                let mut phases = responder_phases.lock().unwrap();
+                if phases.len() < 64 {
+                    phases.push(phase.clone());
                 }
             }
             if phase.starts_with("responder_admission_acquired_accept_begin")
@@ -4828,21 +4923,24 @@ async fn certified_sibling_session_ready_ignores_unrelated_held_history() {
         releases.push(release);
         entered_rx.await.unwrap();
     }
-    session_phases.lock().unwrap().clear();
+    responder_phases.lock().unwrap().clear();
     let client_task = client.clone();
-    let exchange = client_owner.runtime_handle().spawn(async move {
-        client_task
-            .begin_account_exchange(
-                &peer,
-                AccountSyncVersion::V2,
-                AccountHistoryFrame::Wake {
-                    account_id: client_task.account_id(),
-                    epoch: [1; 16],
-                    revision: 1,
-                },
-            )
-            .await
-    });
+    let exchange = client_owner.runtime_handle().spawn(EXCHANGE_PHASES.scope(
+        exchange_phases.clone(),
+        async move {
+            client_task
+                .begin_account_exchange(
+                    &peer,
+                    AccountSyncVersion::V2,
+                    AccountHistoryFrame::Wake {
+                        account_id: client_task.account_id(),
+                        epoch: [1; 16],
+                        revision: 1,
+                    },
+                )
+                .await
+        },
+    ));
     let mut exchange = exchange;
     let mut joined = false;
     let outcome = std::panic::AssertUnwindSafe(async {
@@ -4862,12 +4960,12 @@ async fn certified_sibling_session_ready_ignores_unrelated_held_history() {
     .await;
     if outcome.is_err() {
         eprintln!(
-            "held-history phases before release: {:?}",
-            phases.lock().unwrap()
+            "explicit client exchange before history release: {:?}",
+            exchange_phases.lock().unwrap()
         );
         eprintln!(
-            "held-history negotiation boundaries before release: {:?}",
-            session_phases.lock().unwrap()
+            "source negotiation before history release: {:?}",
+            responder_phases.lock().unwrap()
         );
     }
     drop(releases);

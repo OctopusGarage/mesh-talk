@@ -10,7 +10,7 @@ abd = "abd"
 # "seeked" is the HTMLMediaElement DOM event name (video poster capture in mediaFile.tsx);
 # typos wants "sought", but it's a Web API identifier, not prose.
 seeked = "seeked"
-# The city-photo credit names the photographer's site, foto-tw.de.
+# Localized desktop notification labels use "Foto" in Spanish and Portuguese.
 foto = "foto"
 # Spanish client-relative presence wording is asserted outside the locale catalogs.
 cliente = "cliente"
@@ -21,9 +21,25 @@ UPnP = "UPnP"
 # PNG filter 4 uses the Paeth predictor (a proper algorithm name).
 paeth = "paeth"
 
+[type.country-flags]
+extend-glob = ["flags.svg", "country-flags.spec.ts"]
+
+[type.country-flags.extend-identifiers]
+# ISO 3166-1 codes for Bosnia and Herzegovina and the Faroe Islands.
+BA = "BA"
+FO = "FO"
+
 [type.swift.extend-identifiers]
 # CoreBluetooth's CBAttributePermissions.writeable is the SDK's API spelling.
 writeable = "writeable"
+
+[type.flag-inventory]
+extend-glob = ["flags.svg", "country-flags.spec.ts"]
+
+[type.flag-inventory.extend-identifiers]
+# ISO 3166-1 codes for Bosnia and Herzegovina and the Faroe Islands.
+BA = "BA"
+FO = "FO"
 
 [type.changelog]
 extend-glob = ["CHANGELOG.md"]
@@ -41,6 +57,30 @@ extend-exclude = [
   # so the English spell-checker would flag every localized word (foto, contactos, tema…).
   "frontend/src/locales/**",
   "site/locales/**",
+  # Standalone Archify bundles embed third-party code, fonts and translations.
+  "site/architecture/account-sync.html",
+  "site/architecture/agent-access.html",
+  "site/architecture/call-whiteboard.html",
+  "site/architecture/contact-verification.html",
+  "site/architecture/device-linking.html",
+  "site/architecture/device-pairing.html",
+  "site/architecture/encrypted-backup.html",
+  "site/architecture/file-recovery.html",
+  "site/architecture/file-transfer.html",
+  "site/architecture/group-membership.html",
+  "site/architecture/group-recovery.html",
+  "site/architecture/group-voice.html",
+  "site/architecture/live-calls.html",
+  "site/architecture/local-search.html",
+  "site/architecture/marketplace-packs.html",
+  "site/architecture/message-delivery.html",
+  "site/architecture/message-lifecycle.html",
+  "site/architecture/network-privacy.html",
+  "site/architecture/peer-discovery.html",
+  "site/architecture/protected-messages.html",
+  "site/architecture/relay-federation.html",
+  "site/architecture/screenshot-composer.html",
+  "site/architecture/system-overview.html",
   # Generated coverage artifacts (function-name fragments trip the checker).
   "**/lcov.info",
   "**/*.info",

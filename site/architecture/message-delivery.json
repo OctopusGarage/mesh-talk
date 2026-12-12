@@ -1,0 +1,175 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "How a private message reaches a device",
+    "output": "site/architecture/message-delivery.html",
+    "locale": "en",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/OctopusGarage/mesh-talk.git",
+      "revision": "1180563f2474b7ec36173a4426471f5ea3480b2b"
+    }
+  },
+  "participants": [
+    {
+      "id": "desktop",
+      "type": "frontend",
+      "label": "Sender UI",
+      "sublabel": "Desktop composer",
+      "sources": [
+        {
+          "path": "frontend/src/lib/api/chat.ts",
+          "line": 243,
+          "end_line": 258,
+          "label": "Enqueue text IPC"
+        }
+      ]
+    },
+    {
+      "id": "sender",
+      "type": "backend",
+      "label": "Sender node",
+      "sublabel": "Durable delivery",
+      "sources": [
+        {
+          "path": "crates/mesh-talk-core/src/node/dm.rs",
+          "line": 674,
+          "end_line": 706,
+          "label": "Commit outgoing work"
+        },
+        {
+          "path": "docs/network-design-reference.md",
+          "line": 817,
+          "end_line": 826,
+          "label": "Direct, relay and receipt rules"
+        }
+      ]
+    },
+    {
+      "id": "office",
+      "type": "messagebus",
+      "label": "Post Office",
+      "sublabel": "Optional custody",
+      "sources": [
+        {
+          "path": "crates/mesh-talk-core/tests/post_office_offline.rs",
+          "line": 364,
+          "end_line": 385,
+          "label": "Offline deposit"
+        }
+      ]
+    },
+    {
+      "id": "recipient",
+      "type": "backend",
+      "label": "Recipient",
+      "sublabel": "Target device",
+      "sources": [
+        {
+          "path": "crates/mesh-talk-core/tests/post_office_offline.rs",
+          "line": 433,
+          "end_line": 451,
+          "label": "Recovery with sender offline"
+        },
+        {
+          "path": "docs/network-design-reference.md",
+          "line": 815,
+          "end_line": 826,
+          "label": "Recipient confirmation"
+        }
+      ]
+    }
+  ],
+  "segments": [
+    {
+      "from": 160,
+      "to": 250,
+      "label": "Local acceptance"
+    },
+    {
+      "from": 278,
+      "to": 454,
+      "label": "Eligible delivery paths"
+    },
+    {
+      "from": 482,
+      "to": 529,
+      "label": "Recipient confirmation"
+    }
+  ],
+  "messages": [
+    {
+      "id": "step-1",
+      "from": "desktop",
+      "to": "sender",
+      "y": 182,
+      "label": "Enqueue private text",
+      "variant": "emphasis"
+    },
+    {
+      "id": "step-2",
+      "from": "sender",
+      "to": "desktop",
+      "y": 225,
+      "label": "Return accepted message ID",
+      "variant": "return"
+    },
+    {
+      "id": "step-3",
+      "from": "sender",
+      "to": "recipient",
+      "y": 300,
+      "label": "Sync over authenticated direct route",
+      "variant": "emphasis"
+    },
+    {
+      "id": "step-4",
+      "from": "sender",
+      "to": "office",
+      "y": 343,
+      "label": "Deposit opaque envelope",
+      "variant": "dashed"
+    },
+    {
+      "id": "step-5",
+      "from": "recipient",
+      "to": "office",
+      "y": 386,
+      "label": "Pull on a permitted route",
+      "variant": "default"
+    },
+    {
+      "id": "step-6",
+      "from": "office",
+      "to": "recipient",
+      "y": 429,
+      "label": "Return retained envelope",
+      "variant": "return"
+    },
+    {
+      "id": "step-7",
+      "from": "recipient",
+      "to": "sender",
+      "y": 504,
+      "label": "Confirm durable receipt via an eligible path",
+      "variant": "return"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "Acceptance and custody",
+      "items": [
+        "Local acceptance creates durable work. A Post Office can hold an encrypted envelope while the recipient is unavailable."
+      ]
+    },
+    {
+      "dot": "orange",
+      "title": "Per-device confirmation",
+      "items": [
+        "Eligible direct and relay attempts can run concurrently. A validated receipt retires work for its exact destination."
+      ]
+    }
+  ]
+}

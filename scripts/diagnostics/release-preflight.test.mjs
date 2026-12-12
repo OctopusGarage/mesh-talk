@@ -224,12 +224,12 @@ test("Nightly waits for the newest check instead of accepting a stale success", 
   assert.equal(run.reads(), 2);
 });
 
-test("Nightly immediately rejects unsuccessful completed checks, including when another check is pending", async () => {
+test("Nightly treats unsuccessful completed checks as pending while waiting for retries", async () => {
   for (const conclusion of ["failure", "cancelled", "skipped", "neutral", "timed_out", null]) {
     const run = checkWait([{ ...pendingState, checks: [...pendingState.checks, { ...checks[1], id: 100, conclusion }] }, successState]);
-    await assert.rejects(run.result, /required source check not successful: checks/);
-    assert.equal(run.reads(), 1);
-    assert.deepEqual(run.sleeps, []);
+    await run.result;
+    assert.equal(run.reads(), 2);
+    assert.deepEqual(run.sleeps, [10]);
   }
 });
 
@@ -278,13 +278,8 @@ test("newer PR or manual checks retain the same-source failure and pending veto"
       const state = { ...successState, checks: changed, runs: [...provenance.runs, { ...provenance.runs[0], id: 999, check_suite_id: 999, event }] };
       assert.throws(() => requireSourceChecks(changed, [], state), /required source check not successful/);
       const waiting = checkWait([state, successState]);
-      if (change.conclusion === "failure") {
-        await assert.rejects(waiting.result, /required source check not successful/);
-        assert.equal(waiting.reads(), 1);
-      } else {
-        await waiting.result;
-        assert.equal(waiting.reads(), 2);
-      }
+      await waiting.result;
+      assert.equal(waiting.reads(), 2);
     }
   }
 });

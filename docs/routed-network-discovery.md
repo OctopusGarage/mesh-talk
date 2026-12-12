@@ -202,7 +202,7 @@ The preferred-relay picker includes directly reachable verified LAN/Tailscale
 candidates, including E for C. A relay learned only through another relay is not
 an eligible direct preference. A saved unavailable preference is preserved;
 selection can fall back to another eligible relay. Cross-site continuity still
-needs a surviving onward route. Calls require live direct signaling and separate
+needs a surviving onward route. Calls require live device signaling and separate
 WebRTC media; full sibling replay has its own authenticated path. With E down and
 no alternate route, discovery/delivery across these isolated sites cannot proceed.
 

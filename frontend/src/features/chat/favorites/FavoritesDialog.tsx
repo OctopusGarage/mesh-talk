@@ -237,7 +237,7 @@ function FavoritesContents({ onClose }: { onClose: () => void }) {
   return (
     <>
       <DialogContent
-        className="flex max-h-[85dvh] max-w-3xl flex-col overflow-hidden"
+        className="flex max-h-[85dvh] max-w-3xl flex-col overflow-clip"
         data-testid="message-favorites"
       >
         <DialogHeader>

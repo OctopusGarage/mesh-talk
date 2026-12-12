@@ -1,0 +1,128 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "How contacts verify an identity",
+    "locale": "en",
+    "output": "site/architecture/contact-verification.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/OctopusGarage/mesh-talk.git",
+      "revision": "1180563f2474b7ec36173a4426471f5ea3480b2b"
+    }
+  },
+  "participants": [
+    {
+      "id": "p0",
+      "type": "external",
+      "label": "Local user",
+      "sublabel": "Owns the trust decision",
+      "sources": [
+        {
+          "path": "docs/help/topics/verify-contact.md",
+          "line": 3,
+          "end_line": 16,
+          "label": "Explicit verification"
+        }
+      ]
+    },
+    {
+      "id": "p1",
+      "type": "frontend",
+      "label": "Local app",
+      "sublabel": "Displays identity evidence",
+      "sources": [
+        {
+          "path": "docs/help/topics/verify-contact.md",
+          "line": 5,
+          "end_line": 16,
+          "label": "Verification details"
+        }
+      ]
+    },
+    {
+      "id": "p2",
+      "type": "external",
+      "label": "Other person",
+      "sublabel": "Independent trusted channel",
+      "sources": [
+        {
+          "path": "docs/help/topics/verify-contact.md",
+          "line": 3,
+          "end_line": 12,
+          "label": "Compare through a trusted channel"
+        }
+      ]
+    }
+  ],
+  "segments": [
+    {
+      "from": 160,
+      "to": 343,
+      "label": "Compare identities"
+    },
+    {
+      "from": 373,
+      "to": 421,
+      "label": "Record a match"
+    }
+  ],
+  "messages": [
+    {
+      "id": "step-1",
+      "y": 182,
+      "label": "Open Verify contact",
+      "variant": "default",
+      "from": "p0",
+      "to": "p1"
+    },
+    {
+      "id": "step-2",
+      "y": 227,
+      "label": "Display verification information",
+      "variant": "return",
+      "from": "p1",
+      "to": "p0"
+    },
+    {
+      "id": "step-3",
+      "y": 272,
+      "label": "Compare on a trusted channel",
+      "variant": "security",
+      "from": "p0",
+      "to": "p2"
+    },
+    {
+      "id": "step-4",
+      "y": 317,
+      "label": "Confirm matching information",
+      "variant": "return",
+      "from": "p2",
+      "to": "p0"
+    },
+    {
+      "id": "step-5",
+      "y": 395,
+      "label": "Mark the contact verified",
+      "variant": "emphasis",
+      "from": "p0",
+      "to": "p1"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Identity evidence",
+      "items": [
+        "The comparison concerns the account and its device bindings. Anyone can copy a display name or avatar."
+      ]
+    },
+    {
+      "dot": "orange",
+      "title": "Unexpected change",
+      "items": [
+        "An unexpected change calls for a fresh comparison. A restored account can keep its account fingerprint while acquiring a new device fingerprint."
+      ]
+    }
+  ]
+}

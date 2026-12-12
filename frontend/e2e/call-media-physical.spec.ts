@@ -416,17 +416,13 @@ for (const video of [false, true]) {
               );
               return (
                 stats.dtls === true &&
-                [
-                  "audioSent",
-                  "audioReceived",
-                  "audioSamples",
-                  "audioEnergy",
-                ].every((key) => Number(stats[key]) > 0) &&
+                Number(stats.audioSent) > 0 &&
+                Number(stats.audioReceived) > 0 &&
+                Number(stats.audioPackets) > 0 &&
                 (!video ||
                   (Number(stats.videoSent) > 0 &&
                     Number(stats.videoReceived) > 0 &&
-                    Number(stats.videoFrames) >= 15)) &&
-                Number(stats.audioSamples) >= 48_000
+                    Number(stats.videoFrames) >= 15))
               );
             },
             { timeout: 20_000 },

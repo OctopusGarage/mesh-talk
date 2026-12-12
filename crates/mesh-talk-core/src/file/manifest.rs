@@ -16,6 +16,14 @@
 //!   whole-file checksum. Omits the per-chunk hash list to fit a transport frame.
 //! * **v5** — carries display width and height around an unmodified v3 or v4
 //!   image manifest when the sending node has confirmed peer support.
+//! * **v6 [`FileManifestV6`]** — wraps v3 or v4 and adds a [`TransferMode`] field.
+//! * **v7** — adds the public identity that signed the plaintext range index.
+//!   `Encrypted` (default) keeps the existing AES-256-GCM chunk path. `Raw` skips
+//!   application-layer encryption so chunks transit as plaintext over the Noise
+//!   channel, enabling true zero-copy delivery on the receiver side. Both modes
+//!   share the chunk-addressed v2 transfer protocol (out-of-order, concurrent,
+//!   multi-source, bitmap resume). Old peers that do not recognise MFM6 fall back
+//!   to the event-log path via the inner v3/v4 manifest.
 //!
 //! [`decode_manifest`] sniffs the framing and returns whichever it can, failing
 //! gracefully (no panic) on garbage or an unknown version.
@@ -209,6 +217,89 @@ impl FileManifestV4 {
     }
 }
 
+/// Selects the attachment payload protection and direct wire format.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum TransferMode {
+    /// AES-256-GCM chunk encryption (default). Relay nodes and local storage
+    /// never see plaintext content.
+    #[default]
+    Encrypted,
+    /// Legacy direct mode. Noise protects the payload on the wire.
+    Raw,
+    /// Direct-only, opt-in plaintext payload. Noise protects the control frames.
+    /// Any observer on the network path can read the file contents.
+    PlainTcp,
+}
+
+impl TransferMode {
+    pub fn is_encrypted(self) -> bool {
+        matches!(self, Self::Encrypted)
+    }
+}
+
+/// V6 manifest: wraps a v3 or v4 manifest and adds [`TransferMode`].
+///
+/// Mode wrappers require peer support for their declared version. Unknown
+/// modes never fall back to an unnegotiated plaintext transfer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileManifestV6 {
+    /// The inner manifest (v3 or v4). Serialized as the raw MFM3/MFM4 bytes so
+    /// old peers can decode the inner manifest directly when given those bytes.
+    pub inner: Vec<u8>,
+    /// Transfer mode negotiated by the sender.
+    pub mode: TransferMode,
+}
+
+impl FileManifestV6 {
+    pub fn encode(&self) -> Vec<u8> {
+        self.encode_with_magic(b"MFM6")
+    }
+
+    /// MFM7 PlainTcp requires independently author-signed digest pages.
+    pub(crate) fn encode_verified_ranges(&self, author: &[u8; 32]) -> Vec<u8> {
+        debug_assert_eq!(self.mode, TransferMode::PlainTcp);
+        let mut encoded = b"MFM7".to_vec();
+        encoded.extend_from_slice(author);
+        self.encode_body(&mut encoded);
+        encoded
+    }
+
+    fn encode_with_magic(&self, magic: &[u8; 4]) -> Vec<u8> {
+        let mut encoded = magic.to_vec();
+        self.encode_body(&mut encoded);
+        encoded
+    }
+
+    fn encode_body(&self, encoded: &mut Vec<u8>) {
+        bincode::DefaultOptions::new()
+            .with_fixint_encoding()
+            .serialize_into(encoded, self)
+            .expect("file manifest mode wrapper serializes");
+    }
+
+    pub fn decode(bytes: &[u8]) -> Option<Self> {
+        decode_mode_manifest(bytes.strip_prefix(b"MFM6")?)
+    }
+
+    /// Decode and return the inner manifest.
+    pub fn inner_manifest(&self) -> Option<AnyManifest> {
+        decode_manifest(&self.inner)
+    }
+}
+
+fn decode_mode_manifest(body: &[u8]) -> Option<FileManifestV6> {
+    let decoded: FileManifestV6 = bincode::DefaultOptions::new()
+        .with_fixint_encoding()
+        .reject_trailing_bytes()
+        .deserialize(body)
+        .ok()?;
+    // inner must be a valid v3 or v4 manifest
+    if !decoded.inner.starts_with(b"MFM3") && !decoded.inner.starts_with(b"MFM4") {
+        return None;
+    }
+    Some(decoded)
+}
+
 /// A decoded manifest of any version. The node layer matches on this so v1/v2 history
 /// still opens while new files use v3 (which carries the sender's intent).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -217,6 +308,13 @@ pub enum AnyManifest {
     V2(FileManifestV2),
     V3(FileManifestV3),
     V4(FileManifestV4),
+    /// Mode wrapper around a v3/v4 manifest, with or without signed ranges.
+    V6 {
+        inner: Box<AnyManifest>,
+        mode: TransferMode,
+        range_author: Option<[u8; 32]>,
+        layout: Option<Box<super::snapshot_layout::SnapshotLayout>>,
+    },
     Protected {
         protection: crate::protection::MessageProtection,
         inner: Box<AnyManifest>,
@@ -295,6 +393,30 @@ pub fn decode_manifest(bytes: &[u8]) -> Option<AnyManifest> {
     if bytes.starts_with(b"MFP") {
         return None;
     }
+    if bytes.starts_with(b"MFM8") {
+        return super::snapshot_layout::decode_card(bytes);
+    }
+    if let Some(body) = bytes.strip_prefix(b"MFM7") {
+        let (author, body) = body.split_first_chunk::<32>()?;
+        let manifest = decode_mode_manifest(body)?;
+        if manifest.mode != TransferMode::PlainTcp {
+            return None;
+        }
+        return Some(AnyManifest::V6 {
+            inner: Box::new(manifest.inner_manifest()?),
+            mode: manifest.mode,
+            range_author: Some(*author),
+            layout: None,
+        });
+    }
+    if let Some(manifest) = FileManifestV6::decode(bytes) {
+        return Some(AnyManifest::V6 {
+            inner: Box::new(manifest.inner_manifest()?),
+            mode: manifest.mode,
+            range_author: None,
+            layout: None,
+        });
+    }
     let (dimensions, bytes) = split_image_frame(bytes)?;
     if let Some(mut v4) = FileManifestV4::decode(bytes) {
         v4.v3.image_dimensions = dimensions;
@@ -326,10 +448,35 @@ pub(crate) fn protect_image_manifest(
 }
 
 impl AnyManifest {
+    pub(crate) fn snapshot_layout(&self) -> Option<&super::snapshot_layout::SnapshotLayout> {
+        match self {
+            Self::V6 { layout, .. } => layout.as_deref(),
+            _ => None,
+        }
+    }
+    pub(crate) fn within_transfer_limit(&self) -> bool {
+        let limit = if self.uses_verified_ranges() {
+            super::snapshot_layout::MAX_SNAPSHOT_BYTES
+        } else {
+            super::MAX_TRANSFER_BYTES
+        };
+        self.size() <= limit
+    }
+
+    pub fn original_size(&self) -> u64 {
+        self.snapshot_layout()
+            .map_or_else(|| self.size(), |layout| layout.size)
+    }
+    pub fn original_checksum(&self) -> [u8; 32] {
+        self.snapshot_layout()
+            .map_or_else(|| self.checksum(), |layout| layout.checksum)
+    }
+
     pub fn image_dimensions(&self) -> Option<[u32; 2]> {
         match self {
             Self::V3(m) => m.image_dimensions,
             Self::V4(m) => m.v3.image_dimensions,
+            Self::V6 { inner, .. } => inner.image_dimensions(),
             _ => None,
         }
     }
@@ -344,13 +491,66 @@ impl AnyManifest {
     pub fn unprotected(&self) -> &Self {
         match self {
             Self::Protected { inner, .. } => inner,
+            Self::V6 { inner, .. } => inner.unprotected(),
             _ => self,
+        }
+    }
+
+    /// The transfer mode declared by this manifest. `Encrypted` for all pre-v6 manifests.
+    pub fn transfer_mode(&self) -> TransferMode {
+        match self {
+            Self::V6 { mode, .. } => *mode,
+            _ => TransferMode::Encrypted,
+        }
+    }
+
+    pub(crate) fn uses_verified_ranges(&self) -> bool {
+        self.range_author().is_some()
+    }
+
+    pub(crate) fn range_author(&self) -> Option<[u8; 32]> {
+        match self {
+            Self::V6 { range_author, .. } => *range_author,
+            _ => None,
+        }
+    }
+
+    pub(crate) fn chunk_size_limit(&self) -> usize {
+        if self.uses_verified_ranges() {
+            super::verified_ranges::MAX_CHUNK_BYTES
+        } else {
+            super::CHUNK_SIZE
+        }
+    }
+
+    /// Per-chunk plaintext SHA-256 hashes, if present. Required for Raw mode
+    /// verification; available on v2/v3 inner manifests, absent on v4.
+    pub fn chunk_hashes(&self) -> Option<&[[u8; 32]]> {
+        match self {
+            Self::V2(m) => Some(&m.chunk_hashes),
+            Self::V3(m) => Some(&m.v2.chunk_hashes),
+            Self::V6 { inner, .. } => inner.chunk_hashes(),
+            Self::Protected { inner, .. } => inner.chunk_hashes(),
+            _ => None,
+        }
+    }
+
+    /// Return the chunk size in bytes, if declared by the manifest.
+    pub fn chunk_size(&self) -> Option<u32> {
+        match self {
+            Self::V2(m) => Some(m.chunk_size),
+            Self::V3(m) => Some(m.v2.chunk_size),
+            Self::V4(m) => Some(m.v3.v2.chunk_size),
+            Self::V6 { inner, .. } => inner.chunk_size(),
+            Self::Protected { inner, .. } => inner.chunk_size(),
+            Self::V1(_) => None,
         }
     }
 
     pub fn name(&self) -> &str {
         match self {
             AnyManifest::Protected { inner, .. } => inner.name(),
+            AnyManifest::V6 { inner, .. } => inner.name(),
             AnyManifest::V1(m) => &m.name,
             AnyManifest::V2(m) => &m.name,
             AnyManifest::V3(m) => &m.v2.name,
@@ -360,6 +560,7 @@ impl AnyManifest {
     pub fn size(&self) -> u64 {
         match self {
             AnyManifest::Protected { inner, .. } => inner.size(),
+            AnyManifest::V6 { inner, .. } => inner.size(),
             AnyManifest::V1(m) => m.size,
             AnyManifest::V2(m) => m.size,
             AnyManifest::V3(m) => m.v2.size,
@@ -369,6 +570,7 @@ impl AnyManifest {
     pub fn mime(&self) -> &str {
         match self {
             AnyManifest::Protected { inner, .. } => inner.mime(),
+            AnyManifest::V6 { inner, .. } => inner.mime(),
             AnyManifest::V1(m) => &m.mime,
             AnyManifest::V2(m) => &m.mime,
             AnyManifest::V3(m) => &m.v2.mime,
@@ -378,6 +580,7 @@ impl AnyManifest {
     pub fn file_conv(&self) -> ConversationId {
         match self {
             AnyManifest::Protected { inner, .. } => inner.file_conv(),
+            AnyManifest::V6 { inner, .. } => inner.file_conv(),
             AnyManifest::V1(m) => m.file_conv,
             AnyManifest::V2(m) => m.file_conv,
             AnyManifest::V3(m) => m.v2.file_conv,
@@ -387,6 +590,7 @@ impl AnyManifest {
     pub fn chunk_count(&self) -> u32 {
         match self {
             AnyManifest::Protected { inner, .. } => inner.chunk_count(),
+            AnyManifest::V6 { inner, .. } => inner.chunk_count(),
             AnyManifest::V1(m) => m.chunk_count,
             AnyManifest::V2(m) => m.chunk_count,
             AnyManifest::V3(m) => m.v2.chunk_count,
@@ -396,6 +600,7 @@ impl AnyManifest {
     pub fn checksum(&self) -> [u8; 32] {
         match self {
             AnyManifest::Protected { inner, .. } => inner.checksum(),
+            AnyManifest::V6 { inner, .. } => inner.checksum(),
             AnyManifest::V1(m) => m.checksum,
             AnyManifest::V2(m) => m.checksum,
             AnyManifest::V3(m) => m.v2.checksum,
@@ -407,6 +612,7 @@ impl AnyManifest {
     pub fn kind(&self) -> Option<FileKind> {
         match self {
             AnyManifest::Protected { inner, .. } => inner.kind(),
+            AnyManifest::V6 { inner, .. } => inner.kind(),
             AnyManifest::V1(_) | AnyManifest::V2(_) => None,
             AnyManifest::V3(m) => Some(m.kind),
             AnyManifest::V4(m) => Some(m.v3.kind),
@@ -424,6 +630,15 @@ pub fn open_chunk_for(
 ) -> Result<Vec<u8>, FileError> {
     match manifest {
         AnyManifest::Protected { inner, .. } => open_chunk_for(inner, index, ciphertext),
+        AnyManifest::V6 { inner, mode, .. } => {
+            if mode.is_encrypted() {
+                open_chunk_for(inner, index, ciphertext)
+            } else {
+                // Raw mode: ciphertext IS the plaintext. Verify against chunk_hashes.
+                verify_raw_chunk(inner, index, ciphertext)?;
+                Ok(ciphertext.to_vec())
+            }
+        }
         AnyManifest::V1(m) => open_chunk(&m.key(), ciphertext),
         AnyManifest::V2(m) => open_chunk_v2(m, index, ciphertext),
         AnyManifest::V3(m) => open_chunk_v2(&m.v2, index, ciphertext),
@@ -447,6 +662,28 @@ pub fn open_chunk_for(
             Ok(plaintext)
         }
     }
+}
+
+/// Verify a raw (unencrypted) chunk against the per-chunk hash in the inner manifest.
+fn verify_raw_chunk(manifest: &AnyManifest, index: u32, data: &[u8]) -> Result<(), FileError> {
+    // Extract chunk_hashes from the inner v2/v3 manifest.
+    let hashes = match manifest {
+        AnyManifest::V2(m) => &m.chunk_hashes,
+        AnyManifest::V3(m) => &m.v2.chunk_hashes,
+        // V4 omits per-chunk hashes; raw mode requires V3 inner manifest.
+        _ => {
+            return Err(FileError::Malformed(
+                "raw mode requires v3 inner manifest with chunk hashes".into(),
+            ));
+        }
+    };
+    let expected = hashes
+        .get(index as usize)
+        .ok_or(FileError::ChunkHashMismatch(index))?;
+    if &chunk_hash(data) != expected {
+        return Err(FileError::ChunkHashMismatch(index));
+    }
+    Ok(())
 }
 
 /// Open + verify a v2-style chunk (shared by the v2 and v3 manifest paths).
@@ -540,6 +777,29 @@ mod tests {
             chunk_hashes,
         };
         (manifest, chunks)
+    }
+
+    #[test]
+    fn verified_range_manifest_binds_an_author_and_preserves_legacy_mode_decode() {
+        let (mut v2, _) = seal_file_v2(b"file body");
+        v2.chunk_hashes.clear();
+        let v6 = FileManifestV6 {
+            inner: FileManifestV4 {
+                v3: FileManifestV3 {
+                    image_dimensions: None,
+                    v2,
+                    kind: FileKind::File,
+                },
+            }
+            .encode(),
+            mode: TransferMode::PlainTcp,
+        };
+        let legacy = decode_manifest(&v6.encode()).unwrap();
+        let verified = decode_manifest(&v6.encode_verified_ranges(&[42; 32])).unwrap();
+        assert_eq!(legacy.transfer_mode(), verified.transfer_mode());
+        assert_eq!(legacy.file_conv(), verified.file_conv());
+        assert_eq!(legacy.range_author(), None);
+        assert_eq!(verified.range_author(), Some([42; 32]));
     }
 
     #[test]

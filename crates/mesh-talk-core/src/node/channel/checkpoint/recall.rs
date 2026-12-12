@@ -40,7 +40,7 @@ impl ChannelCheckpointStore {
                 c.execute("DELETE FROM channel_recall_dependencies WHERE channel=?1 AND event IN (SELECT event FROM channel_recall_dependencies WHERE channel=?1 AND target=?2 ORDER BY event LIMIT 64)",params![source.channel.as_bytes().as_slice(),&target])?;
                 c.execute("DELETE FROM channel_recall_wakes WHERE channel=?1 AND target=?2 AND NOT EXISTS(SELECT 1 FROM channel_recall_dependencies WHERE channel=?1 AND target=?2)",params![source.channel.as_bytes().as_slice(),target])?;
             }
-            let ids=pending::read_page(c,"SELECT p.event,e.stored_bytes FROM channel_pending p INDEXED BY channel_pending_new JOIN retained_events e ON e.domain=?1 AND e.id=p.event WHERE p.channel=?2 AND p.kind=?3 AND p.reason=0 AND p.admitted=1 ORDER BY p.ordinal,p.event LIMIT 64",params![b"MeshPartEventsV1".as_slice(),source.channel.as_bytes().as_slice(),EventKind::Delete as i64])?;
+            let ids=pending::read_page(c,"SELECT p.event,e.encoded_bytes FROM channel_pending p INDEXED BY channel_pending_new JOIN retained_events e ON e.domain=?1 AND e.id=p.event WHERE p.channel=?2 AND p.kind=?3 AND p.reason=0 AND p.admitted=1 ORDER BY p.ordinal,p.event LIMIT 64",params![b"MeshPartEventsV1".as_slice(),source.channel.as_bytes().as_slice(),EventKind::Delete as i64])?;
             let queued:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM channel_recall_wakes WHERE channel=?1)",[source.channel.as_bytes().as_slice()],|r|r.get(0))?;
             Ok(pending::PendingChannelPage{more_work:!ids.is_empty() || queued,ids})
         })

@@ -1,0 +1,98 @@
+/* Map the viewer's presentation tokens to the public site palette. */
+:root[data-preset="classic"] {
+  --bg: var(--ink);
+  --grid: var(--line);
+  --canvas-dot: color-mix(in srgb, var(--signal) 13%, transparent);
+  --text: var(--paper);
+  --text-muted: var(--muted);
+  --text-faint: var(--faint);
+  --panel: var(--ink-2);
+  --panel-border: var(--line);
+  --lane-fill: color-mix(in srgb, var(--ink-2) 75%, transparent);
+  --lane-stroke: var(--line-2);
+  --mask: var(--ink-2);
+  --arrow-emphasis: var(--signal);
+  --backend-stroke: var(--signal);
+  --backend-fill: color-mix(in srgb, var(--signal) 12%, var(--ink-2));
+  --toolbar-bg: var(--ink-2);
+  --toolbar-border: var(--line);
+  --toolbar-text: var(--paper);
+  --toolbar-hover: var(--ink-3);
+  --toolbar-menu-bg: var(--ink-2);
+}
+
+:root[data-theme="light"] {
+  --ink: var(--reader-ink);
+  --ink-2: var(--reader-ink-2);
+  --ink-3: var(--reader-ink-3);
+  --line: var(--reader-line);
+  --line-2: var(--reader-line-2);
+  --paper: var(--reader-paper);
+  --muted: var(--reader-muted);
+  --faint: var(--reader-faint);
+  --signal: var(--reader-signal);
+  --signal-2: var(--reader-signal-2);
+}
+
+body.mesh-diagram {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--body);
+  padding-inline: var(--pad);
+}
+
+.mesh-diagram .header h1 {
+  font-family: var(--display);
+  letter-spacing: -0.045em;
+}
+
+.mesh-diagram .header .pulse-dot {
+  display: none;
+}
+
+.mesh-diagram-nav {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.5rem 1.5rem;
+  max-width: var(--archify-reader-width, var(--maxw));
+  margin: 0 auto clamp(1rem, 3vw, 2rem);
+  padding-block-end: 0.85rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.mesh-diagram-nav a {
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.mesh-diagram-nav > a {
+  color: var(--paper);
+  font: 700 1.15rem / 1.4 var(--display);
+}
+
+.mesh-diagram-nav a:hover,
+.mesh-diagram-nav a:focus-visible {
+  color: var(--signal);
+}
+
+html[data-present="true"] .mesh-diagram-nav {
+  display: none;
+}
+
+html:not([data-present="true"]) .mesh-diagram .toolbar {
+  position: static;
+  justify-content: flex-end;
+  max-width: var(--archify-reader-width, var(--maxw));
+  margin-inline: auto;
+}
+
+html:not([data-present="true"]):not([data-embed="true"]) .mesh-diagram .header {
+  padding-inline-end: 0;
+}
+
+html:not([data-present="true"]):not([data-embed="true"])
+  .mesh-diagram
+  .diagram-container {
+  padding-block-end: 4.25rem;
+}

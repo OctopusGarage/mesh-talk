@@ -146,6 +146,15 @@ pub(crate) fn spawn_node_runtime<R: tauri::Runtime>(
         .await
         {
             Ok(runtime) => {
+                // The conservative default remains effective if startup loses
+                // its session, settings revision, or unlocked authority.
+                let _ = crate::settings::prepare_origin_for_publication(
+                    &runtime.handle(),
+                    &authority,
+                    &integration_state,
+                    &app_handle.state::<crate::settings::SettingsState>(),
+                )
+                .await;
                 let _ = authority.current(|_| {
                     if runtime
                         .handle()

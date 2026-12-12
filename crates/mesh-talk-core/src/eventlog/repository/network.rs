@@ -79,6 +79,16 @@ pub(crate) struct HistorySyncBinding {
     scope: Option<(i64, i64, i64)>,
 }
 
+impl HistorySyncBinding {
+    /// A freshly staged conversation has exactly one committed revision per
+    /// append and has never undergone retirement or destructive maintenance.
+    pub(crate) fn fresh_appends(&self, count: u64) -> bool {
+        self.scope.is_some_and(|(revision, epoch, lifecycle)| {
+            epoch == 0 && lifecycle == 0 && u64::try_from(revision) == Ok(count)
+        })
+    }
+}
+
 impl EventRepository {
     /// Physical changes to this scope invalidate a pending dependency repair.
     /// Ordinary appends and compaction in other conversations leave it usable.
@@ -218,7 +228,7 @@ impl EventRepository {
             .next()?
             .ok_or_else(|| corrupt("network selected header disappeared"))?;
         let header = read_header(row)?;
-        if size(row, 12)? != header.stored_bytes {
+        if size(row, 12)? != size(row, 11)? {
             return Err(corrupt("stored event length disagrees with body"));
         }
         Ok(header)

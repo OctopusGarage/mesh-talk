@@ -280,7 +280,7 @@ function BackupDialog({
           {t("recovery.createBackup")}
         </Button>
       </DialogTrigger>
-      <DialogContent className="flex max-h-[min(42rem,calc(100vh-2rem))] max-w-lg flex-col gap-0 overflow-hidden p-0">
+      <DialogContent className="flex max-h-[min(42rem,calc(100vh-2rem))] max-w-lg flex-col gap-0 overflow-clip p-0">
         <DialogHeader className="shrink-0 p-6 pb-4">
           <DialogTitle>{t("recovery.createBackup")}</DialogTitle>
           <DialogDescription>{t("recovery.simpleIntro")}</DialogDescription>

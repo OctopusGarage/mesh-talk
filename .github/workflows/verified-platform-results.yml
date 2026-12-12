@@ -1,0 +1,35 @@
+name: Verify PR platform results
+
+on:
+  workflow_call:
+    inputs:
+      profile:
+        required: true
+        type: string
+    outputs:
+      sources:
+        value: ${{ jobs.lookup.outputs.sources }}
+
+jobs:
+  lookup:
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    outputs:
+      sources: ${{ steps.verify.outcome == 'success' && steps.verify.outputs.sources || '{}' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: verify
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          REUSE_MODE: ${{ vars.MAIN_CI_REUSE }}
+          PROFILE: ${{ inputs.profile }}
+        run: node scripts/ci/verified-platform-results.mjs "$PROFILE"

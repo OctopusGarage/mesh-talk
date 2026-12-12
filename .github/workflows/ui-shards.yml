@@ -9,11 +9,11 @@ on:
         description: JSON array of hosted runner labels
       shards:
         type: string
-        default: '[1,2,3,4]'
+        default: '[1,2,3,4,5,6,7,8]'
         description: Complete ordered partition identifiers
       shard_total:
         type: number
-        default: 4
+        default: 8
         description: Full-suite partition count for every requested OS
       timeout_minutes:
         type: number
@@ -23,20 +23,24 @@ on:
         type: number
         default: 4
         description: Maximum concurrent full-suite shard runners
+      runner_overrides:
+        type: string
+        default: '{}'
+        description: Optional JSON object mapping OS labels to runner labels
 
 permissions:
   contents: read
 
 jobs:
   e2e:
-    name: Full UI regression (${{ matrix.os }}, shard ${{ matrix.shard }}/${{ inputs.shard_total }})
+    name: Full UI regression (shard ${{ matrix.shard }}/${{ inputs.shard_total }})
     strategy:
       fail-fast: false
       max-parallel: ${{ inputs.max_parallel }}
       matrix:
         os: ${{ fromJSON(inputs.operating_systems) }}
         shard: ${{ fromJSON(inputs.shards) }}
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ fromJSON(inputs.runner_overrides || '{}')[matrix.os] || matrix.os }}
     timeout-minutes: ${{ inputs.timeout_minutes }}
     defaults:
       run:
@@ -79,6 +83,16 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS "$(command -v node)" ../scripts/ci/ubuntu-apt-source.mjs
+      - name: Restore Chromium shell cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/ms-playwright
+            ~/Library/Caches/ms-playwright
+            ~\AppData\Local\ms-playwright
+          key: playwright-chromium-shell-${{ runner.os }}-${{ hashFiles('frontend/package-lock.json') }}
+          restore-keys: |
+            playwright-chromium-shell-${{ runner.os }}-
       - name: Install Playwright browser
         run: npx playwright install --with-deps --only-shell chromium
       # Fresh browser contexts repeatedly load Vite's module graph. Windows'
@@ -106,6 +120,8 @@ jobs:
         run: node ../scripts/evals/chromium-evidence.mjs extract full-results.json eval-results/chromium-shard
         env:
           CHROMIUM_SHARD: ${{ matrix.shard }}
+          CHROMIUM_OS: ${{ matrix.os }}
+          CHROMIUM_TOTAL: ${{ inputs.shard_total }}
       - name: Upload portable shard evidence
         uses: actions/upload-artifact@v7
         with:

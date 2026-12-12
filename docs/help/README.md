@@ -13,6 +13,7 @@ and the technical [documentation map](../README.md).
 | Your task                               | Guide                                                |
 | --------------------------------------- | ---------------------------------------------------- |
 | Understand capabilities and limitations | [About Mesh-Talk](topics/about-mesh-talk.md)         |
+| Keep an office chatting without internet | [Offline office setup](topics/offline-office.md)     |
 | Get started                             | [Start using Mesh-Talk](topics/first-run.md)         |
 | Change your name or avatar              | [Profile](topics/profile.md)                         |
 | Find another person                     | [Find people on your network](topics/find-people.md) |

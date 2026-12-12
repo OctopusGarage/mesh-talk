@@ -1,0 +1,224 @@
+.gallery-wrap {
+  width: min(100% - 2 * var(--pad), 64rem);
+  margin-inline: auto;
+}
+
+.gallery-header {
+  border-bottom: 1px solid var(--line);
+}
+
+.gallery-header .gallery-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1.5rem;
+  padding-block: 1rem;
+}
+
+.gallery-header nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+}
+
+.gallery-header a {
+  color: var(--paper);
+  text-decoration: none;
+}
+
+.gallery-brand {
+  font-family: var(--display);
+  font-size: 1.2rem;
+  font-weight: 700;
+}
+
+.gallery-intro {
+  padding-block: clamp(3rem, 9vw, 7rem) clamp(2rem, 5vw, 3.5rem);
+}
+
+.gallery-intro h1 {
+  margin: 0;
+  font: 650 clamp(2.75rem, 8vw, 6rem) / 1 var(--display);
+  letter-spacing: -0.06em;
+}
+
+.gallery-intro p {
+  max-width: 38rem;
+  margin: 1.25rem 0 0;
+  color: var(--muted);
+  font-size: clamp(1.05rem, 2vw, 1.25rem);
+}
+
+.diagram-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  margin: 0;
+  padding: 1px;
+  background: var(--line);
+  border-radius: 1rem;
+  overflow: hidden;
+  list-style: none;
+}
+
+.diagram-grid li:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+
+.diagram-grid a {
+  display: block;
+  height: 100%;
+  padding: clamp(1.25rem, 4vw, 2.5rem);
+  background: var(--ink-2);
+  color: var(--paper);
+  text-decoration: none;
+}
+
+.diagram-grid a:hover,
+.diagram-grid a:focus-visible {
+  background: var(--ink-3);
+}
+
+.diagram-grid a:focus-visible {
+  outline-offset: -4px;
+}
+
+.diagram-grid h4 {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 1rem;
+  margin: 0 0 0.55rem;
+  font: 600 clamp(1.2rem, 3vw, 1.75rem) / 1.15 var(--display);
+  letter-spacing: -0.03em;
+}
+
+.diagram-grid h4 span,
+.gallery-reference a {
+  color: var(--signal);
+}
+
+.diagram-grid p {
+  max-width: 31ch;
+  margin: 0;
+  color: var(--muted);
+}
+
+.gallery-reference {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+  margin-block: 2rem 4rem;
+}
+
+@media (max-width: 42rem) {
+  .diagram-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.gallery-topics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.5rem;
+}
+
+.gallery-topics a {
+  color: var(--signal);
+}
+
+.diagram-section {
+  margin-block-start: clamp(2.5rem, 6vw, 4rem);
+}
+
+.diagram-section > h2 {
+  margin: 0 0 1rem;
+  font: 600 clamp(1.4rem, 4vw, 2.1rem) / 1.2 var(--display);
+  letter-spacing: -0.035em;
+}
+
+.gallery-levels {
+  padding-block-end: 1rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.overview-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1.5rem;
+  padding: clamp(1.5rem, 5vw, 3.25rem);
+  border: 1px solid var(--line-2);
+  border-radius: 1rem;
+  background: var(--ink-2);
+  color: var(--paper);
+  text-decoration: none;
+}
+
+.overview-card:hover {
+  border-color: var(--signal);
+}
+
+.overview-card h2 {
+  margin: 0;
+  font: 650 clamp(1.9rem, 5vw, 3rem) / 1.1 var(--display);
+  letter-spacing: -0.045em;
+}
+
+.overview-card p {
+  max-width: 38ch;
+  margin: 0.85rem 0 0;
+  color: var(--muted);
+}
+
+.overview-action {
+  color: var(--signal);
+  font-weight: 650;
+}
+
+.highlight-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(1.25rem, 4vw, 3rem);
+}
+
+.highlight-grid ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.highlight-grid a {
+  display: grid;
+  gap: 0.15rem;
+  padding: 0.85rem 0.75rem;
+  border-bottom: 1px solid var(--line);
+  color: var(--paper);
+  text-decoration: none;
+}
+
+.highlight-grid a:hover strong {
+  color: var(--signal);
+}
+
+.highlight-grid a span {
+  color: var(--muted);
+}
+
+.highlight-grid h3,
+.diagram-series > h3 {
+  margin: 0 0 0.8rem;
+  font: 600 clamp(1.15rem, 3vw, 1.5rem) / 1.25 var(--display);
+}
+
+.diagram-series {
+  margin-block-start: 2rem;
+}
+
+@media (max-width: 42rem) {
+  .highlight-grid {
+    grid-template-columns: 1fr;
+  }
+}

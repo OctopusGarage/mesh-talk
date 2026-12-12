@@ -82,6 +82,8 @@ it("offers an explicit request for not-yet-decided authorization", async () => {
   expect(mocks.request).not.toHaveBeenCalled();
   expect(host.textContent).toContain("Click Allow notifications here first");
   expect(host.textContent).not.toContain("Notifications → Mesh-Talk");
+  await click("Open system settings");
+  expect(mocks.openSettings).toHaveBeenCalledOnce();
   await click("Allow notifications");
   expect(mocks.request).toHaveBeenCalledOnce();
   expect(host.textContent).toContain("Notifications are blocked");
@@ -103,4 +105,17 @@ it("shows honest manual guidance when a desktop cannot verify permission", async
       (item) => item.textContent === "Open system settings",
     ),
   ).toBe(false);
+});
+
+it("shows recovery when a request completes without a permission decision", async () => {
+  const prompt = { ...denied, status: "prompt" as const };
+  useNotificationPermission.setState({ permission: prompt });
+  mocks.check.mockResolvedValue(prompt);
+  mocks.request.mockResolvedValue(prompt);
+  await render();
+  await click("Allow notifications");
+  expect(host.textContent).toContain("System Settings → Notifications");
+  expect(host.textContent).toContain("reopen Mesh-Talk from Applications");
+  await click("Open system settings");
+  expect(mocks.openSettings).toHaveBeenCalledOnce();
 });

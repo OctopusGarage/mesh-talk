@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { percentile, summarizeRun, buildReport, readPages, collectReport } from "../ci/timing-report.mjs";
+import { percentile, summarizeRun, buildReport, readPages, collectReport, mainPushHistory } from "../ci/timing-report.mjs";
 
 const stamp = seconds => new Date(Date.UTC(2026, 0, 1) + seconds * 1000).toISOString();
 const run = (overrides = {}) => ({ id: 1, workflow_id: 10, name: "CI", event: "pull_request", head_sha: "a".repeat(40), run_attempt: 1, status: "completed", conclusion: "success", created_at: stamp(0), updated_at: stamp(120), ...overrides });
@@ -98,4 +98,32 @@ test("a cancelled job with no runner or steps contributes dispatch time only", (
   assert.equal(observed.tail.name, "job-1");
   const assigned = summarizeRun({ ...run(), jobs: [{ ...queued, runner_id: 12, runner_name: "runner" }] });
   assert.equal(assigned.executionSeconds, 1427);
+});
+
+test("main push history records the first failure and retry even if the third attempt passes", async () => {
+  const sha = "a".repeat(40);
+  const parent = "b".repeat(40);
+  const base = run({ head_sha: sha, head_branch: "main", event: "push" });
+  const latest = { ...base, run_attempt: 3, updated_at: stamp(1200) };
+  const get = async endpoint => {
+    if (endpoint.includes("head_sha=" + sha)) return { total_count: 1, workflow_runs: [latest] };
+    if (endpoint.endsWith("/attempts/1")) return { ...base, conclusion: "failure" };
+    if (endpoint.endsWith("/attempts/2")) return { ...base, run_attempt: 2, run_started_at: stamp(900) };
+    if (endpoint.endsWith("/git/commits/" + sha)) return { sha, parents: [{ sha: parent }] };
+    if (endpoint.includes("head_sha=" + parent)) return { total_count: 0, workflow_runs: [] };
+    assert.fail(endpoint);
+  };
+  const [retried, missing] = await mainPushHistory("o/r", sha, 2, get);
+  assert.equal(retried.retryDelaySeconds, 780);
+  assert.equal(retried.firstPass, false);
+  assert.equal(retried.timeToGreenSeconds, 1200);
+  assert.equal(missing.firstPass, null);
+  assert.equal(missing.timeToGreenSeconds, null);
+  const pending = { ...base, status: "queued", conclusion: null };
+  const [partial] = await mainPushHistory("o/r", sha, 1, async () => ({
+    total_count: 2, workflow_runs: [pending, { ...base, id: 2, conclusion: "failure" }],
+  }));
+  assert.equal(partial.firstPass, false);
+  assert.equal(partial.retryDelaySeconds, null);
+  assert.equal(partial.timeToGreenSeconds, null);
 });

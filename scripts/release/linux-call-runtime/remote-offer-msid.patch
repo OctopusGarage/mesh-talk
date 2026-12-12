@@ -1,0 +1,41 @@
+--- a/Source/WebCore/Modules/mediastream/gstreamer/GStreamerMediaEndpoint.cpp
++++ b/Source/WebCore/Modules/mediastream/gstreamer/GStreamerMediaEndpoint.cpp
+@@ -677,2 +677,2 @@
+-void GStreamerMediaEndpoint::linkOutgoingSources(GstSDPMessage* sdpMessage)
++void GStreamerMediaEndpoint::linkOutgoingSources(GstSDPMessage* sdpMessage, bool isRemoteOffer)
+ {
+@@ -702,2 +702,19 @@
+         GST_DEBUG_OBJECT(m_pipeline.get(), "Looking-up outgoing source with msid %s in %zu unlinked sources", msid.utf8(), m_unlinkedOutgoingSources.size());
++        // An offer names the remote sender. A single local source and a single
++        // matching m-line have an unambiguous association without that identifier.
++        bool uniqueRemoteOfferSlot = false;
++        if (isRemoteOffer) {
++            unsigned matchingLines = 0;
++            for (unsigned j = 0; j < totalMedias; ++j) {
++                auto* section = gst_sdp_message_get_media(sdpMessage, j);
++                if (StringView::fromLatin1(gst_sdp_media_get_media(section)) == mediaType)
++                    ++matchingLines;
++            }
++            unsigned matchingSources = 0;
++            for (auto& source : m_unlinkedOutgoingSources) {
++                if (source->type() == sourceType)
++                    ++matchingSources;
++            }
++            uniqueRemoteOfferSlot = matchingLines == 1 && matchingSources == 1;
++        }
+         m_unlinkedOutgoingSources.removeFirstMatching([&, msid = String(msid.span())](auto& source) -> bool {
+@@ -709,3 +726,3 @@
+                 auto sourceMsid = makeString(source->mediaStreamID(), ' ', track->id());
+-                if (!msid.isEmpty() && sourceMsid != msid) {
++                if (!uniqueRemoteOfferSlot && !msid.isEmpty() && sourceMsid != msid) {
+                     GST_DEBUG_OBJECT(pipeline(), "Un-matched outgoing source msid: %s", sourceMsid.utf8().data());
+@@ -962,3 +979,3 @@
+         // Make sure each outgoing media source is configured using the proposed codec and linked to webrtcbin.
+-        linkOutgoingSources(sdpMessage.get());
++        linkOutgoingSources(sdpMessage.get(), description.type() == RTCSdpType::Offer);
+     }
+--- a/Source/WebCore/Modules/mediastream/gstreamer/GStreamerMediaEndpoint.h
++++ b/Source/WebCore/Modules/mediastream/gstreamer/GStreamerMediaEndpoint.h
+@@ -191,1 +191,1 @@
+-    void linkOutgoingSources(GstSDPMessage*);
++    void linkOutgoingSources(GstSDPMessage*, bool isRemoteOffer = false);

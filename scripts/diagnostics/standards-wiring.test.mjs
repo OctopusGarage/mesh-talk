@@ -105,6 +105,15 @@ test(
       join(root, "scripts/build-retention.py"),
       'import subprocess, sys\nsys.exit(subprocess.call(sys.argv[sys.argv.index("--") + 1:]))\n',
     );
+    const expectedCommands = [["dev"], ["build"]];
+    if (process.platform === "darwin") {
+      mkdirSync(join(root, "scripts/release"));
+      writeFileSync(
+        join(root, "scripts/release/package-app.sh"),
+        [`printf '["%s","%s"]\\n' "$1" "$2" >> "$MESH_DEV_COMMAND_LOG"`, 'exit "${MESH_FIXTURE_VERIFY_STATUS:-0}"', ""].join("\n"),
+      );
+      expectedCommands.push(["verify-macos-app", "target/release/bundle/macos/mesh-talk.app"]);
+    }
     const env = {
       ...process.env,
       PATH: `${bin}:${process.env.PATH}`,
@@ -120,8 +129,17 @@ test(
     }
     assert.deepEqual(
       readFileSync(log, "utf8").trim().split("\n").map(JSON.parse),
-      [["dev"], ["build"]],
+      expectedCommands,
     );
+    if (process.platform === "darwin") {
+      const rejected = spawnSync("make", ["tauri-build"], {
+        cwd: root,
+        env: { ...env, MESH_FIXTURE_VERIFY_STATUS: "23" },
+        encoding: "utf8",
+      });
+      assert.notEqual(rejected.status, 0);
+      assert.match(rejected.stderr, /Error 23/);
+    }
   },
 );
 
@@ -138,7 +156,7 @@ test("Health Linux owns full-source standards after dependencies", () => {
   assert.ok(gate, "full-source standards must have one canonical Health gate");
   assert.match(
     gate,
-    /if: \$\{\{ steps\.scope\.outputs\.full == 'true' && \(runner\.os == 'Linux'\) \}\}/u,
+    /if: \$\{\{ steps\.scope\.outputs\.full == 'true' && env\.VERIFIED_SOURCE == '' && \(runner\.os == 'Linux'\) \}\}/u,
   );
   assert.match(
     gate,

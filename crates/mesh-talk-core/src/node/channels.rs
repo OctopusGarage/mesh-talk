@@ -4733,7 +4733,7 @@ impl Node {
                                         Err(super::session::SessionError::NoProgress) => {
                                             "control_fanout_round_failed kind=no_progress"
                                         }
-                                        Err(super::session::SessionError::ResourceUnavailable) => {
+                                        Err(super::session::SessionError::ResourceUnavailable | super::session::SessionError::ShortCustodyUnsupported) => {
                                             "control_fanout_round_failed kind=resource_unavailable"
                                         }
                                     }
@@ -5024,7 +5024,8 @@ impl Node {
                             Err(
                                 super::session::SessionError::Serialization(_)
                                 | super::session::SessionError::UnexpectedMessage
-                                | super::session::SessionError::ResourceUnavailable,
+                                | super::session::SessionError::ResourceUnavailable
+                                | super::session::SessionError::ShortCustodyUnsupported,
                             ) => super::work_observation::reason::CHANNEL_SYNC_PROTOCOL_FAILED,
                         };
                         node.observe_mailbox_work(reason, None);
@@ -6103,6 +6104,29 @@ mod fanout_tests {
         }
     }
 
+    async fn retry_control_metadata_setup<T, F>(mut operation: impl FnMut() -> F) -> T
+    where
+        F: std::future::Future<Output = Result<T, NodeError>>,
+    {
+        loop {
+            if let Some(value) = control_metadata_setup_value(operation().await) {
+                return value;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn accept_owner_metadata_setup_retries_stale_operation_until_ready() {
+        let mut responses = [Err(NodeError::Log(LogError::StaleCursor)), Ok(42)].into_iter();
+        let value = retry_control_metadata_setup(|| {
+            std::future::ready(responses.next().expect("unexpected extra attempt"))
+        })
+        .await;
+        assert_eq!(value, 42);
+        assert!(responses.next().is_none());
+    }
+
     #[test]
     fn accept_owner_metadata_setup_preserves_ready_and_explicitly_stale_results() {
         assert_eq!(control_metadata_setup_value(Ok(())), Some(()));
@@ -6130,6 +6154,42 @@ mod fanout_tests {
     #[should_panic(expected = "control metadata setup failed:")]
     fn accept_owner_metadata_setup_rejects_revision_conflict() {
         control_metadata_setup_value::<()>(Err(NodeError::RequestConflict));
+    }
+
+    fn fixture_accept_ids(node: &Node, group: ConversationId) -> Result<Vec<EventId>, NodeError> {
+        Ok(node
+            .log
+            .lock()
+            .unwrap()
+            .events(&group)?
+            .into_iter()
+            .filter(|event| {
+                event.kind == EventKind::ChannelAccept
+                    && event.author.ed25519_pub() == &node.identity.public().ed25519_pub
+            })
+            .map(|event| event.id)
+            .collect())
+    }
+
+    async fn accept_fixture_invitation(node: &Arc<Node>, group: ConversationId) {
+        retry_control_metadata_setup(|| async {
+            // Acceptance can return StaleCursor during the read after commit.
+            // Recover that exact signed event before considering another write.
+            let accepts = fixture_accept_ids(node, group)?;
+            match accepts.as_slice() {
+                [] => node.accept_channel_invite(group).await?,
+                [event] => {
+                    node.await_channel_metadata(group).await?;
+                    let projection = node.account_group_projection(group)?;
+                    assert!(projection.is_authorized(*event)?);
+                    node.distribute_channel(group, &node.channel_members(group))
+                        .await;
+                }
+                _ => panic!("fixture authored duplicate accept events"),
+            }
+            Ok(())
+        })
+        .await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -6176,22 +6236,17 @@ mod fanout_tests {
         ];
         let phase = std::cell::Cell::new("invitation setup");
         let outcome = std::panic::AssertUnwindSafe(async {
-            tokio::time::timeout(Duration::from_secs(20), async {
+            let group = tokio::time::timeout(Duration::from_secs(20), async {
                 let group = nodes[0].create_channel_invited("settled duplex controls", vec![nodes[1].identity.public()]).await.unwrap();
                 settle_group_metadata(&nodes[1], group);
-                nodes[1].accept_channel_invite(group).await.unwrap();
+                accept_fixture_invitation(&nodes[1], group).await;
                 for node in &nodes {
-                    node.set_channel_replica_enabled(group, true).await.unwrap();
+                    retry_control_metadata_setup(|| node.set_channel_replica_enabled(group, true)).await;
                 }
                 // Both real parents can advance this source between preparation
                 // and its guarded append. Retry only that precommit rejection
                 // inside the original shared twenty-second fixture deadline.
-                loop {
-                    if control_metadata_setup_value(nodes[0].set_channel_announcement_if(group, Some("signed metadata before observation"), None, |commit| commit()).await).is_some() {
-                        break;
-                    }
-                    tokio::time::sleep(Duration::from_millis(10)).await;
-                }
+                retry_control_metadata_setup(|| nodes[0].set_channel_announcement_if(group, Some("signed metadata before observation"), None, |commit| commit())).await;
                 phase.set("authenticated duplex warmup");
                 // Explicit authenticated warmup is not the measured oracle: each
                 // full parent must serve the real session in both directions.
@@ -6287,10 +6342,17 @@ mod fanout_tests {
                 assert_eq!(before.iter().map(|row| row.0).collect::<Vec<_>>(), after.iter().map(|row| row.0).collect::<Vec<_>>(), "source movement indicates unfinished catch-up rather than a qualified unchanged-source replay regression");
                 let wake_reasons: Vec<_> = probes.iter().map(|probe| probe.wake_reasons.lock().unwrap().clone()).collect();
                 assert_eq!(after, before, "successful retained controls must settle across two full authenticated parents before sparse repair: wake_reasons={wake_reasons:?}");
+                group
             }).await.unwrap_or_else(|_| {
                 let wake_reasons: Vec<_> = probes.iter().map(|probe| probe.wake_reasons.lock().unwrap().clone()).collect();
                 panic!("real two-parent control fixture must finish within its bounded protocol window: phase={} wake_reasons={wake_reasons:?}", phase.get());
             });
+            // Re-enter setup after the quiet-window oracle with a committed accept.
+            let signed = fixture_accept_ids(&nodes[1], group).unwrap();
+            assert_eq!(signed.len(), 1);
+            tokio::time::timeout(Duration::from_secs(10), accept_fixture_invitation(&nodes[1], group))
+                .await.expect("committed invitation recovery must finish");
+            assert_eq!(fixture_accept_ids(&nodes[1], group).unwrap(), signed);
         }).catch_unwind().await;
         for (node, worker) in nodes.iter().zip(workers) {
             stop_control_retry_owner(node, worker).await;

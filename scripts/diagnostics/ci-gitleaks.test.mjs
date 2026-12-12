@@ -13,7 +13,7 @@ const owner = fileURLToPath(new URL("../ci-gitleaks.sh", import.meta.url));
 const posixFixture = { skip: process.platform === "win32" ? "Linux scanner uses POSIX executable and archive fixtures; workflow policy is checked on every platform" : false };
 const canonical = "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb";
 
-async function fixture(t, { mode = "success", version = "8.30.1", scanStatus = 0, wrongDigest = false, linked = false } = {}) {
+async function fixture(t, { mode = "success", version = "8.30.1", scanStatus = 0, controlStatus = 42, wrongDigest = false, linked = false } = {}) {
   const directory = await realpath(await mkdtemp(path.join(tmpdir(), "mesh gitleaks 'quoted'-")));
   t.after(() => removeCliFixture(directory));
   const bin = path.join(directory, "bin"), payload = path.join(directory, "payload"), scratch = path.join(directory, "scratch");
@@ -24,9 +24,9 @@ async function fixture(t, { mode = "success", version = "8.30.1", scanStatus = 0
   const scannerBody = `#!/usr/bin/env node
 import fs from 'node:fs';
 const args=process.argv.slice(2);
-fs.appendFileSync(process.env.FIXTURE_EVENTS,JSON.stringify({kind:args[0]==='version'?'version':'scan',args,cwd:process.cwd()})+'\\n');
+fs.appendFileSync(process.env.FIXTURE_EVENTS,JSON.stringify({kind:args[0]==='version'?'version':args[0]==='dir'?'control':'scan',args,cwd:process.cwd()})+'\\n');
 if(args[0]==='version'){console.log(process.env.FIXTURE_VERSION);}
-else process.exitCode=Number(process.env.FIXTURE_SCAN_STATUS);
+else process.exitCode=Number(args[0]==='dir'?process.env.FIXTURE_CONTROL_STATUS:process.env.FIXTURE_SCAN_STATUS);
 `;
   if (linked) {
     await executable(path.join(payload, "other"), scannerBody);
@@ -85,7 +85,7 @@ fs.appendFileSync(process.env.FIXTURE_EVENTS,JSON.stringify({kind:'extract',code
   const result = await execute(["bash", copiedOwner], {
     cwd: directory,
     env: { ...process.env, PATH: `${bin}${path.delimiter}${path.dirname(process.execPath)}${path.delimiter}${process.env.PATH}`, TMPDIR: scratch,
-      GH_TOKEN: "fixture-only", FIXTURE_MODE: mode, FIXTURE_VERSION: version, FIXTURE_SCAN_STATUS: String(scanStatus),
+      GH_TOKEN: "fixture-only", FIXTURE_MODE: mode, FIXTURE_VERSION: version, FIXTURE_SCAN_STATUS: String(scanStatus), FIXTURE_CONTROL_STATUS: String(controlStatus),
       FIXTURE_EVENTS: events, FIXTURE_ARCHIVE: archive, FIXTURE_TAR: realTar, MESH_VALIDATION_PROCESS_GROUP_OWNER: "" },
     signal: AbortSignal.timeout(15000), onOutput(chunk) { output.push(chunk); },
   });
@@ -101,8 +101,8 @@ test("verified archive runs the exact full-history scan and cleans private stagi
   assert.equal(result.code, 0, result.error || result.output);
   const download = events.find(event => event.kind === "download");
   assert.deepEqual(download.args.slice(0, 7), ["release", "download", "v8.30.1", "--repo", "gitleaks/gitleaks", "--pattern", "gitleaks_8.30.1_linux_x64.tar.gz"]);
-  assert.deepEqual(events.map(event => event.kind), ["download", "extract", "version", "scan"]);
-  assert.deepEqual(events.at(-1), { kind: "scan", args: ["git", ".", "--config", ".gitleaks.toml", "--redact", "-v"], cwd: directory });
+  assert.deepEqual(events.map(event => event.kind), ["download", "extract", "version", "control", "scan"]);
+  assert.deepEqual(events.at(-1), { kind: "scan", args: ["git", ".", "--config", ".gitleaks.toml", "--redact", "-v", "--log-opts=--full-history HEAD"], cwd: directory });
 });
 
 for (const options of [{ wrongDigest: true }, { mode: "partial" }]) test(`integrity rejection cannot extract or execute: ${JSON.stringify(options)}`, posixFixture, async t => {
@@ -122,7 +122,7 @@ test("failed partial transfers exhaust only two attempts without extraction", po
 test("a failed transport can recover to one verified execution", posixFixture, async t => {
   const { result, events } = await fixture(t, { mode: "recover" });
   assert.equal(result.code, 0, result.error || result.output);
-  assert.deepEqual(events.map(event => event.kind), ["download", "download", "extract", "version", "scan"]);
+  assert.deepEqual(events.map(event => event.kind), ["download", "download", "extract", "version", "control", "scan"]);
   assert(events.filter(event => event.kind === "download").every(event => !event.existed));
 });
 
@@ -143,4 +143,12 @@ test("scanner findings preserve the scanner exit status", posixFixture, async t 
   const { result, events } = await fixture(t, { scanStatus: 23 });
   assert.equal(result.code, 23);
   assert.equal(events.at(-1).kind, "scan");
+});
+
+test("missing detection or scanner error fails the positive control", posixFixture, async t => {
+  for (const controlStatus of [0, 1]) {
+    const { result, events } = await fixture(t, { controlStatus });
+    assert.notEqual(result.code, 0);
+    assert.equal(events.at(-1).kind, "control");
+  }
 });

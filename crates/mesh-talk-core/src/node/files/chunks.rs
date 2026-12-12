@@ -24,6 +24,12 @@ pub(in crate::node) struct ChunkChain {
 
 impl ChunkChain {
     pub(in crate::node) fn accept(&mut self, event: &Event) -> bool {
+        event.verify_integrity() && event.verify_signature() && self.accept_signed_header(event)
+    }
+
+    /// Local staging checks this same signed event before repository admission.
+    /// Any failed append discards the entire staging operation and its chain.
+    pub(in crate::node) fn accept_signed_header(&mut self, event: &Event) -> bool {
         if event.kind != EventKind::Message
             || self.source.is_some_and(|source| event.author != source)
             || event.seq != self.count.saturating_add(1)
@@ -31,8 +37,6 @@ impl ChunkChain {
                 None => !event.parents.is_empty(),
                 Some(previous) => event.parents != [previous],
             }
-            || !event.verify_integrity()
-            || !event.verify_signature()
         {
             return false;
         }
@@ -99,8 +103,8 @@ impl Iterator for FileHeaders<'_> {
     }
 }
 
-pub(super) struct ChunkIds<'a> {
-    pub(super) total: u64,
+pub(in crate::node) struct ChunkIds<'a> {
+    pub(in crate::node) total: u64,
     headers: FileHeaders<'a>,
 }
 
@@ -203,7 +207,7 @@ impl Node {
         FileHeaders::new(self, conversation, &log)
     }
 
-    pub(super) fn chunk_ids(
+    pub(in crate::node) fn chunk_ids(
         &self,
         conversation: ConversationId,
     ) -> Result<ChunkIds<'_>, NodeError> {

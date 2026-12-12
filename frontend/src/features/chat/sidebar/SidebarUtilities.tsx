@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   LogOut,
+  UsersRound,
   BookOpen,
   Info,
   LockKeyhole,
@@ -32,6 +33,7 @@ import type { SettingsCategory } from "../settings/model";
 /** Secondary actions share one labeled utility menu beside connection status. */
 export function SidebarUtilities() {
   const { t } = useTranslation();
+  const menuTrigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const [connectionOpen, setConnectionOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -80,6 +82,7 @@ export function SidebarUtilities() {
           <Button
             variant="ghost"
             size="icon"
+            ref={menuTrigger}
             data-testid="sidebar-overflow"
             title={t("sidebar.moreActions")}
             aria-label={t("sidebar.moreActions")}
@@ -179,6 +182,19 @@ export function SidebarUtilities() {
                   : t("sidebar.lightMode")}
               </span>
             </button>
+            <Button
+              variant="ghost"
+              size="sm"
+              data-testid="sidebar-switch-account"
+              className="w-full justify-start gap-2.5 px-2"
+              onClick={() => {
+                setOpen(false);
+                void logout("switch");
+              }}
+            >
+              <UsersRound className="h-4 w-4" />
+              {t("sidebar.switchAccount")}
+            </Button>
             <button
               type="button"
               data-testid="sidebar-sign-out"
@@ -199,6 +215,11 @@ export function SidebarUtilities() {
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
         initialTarget={settingsTarget}
+        onCloseAutoFocus={(event) => {
+          if (!menuTrigger.current?.isConnected) return;
+          event.preventDefault();
+          menuTrigger.current.focus({ preventScroll: true });
+        }}
       />
       <HelpDialog
         key={helpOwner}

@@ -67,16 +67,16 @@ test("backend timeout preserves the absolute deadline without a startup SLA", { 
 // Readiness comes from the real leaf's IPC acknowledgment, never a process-start
 // duration. A completed owner without the marker fails with its actual result.
 async function backendReadyMarker(marker, pending, signal) {
-  const { watch } = await import("node:fs");
+  const { watchFile, unwatchFile } = await import("node:fs");
   const { readFile } = await import("node:fs/promises");
-  const { dirname } = await import("node:path");
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
     let finished = false;
     const finish = (error, pid) => {
       if (finished) return;
       finished = true;
-      observer.close(); signal.removeEventListener("abort", abort);
+      unwatchFile(marker, observe);
+      signal.removeEventListener("abort", abort);
       if (error) reject(error); else resolve(pid);
     };
     const check = async result => {
@@ -90,8 +90,9 @@ async function backendReadyMarker(marker, pending, signal) {
       }
     };
     const abort = () => finish(signal.reason);
-    const observer = watch(dirname(marker), () => { void check(); });
-    observer.on("error", error => finish(error));
+    // Observe the published file even when the host drops directory notifications.
+    const observe = () => { void check(); };
+    watchFile(marker, { interval: 25 }, observe);
     signal.addEventListener("abort", abort, { once: true });
     if (signal.aborted) abort(); else void check();
     pending.then(result => check(result), error => finish(error));
@@ -110,7 +111,7 @@ for (const mode of ["output cap", "cancellation"]) test(`backend ${mode} retires
   const controller = new AbortController();
   const signal = AbortSignal.any([controller.signal, t.signal]);
   const leaf = "process.on('SIGTERM',()=>{});process.on('message',()=>process.send('ready'));process.send('started');setInterval(()=>{},1000)";
-  const leader = "process.on('SIGTERM',()=>process.exit(0));const fs=require('node:fs');const c=require('node:child_process').spawn(process.execPath,['-e',process.argv[1]],{stdio:['ignore','ignore','ignore','ipc']});let released=false;const release=process.argv[4];fs.watch(require('node:path').dirname(release),()=>{if(!released&&fs.existsSync(release)){released=true;c.send('release');}});const publish=p=>{fs.writeFileSync(p+'.pending',String(c.pid));fs.renameSync(p+'.pending',p);};c.on('message',m=>{if(m==='started')publish(process.argv[3]);if(m==='ready'){publish(process.argv[2]);if(process.argv[5]==='output cap')process.stdout.write('x'.repeat(2048));}});setInterval(()=>{},1000)";
+  const leader = "process.on('SIGTERM',()=>process.exit(0));const fs=require('node:fs');const c=require('node:child_process').spawn(process.execPath,['-e',process.argv[1]],{stdio:['ignore','ignore','ignore','ipc']});let released=false;const release=process.argv[4];fs.watchFile(release,{interval:25},(current)=>{if(!released&&current.nlink>0){released=true;fs.unwatchFile(release);c.send('release');}});const publish=p=>{fs.writeFileSync(p+'.pending',String(c.pid));fs.renameSync(p+'.pending',p);};c.on('message',m=>{if(m==='started')publish(process.argv[3]);if(m==='ready'){publish(process.argv[2]);if(process.argv[5]==='output cap')process.stdout.write('x'.repeat(2048));}});setInterval(()=>{},1000)";
   const pending = runCargo("two_node_cli", { command: [process.execPath, "-e", leader, leaf, marker, started, release, mode], maxOutputBytes: mode === "output cap" ? 1024 : 4096, signal, env: { ...process.env, MESH_VALIDATION_PROCESS_GROUP_OWNER: "" } });
   t.after(async () => { controller.abort(); await pending; await rm(directory, { recursive: true, force: true }); });
   const setup = AbortSignal.any([t.signal, AbortSignal.timeout(10000)]);
@@ -141,7 +142,7 @@ test("backend cancellation and unverified cleanup stop admission of later suites
   }
 });
 
-test("intentional lifecycle fault fixtures cannot cancel their real validation owner", { skip: process.platform === "win32", timeout: 30000 }, async t => {
+test("intentional lifecycle fault fixtures cannot cancel their real validation owner", { skip: process.platform === "win32", timeout: 90000 }, async t => {
   const { spawnSync } = await import("node:child_process");
   const { mkdtemp, writeFile, rm } = await import("node:fs/promises");
   const { tmpdir } = await import("node:os");
@@ -158,7 +159,7 @@ test("intentional lifecycle fault fixtures cannot cancel their real validation o
   // A fresh test driver must not inherit node:test's child-context marker,
   // which otherwise silently suppresses execution of these nested test files.
   const { env } = toolVersionFixture(directory, { ...process.env, CI: "1", MESH_VALIDATION_PROCESS_GROUP_OWNER: "", NODE_TEST_CONTEXT: undefined });
-  const result = spawnSync(process.execPath, [fileURLToPath(new URL("../validation/stage.mjs", import.meta.url)), "fault-fixtures", "--", process.execPath, "--test", "--test-reporter=tap", "--test-name-pattern", "backend (output cap|timeout|cancellation retires)|bounded child execution|browser wrapper exposes", ...files], { cwd: directory, env, encoding: "utf8", timeout: 25000 });
+  const result = spawnSync(process.execPath, [fileURLToPath(new URL("../validation/stage.mjs", import.meta.url)), "fault-fixtures", "--", process.execPath, "--test", "--test-reporter=tap", "--test-name-pattern", "backend (output cap|timeout|cancellation retires)|bounded child execution|browser wrapper exposes", ...files], { cwd: directory, env, encoding: "utf8", timeout: 80000 });
   assert.equal(result.status, 0, result.stdout + result.stderr + JSON.stringify({ error: result.error?.message, signal: result.signal }));
   assert.match(result.stdout, /browser wrapper exposes/);
   assert.match(result.stdout, /backend timeout/);

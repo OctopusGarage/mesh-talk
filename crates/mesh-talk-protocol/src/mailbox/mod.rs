@@ -15,6 +15,10 @@ mod segments;
 const DOMAIN: &[u8] = b"mesh-talk-post-office-opaque-v2";
 const FEDERATED_DOMAIN: &[u8] = b"mesh-talk-post-office-opaque-v3";
 const FEDERATED_ID_PREFIX: &[u8; 4] = b"MTF3";
+pub const SHORT_LOCAL_PREFIX: &[u8; 8] = b"MTShortL";
+pub const SHORT_FEDERATED_PREFIX: &[u8; 8] = b"MTF3Shrt";
+// The high timestamp bytes are reserved to disambiguate legacy random locators.
+pub const SHORT_ATTACHMENT_MAX_EXPIRY: u64 = (1 << 40) - 1;
 const BUCKETS: [usize; 6] = [512, 2048, 8192, 32768, 57344, 61440];
 /// Largest serialized signed event representable in a deployed mailbox envelope.
 pub const MAX_INNER_BYTES: usize = BUCKETS[5] - 4;
@@ -56,6 +60,7 @@ pub struct RelayMailbox {
     key: [u8; 32],
     nonce_key: [u8; 32],
     signer: DeviceIdentity,
+    short_file: Option<ConversationId>,
 }
 
 impl RelayMailbox {
@@ -64,27 +69,63 @@ impl RelayMailbox {
         other: &PublicIdentity,
         relay: &PublicIdentity,
     ) -> Result<Self, MailboxError> {
-        Self::derive(me, other, Some(relay))
+        Self::derive(me, other, Some(relay), None)
     }
 
     /// A pairwise mailbox whose ciphertext can be reconciled by any relay in
     /// the federation. The signed inner event remains readable only by peers.
     pub fn federated(me: &DeviceIdentity, other: &PublicIdentity) -> Result<Self, MailboxError> {
-        Self::derive(me, other, None)
+        Self::derive(me, other, None, None)
     }
 
     pub fn is_federated_id(id: &ConversationId) -> bool {
         id.as_bytes().starts_with(FEDERATED_ID_PREFIX)
     }
 
+    /// Isolate a file's body from ordinary mailbox retention. The locator
+    /// exposes the expiry, but its file binding and identities are secret.
+    pub fn short_attachment(
+        me: &DeviceIdentity,
+        other: &PublicIdentity,
+        relay: Option<&PublicIdentity>,
+        file: ConversationId,
+        expires_secs: u64,
+    ) -> Result<Self, MailboxError> {
+        if expires_secs > SHORT_ATTACHMENT_MAX_EXPIRY {
+            return Err(MailboxError::InvalidEnvelope);
+        }
+        Self::derive(me, other, relay, Some((file, expires_secs)))
+    }
+
+    pub fn short_expiry(id: &ConversationId) -> Option<u64> {
+        let bytes = id.as_bytes();
+        if !bytes.starts_with(SHORT_LOCAL_PREFIX) && !bytes.starts_with(SHORT_FEDERATED_PREFIX) {
+            return None;
+        }
+        let expiry = u64::from_be_bytes(bytes[8..16].try_into().expect("fixed locator"));
+        (expiry <= SHORT_ATTACHMENT_MAX_EXPIRY).then_some(expiry)
+    }
+
     fn derive(
         me: &DeviceIdentity,
         other: &PublicIdentity,
         relay: Option<&PublicIdentity>,
+        short: Option<(ConversationId, u64)>,
     ) -> Result<Self, MailboxError> {
         let mut material = [0u8; 160];
-        Self::derive_material(me, other, relay, &mut material)?;
-        let id = Self::id_from_prefix(material[..32].try_into().unwrap(), relay.is_none());
+        Self::derive_material(me, other, relay, short, &mut material)?;
+        let mut prefix: [u8; 32] = material[..32].try_into().expect("fixed locator");
+        let id = if let Some((_, expiry)) = short {
+            prefix[..8].copy_from_slice(if relay.is_some() {
+                SHORT_LOCAL_PREFIX
+            } else {
+                SHORT_FEDERATED_PREFIX
+            });
+            prefix[8..16].copy_from_slice(&expiry.to_be_bytes());
+            ConversationId::new(prefix)
+        } else {
+            Self::id_from_prefix(prefix, relay.is_none())
+        };
         let key = material[32..64].try_into().unwrap();
         let nonce_key = material[64..96].try_into().unwrap();
         let signer = DeviceIdentity::from_secret_bytes(
@@ -97,6 +138,7 @@ impl RelayMailbox {
             key,
             nonce_key,
             signer,
+            short_file: short.map(|(file, _)| file),
         })
     }
 
@@ -107,7 +149,7 @@ impl RelayMailbox {
         relay: Option<&PublicIdentity>,
     ) -> Result<ConversationId, MailboxError> {
         let mut prefix = [0; 32];
-        Self::derive_material(me, other, relay, &mut prefix)?;
+        Self::derive_material(me, other, relay, None, &mut prefix)?;
         Ok(Self::id_from_prefix(prefix, relay.is_none()))
     }
 
@@ -122,6 +164,7 @@ impl RelayMailbox {
         me: &DeviceIdentity,
         other: &PublicIdentity,
         relay: Option<&PublicIdentity>,
+        short: Option<(ConversationId, u64)>,
         material: &mut [u8; N],
     ) -> Result<(), MailboxError> {
         let me_public = me.public();
@@ -148,6 +191,11 @@ impl RelayMailbox {
         if let Some(relay) = relay {
             context.extend_from_slice(&relay.ed25519_pub);
         }
+        if let Some((file, expiry)) = short {
+            context.extend_from_slice(b"\0short-attachment-v1");
+            context.extend_from_slice(file.as_bytes());
+            context.extend_from_slice(&expiry.to_be_bytes());
+        }
         me.foundation_identity()
             .derive_peer_key(&other.x25519_pub, Some(&context), b"mailbox-keys", material)
             .map_err(|_| MailboxError::InvalidPeer)
@@ -172,7 +220,15 @@ impl RelayMailbox {
         nonce
     }
 
+    fn valid_inner_scope(&self, inner: &Event) -> bool {
+        self.short_file
+            .is_none_or(|file| inner.conversation_id == file && inner.kind == EventKind::Message)
+    }
+
     pub fn wrap(&self, inner: &Event) -> Result<Event, MailboxError> {
+        if !self.valid_inner_scope(inner) {
+            return Err(MailboxError::InvalidEnvelope);
+        }
         self.wrap_record(inner, false)
     }
 
@@ -224,7 +280,10 @@ impl RelayMailbox {
     }
 
     pub fn open(&self, outer: &Event) -> Result<Event, MailboxError> {
-        self.open_record(outer, false)
+        let inner = self.open_record(outer, false)?;
+        self.valid_inner_scope(&inner)
+            .then_some(inner)
+            .ok_or(MailboxError::InvalidEnvelope)
     }
 
     fn open_record(&self, outer: &Event, segment: bool) -> Result<Event, MailboxError> {
@@ -301,6 +360,88 @@ impl Drop for RelayMailbox {
 mod tests {
     use super::*;
     use crate::legacy_event::{ConversationId, EventKind};
+
+    #[test]
+    fn legacy_federated_locator_can_share_the_short_prefix() {
+        let mut id = [255; 32];
+        id[..8].copy_from_slice(SHORT_FEDERATED_PREFIX);
+        let id = ConversationId::new(id);
+        assert!(RelayMailbox::is_federated_id(&id));
+        assert_eq!(RelayMailbox::short_expiry(&id), None);
+    }
+
+    #[test]
+    fn short_attachment_mailbox_is_bound_to_file_expiry_and_pair() {
+        let sender = DeviceIdentity::generate();
+        let receiver = DeviceIdentity::generate();
+        let relay = DeviceIdentity::generate();
+        let file = ConversationId::new([14; 32]);
+        let expires = 1_900_000_000;
+        for post_office in [Some(relay.public()), None] {
+            let scope = RelayMailbox::short_attachment(
+                &sender,
+                &receiver.public(),
+                post_office.as_ref(),
+                file,
+                expires,
+            )
+            .unwrap();
+            let receive = RelayMailbox::short_attachment(
+                &receiver,
+                &sender.public(),
+                post_office.as_ref(),
+                file,
+                expires,
+            )
+            .unwrap();
+            let different = RelayMailbox::short_attachment(
+                &receiver,
+                &sender.public(),
+                post_office.as_ref(),
+                file,
+                expires + 1,
+            )
+            .unwrap();
+            let other_file = RelayMailbox::short_attachment(
+                &receiver,
+                &sender.public(),
+                post_office.as_ref(),
+                ConversationId::new([15; 32]),
+                expires,
+            )
+            .unwrap();
+            let chunk = Event::new(
+                &sender,
+                file,
+                1,
+                vec![],
+                1,
+                2,
+                EventKind::Message,
+                b"body".to_vec(),
+            );
+            let outer = scope.wrap(&chunk).unwrap();
+            assert!(envelope_shape(&outer));
+            assert_eq!(
+                RelayMailbox::short_expiry(&outer.conversation_id),
+                Some(expires)
+            );
+            assert_eq!(
+                RelayMailbox::is_federated_id(&outer.conversation_id),
+                post_office.is_none()
+            );
+            assert_eq!(receive.open(&outer).unwrap(), chunk);
+            assert!(different.open(&outer).is_err());
+            assert!(other_file.open(&outer).is_err());
+            assert!(
+                !outer
+                    .conversation_id
+                    .as_bytes()
+                    .windows(16)
+                    .any(|bytes| bytes == [14; 16])
+            );
+        }
+    }
 
     #[test]
     fn relay_envelope_is_stable_and_hides_inner_headers() {
@@ -387,7 +528,8 @@ mod tests {
             ),
         ] {
             let mut material = [0; 160];
-            RelayMailbox::derive_material(&alice, &bob.public(), relay, &mut material).unwrap();
+            RelayMailbox::derive_material(&alice, &bob.public(), relay, None, &mut material)
+                .unwrap();
             assert_eq!(hex::encode(Sha256::digest(material)), expected_digest);
         }
     }

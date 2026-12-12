@@ -170,6 +170,8 @@ impl DocumentRequest {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct DocumentComplete {
+    #[serde(default, skip_serializing_if = "legacy_disabled")]
+    pub call_history: bool,
     pub enabled: bool,
     pub domain: AccountDocumentDomain,
     pub next: Option<AccountDocumentKey>,
@@ -206,6 +208,20 @@ pub(in crate::node) fn valid_header(body: &[u8]) -> bool {
 mod tests {
     use super::*;
     #[test]
+    fn call_history_exchange_requires_an_advertisement_from_the_sibling() {
+        let mut body =
+            serde_json::json!({"enabled":true,"domain":"draft","next":null,"digest":([0;32])});
+        let parse = |body: &serde_json::Value| {
+            serde_json::from_value::<DocumentComplete>(body.clone())
+                .unwrap()
+                .call_history
+        };
+        assert!(!parse(&body));
+        body["call_history"] = true.into();
+        assert!(parse(&body));
+    }
+
+    #[test]
     fn legacy_child_capability_is_additive_and_never_sets_reserved_wire_mask_bits() {
         #[derive(Deserialize)]
         struct OldCapability {
@@ -240,6 +256,7 @@ mod tests {
             source_device: "b".repeat(32),
         };
         let mut completion = DocumentComplete {
+            call_history: true,
             enabled: true,
             domain: AccountDocumentDomain::GroupControl,
             next: Some(key),

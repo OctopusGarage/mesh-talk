@@ -3,9 +3,14 @@ import { resolve } from "node:path";
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { strToU8, unzipSync, zipSync } from "fflate";
+import { parsePack, type StickerPack } from "../src/lib/pack";
 import type { Page } from "@playwright/test";
 import { revealComposerTools, seedThemeBeforeLoad } from "./helpers/session";
-import { seedMarketPacks, waitForPackBootstrap } from "./helpers/packs";
+import {
+  seedCustomizationPacks,
+  seedMarketPacks,
+  waitForPackBootstrap,
+} from "./helpers/packs";
 
 const BOB = { account: "acc_bob_bbbb2222" };
 
@@ -41,7 +46,9 @@ test("open the sticker panel and send an animated sticker", async ({
   await page.getByTestId("composer-stickers").click();
   const panel = page.getByTestId("sticker-panel");
   await expect(panel).toBeVisible();
-  await expect(page.getByTestId("sticker-pack-google-noto")).toBeVisible();
+  await expect(page.getByTestId("sticker-pack-switcher")).toHaveText(
+    "Google Noto",
+  );
   await expect(
     panel.locator('[data-testid^="sticker-option-pack:google-noto:"]'),
   ).toHaveCount(40);
@@ -62,17 +69,173 @@ test("open the sticker panel and send an animated sticker", async ({
   await expect(page.getByTestId("message-sticker").last()).toBeVisible();
 });
 
+test("searches 30 installed packs while keeping navigation fixed and stale selections out of the grid", async ({
+  page,
+}) => {
+  const noto = parsePack(
+    readFileSync(resolve("../site/market/packs/google-noto.zip")),
+  );
+  if (noto.kind !== "sticker")
+    throw new Error("Expected the Noto sticker fixture");
+  const themes = [
+    "健身达人 · Training Day",
+    "周末出游 · Weekend Adventures",
+    "工作日常 · Office Chats",
+    "女王发话 · Queen Says",
+  ];
+  const packs: StickerPack[] = Array.from({ length: 30 }, (_, index) => ({
+    format: 1,
+    kind: "sticker",
+    id: `studio-${index.toString().padStart(2, "0")}`,
+    name: `表情工作室 ${index} / ${index === 0 ? "VeryLongLibraryNameWithoutBreaksForCheckingNarrowPanels" : themes[index % themes.length]}`,
+    version: "1.0.0",
+    stickers:
+      index === 0
+        ? noto.stickers
+        : Array.from({ length: 1 }, (_, i) => ({
+            id: `item-${i}`,
+            label: `Sticker ${i}`,
+            fallback: "🙂",
+            url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aOioAAAAASUVORK5CYII=",
+          })),
+  }));
+  await page.goto("/");
+  await waitForPackBootstrap(page);
+  await seedCustomizationPacks(page, packs);
+  await page.setViewportSize({ width: 760, height: 620 });
+  await enterBobDm(page);
+  const catalogs: string[] = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname.endsWith("/marketplace/catalog.json"))
+      catalogs.push(request.url());
+  });
+
+  await revealComposerTools(page);
+  await page.getByTestId("composer-emoji").click();
+  await page.getByTestId("composer-stickers").click();
+  const panel = page.getByTestId("sticker-panel");
+  const switcher = page.getByTestId("sticker-pack-switcher");
+  const search = page.getByTestId("sticker-pack-search");
+  const grid = page.getByTestId("sticker-grid-scroll");
+  await switcher.click();
+  await expect(panel.getByRole("button", { pressed: true })).toHaveCount(1);
+  await expect(panel.locator("button[aria-pressed]")).toHaveCount(30);
+  await expect(search).toBeFocused();
+  await page
+    .getByTestId("expression-picker")
+    .screenshot({ path: test.info().outputPath("pack-chooser.png") });
+  await search.fill("no-matches");
+  await expect(panel.locator("button[aria-pressed]")).toHaveCount(0);
+  await search.fill("表情工作室 0 / verylong");
+  await expect(panel.locator("button[aria-pressed]")).toHaveCount(1);
+  const first = page.getByTestId("sticker-pack-studio-00");
+  await expect(first).toHaveText(packs[0].name);
+  expect(
+    await first.evaluate((e) => e.scrollWidth - e.clientWidth),
+  ).toBeLessThanOrEqual(1);
+  await search.press("ArrowDown");
+  await expect(first).toBeFocused();
+  await first.press("Enter");
+  await expect(switcher).toBeFocused();
+  await expect(grid.getByRole("button")).toHaveCount(noto.stickers.length);
+  const top = await switcher.evaluate((e) => e.getBoundingClientRect().top);
+  await grid.evaluate((e) => {
+    e.scrollTop = e.scrollHeight;
+  });
+  expect(await grid.evaluate((e) => e.scrollTop)).toBeGreaterThan(0);
+  expect(
+    await switcher.evaluate((e) => e.getBoundingClientRect().top),
+  ).toBeCloseTo(top, 1);
+
+  await page
+    .getByTestId("expression-picker")
+    .screenshot({ path: test.info().outputPath("scrolled-grid.png") });
+
+  // Deliver the second selection's real pack read after the third is already visible.
+  await page.evaluate(async () => {
+    const storePath = "/src/store/packs.ts";
+    const { usePacks } = (await import(
+      /* @vite-ignore */ storePath
+    )) as typeof import("../src/store/packs");
+    const read = usePacks.getState().readPack;
+    const fixture = window as unknown as {
+      releaseStickerRead?: () => void;
+      lateStickerReadFinished?: boolean;
+    };
+    usePacks.setState({
+      readPack: async (...args) => {
+        const pack = await read(...args);
+        if (args[0] === "studio-17") {
+          await new Promise<void>((resolve) => {
+            fixture.releaseStickerRead = resolve;
+          });
+          fixture.lateStickerReadFinished = true;
+        }
+        return pack;
+      },
+    });
+  });
+  await switcher.click();
+  await search.fill("工作室 17 /");
+  await page.getByTestId("sticker-pack-studio-17").click();
+  await page.waitForFunction(
+    () =>
+      typeof (window as unknown as { releaseStickerRead?: () => void })
+        .releaseStickerRead === "function",
+  );
+  await switcher.click();
+  await search.fill("工作室 29 /");
+  await page.getByTestId("sticker-pack-studio-29").click();
+  const selected = page.getByTestId("sticker-option-pack:studio-29:item-0");
+  await expect(selected).toBeVisible();
+  expect(await grid.evaluate((e) => e.scrollTop)).toBe(0);
+  await page.evaluate(() =>
+    (
+      window as unknown as { releaseStickerRead: () => void }
+    ).releaseStickerRead(),
+  );
+  await page.waitForFunction(
+    () =>
+      (window as unknown as { lateStickerReadFinished: boolean })
+        .lateStickerReadFinished,
+  );
+  await expect(selected).toBeVisible();
+  await expect(grid.getByRole("button")).toHaveCount(1);
+  await switcher.click();
+  await expect(page.getByTestId("sticker-pack-studio-29")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  expect(catalogs).toHaveLength(0);
+  await page.getByTestId("sticker-pack-manage").click();
+  await expect(page.getByTestId("pack-manager-sticker")).toBeVisible();
+  await expect.poll(() => catalogs.length).toBeGreaterThan(0);
+  await page.getByTestId("sticker-pack-back").click();
+  await expect(page.getByTestId("sticker-pack-studio-29")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await page.getByTestId("sticker-pack-back").click();
+  await expect(selected).toBeVisible();
+});
+
 test("starts without Google Noto and can install it", async ({ page }) => {
   await enterBobDm(page);
   await revealComposerTools(page);
   await page.getByTestId("composer-emoji").click();
   await page.getByTestId("composer-stickers").click();
   await expect(page.getByTestId("sticker-pack-google-noto")).toHaveCount(0);
-  await page.getByText("Manage sticker packs").click();
+  await page.getByTestId("sticker-pack-manage").click();
   await page
     .getByTestId("pack-manager-sticker")
     .locator('input[type="file"]')
     .setInputFiles(resolve("../site/market/packs/google-noto.zip"));
+  await expect(
+    page
+      .getByTestId("pack-manager-sticker")
+      .getByRole("button", { name: "Remove Google Noto" }),
+  ).toBeVisible();
+  await page.getByTestId("sticker-pack-back").click();
   await page.getByTestId("sticker-pack-google-noto").click();
   await expect(
     page.getByTestId("sticker-option-pack:google-noto:1f602"),
@@ -87,7 +250,9 @@ test("an installed cat sticker collection can send artwork", async ({
   await revealComposerTools(page);
   await page.getByTestId("composer-emoji").click();
   await page.getByTestId("composer-stickers").click();
-  await page.getByTestId("sticker-pack-cats").click();
+  await expect(page.getByTestId("sticker-pack-switcher")).toContainText(
+    "Cat Stickers",
+  );
   const panel = page.getByTestId("sticker-panel");
   await expect(
     panel.locator('[data-testid^="sticker-option-pack:cats:"]'),
@@ -203,7 +368,7 @@ test("removing a sticker ZIP preserves sent image bytes and label", async ({
   await revealComposerTools(page);
   await page.getByTestId("composer-emoji").click();
   await page.getByTestId("composer-stickers").click();
-  await page.getByText("Manage sticker packs").click();
+  await page.getByTestId("sticker-pack-manage").click();
   const manager = page.getByTestId("pack-manager-sticker");
   // A distinct ID keeps bundled seeding separate from the manual import lifecycle.
   const remove = manager.getByRole("button", { name: "Remove Imported Noto" });
@@ -217,6 +382,7 @@ test("removing a sticker ZIP preserves sent image bytes and label", async ({
   await expect(remove).toBeVisible({
     timeout: 30_000,
   });
+  await page.getByTestId("sticker-pack-back").click();
   await page.getByTestId("sticker-pack-imported-noto").click();
   await page.getByTestId("sticker-option-pack:imported-noto:1f602").click();
   await expect(page.getByTestId("message-sticker").last()).toHaveAttribute(
@@ -227,7 +393,8 @@ test("removing a sticker ZIP preserves sent image bytes and label", async ({
 
   await page.getByTestId("composer-emoji").click();
   await page.getByTestId("composer-stickers").click();
-  await page.getByText("Manage sticker packs").click();
+  await page.getByTestId("sticker-pack-switcher").click();
+  await page.getByTestId("sticker-pack-manage").click();
   await page
     .getByTestId("pack-manager-sticker")
     .getByRole("button", { name: "Remove Imported Noto" })
@@ -252,10 +419,13 @@ test("removing a sticker ZIP preserves sent image bytes and label", async ({
   await revealComposerTools(page);
   await page.getByTestId("composer-emoji").click();
   await page.getByTestId("composer-stickers").click();
-  await expect(page.getByTestId("sticker-pack-imported-noto")).toHaveCount(0);
+  await expect(page.getByTestId("sticker-pack-manage")).toBeVisible();
+  await expect(
+    page.getByTestId("sticker-option-pack:imported-noto:1f602"),
+  ).toHaveCount(0);
 });
 
-test("a custom noto pack has its own sticker tab", async ({ page }) => {
+test("a custom noto pack can be selected by its own name", async ({ page }) => {
   const files = unzipSync(
     readFileSync(resolve("../site/market/packs/google-noto.zip")),
   );
@@ -267,7 +437,7 @@ test("a custom noto pack has its own sticker tab", async ({ page }) => {
   await revealComposerTools(page);
   await page.getByTestId("composer-emoji").click();
   await page.getByTestId("composer-stickers").click();
-  await page.getByText("Manage sticker packs").click();
+  await page.getByTestId("sticker-pack-manage").click();
   await page
     .getByTestId("pack-manager-sticker")
     .locator('input[type="file"]')
@@ -276,10 +446,17 @@ test("a custom noto pack has its own sticker tab", async ({ page }) => {
       mimeType: "application/zip",
       buffer: Buffer.from(zipSync(files)),
     });
+  await expect(
+    page
+      .getByTestId("pack-manager-sticker")
+      .getByRole("button", { name: "Remove Custom Noto" }),
+  ).toBeVisible();
+  await page.getByTestId("sticker-pack-back").click();
   await page.getByTestId("sticker-pack-noto").click();
   await expect(
     page.getByTestId("sticker-option-pack:noto:1f602"),
   ).toBeVisible();
+  await page.getByTestId("sticker-pack-switcher").click();
   await expect(page.getByTestId("sticker-pack-google-noto")).toHaveCount(0);
 });
 
@@ -309,9 +486,15 @@ test("installs a sticker from the verified marketplace catalog", async ({
   await revealComposerTools(page);
   await page.getByTestId("composer-emoji").click();
   await page.getByTestId("composer-stickers").click();
-  await page.getByText("Manage sticker packs").click();
+  await page.getByTestId("sticker-pack-manage").click();
   const manager = page.getByTestId("pack-manager-sticker");
   await manager.getByRole("button", { name: /^(Install|Reinstall)$/ }).click();
+  await expect(
+    page
+      .getByTestId("pack-manager-sticker")
+      .getByRole("button", { name: "Remove Google Noto" }),
+  ).toBeVisible();
+  await page.getByTestId("sticker-pack-back").click();
   await page.getByTestId("sticker-pack-google-noto").click();
   await expect(
     page.getByTestId("sticker-option-pack:google-noto:1f602"),

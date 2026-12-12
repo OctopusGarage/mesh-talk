@@ -241,6 +241,20 @@ async fn serve_relay_or_bridge_connection_with_trust<IO>(
         };
         network_authorized = true;
     }
+    if super::relay_call::request(&first) {
+        let response = directory
+            .as_ref()
+            .and_then(|d| {
+                let mut directory = d.lock().expect("directory lock");
+                match directory.call_request(&first, channel.peer_identity(), false) {
+                    super::relay_call::Outcome::Reply(bytes) => Some(bytes),
+                    super::relay_call::Outcome::Forward { .. } => None,
+                }
+            })
+            .unwrap_or_else(|| super::relay_call::acknowledgement(false).to_vec());
+        let _ = tokio::time::timeout(RELAY_IDLE_TIMEOUT, channel.send(&response)).await;
+        return;
+    }
     if bridge_directory::is_request(&first) {
         if let Some(directory) = directory {
             let _ = bridge_directory::serve(&mut channel, &directory, &first, origin_signer).await;

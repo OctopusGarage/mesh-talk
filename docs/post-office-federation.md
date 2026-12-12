@@ -391,3 +391,162 @@ relays, 130-member federation presence, legacy fallback, explicit trust rejectio
 three-relay forwarding, and encrypted file consent/completion. The network
 [reference](network-design-reference.md#implementation-and-evidence-tracker)
 records physical evidence and remaining acceptance gaps separately.
+
+## One-to-one call deployment
+
+Enable directory participation and post-office sending and receiving on both
+clients. An upgraded office holds device-addressed signaling briefly in memory.
+A trusted adjacent office must have a current direct registration for the
+recipient. For bidirectional calls, each office needs a recently successful
+outbound federation route to the other. An inbound-only edge is insufficient. A pending
+hint rides the existing five-second directory refresh. Each healthy receiving
+leg can therefore add up to one refresh period before network and scheduling
+delay. The office accepts up to 64 queued frames of 48 KiB with a limit of
+eight per source or destination and a 20-second lifetime. Keep
+clocks synchronized. Endpoints allow two seconds of clock skew and wait four
+seconds after startup or opting in before acquiring a new call receive lease. Restart drops pending calls. Group meetings can also use these live routes
+for announcements, joins, roster updates and device-to-device negotiation.
+Both clients must support relayed group voice. They check the signed device
+binding and accepted membership of both parties in the exact group before
+sending or delivering a group signal. The office handles the same opaque
+envelope with the same per-device bounds. Media uses independent WebRTC
+connections and site TURN configuration.
+
+A multi-homed office may advertise several addresses. When its preferred address
+changes, a client may still send through the endpoint that authenticated the
+recipient's current introduction. The client checks that endpoint's office
+identity, lease and directory generation again before writing the signal.
+
+Both desktop clients need a web engine that exposes `RTCPeerConnection`. On Linux,
+verify that capability in the installed app as well as microphone capture. The
+client checks for the WebRTC API before opening capture on dial or answer.
+
+Media can use host routes, including a permitted site VPN. To provide a fallback,
+deploy coturn separately on the office host or another reachable site machine.
+Configure coturn for time-limited REST credentials (`use-auth-secret`,
+`static-auth-secret`, a site realm), an allocation port range, a user quota,
+total quotas and a bandwidth limit suited to the uplink. Restrict permitted
+peer addresses to the intended topology. Allow the client-facing listener from
+the local LAN and bidirectional UDP between the advertised relay addresses and
+allocation port ranges. For two sites, advertise each relay's transit/VPN
+address to the opposite relay. Keep media bandwidth available for federation.
+
+Size quotas for allocations per device, including overlapping calls and
+allocations left until expiry after the WebView closes. A single call can
+allocate on multiple interfaces. If redial fails, check authenticated TURN
+Allocate responses for error 486 before changing signaling timeouts. Keep
+allocation quotas finite and the relay port pool large enough for that budget.
+When tuning the maximum allocation lifetime, verify repeated short calls and
+bidirectional media across a lease refresh on the installed clients.
+
+The dedicated post-office process accepts an optional
+`--turn-issuer-config /path/to/turn-issuer.json` argument. Provision a private file owned by the
+service account with this JSON shape. Supply the actual coturn secret (at
+least 32 bytes) and the exact 32-character lowercase device IDs at deployment.
+
+```json
+{
+  "urls": ["turn:office-e.example:3478?transport=udp"],
+  "shared_secret": "<site-managed coturn shared secret>",
+  "allowed_devices": ["0123456789abcdef0123456789abcdef"]
+}
+```
+
+Set `MESH_TALK_CALL_TURN_OFFICE` on each desktop process to its local office's
+verified device ID. A site without multicast can append a unicast discovery socket, for example `<device-id>@192.0.2.10:47478`. An explicit call then sends one ordinary signed-reply discovery query under the existing disclosure policy. The hint never replaces the device pin. An outgoing call commits account reply permission locally before publishing its authenticated offer. The offer owns network delivery. On a cold start, the desktop restores the current account’s authorized origin-sharing policy before exposing the runtime to calls. The unlocked client then waits up to 15 seconds for discovery of the pinned office’s direct route, then requests credentials over a pinned Noise connection. Discovery and the credential exchange share an 18-second total budget. The office issues a credential to an enrolled
+device with 30–60 minutes of validity. At most two grant usernames overlap per device. A configuration change takes
+effect on office restart. Revoking a device stops new grants after restart;
+already issued credentials expire under coturn policy. The HMAC signing
+secret belongs only on the office and coturn hosts. An unavailable issuer
+leaves host candidates available. Physical-LAN-only mode omits site ICE
+servers.
+
+Alternatively, set only `MESH_TALK_CALL_ICE_CONFIG` on the desktop to a
+private local JSON file provisioned by the site. The file contains an array
+of up to four WebRTC ICE servers, each with one to four URLs. A STUN-only
+example is `[{"urls":["stun:office-e.example:3478"]}]`. TURN entries also
+require a username and credential. Rotate credentials by atomically replacing
+the file. The desktop reads at most 8193 bytes per call and rejects files over
+8192 bytes. Neither configuration enables calling or grants contact permission.
+
+A useful acceptance topology has two clients each restricted to one local
+office, with only the offices sharing a transit network. Verify relay/relay
+ICE selection and advancing inbound audio samples and decoded video at both
+ends. Denying cross-relay media must prevent playback even when signaling
+succeeds. Check client and office CPU, bandwidth, mailbox latency under load,
+and return to idle before setting production capacity limits.
+
+Run the isolated two-site media acceptance from `frontend/` with
+`MESH_TALK_TURN_MEDIA=1 npx playwright test e2e/call-media-turn.spec.ts --workers=1`
+on a Docker host. Its default mode isolates browser media handling with
+synthetic capture, fixture credentials and substituted signaling. For a
+combined signaling and media run, build the core test executable at repo root:
+
+```sh
+cargo test --locked -p mesh-talk-core --features fast-test-kdf --lib --no-run
+```
+
+Set `MESH_TALK_TURN_SDK_HOST` to the absolute executable path printed by Cargo
+and rerun the same Playwright command. This mode requests actual office-issued
+credentials and exchanges call signals through two participant nodes and their
+two offices. The fixture drives directory refreshes explicitly. Its timings do
+not establish production registration latency or native microphone performance.
+
+For group calls through running offices, set `MESH_TALK_GROUP_SDK_HOST` to the
+same test executable. Set `MESH_TEST_LIVE_OFFICES` to two comma-separated
+`device-id@IPv4:discovery-port` entries. Repeat the same entry to exercise a
+single office. The fixture verifies each office's signed discovery response
+and requires a relay-only signaling route in both endpoint rosters. Run
+`npx playwright test e2e/call-media.spec.ts -g '2 group members'` in
+`frontend/`. Set `MESH_TALK_GROUP_PAIR_CDP` to attach the second participant
+to a remote Chromium instance with access to the test frontend. The browsers
+exercise invite, join, playback and end. Candidate types and received audio
+measure the media path independently of the signaling offices.
+
+For a two-browser direct media check, set `MESH_TALK_GROUP_DIRECT_IPS` to the
+two reachable interface addresses in participant order and omit the TURN
+settings. The test constrains the exchanged candidates, checks both selected
+addresses against WebRTC transport statistics, and requires decoded audio in
+both directions. For a tailnet check, use two mutually reachable tailnet IPs.
+
+### Distribute conference audio at a site
+
+A headless office can serve live encrypted group audio on its existing authenticated
+office listener. Start it with `--voice-fanout-config /path/to/conference.json`.
+For example, replace the documentation address and device ID with this site's
+UDP address and the enrolled client's Noise device ID.
+
+```json
+{
+  "bind_ip": "192.0.2.10",
+  "allowed_devices": ["0123456789abcdef0123456789abcdef"],
+  "upstream_ips": ["198.51.100.20"]
+}
+```
+
+The UDP bind address must be reachable by the receiving site or clients.
+A cascading track uses one additional connected UDP socket for its upstream.
+The operating system selects its outbound interface independently of the downstream
+bind address. The same track worker serves both sockets and releases them when
+its lease ends.
+For 1:1 NAT, set the optional `advertise_ip` to the public address and preserve the allocated port. Permit the allocated UDP ports between the relevant peers. The upstream IP
+list authorizes site-to-site subscriptions. Enrollment authorizes allocation
+through the office's Noise control session. The office never receives the
+speaker's media decryption key. Closing the owning connection retires its track.
+Endpoints can verify a previously undiscovered device using its signed proof in the
+current group membership. Both endpoints must be accepted members and local privacy
+policy still applies. This proof identifies the participant independently of its network address.
+A group publisher reserves a separate subscription for each admitted listener at
+the root and at each allocated downstream office. Media egress starts when the
+subscriber authenticates its UDP binding. A branch delegate uses its root
+subscription for the upstream connection. A listener reporting loss can switch
+to another offered office with a reserved subscription while the publisher and
+other listeners keep their streams. Each listener's grant carries a generation
+so a delayed retry can recover its current assignment. The publisher waits up to
+20 seconds for a remote allocation reply, including directory refresh on both
+legs. Listener stalls have a separate six-second threshold.
+A consenting member on multiple interfaces signs a recipient-specific address
+for each directly routed device. The addresses share one UDP allocation and
+port. Only a successful authenticated binding starts delivery to that listener.
+Clients probe directly reachable offices for enrollment when joining a distributed
+meeting. `MESH_TALK_CALL_FANOUT_OFFICE` can prioritize a known site office.

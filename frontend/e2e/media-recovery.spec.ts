@@ -135,8 +135,8 @@ test("legacy media availability recovery preserves the stable fileConv and full-
     // Produce valid PNG bytes with the browser's encoder, independent of IPC mock.
     const canvas = document.createElement("canvas");
     canvas.width = 1200;
-    canvas.height = 900;
-    canvas.getContext("2d")!.fillRect(0, 0, 1200, 900);
+    canvas.height = 300;
+    canvas.getContext("2d")!.fillRect(0, 0, 1200, 300);
     w.__mediaDiagnostic.png = Uint8Array.from(
       atob(canvas.toDataURL("image/png").split(",")[1]),
       (c) => c.charCodeAt(0),
@@ -150,9 +150,7 @@ test("legacy media availability recovery preserves the stable fileConv and full-
   const messageRow = page.locator(
     '[data-message-id="early-media-stable-message"]',
   );
-  const receivingHeight = await messageRow.evaluate(
-    (row) => row.getBoundingClientRect().height,
-  );
+
   const initialCalls = await page.evaluate(
     () => (window as unknown as MediaWindow).__mediaDiagnostic.calls,
   );
@@ -188,8 +186,8 @@ test("legacy media availability recovery preserves the stable fileConv and full-
         },
       )
       .toBe(true);
-    // The 1200×900 fixture and provisional frame are both 4:3: decoding keeps
-    // the row stable while fitting the original image within the 320px cap.
+    // Legacy metadata is absent: decode replaces the provisional frame with
+    // the actual panorama geometry, without keeping empty padding.
     await expect
       .poll(async () => {
         const thumbnail = await page.getByTestId("file-image").boundingBox();
@@ -199,13 +197,19 @@ test("legacy media availability recovery preserves the stable fileConv and full-
       // Three decimal places allow <0.0005px error, while rejecting layout shifts.
       .toEqual({
         width: expect.closeTo(320, 3),
-        height: expect.closeTo(240, 3),
+        height: expect.closeTo(80, 3),
       });
     await expect
       .poll(() =>
-        messageRow.evaluate((row) => row.getBoundingClientRect().height),
+        messageRow.locator("[data-media-frame]").evaluate((frame) => {
+          const image = frame.querySelector("img")!;
+          return Math.abs(
+            frame.getBoundingClientRect().height -
+              image.getBoundingClientRect().height,
+          );
+        }),
       )
-      .toBeCloseTo(receivingHeight, 3);
+      .toBeLessThanOrEqual(1);
     await page.getByRole("button", { name: "View full size" }).click();
     const lightbox = page.getByTestId("file-image-lightbox");
     await expect(lightbox).toBeVisible();
@@ -241,7 +245,7 @@ test("legacy media availability recovery preserves the stable fileConv and full-
           return { size: d.copiedImage, error: d.copyError };
         }),
       )
-      .toEqual({ size: [1200, 900], error: null });
+      .toEqual({ size: [1200, 300], error: null });
     if (browserName === "chromium") {
       const copied = await page.evaluate(async () => {
         const items = await navigator.clipboard.read();
@@ -253,7 +257,7 @@ test("legacy media availability recovery preserves the stable fileConv and full-
         bitmap.close();
         return size;
       });
-      expect(copied).toEqual([1200, 900]);
+      expect(copied).toEqual([1200, 300]);
     }
     await enlargedImage.click({ button: "right" });
     await page.keyboard.press("Escape");
@@ -309,7 +313,7 @@ test("legacy media availability recovery preserves the stable fileConv and full-
     await expect(lightbox).toBeVisible();
     expect(
       await transform.evaluate(
-        (el) => new DOMMatrix(getComputedStyle(el).transform).m42,
+        (el) => new DOMMatrix(getComputedStyle(el).transform).m41,
       ),
     ).toBeGreaterThan(0);
     await lightbox.getByRole("button", { name: "Fit to window" }).click();

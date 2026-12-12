@@ -88,6 +88,7 @@ impl Node {
         name: &str,
         bytes: &[u8],
         on_progress: impl FnMut(super::FileProgress),
+        on_sealed_chunk: &mut dyn FnMut(u32, &[u8]),
     ) -> Result<(FileManifestV3, ConversationId), NodeError> {
         // Validation and transfer must use exactly the same bytes even if a local
         // source changes while staging. tempfile is private and removed on drop.
@@ -101,6 +102,7 @@ impl Node {
             FileKind::Media,
             on_progress,
             Some((name.to_owned(), &super::files::mime_from_name(name))),
+            on_sealed_chunk,
         )
     }
 }

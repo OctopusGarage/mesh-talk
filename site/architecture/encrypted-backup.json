@@ -1,0 +1,136 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "How encrypted backup and restore work",
+    "locale": "en",
+    "output": "site/architecture/encrypted-backup.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/OctopusGarage/mesh-talk.git",
+      "revision": "1180563f2474b7ec36173a4426471f5ea3480b2b"
+    }
+  },
+  "participants": [
+    {
+      "id": "p0",
+      "type": "backend",
+      "label": "Desktop host",
+      "sublabel": "Owns export and restore",
+      "sources": [
+        {
+          "path": "docs/ARCHITECTURE.md",
+          "line": 2880,
+          "end_line": 2908,
+          "label": "Export and restore publication"
+        }
+      ]
+    },
+    {
+      "id": "p1",
+      "type": "database",
+      "label": "Backup archive",
+      "sublabel": "Authenticated MTBACK1",
+      "sources": [
+        {
+          "path": "docs/ARCHITECTURE.md",
+          "line": 2868,
+          "end_line": 2879,
+          "label": "Sealed encrypted stream"
+        }
+      ]
+    },
+    {
+      "id": "p2",
+      "type": "database",
+      "label": "Staged profile",
+      "sublabel": "Fresh local device",
+      "sources": [
+        {
+          "path": "docs/ARCHITECTURE.md",
+          "line": 2895,
+          "end_line": 2911,
+          "label": "Verified profile staging"
+        }
+      ]
+    }
+  ],
+  "segments": [
+    {
+      "from": 160,
+      "to": 253,
+      "label": "Export"
+    },
+    {
+      "from": 283,
+      "to": 466,
+      "label": "Restore"
+    }
+  ],
+  "messages": [
+    {
+      "id": "step-1",
+      "y": 182,
+      "label": "Write and verify sealed archive",
+      "variant": "security",
+      "from": "p0",
+      "to": "p1"
+    },
+    {
+      "id": "step-2",
+      "y": 227,
+      "label": "Publish verified backup file",
+      "variant": "return",
+      "from": "p1",
+      "to": "p0"
+    },
+    {
+      "id": "step-3",
+      "y": 305,
+      "label": "Inspect with recovery key",
+      "variant": "security",
+      "from": "p0",
+      "to": "p1"
+    },
+    {
+      "id": "step-4",
+      "y": 350,
+      "label": "Return validated snapshot",
+      "variant": "return",
+      "from": "p1",
+      "to": "p0"
+    },
+    {
+      "id": "step-5",
+      "y": 395,
+      "label": "Create and verify staged stores",
+      "variant": "emphasis",
+      "from": "p0",
+      "to": "p2"
+    },
+    {
+      "id": "step-6",
+      "y": 440,
+      "label": "Publish recovered profile",
+      "variant": "return",
+      "from": "p2",
+      "to": "p0"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Verification before publication",
+      "items": [
+        "Wrong keys, altered records and missing final seals fail before restored stores are exposed."
+      ]
+    },
+    {
+      "dot": "orange",
+      "title": "Device identity",
+      "items": [
+        "A restored profile keeps the account fingerprint and creates a fresh device fingerprint."
+      ]
+    }
+  ]
+}

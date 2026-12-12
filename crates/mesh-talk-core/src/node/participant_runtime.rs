@@ -160,7 +160,7 @@ impl Node {
                 log::warn!("file receive worker failed: {error}");
             }
             tokio::select! {
-                _ = node.pull_pending_files_direct() => {},
+                _ = node.pull_pending_files_in_runtime() => {},
                 _ = network.changed() => { delay = Duration::from_secs(FILE_PULL_INTERVAL_SECS); continue; },
             }
             let (wait, _pending) = node.file_pull_schedule(delay);

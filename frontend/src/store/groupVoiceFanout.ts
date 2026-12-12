@@ -1,0 +1,707 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { openGroupAudio } from "./groupAudioCodec";
+import {
+  createVoiceKey,
+  distributionPlan,
+  importVoiceKey,
+  openVoiceFrame,
+  sealVoiceFrame,
+} from "./groupVoiceDistribution";
+import type { TrackControl } from "./groupVoiceTrackPacket";
+
+type Scope = { owner: string; group: string; meeting: string };
+type Grant = { publisher: string; subscribers: Record<string, string> };
+type Received = Scope & {
+  handle: string;
+  stream: string;
+  sequence: number;
+  bytes: number[];
+};
+type Publication = {
+  stream: string;
+  revision: number;
+  delegates: Set<string>;
+  handle?: string;
+  key: Awaited<ReturnType<typeof createVoiceKey>>;
+  routes: Map<string, string>;
+  grants: Map<string, Record<string, string>>;
+  messages: Map<string, Extract<TrackControl, { op: "receive" }>>;
+  born: number;
+};
+type Subscription = {
+  stream: string;
+  generation: number;
+  handle: string;
+  key: Awaited<ReturnType<typeof importVoiceKey>>;
+  last: number;
+  decoding: number;
+  firstSequence: number;
+  highSequence: number;
+  frames: number;
+  window: number;
+};
+type Send = (to: string, m: TrackControl) => Promise<void>;
+const now = () => performance.now();
+const expire = 6000;
+// Requests and responses can each wait for a five-second office refresh,
+// plus a direct dial fallback and authenticated media setup.
+const remoteGrantTimeout = 20000;
+
+export async function openVoiceFanout(
+  scope: Scope,
+  self: string,
+  mic: MediaStream,
+  send: Send,
+  connected: (value: boolean) => void,
+) {
+  let closed = false,
+    share = false,
+    version = 0,
+    revision = 0,
+    working = false,
+    rebuildQueued = false,
+    inFlight = 0;
+  let hosts: string[] = [];
+  let captureSequence = 0;
+  let retiring: Publication | undefined;
+  let releaseTimer: ReturnType<typeof setTimeout> | undefined;
+  let publication: Publication | undefined, building: Publication | undefined;
+  let roster = new Set<string>(),
+    failureCount = 0;
+  const demand = new Map<string, string[]>();
+  const pending = new Map<string, (g: Grant | null) => void>();
+  const hosted = new Map<string, string>();
+  const allocating = new Set<string>();
+  const subscriptions = new Map<string, Subscription>();
+  const trials = new Map<string, Subscription>();
+  const lastRepair = new Map<string, number>();
+  const latest = new Map<string, number>();
+  const lastWant = new Map<string, number>();
+  const avoided = new Map<string, number>();
+  const listenerFailures = new Map<
+    string,
+    { host: string; until: number; retryBranch?: boolean }
+  >();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const native = <T>(op: string, extra: Record<string, unknown> = {}) =>
+    invoke<T>("group_voice_fanout_" + op, { ...scope, ...extra });
+  const disconnect = (handle: string) =>
+    native("disconnect", { handle }).catch(() => {});
+  const release = (stream: string) =>
+    native("close", { stream }).catch(() => {});
+  const offered = () => hosts.filter((h) => h !== self || share);
+  const live = (v: number) => !closed && version === v;
+  let probed = now(),
+    probing = false;
+  const scopeOf = (stream: string) =>
+    JSON.stringify([scope.group, scope.meeting, stream]);
+
+  function transmit(p: Publication | undefined, frame: Uint8Array, n: number) {
+    if (!p?.handle || closed) return;
+
+    if (n >= 0xffffffff) {
+      dropPublication();
+      schedule();
+      return;
+    }
+    if (inFlight >= 6) return;
+    inFlight++;
+    void sealVoiceFrame(p.key.key, scopeOf(p.stream), n, frame)
+      .then((bytes) => {
+        if (!closed && (publication === p || retiring === p))
+          return native("send", {
+            handle: p.handle,
+            sequence: n,
+            bytes: Array.from(bytes),
+          });
+      })
+      .catch(() => {})
+      .finally(() => {
+        inFlight--;
+      });
+  }
+  const codec = await openGroupAudio(mic, (frame) => {
+    if (!publication) return;
+    const n = captureSequence++;
+    transmit(publication, frame, n);
+    transmit(retiring, frame, n);
+  });
+  function forget(source: string) {
+    const trial = trials.get(source);
+    if (trial) {
+      trials.delete(source);
+      void disconnect(trial.handle);
+    }
+    const sub = subscriptions.get(source);
+    if (sub) {
+      subscriptions.delete(source);
+      void disconnect(sub.handle);
+      codec.remove(source);
+    }
+    connected(
+      [...subscriptions.values()].some(
+        (s) => s.last > 0 && now() - s.last < expire,
+      ),
+    );
+  }
+  let unlisten;
+  try {
+    unlisten = await listen<Received>(
+      "group-voice-fanout-media",
+      ({ payload: e }) => {
+        if (
+          closed ||
+          e.owner !== scope.owner ||
+          e.group !== scope.group ||
+          e.meeting !== scope.meeting
+        )
+          return;
+        const source = e.stream.split(".")[0],
+          sub =
+            trials.get(source)?.handle === e.handle
+              ? trials.get(source)
+              : subscriptions.get(source);
+        if (
+          !sub ||
+          sub.stream !== e.stream ||
+          sub.handle !== e.handle ||
+          sub.decoding >= 4
+        )
+          return;
+        sub.decoding++;
+        void openVoiceFrame(
+          sub.key,
+          scopeOf(e.stream),
+          e.sequence,
+          new Uint8Array(e.bytes),
+        )
+          .then((bytes) => {
+            if (closed) return;
+            if (trials.get(source) === sub) {
+              const old = subscriptions.get(source);
+              trials.delete(source);
+              subscriptions.set(source, sub);
+              if (old) void disconnect(old.handle);
+            }
+            if (subscriptions.get(source) !== sub) return;
+            if (sub.frames === 0) {
+              sub.firstSequence = e.sequence;
+              sub.window = now();
+            }
+            sub.highSequence = Math.max(sub.highSequence, e.sequence);
+            sub.frames++;
+            if (now() - sub.window >= 3000) {
+              const expected = sub.highSequence - sub.firstSequence + 1;
+              if (
+                expected > 60 &&
+                sub.frames / expected < 0.88 &&
+                now() - (lastRepair.get(source) ?? -Infinity) > 15000
+              ) {
+                lastRepair.set(source, now());
+                want(source, true, true);
+              }
+              sub.frames = 0;
+            }
+            const first = !sub.last;
+            sub.last = now();
+            codec.play(source, e.sequence, new Uint8Array(bytes));
+            if (first) connected(true);
+          })
+          .catch(() => {})
+          .finally(() => {
+            sub.decoding--;
+          });
+      },
+    );
+    hosts = await native<string[]>("candidates").catch(() => []);
+  } catch (error) {
+    unlisten?.();
+    codec.close();
+    throw error;
+  }
+
+  const cleanupPublication = (p: Publication) => {
+    if (p.handle) void disconnect(p.handle);
+    for (const d of p.delegates) {
+      if (d === self) void release(p.stream);
+      else void send(d, { op: "release", stream: p.stream }).catch(() => {});
+    }
+  };
+  function dropRetiring() {
+    clearTimeout(releaseTimer);
+    if (retiring) cleanupPublication(retiring);
+    retiring = undefined;
+  }
+  function dropPublication() {
+    dropRetiring();
+    if (publication) cleanupPublication(publication);
+    publication = undefined;
+  }
+  function schedule(delay = 180) {
+    if (closed) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = undefined;
+      void rebuild();
+    }, delay);
+  }
+  async function grant(
+    delegate: string,
+    p: Publication,
+    host: string,
+    devices: string[],
+    upstream?: string,
+  ): Promise<Grant> {
+    p.delegates.add(delegate);
+    if (delegate === self) {
+      if (
+        !offered().includes(host) &&
+        !(host === self && !upstream && hosts.includes(self))
+      )
+        throw Error("Relay unavailable");
+      return native<Grant>("open", {
+        stream: p.stream,
+        host,
+        publisherDevice: self,
+        subscribers: devices,
+        upstream,
+      });
+    }
+    return new Promise((resolve, reject) => {
+      const id = p.stream + delegate;
+      const finish = (g: Grant | null) => {
+        clearTimeout(deadline);
+        pending.delete(id);
+        if (g) resolve(g);
+        else reject(Error("Relay unavailable"));
+      };
+      const deadline = setTimeout(() => finish(null), remoteGrantTimeout);
+      pending.set(id, finish);
+      void send(delegate, {
+        op: "allocate",
+        stream: p.stream,
+        host,
+        devices,
+        upstream,
+      }).catch(() => finish(null));
+    });
+  }
+  async function rebuild() {
+    if (closed || !demand.size) return;
+    if (working) {
+      rebuildQueued = true;
+      return;
+    }
+    dropRetiring();
+    working = true;
+    const v = version;
+    let p: Publication | undefined, attempted: string | undefined;
+    try {
+      const listeners = [...demand]
+        .filter(([d]) => roster.has(d))
+        .map(([device, h]) => ({
+          device,
+          failedHost: listenerFailures.get(device)?.host,
+          hosts: h.filter((x) => (avoided.get(x) ?? 0) < now()),
+        }));
+      if (!listeners.length) return;
+      const siteEntrances = offered()
+        .filter((h) => h !== self)
+        .map((host) => ({ host, delegate: self }));
+      const advertised = listeners.flatMap((l) =>
+        l.hosts.map((host) => ({ host, delegate: l.device })),
+      );
+      // A microphone can publish directly to its own listeners even when its
+      // owner has not consented to carrying anyone else's audio.
+      const own = hosts.includes(self) ? [{ host: self, delegate: self }] : [];
+      const ingress = [
+        ...siteEntrances,
+        ...advertised.filter((h) => h.host !== h.delegate),
+        ...advertised.filter((h) => h.host === h.delegate),
+        ...own,
+      ].find((i) => (avoided.get(i.host) ?? 0) < now());
+      if (!ingress) throw Error("No consenting media relay");
+      attempted = ingress.host;
+      const plan = distributionPlan(ingress.host, listeners);
+      // The root delegate already owns this stream. Do not assign it a second relay.
+      for (const b of [...plan.branches])
+        if (b.delegate === ingress.delegate) {
+          plan.direct.push(...b.devices);
+          plan.branches.splice(plan.branches.indexOf(b), 1);
+        }
+      p = {
+        stream: self + "." + crypto.randomUUID(),
+        revision: 0,
+        delegates: new Set(),
+        key: await createVoiceKey(),
+        routes: new Map(
+          listeners.map((l) => [
+            l.device,
+            plan.branches.find((b) => b.devices.includes(l.device))?.host ??
+              ingress.host,
+          ]),
+        ),
+        messages: new Map(),
+        grants: new Map(),
+        born: now(),
+      };
+      if (!live(v)) return;
+      building = p;
+      // A dormant root ticket permits direct fallback without uploading a second
+      // copy. Only subscribers that authenticate a UDP binding receive packets.
+      const root = await grant(
+        ingress.delegate,
+        p,
+        ingress.host,
+        listeners.map((l) => l.device),
+      );
+      if (!live(v)) return;
+      const tickets = { ...root.subscribers };
+      const direct = { ...root.subscribers };
+      p.grants.set(ingress.host, direct);
+      for (const b of plan.branches) {
+        try {
+          const leaf = await grant(
+            b.delegate,
+            p,
+            b.host,
+            listeners.map((l) => l.device),
+            root.subscribers[b.delegate],
+          );
+          p.grants.set(b.host, leaf.subscribers);
+          // The delegate's root ticket is already bound by the branch.
+          delete direct[b.delegate];
+          for (const d of b.devices) tickets[d] = leaf.subscribers[d];
+        } catch {
+          for (const device of b.devices) {
+            p.routes.set(device, ingress.host);
+            listenerFailures.set(device, {
+              host: b.host,
+              retryBranch: true,
+              until: now() + 12000,
+            });
+          }
+        }
+        if (!live(v)) return;
+      }
+      attempted = ingress.host;
+      p.handle = await native<string>("connect", {
+        stream: p.stream,
+        ticket: root.publisher,
+        mode: "publish",
+      });
+      if (!live(v)) return;
+      // Start the new generation before announcing it. On removal the old key was
+      // already retired synchronously by sync(), before any further capture.
+      const old = publication;
+      p.revision = ++revision;
+      publication = p;
+      building = undefined;
+      dropRetiring();
+      if (old) {
+        retiring = old;
+        releaseTimer = setTimeout(dropRetiring, 3000);
+      }
+      for (const { device } of listeners) {
+        const message = {
+          op: "receive" as const,
+          stream: p.stream,
+          generation: p.revision,
+          ticket: tickets[device],
+          secret: p.key.secret,
+          publicKey: p.key.publicKey,
+        };
+        p.messages.set(device, message);
+      }
+      await Promise.allSettled([...p.messages].map(([id, m]) => send(id, m)));
+      failureCount = 0;
+    } catch {
+      if (live(v)) {
+        if (attempted) avoided.set(attempted, now() + 12000);
+        failureCount++;
+        schedule(Math.min(6000, 600 * failureCount));
+      }
+    } finally {
+      if (p && p !== publication) cleanupPublication(p);
+      building = undefined;
+      working = false;
+      if (rebuildQueued && !timer) schedule();
+      rebuildQueued = false;
+    }
+  }
+  function want(to: string, retry = false, degraded = false) {
+    lastWant.set(to, now());
+    void send(to, {
+      op: "want",
+      hosts: offered(),
+      ...(retry
+        ? {
+            retry: true,
+            generation: latest.get(to),
+            ...(degraded ? { degraded: true } : {}),
+          }
+        : {}),
+    }).catch(() => {});
+  }
+  async function control(from: string, m: TrackControl) {
+    if (closed || !roster.has(from) || from === self) return;
+    if (m.op === "want") {
+      const cached = publication?.messages.get(from);
+      if (m.retry && publication && cached) {
+        if (m.generation !== undefined && m.generation < cached.generation) {
+          await send(from, cached);
+          return;
+        }
+        const currentHost = publication.routes.get(from);
+        const failure = listenerFailures.get(from);
+        const nextHost = m.hosts.find(
+          (h) =>
+            h !== currentHost &&
+            !(failure?.host === h && failure.until > now()) &&
+            publication!.grants.get(h)?.[from],
+        );
+        if (nextHost) {
+          const message = {
+            ...cached,
+            generation: ++revision,
+            ticket: publication.grants.get(nextHost)![from],
+          };
+          if (currentHost)
+            listenerFailures.set(from, {
+              host: currentHost,
+              until: now() + 15000,
+            });
+          publication.routes.set(from, nextHost);
+          publication.messages.set(from, message);
+          demand.set(from, m.hosts);
+          await send(from, message);
+          return;
+        }
+        // A still-playing receiver may report loss without having a better
+        // binding. Keep the other listeners and the current upload running.
+        if (m.degraded) return;
+        if (currentHost)
+          listenerFailures.set(from, {
+            host: currentHost,
+            until: now() + 12000,
+          });
+      }
+      if (
+        !m.retry &&
+        cached &&
+        JSON.stringify(demand.get(from)) === JSON.stringify(m.hosts)
+      ) {
+        await send(from, cached);
+        return;
+      }
+      if (
+        JSON.stringify(demand.get(from)) !== JSON.stringify(m.hosts) ||
+        m.retry
+      ) {
+        demand.set(from, m.hosts);
+        schedule();
+      }
+      return;
+    }
+    const id = m.stream + from;
+    if (m.op === "allocated" || m.op === "unavailable") {
+      pending.get(id)?.(m.op === "allocated" ? m : null);
+      return;
+    }
+    if (!m.stream.startsWith(from + ".")) return;
+    if (m.op === "release") {
+      if (hosted.get(m.stream) === from) {
+        hosted.delete(m.stream);
+        await release(m.stream);
+      }
+      return;
+    }
+    if (m.op === "allocate") {
+      if (
+        !offered().includes(m.host) ||
+        !m.devices.every((d) => d === self || roster.has(d)) ||
+        allocating.has(from) ||
+        hosted.has(m.stream) ||
+        [...hosted.values()].filter((d) => d === from).length >= 2
+      ) {
+        await send(from, { op: "unavailable", stream: m.stream });
+        return;
+      }
+      allocating.add(from);
+      hosted.set(m.stream, from);
+      try {
+        const g = await native<Grant>("open", {
+          stream: m.stream,
+          host: m.host,
+          publisherDevice: from,
+          subscribers: m.devices,
+          upstream: m.upstream,
+        });
+        if (closed || !roster.has(from) || !hosted.has(m.stream)) {
+          await release(m.stream);
+          return;
+        }
+        await send(from, { op: "allocated", stream: m.stream, ...g });
+      } catch {
+        hosted.delete(m.stream);
+        await release(m.stream);
+        await send(from, { op: "unavailable", stream: m.stream }).catch(
+          () => {},
+        );
+      } finally {
+        allocating.delete(from);
+      }
+      return;
+    }
+    if (m.op !== "receive" || m.generation <= (latest.get(from) ?? 0)) return;
+    latest.set(from, m.generation);
+    try {
+      const key = await importVoiceKey(m.secret, m.publicKey);
+      const handle = await native<string>("connect", {
+        stream: m.stream,
+        ticket: m.ticket,
+        mode: "subscribe",
+      });
+      if (closed || !roster.has(from) || latest.get(from) !== m.generation) {
+        await disconnect(handle);
+        return;
+      }
+      const trial = trials.get(from);
+      if (trial) void disconnect(trial.handle);
+      trials.set(from, {
+        firstSequence: 0,
+        highSequence: 0,
+        frames: 0,
+        window: 0,
+        stream: m.stream,
+        generation: m.generation,
+        key,
+        handle,
+        last: 0,
+        decoding: 0,
+      });
+      lastWant.set(from, now());
+    } catch {
+      if (!closed && roster.has(from) && latest.get(from) === m.generation)
+        want(from, true);
+    }
+  }
+  function sync(devices: Iterable<string>) {
+    const next = new Set([...devices].filter((d) => d !== self));
+    let removed = false;
+    for (const d of roster)
+      if (!next.has(d)) {
+        demand.delete(d);
+        listenerFailures.delete(d);
+        latest.delete(d);
+        lastRepair.delete(d);
+        lastWant.delete(d);
+        forget(d);
+        removed = true;
+        for (const [s, owner] of hosted)
+          if (owner === d) {
+            hosted.delete(s);
+            void release(s);
+          }
+      }
+    if (removed) {
+      version++;
+      dropPublication();
+      schedule();
+    }
+    const added = [...next].filter((d) => !roster.has(d));
+    roster = next;
+    if (next.size && !monitor) monitor = setInterval(checkHealth, 2500);
+    if (!next.size) {
+      clearInterval(monitor);
+      monitor = undefined;
+    }
+    for (const d of added) want(d);
+  }
+  let monitor: ReturnType<typeof setInterval> | undefined;
+  function checkHealth() {
+    if (!roster.size) return;
+    if (
+      !probing &&
+      now() - probed > 20000 &&
+      (failureCount || [...roster].some((d) => !subscriptions.has(d)))
+    ) {
+      probing = true;
+      probed = now();
+      void native<string[]>("candidates")
+        .then((next) => {
+          if (closed || JSON.stringify(hosts) === JSON.stringify(next)) return;
+          hosts = next;
+          for (const d of roster) want(d);
+          schedule();
+        })
+        .catch(() => {})
+        .finally(() => {
+          probing = false;
+        });
+    }
+    for (const d of roster) {
+      const s = subscriptions.get(d);
+      if (now() - Math.max(s?.last ?? 0, lastWant.get(d) ?? 0) > expire)
+        want(d, !!s || latest.has(d));
+    }
+    let recovered = false;
+    for (const [id, failure] of listenerFailures) {
+      if (now() >= failure.until) {
+        listenerFailures.delete(id);
+        if (failure.retryBranch) recovered = true;
+      }
+    }
+    for (const [host, until] of avoided)
+      if (now() >= until) {
+        avoided.delete(host);
+        recovered = true;
+      }
+    if (recovered && publication && !working) schedule();
+    if (publication && now() - publication.born > 20 * 60 * 1000) schedule();
+    connected(
+      [...subscriptions.values()].some(
+        (s) => s.last > 0 && now() - s.last < expire,
+      ),
+    );
+  }
+  return {
+    sync,
+    control,
+    setSharing(enabled: boolean) {
+      if (share === enabled) return;
+      share = enabled;
+      if (!share) {
+        version++;
+        for (const [s] of hosted) {
+          hosted.delete(s);
+          void release(s);
+        }
+        dropPublication();
+      }
+      for (const d of roster) want(d);
+      schedule();
+    },
+    close() {
+      if (closed) return;
+      closed = true;
+      version++;
+      clearTimeout(timer);
+      clearInterval(monitor);
+      unlisten();
+      codec.close();
+      dropPublication();
+      for (const finish of [...pending.values()]) finish(null);
+      if (building) cleanupPublication(building);
+      for (const s of subscriptions.values()) void disconnect(s.handle);
+      subscriptions.clear();
+      for (const s of trials.values()) void disconnect(s.handle);
+      trials.clear();
+      for (const s of hosted.keys()) void release(s);
+      hosted.clear();
+      // Late setup completions retire their own unique stream/handle. A bulk
+      // close here could race with rejoining the same meeting.
+    },
+  };
+}

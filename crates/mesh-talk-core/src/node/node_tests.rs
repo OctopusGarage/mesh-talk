@@ -2133,9 +2133,11 @@ fn recovery_snapshot_carries_history_without_reusing_device_identity() {
     node.account_profiles
         .restore_avatar("peer", 16, Some(b"avatar".to_vec()))
         .unwrap();
+    // Device-pair transport and the visible account transcript can differ.
+    let remote = DeviceIdentity::generate();
     let signed = crate::eventlog::event::Event::new(
-        &node.identity,
-        ConversationId::new([6; 32]),
+        &remote,
+        crate::node::conversation::dm_conversation_id(&node.identity.public(), &remote.public()),
         1,
         vec![],
         1,
@@ -2185,25 +2187,16 @@ fn recovery_snapshot_carries_history_without_reusing_device_identity() {
     })
     .unwrap();
     assert_eq!(header.account_id, account_id);
-    assert_eq!(records.len(), 11);
+    assert_eq!(records.len(), 8);
     assert!(records.iter().any(|record| matches!(record,
         SnapshotRecordV1::AccountCreation { created_at_ms } if *created_at_ms == node.account.created_at_ms()
     )));
     assert!(records.iter().any(|record| matches!(record, SnapshotRecordV1::SentDm { plaintext, .. } if plaintext == b"sent")));
     assert!(records.iter().any(|record| matches!(record, SnapshotRecordV1::ReceivedDm { plaintext, .. } if plaintext == b"received")));
-    assert!(records.iter().any(|record| matches!(record, SnapshotRecordV1::MediaDescriptor { file_conv, size, .. } if *file_conv == [9; 32] && *size == media_bytes.len() as u64)));
-    let recovered_media: Vec<u8> = records
-        .iter()
-        .filter_map(|record| match record {
-            SnapshotRecordV1::MediaChunk {
-                file_conv, bytes, ..
-            } if *file_conv == [9; 32] => Some(bytes.as_slice()),
-            _ => None,
-        })
-        .flatten()
-        .copied()
-        .collect();
-    assert_eq!(recovered_media, media_bytes);
+    assert!(!records.iter().any(|record| matches!(
+        record,
+        SnapshotRecordV1::MediaDescriptor { .. } | SnapshotRecordV1::MediaChunk { .. }
+    )));
     assert!(records.iter().any(
         |record| matches!(record, SnapshotRecordV1::Recall { target, .. } if *target == [5; 32])
     ));
@@ -2222,8 +2215,8 @@ fn recovery_snapshot_carries_history_without_reusing_device_identity() {
     assert_eq!(preview.messages, 2);
     assert_eq!(preview.channels, 0);
     assert_eq!(preview.file_cards, 1);
-    assert_eq!(preview.media_files, 1);
-    assert_eq!(preview.missing_media, 0);
+    assert_eq!(preview.media_files, 0);
+    assert_eq!(preview.missing_media, 1);
 
     let restored = Node::install_recovery_snapshot(
         Cursor::new(snapshot),
@@ -2252,18 +2245,7 @@ fn recovery_snapshot_carries_history_without_reusing_device_identity() {
         restored.peer_avatar("peer").unwrap(),
         Some(b"avatar".to_vec())
     );
-    let mut restored_media = Vec::new();
-    restored
-        .media
-        .copy_decrypted(media_id, &mut restored_media)
-        .unwrap();
-    assert_eq!(restored_media.len(), media_bytes.len());
-    assert!(restored_media == media_bytes);
-    assert!(restored.media.read(media_id).is_some());
-    assert_eq!(
-        restored.media.path(media_id).unwrap().extension().unwrap(),
-        "png"
-    );
+    assert!(!restored.media.contains(media_id));
     assert!(!restored.media.contains(ConversationId::new([10; 32])));
     let mut second_snapshot = Vec::new();
     restored
@@ -7171,8 +7153,7 @@ async fn channel_messages_are_forward_secret_and_history_comes_from_stores() {
         .received
         .lock()
         .unwrap()
-        .fail_appends_for_test(true)
-        .unwrap();
+        .fail_plaintext_install_for_test = true;
     let erase_source = start_outgoing_wire_fixture(alice_node.clone()).await;
     alice_node
         .send_channel_message(channel, b"erase before retry")
@@ -7195,13 +7176,13 @@ async fn channel_messages_are_forward_secret_and_history_comes_from_stores() {
     .await
     .expect("the exact erase target must hit the real failed receiver write");
     erase_source.pause().await;
+    // Keep the receiver write fault active until deletion cancels the pending retry.
+    bob_node.clear_conversation(channel).unwrap();
     bob_node
         .received
         .lock()
         .unwrap()
-        .fail_appends_for_test(false)
-        .unwrap();
-    bob_node.clear_conversation(channel).unwrap();
+        .fail_plaintext_install_for_test = false;
     tokio::time::sleep(Duration::from_millis(1100)).await;
     bob_node.retry_channel_plaintext();
     assert!(
@@ -7221,8 +7202,7 @@ async fn channel_messages_are_forward_secret_and_history_comes_from_stores() {
         .received
         .lock()
         .unwrap()
-        .fail_appends_for_test(true)
-        .unwrap();
+        .fail_plaintext_install_for_test = true;
     let prune_source = start_outgoing_wire_fixture(alice_node.clone()).await;
     alice_node
         .send_channel_message(channel, b"prune before retry")
@@ -7245,13 +7225,12 @@ async fn channel_messages_are_forward_secret_and_history_comes_from_stores() {
     .await
     .expect("the exact prune target must hit the real failed receiver write");
     prune_source.pause().await;
+    bob_node.prune_older_than(u64::MAX).unwrap();
     bob_node
         .received
         .lock()
         .unwrap()
-        .fail_appends_for_test(false)
-        .unwrap();
-    bob_node.prune_older_than(u64::MAX).unwrap();
+        .fail_plaintext_install_for_test = false;
     tokio::time::sleep(Duration::from_millis(1100)).await;
     bob_node.retry_channel_plaintext();
     assert!(bob_node.channel_history(channel, 10).unwrap().is_empty());
@@ -8230,9 +8209,54 @@ async fn two_nodes_transfer_nested_directory_and_save_it() {
 // the manifest but 0 chunks. It must then PULL the chunks directly from peers and converge.
 #[tokio::test]
 async fn recipient_pulls_file_chunks_directly_when_push_missed() {
+    Box::pin(verify_direct_file_recovery(
+        FileRecovery::LegacyPull,
+        crate::file::CHUNK_SIZE + 999,
+    ))
+    .await;
+}
+
+#[tokio::test]
+async fn large_file_range_resumes_verified_export_over_loopback() {
+    Box::pin(verify_direct_file_recovery(
+        FileRecovery::RangePull,
+        136 * crate::file::CHUNK_SIZE + 999,
+    ))
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "measures multiple large-file range pages over real loopback sockets"]
+async fn measure_large_file_range_transfer_over_loopback() {
+    Box::pin(verify_direct_file_recovery(
+        FileRecovery::RangePull,
+        8 * 1024 * 1024,
+    ))
+    .await;
+}
+
+#[tokio::test]
+async fn large_file_sender_batches_to_cold_receiver_before_final_custody() {
+    Box::pin(verify_direct_file_recovery(
+        FileRecovery::RangePush,
+        24 * crate::file::CHUNK_SIZE + 999,
+    ))
+    .await;
+}
+
+#[derive(PartialEq)]
+enum FileRecovery {
+    LegacyPull,
+    RangePull,
+    RangePush,
+}
+
+async fn verify_direct_file_recovery(mode: FileRecovery, byte_count: usize) {
+    let range = mode == FileRecovery::RangePull;
     let alice = DeviceIdentity::generate();
     let bob = DeviceIdentity::generate();
     let alice_public = alice.public();
+    let alice_secret = alice.secret_bytes();
     let bob_public = bob.public();
     let bob_secret = bob.secret_bytes();
     let dir = tempfile::tempdir().unwrap();
@@ -8253,7 +8277,7 @@ async fn recipient_pulls_file_chunks_directly_when_push_missed() {
 
     let alice_node = Node::open(
         alice,
-        alice_roster,
+        alice_roster.clone(),
         a_dm,
         a_ch,
         a_f,
@@ -8274,9 +8298,8 @@ async fn recipient_pulls_file_chunks_directly_when_push_missed() {
     )
     .unwrap();
     bob_node.set_attachment_global_auto(true).unwrap();
-    tokio::spawn(Arc::clone(&alice_node).run_accept_loop(alice_listener));
 
-    let payload = vec![0xCDu8; crate::file::CHUNK_SIZE + 999];
+    let payload = vec![0xCDu8; byte_count];
     let src = dir.path().join("doc.bin");
     std::fs::write(&src, &payload).unwrap();
     let bob_uid = bob_node.user_id();
@@ -8285,6 +8308,28 @@ async fn recipient_pulls_file_chunks_directly_when_push_missed() {
         .send_file_dm(&bob_uid, &src, crate::file::FileKind::File)
         .await
         .unwrap();
+
+    // Reopening discards all in-memory staged chain and authorization hints.
+    let alice_node = if range || mode == FileRecovery::RangePush {
+        drop(alice_node);
+        let (dm, _) = mpsc::unbounded_channel();
+        let (channel, _) = mpsc::unbounded_channel();
+        let (files, _) = mpsc::unbounded_channel();
+        Node::open(
+            DeviceIdentity::from_secret_bytes(alice_secret.0, alice_secret.1),
+            alice_roster,
+            dm,
+            channel,
+            files,
+            &dir.path().join("a").join("a.log"),
+            &dir.path().join("a").join("a-sent.log"),
+            "pw",
+        )
+        .unwrap()
+    } else {
+        alice_node
+    };
+    tokio::spawn(Arc::clone(&alice_node).run_accept_loop(alice_listener));
 
     // Bob gets the MANIFEST by syncing the DM conversation from Alice (the reliable path:
     // the DM conv is one Bob pulls), then surfaces it — which queues a pending file pull.
@@ -8312,50 +8357,216 @@ async fn recipient_pulls_file_chunks_directly_when_push_missed() {
         prog.total
     );
 
+    if mode == FileRecovery::RangePush {
+        assert_eq!(prog.done, 0);
+        let (card, destination) = alice_node
+            .delivery
+            .lock()
+            .unwrap()
+            .next_file_destination(None)
+            .unwrap();
+        let final_chunk = card.final_chunk.unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let bob_server = bob_node.clone();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let channel = bob_server.privacy_accept(stream).await.unwrap();
+            bob_server.serve_connection(channel).await;
+        });
+        let mut channel = alice_node
+            .privacy_sync_dial(address, &bob_public)
+            .await
+            .unwrap();
+        alice_node
+            .offer_file_message_identity(&mut channel, destination.binding.event_id)
+            .await
+            .unwrap();
+        assert_eq!(
+            crate::node::session::request_file_consent(
+                &mut channel,
+                file_conv,
+                destination.binding.event_id
+            )
+            .await
+            .unwrap(),
+            crate::eventlog::sync::FileConsentStatus::Accepted
+        );
+        assert!(
+            !crate::node::session::request_durable_have(&mut channel, file_conv, final_chunk)
+                .await
+                .unwrap()
+        );
+        let store = alice_node.sync_store(&bob_public);
+        let mut turns = 0;
+        tokio::time::timeout(std::time::Duration::from_secs(45), async {
+            loop {
+                turns += 1;
+                if crate::node::session::linear_file::request(
+                    &mut channel,
+                    &store,
+                    file_conv,
+                    Some(final_chunk),
+                )
+                .await
+                .unwrap_or_else(|e| {
+                    panic!(
+                        "sender turn {turns} failed at receiver progress {:?}: {e}",
+                        bob_node
+                            .file_progress(file_conv)
+                            .unwrap()
+                            .map(|p| (p.done, p.total))
+                    )
+                })
+                .expect("new source must deliver directly to cold receiver")
+                {
+                    break;
+                }
+                assert!(
+                    turns <= prog.total + 8,
+                    "sender failed to advance reverse repair"
+                );
+            }
+        })
+        .await
+        .unwrap();
+        assert!(
+            turns < prog.total / 2 + 6,
+            "sender should stream multiple signed chunks per turn: {turns}"
+        );
+        assert!(
+            crate::node::session::request_durable_have(&mut channel, file_conv, final_chunk)
+                .await
+                .unwrap()
+        );
+        drop(channel);
+        server.await.unwrap();
+        let dest = dir.path().join("pushed.bin");
+        bob_node.save_file(file_conv, &dest).unwrap();
+        assert_eq!(std::fs::read(dest).unwrap(), payload);
+        return;
+    }
+
     // Exercise the exact request through the production accept loop separately
     // from recovery, which can also converge using the older paged protocol.
     let mut exact = bob_node
         .privacy_sync_dial(alice_peer.addr, &alice_peer.public)
         .await
         .unwrap();
-    let author = crate::eventlog::Author::from_ed25519(alice_public.ed25519_pub);
-    let available = crate::node::session::request_signed_chunk_availability(
-        &mut exact, file_conv, author, 0, prog.total,
-    )
-    .await
-    .unwrap()
-    .expect("sender advertises its authorized file scope");
-    assert_eq!(available, vec![true; prog.total as usize]);
-    let other_author = crate::eventlog::Author::from_ed25519(bob_public.ed25519_pub);
-    let unavailable = crate::node::session::request_signed_chunk_availability(
-        &mut exact,
-        file_conv,
-        other_author,
-        0,
-        prog.total,
-    )
-    .await
-    .unwrap()
-    .expect("known scope can answer an unselected author");
-    assert_eq!(unavailable, vec![false; prog.total as usize]);
-    let tail =
-        crate::node::session::request_signed_chunk(&mut exact, file_conv, author, prog.total - 1)
-            .await
+    if range {
+        let store = bob_node.pull_sync_store(&alice_public);
+        let original = store
+            .lock()
             .unwrap()
-            .expect("authorized sender serves the last signed chunk independently");
-    assert_eq!(tail.seq, u64::from(prog.total));
-    assert!(tail.verify_integrity() && tail.verify_signature());
-    let first = crate::node::session::request_signed_chunk(&mut exact, file_conv, author, 0)
+            .file_prefix(file_conv, false)
+            .unwrap()
+            .unwrap();
+        let unrelated = alice_node.sync_store(&DeviceIdentity::generate().public());
+        assert!(
+            matches!(
+                unrelated
+                    .lock()
+                    .unwrap()
+                    .original_file_page(file_conv, original)
+                    .unwrap(),
+                crate::node::session::linear_file::Source::Fallback
+            ),
+            "an unrelated identity cannot replay an authorized cursor"
+        );
+        bob_node.decide_attachment(file_conv, false).unwrap();
+        assert_eq!(
+            crate::node::session::linear_file::request(&mut exact, &store, file_conv, None)
+                .await
+                .unwrap(),
+            None
+        );
+        bob_node.decide_attachment(file_conv, true).unwrap();
+        assert_eq!(
+            crate::node::session::linear_file::request(&mut exact, &store, dm_conv, None)
+                .await
+                .unwrap(),
+            None
+        );
+        alice_node
+            .withheld_file_scopes
+            .lock()
+            .unwrap()
+            .insert(file_conv);
+        assert_eq!(
+            crate::node::session::linear_file::request(&mut exact, &store, file_conv, None)
+                .await
+                .unwrap(),
+            None
+        );
+        alice_node
+            .withheld_file_scopes
+            .lock()
+            .unwrap()
+            .remove(&file_conv);
+        let reads = || {
+            let log = alice_node.log.lock().unwrap();
+            let repo = log.repository().unwrap();
+            (repo.network_header_reads(), repo.body_read_counts().0)
+        };
+        let before = reads();
+        tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            crate::node::session::linear_file::interrupt_pull_after_first(
+                &mut exact, &store, file_conv,
+            ),
+        )
+        .await
+        .unwrap();
+        let after = reads();
+        assert!(
+            after.0 - before.0 < 32 && after.1 - before.1 < 32,
+            "first eight-event page must bound header and body reads: {before:?} -> {after:?}"
+        );
+    } else {
+        let author = crate::eventlog::Author::from_ed25519(alice_public.ed25519_pub);
+        let window = prog.total.min(32);
+        let available = crate::node::session::request_signed_chunk_availability(
+            &mut exact, file_conv, author, 0, window,
+        )
         .await
         .unwrap()
-        .expect("first signed chunk");
-    {
-        let store = bob_node.sync_store(exact.peer_identity());
-        crate::eventlog::sync::network::NetworkSyncStore::ingest(
-            &mut *store.lock().unwrap(),
-            first,
+        .expect("sender advertises its authorized file scope");
+        assert_eq!(available, vec![true; window as usize]);
+        let other_author = crate::eventlog::Author::from_ed25519(bob_public.ed25519_pub);
+        let unavailable = crate::node::session::request_signed_chunk_availability(
+            &mut exact,
+            file_conv,
+            other_author,
+            0,
+            window,
         )
-        .unwrap();
+        .await
+        .unwrap()
+        .expect("known scope can answer an unselected author");
+        assert_eq!(unavailable, vec![false; window as usize]);
+        let tail = crate::node::session::request_signed_chunk(
+            &mut exact,
+            file_conv,
+            author,
+            prog.total - 1,
+        )
+        .await
+        .unwrap()
+        .expect("authorized sender serves the last signed chunk independently");
+        assert_eq!(tail.seq, u64::from(prog.total));
+        assert!(tail.verify_integrity() && tail.verify_signature());
+        let first = crate::node::session::request_signed_chunk(&mut exact, file_conv, author, 0)
+            .await
+            .unwrap()
+            .expect("first signed chunk");
+        {
+            let store = bob_node.sync_store(exact.peer_identity());
+            crate::eventlog::sync::network::NetworkSyncStore::ingest(
+                &mut *store.lock().unwrap(),
+                first,
+            )
+            .unwrap();
+        }
     }
     drop(exact);
     assert_eq!(bob_node.file_progress(file_conv).unwrap().unwrap().done, 1);
@@ -8379,17 +8590,54 @@ async fn recipient_pulls_file_chunks_directly_when_push_missed() {
 
     // The fix: the recipient pulls the chunks DIRECTLY from peers (no post office) and saves.
     let dest = dir.path().join("got.bin");
-    tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        loop {
-            bob_node.pull_pending_files().await;
-            if bob_node.save_file(file_conv, &dest).is_ok() {
-                break;
+    let started = std::time::Instant::now();
+    let mut turns = 0usize;
+    tokio::time::timeout(
+        std::time::Duration::from_secs(if byte_count >= 8 * 1024 * 1024 {
+            300
+        } else {
+            30
+        }),
+        async {
+            loop {
+                if range {
+                    bob_node.pull_pending_files_with_inventory_limit(1).await;
+                    turns += 1;
+                } else {
+                    bob_node.pull_pending_files().await;
+                }
+                if bob_node
+                    .file_progress(file_conv)
+                    .unwrap()
+                    .is_some_and(|p| p.done == p.total)
+                {
+                    bob_node.save_file(file_conv, &dest).unwrap();
+                    break;
+                }
+                if range {
+                    // The participant owner waits on this same retained permit between turns.
+                    bob_node.file_pull_notify.notified().await;
+                } else {
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                }
             }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
-    })
+        },
+    )
     .await
-    .expect("bob pulled the chunks directly + saved within 5s");
+    .expect("bounded direct recovery completed");
+    if range {
+        if prog.total >= 24 {
+            assert!(
+                turns < prog.total as usize / 2 + 4,
+                "ordered file batches must advance several chunks per turn (turns={turns})"
+            );
+        }
+        eprintln!(
+            "large file range bytes={byte_count} chunks={} turns={turns} elapsed={:?}",
+            prog.total,
+            started.elapsed()
+        );
+    }
     assert_eq!(std::fs::read(&dest).unwrap(), payload);
 }
 
@@ -8888,6 +9136,7 @@ async fn stalled_relay_cannot_delay_inline_channel_photo_bytes_to_an_online_memb
 
 #[tokio::test]
 async fn two_nodes_transfer_a_file_in_a_channel() {
+    let channel_file_timeout = Duration::from_secs(15);
     let alice = DeviceIdentity::generate();
     let bob = DeviceIdentity::generate();
     let bob_pub = bob.public();
@@ -8955,9 +9204,9 @@ async fn two_nodes_transfer_a_file_in_a_channel() {
         .await
         .unwrap();
 
-    let rf = tokio::time::timeout(Duration::from_secs(5), b_f_r.recv())
+    let rf = tokio::time::timeout(channel_file_timeout, b_f_r.recv())
         .await
-        .expect("bob received the channel file within 5s")
+        .expect("bob received the channel file within 15s")
         .expect("file stream open");
     assert_eq!(rf.name, "photo.bin");
     assert_eq!(rf.size, payload.len() as u64);
@@ -8999,7 +9248,7 @@ async fn two_nodes_transfer_a_file_in_a_channel() {
     );
 
     let dest = dir.path().join("saved.bin");
-    tokio::time::timeout(Duration::from_secs(5), async {
+    tokio::time::timeout(channel_file_timeout, async {
         loop {
             bob_node.pull_pending_files().await;
             match bob_node.save_file(rf.file_conv, &dest) {
@@ -9009,7 +9258,7 @@ async fn two_nodes_transfer_a_file_in_a_channel() {
         }
     })
     .await
-    .expect("bob saved the channel file within 5s");
+    .expect("bob saved the channel file within 15s");
     assert_eq!(std::fs::read(&dest).unwrap(), payload);
     assert_eq!(
         bob_node
@@ -9027,19 +9276,20 @@ async fn two_nodes_transfer_a_file_in_a_channel() {
     // send_file_channel must distribute his own sender key first so Alice can
     // open the manifest (mirrors the bidirectional message fix).
     let payload2 = vec![0xCDu8; crate::file::CHUNK_SIZE * 2 + 77];
-    let src2 = dir.path().join("from-bob.bin");
-    std::fs::write(&src2, &payload2).unwrap();
+    let src2 = dir.path().join("from-bob");
+    std::fs::create_dir_all(src2.join("nested")).unwrap();
+    std::fs::write(src2.join("nested/data.bin"), &payload2).unwrap();
     let file_conv2 = bob_node
         .send_file_channel(channel, &src2, crate::file::FileKind::File)
         .await
         .unwrap();
 
-    let rf2 = tokio::time::timeout(Duration::from_secs(5), a_f_r.recv())
+    let rf2 = tokio::time::timeout(channel_file_timeout, a_f_r.recv())
         .await
-        .expect("alice received Bob's channel file within 5s (non-creator send)")
+        .expect("alice received Bob's channel file within 15s (non-creator send)")
         .expect("file stream open");
-    assert_eq!(rf2.name, "from-bob.bin");
-    assert_eq!(rf2.size, payload2.len() as u64);
+    assert_eq!(rf2.name, "from-bob.tar");
+    assert!(rf2.size > payload2.len() as u64);
     assert_eq!(rf2.conv, channel);
     assert_eq!(rf2.file_conv, file_conv2);
     assert_eq!(rf2.from, bob_node.user_id());
@@ -9049,19 +9299,51 @@ async fn two_nodes_transfer_a_file_in_a_channel() {
     );
     alice_node.decide_attachment(file_conv2, true).unwrap();
 
-    let dest2 = dir.path().join("alice-saved.bin");
-    tokio::time::timeout(Duration::from_secs(5), async {
+    let sender = alice_node
+        .roster
+        .lock()
+        .unwrap()
+        .peers()
+        .into_iter()
+        .find(|p| p.public == bob_node.identity.public())
+        .unwrap();
+    let mut channel_connection = alice_node
+        .privacy_sync_dial(sender.addr, &sender.public)
+        .await
+        .unwrap();
+    let receive_store = alice_node.pull_sync_store(&sender.public);
+    assert!(
+        crate::node::session::linear_file::request(
+            &mut channel_connection,
+            &receive_store,
+            file_conv2,
+            None
+        )
+        .await
+        .unwrap()
+        .is_some(),
+        "original group folder must qualify its signed offer"
+    );
+    drop(channel_connection);
+    let download_root = dir.path().join("downloads");
+    let dest2 = tokio::time::timeout(Duration::from_secs(15), async {
         loop {
-            alice_node.pull_pending_files().await;
-            match alice_node.save_file(rf2.file_conv, &dest2) {
-                Ok(()) => break,
-                Err(_) => tokio::time::sleep(Duration::from_millis(50)).await,
+            // Force the negotiated large-file lane through real channel consent.
+            alice_node.pull_pending_files_with_inventory_limit(1).await;
+            if alice_node.file_ready_to_save(rf2.file_conv).unwrap() {
+                break alice_node
+                    .save_file_into_dir(rf2.file_conv, &download_root)
+                    .unwrap();
             }
+            tokio::task::yield_now().await;
         }
     })
     .await
-    .expect("alice saved Bob's channel file within 5s");
-    assert_eq!(std::fs::read(&dest2).unwrap(), payload2);
+    .expect("alice saved Bob's channel file through range recovery");
+    assert_eq!(
+        std::fs::read(dest2.join("nested/data.bin")).unwrap(),
+        payload2
+    );
     let panorama = dir.path().join("panorama.png");
     image::DynamicImage::new_rgba8(800, 100)
         .save(&panorama)

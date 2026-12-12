@@ -1,0 +1,71 @@
+name: Main CI recovery
+run-name: Main CI recovery · run ${{ inputs.run_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Failed CI workflow run ID on main (attempt 1)"
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: main-first-failure-${{ inputs.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    outputs:
+      run_id: ${{ steps.run.outputs.run_id }}
+      job: ${{ steps.inspect.outputs.job }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - id: run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          [[ "$RUN_ID" =~ ^[1-9][0-9]*$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" > "$RUNNER_TEMP/run.json"
+          jq '{workflow_run:{name,event,path,head_branch,head_repository,id,head_sha,status,run_attempt,conclusion}}' "$RUNNER_TEMP/run.json" > "$RUNNER_TEMP/event.json"
+          echo "run_id=$(jq -r '.workflow_run.id' "$RUNNER_TEMP/event.json")" >> "$GITHUB_OUTPUT"
+      - id: inspect
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_EVENT_PATH: ${{ runner.temp }}/event.json
+        run: node scripts/ci/main-first-failure.mjs
+
+  recover:
+    needs: inspect
+    if: github.run_attempt == 1 && needs.inspect.outputs.job != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Request one job and its dependents
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JOB_ID: ${{ needs.inspect.outputs.job }}
+          RUN_ID: ${{ needs.inspect.outputs.run_id }}
+        run: |
+          [[ "$JOB_ID" =~ ^[1-9][0-9]*$ && "$RUN_ID" =~ ^[1-9][0-9]*$ ]]
+          current=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" --jq '[.status, .run_attempt] | @tsv')
+          if [[ "$current" != $'completed\t1' ]]; then
+            echo "Source run already advanced. No request sent." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/actions/jobs/$JOB_ID/rerun"
+          echo "Requested job $JOB_ID and its dependents. [Original attempt]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/1)." >> "$GITHUB_STEP_SUMMARY"
