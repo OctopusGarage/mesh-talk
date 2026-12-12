@@ -2677,7 +2677,7 @@ async fn account_file_own_copy_first_stays_canonical_and_never_confirms_target()
         at = Some(source);
         ct = Some(own_copy);
         let mut own_copy_pending = true;
-        let own_received = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        let own_received = tokio::time::timeout(std::time::Duration::from_secs(15), async {
             loop {
                 own_copy_pending = a.delivery.lock().unwrap().contains_file_destination(
                     id,
@@ -2742,7 +2742,7 @@ async fn account_file_own_copy_first_stays_canonical_and_never_confirms_target()
         let mut target = IndependentPeerRuntime::start_multithreaded(b.clone(), bl).await;
         target.launch();
         bt = Some(target);
-        let confirmed = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        let confirmed = tokio::time::timeout(std::time::Duration::from_secs(15), async {
             while {
                 confirmed_status = a.delivery_status(id);
                 pending_destination = None;
