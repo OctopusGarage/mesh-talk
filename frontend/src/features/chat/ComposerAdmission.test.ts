@@ -554,6 +554,11 @@ it("moves keyboard focus through tools, both expression tabs and screenshot choi
       );
     });
   };
+  const restoredFocus = async (id: string) => {
+    // Radix restores focus asynchronously after removing a popover. Opening the
+    // next one first lets that stale restoration dismiss the new popover.
+    await vi.waitFor(() => expect(document.activeElement).toBe(button(id)));
+  };
   await act(async () =>
     host
       .querySelector<HTMLButtonElement>('button[aria-label="Normal"]')!
@@ -576,6 +581,7 @@ it("moves keyboard focus through tools, both expression tabs and screenshot choi
       .click(),
   );
   expect(captureScreenshot).toHaveBeenCalledExactlyOnceWith(false);
+  await restoredFocus("composer-screenshot");
   await activate("composer-screenshot");
   await act(async () =>
     document
@@ -583,6 +589,7 @@ it("moves keyboard focus through tools, both expression tabs and screenshot choi
       .click(),
   );
   expect(captureScreenshot).toHaveBeenNthCalledWith(2, true);
+  await restoredFocus("composer-screenshot");
   await activate("composer-attachments");
   await vi.waitFor(() =>
     expect(
@@ -603,6 +610,7 @@ it("moves keyboard focus through tools, both expression tabs and screenshot choi
   await vi.waitFor(() =>
     expect(document.querySelector('[data-testid="composer-image"]')).toBeNull(),
   );
+  await restoredFocus("composer-attachments");
   await activate("composer-attachments");
   await vi.waitFor(() =>
     expect(
@@ -615,6 +623,7 @@ it("moves keyboard focus through tools, both expression tabs and screenshot choi
       .click(),
   );
   expect(openCamera).toHaveBeenCalledOnce();
+  await restoredFocus("composer-attachments");
   await activate("composer-emoji");
   await key("composer-emoji-tab", "Shift");
   await key("composer-emoji-tab", "ArrowLeft");

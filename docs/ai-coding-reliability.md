@@ -2350,7 +2350,12 @@ confirmation or moving to another modal, wait for its trigger to regain focus as
 well as for the old content and rendered closing modal surfaces to leave the DOM. A closing overlay
 can outlive both content and returned focus. The [native privacy dismissal controls](../scripts/diagnostics/native-core-scenarios.test.mjs)
 exercise mounted, focus-pending, closing-overlay and fully retired phases; a generic
-click retry must not replace this lifecycle acknowledgement.
+click retry must not replace this lifecycle acknowledgement. The same handoff
+applies to sequential popovers: content removal alone precedes deferred focus
+restoration, which can dismiss an already opened successor. The Composer keyboard
+regression in `ComposerAdmission.test.ts` waits for each closing popover's trigger
+to regain focus before activating the next control, retaining image, camera and
+screenshot action assertions without enlarging timeouts.
 
 External publication metadata must follow the owning contract even when an API
 accepts a mutation. Derive Stable titles from the validated version tag and check
