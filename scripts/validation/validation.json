@@ -5,13 +5,35 @@
       "id": "directory-gateway-provenance",
       "paths": [
         "crates/mesh-talk-core/src/node/bridge_client.rs",
-        "crates/mesh-talk-core/src/discovery/roster.rs"
+        "crates/mesh-talk-core/src/node/bridge_client/",
+        "crates/mesh-talk-core/src/discovery/roster.rs",
+        "crates/mesh-talk-core/src/node/postbox.rs",
+        "src-tauri/src/chat_commands/diagnostics.rs",
+        "frontend/src/features/chat/DiagnosticsDialog.tsx",
+        "frontend/src/features/chat/DiagnosticsDialog.test.ts",
+        "frontend/e2e/post-office-avatars.spec.ts"
+      ],
+      "frontend": [
+        "src/features/chat/DiagnosticsDialog.test.ts",
+        "src/lib/postOfficeOptions.test.ts"
       ],
       "rust": [
         {
           "package": "mesh-talk-core",
-          "filters": ["node::bridge_client::", "discovery::roster::"]
+          "filters": [
+            "node::bridge_client::",
+            "discovery::roster::",
+            "node::postbox::",
+            "trusted_three_relay_chain_carries_presence_and_opaque_mail"
+          ]
+        },
+        {
+          "package": "mesh-talk",
+          "filters": ["chat_commands::diagnostics::"]
         }
+      ],
+      "escalation": [
+        "Run frontend/e2e/post-office-avatars.spec.ts to check expandable route details and prevent nested hints from creating new offices. Confirm native fallback and privacy reset in the bridge client tests."
       ],
       "capability": {
         "summary": "Bind gateway hints to the queried directory endpoint.",
@@ -20,6 +42,10 @@
           {
             "name": "Only direct directory endpoints supply a proxy host. Preserve indirect member introductions.",
             "reference": "docs/network-design-reference.md#3-design-philosophy-and-invariants"
+          },
+          {
+            "name": "Explain the authenticated reply, current cost estimate and ignored hints without creating new routes.",
+            "reference": "docs/network-design-reference.md#relay-route-diagnostics"
           }
         ]
       }

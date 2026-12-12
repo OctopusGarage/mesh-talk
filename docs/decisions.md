@@ -3,6 +3,14 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Diagnose relay paths at the authenticated endpoint
+
+Keep the requested address for retry and protocol negotiation. Use the winning
+socket for directory introductions and gateway provenance, including pooled
+fallbacks. The client can inspect a nested hint without adding a relay to its
+roster. Keep observations in the existing scheduler for the current session.
+See [relay route diagnostics](network-design-reference.md#relay-route-diagnostics).
+
 ## Bind a gateway port to the directory connection
 
 Only a direct directory endpoint supplies the host for an advertised proxy

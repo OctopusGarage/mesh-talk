@@ -450,7 +450,7 @@ counts, member headers and diagnostics consume the same account projection.
 Known names and signed avatars persist independently of these observation leases.
 
 A gateway hint contains a port on the responding office's host. Combine it
-with the queried IP only when the exact queried socket address has direct
+with the authenticated socket IP only when the exact winning endpoint has direct
 route evidence. Another direct address for the same office is insufficient.
 A proxied directory response still contributes ordinary member proofs.
 
@@ -867,6 +867,30 @@ sequenceDiagram
 Directory freshness and mailbox retention are independent. Removing a public listing does not delete every retained encrypted copy or revoke an existing private contact. Federation preserves origin presence expiry and mailbox arrival age; forwarding must not reset retention clocks.
 
 There are two wrapper scopes. Legacy opaque copies bind the device pair and a particular relay. V3 opaque copies use a relay-independent mailbox identity and can reconcile across trusted relays. Public directory/federation participation is gated; an old relay-specific copy does not become globally available merely because a different relay is selected.
+
+#### Relay route diagnostics
+
+Connection → Peers distinguishes the directory target from the last authenticated
+reply. A fallback can win even on a reused session. Accepted member introductions
+refer to the responding socket. A nested proxy announcement supplies no dialable
+host. Only its bounded office label may appear in details for one directory lease.
+It confers no relay eligibility, presence, delivery or federation membership.
+
+The existing scheduler retains one outcome per current relay identity, including
+consecutive query failures, remaining backoff and the previous successful reply.
+An invalid reply, unsupported protocol and unavailability are distinct outcomes.
+A directory failure does not prove that every route failed. A successful reply
+does not establish mailbox custody. Changing directory policy or network
+invalidates observations. The desktop reads these local details on demand via
+the existing diagnostics snapshot, outside support exports and persistent logs.
+
+At most eight roster routes per office contribute candidate type, last
+authentication age and measured cost where available. The ranking input follows
+the authenticated dial winner while a matching candidate and timing exist,
+otherwise the roster address. Its cost includes timing uncertainty and penalties.
+Recipient-specific forwarding distance and preferences still apply separately.
+Discovery hops describe a live introduction only. They cannot reconstruct
+an actual message path. No background scan, extra timer or new packet is needed.
 
 ### C. Relay preference, failover and partitions
 

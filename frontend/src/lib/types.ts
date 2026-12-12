@@ -326,7 +326,31 @@ export interface SearchHitInfo {
 
 // --- Diagnostics / discovery (src-tauri/src/chat_commands.rs) ---
 
+export interface RelayDiagnostics {
+  routes: {
+    endpoint: string;
+    gateway: boolean;
+    cost_basis: boolean;
+    cost_ms: number | null;
+    authenticated_secs: number | null;
+  }[];
+  directory: {
+    requested: string;
+    age_secs: number;
+    failure: "invalid" | "unsupported" | "unavailable" | null;
+    failures: number;
+    retry_secs: number;
+    reply_endpoint: string | null;
+    reply_age_secs: number | null;
+    ignored_gateway: string | null;
+  } | null;
+  delivery_backoff: boolean;
+}
+
 export interface DiagPeerInfo {
+  relay?: RelayDiagnostics;
+  via_office?: boolean;
+  origin_hops?: number | null;
   user_id: string;
   name: string;
   ip: string;

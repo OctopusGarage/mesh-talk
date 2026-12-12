@@ -846,7 +846,33 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
         user_id: p.user_id,
         name: p.name,
         ip: p.addr.split(":")[0],
-        tcp_port: 47100,
+        tcp_port: p.post_office ? Number(p.addr.split(":")[1]) : 47100,
+        via_gateway: p.post_office && p.addr.endsWith(":47477"),
+        relay:
+          p.post_office && p.addr.endsWith(":47477")
+            ? {
+                routes: [
+                  {
+                    endpoint: p.addr,
+                    gateway: true,
+                    cost_basis: true,
+                    cost_ms: 23,
+                    authenticated_secs: 2,
+                  },
+                ],
+                directory: {
+                  requested: p.addr,
+                  age_secs: 1,
+                  failure: null,
+                  failures: 0,
+                  retry_secs: 0,
+                  reply_endpoint: p.addr,
+                  reply_age_secs: 1,
+                  ignored_gateway: "Downstream office",
+                },
+                delivery_backoff: false,
+              }
+            : undefined,
         post_office: p.post_office,
         account_id: p.account_id,
         last_seen_secs: i === 0 ? 3 : 90,
