@@ -11,15 +11,15 @@ function encodeMuLaw(sample) {
 }
 
 class VoiceCapture extends AudioWorkletProcessor {
-  phase = 0;
-  sum = 0;
-  frame = new Uint8Array(FRAME_SAMPLES);
-  position = 0;
-  credits = 2;
-  closed = false;
-
   constructor() {
     super();
+    // The worklet is copied as a URL asset, outside Vite's Safari target transform.
+    this.phase = 0;
+    this.sum = 0;
+    this.frame = new Uint8Array(FRAME_SAMPLES);
+    this.position = 0;
+    this.credits = 2;
+    this.closed = false;
     this.port.onmessage = ({ data }) => {
       if (data === "close") this.closed = true;
       if (data === "consumed") this.credits = Math.min(2, this.credits + 1);

@@ -1447,7 +1447,7 @@ describe("group voice routes and distributed admission", () => {
   });
 
   it("adds only authorized member media mappings and retires the carrier grant on roster removal", async () => {
-    const credential = { username: "abcd", password: "0123456789abcdefghijkl" };
+    const credential = { username: "abcd", password: "x".repeat(24) };
     const ice =
       sdp +
       "\r\na=ice-ufrag:" +
