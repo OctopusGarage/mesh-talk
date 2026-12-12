@@ -64,7 +64,7 @@ test("ASan reserved inventory rejects missing, duplicate, renamed and ignored co
 
 test("ASan union proves all selected cases once, with default ignored cases excluded", async () => {
   const { verifyAsanUnion } = await load();
-  assert.deepEqual(verifyAsanUnion(bundles(), identity), { totalTests: 13, executedTests: 12, ignoredTests: 1, shards: 8 });
+  assert.deepEqual(verifyAsanUnion(bundles(), identity), { totalTests: 19, executedTests: 18, ignoredTests: 1, shards: 8 });
 });
 
 test("ASan union rejects missing, duplicate, empty and overlapping partitions", async () => {
@@ -219,7 +219,7 @@ test("ASan artifact collector binds source, run, attempt and the receipt's actua
     for (const [name, value] of [["receipt", bundle.receipt], ["full", bundle.full], ["selected", bundle.selected]]) writeFileSync(path.join(directory, `${name}.json`), JSON.stringify(value));
     writeFileSync(path.join(directory, "execution.jsonl"), bundle.execution);
   }
-  assert.deepEqual(collectAsan(root, identity), { totalTests: 13, executedTests: 12, ignoredTests: 1, shards: 8 });
+  assert.deepEqual(collectAsan(root, identity), { totalTests: 19, executedTests: 18, ignoredTests: 1, shards: 8 });
   const original = path.join(root, expectedName(1));
   for (const wrong of [expectedName(1).replace("-2-shard-", "-1-shard-"), "asan-renamed-shard-1"]) {
     const renamed = path.join(root, wrong); renameSync(original, renamed);

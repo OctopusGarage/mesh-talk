@@ -73,8 +73,16 @@ const partitions = [1, 2, 3, 4, 5, 6, 7, 8];
 // Fixed measured outliers, not a timing database. Names must remain exact and
 // default runnable in the full archive inventory before sealing or execution.
 export const reservedCohorts = Object.freeze([
-  Object.freeze(["node::account_documents::tests::group_inventory_long_canonical_names_fit_payload_budget_and_preserve_required_members"]),
   Object.freeze([
+    "node::account_documents::tests::group_inventory_long_canonical_names_fit_payload_budget_and_preserve_required_members",
+    "node::account_documents::sync::group_control_tests::selected_row_growth_truncates_at_the_last_emitted_key",
+    "node::account_documents::sync::group_control_tests::a_full_page_first_row_is_emitted_before_any_continuation",
+    "node::account_documents::tests::group_control_broken_obsolete_cache_does_not_downgrade_a_large_current_view",
+  ]),
+  Object.freeze([
+    "node::account_sync::availability::tests::continuous_same_endpoint_heartbeats_do_not_restart_history_after_original_lease",
+    "node::opaque_relay::incremental_tests::append_after_confirmed_history_counts_exact_old_mailbox_probes",
+    "node::channels::fanout_tests::channel_custody_sweeps_accumulate_across_offset_channel_cursors",
     "node::account_documents::tests::inventory_causality::group_inventory_directory_known_unavailable_source_can_be_acknowledged_by_another_source",
     "node::account_documents::tests::group_control_unavailable_obsolete_cache_cannot_orphan_a_large_negative_head",
     "node::account_documents::tests::group_control_normal_authorization_history_growth_keeps_bounded_current_heads",
