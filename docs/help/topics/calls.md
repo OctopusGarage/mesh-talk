@@ -23,6 +23,10 @@ on supported versions. **Decline** dismisses the invitation on that device.
 Other devices can still answer. An offline device receives no queued call
 when it signs back in after the call ends. While the caller is still ringing, a newly discovered reachable device on the same account can join the invitation.
 
+## Direct call history
+
+After an answered call, open the direct conversation to see its direction, voice or video type, and duration. Timing begins when the peer connection connects. An accepted call that fails during setup shows a failure without a duration. If the application exits during a connected call, the saved entry can show an interruption with unknown duration. Each participating device records its own observation. Linked devices that support call history receive it through account history sync when enabled.
+
 ## Group voice meetings
 
 Open an existing group with members reachable directly or through a call-capable post office. Start a voice
@@ -115,11 +119,17 @@ Replacing a stream or closing its view pauses playback and detaches the old stre
 Hangup and media connection failure stop local capture and close the peer
 connection. A failed media connection shows the call failure notice.
 
+If a Windows device can ring its contact but the call times out after the contact accepts, check inbound access for the **running Mesh-Talk executable** on the active network profile. Signaling needs a return path to the caller. An explicit Windows Firewall block on the executable takes precedence over an allow rule.
+
 ## Share a window
 
-During an established one-to-one video call, choose **Share window** when the app offers it. The control requires a client with window capture and an outgoing video track negotiated for the call. Select one application window in the system picker. The shared window replaces your outgoing camera picture. Your microphone setting still applies, and sharing does not capture system audio.
+If you are in a voice call, end it and start a one-to-one video call to share a window. During an established one-to-one video call, choose **Share window** when the app offers it. The control requires a client with window capture and an outgoing video track negotiated for the call. Select one application window in the system picker. The shared window replaces your outgoing camera picture. Your microphone setting still applies, and sharing does not capture system audio.
+
+If the Mac window picker never appears, check Mesh-Talk’s Screen Recording access in the macOS privacy settings. Mesh-Talk uses the system window picker on macOS 14 and later. Earlier Mac versions can receive and enlarge a shared window.
 
 **Sharing a window** appears while your window is being sent. Choose **Stop sharing**, close the shared window, or use the system stop control to end the share. The call restores the camera to its previous state. Hanging up, losing the call, or locking the app ends the capture. If the picker returns a display or browser tab, choose a window instead.
+
+On the receiving device, choose **Expand video** to use the app window for the presentation. Your own preview is hidden in this view so it does not cover the shared content. Use the preview control to bring it back. **Restore view** or **Esc** returns to the call layout. For small text, choose **Actual size (1:1)** and scroll the received frame. Keyboard users can focus the picture and use the arrow keys. **Fit to view** shows the whole frame again. These controls only change your view. The detail available at 1:1 depends on the received video resolution. If you dismiss the window picker, the call continues and you can choose **Share window** again.
 
 ## Sketch together on a whiteboard
 
@@ -128,13 +138,15 @@ invite the other person. Once they accept, both of you can draw, add arrows
 and label the diagram. Undo removes your own last object. The board works with
 the camera off and does not request screen-capture access.
 
+Use Tab to focus the canvas and the arrow keys to move. Hold Shift for larger steps. Enter or Space starts and finishes a stroke or arrow, and Escape cancels it. For text, type a label, press Enter to focus the canvas, then position and place it. Open **Marks by author** and select a mark to locate it on the canvas.
+
 Hide the board to return to the call and reopen it to continue drawing.
-Use the snapshot action to preview a PNG and send it to the original direct
+Use **Preview & export PNG** to preview a PNG and send it to the original direct
 conversation. The attachment is a static image. **Save PNG** writes the
 preview to your configured download folder, or the system Downloads folder,
 and displays its path. Ending a call keeps the local sketch available to
 export. Save or send it before starting or accepting another direct call,
-discarding the sketch, locking the app or signing out.
+discarding the sketch, locking the app or signing out. If a new call rings, choose **Save previous sketch** to save a PNG directly, then answer. Declining the call returns you to the sketch.
 
 ## Connection limits
 

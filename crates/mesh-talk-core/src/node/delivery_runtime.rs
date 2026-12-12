@@ -22,7 +22,7 @@ thread_local! {
     static FILE_RETRY_ROUTE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-const MAX_FILE_TRANSFERS: usize = 8;
+pub(in crate::node) const MAX_FILE_TRANSFERS: usize = 8;
 const MAX_FILE_SOCKETS: usize = super::session_pool::MAX_DIRECTION_CONNECTIONS - 1;
 const MAX_RELAY_CUSTODY_HINTS: usize = 256;
 const FILE_TRANSFER_IDLE: std::time::Duration = std::time::Duration::from_secs(30);
@@ -31,6 +31,8 @@ const FILE_TRANSFER_IDLE: std::time::Duration = std::time::Duration::from_secs(3
 const FILE_CONSENT_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
 pub(in crate::node) const FILE_EXCHANGE_TIMEOUT: std::time::Duration =
     std::time::Duration::from_secs(15);
+// A foreground flush is a best-effort discovery and delivery opportunity.
+const FILE_PLAIN_FLUSH_TURN: std::time::Duration = std::time::Duration::from_secs(60);
 pub(in crate::node) const RELAY_EXCHANGE_TIMEOUT: std::time::Duration =
     std::time::Duration::from_secs(5);
 const RELAY_FAILURE_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(10);
@@ -461,12 +463,15 @@ enum FilePhase {
     ConsentWait,
     InitialCustody,
     Chunks,
+    /// 新增：chunk-addressed v2 传输协议（Raw 或 Encrypted 均可用此路径）
+    RawChunks,
     FinalCustody,
     RelayManifestLegacy,
     RelayManifestFederated,
     RelayChunksLegacy,
     RelayChunksFederated,
     RelayCustody,
+    RelayPlainBytes,
     RelayHeld,
 }
 
@@ -477,6 +482,7 @@ pub(in crate::node) struct FileTransfer {
     phase: FilePhase,
     sync: super::session::SyncProgress,
     legacy: bool,
+    ordinary_signed_push_unavailable: bool,
     sticker_proof_attempted: bool,
     identity_offered: bool,
     last_used: std::time::Instant,
@@ -501,6 +507,7 @@ impl FileTransfer {
             phase: FilePhase::Dial,
             sync: super::session::SyncProgress::default(),
             legacy: false,
+            ordinary_signed_push_unavailable: false,
             sticker_proof_attempted: false,
             identity_offered: false,
             last_used: std::time::Instant::now(),
@@ -896,13 +903,7 @@ impl FileDeliveryScheduler {
         self.running_sockets.remove(&key);
         let mut failed = matches!(completion.outcome, FileStepOutcome::Failed);
         if completion.outcome.complete() {
-            if node
-                .delivery
-                .lock()
-                .expect("delivery lock not poisoned")
-                .retire_file_destination(key.0, key.1)
-                .is_err()
-            {
+            if node.retire_delivered_file(key.0, key.1).is_err() {
                 diagnostic.warn_if_due();
                 failed = true;
             } else {
@@ -2052,7 +2053,7 @@ impl Node {
                                 entry.wall_clock,
                             )
                         {
-                            self.file_pull_notify.notify_one();
+                            self.note_file_download_demand();
                             if !self.certified_sibling(&sender) {
                                 let logical = self.file_message_row_logical_id(&entry)?;
                                 let aliases = self
@@ -2523,7 +2524,7 @@ impl Node {
             peer,
             destination,
             conversation,
-            super::session_pool::AuthenticationAdmission::Backpressure,
+            super::session_pool::AuthenticationAdmission::RecipientDelivery,
             false,
         )
         .await
@@ -3821,10 +3822,15 @@ impl Node {
                 completed = completed.combine(Reconciliation::Deferred);
                 continue;
             }
+            let admission = if relay {
+                super::session_pool::AuthenticationAdmission::RouteProgress
+            } else {
+                super::session_pool::AuthenticationAdmission::RecipientDelivery
+            };
             let result = self
                 .adaptive_control_timeout(&peer.public, async {
                     let Ok(mut channel) = self
-                        .privacy_delivery_sync_dial_with_reuse(peer.addr, &peer.public)
+                        .privacy_sync_dial_with_admission(peer.addr, &peer.public, admission)
                         .await
                         .map(|(channel, _)| channel)
                     else {
@@ -3972,7 +3978,7 @@ impl Node {
         let exchange = self.adaptive_control_timeout(&peer.public, async {
             for fresh in [false, true] {
                 let started = std::time::Instant::now();
-                let admission = super::session_pool::AuthenticationAdmission::RouteProgress;
+                let admission = super::session_pool::AuthenticationAdmission::RecipientDelivery;
                 let dial = if fresh {
                     self.privacy_dial_with_admission(peer.addr, &peer.public, admission)
                         .await
@@ -4124,7 +4130,7 @@ impl Node {
                                 &peer,
                                 destination,
                                 destination.event.conversation_id,
-                                super::session_pool::AuthenticationAdmission::RouteProgress,
+                                super::session_pool::AuthenticationAdmission::RecipientDelivery,
                                 distinct_control,
                             )
                             .await;
@@ -4147,7 +4153,7 @@ impl Node {
                                 &peer,
                                 destination,
                                 control,
-                                super::session_pool::AuthenticationAdmission::RouteProgress,
+                                super::session_pool::AuthenticationAdmission::RecipientDelivery,
                                 false,
                             ))
                             .await;
@@ -4432,10 +4438,10 @@ impl Node {
         destination: &super::delivery_store::FileDestination,
     ) -> bool {
         self.file_destination_current(file, destination)
-            && self.file_relay_consent_allows(file, destination)
+            && self.file_dispatch_consent_allows(file, destination)
     }
 
-    fn file_relay_consent_allows(
+    fn file_dispatch_consent_allows(
         &self,
         file: &super::delivery_store::FileCard,
         destination: &super::delivery_store::FileDestination,
@@ -4443,7 +4449,7 @@ impl Node {
         match self.outgoing_file_consent_status(file.id, destination.binding.event_id) {
             Ok(status) => status != Some(crate::eventlog::sync::FileConsentStatus::Declined),
             Err(error) => {
-                log::warn!("file custody deferred after consent read failure: {error}");
+                log::warn!("file dispatch deferred after consent read failure: {error}");
                 false
             }
         }
@@ -4457,7 +4463,7 @@ impl Node {
         #[cfg(test)]
         FILE_RETRY_ROUTE_READS.with(|reads| reads.set(reads.get() + 1));
         let current = self.file_destination_current(file, destination);
-        let custody = current && self.file_relay_consent_allows(file, destination);
+        let custody = current && self.file_dispatch_consent_allows(file, destination);
         let binding = &destination.binding;
         let mut relay_inputs = std::collections::BTreeSet::new();
         let mut endpoints = std::collections::BTreeSet::new();
@@ -4585,16 +4591,31 @@ impl Node {
             FilePhase::ConsentWait => "file-consent-wait",
             FilePhase::InitialCustody => "file-initial-custody",
             FilePhase::Chunks => "file-chunk-exchange",
+            FilePhase::RawChunks => "file-raw-chunk-exchange",
             FilePhase::FinalCustody => "file-final-custody",
             FilePhase::RelayManifestLegacy => "file-relay-legacy-manifest",
             FilePhase::RelayManifestFederated => "file-relay-federated-manifest",
             FilePhase::RelayChunksLegacy => "file-relay-legacy-chunks",
             FilePhase::RelayChunksFederated => "file-relay-federated-chunks",
             FilePhase::RelayCustody => "file-relay-custody",
+            FilePhase::RelayPlainBytes => "file-relay-plain-bytes",
             FilePhase::RelayHeld => "file-relay-held",
         });
-        let outcome =
-            tokio::time::timeout(FILE_EXCHANGE_TIMEOUT, self.advance_file_transfer(transfer)).await;
+        let outcome = match (transfer.phase, transfer.file.transfer_mode) {
+            (
+                FilePhase::RawChunks | FilePhase::RelayPlainBytes,
+                crate::file::TransferMode::PlainTcp,
+            ) => Ok(self.advance_file_transfer(transfer).await),
+            (FilePhase::RawChunks, _) => {
+                let timeout =
+                    super::session::raw_file::legacy_exchange_timeout(transfer.file.chunk_count);
+                tokio::time::timeout(timeout, self.advance_file_transfer(transfer)).await
+            }
+            _ => {
+                tokio::time::timeout(FILE_EXCHANGE_TIMEOUT, self.advance_file_transfer(transfer))
+                    .await
+            }
+        };
         #[cfg(test)]
         let phase = transfer.phase;
         #[cfg(test)]
@@ -4710,25 +4731,7 @@ impl Node {
                     observation,
                 });
             }
-            let mut candidates = Vec::new();
-            if let Some(peer) = self
-                .routing_peer(&binding.device.user_id())
-                .filter(|peer| peer.public == binding.device && peer.account_id == binding.account)
-            {
-                candidates.push((false, peer));
-            }
-            if self.file_relay_custody_current(file, destination) {
-                let relays = {
-                    let roster = self.roster.lock().expect("roster lock not poisoned");
-                    self.post_office_candidates_for(&roster, &binding.device)
-                };
-                candidates.extend(
-                    relays
-                        .into_iter()
-                        .filter(|peer| self.relay_send_allowed(&peer.public))
-                        .map(|peer| (true, peer)),
-                );
-            }
+            let mut candidates = self.file_route_candidates(file, destination, true);
             if candidates.is_empty() {
                 return Err(SessionError::UnexpectedMessage);
             }
@@ -4738,6 +4741,12 @@ impl Node {
                 return Err(SessionError::NoProgress);
             }
             let (relay, peer) = candidates.swap_remove(index);
+            if self
+                .file_route_backpressured(file, relay, &peer, index + 1 < transfer.candidate_count)
+                .await
+            {
+                return Err(SessionError::ResourceUnavailable);
+            }
             transfer.held_observation = relay.then(|| {
                 let mut observation = RelayHeldObservation::capture(
                     self,
@@ -4781,7 +4790,14 @@ impl Node {
             return Err(SessionError::UnexpectedMessage);
         }
         let store = self.sync_store(&binding.device);
-        let final_chunk = file.final_chunk.ok_or(SessionError::UnexpectedMessage)?;
+        // Raw mode has no chunk events in the event log, so `final_chunk` is
+        // absent. It is only used by event-log chunk phases, which Raw skips
+        // (it goes straight to RawChunks). Fall back to the manifest event id.
+        let final_chunk = match file.final_chunk {
+            Some(id) => id,
+            None if !file.transfer_mode.is_encrypted() => binding.event_id,
+            None => return Err(SessionError::UnexpectedMessage),
+        };
         match transfer.phase {
             FilePhase::Manifest => {
                 let conversation = super::conversation::dm_conversation_id(
@@ -4831,6 +4847,9 @@ impl Node {
                             }
                         }
                         Ok(_) => {}
+                        Err(error) if super::session::file_requires_range(file.chunk_count) => {
+                            return Err(error);
+                        }
                         Err(_) => {
                             transfer.channel = None;
                             transfer.legacy = true;
@@ -4898,7 +4917,12 @@ impl Node {
                 {
                     Ok(status) => {
                         if status == crate::eventlog::sync::FileConsentStatus::Accepted {
-                            transfer.phase = FilePhase::InitialCustody;
+                            // 如果 FileCard 携带 Raw mode，直接跳到 RawChunks 跳过旧 custody 路径
+                            transfer.phase = if transfer.file.transfer_mode.is_encrypted() {
+                                FilePhase::InitialCustody
+                            } else {
+                                FilePhase::RawChunks
+                            };
                         } else {
                             // The consent reply ended this request. Return a
                             // healthy channel to the bounded, policy-fenced pool.
@@ -4918,6 +4942,9 @@ impl Node {
                             }
                         }
                     }
+                    Err(error) if super::session::file_requires_range(file.chunk_count) => {
+                        return Err(error);
+                    }
                     Err(_) => {
                         // Pre-consent clients do not understand the appended query.
                         // Their old automatic transfer path remains available.
@@ -4929,6 +4956,10 @@ impl Node {
                 }
             }
             FilePhase::InitialCustody => {
+                if super::session::file_requires_range(file.chunk_count) {
+                    transfer.phase = FilePhase::Chunks;
+                    return Ok(false);
+                }
                 if super::session::request_durable_have(
                     channel,
                     file.file_conversation,
@@ -4941,6 +4972,42 @@ impl Node {
                 transfer.phase = FilePhase::Chunks;
             }
             FilePhase::Chunks => {
+                if !file.transfer_mode.is_encrypted() {
+                    transfer.phase = FilePhase::RawChunks;
+                    return Ok(false);
+                }
+                if super::session::file_requires_range(file.chunk_count) {
+                    if super::session::request_large_file_turn(
+                        channel,
+                        &store,
+                        file.file_conversation,
+                        Some(final_chunk),
+                    )
+                    .await?
+                    {
+                        transfer.phase = FilePhase::FinalCustody;
+                        return Ok(self.file_destination_current(file, destination));
+                    }
+                    return Ok(false);
+                }
+                if !transfer.legacy && !transfer.ordinary_signed_push_unavailable {
+                    match super::session::linear_file::request(
+                        channel,
+                        &store,
+                        file.file_conversation,
+                        Some(final_chunk),
+                    )
+                    .await?
+                    {
+                        Some(complete) => {
+                            if complete {
+                                transfer.phase = FilePhase::FinalCustody;
+                            }
+                            return Ok(complete && self.file_destination_current(file, destination));
+                        }
+                        None => transfer.ordinary_signed_push_unavailable = true,
+                    }
+                }
                 let complete = transfer
                     .sync
                     .step_burst_paged(
@@ -4965,6 +5032,11 @@ impl Node {
                     transfer.phase = FilePhase::FinalCustody;
                 }
             }
+            FilePhase::RawChunks => {
+                return self
+                    .send_raw_file_turn(channel, file, destination, false)
+                    .await;
+            }
             FilePhase::FinalCustody => {
                 if super::session::request_durable_have(
                     channel,
@@ -4984,9 +5056,128 @@ impl Node {
             | FilePhase::RelayChunksLegacy
             | FilePhase::RelayChunksFederated
             | FilePhase::RelayCustody
+            | FilePhase::RelayPlainBytes
             | FilePhase::RelayHeld => unreachable!(),
         }
         Ok(false)
+    }
+
+    async fn send_raw_file_turn(
+        &self,
+        channel: &mut crate::transport::SecureChannel<tokio::net::TcpStream>,
+        file: &super::delivery_store::FileCard,
+        destination: &super::delivery_store::FileDestination,
+        feedback: bool,
+    ) -> Result<bool, SessionError> {
+        let key = (file.id, destination.binding.event_id);
+        let _turn = super::session::raw_file::FileTurn::try_acquire(
+            &self.raw_send_claims,
+            (
+                file.file_conversation,
+                destination.binding.device.ed25519_pub,
+            ),
+            MAX_FILE_TRANSFERS,
+        )
+        .ok_or(SessionError::ResourceUnavailable)?;
+        let manifest = self
+            .files
+            .lock()
+            .expect("files lock")
+            .manifest(file.file_conversation)?;
+        let Some(manifest) = manifest else {
+            return Err(SessionError::ResourceUnavailable);
+        };
+        let source = self
+            .load_raw_source(&manifest)
+            .map_err(|error| SessionError::Transport(error.into()))?;
+        let current = || {
+            self.file_destination_current(file, destination)
+                && self.file_dispatch_consent_allows(file, destination)
+        };
+        let done = super::session::raw_file::send_from_file(
+            channel,
+            &manifest,
+            &source,
+            feedback,
+            current,
+            |confirmed| {
+                let previous = self
+                    .outgoing_file_acks
+                    .lock()
+                    .expect("outgoing file progress lock not poisoned")
+                    .insert(key, confirmed);
+                if previous != Some(confirmed) {
+                    self.note_file_progress_change();
+                }
+            },
+        )
+        .await?;
+        if !done {
+            return Err(SessionError::NoProgress);
+        }
+        Ok(current())
+    }
+
+    pub(in crate::node) async fn serve_plain_file_fetch(
+        &self,
+        channel: &mut crate::transport::SecureChannel<tokio::net::TcpStream>,
+        file: ConversationId,
+        feedback: bool,
+    ) -> Result<bool, SessionError> {
+        let manifest = self.files.lock().expect("files lock").manifest(file)?;
+        let Some(manifest) = manifest.filter(|value| value.uses_verified_ranges()) else {
+            return Ok(false);
+        };
+        let cards = self
+            .delivery
+            .lock()
+            .expect("delivery lock not poisoned")
+            .cards_for_file(file);
+        for card in cards {
+            let destination = card.destinations.iter().find(|destination| {
+                destination.active && &destination.binding.device == channel.peer_identity()
+            });
+            let Some(destination) = destination else {
+                continue;
+            };
+            if !self.file_destination_current(&card, destination)
+                || !self.file_dispatch_consent_allows(&card, destination)
+            {
+                continue;
+            }
+            let finished = self
+                .send_raw_file_turn(channel, &card, destination, feedback)
+                .await?;
+            if finished {
+                self.retire_delivered_file(card.id, destination.binding.event_id)?;
+            }
+            return Ok(finished);
+        }
+        self.serve_plain_channel_file_fetch(channel, &manifest, feedback)
+            .await
+    }
+
+    fn retire_delivered_file(&self, id: EventId, original: EventId) -> Result<(), LogError> {
+        let mut delivery = self.delivery.lock().expect("delivery lock not poisoned");
+        delivery.retire_file_destination(id, original)?;
+        if let Some(file) = delivery.file_card(id)
+            && !file.transfer_mode.is_encrypted()
+        {
+            self.reclaim_inactive_raw_source(&delivery, file.file_conversation);
+        }
+        Ok(())
+    }
+
+    fn record_private_attachment_custody(
+        &self,
+        file: &super::delivery_store::FileCard,
+        recipient: &PublicIdentity,
+    ) -> Result<(), LogError> {
+        let book = self.files.lock().expect("files lock").clone();
+        if book.settle_attachment_custody(file.file_conversation, file.id, recipient, None)? {
+            self.note_file_progress_change();
+        }
+        Ok(())
     }
 
     async fn advance_relay_file_transfer(
@@ -5015,15 +5206,23 @@ impl Node {
                             && peer.account_id == relay.account_id
                     })
         };
+        if matches!(transfer.phase, FilePhase::RelayHeld) {
+            return Ok(false);
+        }
+        if matches!(transfer.phase, FilePhase::RelayPlainBytes) {
+            let mut channel = self.privacy_dial(relay.addr, &relay.public).await?;
+            self.upload_plain_relay(&mut channel, file, destination, current)
+                .await?;
+            self.record_private_attachment_custody(file, &binding.device)?;
+            transfer.phase = FilePhase::RelayHeld;
+            return Ok(false);
+        }
         let channel = transfer
             .channel
             .as_mut()
             .ok_or(SessionError::UnexpectedMessage)?;
         if !current() || !channel.io_admitted() || channel.peer_identity() != &relay.public {
             return Err(SessionError::UnexpectedMessage);
-        }
-        if matches!(transfer.phase, FilePhase::RelayHeld) {
-            return Ok(false);
         }
         if matches!(transfer.phase, FilePhase::RelayCustody) {
             let (mailbox, final_chunk) = transfer
@@ -5034,6 +5233,7 @@ impl Node {
             {
                 return Err(SessionError::NoProgress);
             }
+            self.record_private_attachment_custody(file, &binding.device)?;
             // Exact custody consumed the terminal reply. Reuse this clean
             // sync channel without claiming recipient completion.
             if let Some(channel) = transfer.channel.take() {
@@ -5054,7 +5254,23 @@ impl Node {
             FilePhase::RelayChunksLegacy | FilePhase::RelayChunksFederated
         );
         if transfer.opaque.is_none() {
-            let mailbox = if federated {
+            let expiry = if chunks {
+                self.short_attachment_deadline(file.file_conversation, file.id)?
+            } else {
+                None
+            };
+            let mailbox = if let Some(expiry) = expiry {
+                if expiry <= super::node::now_millis() / 1000 {
+                    return Err(SessionError::ResourceUnavailable);
+                }
+                RelayMailbox::short_attachment(
+                    &self.identity,
+                    &binding.device,
+                    (!federated).then_some(&relay.public),
+                    file.file_conversation,
+                    expiry,
+                )
+            } else if federated {
                 RelayMailbox::federated(&self.identity, &binding.device)
             } else {
                 RelayMailbox::new(&self.identity, &binding.device, &relay.public)
@@ -5114,7 +5330,12 @@ impl Node {
                     FilePhase::RelayManifestFederated
                 }
                 FilePhase::RelayManifestLegacy | FilePhase::RelayManifestFederated => {
-                    FilePhase::RelayChunksLegacy
+                    if file.transfer_mode.is_encrypted() {
+                        FilePhase::RelayChunksLegacy
+                    } else {
+                        transfer.channel.take();
+                        FilePhase::RelayPlainBytes
+                    }
                 }
                 FilePhase::RelayChunksLegacy if self.bridge_directory_allowed() => {
                     FilePhase::RelayChunksFederated
@@ -5126,6 +5347,101 @@ impl Node {
             };
         }
         Ok(false)
+    }
+
+    async fn upload_plain_relay(
+        &self,
+        channel: &mut crate::transport::SecureChannel<tokio::net::TcpStream>,
+        file: &super::delivery_store::FileCard,
+        destination: &super::delivery_store::FileDestination,
+        current: impl Fn() -> bool + Send,
+    ) -> Result<(), SessionError> {
+        use super::session::raw_file;
+        use mesh_talk_protocol::plain_custody::Frame;
+        let offer = self
+            .received_files
+            .lock()
+            .expect("received files lock")
+            .entry(file.id)?
+            .ok_or(SessionError::ResourceUnavailable)?;
+        let manifest = super::files::validated_manifest(&offer.plaintext)
+            .filter(|manifest| {
+                manifest.uses_verified_ranges() && manifest.file_conv() == file.file_conversation
+            })
+            .ok_or(SessionError::ResourceUnavailable)?;
+        if !current() {
+            return Err(SessionError::ResourceUnavailable);
+        }
+        let grant = raw_file::custody_grant(
+            (&self.identity, &self.account),
+            destination.binding.device.clone(),
+            channel.peer_identity().clone(),
+            file.file_conversation,
+            &offer.plaintext,
+            file.wall_clock,
+        )?;
+        let source = self
+            .load_raw_source(&manifest)
+            .map_err(|error| SessionError::Transport(error.into()))?;
+        match raw_file::request_custody(channel, &Frame::Reserve(Box::new(grant))).await? {
+            Frame::Held if current() => Ok(()),
+            Frame::Admitted => {
+                let held =
+                    raw_file::send_from_file(channel, &manifest, &source, false, current, |_| {})
+                        .await?;
+                held.then_some(()).ok_or(SessionError::NoProgress)
+            }
+            Frame::Unavailable => {
+                self.record_attachment_relay_notice(
+                    file.file_conversation,
+                    super::AttachmentRelayNotice::PlainCustodyUnavailable,
+                );
+                Err(SessionError::ResourceUnavailable)
+            }
+            _ => Err(SessionError::ResourceUnavailable),
+        }
+    }
+
+    /// A separate short probe preserves already admitted sync channels when an
+    /// older relay has no capacity preview. The write-side checks remain authoritative.
+    pub(super) async fn encrypted_relay_backpressured(
+        &self,
+        relay: &crate::discovery::PeerRecord,
+        file: ConversationId,
+    ) -> bool {
+        use mesh_talk_protocol::mailbox::capacity::{FileCapacity, file_capacity_request};
+        let manifest = self.files.lock().expect("files lock").manifest(file);
+        let Ok(Some(manifest)) = manifest else {
+            return false;
+        };
+        // The relay needs a capacity class, while the encrypted manifest
+        // remains the owner of the exact length.
+        const CAPACITY_BUCKET: u64 = 16 * 1024 * 1024;
+        let estimated_bytes = super::files::estimated_signed_attachment_storage(
+            manifest.size(),
+            u64::from(manifest.chunk_count()),
+        )
+        .div_ceil(CAPACITY_BUCKET)
+        .saturating_mul(CAPACITY_BUCKET);
+        let answer = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            let mut channel = self.privacy_dial(relay.addr, &relay.public).await.ok()?;
+            channel
+                .send(&file_capacity_request(estimated_bytes))
+                .await
+                .ok()?;
+            FileCapacity::decode(&channel.recv().await.ok()?)
+        })
+        .await
+        .ok()
+        .flatten();
+        if answer == Some(FileCapacity::Unavailable) {
+            self.record_attachment_relay_notice(
+                file,
+                super::AttachmentRelayNotice::CapacityUnavailable,
+            );
+            return true;
+        }
+        false
     }
 
     async fn request_file_manifest_with_reception(
@@ -5141,6 +5457,53 @@ impl Node {
         self.dispatch_received_sync_work(store);
         drop(reception);
         result.map(|_| ())
+    }
+
+    fn file_route_candidates(
+        &self,
+        file: &super::delivery_store::FileCard,
+        destination: &super::delivery_store::FileDestination,
+        direct: bool,
+    ) -> Vec<(bool, crate::discovery::PeerRecord)> {
+        let binding = &destination.binding;
+        let mut candidates = Vec::new();
+        if direct
+            && let Some(peer) = self
+                .routing_peer(&binding.device.user_id())
+                .filter(|peer| peer.public == binding.device && peer.account_id == binding.account)
+        {
+            candidates.push((false, peer));
+        }
+        if self.file_relay_custody_current(file, destination) {
+            let relays = {
+                let roster = self.roster.lock().expect("roster lock not poisoned");
+                self.post_office_candidates_for(&roster, &binding.device)
+            };
+            candidates.extend(
+                relays
+                    .into_iter()
+                    .filter(|peer| self.relay_send_allowed(&peer.public))
+                    .map(|peer| (true, peer)),
+            );
+        }
+        candidates
+    }
+
+    async fn file_route_backpressured(
+        &self,
+        file: &super::delivery_store::FileCard,
+        relay: bool,
+        peer: &crate::discovery::PeerRecord,
+        has_alternative: bool,
+    ) -> bool {
+        // A preview only affects route selection. The selected relay always
+        // applies the authoritative capacity check of its payload protocol.
+        has_alternative
+            && relay
+            && file.transfer_mode.is_encrypted()
+            && self
+                .encrypted_relay_backpressured(peer, file.file_conversation)
+                .await
     }
 
     async fn retry_file_destination_inner(
@@ -5164,27 +5527,30 @@ impl Node {
         }
         let manifest_conv =
             super::conversation::dm_conversation_id(&self.identity.public(), &binding.device);
-        let mut candidates = Vec::new();
-        if direct && let Some(peer) = self.routing_peer(&binding.device.user_id()) {
-            candidates.push((false, peer));
-        }
-        if self.file_relay_custody_current(file, destination) {
-            let roster = self.roster.lock().expect("roster lock not poisoned");
-            candidates.extend(
-                self.post_office_candidates_for(&roster, &binding.device)
-                    .into_iter()
-                    .map(|peer| (true, peer)),
-            );
-        }
-        for (relay, peer) in candidates {
+        let candidates = self.file_route_candidates(file, destination, direct);
+        let candidate_count = candidates.len();
+        for (index, (relay, peer)) in candidates.into_iter().enumerate() {
             if (relay && !self.relay_send_allowed(&peer.public))
                 || (!relay && (peer.public != binding.device || peer.account_id != binding.account))
             {
                 continue;
             }
+            if self
+                .file_route_backpressured(file, relay, &peer, index + 1 < candidate_count)
+                .await
+            {
+                continue;
+            }
             #[cfg(test)]
             let phase = std::sync::atomic::AtomicU8::new(0);
-            let outcome = tokio::time::timeout(FILE_EXCHANGE_TIMEOUT, async {
+            let timeout = match file.transfer_mode {
+                crate::file::TransferMode::PlainTcp => FILE_PLAIN_FLUSH_TURN,
+                crate::file::TransferMode::Raw => {
+                    super::session::raw_file::legacy_exchange_timeout(file.chunk_count)
+                }
+                crate::file::TransferMode::Encrypted => FILE_EXCHANGE_TIMEOUT,
+            };
+            let outcome = tokio::time::timeout(timeout, async {
                 let Ok(mut channel) = self.privacy_dial(peer.addr, &peer.public).await else {
                     return false;
                 };
@@ -5219,7 +5585,8 @@ impl Node {
                     }
                     #[cfg(test)]
                     phase.store(7, std::sync::atomic::Ordering::Relaxed);
-                    return self.file_relay_custody_current(file, destination);
+                    return file.transfer_mode.is_encrypted()
+                        && self.file_relay_custody_current(file, destination);
                 }
                 let store = self.sync_store(channel.peer_identity());
                 // Publish the manifest first so private recipients/relays can
@@ -5293,6 +5660,9 @@ impl Node {
                                 return false;
                             }
                         }
+                        Err(_) if super::session::file_requires_range(file.chunk_count) => {
+                            return false;
+                        }
                         Err(_) => {
                             // Reconnect before speaking the original chunk protocol.
                             drop(channel);
@@ -5315,12 +5685,18 @@ impl Node {
                         }
                     }
                 }
+                if !file.transfer_mode.is_encrypted() {
+                    return self
+                        .send_raw_file_turn(&mut channel, file, destination, false)
+                        .await
+                        .unwrap_or(false);
+                }
                 let Some(final_chunk) = file.final_chunk else {
                     return false;
                 };
                 // A target may have verified/saved the file and reclaimed chunks
                 // while its early card receipt was already in flight.
-                if !relay {
+                if !relay && !super::session::file_requires_range(file.chunk_count) {
                     #[cfg(test)]
                     phase.store(2, std::sync::atomic::Ordering::Relaxed);
                     match super::session::request_durable_have(
@@ -5366,7 +5742,21 @@ impl Node {
                 }
                 #[cfg(test)]
                 phase.store(4, std::sync::atomic::Ordering::Relaxed);
-                if super::session::request_file_round_paged(
+                if super::session::file_requires_range(file.chunk_count) {
+                    if !matches!(
+                        super::session::request_large_file_turn(
+                            &mut channel,
+                            &store,
+                            file.file_conversation,
+                            Some(final_chunk),
+                        )
+                        .await,
+                        Ok(true)
+                    ) {
+                        return false;
+                    }
+                    return current() && (!relay || self.relay_send_allowed(&peer.public));
+                } else if super::session::request_file_round_paged(
                     &mut channel,
                     &store,
                     file.file_conversation,
@@ -5429,10 +5819,7 @@ impl Node {
             if destination.active
                 && self.retry_file_destination(&file, destination).await
                 && self
-                    .delivery
-                    .lock()
-                    .expect("delivery lock not poisoned")
-                    .retire_file_destination(file.id, destination.binding.event_id)
+                    .retire_delivered_file(file.id, destination.binding.event_id)
                     .is_ok()
             {
                 self.outgoing_file_acks
@@ -6376,11 +6763,15 @@ mod diagnostic_tests {
             super::FilePhase::Chunks,
             super::FilePhase::FinalCustody,
         ] {
-            let current = scheduler
-                .transfers
-                .values()
-                .next()
-                .unwrap_or_else(|| panic!("transfer missing before {phase:?}"));
+            let Some(current) = scheduler.transfers.values().next() else {
+                if matches!(phase, super::FilePhase::FinalCustody)
+                    && a.outgoing_file_progress(id)
+                        .is_some_and(|progress| progress.delivered)
+                {
+                    break;
+                }
+                panic!("transfer missing before {phase:?}");
+            };
             assert_eq!(
                 std::mem::discriminant(&current.phase),
                 std::mem::discriminant(&phase),
@@ -7606,7 +7997,7 @@ mod bounded_sync_retry_tests {
                 &record,
                 &destination,
                 destination.event.conversation_id,
-                super::super::session_pool::AuthenticationAdmission::RouteProgress,
+                super::super::session_pool::AuthenticationAdmission::RecipientDelivery,
                 true,
             )
             .await;

@@ -128,6 +128,7 @@
       "id": "core-automatic-file-export",
       "paths": [
         "crates/mesh-talk-core/src/node/files.rs",
+        "crates/mesh-talk-core/tests/raw_file_transfer.rs",
         "crates/mesh-talk-core/src/node/files/export.rs",
         "crates/mesh-talk-core/src/node/files/export/manual.rs",
         "crates/mesh-talk-core/src/node/favorites/capture_tests.rs",
@@ -141,7 +142,8 @@
           "package": "mesh-talk-core",
           "filters": [
             "automatic_export_",
-            "manual_export_"
+            "manual_export_",
+            "attachment_publication_cleans_only_its_own_staging_on_failure"
           ]
         }
       ],
@@ -152,11 +154,15 @@
           {
             "name": "An interrupted manual export restores a receipt only for its verified publication. Recovery preserves the selected destination and keeps transfer inputs until the receipt commits. Owner and device changes isolate queued work and receipts.",
             "reference": "docs/ARCHITECTURE.md#device-local-attachment-exports"
+          },
+          {
+            "name": "All attachment export sources stage verified bytes through one length, sync and publication operation. Each write owns a unique same-volume temporary and preserves unrelated sibling paths when successful or interrupted.",
+            "reference": "docs/ARCHITECTURE.md#device-local-attachment-exports"
           }
         ]
       },
       "escalation": [
-        "Verify exclusive rename and interrupted filesystem publication on each supported desktop OS. Reopen after clearing WebView storage."
+        "Verify exclusive rename and interrupted filesystem publication on each supported desktop OS. Reopen after clearing WebView storage. Run the three ignored raw_file_transfer loopbacks when attachment recovery or export changes."
       ]
     },
     {
@@ -174,6 +180,8 @@
             "account_reaction_aggregates_on_the_peer_account",
             "own_account_reactions_survive_restart_and_removal",
             "rejected_reaction_append_does_not_create_durable_projection",
+            "sender_can_recall_pending_ordinary_attachment",
+            "account_sync_sibling_recalls_imported_protected_saved_card",
             "account_recall_over_the_wire_tombstones_for_the_receiver",
             "recall_account_tombstones_own_message_and_enforces_window",
             "sibling_recalls_imported_account_message_without_original_device_sentlog"
@@ -270,6 +278,7 @@
           "package": "mesh-talk-core",
           "filters": [
             "channel_reactions_are_visible_to_members",
+            "ordinary_group_file_recall_retires_the_manifest",
             "channel_recall_by_member_is_visible_and_survives_removal",
             "rejected_channel_recall_append_does_not_create_tombstone"
           ]
@@ -924,6 +933,7 @@
             "account_dm_mailbox_retry_rebuilds_pending_backs_off_and_retires",
             "unchanged_unreachable_destination_paces_repair_but_new_demand_is_immediate",
             "historical_route_probes_leave_capacity_for_healthy_foreground_sync",
+            "dm_flush_skips_cached_recipient_after_relay_only_discovery",
             "historical_authentication_failures_are_paced_across_callers_and_fresh_discovery_recovers",
             "node::privacy_routing::tests::",
             "node::delivery_retry::tests::",
@@ -1674,6 +1684,7 @@
     {
       "id": "core-channel-control-recovery",
       "paths": [
+        "crates/mesh-talk-core/src/node/session/range_sync.rs",
         "crates/mesh-talk-core/src/node/channel.rs",
         "crates/mesh-talk-core/src/node/channels.rs",
         "crates/mesh-talk-core/src/node/serving.rs"
@@ -1682,6 +1693,9 @@
         {
           "package": "mesh-talk-core",
           "filters": [
+            "node::session::range_sync::tests::",
+            "range_production_group_turns_converge_both_directions_and_refresh_pooled_view",
+            "adding_a_channel_member_lets_them_receive_new_messages",
             "node::channels::fanout_tests::accept_owner_",
             "node::channels::fanout_tests::roster_churn_retains_one_wake_during_unfinished_control_repair",
             "node::channels::fanout_tests::two_full_accept_owners_settle_signed_controls_without_replay_feedback",
@@ -1700,6 +1714,10 @@
         "summary": "Replay durable signed group controls through the existing recovery owner with finite fair cuts, semantic wakes and sparse settled repair.",
         "guide": "docs/network-design-reference.md#d-group-creation-distribution-and-member-recovery",
         "invariants": [
+          {
+            "name": "An exact range body page admits included parents before children regardless of hash ordering or signed clocks. Missing external parents retain the existing ordered repair path and record budget.",
+            "reference": "docs/bounded-sync.md#stored-ranges-and-repair"
+          },
           {
             "name": "The production accept host has one control-recovery producer; unchanged source and identical presence do not rescan below five-minute repair, while semantic route or control changes retain recovery and explicit public retries remain immediate.",
             "reference": "docs/network-design-reference.md#d-group-creation-distribution-and-member-recovery"
@@ -1871,7 +1889,8 @@
     {
       "id": "core-file",
       "paths": [
-        "crates/mesh-talk-core/src/file/"
+      "crates/mesh-talk-core/src/file/",
+      "crates/mesh-talk-core/README.md"
       ],
       "rust": [
         {
@@ -1961,6 +1980,7 @@
         }
       ],
       "escalation": [
+        "Run the ignored large_encrypted_group_file_recovers_from_short_custody_after_sender_stops loopback test when changing short attachment custody or its federation horizon. The fixture uses a production-sized body and two indexed relays.",
         "Validate the append-tail comparison against full fallback, same-key legacy peers, divergent or retired proofs, paged transfer and a populated 512-mailbox single arrival. Measure SQLite row changes and write commits for both federated and local-only arrivals.",
         "Run postoffice::federation::indexed::reusable::tests:: and node::bridge_client::tests:: for negotiated relay transport. Connection reuse must demonstrate multiple completed rounds on one authenticated TCP connection, bounded idle retention, retirement after failures, and interoperability with one-shot peers. Federation continuation cadence changes require cargo test -p mesh-talk-core --bin mesh-talk-node federation_runtime:: in addition to library metadata, paging and admission regressions. CLI scheduling and test-observer seam changes also require the Unix indexed_relay_cli integration target, including its architecture assertion. That assertion must isolate the explicit test module rather than truncate at an inline cfg(test) attribute. The notification fixture must observe initial empty-round quiescence, disable fallback only for its invocation and require a new dirty turn, full batch, drained continuation and all twenty exact IDs; removing mail-change scheduling must fail. Mixed indexed/legacy TCP fixtures preserve both complete 1501-event inventories and both directions under one shared sixty-second exchange watchdog after durable preparation; retain phase timing, durable Have assertions and joined server cleanup before profile release.",
         "Public core API, crypto, wire or persisted storage changes require affected consumer review and focused loopback/restart or compatibility evidence; development library selectors do not certify integration or native acceptance. Network trust changes also require cargo test -p mesh-talk-core --test relay_network --test relay_network_cli --test federation_config_cli and the mesh-talk-node federation_runtime:: binary tests. Membership exchanges must reject forged, copied, expired, revoked and foreign-network credentials before bulk metadata disclosure.",
@@ -1995,6 +2015,10 @@
           {
             "name": "Indexed relay policy persists a nullable monotonic expiry cutoff through indexed deadlines, denies expired exact reads and custody before GC, preserves clock rollback and valid-origin semantics, and performs no idle history walk or policy rewrite.",
             "reference": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets"
+          },
+          {
+            "name": "Large plaintext and encrypted attachment custody share a three-day deadline from the signed offer, preserve that deadline across retries and federation, and reuse the existing maintenance owner for bounded daily reclamation. Encrypted chunks stay in independent marked scopes.",
+            "reference": "docs/attachment-transfer.md#offline-custody-retention-and-recall"
           },
           {
             "name": "Validated temporary capacity pressure commits a persistent drain request without accepting new growth; impossible individual events and permanent counter failures cannot cause futile eviction, and both base targets must be reached before drain completion.",
@@ -2090,6 +2114,10 @@
             "reference": "docs/backup-recovery.md#snapshot-compatibility"
           },
           {
+            "name": "New backups retain visible chat file, folder, photo and video cards without transfer chunks or cached contents. Peer avatars, independently retained Favorite contents and earlier snapshot formats remain recoverable.",
+            "reference": "docs/backup-recovery.md#snapshot-compatibility"
+          },
+          {
             "name": "Portable restore commits bounded sent-body pages and their original event identities together. A conflicting body or alias rolls back the page before staged profile publication.",
             "reference": "docs/backup-recovery.md#snapshot-compatibility"
           },
@@ -2123,7 +2151,7 @@
             "reference": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets"
           },
           {
-            "name": "The shared profile lease excludes cooperating writers before CLI keystore initialization without unlinking node.lock; retirement explicitly unlocks ownership despite inherited descriptors, and closing a retired descriptor cannot release a replacement owner. Database relocation requires checked WAL checkpoint and connection close, and busy or faulted retirement cannot authorize publication.",
+            "name": "The shared profile lease excludes cooperating writers before CLI keystore initialization without unlinking node.lock; versioned PID diagnostics defer to the OS lock after crash/PID reuse while bare legacy live PIDs and malformed records remain fail-closed. Acquisition reads at most 64 diagnostic bytes without polling. Retirement explicitly unlocks ownership despite inherited descriptors, and closing a retired descriptor cannot release a replacement owner. Database relocation requires checked WAL checkpoint and connection close, and busy or faulted retirement cannot authorize publication.",
             "reference": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets"
           },
           {
@@ -3126,7 +3154,16 @@
         "crates/mesh-talk-core/src/node/files/chunks.rs",
         "crates/mesh-talk-core/src/node/files/channel_receive.rs",
         "crates/mesh-talk-core/src/node/opaque_relay.rs",
+        "crates/mesh-talk-core/src/node/opaque_relay/incremental.rs",
         "crates/mesh-talk-core/src/node/serving.rs",
+        "crates/mesh-talk-core/src/file/mod.rs",
+        "crates/mesh-talk-core/src/node/session/raw_file.rs",
+        "crates/mesh-talk-core/src/node/session/raw_file/deadline_tests.rs",
+        "crates/mesh-talk-core/src/node/session/raw_file/parallel.rs",
+        "crates/mesh-talk-core/src/transport/plain_file.rs",
+        "crates/mesh-talk-core/src/transport/plain_file/windows.rs",
+        "crates/mesh-talk-core/src/node/raw_receive_store.rs",
+        "crates/mesh-talk-core/src/node/privacy_sync/network/linear_file.rs",
         "crates/mesh-talk-core/src/node/participant_runtime.rs",
         "crates/mesh-talk-core/src/node/delivery_retry.rs",
         "crates/mesh-talk-core/src/node/filebook/work.rs",
@@ -3140,12 +3177,29 @@
           "package": "mesh-talk-core",
           "filters": [
             "node::group_file_delivery_tests::",
+            "signed_attachment_frames_preserve_the_app_wire_tags",
             "count_and_last_id_matches_clock_order_without_body_reads",
             "node::serving::file_recovery_tests::",
+            "node::session::raw_file::parallel::tests::",
+            "node::session::raw_file::deadline_tests::",
+            "plaintext_verification_can_finish_after_the_control_idle_deadline",
+            "legacy_plaintext_can_finish_after_the_control_idle_deadline",
+            "slow_staged_io_yields_the_worker_to_independent_network_tasks",
+            "cancelled_native_send_retires_the_channel_and_returns_capacity",
+            "download_priority_snapshot_includes_new_requests_without_rotating_tickets",
+            "download_demand_pages_do_not_skip_tickets_in_a_coalesced_burst",
+            "successive_small_attachments_advance_and_resume_yielded_bulk",
+            "node::raw_receive_store::tests::",
+            "node::files::export_publication_tests::",
+            "corrupt_plain_export_requeues_download_without_overwriting_destination",
+            "checkpoint_window_tracks_measured_rate_with_legacy_bounds",
+            "large_plain_custody_grants_expire_after_three_days",
+            "private_file_restart_reconnects_after_a_partial_chunk_round_timeout",
             "node::group_file_delivery::authorization_tests::",
             "node::file_consent_tests::",
             "node::file_consent::",
             "node::file_consent_store::",
+            "attachment_relay_notice_is_bounded_and_expires_without_a_timer",
             "node::filebook::indexed::tests::consent_offer_scan_reuses_small_author_window_and_observes_changes",
             "node::filebook::indexed::tests::group_custody_dispatch_",
             "node::files::channel_receive::tests::",
@@ -3185,8 +3239,16 @@
             "reference": "docs/network-design-reference.md#ordinary-file-custody"
           },
           {
+            "name": "The visible attachment snapshot projects signed mode and short custody deadlines from retained local metadata. A private or group historical body confirmation requires exact acknowledged custody, and its display grants no access or recipient completion.",
+            "reference": "docs/attachment-transfer.md#offline-custody-retention-and-recall"
+          },
+          {
             "name": "Signed group completions match the indexed retained count and clock/ID tail without loading chunk bodies. Group custody requires retained signed ciphertext and the self-authored final chunk header; managed plaintext may satisfy UI export/progress but never network dispatch. Missing ciphertext causes zero relay attempts and no false settlement, and restored original signed chunks can re-enter the owning queue.",
             "reference": "docs/network-design-reference.md#ordinary-file-custody"
+          },
+          {
+            "name": "Signed attachment pull requests remain bounded. An ordinary encrypted file window shares one pack sync and index commit only for contiguous same-author records under current consent. Per-event proofs still govern admission, and stalled, failed and restarted transfers resume from the durable prefix.",
+            "reference": "docs/performance-requirements.md#outgoing-file-preparation"
           },
           {
             "name": "Ciphertext custody may precede approval; recipient durable chunk admission and direct pushes still require approval. Only verified recipient completion retires recipient-delivery work; actual durable HAVE settles its finite group custody dispatch without claiming current custody. A canonical own-device copy cannot confirm external recipient delivery, and a stalled sibling host cannot prevent target confirmation; the full-host fixture keeps independent two-worker reactors and both original five-second confirmation windows.",
@@ -3199,6 +3261,10 @@
           {
             "name": "Refusal, removal, expiry, recall and runtime retirement stop further custody publication; bounded rotating jobs keep old controls from starving new work. Cancellation reserves retry deadlines, failed routes and unchanged dependencies retain backoff, actual paid preparation remains runnable, and scoped checkpoint/selection completion wakes matching registered waiters without granting authority. Cooling jobs avoid authorization work, and unchanged discovery rests without discarding periodic eligibility repair or independent progress after scan failures.",
             "reference": "docs/network-design-reference.md#ordinary-file-custody"
+          },
+          {
+            "name": "An encrypted group custody turn with durably acknowledged new uploads resumes at the initial interval. A turn without newly acknowledged records retains the reserved exponential backoff. The long two-relay fixture preserves its 600-second watchdog and verifies exact bytes after sender shutdown and explicit receiver consent.",
+            "reference": "docs/attachment-transfer.md#offline-custody-retention-and-recall"
           },
           {
             "name": "Four heavy authorization views retain and advance finite pending work; failed preparation retains a nonrenewing five-minute repair hold, lets healthy scopes advance and resumes on matching checkpoint publication without lost wakes. Discovery and queued jobs retain held deadlines. Bounded job qualifications compare current nonmissing authority versions before unchanged retries, without replacing fresh offer, consent or exact custody checks. Consent discovery coalesces replayable cursor checkpoints while preserving bounded fair rotation, restart progress and exact owner fencing. Indexed ordinary-message, group-control and group-file custody publication has an explicit outgoing intent and local checkpoint namespace: it performs no incoming ID processing, pending repair or unrelated consent sweep, preserves old duplex receipt bytes, retains the exact private-file identity supplement on file dispatch, avoids unrelated private identities on group-file dispatch, and renews group-file custody after a fresh signed receiver request following remote replacement, and consumes approvals/refusals from independent runtime drains. Legacy duplex fallback and global receive policy remain unchanged.",
@@ -3653,6 +3719,9 @@
       "id": "core-large-directory-enqueue",
       "paths": [
         "crates/mesh-talk-core/tests/large_directory_enqueue.rs",
+        "crates/mesh-talk-core/src/eventlog/repository/attachment_payload.rs",
+        "crates/mesh-talk-core/src/node/session/linear_file.rs",
+        "crates/mesh-talk-core/src/node/privacy_sync/network/linear_file.rs",
         "crates/mesh-talk-core/src/node/files.rs",
         "crates/mesh-talk-core/src/file/manifest.rs",
         "crates/mesh-talk-core/src/file/directory.rs"
@@ -3661,7 +3730,24 @@
         {
           "package": "mesh-talk-core",
           "filters": [
-            "node::delivery_runtime_tests::large_manifest_uses_compact_wire_format_before_staging_chunks"
+            "node::delivery_runtime_tests::large_manifest_uses_compact_wire_format_before_staging_chunks",
+            "large_file_range_resumes_verified_export_over_loopback",
+            "reordered_page_releases_only_contiguous_chunks",
+            "file_batch_downgrades_to_range_and_rejects_invalid_fragment_lengths",
+            "file_batch_keeps_the_single_signed_record_limit",
+            "large_file_sender_batches_to_cold_receiver_before_final_custody",
+            "repository::attachment_payload::tests::",
+            "two_nodes_transfer_a_file_in_a_channel",
+            "original_file_head_survives_reopen_and_retires_with_exact_event",
+            "staged_chain_proof_is_exact_across_interleaved_writes_replacement_and_reopen",
+            "changing_source_length_discards_unpublished_chunks",
+            "sparse_directory_entry_preserves_its_logical_bytes_and_checks_archive_limit",
+            "recovery_keeps_attachment_cards_without_transfer_or_cached_bytes",
+            "personal_file_store_requires_bound_local_owner",
+            "same_ciphertext_signed_by_wrong_chunk_author_cannot_create_completion_or_prune",
+            "existing_blocking_file_stager_stops_allocating_after_runtime_close",
+            "private_file_chunks_resume_immutably_after_early_card_ack_and_sender_restart",
+            "explicit_file_assets_resume_over_noise_with_optional_history_off_and_survive_restart"
           ]
         }
       ],
@@ -3676,7 +3762,7 @@
         ]
       },
       "escalation": [
-        "Run cargo test --locked -p mesh-talk-core --test large_directory_enqueue large_directory_enqueue_uses_compact_manifest_instead_of_frame_error -- --exact --ignored --test-threads=1 separately, then validate the saved stdout/stderr with scripts/evals/backend-runner.mjs --validate-large-folder. The real 110 MiB fixture is explicit backend acceptance, not an ordinary affected-suite test; it proves enqueue/staging and persisted compact-manifest identity, not recipient transfer."
+        "Run cargo test --locked -p mesh-talk-core --test large_directory_enqueue large_directory_enqueue_uses_compact_manifest_instead_of_frame_error -- --exact --ignored --test-threads=1 separately, then validate the saved stdout/stderr with scripts/evals/backend-runner.mjs --validate-large-folder. For regular-file size changes run the ignored large_regular_file_survives_staging_and_verified_export and large_regular_file_group_submission_commits_exact_size tests on a volume with room for a 4 GiB + 1 byte encrypted log and export. For full direct bulk acceptance on a dedicated volume, run the ignored twenty_gib_file_is_received_and_saved_over_noise in release mode. The real 110 MiB fixture is explicit backend acceptance, not an ordinary affected-suite test; it proves enqueue/staging and persisted compact-manifest identity, not recipient transfer."
       ]
     },
     {

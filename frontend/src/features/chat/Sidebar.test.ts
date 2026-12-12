@@ -206,6 +206,13 @@ it("puts online contacts ahead of offline contacts while keeping pins and self f
   ]);
 });
 
+it("keeps the contact list at its own scroll boundary", () => {
+  const html = renderToStaticMarkup(createElement(Sidebar));
+  const nav = html.match(/<nav[^>]*data-testid="conversation-nav"[^>]*>/u)?.[0];
+
+  expect(nav).toContain("overscroll-contain");
+});
+
 it("keeps previous-account history accessible outside the active group list", () => {
   chatState.channels = [
     {

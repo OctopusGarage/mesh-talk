@@ -86,6 +86,58 @@ it("dispatches the ordered menu actions and conceals the original until a tempor
       button.click();
     });
   try {
+    for (const isChannel of [false, true]) {
+      const failed = {
+        ...m,
+        id: null,
+        clientId: "local-upload",
+        failed: true,
+        metadataPending: true,
+        failReason: "file-too-large" as const,
+        file: {
+          name: "install.iso",
+          size: 0,
+          mime: "application/octet-stream",
+          fileConv: "",
+          media: false,
+        },
+      };
+      await act(async () =>
+        root.render(h(MessageBubble, { ...props, m: failed, isChannel })),
+      );
+      const remove = el.querySelector<HTMLButtonElement>(
+        '[data-testid="msg-delete"]',
+      )!;
+      expect(remove.disabled).toBe(false);
+      expect(el.textContent).toContain("File exceeds the transfer size limit");
+      expect(el.querySelector('button[aria-label="Retry"]')).toBeNull();
+      await click(remove);
+      expect(props.onDelete).toHaveBeenLastCalledWith(failed);
+      await act(async () =>
+        root.render(
+          h(MessageBubble, {
+            ...props,
+            m: { ...failed, failReason: "unknown" },
+            isChannel,
+          }),
+        ),
+      );
+      await click(el.querySelector('button[aria-label="Retry"]')!);
+      expect(props.onRetry).toHaveBeenLastCalledWith(failed.clientId);
+      await act(async () =>
+        root.render(
+          h(MessageBubble, {
+            ...props,
+            m: { ...failed, failed: false, pending: true },
+            isChannel,
+          }),
+        ),
+      );
+      expect(
+        el.querySelector<HTMLButtonElement>('[data-testid="msg-delete"]')!
+          .disabled,
+      ).toBe(true);
+    }
     await act(async () => root.render(h(MessageBubble, props)));
     const menu = el.querySelector("menu")!;
     expect(
@@ -152,6 +204,236 @@ it("dispatches the ordered menu actions and conceals the original until a tempor
     stop();
     el.remove();
     vi.restoreAllMocks();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("refreshes only the expanded receipt page and retries its exact cursor", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.useFakeTimers();
+  const auth = useAuth.getState();
+  const chat = useChat.getState();
+  const el = document.createElement("div");
+  document.body.append(el);
+  const root = createRoot(el);
+  useAuth.setState({
+    user: { id: "receipt-owner" } as NonNullable<typeof auth.user>,
+  });
+  useChat.setState({
+    active: { kind: "channel", id: "receipt-group", name: "Receipts" },
+    ready: true,
+    peers: [
+      {
+        user_id: "device-named",
+        name: "Reader",
+        addr: "",
+        post_office: false,
+        account_id: null,
+      },
+      {
+        user_id: "device-later",
+        name: "device-later",
+        addr: "",
+        post_office: false,
+        account_id: null,
+      },
+    ],
+  });
+  invoke.mockReset();
+  const receiptCalls = () =>
+    invoke.mock.calls.filter(
+      ([command]) => command === "group_attachment_receipts",
+    );
+  let resolveFirst!: (page: unknown) => void;
+  let resolveRefresh!: (page: unknown) => void;
+  let rejectPage!: (error: Error) => void;
+  let resolveRetired!: (page: unknown) => void;
+  const first = new Promise((resolve) => {
+    resolveFirst = resolve;
+  });
+  const refresh = new Promise((resolve) => {
+    resolveRefresh = resolve;
+  });
+  const pageFailure = new Promise((_, reject) => {
+    rejectPage = reject;
+  });
+  const retired = new Promise((resolve) => {
+    resolveRetired = resolve;
+  });
+  const onReceipt = vi
+    .fn()
+    .mockReturnValueOnce(first)
+    .mockRejectedValueOnce(new Error("background peer unavailable"))
+    .mockResolvedValueOnce({
+      entries: [{ device_id: "device-named", state: "accepted" }],
+      next_cursor: "after-reader",
+    })
+    .mockResolvedValueOnce({
+      entries: [
+        {
+          device_id: "device-without-name",
+          state: "accepted",
+          progress: { done: 0, total: 0 },
+        },
+        { device_id: "device-named", state: "pending" },
+      ],
+      next_cursor: "after-reader",
+    })
+    .mockReturnValueOnce(refresh)
+    .mockReturnValueOnce(pageFailure)
+    .mockResolvedValueOnce({
+      entries: [
+        { device_id: "device-later", state: "completed" },
+        { device_id: "device-declined", state: "declined" },
+      ],
+      next_cursor: null,
+    })
+    .mockReturnValueOnce(retired);
+  invoke.mockImplementation((command) =>
+    command === "group_attachment_receipts" ? onReceipt() : Promise.resolve([]),
+  );
+  const stop = startConcealment("receipt-owner", vi.fn());
+  const advance = (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  try {
+    await act(async () =>
+      root.render(
+        h(MessageBubble, {
+          m: {
+            id: "signed-manifest",
+            who: "owner",
+            text: "",
+            wallClock: Date.now(),
+            fromMe: true,
+            replyTo: null,
+            file: {
+              fileConv: "file-scope",
+              name: "data.bin",
+              size: 8,
+              mime: "application/octet-stream",
+              media: false,
+            },
+          },
+          parent: null,
+          showAuthor: false,
+          isChannel: true,
+          reactions: [],
+          selfReactionId: "owner",
+          myName: "Owner",
+          onReply: vi.fn(),
+          onReact: vi.fn(),
+          onRetry: vi.fn(),
+          onDelete: vi.fn(),
+          onRecall: vi.fn(),
+          onReEdit: vi.fn(),
+        }),
+      ),
+    );
+    const details = el.querySelector("details")!;
+    expect(details, el.textContent ?? "").not.toBeNull();
+    const toggle = (open: boolean) =>
+      act(async () => {
+        details.open = open;
+        await vi.advanceTimersByTimeAsync(0);
+      });
+    const button = (label: string) =>
+      Array.from(details.querySelectorAll("button")).find(
+        (item) => item.textContent === label,
+      )!;
+    await advance(20_000);
+    expect(receiptCalls()).toHaveLength(0);
+    await toggle(true);
+    expect(details.querySelector('[role="status"]')).not.toBeNull();
+    expect(receiptCalls()).toEqual([
+      [
+        "group_attachment_receipts",
+        {
+          owner: "receipt-owner",
+          fileConv: "file-scope",
+          manifest: "signed-manifest",
+          cursor: null,
+        },
+      ],
+    ]);
+    await toggle(false);
+    await toggle(true);
+    expect(receiptCalls()).toHaveLength(1);
+    await act(async () =>
+      resolveFirst({ entries: [], next_cursor: "after-reader" }),
+    );
+    expect(details.textContent).toContain("No receipts received yet");
+    await advance(10_000);
+    expect(details.querySelector('[role="alert"]')).toBeNull();
+    expect(details.textContent).toContain("No receipts received yet");
+    await advance(10_000);
+    expect(details.textContent).toContain("Accepted");
+    expect(details.textContent).toContain("Reader (");
+    await advance(10_000);
+    expect(details.textContent).toContain("Awaiting approval");
+    expect(details.textContent).not.toContain("%");
+    await advance(3_000);
+    expect(button("Next page").disabled).toBe(true);
+    await act(async () =>
+      resolveRefresh({
+        entries: [
+          {
+            device_id: "device-named",
+            state: "accepted",
+            progress: { done: 3, total: 8 },
+          },
+        ],
+        next_cursor: "after-reader",
+      }),
+    );
+    expect(details.textContent).toContain("38%");
+    await act(async () => button("Next page").click());
+    expect(button("Next page").disabled).toBe(true);
+    await act(async () => rejectPage(new Error("page unavailable")));
+    expect(details.querySelector('[role="alert"]')?.textContent).toContain(
+      "Could not load receipts",
+    );
+    await act(async () => button("Retry").click());
+    expect(details.textContent).toContain("Received");
+    expect(details.textContent).toContain("Declined");
+    expect(
+      receiptCalls()
+        .slice(-2)
+        .map(([, args]) => args.cursor),
+    ).toEqual(["after-reader", "after-reader"]);
+    await toggle(false);
+    const count = receiptCalls().length;
+    await advance(30_000);
+    expect(receiptCalls()).toHaveLength(count);
+
+    await toggle(true);
+    expect(receiptCalls()).toHaveLength(count + 1);
+    await act(async () => useChat.setState({ runEpoch: chat.runEpoch + 1 }));
+    await act(async () =>
+      resolveRetired({
+        entries: [{ device_id: "stale-runtime", state: "completed" }],
+        next_cursor: null,
+      }),
+    );
+    const replacement = el.querySelector("details")!;
+    expect(replacement).not.toBe(details);
+    expect(replacement.textContent).not.toContain("stale-runtime");
+    expect(replacement.open).toBe(false);
+    await act(async () => {
+      useChat.setState({ ready: false });
+      replacement.open = true;
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(receiptCalls()).toHaveLength(count + 1);
+  } finally {
+    await act(async () => root.unmount());
+    stop();
+    useAuth.setState(auth, true);
+    useChat.setState(chat, true);
+    invoke.mockReset();
+    el.remove();
     vi.useRealTimers();
     vi.unstubAllGlobals();
   }

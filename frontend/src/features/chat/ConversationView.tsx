@@ -1,3 +1,4 @@
+import { useSettings } from "@/store/settings";
 import { InlineMediaScrollingContext } from "./inlineMediaScrolling";
 import {
   concealmentKey,
@@ -35,8 +36,6 @@ import {
   selectionSource,
 } from "./favorites/selection";
 import { useFavoriteMembership } from "./favorites/useFavoriteMembership";
-import { NotificationPermissionNotice } from "./NotificationPermissionNotice";
-import { useNotificationPermissionReminder } from "./useNotificationPermissionReminder";
 import { displayIdentity } from "@/lib/displayIdentity";
 import {
   useEffect,
@@ -98,7 +97,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { rosterProjection } from "@/lib/rosterProjection";
 import { mentionsName } from "@/lib/mentions";
-import { formatDay } from "@/lib/format";
+import { useCalls } from "@/store/calls";
+import { formatDay, formatTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { ease, useMotionOK } from "@/lib/motion";
 import { useAuth } from "@/store/auth";
@@ -174,9 +174,6 @@ export function ConversationView() {
   const active = useChat((s) => s.active);
   const owner = useAuth((s) => s.user?.id ?? null);
   const authGeneration = useAuth((s) => s.generation);
-  const notificationReminder = useNotificationPermissionReminder(
-    `${owner}:${authGeneration}`,
-  );
   const receptionScope = useChat((s) => `${s.runEpoch}:${s.identityEpoch}`);
   const myAccountId = useChat((s) => s.myAccountId);
   const isPersonal = active?.kind === "account" && active.id === myAccountId;
@@ -205,9 +202,10 @@ export function ConversationView() {
   const deleteMessage = useChat((s) => s.deleteMessage);
   const [memberProfile, setMemberProfile] =
     useState<MemberProfileTarget | null>(null);
+  const dismissFailedSend = useChat((s) => s.dismissFailedSend);
   const [pendingDelete, setPendingDelete] = useState<{
     key: string;
-    id: string;
+    target: { id: string } | { clientId: string };
   } | null>(null);
   const [deleting, setDeleting] = useState(false);
   useEffect(() => setMemberProfile(null), [active?.id]);
@@ -328,6 +326,7 @@ export function ConversationView() {
   const deletedContextIds = useChat((s) =>
     exactContext ? (s.deleted[key] ?? NO_IDS) : NO_IDS,
   );
+  const activeCallId = useCalls((s) => s.callId);
   const publications = activeChannel?.metadata?.announcement_history;
   const messages = useMemo(
     () =>
@@ -343,9 +342,12 @@ export function ConversationView() {
               publications,
               myAccountId,
             )
-          : historyMessages,
+          : activeCallId
+            ? historyMessages.filter((m) => m.call?.call_id !== activeCallId)
+            : historyMessages,
     [
       exactContext,
+      activeCallId,
       historyMessages,
       deletedContextIds,
       expiryNow,
@@ -374,12 +376,24 @@ export function ConversationView() {
   const bootFailed = useChat((s) => s.bootFailed);
   const myName = useAuth((s) => s.user?.display_name || s.user?.username || "");
 
+  const layout = useSettings((s) => s.chatLayout);
   const heightEstimates = useMemo(
     () =>
-      estimateMessageRowHeights(messages, (message) =>
-        isConcealed(concealmentKey(owner ?? undefined, key, message.id)),
+      estimateMessageRowHeights(
+        messages,
+        (message) =>
+          isConcealed(concealmentKey(owner ?? undefined, key, message.id)),
+        layout.chat_message_spacing,
+        layout.chat_text_size,
       ),
-    [messages, isConcealed, owner, key],
+    [
+      messages,
+      isConcealed,
+      owner,
+      key,
+      layout.chat_message_spacing,
+      layout.chat_text_size,
+    ],
   );
   const viewport = useConversationViewport(
     key,
@@ -388,6 +402,7 @@ export function ConversationView() {
     historyError,
     searchTarget,
     exactContext ? undefined : markMessagesViewed,
+    layout,
   );
 
   const {
@@ -635,11 +650,6 @@ export function ConversationView() {
           channelId={active.id}
         />
       )}
-      {notificationReminder.visible && (
-        <NotificationPermissionNotice
-          onDismiss={notificationReminder.dismiss}
-        />
-      )}
       {collection.error && (
         <p
           role="alert"
@@ -828,6 +838,43 @@ export function ConversationView() {
               heightEstimates={heightEstimates}
               increaseViewportBy={400}
               itemContent={(i, m) => {
+                if (m.call) {
+                  const { outgoing, video, outcome, seconds } = m.call;
+                  const duration =
+                    seconds == null
+                      ? null
+                      : [Math.floor(seconds / 60), seconds % 60]
+                          .map((n) => String(n).padStart(2, "0"))
+                          .join(":");
+                  return (
+                    <div className="py-2 text-center text-xs text-muted-foreground">
+                      {(!messages[i - 1] ||
+                        formatDay(messages[i - 1].wallClock) !==
+                          formatDay(m.wallClock)) && (
+                        <DaySeparator label={formatDay(m.wallClock)} />
+                      )}
+                      {[
+                        formatTime(m.wallClock),
+                        t(
+                          outgoing
+                            ? "call.historyOutgoing"
+                            : "call.historyIncoming",
+                        ),
+                        t(video ? "call.video" : "call.voice"),
+                        outcome === "completed"
+                          ? null
+                          : t(
+                              outcome === "failed"
+                                ? "call.failed"
+                                : "call.historyInterrupted",
+                            ),
+                        duration,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </div>
+                  );
+                }
                 if (m.announcement)
                   return (
                     <AnnouncementPublication
@@ -840,6 +887,7 @@ export function ConversationView() {
                 const joins = (neighbor?: ChatMessage) =>
                   !!neighbor &&
                   !neighbor.announcement &&
+                  !neighbor.call &&
                   neighbor.who === m.who &&
                   neighbor.fromMe === m.fromMe &&
                   formatDay(neighbor.wallClock) === formatDay(m.wallClock) &&
@@ -909,6 +957,7 @@ export function ConversationView() {
                       </label>
                     )}
                     <ArrivalBubble
+                      layout={layout}
                       onForward={
                         canForward(m)
                           ? (message) =>
@@ -976,9 +1025,15 @@ export function ConversationView() {
                       onReply={(message) => setReply({ key, message })}
                       onReact={toggleReaction}
                       onRetry={retry}
-                      onDelete={(msg) =>
-                        msg.id && setPendingDelete({ key, id: msg.id })
-                      }
+                      onDelete={(msg) => {
+                        if (msg.id)
+                          setPendingDelete({ key, target: { id: msg.id } });
+                        else if (msg.failed && msg.clientId)
+                          setPendingDelete({
+                            key,
+                            target: { clientId: msg.clientId },
+                          });
+                      }}
                       onRecall={(msg) => msg.id && void recallMessage(msg.id)}
                       onReEdit={(text) =>
                         setPrefill((p) => ({
@@ -1061,8 +1116,13 @@ export function ConversationView() {
               disabled={deleting}
               onClick={() => {
                 if (!pendingDelete || pendingDelete.key !== key) return;
+                if ("clientId" in pendingDelete.target) {
+                  dismissFailedSend(pendingDelete.target.clientId);
+                  setPendingDelete(null);
+                  return;
+                }
                 setDeleting(true);
-                void deleteMessage(pendingDelete.id).finally(() => {
+                void deleteMessage(pendingDelete.target.id).finally(() => {
                   setDeleting(false);
                   setPendingDelete(null);
                 });
@@ -1166,6 +1226,7 @@ export function ConversationView() {
           }}
           onCancelReply={() => setReply(null)}
           onAttach={attachments.attachFile}
+          onAttachPlain={!isPersonal ? attachments.attachPlainFile : undefined}
           onAttachDirectory={attachments.attachDirectory}
           onImage={attachments.pickMedia}
           onCamera={attachments.openCamera}

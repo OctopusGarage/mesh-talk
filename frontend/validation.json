@@ -2,6 +2,41 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "frontend-chat-layout",
+      "paths": [
+        "frontend/src/lib/chatLayout.ts",
+        "frontend/src/features/chat/settings/AppearanceSettings.tsx",
+        "frontend/src/features/chat/settings/ChatLayoutSettings.tsx",
+        "frontend/src/features/chat/settings/ChatLayoutSettings.test.ts",
+        "frontend/src/features/chat/MessageBubble.tsx",
+        "frontend/src/features/chat/DeliveryFooter.tsx",
+        "frontend/src/features/chat/ConversationView.tsx",
+        "frontend/src/features/chat/useConversationViewport.ts",
+        "frontend/src/features/chat/settings/useSettingsController.ts",
+        "frontend/src/store/settings.ts",
+        "frontend/e2e/chat-layout.spec.ts",
+        "docs/help/topics/appearance.md"
+      ],
+      "frontend": [
+        "src/features/chat/settings/ChatLayoutSettings.test.ts",
+        "src/features/chat/MessageBubble.test.ts",
+        "src/features/chat/useConversationViewport.test.ts",
+        "src/store/settings.test.ts",
+        "src/features/chat/settings/useSettingsController.test.ts",
+        "src/lib/localeParity.test.ts"
+      ],
+      "capability": {
+        "summary": "Apply device-local chat reading preferences to direct and channel history.",
+        "guide": "docs/help/topics/appearance.md#adjust-chat-layout",
+        "invariants": [
+          {
+            "name": "Changing position preserves message ownership and chronology. Spacing and size are independent, and the active reading anchor, live edge and composer draft survive layout changes. Saving failures preserve the acknowledged profile choice.",
+            "reference": "docs/help/topics/appearance.md#adjust-chat-layout"
+          }
+        ]
+      }
+    },
+    {
       "id": "frontend-download-projection",
       "paths": [
         "frontend/src/lib/downloadProjection.ts",
@@ -69,6 +104,28 @@
       ]
     },
     {
+      "id": "frontend-desktop-license-notices",
+      "paths": [
+        "frontend/src/features/chat/LegalNotices.tsx",
+        "frontend/src/features/chat/AboutDialog.tsx",
+        "frontend/src/features/chat/AboutDialog.test.ts",
+        "frontend/scripts/desktop-notices.mjs",
+        "frontend/scripts/notices/",
+        "frontend/src/assets/fonts/artwork-sources.txt"
+      ],
+      "frontend": ["src/features/chat/AboutDialog.test.ts"],
+      "capability": {
+        "summary": "Show offline licenses and artwork sources from the current desktop build on demand.",
+        "guide": "docs/module-boundaries.md#desktop-license-notices",
+        "invariants": [
+          {
+            "name": "Opening About does not read notices. The local catalog contains license text for the shipped module and target dependency graph.",
+            "reference": "docs/module-boundaries.md#desktop-license-notices"
+          }
+        ]
+      }
+    },
+    {
       "id": "frontend-windows-country-flags",
       "paths": [
         "frontend/src/features/chat/AboutDialog.tsx",
@@ -76,6 +133,7 @@
         "frontend/src/lib/platform.ts",
         "frontend/src/lib/platform.test.ts",
         "frontend/tailwind.config.js",
+        "scripts/flags/",
         "frontend/src/assets/fonts/",
         "frontend/e2e/country-flags.spec.ts",
         "frontend/src/index.css"
@@ -197,12 +255,14 @@
       "paths": [
         "frontend/src/components/ui/dialog.tsx",
         "frontend/src/components/ui/dialog.test.ts",
+        "frontend/src/lib/desktopScroll.ts",
         "frontend/src/components/ui/context-menu.tsx",
         "frontend/src/components/ui/context-menu.test.ts",
         "frontend/src/components/ui/focus-restoration.ts",
         "frontend/e2e/context-menu-focus.spec.ts",
         "frontend/e2e/helpers/ui-audit.ts",
         "frontend/e2e/helpers/sidebar-actions.ts",
+        "frontend/e2e/ui-audit-dialogs.spec.ts",
         "frontend/e2e/minimum-window.spec.ts"
       ],
       "frontend": [
@@ -1022,6 +1082,7 @@
       "paths": [
         "frontend/src/App.tsx",
         "frontend/src/main.tsx",
+        "frontend/src/lib/desktopScroll.ts",
         "frontend/src/index.css",
         "frontend/src/vite-env.d.ts",
         "frontend/src/components/ErrorBoundary.tsx",
@@ -1041,6 +1102,8 @@
     {
       "id": "frontend-auth-screens",
       "paths": [
+        "frontend/e2e/ui-visual-regression.spec.ts-snapshots/login-dark-1280x800.png",
+        "frontend/src/features/chat/sidebar/SidebarUtilities.tsx",
         "frontend/src/features/auth/LoginScreen.tsx",
         "frontend/src/features/auth/RestoreBackup.tsx",
         "frontend/src/components/ui/label.tsx",
@@ -1060,7 +1123,7 @@
         "src/lib/api.test.ts"
       ],
       "escalation": [
-        "Run login-recovery browser scenarios for create-and-enter, partial entry failure, password visibility, saved-login retry and optional backup; include minimum-window, macOS guidance and visual evidence. Post-entry assertions await the shared chat-shell readiness owner before their unchanged behavior deadlines; lazy startup keeps its existing platform budget. Actual OS Keychain prompts and restart resume require native evidence.",
+        "Run login-recovery browser scenarios for account switching and return to the previous login, create-and-enter, partial entry failure, password visibility, retrying saved login, entering only the second factor after the native store supplies the password, and optional backup; include minimum-window, macOS guidance and visual evidence. Post-entry assertions await the shared chat-shell readiness owner before their unchanged behavior deadlines; lazy startup keeps its existing platform budget. Actual OS Keychain prompts and restart resume require native evidence.",
         "Run e2e/device-enrollment.spec.ts for signed-out linking and narrow-window cancellation. Real discovery, certified source identity, encrypted credential transfer, publication and OS credential persistence require native cross-device evidence."
       ],
       "capability": {
@@ -1109,6 +1172,11 @@
     {
       "id": "frontend-marketplaces",
       "paths": [
+        "frontend/src/components/MarketplaceSourceControls.tsx",
+        "frontend/src/features/chat/settings/AppearanceMarketplace.tsx",
+        "frontend/src/features/chat/settings/AppearanceMarketplace.test.ts",
+        "frontend/src/features/chat/settings/AppearanceSettings.tsx",
+        "frontend/src/features/chat/ThemePicker.tsx",
         "frontend/src/components/PackManager.tsx",
         "frontend/src/components/PackManager.test.ts",
         "frontend/src/components/usePackMarketplaces.ts",
@@ -1118,18 +1186,22 @@
         "frontend/src/lib/marketplaceSources.test.ts"
       ],
       "frontend": [
+        "src/features/chat/settings/AppearanceMarketplace.test.ts",
         "src/components/PackManager.test.ts",
         "src/lib/marketplaceSources.test.ts",
         "src/lib/marketplace.test.ts",
         "src/store/packs.test.ts"
       ],
       "escalation": [
+        "Exercise both marketplace shortcuts in WebKit and Chromium at desktop and narrow widths. Check the dialog header, close action, keyboard focus and visible catalog controls.",
         "Exercise native custom HTTPS download, install, restart, failed refresh recovery and same-ID source replacement with two real publishers."
       ]
     },
     {
       "id": "frontend-pack-acceptance",
       "paths": [
+        "frontend/src/components/AvatarGallery.tsx",
+        "frontend/src/components/AvatarGallery.test.ts",
         "frontend/e2e/packs.spec.ts",
         "frontend/e2e/packs-empty.spec.ts",
         "frontend/e2e/stickers.spec.ts",
@@ -1138,7 +1210,7 @@
         "frontend/e2e/avatar-gallery-loading.spec.ts",
         "frontend/e2e/theme-contrast.spec.ts"
       ],
-      "frontend": ["src/lib/pack.test.ts", "src/lib/stickerPacks.test.ts"],
+      "frontend": ["src/components/AvatarGallery.test.ts", "src/lib/pack.test.ts", "src/lib/stickerPacks.test.ts"],
       "escalation": [
         "Pack browser scenario changes require their complete browser spec; unit tests alone do not prove installation or restart persistence."
       ]
@@ -1146,6 +1218,7 @@
     {
       "id": "frontend-composer-acceptance",
       "paths": [
+        "frontend/e2e/ui-audit-composer.spec.ts-snapshots/composer-stickers-dark-760x620.png",
         "frontend/e2e/ui-audit-composer.spec.ts",
         "frontend/e2e/composer-layout.spec.ts"
       ],
@@ -1184,7 +1257,10 @@
     },
     {
       "id": "frontend-browser-fixture",
-      "paths": ["frontend/e2e/tauri-mock.ts"],
+      "paths": [
+        "frontend/e2e/tauri-mock.ts",
+        "frontend/e2e/helpers/browser-coverage.ts"
+      ],
       "frontend": ["src/lib/events.test.ts", "src/store/chat.test.ts"],
       "escalation": [
         "Shared mocked IPC changes require affected browser scenarios; mocks do not prove native transport or persistent cleanup."
@@ -1512,25 +1588,21 @@
         "frontend/src/lib/api/notifications.ts",
         "frontend/src/features/chat/NotificationPermissionHelp.tsx",
         "frontend/src/features/chat/NotificationPermissionHelp.test.ts",
-        "frontend/src/features/chat/NotificationPermissionNotice.tsx",
-        "frontend/src/features/chat/useNotificationPermissionReminder.ts",
         "frontend/e2e/notification-permission.spec.ts",
-        "frontend/src/features/chat/settings/NotificationSettings.test.ts",
-        "frontend/src/features/chat/useNotificationPermissionReminder.test.ts"
+        "frontend/src/features/chat/settings/NotificationSettings.test.ts"
       ],
       "frontend": [
         "src/lib/notify.test.ts",
         "src/features/chat/NotificationPermissionHelp.test.ts",
         "src/store/settings.test.ts",
-        "src/features/chat/settings/NotificationSettings.test.ts",
-        "src/features/chat/useNotificationPermissionReminder.test.ts"
+        "src/features/chat/settings/NotificationSettings.test.ts"
       ],
       "capability": {
-        "summary": "Explain OS notification authorization separately from saved preferences and offer nonblocking, dismissible messaging guidance.",
+        "summary": "Explain OS notification authorization separately from saved preferences and offer recovery in notification settings.",
         "guide": "docs/settings.md#system-notification-permission",
         "invariants": [
           {
-            "name": "Message submission never awaits permission; dismissal survives conversation navigation for the current login generation",
+            "name": "Message submission never checks notification permission or displays authorization guidance",
             "reference": "docs/settings.md#system-notification-permission"
           },
           {
@@ -1842,6 +1914,10 @@
             "reference": "docs/DOCUMENTATION_GUIDELINES.md#public-documentation-styling"
           },
           {
+            "name": "Visible landing copy and generated discovery metadata identify decentralized, encrypted LAN messaging and say that cross-subnet communication requires reachable routes. The public overview explains offline delivery and group history recovery.",
+            "reference": "docs/DOCUMENTATION_GUIDELINES.md#public-documentation-styling"
+          },
+          {
             "name": "Product previews and platform controls support keyboard selection, screenshot viewers restore focus, and motion respects reduced-motion preferences.",
             "reference": "docs/DOCUMENTATION_GUIDELINES.md#public-documentation-styling"
           },
@@ -1963,6 +2039,10 @@
     {
       "id": "frontend-sticker-media",
       "paths": [
+        "frontend/src/features/chat/StickerThumb.tsx",
+        "frontend/src/features/chat/StickerThumb.test.ts",
+        "frontend/src/features/chat/StickerPicker.tsx",
+        "frontend/src/features/chat/StickerPicker.test.ts",
         "frontend/src/lib/stickerMedia.ts",
         "frontend/src/lib/stickerMedia.test.ts",
         "frontend/src/lib/directoryAttachment.ts",
@@ -2011,6 +2091,8 @@
         "frontend/src/features/chat/MessageBubble.media.test.ts"
       ],
       "frontend": [
+        "src/features/chat/StickerThumb.test.ts",
+        "src/features/chat/StickerPicker.test.ts",
         "src/lib/stickerMedia.test.ts",
         "src/lib/directoryAttachment.test.ts",
         "src/features/chat/MediaSticker.test.ts",
@@ -2202,13 +2284,18 @@
     {
       "id": "frontend-app-icon",
       "paths": [
+        "frontend/src/components/Logo.tsx",
+        "frontend/src/assets/default-icons/",
         "frontend/src/features/chat/settings/AppIconSettings.tsx",
+        "frontend/src/features/chat/settings/useAppIconSettings.ts",
         "frontend/src/features/chat/settings/AppIconSettings.test.ts",
         "frontend/src/features/chat/settings/AppIconMarketplace.tsx",
         "frontend/src/lib/appIconTheme.ts"
       ],
       "frontend": [
         "src/features/chat/settings/AppIconSettings.test.ts",
+        "src/features/chat/AboutDialog.test.ts",
+        "src/features/auth/LoginScreen.test.ts",
         "src/lib/marketplace.test.ts",
         "src/lib/pack.test.ts"
       ],
@@ -2225,6 +2312,7 @@
         "frontend/e2e/window-controls.spec.ts",
         "frontend/src/features/chat/SettingsDialog.tsx",
         "frontend/src/features/chat/settings/GeneralSettings.tsx",
+        "frontend/src/features/chat/settings/GeneralSettings.test.ts",
         "frontend/src/features/chat/settings/model.ts",
         "frontend/src/features/chat/settings/model.test.ts",
         "frontend/src/lib/settingsTranslations.test.ts",
@@ -2245,6 +2333,7 @@
         "src/features/chat/settingsDialogSession.test.ts",
         "src/lib/settingsTranslations.test.ts",
         "src/features/chat/SettingsDialog.test.ts",
+        "src/features/chat/settings/GeneralSettings.test.ts",
         "src/features/chat/settings/SettingsPage.test.ts"
       ],
       "capability": {
@@ -2417,6 +2506,7 @@
         "frontend/src/store/groupVoice.lifecycle.test.ts",
         "frontend/src/features/chat/GroupVoiceControls.tsx",
         "frontend/src/features/chat/GroupVoiceControls.test.ts",
+        "frontend/src/store/directCallHistory.ts",
         "frontend/src/store/calls.ts",
         "frontend/src/store/calls.test.ts",
         "frontend/src/features/chat/CallWhiteboard.test.ts",
@@ -2469,6 +2559,10 @@
             "reference": "docs/help/topics/calls.md#answer-on-any-device"
           },
           {
+            "name": "A connected direct call checkpoints and finalizes one private summary using elapsed time from the first connection.",
+            "reference": "docs/help/topics/calls.md#direct-call-history"
+          },
+          {
             "name": "Ringtone preview plays one local cycle and stops on replacement, view retirement, account change or calls being disabled.",
             "reference": "docs/settings.md#ringtone-preview"
           },
@@ -2481,11 +2575,11 @@
             "reference": "docs/help/topics/calls.md#group-voice-meetings"
           },
           {
-            "name": "Direct-call whiteboards require peer consent, converge on independently drawn objects and owner-specific undo, preserve audio playback and export explicitly to the original conversation.",
+            "name": "Direct-call whiteboards require peer consent, negotiate a locally configured reliable stream or validated in-band fallback, converge on independently drawn pointer and keyboard objects and owner-specific undo, preserve audio playback, keep text selection outside the artwork, allow saving a retained sketch before answering, and export explicitly to the original conversation.",
             "reference": "docs/help/topics/calls.md#sketch-together-on-a-whiteboard"
           },
           {
-            "name": "Connected video calls can replace their outgoing camera with one explicitly selected window, restore the camera when sharing stops, and release display capture on retirement.",
+            "name": "Connected video calls can replace their outgoing camera with one explicitly selected window on a host with a system picker, restore the camera when sharing stops, and release display capture on retirement. The viewer can expand the existing playback surface, restore it with Escape, and toggle a local preview without changing capture.",
             "reference": "docs/help/topics/calls.md#share-a-window"
           },
           {
@@ -2836,9 +2930,14 @@
       "id": "frontend-file-receive-progress",
       "paths": [
         "frontend/src/features/chat/ReceiveProgress.tsx",
-        "frontend/src/features/chat/ReceiveProgress.test.ts"
+        "frontend/src/features/chat/ReceiveProgress.test.ts",
+        "frontend/e2e/file-receive-controls.spec.ts",
+        "frontend/src/features/chat/MessageBubble.test.ts"
       ],
-      "frontend": ["src/features/chat/ReceiveProgress.test.ts"],
+      "frontend": [
+        "src/features/chat/ReceiveProgress.test.ts",
+        "src/features/chat/MessageBubble.test.ts"
+      ],
       "capability": {
         "summary": "Distinguish waiting for the first file chunk from active chunk reception without changing determinate progress counts.",
         "guide": "docs/help/topics/channels.md#file-delivery",
@@ -3139,7 +3238,7 @@
         "src/lib/localeParity.test.ts"
       ],
       "capability": {
-        "summary": "Optional account TOTP enrollment and login with session-local secrets and explicit publication retry.",
+        "summary": "Guided account TOTP enrollment with authenticator setup, user-selected recovery-code export, confirmation, and explicit publication retry.",
         "guide": "SECURITY.md#optional-account-two-factor-authentication",
         "invariants": [
           {
@@ -3155,11 +3254,24 @@
   ],
   "prScenarios": [
     {
+      "id": "frontend-chat-layout-acceptance",
+      "paths": [
+        "frontend/src/lib/chatLayout.ts",
+        "frontend/src/features/chat/sidebar/SidebarUtilities.tsx",
+        "frontend/src/features/chat/settings/ChatLayoutSettings.tsx",
+        "frontend/src/features/chat/MessageBubble.tsx",
+        "frontend/src/features/chat/useConversationViewport.ts",
+        "frontend/e2e/chat-layout.spec.ts"
+      ],
+      "browser": ["e2e/chat-layout.spec.ts"]
+    },
+    {
       "id": "frontend-windows-country-flags-acceptance",
       "paths": [
         "frontend/src/lib/platform.ts",
         "frontend/src/lib/platform.test.ts",
         "frontend/tailwind.config.js",
+        "scripts/flags/",
         "frontend/src/assets/fonts/",
         "frontend/e2e/country-flags.spec.ts",
         "frontend/src/index.css"
@@ -3198,6 +3310,7 @@
         "frontend/src/components/ui/dialog.tsx",
         "frontend/src/components/ui/dialog.test.ts",
         "frontend/e2e/helpers/sidebar-actions.ts",
+        "frontend/e2e/ui-audit-dialogs.spec.ts",
         "frontend/e2e/minimum-window.spec.ts"
       ],
       "browser": [
@@ -3392,7 +3505,7 @@
     },
     {
       "id": "frontend-stickers-acceptance",
-      "paths": ["frontend/e2e/stickers.spec.ts"],
+      "paths": ["frontend/src/features/chat/StickerPicker.tsx", "frontend/e2e/stickers.spec.ts"],
       "browser": ["e2e/stickers.spec.ts"]
     },
     {
@@ -3428,7 +3541,8 @@
     },
     {
       "id": "frontend-composer-acceptance",
-      "paths": ["frontend/e2e/ui-audit-composer.spec.ts"],
+      "paths": [
+        "frontend/e2e/ui-audit-composer.spec.ts-snapshots/composer-stickers-dark-760x620.png","frontend/e2e/ui-audit-composer.spec.ts"],
       "browser": ["e2e/ui-audit-composer.spec.ts"]
     },
     {
@@ -3579,8 +3693,6 @@
         "frontend/src/lib/api/notifications.ts",
         "frontend/src/features/chat/NotificationPermissionHelp.tsx",
         "frontend/src/features/chat/NotificationPermissionHelp.test.ts",
-        "frontend/src/features/chat/NotificationPermissionNotice.tsx",
-        "frontend/src/features/chat/useNotificationPermissionReminder.ts",
         "frontend/e2e/notification-permission.spec.ts"
       ],
       "browser": [
@@ -3864,6 +3976,7 @@
         "frontend/src/features/chat/ReceiveProgress.tsx",
         "frontend/src/features/chat/ReceiveProgress.test.ts",
         "frontend/e2e/image-receiving.spec.ts",
+        "frontend/e2e/file-receive-controls.spec.ts",
         "frontend/e2e/video-player-layout.spec.ts",
         "frontend/e2e/fixtures/video-metadata.json",
         "frontend/e2e/media-message-presentation.spec.ts",

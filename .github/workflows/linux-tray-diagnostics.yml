@@ -34,11 +34,14 @@ jobs:
           node --test scripts/diagnostics/tray-geometry-report.test.mjs
           python3 -c 'import ast, pathlib; ast.parse(pathlib.Path("scripts/diagnostics/linux-tray-host.py").read_text())'
       - name: Install native Tauri driver
-        run: cargo install tauri-driver --version 2.0.6 --locked
+        uses: taiki-e/install-action@v2.90.3
+        with:
+          tool: tauri-driver@2.0.6
+          fallback: none
       - name: Build unchanged production frontend
         working-directory: frontend
         run: |
-          npm ci
+          npm ci --no-audit --no-fund --prefer-offline
           npm run build
       - name: Verify baseline and fixed release placement on the same native desktop
         env:

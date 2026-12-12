@@ -29,22 +29,47 @@ the unchanged source, run, compiler/configuration and content bindings. Reject
 missing, ambiguous, future or mismatched evidence; a newer failed producer must
 not be hidden by silently falling back to older successful output. Full inventory
 and upstream-success requirements still apply after a partial rerun.
-For a hosted macOS remaining-test shard that GitHub could not assign, rerun the
-failed jobs on the same source. Consumers download the successful producer's
-immutable binary and metadata artifact IDs. The collector checks each receipt
-against the latest successful execution of that shard and rejects a later
-unsuccessful attempt. GitHub copies unchanged jobs into a partial rerun with
-new job IDs. Match their runner ID and execution interval to the original
-attempt that uploaded the receipt. The collector retries the paginated jobs lookup and
-resolution up to three times, waiting 5 and 10 seconds between tries. It exports
-shard attempts only after validating the complete response. If the one-day binary artifact has expired, rerun
-the macOS remaining archive producer and its dependents.
+For Linux workspace consumers and macOS remaining-test shards, rerun failed jobs
+on the same source. Consumers download the successful producer's binary archive
+and metadata by immutable artifact ID. The collector checks each receipt against
+the latest execution of its default shard or Linux ignored cohort and requires
+that execution to have succeeded. GitHub copies unchanged jobs into a partial
+rerun with new job IDs. Match their runner ID and execution interval to the
+original attempt that uploaded the receipt. The collector retrieves up to 100
+jobs per page. It retries the paginated lookup and resolution up to three times,
+waiting 5 and 10 seconds between tries, and exports execution attempts only after
+validating the complete response. If the one-day binary artifact has expired,
+rerun the corresponding archive producer and its dependents.
+
 Release evidence recording and upload retain their verified-draft prerequisite but run
 after final publication failure or cancellation. Keep failure summaries actionable and
 source-bound. Nonpublishing branch runs retain workflow-artifact evidence without requiring
 a draft. Retained evidence from a failed run is diagnostic; the verified-build owner
 still requires successful exact-source jobs/run before authorizing reuse. The existing
 release-gates and release-reuse regressions own these producer/consumer boundaries.
+
+### Respond to a main push failure
+
+For **CI workflow** failures on `main`, dispatch the **Main CI recovery**
+workflow with the failed CI run ID. Its summary links the original completed
+workflow and failed jobs and steps. For supported Rust steps it extracts failing
+Nextest case names from a bounded log scan. Test assertions need investigation
+on their original attempt. The response may request a single targeted retry only
+for a supported, isolated hosted-runner allocation failure confirmed by GitHub
+before any step executed. For Linux and macOS workspace consumers, the
+corresponding collector may also have failed solely at its upstream-result guard
+when all other prerequisite lanes passed. Concurrent reruns, ambiguous metadata
+and mixed failures leave the original run for operator review.
+
+UI E2E, Backend E2E and Sanitizers now run on PR/merge-group candidates plus
+their scheduled/manual lanes (not on `push` to `main`). For `main` push failures
+outside CI (for example CodeQL or Gitleaks), inspect and respond from the
+original workflow run directly; they are not auto-triaged by **Main CI recovery**.
+
+Use the [main push timing report](testing-feedback-loop.md) to measure
+first-pass and eventual success separately.
+
+For candidate checks, the main result-reuse matrix (including desktop Chromium) and operator rollout switches, see the [PR merge flow](pr-merge-flow.md).
 
 ## Make the cost of a change explicit
 
@@ -57,6 +82,16 @@ publication and cache cleanup together. Keep build-command and business-scenario
 watchdogs independent; successful assertions can still leave an unsuccessful job
 when post-actions exceed its envelope. Inspect the timed-out phase and its
 measurements before changing a deadline.
+
+For portable macOS Health checks, keep the required check name on
+`macos-26-intel` and run that cohort on the matching Intel label. Recent ARM
+Health pins (`macos-26`, then `macos-latest`) queued with no runner for ~30
+minutes, abandoned, and cascaded into required UI aggregators even while Intel
+WebKit shards were available. Prefer Intel for this portable Health job; keep
+ARM capacity for native Host/archive work. If Homebrew on Intel starts building
+`librsvg` from source and exhausts the Health budget, record that evidence and
+switch only when an ARM runner is actually obtainable. Do not widen the timeout
+or omit the packaging regression to hide toolchain compilation.
 
 Answer four questions in the change when they are material:
 
@@ -522,7 +557,7 @@ omitting those OSes.
 
 ## Documentation-only PR scope
 
-The [scope owner](../scripts/ci/docs-scope.mjs) permits a fast path only for
+The [scope owner](../scripts/ci/docs-scope.mjs) permits a documentation fast path for
 same-repository PRs targeting `main` whose exact tested merge changes ordinary
 README or documentation prose. It reads the NUL-delimited Git delta, including
 file modes, and reuses the validation contracts to exclude owned inputs and
@@ -556,6 +591,13 @@ source or failed output publication cannot authorize skipped work. The real Git
 fixtures retain positive depth-two and negative missing-history, mode, authority,
 fork and mixed-change controls. Run these and the workflow policy locally before
 publication, then qualify actual required names and skipped work in a real docs PR.
+
+A same-repository main-target PR that only modifies the existing regular
+`.gitleaks.toml` selects scanner acceptance. The pinned full-history scanner
+must still detect a generated credential in the historical STUN fixture path.
+The scoped candidate retains source ownership, hygiene, CodeQL and real scan
+checks. Product coverage uses the provider's empty-upload path. A mixed delta,
+fork, deletion, addition or mode change selects full verification.
 
 Every main push, merge group, schedule and manual run retains full verification.
 Release acceptance binds checks to the latest successful trusted main-push run
@@ -759,7 +801,7 @@ activation, Rust flags/wrappers and unexpected target/build overrides; bind the
 accepted profile environment, compiler, source, configuration, resolved features
 and run attempt. Preserve the existing Windows eight serial instrumented shards.
 The producer retains Cargo’s HTML compilation timings and logs the elapsed time for dSYM generation and hashing. Read these alongside nextest archive/extraction timings and the runner start timestamp when investigating the critical path.
-Hosted CI admits the remaining-workspace producer immediately after full scope,
+When fresh tests are selected, hosted CI admits the remaining-workspace producer immediately after full scope,
 in parallel with the native Host lane. Two archive consumers depend only on scope
 and that producer; they do not wait for Host, Health or WebKit. The native lane
 retains all-target Clippy, ordinary production workspace compilation, workspace
@@ -881,7 +923,7 @@ after producer outputs are removed; retain v1 compatibility and rejection of
 other profiles and separate build directories.
 Darwin unpacked line tables depend on compiler objects that official archives do
 not retain. The macOS profile generates only metadata-selected executable dSYM
-bundles with Apple `dsymutil` and includes them through official Nextest archive
+bundles in pairs with Apple `dsymutil`. Each pair finishes generation and hashing before the producer admits more binaries. Manifest rows retain the sorted executable order. The producer includes them through official Nextest archive
 extras, keeping the line-table profile unchanged. Require the producer extraction
 probe and every consumer to verify the actual expected symbol inventory and
 bytes, since repository configuration can override lower-priority tool extras.
@@ -1037,7 +1079,7 @@ control. Keep these cases on every platform instead of skipping them.
 Browser commands use the existing process owner with a deadline inside the total
 job budget, reserving time for joined cleanup and evidence upload.
 
-WebKit preparation uses the same UI command owner with the smaller of five minutes
+WebKit preparation uses the same UI command owner with the smaller of eight minutes
 and the remaining absolute job budget, retaining the original twenty-minute job
 and eighteen-minute work envelope. Invoke the installed pinned Playwright CLI
 rather than resolving another installer. Record package/browser revisions and

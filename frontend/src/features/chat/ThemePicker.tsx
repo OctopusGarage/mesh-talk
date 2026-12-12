@@ -1,10 +1,12 @@
+import { Image } from "lucide-react";
+import { Switch } from "@/components/ui/switch";
+import { SettingsRow } from "./settings/primitives";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import { ALL_THEMES, selectedPackWallpaper, useTheme } from "@/lib/theme";
 import { usePacks } from "@/store/packs";
 import { useThemePreview } from "@/lib/usePack";
-import { PackManager } from "@/components/PackManager";
 
 const BASE_SWATCH: Record<string, [string, string, string]> = {
   dark: ["hsl(176 13% 9%)", "hsl(163 42% 61%)", "hsl(176 11% 14%)"],
@@ -14,6 +16,8 @@ const BASE_SWATCH: Record<string, [string, string, string]> = {
 
 export function ThemePicker() {
   const { t } = useTranslation();
+  const wallpaper = useTheme((s) => s.wallpaperEnabled);
+  const setWallpaperEnabled = useTheme((s) => s.setWallpaperEnabled);
   const selection = useRef(0);
   const currentScope = usePacks((s) => s.scope);
   useEffect(
@@ -94,28 +98,41 @@ export function ThemePicker() {
         )}
       </div>
       <div>
-        <p className="mb-2 text-xs font-medium text-muted-foreground">
-          {t("redesign.personalThemes")}
-        </p>
-        {packs.length ? (
-          <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
-            {cards(
-              packs.map((pack) => ({
-                id: pack.id,
-                name: pack.name,
-                swatch: [
-                  `hsl(${pack.colors.background ?? "185 20% 8%"})`,
-                  `hsl(${pack.colors.signal ?? pack.colors.primary ?? "163 42% 61%"})`,
-                  `hsl(${pack.colors["shell-rail"] ?? pack.colors.secondary ?? "178 17% 13%"})`,
-                ] as [string, string, string],
-              })),
-            )}
-          </div>
-        ) : (
-          <p className="rounded-lg border border-dashed border-border p-3 text-xs text-muted-foreground">
-            {t("packs.noThemes")}
-          </p>
+        {packs.length > 0 && (
+          <>
+            <p className="mb-2 text-xs font-medium text-muted-foreground">
+              {t("redesign.personalThemes")}
+            </p>
+
+            <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+              {cards(
+                packs.map((pack) => ({
+                  id: pack.id,
+                  name: pack.name,
+                  swatch: [
+                    `hsl(${pack.colors.background ?? "185 20% 8%"})`,
+                    `hsl(${pack.colors.signal ?? pack.colors.primary ?? "163 42% 61%"})`,
+                    `hsl(${pack.colors["shell-rail"] ?? pack.colors.secondary ?? "178 17% 13%"})`,
+                  ] as [string, string, string],
+                })),
+              )}
+            </div>
+          </>
         )}
+        <SettingsRow
+          id="setting-wallpaper"
+          icon={<Image className="h-4 w-4" />}
+          title={t("redesign.wallpaper")}
+          desc={t("redesign.wallpaperDesc")}
+          control={
+            <Switch
+              id="setting-wallpaper"
+              data-testid="settings-wallpaper"
+              checked={wallpaper}
+              onCheckedChange={setWallpaperEnabled}
+            />
+          }
+        />
         {current?.wallpapers && (
           <div
             className="mt-3"
@@ -167,7 +184,6 @@ export function ThemePicker() {
           </div>
         )}
       </div>
-      <PackManager kind="theme" />
     </div>
   );
 }

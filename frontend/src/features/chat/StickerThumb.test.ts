@@ -152,3 +152,19 @@ it("uses the fallback without fetching when a sticker has no image source", asyn
   expect(host.textContent).toBe("👋");
   expect(fetchImage).not.toHaveBeenCalled();
 });
+
+it("keeps the current still frame after a previous sticker's decode rejects", async () => {
+  let rejectOld!: (error: Error) => void;
+  decode.mockReturnValueOnce(
+    new Promise((_, reject) => {
+      rejectOld = reject;
+    }),
+  );
+  await render("old.webp");
+  await render("new.webp");
+  const current = host.querySelector("img");
+  expect(current?.getAttribute("src")).toBe("data:image/webp;base64,static");
+  await act(async () => rejectOld(new Error("old decode failed")));
+  expect(host.querySelector("img")).toBe(current);
+  expect(close).toHaveBeenCalledOnce();
+});

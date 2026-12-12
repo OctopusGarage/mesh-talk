@@ -44,6 +44,59 @@ pub(super) fn source(node: &Node) -> FavoriteSource {
         message_ids: vec![hex::encode([2; 32]), hex::encode([1; 32])],
     }
 }
+#[tokio::test]
+async fn history_data_excludes_staged_chunks_and_favorite_attachments_after_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let account = Account::generate();
+    let node = open(dir.path(), &account);
+    assert_eq!(node.history_data_bytes().unwrap(), 0);
+    let channel = node.create_channel("History", vec![]).await.unwrap();
+    node.send_channel_message(channel, b"retained group message")
+        .await
+        .unwrap();
+    let group_bytes = node.history_data_bytes().unwrap();
+    assert!(group_bytes >= b"retained group message".len() as u64);
+
+    let input = dir.path().join("large.bin");
+    let length = 1024 * 1024;
+    std::fs::File::create(&input)
+        .unwrap()
+        .set_len(length)
+        .unwrap();
+    node.stage_file(&input, crate::file::FileKind::File, |_| {})
+        .unwrap();
+    assert_eq!(node.history_data_bytes().unwrap(), group_bytes);
+    let target = node.account_id();
+    let (id, file) = node
+        .enqueue_file_to_account(&target, &input, crate::file::FileKind::File)
+        .await
+        .unwrap();
+    let with_card = node.history_data_bytes().unwrap();
+    let host = crate::node::conversation::account_conversation_id(&target, &target);
+    let cards = node.received_files.lock().unwrap().entries(&host);
+    assert_eq!(cards.len(), 1);
+    assert_eq!(with_card, group_bytes + cards[0].plaintext.len() as u64);
+    node.save_message_favorite_guarded(
+        FavoriteSource {
+            kind: "account".into(),
+            target: target.clone(),
+            message_ids: vec![id.to_hex()],
+        },
+        Default::default(),
+        |commit| commit(),
+    )
+    .unwrap();
+    assert!(node.favorite_file_available(file));
+    assert_eq!(node.history_data_bytes().unwrap(), with_card);
+    drop(node);
+
+    let node = open(dir.path(), &account);
+    assert_eq!(node.history_data_bytes().unwrap(), with_card);
+    node.clear_account_conversation(&target).unwrap();
+    assert_eq!(node.history_data_bytes().unwrap(), group_bytes);
+    assert!(node.favorite_file_available(file));
+}
+
 #[test]
 fn canonical_group_is_atomic_idempotent_and_independent_of_history() {
     let dir = tempfile::tempdir().unwrap();

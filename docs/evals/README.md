@@ -16,6 +16,24 @@ citations and claim accuracy separately; source-review model scores do not prove
 search placement. Follow the [publication contract](../help-system.md#public-discovery-and-factual-accuracy)
 for authoritative content ownership and generated exports.
 
+The [English live scenario inventory](public-discovery-live-scenario-suite.json)
+covers deployment, messaging, continuity, collaboration, privacy, integrations,
+customization and support. Each scenario supplies a prompt, its track, an
+official evidence entry point and an acceptance criterion. Use it for a current
+product baseline and keep historical prompt comparisons separate.
+
+The [public discovery copy suite](public-discovery-ai-eval-suite.json) checks
+the landing page, README and public overview for product fit, distinctive
+features and accurate limits. Use the existing Pages discovery test for
+deterministic checks, then follow the
+[live comparison](prompts/public-discovery-review.md#regression-checks-and-cadence)
+after the updated copy is served publicly.
+
+```bash
+node --test tools/help/discovery.test.mjs
+AI_EVAL_COMMAND='<non-interactive model command>' node scripts/ai-eval.mjs --suite docs/evals/public-discovery-ai-eval-suite.json --report target/geo/copy-eval.json
+```
+
 These are stable, repeatable cases for both the deterministic AI regression smoke gate and
 the real model-backed AI eval. The canonical executable suite is
 `docs/evals/ai-eval-suite.json`.
@@ -86,6 +104,19 @@ node scripts/ai-eval.mjs --suite docs/evals/personal-calls-ai-eval-suite.json --
 
 Configure `AI_EVAL_COMMAND` as above. For executable media acceptance, use the
 [two-site deployment and validation guide](../post-office-federation.md#one-to-one-call-deployment).
+
+## Attachment transfer
+
+The [attachment transfer suite](attachment-transfer-ai-eval-suite.json) reviews
+payload modes, native copy boundaries, checkpoints and recovery, signed device
+receipts, short post-office custody, and desktop controls. Use the
+[attachment transfer guide](../attachment-transfer.md) to select the matching
+runtime checks. Model findings supplement the loopback, browser and desktop
+evidence.
+
+```bash
+AI_EVAL_COMMAND='<non-interactive model command>' node scripts/ai-eval.mjs --suite docs/evals/attachment-transfer-ai-eval-suite.json --report target/ai-eval/attachment-transfer-report.json
+```
 
 ## Group reception
 
@@ -336,3 +367,10 @@ energy and CPU require separate packaged-app measurements.
 ```bash
 AI_EVAL_COMMAND='<non-interactive model command>' node scripts/ai-eval.mjs --suite docs/evals/scheduled-work-ai-eval-suite.json --report target/ai-eval/scheduled-work-report.json
 ```
+
+The [one-to-one window sharing suite](window-sharing-ai-eval-suite.json) reviews
+viewer controls, capture scope, recovery, and the limits of browser evidence.
+
+## Direct-call whiteboard
+
+Run the [whiteboard evaluation suite](whiteboard-ai-eval-suite.json) with the configured model command. For native acceptance, test both call directions on Monterey WebKit and verify that a received snapshot opens at its original size on the other device. Record the actual renderer versions, channel behavior, input methods and retained-snapshot results alongside the source review.

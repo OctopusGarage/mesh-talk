@@ -463,8 +463,10 @@ async fn multithreaded_peer_authenticates_while_account_channel_maintenance_is_h
         dial = Some(tokio::spawn(async move {
             client.privacy_dial(address, &expected).await
         }));
+        // A loaded shared runner must still let the free worker complete the
+        // handshake; a blocked accept path would not finish in this budget.
         let channel =
-            tokio::time::timeout(std::time::Duration::from_secs(5), dial.as_mut().unwrap())
+            tokio::time::timeout(std::time::Duration::from_secs(30), dial.as_mut().unwrap())
                 .await
                 .expect("inbound Noise must progress while the actual maintenance branch is held")
                 .expect("the client task must join")

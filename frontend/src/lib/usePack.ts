@@ -113,3 +113,10 @@ export function useThemePreview(
   );
   return usePackProjection(id, visible, projection);
 }
+
+const firstAvatar = (pack: CustomizationPack) =>
+  pack.kind === "avatar" ? pack.avatars[0]?.url : undefined;
+
+export function useAvatarCover(id: string, visible: boolean) {
+  return usePackProjection(id, visible, firstAvatar).value;
+}

@@ -5,6 +5,9 @@ pub enum IdentityError {
     UserAlreadyExists(String),
     UserNotFound(String),
     InvalidPassword,
+    EnrollmentExpired,
+    TotpAlreadyEnabled,
+    InvalidEnrollmentCode,
     KeyGenerationFailed,
     KeyEncryptionFailed,
     KeyDecryptionFailed,
@@ -22,6 +25,11 @@ impl fmt::Display for IdentityError {
                 write!(f, "User '{}' already exists", username)
             }
             IdentityError::UserNotFound(username) => write!(f, "User '{}' not found", username),
+            IdentityError::TotpAlreadyEnabled => {
+                write!(f, "Account two-factor authentication already enabled")
+            }
+            IdentityError::EnrollmentExpired => write!(f, "Enrollment expired"),
+            IdentityError::InvalidEnrollmentCode => write!(f, "Invalid enrollment proof"),
             IdentityError::InvalidPassword => write!(f, "Invalid password"),
             IdentityError::KeyGenerationFailed => write!(f, "Failed to generate key pair"),
             IdentityError::KeyEncryptionFailed => write!(f, "Failed to encrypt private key"),

@@ -83,7 +83,12 @@ impl IndexedRelayState {
         &self,
         c: &Connection,
         cutoff: Option<u64>,
+        now: u64,
     ) -> Result<Option<ConversationId>, LogError> {
+        let sweep = crate::postoffice::custody_sweep_cutoff(now);
+        if let Some(short) = self.short_scope_on(c, None, sweep)? {
+            return Ok(Some(short));
+        }
         let Some(cutoff) = cutoff else {
             return Ok(None);
         };
@@ -124,15 +129,24 @@ impl IndexedRelayState {
                     return Err(invalid("pending relay scope is active"));
                 }
             }
-            let expired = self.expired_on(c, cutoff)?;
+            let expired = self.expired_on(c, cutoff, now)?;
             if let Some(conv) = expired {
                 self.mailbox_on(c, &conv)?
                     .ok_or_else(|| invalid("expired candidate arrival missing"))?;
             }
             Ok(RelayWork {
-                next_expiry: self.next_arrival_on(c, cutoff)?.and_then(|first| {
-                    first.checked_add(super::super::super::MAX_RELAY_AGE.as_secs())
-                }),
+                next_expiry: [
+                    self.short_scope_on(c, None, u64::MAX)?
+                        .as_ref()
+                        .and_then(crate::postoffice::opaque::RelayMailbox::short_expiry)
+                        .map(crate::postoffice::custody_sweep_at),
+                    self.next_arrival_on(c, cutoff)?.and_then(|first| {
+                        first.checked_add(super::super::super::MAX_RELAY_AGE.as_secs())
+                    }),
+                ]
+                .into_iter()
+                .flatten()
+                .min(),
                 pending_retirement: pending.is_some(),
                 expired: expired.is_some(),
                 drain_requested: self.drain_on(c)?,
@@ -167,7 +181,7 @@ impl IndexedRelayState {
                 Some((conv,token))
             }else{
                 p.examined+=1;
-                let mut candidate=self.expired_on(c,cutoff)?;
+                let mut candidate=self.expired_on(c,cutoff,now)?;
                 if candidate.is_none() && self.drain_on(c)? && !self.limits.at_base(self.repository.domain_charge_on(c)?) {
                     p.examined+=1;
                     candidate=self.lru_on(c)?;

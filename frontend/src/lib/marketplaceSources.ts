@@ -2,10 +2,11 @@ import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { errorMessage } from "./error";
 import {
-  catalogEntries,
+  marketplaceEntries,
   officialMarketplace,
   MAX_CUSTOM_MARKETS,
   type CatalogEntry,
+  type CatalogSection,
   type MarketplaceSource,
 } from "./marketplace";
 
@@ -91,12 +92,16 @@ export function useMarketplaceSources(owner?: string, session?: string) {
       window.removeEventListener(EVENT, receive);
     };
   }, [key, owner, registry]);
+  const loaded = !owner || view?.registry === registry;
   const rows = view?.registry === registry ? view.rows : EMPTY;
   const error = view?.registry === registry ? view.error : undefined;
   return useMemo(() => {
     const sources = [officialMarketplace, ...rows];
-    const cacheKey = (source: MarketplaceSource) =>
-      `${key}:catalog:${source.id}:${encodeURIComponent(source.url)}`;
+    const cacheKey = (
+      source: MarketplaceSource,
+      section: CatalogSection = "packs",
+    ) =>
+      `${key}:catalog:${source.id}:${encodeURIComponent(source.url)}${section === "app-icon" ? ":app-icon" : ""}`;
     const current = (source: MarketplaceSource) =>
       source.id === officialMarketplace.id ||
       (registry.active &&
@@ -125,12 +130,14 @@ export function useMarketplaceSources(owner?: string, session?: string) {
     const dropCache = (source: MarketplaceSource) => {
       try {
         localStorage.removeItem(cacheKey(source));
+        localStorage.removeItem(cacheKey(source, "app-icon"));
       } catch {
         /* Disposable response cache. */
       }
     };
     return {
       sources,
+      loaded,
       error,
       current,
       find: (url: string) => sources.find((item) => item.url === url),
@@ -164,16 +171,19 @@ export function useMarketplaceSources(owner?: string, session?: string) {
         );
         dropCache(source);
       },
-      cached(source: MarketplaceSource): {
+      cached(
+        source: MarketplaceSource,
+        section: CatalogSection = "packs",
+      ): {
         entries: CatalogEntry[];
         checkedAt?: number;
       } {
         try {
           if (key) {
             const saved = JSON.parse(
-              localStorage.getItem(cacheKey(source)) ?? "null",
+              localStorage.getItem(cacheKey(source, section)) ?? "null",
             );
-            const entries = catalogEntries(saved);
+            const entries = marketplaceEntries(saved, section);
             const checkedAt =
               typeof saved.checkedAt === "number" &&
               Number.isFinite(saved.checkedAt)
@@ -190,12 +200,20 @@ export function useMarketplaceSources(owner?: string, session?: string) {
         source: MarketplaceSource,
         entries: CatalogEntry[],
         checkedAt = Date.now(),
+        section: CatalogSection = "packs",
       ) {
         if (key && current(source)) {
           try {
             localStorage.setItem(
-              cacheKey(source),
-              JSON.stringify({ schemaVersion: 1, packs: entries, checkedAt }),
+              cacheKey(source, section),
+              JSON.stringify({
+                schemaVersion: 1,
+                packs: section === "packs" ? entries : [],
+                ...(section === "app-icon"
+                  ? { appIconThemePacks: entries }
+                  : {}),
+                checkedAt,
+              }),
             );
           } catch {
             // A storage quota failure does not discard the in-memory catalog.
@@ -203,5 +221,5 @@ export function useMarketplaceSources(owner?: string, session?: string) {
         }
       },
     };
-  }, [key, rows, registry, owner, error]);
+  }, [key, rows, registry, owner, error, loaded]);
 }

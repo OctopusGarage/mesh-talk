@@ -5,7 +5,7 @@
     {
       "id": "about-mesh-talk",
       "title": "About Mesh-Talk",
-      "summary": "Mesh-Talk is an open-source, decentralized LAN messenger for macOS, Windows and Linux. On a reachable LAN, local accounts support encrypted group chat and file sharing without internet or a central server.",
+      "summary": "Mesh-Talk is an open-source, decentralized LAN messenger for macOS, Windows and Linux. Use local accounts for end-to-end encrypted chat and file sharing without internet on a reachable LAN. Connect across subnets over existing routes.",
       "category": "getting-started",
       "keywords": [
         "overview",
@@ -15,11 +15,29 @@
         "cloud account",
         "internet",
         "serverless",
+        "office internet outage",
+        "offline group chat",
+        "private group channels",
         "LLM",
         "supported platforms"
       ],
       "platforms": ["macos", "windows", "linux"],
       "document": "topics/about-mesh-talk.md"
+    },
+    {
+      "id": "offline-office",
+      "title": "Keep office group chat working without internet",
+      "summary": "Set up end-to-end encrypted office group chat and file sharing on a reachable LAN across Windows, macOS and Linux without a central messaging server.",
+      "category": "getting-started",
+      "keywords": [
+        "office internet outage",
+        "offline LAN group chat",
+        "private group channels",
+        "mixed desktop platforms",
+        "serverless messenger"
+      ],
+      "platforms": ["macos", "windows", "linux"],
+      "document": "topics/offline-office.md"
     },
     {
       "id": "first-run",

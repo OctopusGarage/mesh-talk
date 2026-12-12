@@ -1,6 +1,8 @@
 //! Exclusive ownership of one profile storage root.
 use std::path::{Path, PathBuf};
 
+const LOCK_RECORD_PREFIX: &str = "mesh-talk-profile-lock-v1:";
+
 /// Exclusive cooperating ownership of a profile storage root. The open file retains
 /// the OS lock for the guard's lifetime; its stable path must never be unlinked
 /// on release, since another process may already have that same file open.
@@ -74,36 +76,37 @@ impl ProfileStorageLease {
             Err(std::fs::TryLockError::WouldBlock) => return Err(busy()),
             Err(std::fs::TryLockError::Error(error)) => return Err(error),
         }
-        // Old binaries use a bare PID without an OS lock. Retain a live legacy
-        // holder conservatively; this cannot make mixed-version startup race-free.
-        // Limit the diagnostic read even if an unrelated large file is present.
+        // Versioned records come only from OS-lock owners: their PID is diagnostic,
+        // since a restart can reuse it for an unrelated live process. Bare PIDs
+        // may belong to old binaries without OS locking; retain those conservatively.
         let mut diagnostic = Vec::new();
         Read::by_ref(&mut file)
-            .take(32)
+            .take(64)
             .read_to_end(&mut diagnostic)?;
-        let holder = (metadata.len() <= 32)
-            .then(|| {
-                std::str::from_utf8(&diagnostic)
-                    .ok()?
-                    .trim()
-                    .parse::<u32>()
-                    .ok()
-            })
-            .flatten();
-        if metadata.len() != 0 && holder.is_none() {
+        let diagnostic = std::str::from_utf8(&diagnostic).ok().map(str::trim);
+        let versioned_holder = diagnostic
+            .and_then(|record| record.strip_prefix(LOCK_RECORD_PREFIX))
+            .and_then(|pid| pid.parse::<u32>().ok())
+            .filter(|pid| *pid != 0);
+        let legacy_holder = diagnostic
+            .filter(|_| metadata.len() <= 32)
+            .and_then(|pid| pid.parse::<u32>().ok());
+        if metadata.len() > 64
+            || (metadata.len() != 0 && versioned_holder.is_none() && legacy_holder.is_none())
+        {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
                 "node.lock contains unrecognized nonempty data",
             ));
         }
-        if holder.is_some_and(pid_is_alive) {
+        if legacy_holder.is_some_and(pid_is_alive) {
             return Err(busy());
         }
         #[cfg(test)]
         tests::profile_lock_before_publish();
         file.set_len(0)?;
         file.rewind()?;
-        write!(file, "{}", std::process::id())?;
+        write!(file, "{LOCK_RECORD_PREFIX}{}", std::process::id())?;
         Ok(ProfileStorageLease {
             file,
             root,
@@ -180,7 +183,7 @@ impl ProfileStorageLease {
 }
 
 /// Reject file aliases before mutating a lock or admitting a legacy source.
-pub(super) fn require_single_link(file: &std::fs::File) -> std::io::Result<()> {
+pub(crate) fn require_single_link(file: &std::fs::File) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -441,6 +444,47 @@ mod tests {
                 .kind(),
             std::io::ErrorKind::AlreadyExists
         );
+    }
+
+    #[test]
+    fn profile_lock_reclaims_versioned_record_when_pid_is_reused() {
+        let root = tempfile::tempdir().unwrap();
+        let previous = ProfileStorageLease::acquire(root.path()).unwrap();
+        // Simulate process exit releasing the OS lock without running Drop,
+        // followed by reuse of its recorded PID by an unrelated live process.
+        previous.file.unlock().unwrap();
+        let owner = ProfileStorageLease::acquire(root.path())
+            .expect("a reused diagnostic PID must not prevent crash recovery");
+        assert!(ProfileStorageLease::acquire(root.path()).is_err());
+        drop(owner);
+        // The simulated crashed guard must not clear a replacement's record.
+        drop(previous);
+        assert!(ProfileStorageLease::acquire(root.path()).is_ok());
+    }
+
+    #[test]
+    fn profile_lock_rejects_invalid_records_without_mutation() {
+        for diagnostic in [
+            "unknown".to_owned(),
+            "mesh-talk-profile-lock-v2:1".to_owned(),
+            format!("{LOCK_RECORD_PREFIX}0"),
+            format!("{LOCK_RECORD_PREFIX}4294967296"),
+            LOCK_RECORD_PREFIX.to_owned(),
+            format!("{}1", " ".repeat(32)),
+            " ".repeat(65),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join("node.lock");
+            std::fs::write(&path, &diagnostic).unwrap();
+            assert_eq!(
+                ProfileStorageLease::acquire(root.path())
+                    .err()
+                    .expect("invalid lock metadata must fail closed")
+                    .kind(),
+                std::io::ErrorKind::InvalidInput
+            );
+            assert_eq!(std::fs::read_to_string(path).unwrap(), diagnostic);
+        }
     }
 
     #[test]

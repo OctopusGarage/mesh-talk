@@ -38,7 +38,11 @@ import {
   markUnavailableFileError,
 } from "@/store/fileAvailability";
 import { TransferBar } from "./TransferBar";
-import { ReceiveProgress } from "./ReceiveProgress";
+import {
+  AttachmentTransferModeLabel,
+  PostOfficeCustodyDeadline,
+  ReceiveProgress,
+} from "./ReceiveProgress";
 import { fileGlyph } from "./mediaFile";
 
 const NO_FAILURES: ReturnType<
@@ -275,7 +279,7 @@ export function FilesTray({
         </Button>
       </DialogTrigger>
       <DialogContent
-        className="flex max-h-[min(680px,calc(100vh-2rem))] max-w-2xl flex-col gap-0 overflow-hidden p-0"
+        className="flex max-h-[min(680px,calc(100vh-2rem))] max-w-2xl flex-col gap-0 overflow-clip p-0"
         data-testid="files-tray"
       >
         <DialogHeader className="border-b px-6 pb-5 pt-6 pr-14">
@@ -462,6 +466,12 @@ export function FilesTray({
                   >
                     {t("files.saveAs")}
                   </button>
+                )}
+                <AttachmentTransferModeLabel
+                  mode={statuses[f.fileConv]?.transfer_mode}
+                />
+                {!savedPaths[f.fileConv] && !statuses[f.fileConv]?.ready && (
+                  <PostOfficeCustodyDeadline status={statuses[f.fileConv]} />
                 )}
                 {!savedPaths[f.fileConv] && (
                   <ReceiveProgress status={statuses[f.fileConv]} />

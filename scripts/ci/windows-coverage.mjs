@@ -26,6 +26,11 @@ import { fileURLToPath } from "node:url";
 
 export const versions = Object.freeze({ nextest: "0.9.150", llvmCov: "0.9.1" });
 export const windowsPartitions = Object.freeze([1, 2, 3, 4, 5, 6, 7, 8]);
+export const macosRemainingPartitions = Object.freeze([1, 2, 3, 4, 5]);
+export const linuxWorkspacePartitions = Object.freeze([1, 2]);
+const macArchiveTimingsEnabled = () =>
+  process.env.MESH_ARCHIVE_TIMINGS === undefined ||
+  process.env.MESH_ARCHIVE_TIMINGS === "1";
 export function archiveProfile(name = "windows") {
   assert.ok(
     ["windows", "macos-remaining", "linux-workspace"].includes(name),
@@ -38,7 +43,11 @@ export function archiveProfile(name = "windows") {
     buildArgs: instrumented
       ? ["--workspace", "--locked"]
       : ["--workspace", "--exclude", "mesh-talk", "--locked"],
-    partitions: name === "windows" ? windowsPartitions : [1, 2],
+    partitions: name === "windows"
+      ? windowsPartitions
+      : name === "macos-remaining"
+        ? macosRemainingPartitions
+        : linuxWorkspacePartitions,
     testThreads: name === "windows" ? 1 : 4,
     ...(name === "linux-workspace"
       ? { targetRelative: "target/llvm-cov-target" }
@@ -615,7 +624,7 @@ async function identity(
       ? archiveProducerAttempt(process.env)
       : profile.name === "macos-remaining"
         ? archiveProducerAttempt(process.env, "MESH_MACOS_PRODUCER_ATTEMPT")
-        : process.env.GITHUB_RUN_ATTEMPT,
+        : archiveProducerAttempt(process.env, "MESH_LINUX_PRODUCER_ATTEMPT"),
   };
 }
 async function list(args, options) {
@@ -694,6 +703,19 @@ export function macDebugSymbolPaths(binaries, root) {
   }
   return [...new Set(selected)].sort();
 }
+// Each tool owns one bundle. Drain the admitted pair before returning an error
+// so a sibling cannot keep writing after the producer reports failure.
+export async function macSymbolPairs(binaries, generate) {
+  const records = [];
+  for (let index = 0; index < binaries.length; index += 2) {
+    const pair = await Promise.allSettled(binaries.slice(index, index + 2).map(generate));
+    for (const result of pair) {
+      if (result.status === "rejected") throw result.reason;
+      records.push(result.value);
+    }
+  }
+  return records;
+}
 function verifyObjectMetadata(target, paths) {
   for (const relative of paths) {
     const directory = path.join(target, relative);
@@ -754,7 +776,9 @@ export async function produce(
     archiveConfigArgs = [];
   const selectedBinaries = await list([
     ...profile.buildArgs,
-    ...(profile.name === "macos-remaining" ? ["--timings"] : []),
+    ...(profile.name === "macos-remaining" && macArchiveTimingsEnabled()
+      ? ["--timings"]
+      : []),
     "--list-type",
     "binaries-only",
   ]);
@@ -770,26 +794,15 @@ export async function produce(
   }
   if (!profile.instrumented) {
     const symbolsStarted = performance.now();
-    debugSymbols = [];
-    for (const binary of macDebugSymbolPaths(selectedBinaries, process.cwd())) {
+    debugSymbols = await macSymbolPairs(macDebugSymbolPaths(selectedBinaries, process.cwd()), async binary => {
       const bundle = `${binary}.dSYM`;
       await command([binary, "-o", bundle], { binary: "dsymutil" });
-      debugSymbols.push({
+      return {
         binary: path.relative(path.resolve("target"), binary),
-        dwarfSha256: await fileHash(
-          path.join(
-            bundle,
-            "Contents",
-            "Resources",
-            "DWARF",
-            path.basename(binary),
-          ),
-        ),
-        plistSha256: await fileHash(
-          path.join(bundle, "Contents", "Info.plist"),
-        ),
-      });
-    }
+        dwarfSha256: await fileHash(path.join(bundle, "Contents", "Resources", "DWARF", path.basename(binary))),
+        plistSha256: await fileHash(path.join(bundle, "Contents", "Info.plist")),
+      };
+    });
     console.log(`Generated and hashed ${debugSymbols.length} dSYMs in ${Math.round(performance.now() - symbolsStarted)} ms.`);
     extras.push(...debugSymbols.map((row) => `${row.binary}.dSYM`));
   }
@@ -1212,7 +1225,7 @@ export async function consume(
     sourceSha: manifest.identity.sourceSha,
     runId: manifest.identity.runId,
     runAttempt: manifest.identity.runAttempt,
-    ...(profile.name === "macos-remaining" ? { executionAttempt: process.env.GITHUB_RUN_ATTEMPT } : {}),
+    ...(profile.name !== "windows" ? { executionAttempt: process.env.GITHUB_RUN_ATTEMPT } : {}),
     shard,
     archiveSha256: manifest.archiveSha256,
     manifestSha256: await fileHash(path.join(directory, "manifest.json")),
@@ -1342,12 +1355,17 @@ export async function collectDefaultArchive(
     "Wrong archive scheduling",
   );
   const expected = [];
+  const partitionCount = profile.partitions.length;
+  const expectedInventories = Array.from(
+    { length: partitionCount + 1 },
+    (_, index) => `inventory-${index}.json`,
+  );
   assert.deepEqual(
     Object.keys(manifest.inventoryFiles).sort(),
-    ["inventory-0.json", "inventory-1.json", "inventory-2.json"],
+    expectedInventories,
     "Unexpected inventory files",
   );
-  for (let index = 0; index <= 2; index++) {
+  for (let index = 0; index <= partitionCount; index++) {
     const name = `inventory-${index}.json`;
     assert.equal(
       await fileHash(path.join(directory, name)),
@@ -1356,7 +1374,7 @@ export async function collectDefaultArchive(
     );
     expected.push(readJson(path.join(directory, name)));
   }
-  verifyPartition(expected[0], expected.slice(1), 2);
+  verifyPartition(expected[0], expected.slice(1), partitionCount);
   assert.equal(
     manifest.testCount,
     expected[0].length,
@@ -1367,7 +1385,11 @@ export async function collectDefaultArchive(
     expected[0].filter((row) => row.selected).length,
     "Producer runnable count mismatch",
   );
-  assert.equal(outputs.length, 2, "Exactly two consumer receipts required");
+  assert.equal(
+    outputs.length,
+    profile.partitions.length,
+    "Exactly one consumer receipt per partition is required",
+  );
   const seen = new Set();
   for (const output of outputs) {
     const receipt = readJson(path.join(output, "receipt.json"));
@@ -1381,7 +1403,7 @@ export async function collectDefaultArchive(
       "Missing or duplicate consumer shard",
     );
     seen.add(receipt.shard);
-    if (!linux) assert.equal(receipt.executionAttempt, trusted.executionAttempts?.[receipt.shard - 1] ?? trusted.runAttempt, "Wrong shard execution attempt");
+    assert.equal(receipt.executionAttempt, trusted.executionAttempts?.[receipt.shard - 1] ?? trusted.runAttempt, "Wrong shard execution attempt");
     if (linux) {
       const coverage = path.join(output, "coverage.lcov");
       assert.equal(
@@ -1470,7 +1492,23 @@ function requireDigest(value) {
 }
 
 export function macShardAttempts(pages, env) {
-  const producer = Number(archiveProducerAttempt(env, "MESH_MACOS_PRODUCER_ATTEMPT"));
+  const profile = archiveProfile("macos-remaining");
+  const names = profile.partitions.map(
+    (shard) => `macOS remaining tests (${shard}/${profile.partitions.length})`,
+  );
+  return executionAttempts(pages, env, "MESH_MACOS_PRODUCER_ATTEMPT", names);
+}
+
+export function linuxExecutionAttempts(pages, env) {
+  const profile = archiveProfile("linux-workspace");
+  const names = profile.partitions.map(
+    (shard) => `Linux default tests (${shard}/${profile.partitions.length}) / execute`,
+  );
+  return executionAttempts(pages, env, "MESH_LINUX_PRODUCER_ATTEMPT", [...names, "Linux ignored acceptance / execute"]);
+}
+
+function executionAttempts(pages, env, producerKey, names) {
+  const producer = Number(archiveProducerAttempt(env, producerKey));
   const current = Number(env.GITHUB_RUN_ATTEMPT);
   assert.ok(Array.isArray(pages) && pages.length > 0, "Expected paginated GitHub jobs");
   const jobs = pages.flatMap(page => {
@@ -1482,8 +1520,7 @@ export function macShardAttempts(pages, env) {
     if (page.total_count !== undefined)
       assert.equal(jobs.length, page.total_count, "Incomplete GitHub jobs response");
   }
-  return archiveProfile("macos-remaining").partitions.map(shard => {
-    const name = `macOS remaining tests (${shard}/2)`;
+  return names.map(name => {
     const candidates = jobs.filter(job => job.name === name);
     assert.ok(candidates.length > 0, `Missing jobs for ${name}`);
     const latest = Math.max(...candidates.map(job => job.run_attempt));
@@ -1507,6 +1544,11 @@ export function macShardAttempts(pages, env) {
 
 async function main(args) {
   const [mode, ...values] = args;
+  if (mode === "resolve-linux-attempts" && values.length === 0) {
+    const [first, second, ignored] = linuxExecutionAttempts(JSON.parse(readFileSync(0, "utf8")), process.env);
+    console.log(`MESH_LINUX_SHARD_1_ATTEMPT=${first}\nMESH_LINUX_SHARD_2_ATTEMPT=${second}\nMESH_LINUX_IGNORED_ATTEMPT=${ignored}`);
+    return;
+  }
   if (mode === "resolve-macos-attempts" && values.length === 0) {
     const attempts = macShardAttempts(JSON.parse(readFileSync(0, "utf8")), process.env);
     attempts.forEach((attempt, index) => console.log(`MESH_MACOS_SHARD_${index + 1}_ATTEMPT=${attempt}`));
@@ -1558,17 +1600,26 @@ async function main(args) {
         archiveSha256: values[4],
       },
     );
-  } else if (mode === "collect-macos-remaining" && values.length === 5) {
+  } else if (
+    mode === "collect-macos-remaining" &&
+    values.length === archiveProfile("macos-remaining").partitions.length + 3
+  ) {
+    const profile = archiveProfile("macos-remaining");
+    const resultDirs = values.slice(1, 1 + profile.partitions.length).map((value) => path.resolve(value));
+    const manifestSha = values.at(-2);
+    const archiveSha = values.at(-1);
     const result = await collectMacRemaining(
       path.resolve(values[0]),
-      values.slice(1, 3).map((value) => path.resolve(value)),
+      resultDirs,
       {
-        manifestSha256: values[3],
-        archiveSha256: values[4],
+        manifestSha256: manifestSha,
+        archiveSha256: archiveSha,
         sourceSha: process.env.GITHUB_SHA,
         runId: process.env.GITHUB_RUN_ID,
         runAttempt: archiveProducerAttempt(process.env, "MESH_MACOS_PRODUCER_ATTEMPT"),
-        executionAttempts: [1, 2].map(shard => process.env[`MESH_MACOS_SHARD_${shard}_ATTEMPT`] ?? process.env.GITHUB_RUN_ATTEMPT),
+        executionAttempts: profile.partitions.map(
+          (shard) => process.env[`MESH_MACOS_SHARD_${shard}_ATTEMPT`] ?? process.env.GITHUB_RUN_ATTEMPT,
+        ),
         jobResults: {
           native: process.env.MESH_MACOS_NATIVE_RESULT,
           producer: process.env.MESH_MACOS_PRODUCER_RESULT,
@@ -1579,7 +1630,7 @@ async function main(args) {
     console.log(JSON.stringify(result));
   } else
     throw new Error(
-      "Usage: windows-coverage.mjs produce ARTIFACT_DIR | consume SHARD ARTIFACT_DIR OUTPUT_DIR | produce-macos-remaining ARTIFACT_DIR [--github-output] | consume-macos-remaining SHARD ARTIFACT_DIR OUTPUT_DIR MANIFEST_SHA256 ARCHIVE_SHA256 | produce-linux-workspace ARTIFACT_DIR [--github-output] | consume-linux-workspace SHARD ARTIFACT_DIR OUTPUT_DIR MANIFEST_SHA256 ARCHIVE_SHA256 | collect-macos-remaining METADATA_DIR RESULT_1_DIR RESULT_2_DIR MANIFEST_SHA256 ARCHIVE_SHA256",
+      "Usage: windows-coverage.mjs produce ARTIFACT_DIR | consume SHARD ARTIFACT_DIR OUTPUT_DIR | produce-macos-remaining ARTIFACT_DIR [--github-output] | consume-macos-remaining SHARD ARTIFACT_DIR OUTPUT_DIR MANIFEST_SHA256 ARCHIVE_SHA256 | produce-linux-workspace ARTIFACT_DIR [--github-output] | consume-linux-workspace SHARD ARTIFACT_DIR OUTPUT_DIR MANIFEST_SHA256 ARCHIVE_SHA256 | collect-macos-remaining METADATA_DIR RESULT_1_DIR ... RESULT_N_DIR MANIFEST_SHA256 ARCHIVE_SHA256",
     );
 }
 if (

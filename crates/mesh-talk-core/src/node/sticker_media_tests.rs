@@ -439,6 +439,50 @@ async fn channel_sticker_reuses_only_its_own_group_transfer() {
 }
 
 #[tokio::test]
+async fn sender_can_recall_pending_ordinary_attachment() {
+    let ad = tempfile::tempdir().unwrap();
+    let peer = Account::generate();
+    let target = peer.account_id();
+    let announce = crate::discovery::Announce::new_with_account(
+        &DeviceIdentity::generate(),
+        &peer,
+        "offline",
+        4000,
+    );
+    let (a, _, _) = super::test_support::node_with_files(
+        ad.path(),
+        DeviceIdentity::generate(),
+        Account::generate(),
+        &announce,
+    );
+    let attachment = ad.path().join("report.txt");
+    std::fs::write(&attachment, b"draft").unwrap();
+    let (pending, _) = a
+        .enqueue_file_to_account(&target, &attachment, FileKind::File)
+        .await
+        .unwrap();
+    let has_pending_delivery = || {
+        a.delivery
+            .lock()
+            .unwrap()
+            .file_card(pending)
+            .unwrap()
+            .destinations
+            .iter()
+            .any(|destination| destination.active)
+    };
+    assert!(has_pending_delivery());
+    a.recall_account(&target, pending).await.unwrap();
+    assert!(!has_pending_delivery());
+    assert!(
+        a.account_history(&target, 10)
+            .unwrap()
+            .iter()
+            .any(|row| row.id == pending && row.recalled && row.file.is_none())
+    );
+}
+
+#[tokio::test]
 async fn v2_sticker_media_delivers_label_after_source_removal_without_receiver_installation() {
     use crate::discovery::Announce;
     use tokio::net::TcpListener;

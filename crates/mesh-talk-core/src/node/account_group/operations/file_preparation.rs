@@ -192,22 +192,41 @@ impl Node {
             return false;
         };
         let file = manifest.file_conv();
-        let ids: Vec<_> = {
-            let log = self.log.lock().expect("event log mutex");
-            let events = match log.events(&file) {
-                Ok(events) => events,
-                Err(error) => {
-                    log::warn!("Group file asset service deferred after storage failure: {error}");
-                    return false;
-                }
+        if manifest.uses_verified_ranges() {
+            use crate::node::{delivery_runtime::MAX_FILE_TRANSFERS, session::raw_file};
+            if !self.account_allowed(&peer, channel.peer_announcement()) {
+                return false;
+            }
+            let Some(_turn) = raw_file::FileTurn::try_acquire(
+                &self.raw_send_claims,
+                (file, peer.ed25519_pub),
+                MAX_FILE_TRANSFERS,
+            ) else {
+                return false;
             };
-            events
-                .into_iter()
-                .filter(|event| event.kind == crate::eventlog::EventKind::Message)
-                .map(|event| event.id)
-                .collect()
+            let store =
+                crate::node::raw_receive_store::NodeRawReceiveStore::new(self.storage.clone());
+            let Ok((body, index)) = store.open_replica(&manifest) else {
+                return false;
+            };
+            return Box::pin(raw_file::send_from_replica(
+                channel,
+                &manifest,
+                &body,
+                &index,
+                || self.group_operation_asset_payload(request, &peer).as_ref() == Some(&payload),
+            ))
+            .await
+            .is_ok_and(|complete| complete);
+        }
+        let ids = match self.chunk_ids(file) {
+            Ok(ids) => ids,
+            Err(error) => {
+                log::warn!("Group file asset service deferred after storage failure: {error}");
+                return false;
+            }
         };
-        if ids.len() != manifest.chunk_count() as usize {
+        if ids.total != u64::from(manifest.chunk_count()) {
             return false;
         }
         let (_, revision) = self.device_sync_policy_snapshot();
@@ -230,23 +249,26 @@ impl Node {
                 return false;
             }
         }
-        for (index, id) in ids.iter().enumerate().skip(request.start_chunk as usize) {
-            let ciphertext = {
+        for (index, id) in ids.enumerate() {
+            let Ok(id) = id else {
+                return false;
+            };
+            if index < request.start_chunk as usize {
+                continue;
+            }
+            let verified = {
                 let log = self.log.lock().expect("event log mutex");
-                let event = match log.get(id) {
+                match log.get_verified_retained(&id) {
                     Ok(Some(event)) => event,
                     Ok(None) => return false,
                     Err(error) => {
                         log::warn!("Group file asset chunk read failed: {error}");
                         return false;
                     }
-                };
-                if !event.verify_integrity() || !event.verify_signature() {
-                    return false;
                 }
-                event.ciphertext.clone()
             };
-            if crate::file::open_chunk_for(&manifest, index as u32, &ciphertext).is_err() {
+            let ciphertext = &verified.event().ciphertext;
+            if crate::file::open_chunk_for(&manifest, index as u32, ciphertext).is_err() {
                 return false;
             }
             for bytes in ciphertext.chunks(MAX_CHUNK) {
@@ -297,17 +319,47 @@ impl Node {
         mut authorize: impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>
         + Send,
     ) -> Result<AccountGroupOperationStatus, NodeError> {
+        self.submit_account_group_file_with_mode_if(
+            expected_account,
+            id,
+            group,
+            path,
+            kind,
+            expires_at_ms,
+            (protection, crate::file::TransferMode::Encrypted),
+            on_progress,
+            &mut authorize,
+        )
+        .await
+    }
+
+    pub async fn submit_account_group_file_with_mode_if(
+        self: &Arc<Self>,
+        expected_account: &str,
+        id: AccountGroupOperationId,
+        group: ConversationId,
+        path: &Path,
+        kind: FileKind,
+        expires_at_ms: Option<u64>,
+        policy: (
+            Option<crate::node::MessageProtection>,
+            crate::file::TransferMode,
+        ),
+        on_progress: impl FnMut(FileProgress) + Send + 'static,
+        mut authorize: impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>
+        + Send,
+    ) -> Result<AccountGroupOperationStatus, NodeError> {
         self.ensure_group_operation_account(expected_account)?;
         authorize(&mut || Ok(()))?;
         let payload = self
-            .prepare_account_group_file(
+            .prepare_account_group_file_with_mode(
                 expected_account,
                 id,
                 group,
                 path,
                 kind,
                 expires_at_ms,
-                protection,
+                policy,
                 on_progress,
             )
             .await?;
@@ -325,6 +377,7 @@ impl Node {
 
     /// The owned job retains both runtime admission and the preparation gate
     /// through the durable, nonexecutable artifact write, even if its caller exits.
+    #[cfg(test)]
     pub(in crate::node) async fn prepare_account_group_file(
         self: &Arc<Self>,
         expected_account: &str,
@@ -336,7 +389,43 @@ impl Node {
         protection: Option<crate::node::MessageProtection>,
         on_progress: impl FnMut(FileProgress) + Send + 'static,
     ) -> Result<GroupFilePayload, NodeError> {
+        self.prepare_account_group_file_with_mode(
+            expected_account,
+            id,
+            group,
+            path,
+            kind,
+            expires_at_ms,
+            (protection, crate::file::TransferMode::Encrypted),
+            on_progress,
+        )
+        .await
+    }
+
+    async fn prepare_account_group_file_with_mode(
+        self: &Arc<Self>,
+        expected_account: &str,
+        id: AccountGroupOperationId,
+        group: ConversationId,
+        path: &Path,
+        kind: FileKind,
+        expires_at_ms: Option<u64>,
+        policy: (
+            Option<crate::node::MessageProtection>,
+            crate::file::TransferMode,
+        ),
+        on_progress: impl FnMut(FileProgress) + Send + 'static,
+    ) -> Result<GroupFilePayload, NodeError> {
+        use crate::file::TransferMode;
         self.ensure_group_operation_account(expected_account)?;
+        let (protection, transfer_mode) = policy;
+        if transfer_mode == TransferMode::Raw
+            || (protection.is_some() && !transfer_mode.is_encrypted())
+        {
+            return Err(NodeError::InvalidInput(
+                "invalid group attachment transfer mode".into(),
+            ));
+        }
         let announce_dimensions = kind == FileKind::Media
             && protection.is_none()
             && path
@@ -382,9 +471,12 @@ impl Node {
             let size = std::fs::metadata(source_path)
                 .map_err(|_| NodeError::File("file is unavailable".into()))?
                 .len();
-            if size > crate::node::node::MAX_FILE_SIZE {
-                return Err(NodeError::InvalidInput("file too large".into()));
-            }
+            let kind = if directory.is_some() {
+                FileKind::File
+            } else {
+                kind
+            };
+            crate::node::files::check_file_size(size, kind)?;
             let name = if directory.is_some() {
                 crate::file::directory::archive_name(&path)?
             } else if protection.is_some() {
@@ -403,11 +495,6 @@ impl Node {
                 crate::file::directory::MIME.to_owned()
             } else {
                 crate::node::files::mime_from_name(&name)
-            };
-            let kind = if directory.is_some() {
-                FileKind::File
-            } else {
-                kind
             };
             let mut reader = std::io::BufReader::new(
                 std::fs::File::open(source_path)
@@ -444,6 +531,7 @@ impl Node {
                 kind,
                 expires_at_ms,
                 protection,
+                transfer_mode,
             };
             let logical_payload = GroupFilePayload {
                 logical,
@@ -497,20 +585,50 @@ impl Node {
                 .expect("group operation journal mutex")
                 .preflight_file_preparation()
                 .map_err(NodeError::Log)?;
-            let (mut manifest, file_conv) = node.stage_file(source_path, kind, on_progress)?;
-            let mut unaccepted = UnacceptedGroupFile {
-                node: Arc::clone(&node),
-                file_conv,
-                retained: false,
+            let mut asset_hash = Sha256::new();
+            asset_hash.update(b"mesh-talk-account-group-file-asset-v1");
+            let (mut manifest, file_conv, native) = if transfer_mode.is_encrypted() {
+                let (manifest, file_conv) = node.stage_file_with_chunks(
+                    source_path,
+                    kind,
+                    on_progress,
+                    &mut |index, ciphertext| {
+                        asset_hash.update(u64::from(index).to_be_bytes());
+                        asset_hash.update((ciphertext.len() as u64).to_be_bytes());
+                        asset_hash.update(ciphertext);
+                    },
+                )?;
+                (manifest, file_conv, None)
+            } else {
+                let (manifest, file, snapshot) =
+                    node.stage_file_raw(source_path, kind, transfer_mode, on_progress)?;
+                let ready = crate::node::raw_receive_store::PreparedRawReplica::split(
+                    snapshot,
+                    manifest.v2.size,
+                )
+                .map_err(|error| NodeError::Log(error.into()))?;
+                (manifest, file, Some(ready))
             };
+            let mut unaccepted = native
+                .is_none()
+                .then(|| crate::node::files::UnpublishedFile::new(&node, file_conv));
             manifest.v2.name = logical_payload.logical.name.clone();
             manifest.v2.mime = logical_payload.logical.mime.clone();
             if protection.is_some() {
                 node.validate_staged_protected_image(&manifest)?;
             }
+            let body = if native.is_some() {
+                crate::file::FileManifestV6 {
+                    inner: crate::node::files::outgoing_manifest_bytes(&manifest),
+                    mode: transfer_mode,
+                }
+                .encode_verified_ranges(&node.identity.public().ed25519_pub)
+            } else {
+                crate::node::files::protected_manifest_bytes(&manifest, protection)
+            };
             let encoded = crate::expiry::wrap(
                 &crate::file::manifest::encode_image_frame(
-                    crate::node::files::protected_manifest_bytes(&manifest, protection),
+                    body,
                     manifest.image_dimensions.filter(|_| announce_dimensions),
                 ),
                 expires_at_ms,
@@ -519,30 +637,11 @@ impl Node {
             {
                 return Err(NodeError::File("file changed while preparing".into()));
             }
-            let ids: Vec<_> = {
-                let log = node.log.lock().expect("event log mutex");
-                log.events(&file_conv)?
-                    .into_iter()
-                    .filter(|event| event.kind == crate::eventlog::EventKind::Message)
-                    .map(|event| event.id)
-                    .collect()
+            let asset_digest = if native.is_some() {
+                manifest.v2.checksum
+            } else {
+                asset_hash.finalize().into()
             };
-            let mut asset_hash = Sha256::new();
-            asset_hash.update(b"mesh-talk-account-group-file-asset-v1");
-            for (index, id) in ids.iter().enumerate() {
-                let ciphertext = node
-                    .log
-                    .lock()
-                    .expect("event log mutex")
-                    .get(id)?
-                    .ok_or_else(|| NodeError::File("prepared file chunk unavailable".into()))?
-                    .ciphertext
-                    .clone();
-                asset_hash.update((index as u64).to_be_bytes());
-                asset_hash.update((ciphertext.len() as u64).to_be_bytes());
-                asset_hash.update(&ciphertext);
-            }
-            let asset_digest = asset_hash.finalize().into();
             let descriptor =
                 GroupFileDescriptor::new(&node, id, group, logical_digest, encoded, asset_digest);
             let payload = GroupFilePayload {
@@ -562,7 +661,17 @@ impl Node {
                         "participant runtime is stopping".into(),
                     ));
                 }
-                let (fingerprint, count) = {
+                let (fingerprint, count) = if let Some(native) = native {
+                    crate::node::raw_receive_store::NodeRawReceiveStore::new(node.storage.clone())
+                        .publish_replica(file_conv, native)
+                        .map_err(|error| NodeError::Log(error.into()))?;
+                    (
+                        payload
+                            .native_asset_fingerprint()
+                            .ok_or_else(|| NodeError::File("invalid native group asset".into()))?,
+                        manifest.v2.chunk_count as usize,
+                    )
+                } else {
                     let log = node.log.lock().expect("event log mutex");
                     log.sync().map_err(NodeError::Log)?;
                     log.fingerprint_and_len(&file_conv)?
@@ -580,7 +689,9 @@ impl Node {
                     .expect("group operation journal mutex")
                     .put_file_asset_receipt(payload.clone(), receipt)
                     .map_err(NodeError::Log)?;
-                unaccepted.retained = true;
+                if let Some(unaccepted) = unaccepted.as_mut() {
+                    unaccepted.retain();
+                }
             }
             Ok(payload)
         })
@@ -589,30 +700,12 @@ impl Node {
     }
 }
 
-struct UnacceptedGroupFile {
-    node: Arc<Node>,
-    file_conv: ConversationId,
-    retained: bool,
-}
-impl Drop for UnacceptedGroupFile {
-    fn drop(&mut self) {
-        if !self.retained {
-            let _ = self
-                .node
-                .log
-                .lock()
-                .expect("event log mutex")
-                .drop_conversation(&self.file_conv);
-            let _ = self.node.media.remove(self.file_conv);
-        }
-    }
-}
-
 use crate::{discovery::Announce, identity::device::DeviceIdentity};
 use bincode::Options;
 use sha2::{Digest, Sha256};
 
 const FILE_PAYLOAD_MAGIC: &[u8; 4] = b"MGF1";
+const PLAIN_FILE_PAYLOAD_MAGIC: &[u8; 4] = b"MGF2";
 // Prepared messages are JSON byte arrays on the private channel. Retain the
 // existing 256 KiB body limit even at the worst four-byte encoding per byte.
 const MAX_FILE_PAYLOAD: usize = 60 * 1024;
@@ -626,7 +719,10 @@ pub(in crate::node) struct GroupFileLogical {
     pub kind: FileKind,
     pub expires_at_ms: Option<u64>,
     pub protection: Option<crate::node::MessageProtection>,
+    #[serde(skip)]
+    pub transfer_mode: crate::file::TransferMode,
 }
+
 impl GroupFileLogical {
     fn valid(&self) -> bool {
         !self.name.is_empty()
@@ -634,9 +730,17 @@ impl GroupFileLogical {
             && !self.mime.is_empty()
             && self.mime.len() <= 256
             && self.size <= crate::node::node::MAX_FILE_SIZE
+            && match self.transfer_mode {
+                crate::file::TransferMode::Encrypted => true,
+                crate::file::TransferMode::PlainTcp => self.protection.is_none(),
+                crate::file::TransferMode::Raw => false,
+            }
     }
     pub(in crate::node) fn from_manifest(encoded: &[u8]) -> Option<Self> {
         let manifest = crate::node::files::validated_manifest(encoded)?;
+        if !manifest.transfer_mode().is_encrypted() && !manifest.uses_verified_ranges() {
+            return None;
+        }
         let logical = Self {
             name: manifest.name().to_owned(),
             mime: manifest.mime().to_owned(),
@@ -645,6 +749,7 @@ impl GroupFileLogical {
             kind: manifest.kind()?,
             expires_at_ms: crate::expiry::deadline(encoded),
             protection: manifest.protection(),
+            transfer_mode: manifest.transfer_mode(),
         };
         logical.valid().then_some(logical)
     }
@@ -739,17 +844,55 @@ impl GroupFileAssetsReceipt {
                         && self.event_count == manifest.chunk_count()
                         && self.asset_digest == descriptor.asset_ciphertext_digest
                         && self.fingerprint != [0; 32]
+                        && payload
+                            .native_asset_fingerprint()
+                            .is_none_or(|fingerprint| {
+                                self.fingerprint == fingerprint
+                                    && self.asset_digest == manifest.checksum()
+                            })
                 })
             })
             .unwrap_or(false)
     }
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(in crate::node) struct GroupFilePayload {
     pub logical: GroupFileLogical,
     pub descriptor: Option<GroupFileDescriptor>,
 }
+
+impl<'de> Deserialize<'de> for GroupFilePayload {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Stored {
+            logical: GroupFileLogical,
+            descriptor: Option<GroupFileDescriptor>,
+        }
+        let Stored {
+            mut logical,
+            descriptor,
+        } = Stored::deserialize(deserializer)?;
+        // Journal and WAL preparations always carry their signed manifest.
+        // Keep the original serialized fields so older pending effects reopen.
+        if let Some(manifest) = descriptor
+            .as_ref()
+            .and_then(|value| crate::node::files::validated_manifest(&value.manifest))
+        {
+            logical.transfer_mode = manifest.transfer_mode();
+        }
+        Ok(Self {
+            logical,
+            descriptor,
+        })
+    }
+}
 impl GroupFilePayload {
+    pub(in crate::node) fn native_asset_fingerprint(&self) -> Option<[u8; 32]> {
+        let descriptor = self.descriptor.as_ref()?;
+        (self.logical.transfer_mode == crate::file::TransferMode::PlainTcp)
+            .then(|| Sha256::digest(&descriptor.manifest).into())
+    }
+
     fn compact_for_bound(mut self, node: &Node) -> Result<Self, NodeError> {
         if self.encode().is_some() {
             return Ok(self);
@@ -798,7 +941,18 @@ impl GroupFilePayload {
         if !self.logical.valid() {
             return None;
         }
-        let mut bytes = FILE_PAYLOAD_MAGIC.to_vec();
+        let magic = if self.logical.transfer_mode.is_encrypted() {
+            FILE_PAYLOAD_MAGIC
+        } else {
+            if let Some(descriptor) = self.descriptor.as_ref()
+                && crate::node::files::validated_manifest(&descriptor.manifest)?.range_author()
+                    != Some(descriptor.creator.ed25519_pub)
+            {
+                return None;
+            }
+            PLAIN_FILE_PAYLOAD_MAGIC
+        };
+        let mut bytes = magic.to_vec();
         bytes.extend(
             bincode::DefaultOptions::new()
                 .with_fixint_encoding()
@@ -812,12 +966,24 @@ impl GroupFilePayload {
         if bytes.len() > MAX_FILE_PAYLOAD {
             return None;
         }
-        let payload: Self = bincode::DefaultOptions::new()
+        let (transfer_mode, body) = if let Some(body) = bytes.strip_prefix(FILE_PAYLOAD_MAGIC) {
+            (crate::file::TransferMode::Encrypted, body)
+        } else {
+            (
+                crate::file::TransferMode::PlainTcp,
+                bytes.strip_prefix(PLAIN_FILE_PAYLOAD_MAGIC)?,
+            )
+        };
+        let mut payload: Self = bincode::DefaultOptions::new()
             .with_fixint_encoding()
             .with_limit(MAX_FILE_PAYLOAD as u64)
             .reject_trailing_bytes()
-            .deserialize(bytes.strip_prefix(FILE_PAYLOAD_MAGIC)?)
+            .deserialize(body)
             .ok()?;
+        if payload.descriptor.is_some() && payload.logical.transfer_mode != transfer_mode {
+            return None;
+        }
+        payload.logical.transfer_mode = transfer_mode;
         (payload.encode().as_deref() == Some(bytes)).then_some(payload)
     }
     pub(in crate::node) fn prepared(&self) -> Option<PreparedAccountGroupMessage> {
@@ -867,6 +1033,65 @@ mod tests {
         },
         identity::account::Account,
     };
+
+    #[test]
+    fn group_file_operation_digest_binds_transfer_mode_and_preserves_legacy_encoding() {
+        use crate::file::TransferMode;
+        let mut encrypted = GroupFilePayload {
+            logical: GroupFileLogical {
+                name: "example.bin".into(),
+                mime: "application/octet-stream".into(),
+                size: 6,
+                checksum: [3; 32],
+                kind: FileKind::File,
+                expires_at_ms: None,
+                protection: None,
+                transfer_mode: TransferMode::Encrypted,
+            },
+            descriptor: None,
+        };
+        let legacy_bytes = encrypted.encode().unwrap();
+        let expected_legacy_body = bincode::DefaultOptions::new()
+            .with_fixint_encoding()
+            .serialize(&(
+                (
+                    "example.bin",
+                    "application/octet-stream",
+                    6u64,
+                    [3u8; 32],
+                    FileKind::File,
+                    None::<u64>,
+                    None::<crate::node::MessageProtection>,
+                ),
+                None::<GroupFileDescriptor>,
+            ))
+            .unwrap();
+        assert_eq!(
+            legacy_bytes.strip_prefix(b"MGF1").unwrap(),
+            expected_legacy_body
+        );
+        let mut legacy_journal = serde_json::to_value(&encrypted).unwrap();
+        legacy_journal["logical"]
+            .as_object_mut()
+            .unwrap()
+            .remove("transfer_mode");
+        assert_eq!(
+            serde_json::from_value::<GroupFilePayload>(legacy_journal).unwrap(),
+            encrypted
+        );
+
+        let group = ConversationId::new([4; 32]);
+        let original = journal::operation_digest(group, &encrypted.logical_operation().unwrap());
+        encrypted.logical.transfer_mode = TransferMode::PlainTcp;
+        let plain = encrypted;
+        let plain_bytes = plain.encode().unwrap();
+        assert!(plain_bytes.starts_with(b"MGF2"));
+        assert_eq!(GroupFilePayload::decode(&plain_bytes).unwrap(), plain);
+        assert_ne!(
+            journal::operation_digest(group, &plain.logical_operation().unwrap()),
+            original
+        );
+    }
     use std::sync::Mutex;
     use tokio::sync::mpsc;
 
@@ -963,6 +1188,50 @@ mod tests {
                 .unwrap(),
         )
     }
+    #[tokio::test]
+    #[ignore = "prepares and commits more than 4 GiB on disk"]
+    async fn large_regular_file_group_submission_commits_exact_size() {
+        let (dir, node, account, group, _, _, _) = fixture();
+        let path = dir.path().join("group.iso");
+        let size = (1u64 << 32) + 1;
+        std::fs::File::create(&path).unwrap().set_len(size).unwrap();
+        let id = node
+            .new_account_group_operation_id(&account.account_id())
+            .unwrap();
+        node.submit_account_group_file_if(
+            &account.account_id(),
+            id,
+            group,
+            &path,
+            FileKind::File,
+            None,
+            None,
+            |_| {},
+            |commit| commit(),
+        )
+        .await
+        .unwrap();
+        node.maintain_account_group_operation_effects();
+        let status = node
+            .account_group_operation_status(&account.account_id(), id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(status.phase, AccountGroupOperationPhase::Committed);
+        let row = node
+            .received_files
+            .lock()
+            .unwrap()
+            .entry(status.primary_event.unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            crate::node::files::validated_manifest(&row.plaintext)
+                .unwrap()
+                .size(),
+            size
+        );
+    }
+
     #[tokio::test]
     async fn raw_file_preparation_cannot_publish_ready_before_ciphertext_sync() {
         let (dir, node, account, group, _, _, _) = fixture();
@@ -1596,11 +1865,24 @@ mod tests {
     fn existing_blocking_file_stager_stops_allocating_after_runtime_close() {
         let (dir, node, _account, _group, _logical, _manifest, _chunk) = fixture();
         let path = dir.path().join("retired-stage.bin");
-        std::fs::write(&path, vec![0x25; crate::file::CHUNK_SIZE * 3]).unwrap();
+        // Use a sparse source large enough to put the producer ahead of the writer.
+        std::fs::File::create(&path)
+            .unwrap()
+            .set_len(crate::file::CHUNK_SIZE as u64 * 257)
+            .unwrap();
         let before = node.log.lock().unwrap().conversations().unwrap();
         let mut progress = 0u32;
         let result = node.stage_file(&path, FileKind::File, |_| {
             progress += 1;
+            let log = node.log.lock().unwrap();
+            let current: Vec<_> = log
+                .conversations()
+                .unwrap()
+                .into_iter()
+                .filter(|id| !before.contains(id))
+                .collect();
+            assert_eq!(current.len(), 1);
+            assert_eq!(log.conversation_len(&current[0]).unwrap(), 1);
             node.runtime_work.close();
         });
         assert!(
@@ -1615,8 +1897,10 @@ mod tests {
             .into_iter()
             .filter(|conv| !before.contains(conv))
             .collect();
-        assert_eq!(staged.len(), 1);
-        assert_eq!(log.conversation_len(&staged[0]).unwrap(), 1);
+        assert!(
+            staged.is_empty(),
+            "aborted unpublished chunks must be reclaimed"
+        );
     }
     #[test]
     fn file_result_descriptor_binds_the_original_request_and_old_results_keep_their_bytes() {

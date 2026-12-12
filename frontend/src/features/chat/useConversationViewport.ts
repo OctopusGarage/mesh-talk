@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
 } from "react";
+import type { ChatLayout } from "@/lib/chatLayout";
 import type { VirtuosoHandle } from "react-virtuoso";
 import type { ChatMessage, SearchTarget } from "@/store/chat";
 import { jumpToLatest } from "./jumpToLatest";
@@ -17,6 +18,8 @@ import { withinInlineCap } from "./mediaFile";
 export function estimateMessageRowHeights(
   messages: readonly ChatMessage[],
   isConcealed: (message: ChatMessage) => boolean,
+  spacing: ChatLayout["chat_message_spacing"] = "comfortable",
+  textSize: ChatLayout["chat_text_size"] = "standard",
 ) {
   if (!messages.some((message) => message.file?.media)) return undefined;
   return messages.map((message, index) => {
@@ -28,10 +31,13 @@ export function estimateMessageRowHeights(
       !message.recalled &&
       !previous.recalled &&
       Math.abs(message.wallClock - previous.wallClock) < 300_000;
-    const insets = grouped ? 36 : 44;
+    const rowPadding =
+      spacing === "compact" ? (grouped ? 0 : 6) : grouped ? 4 : 12;
+    const insets = 32 + rowPadding;
     // Virtuoso records rounded border-box heights. The incoming single-line
     // bubble measures 43.69 CSS pixels before row insets at the default size.
-    const singleLine = insets + (message.fromMe ? 41 : 44);
+    const extraLineHeight = { standard: 0, large: 3, larger: 6 }[textSize];
+    const singleLine = insets + (message.fromMe ? 41 : 44) + extraLineHeight;
     const file = message.file;
     if (
       !(file?.media || message.sticker) ||
@@ -54,7 +60,9 @@ export function estimateMessageRowHeights(
 }
 
 export const messageRowKey = (message: ChatMessage, index: number) =>
-  message.clientId ?? message.id ?? `pending-${index}`;
+  message.call?.call_id
+    ? `call-${message.call.call_id}`
+    : (message.clientId ?? message.id ?? `pending-${index}`);
 
 type Target = (SearchTarget & { key: string; request: number }) | null;
 
@@ -69,6 +77,7 @@ export function useConversationViewport(
   historyError: boolean,
   searchTarget: Target,
   onViewed?: (key: string, ids: string[]) => void,
+  layout?: ChatLayout,
 ) {
   const [showJump, setShowJump] = useState(false);
   const [isScrolling, setIsScrolling] = useState(false);
@@ -89,6 +98,7 @@ export function useConversationViewport(
       string,
       {
         id: string;
+        index: number | null;
         offset: number;
         viewportTop: number;
         viewportHeight: number;
@@ -97,6 +107,7 @@ export function useConversationViewport(
   );
   const userInteractionUntil = useRef(0);
   const pendingUserAnchor = useRef(false);
+  const wheelDirection = useRef(0);
   const pendingScrollIntent = useRef(false);
   const stationaryMediaAnchor = useRef(false);
   const initialList = useRef<{
@@ -136,26 +147,34 @@ export function useConversationViewport(
       });
     else scroller.scrollTop = top;
   }, [key, exactSearch]);
-  const restoreVisibleAnchor = useCallback(() => {
-    const scroller = scrollerRef.current;
-    const anchor = anchors.current.get(key);
-    if (!scroller || !anchor || pendingScrollIntent.current) return;
-    const bounds = scroller.getBoundingClientRect();
-    const row = [
-      ...scroller.querySelectorAll<HTMLElement>("[data-message-id]"),
-    ].find((element) => element.dataset.messageId === anchor.id);
-    if (!row) return;
-    const delta = row.getBoundingClientRect().top - bounds.top - anchor.offset;
-    if (Math.abs(delta) > 0.5) {
-      // This movement belongs to layout restoration, not the previous gesture.
-      // Its delayed scroll event must not replace the retained reader anchor.
-      userInteractionUntil.current = 0;
-      scroller.scrollTop += delta;
-    }
-    anchor.viewportTop = bounds.top;
-    anchor.viewportHeight = bounds.bottom - bounds.top;
-    exactScrollPositions.current.set(key, scroller.scrollTop);
-  }, [key]);
+  const restoreVisibleAnchor = useCallback(
+    (wheelStep = 0) => {
+      const scroller = scrollerRef.current;
+      const anchor = anchors.current.get(key);
+      if (!scroller || !anchor || (!wheelStep && pendingScrollIntent.current))
+        return;
+      const bounds = scroller.getBoundingClientRect();
+      const row = [
+        ...scroller.querySelectorAll<HTMLElement>("[data-message-id]"),
+      ].find((element) => element.dataset.messageId === anchor.id);
+      if (!row) return;
+      const delta =
+        row.getBoundingClientRect().top - bounds.top - anchor.offset;
+      // The row moves opposite the wheel delta. Preserve forward progress,
+      // but do not adopt a virtualizer correction that reverses the gesture.
+      if (wheelStep && delta * wheelStep <= 0) return;
+      if (Math.abs(delta) > 0.5) {
+        // This movement belongs to layout restoration, not the previous gesture.
+        // Its delayed scroll event must not replace the retained reader anchor.
+        if (!wheelStep) userInteractionUntil.current = 0;
+        scroller.scrollTop += delta;
+      }
+      anchor.viewportTop = bounds.top;
+      anchor.viewportHeight = bounds.bottom - bounds.top;
+      exactScrollPositions.current.set(key, scroller.scrollTop);
+    },
+    [key],
+  );
   const viewedRef = useRef(onViewed);
   viewedRef.current = onViewed;
   const measureRows = useCallback(
@@ -172,8 +191,14 @@ export function useConversationViewport(
       });
       if (captureAnchor && visible[0] && !isAtBottom(scroller)) {
         pendingUserAnchor.current = false;
+        const itemIndex =
+          visible[0].closest<HTMLElement>("[data-index]")?.dataset.index;
         anchors.current.set(key, {
           id: visible[0].dataset.messageId!,
+          index:
+            itemIndex !== undefined && Number.isInteger(Number(itemIndex))
+              ? Number(itemIndex)
+              : null,
           offset: visible[0].getBoundingClientRect().top - bounds.top,
           viewportTop: bounds.top,
           viewportHeight: bounds.bottom - bounds.top,
@@ -255,6 +280,7 @@ export function useConversationViewport(
     loading,
     historyError,
     searchTarget,
+    layout,
     restoreVisibleAnchor,
   ]);
 
@@ -288,12 +314,19 @@ export function useConversationViewport(
       typeof ResizeObserver === "undefined"
         ? null
         : new ResizeObserver((entries) => {
+            const settleReaderAnchor =
+              !pendingScrollIntent.current &&
+              performance.now() >= userInteractionUntil.current;
             const onlyListChanged =
               entries.length > 0 &&
               entries.every((entry) => entry.target === observedList);
             // The virtualizer owns compensation during a wheel/touch gesture.
             // Retain our stationary anchor only after that input window ends.
-            if (!onlyListChanged || stationaryMediaAnchor.current)
+            if (
+              !onlyListChanged ||
+              stationaryMediaAnchor.current ||
+              settleReaderAnchor
+            )
               restoreVisibleAnchor();
             check();
           });
@@ -498,16 +531,38 @@ export function useConversationViewport(
   return {
     isScrolling: isScrolling || userGestureActive,
     onScrollingChange(scrolling: boolean) {
+      const scroller = scrollerRef.current;
       // A delayed stop notification may follow a virtualizer correction.
       // Preserve the reader's anchor instead of adopting the shifted layout.
       if (
         !scrolling &&
+        scroller &&
         anchors.current.has(key) &&
         !pendingScrollIntent.current
       ) {
+        const preserveWheelDirection =
+          performance.now() < userInteractionUntil.current;
         userInteractionUntil.current = 0;
         stationaryMediaAnchor.current = true;
-        restoreVisibleAnchor();
+        const anchor = anchors.current.get(key);
+        const row =
+          anchor &&
+          [...scroller.querySelectorAll<HTMLElement>("[data-message-id]")].find(
+            (candidate) => candidate.dataset.messageId === anchor.id,
+          );
+        const itemIndex =
+          row?.closest<HTMLElement>("[data-index]")?.dataset.index;
+        const anchorIndexChanged =
+          anchor?.index !== null &&
+          anchor?.index !== undefined &&
+          itemIndex !== undefined &&
+          Number.isInteger(Number(itemIndex)) &&
+          Number(itemIndex) !== anchor?.index;
+        restoreVisibleAnchor(
+          anchorIndexChanged || !preserveWheelDirection
+            ? 0
+            : wheelDirection.current,
+        );
         measureRows();
       }
       setIsScrolling(scrolling);
@@ -519,7 +574,11 @@ export function useConversationViewport(
     scrollerRef(element: HTMLElement | Window | null) {
       scrollerRef.current = element instanceof HTMLElement ? element : null;
     },
-    stopRestoring() {
+    stopRestoring(event?: React.SyntheticEvent) {
+      wheelDirection.current =
+        event?.type === "wheel"
+          ? Math.sign((event as React.WheelEvent).deltaY)
+          : 0;
       // Input arrives before the virtualizer's scrolling notification. Keep
       // decode deferred across that gap and short pauses within one gesture.
       setUserGestureActive(true);
@@ -641,6 +700,8 @@ export function useConversationViewport(
       // Restore before observing rows when the viewport changed under the reader.
       if (geometryChanged || (!userScrolling && anchor)) restoreVisibleAnchor();
       if (userScrolling && !geometryChanged) {
+        if (anchor && wheelDirection.current)
+          restoreVisibleAnchor(wheelDirection.current);
         anchors.current.delete(key);
         pendingUserAnchor.current = true;
       }

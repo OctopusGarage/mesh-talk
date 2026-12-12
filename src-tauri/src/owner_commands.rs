@@ -529,6 +529,22 @@ pub struct AcceptedFile {
     file_conv: String,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AttachmentTransferMode {
+    Encrypted,
+    PlainTcp,
+}
+
+impl From<AttachmentTransferMode> for mesh_talk_core::file::TransferMode {
+    fn from(mode: AttachmentTransferMode) -> Self {
+        match mode {
+            AttachmentTransferMode::Encrypted => Self::Encrypted,
+            AttachmentTransferMode::PlainTcp => Self::PlainTcp,
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn owner_enqueue_file<R: tauri::Runtime>(
     owner: String,
@@ -538,12 +554,19 @@ pub async fn owner_enqueue_file<R: tauri::Runtime>(
     progress_key: Option<String>,
     expires_at_ms: Option<u64>,
     protection: Option<mesh_talk_core::node::MessageProtection>,
+    transfer_mode: Option<AttachmentTransferMode>,
     handle: tauri::AppHandle<R>,
     app: tauri::State<'_, AppState>,
     node: tauri::State<'_, NodeState>,
 ) -> Result<AcceptedFile, CommandError> {
     let admission = RuntimeAdmission::capture(&app, &node, &owner)?;
     validate_account(&account)?;
+    let plaintext = transfer_mode == Some(AttachmentTransferMode::PlainTcp);
+    if plaintext && protection.is_some() {
+        return Err(CommandError::InvalidInput(
+            "protected attachments use encrypted transfer".into(),
+        ));
+    }
     let cleanup_handle = handle.clone();
     let mut progress = crate::events::ProgressThrottle::new(
         handle,
@@ -583,6 +606,17 @@ pub async fn owner_enqueue_file<R: tauri::Runtime>(
                             |accept| admission.authorize_accept(runtime, accept),
                         )
                         .await
+                } else if plaintext {
+                    handle
+                        .enqueue_plain_file_to_account_progress_expiring_if(
+                            &account,
+                            std::path::Path::new(&path),
+                            kind,
+                            on_progress,
+                            expires_at_ms,
+                            |accept| admission.authorize_accept(runtime, accept),
+                        )
+                        .await
                 } else {
                     handle
                         .enqueue_file_to_account_progress_expiring_if(
@@ -619,13 +653,8 @@ pub async fn owner_account_history<R: tauri::Runtime>(
     let admission = RuntimeAdmission::capture(&app, &node, &owner)?;
     validate_account(&account)?;
     let history = admission
-        .with_runtime(|runtime| {
-            Ok(runtime
-                .handle()
-                .account_history_since(&account, limit.min(500), since_ms)?
-                .into_iter()
-                .map(HistoryItem::from)
-                .collect())
+        .blocking(move |runtime, _| {
+            HistoryItem::account_history(&runtime.handle(), &account, limit, since_ms)
         })
         .await?;
     crate::app_lock::reject_if_locked(&handle)?;
@@ -1347,6 +1376,8 @@ mod tests {
                     crate::chat_commands::set_attachment_global_auto,
                     crate::chat_commands::set_attachment_contact_auto,
                     crate::chat_commands::decide_attachment,
+                    crate::chat_commands::file_statuses,
+                    crate::chat_commands::group_attachment_receipts,
                     crate::chat_commands::send_file_dm,
                     crate::chat_commands::send_file_channel,
                     crate::chat_commands::save_file,
@@ -2733,6 +2764,50 @@ mod tests {
     }
 
     #[test]
+    fn registered_group_attachment_receipts_require_current_owner_and_valid_selection() {
+        use tauri::Manager;
+        let fixture = Fixture::new();
+        let valid = serde_json::json!({
+            "owner": "alice", "fileConv": "12".repeat(32), "manifest": "34".repeat(32),
+            "cursor": null,
+        });
+        let empty = fixture
+            .invoke("group_attachment_receipts", valid.clone())
+            .unwrap();
+        assert_eq!(
+            empty,
+            serde_json::json!({"entries": [], "next_cursor": null})
+        );
+        let mut wrong_owner = valid.clone();
+        wrong_owner["owner"] = serde_json::json!("replacement");
+        assert_eq!(
+            fixture
+                .invoke("group_attachment_receipts", wrong_owner)
+                .unwrap_err()["kind"],
+            "authorization"
+        );
+        let mut malformed_cursor = valid.clone();
+        malformed_cursor["cursor"] = serde_json::json!("00".repeat(33));
+        assert_eq!(
+            fixture
+                .invoke("group_attachment_receipts", malformed_cursor)
+                .unwrap_err()["kind"],
+            "invalid-input"
+        );
+        crate::app_lock::lock_app(
+            fixture.webview.state::<AppState>(),
+            fixture.webview.state::<crate::app_lock::AppLock>(),
+        )
+        .unwrap();
+        assert_eq!(
+            fixture
+                .invoke("group_attachment_receipts", valid)
+                .unwrap_err()["kind"],
+            "authorization"
+        );
+    }
+
+    #[test]
     fn registered_group_file_sharing_override_requires_current_unlocked_runtime_and_cost() {
         use mesh_talk_core::node::NetworkCost;
         use tauri::Manager;
@@ -3574,6 +3649,66 @@ mod tests {
             )
             .unwrap();
         assert_eq!(history[0]["text"], "useful original");
+    }
+
+    #[test]
+    fn registered_plain_file_selection_stages_the_explicit_payload_mode() {
+        let fixture = Fixture::new();
+        let account = fixture.offline_peer();
+        let source = fixture.root.path().join("plain.bin");
+        let payload = b"one explicitly unencrypted attachment";
+        std::fs::write(&source, payload).unwrap();
+        let size = 64 * 1024 * 1024 + 1;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&source)
+            .unwrap()
+            .set_len(size)
+            .unwrap();
+        let mut args = serde_json::json!({
+            "owner": "alice",
+            "account": account,
+            "path": source,
+            "media": false,
+            "transferMode": "plainTcp"
+        });
+        args["protection"] = "authenticate".into();
+        assert!(fixture.invoke("owner_enqueue_file", args.clone()).is_err());
+        args.as_object_mut().unwrap().remove("protection");
+        let now_ms = || {
+            u64::try_from(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_millis(),
+            )
+            .unwrap()
+        };
+        let before = now_ms();
+        let accepted = fixture.invoke("owner_enqueue_file", args).unwrap();
+        let after = now_ms();
+        let file = accepted["fileConv"].as_str().unwrap();
+        let snapshot = fixture
+            .root
+            .path()
+            .join("accounts/alice/profile.direct-files")
+            .join(format!("source-{file}"));
+        let mut snapshot = std::fs::File::open(snapshot).unwrap();
+        // Verified-range snapshots append their proof index after the payload.
+        let mut prefix = [0; b"one explicitly unencrypted attachment".len()];
+        std::io::Read::read_exact(&mut snapshot, &mut prefix).unwrap();
+        assert_eq!(&prefix, payload);
+
+        let statuses = fixture
+            .invoke("file_statuses", serde_json::json!({"fileConvs":[file]}))
+            .unwrap();
+        let status = &statuses[0];
+        assert_eq!(status["transfer_mode"], "plainTcp");
+        assert_eq!(status["custody_confirmed"], false);
+        assert_eq!(status["short_custody_elapsed"], false);
+        let retention = 3 * 24 * 60 * 60 * 1000;
+        let deadline = status["short_custody_deadline_ms"].as_u64().unwrap();
+        assert!((before + retention..=after + retention).contains(&deadline));
     }
 
     #[test]
@@ -6331,6 +6466,7 @@ mod tests {
                 target,
                 path.to_string_lossy().into_owned(),
                 false,
+                None,
                 None,
                 None,
                 None,

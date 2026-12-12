@@ -1,6 +1,9 @@
 import { MediaDeviceCheck } from "./MediaDeviceCheck";
 import { useEffect, useLayoutEffect, useRef } from "react";
-import { useNotificationPermission } from "@/lib/notify";
+import {
+  useNotificationPermission,
+  watchNotificationPermission,
+} from "@/lib/notify";
 import { NotificationPermissionHelp } from "../NotificationPermissionHelp";
 import { Bell, BellRing, FlaskConical, Play } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -47,7 +50,7 @@ export function NotificationSettings({
   };
   const requesting = useNotificationPermission((state) => state.requesting);
   useEffect(() => {
-    if (s?.notifications) void useNotificationPermission.getState().refresh();
+    if (s?.notifications) return watchNotificationPermission();
   }, [s?.notifications]);
   if (!s) return null;
   return (

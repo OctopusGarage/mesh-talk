@@ -244,3 +244,40 @@ it("preserves persisted groups before initial load and rejects its delayed snaps
   await loading;
   expect(useSettings.getState().mutedGroups).toEqual(["old", "new"]);
 });
+
+it("restores chat layout for this profile and clears it on owner replacement", async () => {
+  const layout = {
+    chat_message_side: "left",
+    chat_message_spacing: "compact",
+    chat_text_size: "larger",
+  };
+  invoke.mockResolvedValue(layout);
+  await useSettings.getState().load();
+  expect(useSettings.getState().chatLayout).toEqual(layout);
+  useSettings.getState().setOwner("bob");
+  expect(useSettings.getState().chatLayout).toEqual({
+    chat_message_side: "right",
+    chat_message_spacing: "comfortable",
+    chat_text_size: "standard",
+  });
+});
+
+it("keeps an acknowledged layout when an earlier startup read completes late", async () => {
+  let finish!: (value: object) => void;
+  invoke.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const loading = useSettings.getState().load();
+  const selected = {
+    chat_message_side: "left",
+    chat_message_spacing: "compact",
+    chat_text_size: "large",
+  } as const;
+  useSettings.getState().setChatLayout(selected);
+  finish({});
+  await loading;
+  expect(useSettings.getState().chatLayout).toEqual(selected);
+});

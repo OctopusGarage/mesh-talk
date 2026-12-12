@@ -260,6 +260,7 @@ describe("direct call whiteboard", () => {
     { label: "unknown" },
     { ordered: false },
     { maxRetransmits: 0 },
+    { maxRetransmits: 65535, maxPacketLifeTime: 65535 },
     { maxPacketLifeTime: 20 },
   ])(
     "rejects incompatible channel settings %o before attachment",
@@ -354,6 +355,7 @@ describe("direct call whiteboard", () => {
       expect(alice()).toMatchObject({
         phase: "ended",
         available: false,
+        connectionLost: true,
         objects: [expect.anything()],
       });
     },

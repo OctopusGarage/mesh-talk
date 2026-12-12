@@ -1022,10 +1022,11 @@
     },
     {
       "id": "desktop-app-icon",
-      "paths": ["src-tauri/src/app_icon.rs", "src-tauri/src/legacy_icon_wait.json"],
+      "paths": ["src-tauri/Info.plist", "src-tauri/src/app_icon.rs", "src-tauri/src/legacy_icon_wait.json", "src-tauri/src/app_icon_defaults.rs", "src-tauri/macos/default-icons/", "src-tauri/examples/native-icon-eval.rs", "src-tauri/examples/native-icon-eval.js", "scripts/ci/icon-native.py"],
       "consumers": ["frontend-app-icon"],
       "rust": [{"package": "mesh-talk", "filters": ["app_icon::"]}],
-      "escalation": ["Confirm native Dock presentation, Windows notification area scaling, unpinned running taskbar icon switching, reset and fallback after restart, and the Windows ShellLink on real installed applications."]
+      "node": ["scripts/diagnostics/macos-icon-package.test.mjs"],
+      "escalation": ["Run the real Dock plug-in host test including repeated same-preset redraws. After clearing an imported theme, inspect the same visible Launchpad item before restarting Dock. Then visually confirm the same macOS Launchpad item switches through Classic, Glacier, Aurora, Obsidian, Sorbet and Pearl with an imported theme active and the theme bytes stay intact. Verify the Dock tile automatically uses imported artwork on launch and exit, then clear the theme and check the selected preset returns. Confirm native Dock presentation; Linux full-color tray artwork and fallback in XFCE; Windows notification area scaling, unpinned running taskbar icon switching, reset and fallback after restart; and the Windows ShellLink on real installed applications."]
     },
     {
       "id": "desktop-settings",
@@ -1038,9 +1039,23 @@
       "rust": [
         {
           "package": "mesh-talk",
-          "filters": ["settings::", "config_store::", "history_storage::"]
+          "filters": ["settings::", "config_store::"]
+        },
+        {
+          "package": "mesh-talk-core",
+          "filters": ["history_data_"]
         }
       ],
+      "capability": {
+        "summary": "Persist account settings on this device and expose them through the active session.",
+        "guide": "docs/settings.md",
+        "invariants": [
+          {
+            "name": "Chat reading preferences retain legacy defaults and survive restart for their local account without publishing linked-device preferences or restarting runtime policies.",
+            "reference": "docs/settings.md"
+          }
+        ]
+      },
       "consumers": ["desktop-chat"],
       "escalation": [
         "Absent settings use defaults, unreadable or corrupt settings preserve the original file and stop activation, and installation update channels survive profile changes and stale legacy imports. Persisted settings and live policy application require frontend settings and native session/revision evidence. Same-profile restart consumes the retired storage close before reopen and at final cleanup, preserving retained-handle rejection, portable preferences, device-local paths and old applied-token invalidation without a release-delay sleep."
@@ -1181,7 +1196,7 @@
         }
       ],
       "escalation": [
-        "On macOS run the native-window-reopen-eval example with an isolated absolute data root and --hidden. Verify physical packaged Dock and tray Open/click restoration after close-to-tray and minimization, repeated activation, locked entry and hidden autostart. Mock runtime tests do not establish native visibility or focus.",
+        "On macOS run the native-window-reopen-eval example with an isolated absolute data root and --hidden. Click About in the packaged macOS application menu and verify that the shared About page displays the logical build version. Verify physical packaged Dock and tray Open/click restoration after close-to-tray and minimization, repeated activation, locked entry and hidden autostart. Mock runtime tests do not establish native visibility or focus.",
         "Verify registered main-window presentation IPC, queued hide/ack/fallback ordering and hidden launch. Preserve X11 placement and geometry; require actual packaged first-visible-frame evidence plus browser image/library readiness and unchanged visuals."
       ],
       "capability": {
@@ -1677,6 +1692,26 @@
       }
     },
     {
+      "id": "desktop-group-attachment-receipts",
+      "paths": ["src-tauri/src/chat_commands/files.rs"],
+      "rust": [
+        {
+          "package": "mesh-talk",
+          "filters": ["owner_commands::tests::registered_group_attachment_receipts_require_current_owner_and_valid_selection"]
+        }
+      ],
+      "capability": {
+        "summary": "Read the latest signed recipient-device attachment milestones under current desktop ownership.",
+        "guide": "docs/attachment-transfer.md#push-pull-and-destination-selection",
+        "invariants": [
+          {
+            "name": "An exact local group offer and recipient-device page bind encrypted queries. Live chunk counts require the current signed acceptance, do not establish completion and are absent for unsupported or unreachable devices. Invalid cursors, replaced owners and locked runtimes cannot reveal receipt state.",
+            "reference": "docs/attachment-transfer.md#push-pull-and-destination-selection"
+          }
+        ]
+      }
+    },
+    {
       "id": "desktop-inline-media-preview",
       "paths": [
         "src-tauri/src/chat_commands/files.rs",
@@ -1818,7 +1853,7 @@
         "src-tauri/src/shared_account_login/tests.rs"
       ],
       "capability": {
-        "summary": "Reject stale native TOTP preparation and install account policy through loopback device pairing.",
+        "summary": "Require the current Windows account password at enrollment start, confirm with TOTP alone, reject stale preparation and install policy through loopback device pairing.",
         "guide": "docs/ai-coding-reliability.md",
         "invariants": [
           {
@@ -1834,6 +1869,8 @@
             "shared_account_login::tests::actual_totp_",
             "shared_account_login::tests::totp_retry_unknown",
             "shared_account_login::tests::totp_equal_generation",
+            "shared_account_login::tests::collision_preflight_rejects_v4",
+            "shared_account_login::tests::discovery_fixture_",
             "shared_account_login::tests::v4_pairing_adopts_login"
           ]
         }

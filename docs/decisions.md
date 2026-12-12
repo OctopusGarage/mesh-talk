@@ -20,6 +20,99 @@ directly reachable device and keep the port, publication and upload shared.
 The [conference deployment guide](post-office-federation.md#distribute-conference-audio-at-a-site)
 describes the corresponding office and member routes.
 
+## Separate profile lock diagnostics from live ownership
+
+New profile leases write a versioned PID record while retaining the OS lock.
+Only that lock proves a versioned writer is alive; PID reuse after a crash or
+reboot must not block recovery. Bare legacy PID records remain conservative for
+writers without OS locks, and unknown records fail closed. Keep the stable lock
+path and require clean close before downgrade. The [storage contract](ARCHITECTURE.md#storage-replay-and-query-budgets)
+owns compatibility and recovery; profile lock regressions cover crash release,
+reused PIDs and actual contenders.
+
+## Accept bounded PR test results on identical main trees
+
+Preserve main check identities and accept recent PR results per platform when the
+tested merge candidate has the same tree and ordered parents. Publish validated
+coverage data for the main SHA. Keep current Linux resource measurements, native
+Host verification, relevant sanitizer executions and default-branch security and
+deployment work. A missing receipt or changed verification policy selects fresh
+work. Measure wall time and runner minutes independently. The
+[PR merge flow](pr-merge-flow.md#post-merge-test-results) owns the per-lane rules.
+
+## Require current route evidence for direct DM delivery
+
+DM sends and receipts use fresh direct observations or recently authenticated endpoints. Historical addresses belong to reconnection probes. With no roster entry, a recipient dial may reconnect to the exact saved IP and signed listening port of a locally allowed account through the same bounded historical authentication path. A relay-only roster entry disables this fallback. A post-office introduction permits mailbox delivery independently. See the [network design reference](network-design-reference.md).
+
+## Keep chat reading layout local to the desktop profile
+
+Message placement, spacing and reading size share one profile setting per preference across direct chats and channels. The native account settings file restores these choices independently on each device, including when linked appearance sync is enabled. Presentation preserves author identity, chronological order and the active reading position. See [chat layout](help/topics/appearance.md#adjust-chat-layout).
+
+## Track first-pass reliability separately from time to green
+
+Record main push outcomes by first-parent commit. Preserve the first failed
+workflow and its time to rerun even when the final attempt succeeds. Use the
+[timing report](testing-feedback-loop.md) to evaluate changes against actual
+time to green. The [CI maintenance guide](ci-maintenance.md) owns failure triage.
+
+## Reuse Linux workspace archives on partial CI reruns
+
+A Linux test shard can rerun against the successful producer from the same source
+and workflow run. The aggregate must validate which attempt executed each required
+shard and which archive it used. The [CI maintenance guide](ci-maintenance.md)
+owns the artifact and receipt checks.
+
+## Keep notification authorization in Settings
+
+Sending a message does not require desktop notification authorization. Keep permission
+observation and recovery in the [notification settings](settings.md#system-notification-permission).
+
+## Share the macOS bundle identity across install paths
+
+Local and distributed desktop builds sign the complete bundle using its configured identifier.
+Verify the app inside both installer and updater payloads before publication. Keep the
+existing direct-install storage location. See [macOS permissions](../specifications/platform_permissions.md#macos).
+
+## Scope scanner configuration acceptance on pull requests
+
+Use the exact PR merge delta to select scanner acceptance for an isolated
+configuration edit. Main keeps its full-history scan and release evidence.
+The [CI maintenance guide](ci-maintenance.md) owns eligibility and fallback.
+
+## Use the system picker for window sharing
+
+Offer outgoing window capture on Mac when the native system window picker is available (macOS 14 or later). Older embedded WebKit versions can expose the JavaScript capture method and reject every request. Keep receiving, enlarging and scrolling remote video available independently. Preserve the [single-window capture contract](help/topics/calls.md#share-a-window).
+
+## Centralize desktop license notices
+
+Keep one secondary entry in About for the project license, shipped component
+licenses and artwork sources. Bundle the notices locally for each target and
+expand individual texts on demand. The [desktop notices contract](module-boundaries.md#desktop-license-notices)
+owns generation, display and verification.
+
+## Maintain the Windows flag font with the client
+
+Keep the 261 supported flag sequences in a project-maintained color font.
+Edit the local vector master and rebuild the WOFF2 offline. Preserve Unicode
+in all chat surfaces and continue using native fonts on other platforms.
+The [presentation contract](module-boundaries.md#windows-country-flag-presentation)
+owns selection, provenance and acceptance.
+
+## Keep ordinary chat composition compact
+
+Use the composer’s existing tools control for protected messages and expiry.
+Show active choices beside the draft so they can be reviewed before sending.
+Expose confirmed member copy counts in the group message’s status details.
+The [channel guide](help/topics/channels.md#understand-message-copy-status)
+describes member and post-office custody.
+
+## Reuse desktop Chromium evidence after verified squash merges
+
+Keep a main push acceptance gate. A recent, successful full PR UI run may supply
+desktop Chromium results when the checked-out candidate has the exact merged tree
+and expected parents. Start in audit mode and retain fresh main coverage and release
+checks. The [PR merge flow](pr-merge-flow.md) owns rollout and recovery.
+
 ## Keep public architecture diagrams reproducible
 
 Publish the Architecture gallery through the existing GitHub Pages build. Keep
@@ -66,6 +159,8 @@ the operation before publication. After interruption the native host can finish
 a receipt and transfer completion from verified publication evidence. A previous
 file with identical contents cannot establish that the operation took place.
 A later save of the same attachment takes precedence over older pending receipts.
+Plaintext copies, signed ciphertext, and managed media use the same verified
+filesystem publisher. Each save owns a unique temporary beside the destination.
 See [device-local attachment exports](ARCHITECTURE.md#device-local-attachment-exports).
 
 ## Keep recoverable desktop business state in its native profile
@@ -175,6 +270,13 @@ Two people can sketch while talking and explicitly send a PNG to their direct
 conversation. Live drawing belongs to the connected peer session. Long-lived
 editable documents and group membership changes would require separate
 ownership and recovery rules. See [call whiteboards](help/topics/calls.md#sketch-together-on-a-whiteboard).
+
+Peers that agree on stream 2 in their authenticated direct-call offer and answer
+create the ordered, fully reliable SCTP channel locally on both devices. Calls
+with an older peer retain in-band negotiation and strict reliability checks.
+Monterey WebKit reports 65535 for both unset limits on received channels, a
+representation also observed with a finite limit. Accepting those values as
+unlimited would lose the delivery guarantee for committed drawings.
 
 ## Allow a desktop-local discovery port override
 
@@ -347,7 +449,7 @@ Authenticated installation uses generation CAS and rejects equal-generation
 policy conflicts. Legacy records without security policy remain compatible;
 explicit unknown formats fail closed. Setup requires fresh native identity
 verification, one session/lock-bound pending enrollment, and confirmation before
-durable activation. Native mutation results expose pending publication separately
+durable activation. Initial confirmation accepts the same adjacent 30-second steps as sign-in and consumes the actual matched step. The password or native identity prompt authorizes the pending enrollment at setup. Confirmation consumes that authorization with the authenticator code, within the original session, lock revision and expiry. An expired setup requires a new enrollment, and retrying a failed start requires fresh identity verification. Linked devices reuse the account enrollment. An open settings panel refreshes on the existing scoped account-profile notification, and the initial setup command rejects an already enabled policy before generating a QR code. Authenticator labels use the shared login name. Native mutation results expose pending publication separately
 from local acceptance. This does not provide independent protection against
 password-plus-file compromise or distributed replay/rollback protection.
 
@@ -373,14 +475,33 @@ device-local app-icon owner. See [Desktop app icon libraries](CUSTOMIZATION_PACK
 
 Extended designs set optional desktop, tray, window and app-logo artwork in
 a single saved selection. Missing artwork restores the corresponding default.
-Windows uses the selection’s color artwork for a customized tray when available.
+Windows and Linux use the selection’s full-color window, desktop or brand artwork
+for a customized tray when available, falling back to the tray artwork. macOS
+keeps using the tray artwork for its template icon.
 The live Windows window selection sets both small and large window icons.
-Optional sidebar brand text follows the same selection and fallback. It applies
-only to the in-app sidebar heading.
+The optional display name follows the selected brand across login, lock, sidebar, About, document title and logo accessibility labels. About keeps the installed build identity. The macOS application menu and the tray open the same in-app About page as the sidebar, including when opening the main window from the background.
 Advertise extended archives through `appIconThemePacks` because older icon-pack
 readers reject images they cannot find in the legacy manifest. Keep signed
 bundle resources and OS-managed app identity outside the runtime selection.
+Appearance settings put installed choices first. Opening the marketplace loads the selected category on demand. Theme, avatar, sticker and desktop icon browsers share the local user’s source subscriptions. Contextual avatar and sticker browsers return to their picker; desktop icon designs apply directly.
+
+The macOS default-icon selection keeps its preset separate from imported themes.
+The macOS plug-in owns its system-hosted tile. It reads the saved preset and
+redraws on notification. The tile automatically uses imported desktop artwork with the selected preset as its fallback. Launchpad can retain its built-in preset. The running application's Dock artwork retains its
+custom theme owner. Verify host redraw and visible Launchpad pixels separately.
 See [Desktop app icon libraries](CUSTOMIZATION_PACKS.md#desktop-app-icon-libraries).
+
+## Include the offline icon kit in every macOS package
+
+Treat built-in icon selection as part of the default macOS app, including local
+source builds, Stable, Nightly and automatic updates. The existing icon generator
+runs through Tauri's common pre-bundle hook; nested code is signed with the effective
+identity before Tauri seals the host and creates native artifacts. Missing kits
+fail acceptance instead of producing an app that silently hides the controls.
+Native verification owns signatures, architecture and complete resources; portable
+release acceptance binds the launcher and complete kit between DMG and updater.
+Keep visual Dock/Launchpad evidence separate from package structure. See
+[built-in defaults](CUSTOMIZATION_PACKS.md#built-in-defaults-on-macos).
 
 ## Share renderer refresh scheduling within each WebView
 
@@ -496,3 +617,175 @@ in-memory projection and imports old WebView markers only when the host has no
 record. Delivery also commits its scoped ledger and cursor in the host before
 acknowledging a new prefix. See
 [Hide a message on this device](privacy-controls.md#hide-a-message-on-this-device).
+
+## Browse avatar libraries by their contents
+
+Use the first avatar in each installed library as its cover, alongside the
+localized or imported library name. The preview follows the visible card's
+lifetime and reuses the selected gallery's image. Keep the catalog metadata-only.
+On narrow screens, wrap library choices and scroll the gallery vertically.
+Library management uses the dialog body and returns to the selected library.
+
+## Recall ordinary file messages
+
+An author can recall a validated attachment within the same two-minute window as
+a text message, including while transfer is pending. Recall identifies the
+message in its conversation. It does not erase copies already saved by recipients.
+
+## Keep direct-call summaries in each participant’s account history
+
+The device participating in a direct call checkpoints a private account document on connection and finalizes it at termination. Its monotonic clock measures elapsed time. The peer and local account scope the record, and the personal conversation deletion floor scopes its visibility after clearing history. Certified siblings exchange summaries under the History sync policy after advertising support. Signaling and media remain ephemeral. See [direct call history](help/topics/calls.md#direct-call-history).
+
+## Large attachment transfer and retention
+
+Ordinary file and folder transfers accept up to 64 GiB of encoded payload.
+Both endpoints check the declaration before accepting chunk work. Above the
+200,000-ID legacy inventory, a compatible original sender can serve signed
+chunks in sequence from the receiver's durable prefix. This avoids building
+a whole-file inventory before the first byte. Bounded range reconciliation
+remains available for replicas and older peers. The file card remains in the original conversation. A failed
+send without a committed card is dismissed by its local client ID.
+
+Keep participant attachment ciphertext in a separate append file per transfer.
+Index it only after syncing the extent. This preserves signed chunk identity
+and restartable delivery while keeping attachment-sized BLOBs out of SQLite
+and its WAL. Keep existing inline records readable and reclaim large completed
+downloads in bounded transactions. See [attachment storage](ARCHITECTURE.md#device-local-attachment-exports).
+
+Post-office custody for attachments above 64 MiB expires three days from the
+signed file offer, capped by any earlier message expiry. Plaintext custody uses
+its signed grant. Encrypted custody separates the payload from the file card
+in a pairwise mailbox that exposes a short-retention marker and deadline.
+Reuse the existing relay maintenance owner for bounded daily reclamation.
+Resume and federation preserve the deadline. See
+[offline custody](attachment-transfer.md#offline-custody-retention-and-recall).
+
+History Data measures retained transcript records and file cards. Ordinary
+attachment bytes and transfer state are excluded. New backups keep the cards for
+files, folders and inline media. Only independently retained Favorite attachments
+carry attachment contents. See [Backup and recovery](backup-recovery.md).
+
+## Chunk-addressed file transfer protocol (v2)
+
+The [attachment transfer architecture](attachment-transfer.md) is the current
+implementation reference for both modes. This decision records mode compatibility,
+native I/O choices and storage ownership.
+
+The direct attachment protocol addresses file ranges by chunk index. The
+manifest records the whole-file checksum, chunk count, chunk size and
+transfer mode. Legacy Raw carries per-chunk hashes in the manifest. PlainTcp
+keeps its manifest compact. New MFM7 offers require author-signed digest pages
+bound to the file version, layout and page index.
+Legacy MFM6 PlainTcp uses the original author’s authenticated channel to carry
+the digest with each chunk. Direct transfers keep payload bytes outside the
+event log.
+
+The manifest binds the transfer mode:
+
+- `Encrypted` is the default. Indexed AES-GCM protects the event payload, and
+  the existing encrypted delivery and opaque custody paths continue to apply.
+- `Raw` is the legacy direct mode. Its payload has no separate AES-GCM layer
+  and is still sent in Noise frames.
+- `PlainTcp` is an explicit private or group attachment choice. Noise authenticates the peer and
+  carries the offer, requested indices, per-chunk digests and final receipt.
+  The file ranges between those frames are readable by anyone on the network
+  path. Older peers cannot decode this mode. The sender never attempts
+  plaintext for an encrypted or legacy Raw manifest.
+
+Sender-side group attachment receipts reuse signed consent across both payload
+modes. An explicit page read can refresh reachable devices directly on LAN.
+Live progress stays transient and bound to the exact accepted receipt; the
+expanded, foreground page owns its bounded refresh. A signed completion is
+still required to confirm delivery. For PlainTcp, group recipients use a
+preferred first digest page to spread initial payload acquisition without
+durable group assignments. Encrypted recovery retains signed-parent order and
+spreads replica probes while preserving a lane for an eligible author. See
+[attachment receipt evidence](attachment-transfer.md#push-pull-and-destination-selection).
+
+PlainTcp uses the existing authenticated TCP connection. A matching, approved
+manifest determines each exact range length. Linux and macOS send ranges
+from a profile-owned source snapshot using `sendfile`. Windows uses overlapped
+`TransmitFile` with an independently opened snapshot handle per send turn.
+It retires outstanding requests before releasing their native handles. Linux
+receives the ranges through a nonblocking pipe and `splice`.
+Windows and macOS receive directly into bounded, writable views of a
+preallocated part file. Those views remove the application staging buffer and
+separate file write, while the socket receive still copies into the mapped
+pages. Native kernel and filesystem behavior can also copy internally.
+
+PlainTcp bounds individual I/O waits and the final checksum exchange. A
+size-derived absolute cutoff applies to the legacy framed mode. Custody
+allocators may yield explicitly so another recipient gets a turn. Windows
+keeps cancelled overlapped requests with their completion owner and publishes
+staged attachment files with same-volume write-through moves. Abrupt power-loss
+behavior remains a separate filesystem acceptance check.
+
+For ordinary TCP, Linux `splice` keeps the payload in kernel space, and its
+[pipe-to-file implementation](https://docs.kernel.org/filesystems/splice.html#c.iter_file_splice_write)
+can move or copy pages. The macOS [XNU receive path](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/uipc_socket.c#L3456-L3458)
+copies socket data into the supplied view. Windows overlapped receive can
+[avoid an intermediate copy when buffers are posted before data arrives](https://learn.microsoft.com/en-us/windows/win32/winsock/overlapped-i-o-and-event-objects-2).
+Bytes already buffered by the transport still require a copy.
+[Winsock Registered I/O](https://learn.microsoft.com/en-us/windows/win32/api/mswsock/nc-mswsock-lpfn_rioreceive)
+receives into registered memory and gives no TCP-to-file zero-copy guarantee.
+Retain bounded file mappings for the Windows and macOS TCP receive path.
+
+For ordinary encrypted attachments, amortize storage sync and round trips
+within the existing signed-chunk format. Direct sends prefer the negotiated
+original-author page on eligible transfers and retain the existing reconciliation
+fallback. Push and pull share the [receive-window contract](performance-requirements.md#outgoing-file-preparation)
+with the native attachment repository. Transfers with special visibility or
+media checks retain per-event admission.
+
+Group relay dispatch settles the captured request on the first verified custody
+success and cancels alternative exchanges. Deadline ownership stays with the
+bounded payload exchanges. PlainTcp starts with the first usable source and
+lets additional handshakes join existing work. Both payload paths adapt batch
+counts within the current wire ceilings, with signed recovery advancing fast
+cursors only from a qualified original-author prefix. Sources prioritize early
+unclaimed chunks so the receiver can commit consecutive signed records in one
+transaction. Sparse replicas still contribute whichever missing chunks they hold.
+
+The receiver keeps one mapping per active lane, covering at most 4 MiB
+plus one chunk at a window boundary. Linux also holds one pipe per lane.
+Each receive verifies authenticated chunk digests from the file-backed pages,
+flushes data, and advances the native profile's bitmap in batches of up to
+256 chunks. PlainTcp adapts the batch size within its wire ceiling using the
+time to receive, verify and sync a full batch. It hashes the completed part
+before publishing and returning completion. The sender can publish up to four
+pending snapshots. It syncs
+the payload and its appended digest index before committing the outgoing
+delivery intent. The journal owns retained snapshots, and a reopened profile
+loads the source only when pending delivery needs it. Completion, recall and
+local erasure retire the source when no active destination needs it. Profile
+open reconciles orphaned preparations against the recovered journal.
+
+The native profile owns the part, bitmap and receive digest index. Each
+receive reserves space before requesting bytes. A bitmap checkpoint follows
+the data and proof sync. Up to four different files can have native receive work.
+Each multi-source download leases disjoint digest pages to up to four authenticated
+lanes. A failed lane returns its unfinished page for reassignment. Each active
+lane adapts its requested batch size. A shared bitmap owner records only synced
+chunks. Final verification reads the completed mapped pages once before publication.
+
+Sources include the signed author, eligible group replicas and authorized post offices.
+Certified devices on the same account use the established attachment exchange with the
+original signed index. The attachment menu offers plaintext as a one-send choice in
+private and group conversations. Group operations bind the selected mode to their
+signed manifest and preserve it across execution and retry.
+
+An indexed post office records signed, per-recipient custody grants in its encrypted
+profile. The grant binds the exact manifest, publisher, recipient device, relay,
+and expiry. Plaintext bodies and signed indexes stay in native files. One relay can
+share the retained body across multiple grants for the same publisher and manifest,
+with a bounded count of grants and charged disk bytes. The relay physically reserves
+the payload before requesting it. It can resume unfinished uploads after reopening
+and serves retained ranges to the authenticated recipient. A custody acknowledgment
+means the relay verified and synced the body. The recipient's signed completion uses
+the existing file-consent control path after the receiver has published verified bytes.
+The grant names an account signing key for withdrawal. A committed sender recall
+queues the exact file scope in the encrypted recall store. Linked devices can sign
+withdrawal, and the attachment worker retries known relays after route recovery or
+profile reopen. A relay preserves the withdrawal through the grant lifetime to
+prevent replay, denies further ranges, and reclaims the bytes when no grant remains.
+See [communication channels](communication-channels.md).

@@ -143,6 +143,12 @@ impl PersistentEventLog {
         }
     }
 
+    pub(crate) fn append_file_chunk(&mut self, event: Event) -> Result<AppendOutcome, LogError> {
+        match &mut self.backend {
+            Backend::Indexed(repo) => repo.append_file_chunk(&event),
+            Backend::Legacy(log) => log.append_durable(event),
+        }
+    }
     pub fn append_durable(&mut self, event: Event) -> Result<AppendOutcome, LogError> {
         match &mut self.backend {
             Backend::Legacy(log) => log.append_durable(event),
@@ -485,6 +491,17 @@ impl PersistentEventLog {
                 Ok(repository.apply_profile_maintenance(token)?.dropped)
             }
         }
+    }
+    /// A small transfer fits in a single cleanup transaction. Large transfers
+    /// use the durable retirement owner, including inline chunks from old profiles.
+    pub(crate) fn start_file_cleanup(&mut self, file: ConversationId) -> Result<bool, LogError> {
+        if let Backend::Indexed(repo) = &self.backend
+            && repo.count(&file)? > 64
+        {
+            return repo.retire_attachment(file);
+        }
+        self.drop_conversation(&file)?;
+        Ok(false)
     }
     pub fn drop_conversation(&mut self, conversation: &ConversationId) -> Result<usize, LogError> {
         match &mut self.backend {

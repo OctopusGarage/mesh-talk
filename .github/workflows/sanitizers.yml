@@ -9,15 +9,12 @@ name: Sanitizers
 # fix from here, so the app is deliberately excluded.
 #
 # Run on PRs targeting main so branch protection can require this memory-safety
-# check before merge. Run again on main so the README badge reflects the merged
-# code; keep the weekly run to catch toolchain and dependency drift.
+# check before merge. Weekly execution checks for toolchain and dependency drift.
 # ASan needs the nightly toolchain + `-Z build-std` (a full std rebuild).
 on:
   merge_group:
     types: [checks_requested]
   pull_request:
-    branches: [main]
-  push:
     branches: [main]
   schedule:
     - cron: "0 6 * * 1" # Mondays 06:00 UTC
@@ -46,10 +43,35 @@ concurrency:
 
 jobs:
   scope:
-    uses: ./.github/workflows/ci-scope.yml
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      full: ${{ steps.scope.outputs.full }}
+      source: ${{ steps.evidence.outcome == 'success' && steps.evidence.outputs.source || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: scope
+        uses: ./.github/actions/ci-scope
+        with:
+          full: auto
+      - id: evidence
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.forced && !github.event.created && steps.scope.outputs.full == 'true' && vars.MAIN_CI_REUSE != 'off'
+        continue-on-error: true
+        env:
+          PUSH_BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+          REUSE_MODE: ${{ vars.MAIN_CI_REUSE }}
+        run: node scripts/ci/verified-asan-results.mjs
 
   cohort:
-    if: needs.scope.outputs.full == 'true'
+    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.source == ''
     needs: [scope]
     name: Build ASan test archive
     runs-on: ubuntu-latest
@@ -133,7 +155,7 @@ jobs:
           retention-days: 1
 
   shards:
-    if: needs.scope.outputs.full == 'true'
+    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.source == ''
     name: ASan core shard (${{ matrix.shard }}/8)
     needs: [cohort, scope]
     runs-on: ubuntu-latest
@@ -198,6 +220,7 @@ jobs:
       MESH_ASAN_PRODUCER_ATTEMPT: ${{ needs.cohort.outputs.producer_attempt }}
       MESH_ASAN_ARCHIVE_SHA256: ${{ needs.cohort.outputs.archive_sha256 }}
       MESH_ASAN_MANIFEST_SHA256: ${{ needs.cohort.outputs.manifest_sha256 }}
+      VERIFIED_SOURCE: ${{ needs.scope.outputs.source }}
       MESH_ASAN_SHARDS_RESULT: ${{ needs.shards.result }}
       MESH_ASAN_BUILD_RESULT: ${{ needs.cohort.result }}
     steps:
@@ -211,15 +234,49 @@ jobs:
           full: ${{ needs.scope.outputs.full }}
           upstream_result: ${{ needs.scope.result }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' }}
         with:
           node-version: 22
       - name: Download this attempt's ASan evidence
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' }}
         uses: actions/download-artifact@v8
         with:
           pattern: asan-${{ github.sha }}-${{ github.run_id }}-*-shard-*
           path: tmp/asan-union
       - name: Verify every actual shard and complete exact-source union
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' }}
         run: node scripts/ci/asan.mjs verify tmp/asan-union
+
+      - name: Verified asan for PR ${{ github.event.pull_request.number }} at ${{ github.sha }}
+        if: ${{ steps.scope.outputs.full == 'true' && github.event_name == 'pull_request' && env.VERIFIED_SOURCE == '' }}
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Accept verified PR sanitizer results
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE != '' }}
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          test "$EVENT" = push
+          test "$GITHUB_REF" = refs/heads/main
+          test "$MESH_ASAN_BUILD_RESULT" = skipped
+          test "$MESH_ASAN_SHARDS_RESULT" = skipped
+          echo "Full ASan union and eight instrumentation controls passed on $VERIFIED_SOURCE." >> "$GITHUB_STEP_SUMMARY"
+
+  reuse-audit:
+    name: Observe recent main ASan comparisons
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 22
+      - name: Compare retained PR evidence with independent main executions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: timeout 5m node scripts/ci/asan-reuse-audit.mjs >> "$GITHUB_STEP_SUMMARY"

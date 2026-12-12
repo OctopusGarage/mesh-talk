@@ -152,3 +152,31 @@ it("rejects duplicate URLs and enforces the limit without blocking replacement a
   expect(registry.find(sources[0].url)).toBeUndefined();
   expect(registry.find(replacement.url)).toEqual(replacement);
 });
+
+it("keeps validated icon and library caches independent and clears both on unsubscribe", async () => {
+  invoke.mockResolvedValueOnce([source]).mockResolvedValueOnce([]);
+  await render("alice");
+  const sha256 = "a".repeat(64);
+  const icon = {
+    id: "team.icons",
+    name: "Team",
+    version: "1.0.0",
+    kind: "app-icon" as const,
+    description: "",
+    file: `packs/team.icons/1.0.0/${sha256}.zip`,
+    sha256,
+    bytes: 100,
+    apps: ["mesh-talk"],
+    rightsStatus: "documented" as const,
+  };
+  registry.cache(source, [icon], 20, "app-icon");
+  registry.cache(source, [], 30);
+  expect(registry.cached(source, "app-icon")).toEqual({
+    entries: [icon],
+    checkedAt: 20,
+  });
+  expect(registry.cached(source)).toEqual({ entries: [], checkedAt: 30 });
+  await act(async () => registry.remove(source));
+  expect(registry.cached(source, "app-icon")).toEqual({ entries: [] });
+  expect(registry.cached(source)).toEqual({ entries: [] });
+});

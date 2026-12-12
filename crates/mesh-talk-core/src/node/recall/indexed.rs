@@ -15,6 +15,11 @@ use crate::{
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{path::Path, sync::Arc};
 const SCHEMA: &str = "CREATE TABLE recall_marks(conversation BLOB NOT NULL CHECK(length(conversation)=32),target BLOB NOT NULL CHECK(length(target)=32),clock BLOB NOT NULL CHECK(length(clock)=8),PRIMARY KEY(conversation,target)) WITHOUT ROWID;";
+const WITHDRAWALS: &str = "
+CREATE TABLE plain_recall_dispatch(file BLOB PRIMARY KEY CHECK(length(file)=32),expiry INTEGER NOT NULL) WITHOUT ROWID;
+CREATE INDEX plain_recall_dispatch_expiry ON plain_recall_dispatch(expiry,file);
+CREATE TABLE plain_recall_receipts(file BLOB NOT NULL REFERENCES plain_recall_dispatch(file) ON DELETE CASCADE,relay BLOB NOT NULL CHECK(length(relay)=32),PRIMARY KEY(file,relay)) WITHOUT ROWID;
+";
 pub(crate) struct IndexedRecallLog {
     source: PublishedHistorySource,
     revision: u64,
@@ -45,7 +50,16 @@ impl IndexedRecallLog {
             if !present && !imported {
                 c.execute_batch(SCHEMA)?;
             }
-            manifest::validate_ddl(c, SCHEMA)
+            let withdrawals: bool = c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='plain_recall_dispatch')",
+                [],
+                |row| row.get(0),
+            )?;
+            if !withdrawals {
+                c.execute_batch(WITHDRAWALS)?;
+            }
+            manifest::validate_ddl(c, SCHEMA)?;
+            manifest::validate_ddl(c, WITHDRAWALS)
         })?;
         let source = PublishedHistorySource::open(
             profile,
@@ -111,6 +125,100 @@ impl IndexedRecallLog {
             )
         })?;
         self.revision += u64::from(inserted);
+        Ok(())
+    }
+
+    pub(crate) fn record_owned(
+        &mut self,
+        conversation: ConversationId,
+        target: EventId,
+        wall_clock: u64,
+    ) -> Result<(), LogError> {
+        self.source.check_write()?;
+        let inserted = self.source.profile().database().transaction(|c| {
+            let inserted = Self::install_on(c, &RecallMark { conversation, target, wall_clock })?;
+            let body: Option<Vec<u8>> = c.prepare_cached(
+                "SELECT b.plaintext FROM transcript_rows r JOIN transcript_bodies b ON b.ordinal=r.ordinal WHERE r.kind=?1 AND r.conversation=?2 AND r.row_key=?3",
+            )?.query_row(
+                params![crate::node::transcript_repository::FILES, conversation.as_bytes().as_slice(), target.as_bytes().as_slice()],
+                |row| row.get(0),
+            ).optional()?;
+            if let Some(body) = body
+                && let Some(manifest) = crate::node::files::validated_manifest(&body)
+                    .filter(|value| value.uses_verified_ranges())
+            {
+                let horizon = wall_clock.saturating_add(crate::postoffice::plain_custody::MAX_AGE_MS);
+                let expiry = crate::expiry::deadline(&body).map_or(horizon, |deadline| deadline.min(horizon));
+                if expiry > crate::node::node::now_millis() {
+                    let expiry = i64::try_from(expiry).map_err(|_| LogError::RepositoryCounterExhausted)?;
+                    c.execute(
+                        "INSERT OR IGNORE INTO plain_recall_dispatch VALUES(?1,?2)",
+                        params![manifest.file_conv().as_bytes().as_slice(), expiry],
+                    )?;
+                }
+            }
+            Ok(inserted)
+        })?;
+        self.note_committed(usize::from(inserted));
+        Ok(())
+    }
+
+    pub(super) fn withdrawals_for(
+        &self,
+        relay: &[u8; 32],
+        now: u64,
+    ) -> Result<Vec<(ConversationId, u64)>, LogError> {
+        let now = i64::try_from(now).map_err(|_| LogError::RepositoryCounterExhausted)?;
+        self.source.profile().database().read(|c| {
+            let mut statement = c.prepare_cached(
+                "SELECT d.file,d.expiry FROM plain_recall_dispatch d WHERE d.expiry>?1 AND NOT EXISTS(SELECT 1 FROM plain_recall_receipts a WHERE a.file=d.file AND a.relay=?2) ORDER BY d.expiry,d.file LIMIT 8",
+            )?;
+            let mut rows = statement.query(params![now, relay.as_slice()])?;
+            let mut pending = Vec::new();
+            while let Some(row) = rows.next()? {
+                let file: Vec<u8> = row.get(0)?;
+                let expiry: i64 = row.get(1)?;
+                pending.push((
+                    ConversationId::new(file.try_into().map_err(|_| LogError::CorruptFile("invalid plain recall file".into()))?),
+                    u64::try_from(expiry).map_err(|_| LogError::CorruptFile("invalid plain recall expiry".into()))?,
+                ));
+            }
+            Ok(pending)
+        })
+    }
+
+    pub(super) fn acknowledge_withdrawal(
+        &self,
+        file: ConversationId,
+        relay: &[u8; 32],
+    ) -> Result<(), LogError> {
+        self.source.profile().database().transaction(|c| {
+            c.execute(
+                "INSERT OR IGNORE INTO plain_recall_receipts SELECT file,?2 FROM plain_recall_dispatch WHERE file=?1",
+                params![file.as_bytes().as_slice(), relay.as_slice()],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub(super) fn expire_withdrawals(&self, now: u64) -> Result<(), LogError> {
+        let now = i64::try_from(now).map_err(|_| LogError::RepositoryCounterExhausted)?;
+        let database = self.source.profile().database();
+        let expired: bool = database.read(|c| {
+            Ok(c.prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM plain_recall_dispatch WHERE expiry<=?1)",
+            )?
+            .query_row([now], |row| row.get(0))?)
+        })?;
+        if expired {
+            database.transaction(|c| {
+                c.execute(
+                    "DELETE FROM plain_recall_dispatch WHERE file IN (SELECT file FROM plain_recall_dispatch WHERE expiry<=?1 ORDER BY expiry,file LIMIT 16)",
+                    [now],
+                )?;
+                Ok(())
+            })?;
+        }
         Ok(())
     }
     pub(crate) fn contains(

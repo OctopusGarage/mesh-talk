@@ -1,10 +1,13 @@
-import { useEffect, useMemo, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import {
   fetchMarketplace,
   type CatalogEntry,
+  type CatalogSection,
   type MarketplaceSource,
 } from "@/lib/marketplace";
 import { useMarketplaceSources } from "@/lib/marketplaceSources";
+
+import { usePacks } from "@/store/packs";
 
 interface CatalogState {
   entries: CatalogEntry[];
@@ -16,15 +19,19 @@ export function usePackMarketplaces(
   owner?: string,
   account?: string,
   session?: string,
+  section: CatalogSection = "packs",
 ) {
   const registry = useMarketplaceSources(owner, session);
-  const scope = JSON.stringify([account, session]);
+  const scope = JSON.stringify([account, session, section]);
   const cached = useMemo(
     () =>
       new Map(
-        registry.sources.map((source) => [source.id, registry.cached(source)]),
+        registry.sources.map((source) => [
+          source.id,
+          registry.cached(source, section),
+        ]),
       ),
-    [registry],
+    [registry, section],
   );
   const [result, setResult] = useState<{
     registry: typeof registry;
@@ -55,17 +62,21 @@ export function usePackMarketplaces(
     };
     const load = async (source: MarketplaceSource) => {
       try {
-        const entries = await fetchMarketplace(source, controller.signal);
+        const entries = await fetchMarketplace(
+          source,
+          controller.signal,
+          section,
+        );
         if (!controller.signal.aborted && registry.current(source)) {
           const checkedAt = Date.now();
-          registry.cache(source, entries, checkedAt);
+          registry.cache(source, entries, checkedAt, section);
           publish({ id: source.id, catalog: { entries, checkedAt } });
         }
       } catch {
         if (!controller.signal.aborted && registry.current(source))
           publish({
             id: source.id,
-            catalog: { ...registry.cached(source), failed: true },
+            catalog: { ...registry.cached(source, section), failed: true },
           });
       }
     };
@@ -80,7 +91,7 @@ export function usePackMarketplaces(
       })(),
     ]).then(() => publish());
     return () => controller.abort();
-  }, [registry, retry, scope]);
+  }, [registry, retry, scope, section]);
 
   return {
     registry,
@@ -99,3 +110,32 @@ export function usePackMarketplaces(
       cached.get(source.id) ?? { entries: [] },
   };
 }
+
+export const MarketplaceSourceFilter = createContext<
+  readonly [string, (id: string) => void] | null
+>(null);
+
+export function useMarketplaceBrowser(section: CatalogSection = "packs") {
+  const scope = usePacks((state) => state.scope);
+  const market = usePackMarketplaces(
+    scope?.owner,
+    scope?.account,
+    scope?.session,
+    section,
+  );
+  const localFilter = useState("");
+  const sharedFilter = useContext(MarketplaceSourceFilter);
+  const [requested, setFilter] = sharedFilter ?? localFilter;
+  // Keep the filter while a remounted category is loading its source registry.
+  const filter =
+    market.registry.loaded &&
+    !market.registry.sources.some((source) => source.id === requested)
+      ? ""
+      : requested;
+  const visible = market.registry.sources.filter(
+    (source) => !filter || source.id === filter,
+  );
+  return { ...market, scope, section, filter, setFilter, visible };
+}
+
+export type MarketplaceBrowser = ReturnType<typeof useMarketplaceBrowser>;

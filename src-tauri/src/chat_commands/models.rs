@@ -53,6 +53,7 @@ impl From<mesh_talk_core::discovery::PeerRecord> for PeerInfo {
 /// render inline media (image/video) or a file card, and read/save bytes by `file_conv`.
 #[derive(Serialize)]
 pub struct HistoryFileInfo {
+    pub transfer_mode: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub image_dimensions: Option<[u32; 2]>,
     pub file_conv: String, // hex — pass to read_file/save_file
@@ -62,9 +63,21 @@ pub struct HistoryFileInfo {
     pub media: bool, // inline media (media button) vs attachment (attach button), by intent
 }
 
+use mesh_talk_core::node::{CallOutcome, CallSummary};
+
+pub(super) fn attachment_wire_mode(mode: mesh_talk_core::file::TransferMode) -> &'static str {
+    match mode {
+        mesh_talk_core::file::TransferMode::Encrypted => "encrypted",
+        mesh_talk_core::file::TransferMode::Raw => "raw",
+        mesh_talk_core::file::TransferMode::PlainTcp => "plainTcp",
+    }
+}
+
 /// One merged history line (sent or received) for display.
 #[derive(Serialize)]
 pub struct HistoryItem {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub call: Option<CallSummary>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub received_via: Option<mesh_talk_core::node::ReceivedVia>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -83,6 +96,79 @@ pub struct HistoryItem {
     pub sticker: Option<String>,  // animated-sticker id when this message is a sticker
 }
 
+impl HistoryItem {
+    pub(crate) fn account_history(
+        node: &mesh_talk_core::node::Node,
+        account: &str,
+        limit: usize,
+        since_ms: Option<u64>,
+    ) -> Result<Vec<Self>, crate::commands::CommandError> {
+        let limit = limit.min(500);
+        let mut rows: Vec<_> = node
+            .account_history_since(account, limit, since_ms)?
+            .into_iter()
+            .map(HistoryItem::from)
+            .collect();
+        let mut calls = std::collections::BTreeMap::<String, (u8, u64, CallSummary)>::new();
+        for doc in node.recent_call_documents(account, limit, since_ms.unwrap_or(0))? {
+            let mesh_talk_core::node::AccountDocumentKey::CallHistory {
+                started_ms,
+                call_id,
+                ..
+            } = &doc.meta.key
+            else {
+                continue;
+            };
+            let Ok(mut call) = serde_json::from_slice::<CallSummary>(doc.payload()) else {
+                continue;
+            };
+            call.call_id.clone_from(call_id);
+            // A losing device can fail capture before another sibling answers.
+            // Prefer an observed connection over a setup failure for the same call.
+            let priority = match call.outcome {
+                CallOutcome::Completed => 3,
+                CallOutcome::Interrupted if call.seconds.is_some() => 2,
+                CallOutcome::Interrupted => 1,
+                CallOutcome::Failed => 0,
+            };
+            if calls
+                .get(call_id)
+                .is_none_or(|previous| priority > previous.0)
+            {
+                calls.insert(call_id.clone(), (priority, *started_ms, call));
+            }
+        }
+        for (_, started_ms, call) in calls.into_values() {
+            let index = rows
+                .iter()
+                .position(|row| row.wall_clock > started_ms)
+                .unwrap_or(rows.len());
+            rows.insert(
+                index,
+                HistoryItem {
+                    from_me: call.outgoing,
+                    call: Some(call),
+                    wall_clock: started_ms,
+                    id: None,
+                    who: account.to_owned(),
+                    text: String::new(),
+                    received_via: None,
+                    file_message_aliases: vec![],
+                    protection: None,
+                    expires_at_ms: None,
+                    reply_to: None,
+                    file: None,
+                    recalled: false,
+                    recalled_text: None,
+                    sticker: None,
+                },
+            );
+        }
+        rows.drain(..rows.len().saturating_sub(limit));
+        Ok(rows)
+    }
+}
+
 impl From<mesh_talk_core::node::HistoryEntry> for HistoryItem {
     fn from(h: mesh_talk_core::node::HistoryEntry) -> Self {
         // A sent entry whose event isn't yet in the log gets the all-zero sentinel id; surface
@@ -94,6 +180,7 @@ impl From<mesh_talk_core::node::HistoryEntry> for HistoryItem {
             Some(hex::encode(h.id.as_bytes()))
         };
         HistoryItem {
+            call: None,
             received_via: if h.from_me { None } else { h.received_via },
             file_message_aliases: h
                 .file_message_aliases
@@ -113,6 +200,7 @@ impl From<mesh_talk_core::node::HistoryEntry> for HistoryItem {
             wall_clock: h.wall_clock,
             reply_to: h.reply_to.map(|id| hex::encode(id.as_bytes())),
             file: h.file.map(|f| HistoryFileInfo {
+                transfer_mode: attachment_wire_mode(f.transfer_mode),
                 image_dimensions: f.image_dimensions,
                 file_conv: hex::encode(f.file_conv.as_bytes()),
                 name: if h.protection.is_some() {
@@ -221,6 +309,70 @@ mod tests {
     use super::*;
     use mesh_talk_core::channel::HistoryPolicy;
     #[test]
+    fn account_history_projects_call_outcomes_in_time_order_and_respects_bounds() {
+        use mesh_talk_core::{
+            identity::{account::Account, device::DeviceIdentity},
+            node::{AccountDocumentKey, Node},
+        };
+        let root = tempfile::tempdir().unwrap();
+        let node = Node::open_with_account(
+            DeviceIdentity::generate(),
+            Account::generate(),
+            Default::default(),
+            tokio::sync::mpsc::unbounded_channel().0,
+            tokio::sync::mpsc::unbounded_channel().0,
+            tokio::sync::mpsc::unbounded_channel().0,
+            &root.path().join("messages.log"),
+            &root.path().join("sent.log"),
+            "pw",
+        )
+        .unwrap();
+        let peer = "a".repeat(32);
+        for (started_ms, call_id, outcome, seconds) in [
+            (10, "z-old", "failed", None),
+            (20, "a-connected", "completed", Some(8)),
+            (21, "a-connected", "failed", None),
+            (30, "middle", "interrupted", Some(3)),
+            (40, "latest", "interrupted", None),
+        ] {
+            let payload = serde_json::json!({
+                "outgoing": true, "video": false, "outcome": outcome, "seconds": seconds
+            });
+            node.put_account_document_if(
+                AccountDocumentKey::CallHistory {
+                    floor: None,
+                    peer_account: peer.clone(),
+                    started_ms,
+                    call_id: call_id.into(),
+                },
+                serde_json::to_vec(&payload).unwrap(),
+                None,
+                |commit| commit(),
+            )
+            .unwrap();
+        }
+        let rows = HistoryItem::account_history(&node, &peer, 500, None).unwrap();
+        assert_eq!(
+            rows.iter().map(|r| r.wall_clock).collect::<Vec<_>>(),
+            [10, 20, 30, 40]
+        );
+        let row = serde_json::to_value(&rows[1]).unwrap();
+        assert_eq!(row["call"]["call_id"], "a-connected");
+        assert_eq!(row["call"]["outcome"], "completed");
+        assert_eq!(row["call"]["seconds"], 8);
+        assert_eq!(row["from_me"], true);
+        assert_eq!(row["who"], peer);
+        let latest = HistoryItem::account_history(&node, &peer, 1, Some(30)).unwrap();
+        assert_eq!(latest.len(), 1);
+        assert_eq!(latest[0].wall_clock, 40);
+        assert!(
+            HistoryItem::account_history(&node, &peer, 500, Some(41))
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
     fn membership_metadata_serializes_each_history_policy() {
         for (policy, expected) in [
             (HistoryPolicy::Off, "off"),
@@ -294,6 +446,7 @@ mod protected_projection_tests {
             wall_clock: 1,
             reply_to: None,
             file: Some(mesh_talk_core::node::FileHistoryInfo {
+                transfer_mode: mesh_talk_core::file::TransferMode::Encrypted,
                 image_dimensions: None,
                 file_conv: mesh_talk_core::eventlog::ConversationId::new([2; 32]),
                 name: "sensitive-private-image.png".into(),

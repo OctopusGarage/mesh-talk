@@ -23,9 +23,27 @@ pub(super) fn initialize_on(c: &Connection) -> Result<(), LogError> {
 }
 
 impl IndexedFileBook {
+    pub(crate) fn custody_dispatch_status(
+        &self,
+        file: ConversationId,
+        author: &crate::eventlog::Author,
+    ) -> Result<(bool, Option<EventId>), LogError> {
+        self.profile.database().read(|c| {
+            self.check(c)?;
+            let (confirmed, outgoing): (bool, Option<Vec<u8>>) = c.prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM file_book_offers o JOIN file_book_custody_dispatch d ON d.account=o.account AND d.ordinal=o.ordinal WHERE o.account=CAST(?1 AS BLOB) AND o.file=CAST(?2 AS BLOB)),
+                        (SELECT event FROM file_book_offers WHERE account=CAST(?1 AS BLOB) AND file=CAST(?2 AS BLOB) AND author=CAST(?3 AS BLOB) ORDER BY ordinal LIMIT 1)",
+            )?.query_row(params![self.account.as_slice(), file.as_bytes().as_slice(), author.ed25519_pub().as_slice()], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            let outgoing = outgoing.map(|id| {
+                id.try_into().map(EventId::new).map_err(|_| LogError::IncompatibleEventSchema)
+            }).transpose()?;
+            Ok((confirmed, outgoing))
+        })
+    }
+
     /// A previous dispatch for this exact demand was durably accepted. This
     /// fact grants no access and makes no assertion about current remote bytes.
-    pub(crate) fn group_custody_settled(
+    pub(crate) fn attachment_custody_settled(
         &self,
         file: ConversationId,
         manifest: EventId,
@@ -41,14 +59,14 @@ impl IndexedFileBook {
 
     /// Called by the serialized producer only after actual upload and HAVE.
     /// Repeating a settled token performs no write transaction.
-    pub(crate) fn settle_group_custody(
+    pub(crate) fn settle_attachment_custody(
         &self,
         file: ConversationId,
         manifest: EventId,
         recipient: &PublicIdentity,
         demand: Option<EventId>,
     ) -> Result<bool, LogError> {
-        if self.group_custody_settled(file, manifest, recipient, demand)? {
+        if self.attachment_custody_settled(file, manifest, recipient, demand)? {
             return Ok(true);
         }
         if !self.has_manifest_event(file, manifest)? {

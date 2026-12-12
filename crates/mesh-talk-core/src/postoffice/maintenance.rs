@@ -245,10 +245,20 @@ impl IndexedPostOffice {
                     Instant::now()
                         .checked_add(Duration::from_secs(utc.saturating_sub(now).min(86_400)))
                 });
-                let deadline = match (expiry, profile.federation_cancellations().next_deadline()) {
-                    (Some(a), Some(b)) => Some(a.min(b)),
-                    (a, b) => a.or(b),
-                };
+                let now_ms = super::plain_custody::unix_ms();
+                let plain_expiry = self.state.plain.maintain(now_ms)?.and_then(|utc| {
+                    Instant::now().checked_add(Duration::from_millis(
+                        utc.saturating_sub(now_ms).min(86_400_000),
+                    ))
+                });
+                let deadline = [
+                    expiry,
+                    plain_expiry,
+                    profile.federation_cancellations().next_deadline(),
+                ]
+                .into_iter()
+                .flatten()
+                .min();
                 Ok::<_, LogError>((pending, deadline))
             })();
             let (pending, deadline) = match slice {

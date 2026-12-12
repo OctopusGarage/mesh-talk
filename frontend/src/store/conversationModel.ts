@@ -21,6 +21,7 @@ export type SearchTarget =
     };
 
 export interface ChatMessage {
+  call?: import("@/lib/types").CallSummary;
   /** Group publication presentation; never an ordinary message or delivery receipt. */
   announcement?: import("@/lib/types").ChannelMetadataValue;
   fileMessageAliases?: string[];
@@ -56,6 +57,7 @@ export interface ChatMessage {
   recalledText?: string | null; // our own recalled text, for "re-edit"
   sticker?: string | null; // animated-sticker id when this message is a sticker
   file?: {
+    transferMode?: import("@/lib/types").AttachmentPayloadMode;
     imageDimensions?: [number, number];
     name: string;
     size: number;
@@ -87,6 +89,7 @@ export type SendPayload =
       media: boolean;
       /** Selected sticker bytes retain their display metadata before manifest hydration. */
       stickerMedia?: { name: string; size: number; mime: string };
+      transferMode?: import("@/lib/types").AttachmentTransferMode;
       expiresAtMs?: number | null;
       protection?: import("@/lib/types").MessageProtection | null;
     };

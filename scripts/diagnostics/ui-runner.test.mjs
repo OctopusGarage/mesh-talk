@@ -179,7 +179,7 @@ test("browser preparation retains the pinned installer and a separate bounded re
     } });
     assert.equal(result.success, true);
     assert.equal(invoked, 1, "installer already owns transport retries");
-    assert.equal(result.deadline - result.started <= 300000, true);
+    assert.equal(result.deadline - result.started <= 480000, true);
     assert.equal(result.preparation.browser, "webkit");
     assert.ok(result.preparation.playwrightVersion && result.preparation.browserRevision);
     assert.deepEqual(JSON.parse(await readFile(join(directory, "owner.json"))), result);

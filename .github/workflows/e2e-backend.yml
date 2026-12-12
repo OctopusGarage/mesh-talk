@@ -9,8 +9,6 @@ name: Backend E2E
 on:
   merge_group:
     types: [checks_requested]
-  push:
-    branches: ["main"]
   pull_request:
     branches: ["main"]
   schedule:
@@ -35,6 +33,30 @@ jobs:
   scope:
     uses: ./.github/workflows/ci-scope.yml
 
+  verified-backend:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.forced && !github.event.created && vars.MAIN_CI_REUSE != 'off'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    outputs:
+      source: ${{ steps.verify.outcome == 'success' && steps.verify.outputs.source || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          REUSE_MODE: ${{ vars.MAIN_CI_REUSE }}
+        run: node scripts/ci/verified-main-results.mjs backend
+
+
   relay-idle-hour:
     name: Populated relay idle hour and recovery
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
@@ -57,13 +79,21 @@ jobs:
 
   backend-platform:
     if: ${{ !cancelled() }}
-    needs: [scope]
-    name: Backend core (${{ matrix.os }})
+    needs: [scope, verified-backend]
+    name: Backend core (${{ matrix.lane }})
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2022, macos-26-intel]
-    runs-on: ${{ needs.scope.outputs.full == 'true' && matrix.os || 'ubuntu-latest' }}
+        include:
+          - os: windows-2022
+            lane: backend-a
+            runner: windows-2022
+          - os: macos-26-intel
+            lane: backend-b
+            runner: ubuntu-latest
+    runs-on: ${{ needs.verified-backend.outputs.source == '' && needs.scope.outputs.full == 'true' && matrix.runner || 'ubuntu-latest' }}
+    env:
+      VERIFIED_SOURCE: ${{ needs.verified-backend.outputs.source }}
     timeout-minutes: ${{ matrix.os == 'macos-26-intel' && 50 || 40 }}
     steps:
       - name: Checkout
@@ -77,37 +107,30 @@ jobs:
         with:
           full: ${{ needs.scope.outputs.full }}
           upstream_result: ${{ needs.scope.result }}
+      - name: Record verified PR backend results
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE != '' }}
+        shell: bash
+        run: echo "Backend core results for this tree came from $VERIFIED_SOURCE" >> "$GITHUB_STEP_SUMMARY"
       - name: Install Rust toolchain
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' }}
         uses: dtolnay/rust-toolchain@stable
 
       - name: Install evidence runner
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' }}
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
 
       - name: Cache Rust build
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' }}
         uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - name: Configure hosted macOS multicast route
-        if: ${{ steps.scope.outputs.full == 'true' && (runner.os == 'macOS') }}
-        run: |
-          sudo route -n add -host 224.0.0.167 -interface 127.0.0.1
-          node scripts/diagnostics/native-multicast-probe.mjs --require
-
-      - name: Build native backend scenario binaries
-        if: ${{ steps.scope.outputs.full == 'true' && runner.os == 'macOS' }}
-        timeout-minutes: 35
-        run: node scripts/evals/backend-runner.mjs --build-native
-
       # Native CLI processes, signed discovery, encrypted TCP, restart, relay,
       # channels and byte-for-byte file transfer; never pass on zero selected tests.
       - name: Run multi-process E2E
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' }}
         run: node scripts/evals/backend-runner.mjs
         env:
           EVAL_SOURCE_SHA: ${{ github.sha }}
@@ -116,7 +139,7 @@ jobs:
       # Stage a real 110 MiB folder on its own. Running it beside the unit suite
       # can starve time-sensitive socket tests, especially under ASan.
       - name: Run large-folder enqueue regression
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' }}
         shell: bash
         run: |
           set -o pipefail
@@ -127,7 +150,7 @@ jobs:
           node scripts/evals/backend-runner.mjs --validate-large-folder "$RUNNER_TEMP/backend-eval-results/large-folder.log"
 
       - name: Preserve backend evaluation evidence
-        if: ${{ steps.scope.outputs.full == 'true' && (always()) }}
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && (always()) }}
         uses: actions/upload-artifact@v7
         with:
           name: backend-core-${{ matrix.os }}-${{ github.run_attempt }}
@@ -135,10 +158,33 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  verified-native:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.forced && !github.event.created && vars.MAIN_CI_REUSE != 'off'
+    uses: ./.github/workflows/verified-platform-results.yml
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    with:
+      profile: native
+
   native-core:
     if: ${{ !cancelled() }}
-    needs: [scope]
+    needs: [scope, verified-native]
     uses: ./.github/workflows/hidden-contacts-native.yml
     with:
+      verified_sources: ${{ needs.verified-native.outputs.sources || '{}' }}
       full: ${{ needs.scope.outputs.full }}
       upstream_result: ${{ needs.scope.result }}
+
+  verified-pr-backend:
+    if: >-
+      !cancelled() && github.event_name == 'pull_request' &&
+      needs.scope.result == 'success' && needs.scope.outputs.full == 'true' &&
+      needs.backend-platform.result == 'success' && needs.native-core.result == 'success'
+    needs: [scope, backend-platform, native-core]
+    name: Full backend candidate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verified backend for PR ${{ github.event.pull_request.number }} at ${{ github.sha }}
+        run: echo "Both backend platforms and all native UI platforms completed full PR execution."

@@ -4,6 +4,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 
+import { useChat } from "./chat";
+import { acceptedCallHistory } from "./directCallHistory";
 import { observeCallPeerRoster, useCalls } from "./calls";
 import { useCallWhiteboard, WHITEBOARD_CHANNEL } from "./callWhiteboard";
 import { applyChatCallSignal, stopChatCalls } from "./chatRuntimeEffects";
@@ -1968,6 +1970,7 @@ describe("window sharing", () => {
       kind: "video",
       readyState: "live",
       stop: vi.fn(),
+      contentHint: "",
       getSettings: () => ({ displaySurface: surface }),
     });
     return {
@@ -1975,6 +1978,29 @@ describe("window sharing", () => {
       stream: { getTracks: () => [track], getVideoTracks: () => [track] },
     };
   }
+
+  it("stops the active window capture when the user locks the app", async () => {
+    const { useAppLock } = await import("./appLock");
+    await connectedVideo();
+    const { track, stream } = capture("window");
+    // Some capture implementations omit the optional encoding hint.
+    Reflect.deleteProperty(track, "contentHint");
+    vi.stubGlobal("navigator", {
+      mediaDevices: { getUserMedia, getDisplayMedia: async () => stream },
+    });
+    try {
+      await useCalls.getState().startWindowShare();
+      expect(useCalls.getState().sharedWindow).toBe(stream);
+      await useAppLock.getState().lock();
+      expect(track.stop).toHaveBeenCalledOnce();
+      expect(useCalls.getState()).toMatchObject({
+        phase: "idle",
+        sharedWindow: null,
+      });
+    } finally {
+      useAppLock.setState({ locked: false });
+    }
+  });
 
   it("restores the camera when the selected window ends", async () => {
     const { sender, camera } = await connectedVideo();
@@ -1985,6 +2011,7 @@ describe("window sharing", () => {
     });
 
     await useCalls.getState().startWindowShare();
+    expect(track.contentHint).toBe("detail");
     expect(getDisplayMedia).toHaveBeenCalledWith({
       video: { displaySurface: "window", frameRate: { max: 15 } },
       audio: false,
@@ -2013,6 +2040,22 @@ describe("window sharing", () => {
     expect(useCalls.getState().windowShareError).toBe("windowRequired");
   });
 
+  it("keeps video connected without opening capture on hosts without a system picker", async () => {
+    vi.stubGlobal("window", { __MESH_TALK_SYSTEM_WINDOW_PICKER__: false });
+    const { sender } = await connectedVideo();
+    const getDisplayMedia = vi.fn();
+    vi.stubGlobal("navigator", {
+      mediaDevices: { getUserMedia, getDisplayMedia },
+    });
+    await useCalls.getState().startWindowShare();
+    expect(useCalls.getState()).toMatchObject({
+      phase: "connected",
+      windowShareAvailable: false,
+    });
+    expect(getDisplayMedia).not.toHaveBeenCalled();
+    expect(sender.replaceTrack).not.toHaveBeenCalled();
+  });
+
   it("does not request capture if video was never negotiated for sending", async () => {
     const { sender } = await connectedVideo("inactive");
     const getDisplayMedia = vi.fn();
@@ -2025,13 +2068,17 @@ describe("window sharing", () => {
     expect(sender.replaceTrack).not.toHaveBeenCalled();
   });
 
-  it("preserves the active call when the picker rejects capture", async () => {
+  it.each([
+    ["NotAllowedError", "shareNotStarted"],
+    ["AbortError", "shareNotStarted"],
+    ["NotReadableError", "shareFailed"],
+  ])("preserves the active call after %s", async (name, expected) => {
     const { sender } = await connectedVideo();
     vi.stubGlobal("navigator", {
       mediaDevices: {
         getUserMedia,
         getDisplayMedia: async () => {
-          throw new DOMException("Denied", "NotAllowedError");
+          throw new DOMException("Capture failed", name);
         },
       },
     });
@@ -2041,7 +2088,7 @@ describe("window sharing", () => {
       phase: "connected",
       sharedWindow: null,
       windowShareBusy: false,
-      windowShareError: "shareFailed",
+      windowShareError: expected,
     });
   });
 
@@ -2246,7 +2293,10 @@ describe("call data-channel negotiation", () => {
 
   it("opens an ordered board for the account being called", async () => {
     const board = channel();
-    const create = vi.fn(() => board);
+    const negotiated = channel();
+    const create = vi.fn((_label: string, opts: RTCDataChannelInit) =>
+      opts.negotiated ? negotiated : board,
+    );
     vi.stubGlobal(
       "RTCPeerConnection",
       class extends FakePc {
@@ -2261,7 +2311,43 @@ describe("call data-channel negotiation", () => {
     expect(board.close).not.toHaveBeenCalled();
     stopChatCalls();
     expect(board.close).toHaveBeenCalledOnce();
+    expect(negotiated.close).toHaveBeenCalledOnce();
   });
+
+  it.each([2, undefined, 3])(
+    "selects only the answered reliable stream (%s)",
+    async (whiteboardStream) => {
+      const fallback = channel(),
+        reserved = channel();
+      class Outgoing extends FakePc {
+        createDataChannel(_label: string, options: RTCDataChannelInit) {
+          if (options.negotiated) {
+            expect(options).toEqual({ negotiated: true, id: 2, ordered: true });
+            return reserved;
+          }
+          return fallback;
+        }
+      }
+      vi.stubGlobal("RTCPeerConnection", Outgoing);
+      await useCalls.getState().startCall(target, false);
+      useCalls.getState().onSignal({
+        from: "bob-device",
+        payload: JSON.stringify({
+          kind: "answer",
+          callId: useCalls.getState().callId,
+          sdp: "ANSWER",
+          whiteboardStream,
+        }),
+      });
+      const [chosen, unused] =
+        whiteboardStream === 2 ? [reserved, fallback] : [fallback, reserved];
+      expect(unused.close).toHaveBeenCalledOnce();
+      expect(chosen.close).not.toHaveBeenCalled();
+      expect(useCallWhiteboard.getState().peerAccountId).toBe("bob");
+      useCalls.getState().hangup();
+      expect(chosen.close).toHaveBeenCalledOnce();
+    },
+  );
 
   it("rejects duplicate and retired incoming channels", async () => {
     let deliver!: (event: { channel: ReturnType<typeof channel> }) => void;
@@ -2318,5 +2404,160 @@ describe("call data-channel negotiation", () => {
     } finally {
       onSignal.mockRestore();
     }
+  });
+});
+
+it("records a connected incoming call once and excludes ringing time", async () => {
+  const previous = useChat.getState().myAccountId;
+  useChat.setState({ myAccountId: "self-account" });
+  const pc = new FakePc();
+  vi.stubGlobal(
+    "RTCPeerConnection",
+    class {
+      constructor() {
+        return pc;
+      }
+    },
+  );
+  const now = vi.spyOn(performance, "now");
+  const meta = { revision: 12, writer_device: "alice", content_hash: [1] };
+  invoke.mockResolvedValue(meta);
+  try {
+    useCalls
+      .getState()
+      .onSignal(offer("bob-device", "history-call", false), "bob-account");
+    await useCalls.getState().accept();
+    now.mockReturnValue(10000);
+    pc.connectionState = "connected";
+    pc.onconnectionstatechange?.();
+    now.mockReturnValue(15000);
+    pc.onconnectionstatechange?.();
+    now.mockReturnValue(18500);
+    useCalls.getState().hangup();
+    useCalls.getState().teardown();
+    await flush();
+    const writes = invoke.mock.calls
+      .filter(([cmd]) => cmd === "put_account_document")
+      .map(([, args]) => args);
+    expect(writes).toHaveLength(2);
+    expect(writes[0].key).toEqual(writes[1].key);
+    expect(writes[1]).toMatchObject({
+      owner: "alice",
+      expectedAccount: "self-account",
+      expected: meta,
+      key: { peer_account: "bob-account", call_id: "history-call" },
+    });
+    expect(JSON.parse(atob(writes[0].payloadBase64))).toMatchObject({
+      seconds: null,
+      outcome: "interrupted",
+    });
+    expect(JSON.parse(atob(writes[1].payloadBase64))).toEqual({
+      seconds: 8,
+      outcome: "completed",
+      outgoing: false,
+      video: false,
+    });
+  } finally {
+    now.mockRestore();
+    useChat.setState({ myAccountId: previous });
+  }
+});
+
+describe("call history write boundaries", () => {
+  const peer = { accountId: "bob" };
+  let previous: ReturnType<typeof useChat.getState>;
+  beforeEach(() => {
+    previous = useChat.getState();
+    useChat.setState({
+      myAccountId: "local-account",
+      active: { kind: "account", id: "bob", name: "Bob" },
+    });
+  });
+  afterEach(() => useChat.setState(previous));
+
+  it("skips withdrawn incoming offers and reports a failed outgoing setup without duration", async () => {
+    const reload = vi.fn().mockRejectedValue(new Error("reload unavailable"));
+    const setError = vi.fn();
+    useChat.setState({ reload, setError });
+    acceptedCallHistory("incoming", peer, false, false)!.end(false, true);
+    acceptedCallHistory("unknown", { accountId: null }, false, false)!.end(
+      true,
+      false,
+    );
+    expect(invoke).not.toHaveBeenCalledWith(
+      "put_account_document",
+      expect.anything(),
+    );
+    acceptedCallHistory("outgoing", peer, true, true)!.end(true, true);
+    await flush();
+    const writes = invoke.mock.calls.filter(
+      ([command]) => command === "put_account_document",
+    );
+    expect(writes).toHaveLength(1);
+    expect(JSON.parse(atob(writes[0][1].payloadBase64))).toEqual({
+      outgoing: true,
+      video: true,
+      seconds: null,
+      outcome: "failed",
+    });
+    expect(reload).toHaveBeenCalledOnce();
+    expect(setError).toHaveBeenCalledWith("reload unavailable");
+  });
+
+  it("reports a failed checkpoint and still saves an interrupted call", async () => {
+    const setError = vi.fn();
+    const reload = vi.fn().mockResolvedValue(true);
+    useChat.setState({ setError, reload });
+    invoke.mockRejectedValueOnce(new Error("storage unavailable"));
+    const history = acceptedCallHistory("interrupted", peer, true, false)!;
+    history.connected();
+    await flush();
+    expect(setError).toHaveBeenCalledWith("storage unavailable");
+    history.end(true, false);
+    await flush();
+    const writes = invoke.mock.calls.filter(
+      ([command]) => command === "put_account_document",
+    );
+    expect(writes).toHaveLength(2);
+    expect(writes[1][1].expected).toBeNull();
+    expect(JSON.parse(atob(writes[1][1].payloadBase64))).toMatchObject({
+      seconds: expect.any(Number),
+      outcome: "interrupted",
+    });
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it.each(["write", "reload"] as const)(
+    "keeps a late %s failure out of the next account",
+    async (operation) => {
+      let reject!: (error: Error) => void;
+      const held = new Promise<boolean>((_, fail) => {
+        reject = fail;
+      });
+      const reload = vi.fn(() => held);
+      const setError = vi.fn();
+      useChat.setState({ reload, setError });
+      if (operation === "write") invoke.mockReturnValueOnce(held);
+      acceptedCallHistory("retiring", peer, true, false)!.end(true, false);
+      await flush();
+      expect(invoke).toHaveBeenCalledOnce();
+      expect(reload).toHaveBeenCalledTimes(operation === "reload" ? 1 : 0);
+      useChat.setState({ myAccountId: "new-account" });
+      reject(new Error("old account failure"));
+      await flush();
+      expect(setError).not.toHaveBeenCalled();
+    },
+  );
+
+  it("retires queued writes on account switch", async () => {
+    const history = acceptedCallHistory("retired", peer, true, false)!;
+    history.connected();
+    useChat.setState({ myAccountId: "new-account" });
+    history.end(false, false);
+    await flush();
+    expect(invoke).not.toHaveBeenCalledWith(
+      "put_account_document",
+      expect.anything(),
+    );
   });
 });

@@ -13,6 +13,12 @@ export type Harness = {
   stats: (
     connectionIndex?: number,
   ) => Promise<Record<string, number | boolean | string>>;
+  history: () => Array<{
+    outgoing: boolean;
+    video: boolean;
+    outcome: string;
+    seconds: number | null;
+  }>;
   cleaned: () => boolean;
   neverCaptured: () => boolean;
   playback: () => { playing: boolean; videoTracks: number; players: number };
@@ -70,8 +76,17 @@ export async function prepareCallMedia(
           return new RTCSessionDescription({ type: description.type, sdp });
         }
       };
+      const callRows = new Map();
       window.__TAURI_INTERNALS__ = { invoke: async (command, args) => {
         if (command === 'call_ice_servers') return window.__getCallIceServers ? window.__getCallIceServers() : ${JSON.stringify(iceServers)};
+        if (command === 'put_account_document' && args.key.kind === 'call_history') {
+          const key = JSON.stringify(args.key);
+          const previous = callRows.get(key);
+          if ((args.expected?.revision ?? 0) !== (previous?.revision ?? 0)) throw new Error('stale call summary');
+          const revision = (previous?.revision ?? 0) + 1;
+          callRows.set(key, {revision, summary:JSON.parse(atob(args.payloadBase64))});
+          return {key:args.key, revision, writer_device:args.owner, content_hash:[revision]};
+        }
         if (command === 'send_call_signal') return window.__deliverCallSignal(args);
         if (command === 'initiate_privacy_contact') return null;
         throw new Error('Unexpected IPC: ' + command);
@@ -108,7 +123,8 @@ export async function prepareCallMedia(
         connectionWaiters: () => connectionWaiters,
         phase: () => useCalls.getState().phase,
         everConnected: () => everConnected,
-        signal: (from, payload) => useCalls.getState().onSignal({ from, payload }),
+        history: () => [...callRows.values()].map(row => row.summary),
+        signal: (from, payload) => useCalls.getState().onSignal({ from, payload }, from),
         start: (target, video = true, devices = [target]) => useCalls.getState().startCall({ name: target, accountId: target, deviceIds: devices }, video),
         accept: () => useCalls.getState().accept(),
         hangup: () => useCalls.getState().hangup(),

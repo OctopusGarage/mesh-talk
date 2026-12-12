@@ -20,7 +20,7 @@ pub(in crate::node) fn persist_action_recall_completion(
                     },
                 ) == reference.digest =>
         {
-            recalls.record(mark.conversation, mark.target, mark.wall_clock)
+            recalls.record_owned(mark.conversation, mark.target, mark.wall_clock)
         }
         (AccountGroupOperationKind::Recall, _) | (_, Some(_)) => Err(
             crate::eventlog::LogError::CorruptFile("recall completion binding changed".into()),
@@ -116,10 +116,10 @@ impl Node {
             })?;
         Ok(Some(MessageActionTarget {
             expires_at_ms: crate::expiry::deadline(plaintext),
-            protected_file: file
+            validated_file: file
                 .as_ref()
                 .and_then(|row| crate::node::files::validated_manifest(&row.plaintext))
-                .is_some_and(|manifest| manifest.protection().is_some()),
+                .is_some(),
             original,
         }))
     }

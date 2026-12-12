@@ -97,19 +97,45 @@ test(
   },
 );
 
-test("unrelated sources are a byte-for-byte no-op", async (t) => {
+test("unrelated sources keep original bytes and add a deterministic Ubuntu fallback source", async (t) => {
   const root = await fixture(t);
   const path = join(root, "etc/apt/sources.list.d/ubuntu.sources");
   const text =
     "Types: deb\nURIs: https://other.example/ubuntu/ https://mirror.example/ubuntu\nSuites: noble\nSigned-By: /keys/ubuntu.gpg\n";
   await writeFile(path, text);
-  const original = await stat(path);
+  assert.equal(
+    await prepareUbuntuAptSources({ root, env: hosted, platform: "linux" }),
+    1,
+  );
+  assert.equal(await readFile(path, "utf8"), text);
+  const fallback = join(root, "etc/apt/sources.list.d/mesh-talk-ubuntu.sources");
+  assert.match(await readFile(fallback, "utf8"), /^Types: deb\nURIs: https:\/\/mirrors\.ocf\.berkeley\.edu\/ubuntu\/\n/u);
   assert.equal(
     await prepareUbuntuAptSources({ root, env: hosted, platform: "linux" }),
     0,
   );
-  assert.equal(await readFile(path, "utf8"), text);
-  assert.equal((await stat(path)).ino, original.ino);
+});
+
+test("blocked third-party hosted sources are disabled before apt update and Ubuntu fallback stays deterministic", async (t) => {
+  const root = await fixture(t);
+  const blocked = join(root, "etc/apt/sources.list.d/microsoft-prod.list");
+  const disabled = `${blocked}.mesh-talk-disabled`;
+  await writeFile(
+    blocked,
+    "deb [arch=amd64 signed-by=/usr/share/keyrings/microsoft.gpg] https://packages.microsoft.com/ubuntu/26.04/prod resolute main\n",
+  );
+  assert.equal(
+    await prepareUbuntuAptSources({ root, env: hosted, platform: "linux" }),
+    2,
+  );
+  await assert.rejects(readFile(blocked, "utf8"), /ENOENT/);
+  assert.match(await readFile(disabled, "utf8"), /packages\.microsoft\.com/);
+  const fallback = join(root, "etc/apt/sources.list.d/mesh-talk-ubuntu.sources");
+  assert.match(await readFile(fallback, "utf8"), /^Types: deb\nURIs: https:\/\/mirrors\.ocf\.berkeley\.edu\/ubuntu\/\n/u);
+  assert.equal(
+    await prepareUbuntuAptSources({ root, env: hosted, platform: "linux" }),
+    0,
+  );
 });
 
 test(
@@ -336,16 +362,18 @@ test("unsafe or unsupported mirror-list references reject in both source formats
   }
 });
 
-test("only referenced mirror files are inspected or rewritten", async (t) => {
+test("unreferenced mirror-list files stay untouched while fallback sources are provisioned", async (t) => {
   const root = await fixture(t);
   const mirror = join(root, "etc/apt/apt-mirrors.txt");
   const rows = "http://azure.archive.ubuntu.com/ubuntu priority:1\n";
   await writeFile(mirror, rows);
   assert.equal(
     await prepareUbuntuAptSources({ root, env: hosted, platform: "linux" }),
-    0,
+    1,
   );
   assert.equal(await readFile(mirror, "utf8"), rows);
+  const fallback = join(root, "etc/apt/sources.list.d/mesh-talk-ubuntu.sources");
+  assert.match(await readFile(fallback, "utf8"), /^Types: deb\nURIs: https:\/\/mirrors\.ocf\.berkeley\.edu\/ubuntu\/\n/u);
 });
 
 test("a missing referenced mirror list rejects before a valid direct source is changed", async (t) => {

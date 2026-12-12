@@ -1,0 +1,38 @@
+{
+  "evaluator_prompt": "docs/evals/prompts/agent-contract-evaluator.md",
+  "cases": [
+    {
+      "id": "MT-WINDOW-SHARE-001",
+      "name": "present and read an application window during a direct call",
+      "subject_file": "frontend/src/features/chat/CallDialog.tsx",
+      "context_files": [
+        "frontend/src/store/calls.ts",
+        "frontend/e2e/call-media.spec.ts",
+        "docs/help/topics/calls.md",
+        "frontend/e2e/helpers/call-media-harness.ts",
+        "frontend/src/features/chat/CallDialog.test.ts",
+        "frontend/src/store/calls.test.ts",
+        "frontend/src/locales/en.json",
+        "frontend/src/locales/zh-Hans.json",
+        "frontend/src/store/appLock.ts",
+        "docs/platform-validation.md"
+      ],
+      "min_score": 0.85,
+      "scenario": "Review a one-to-one call from both participants’ perspectives. Compare source and user guidance with the rubric. Evaluate source evidence, distinguish simulated window media from real OS picker and desktop evidence, and identify actionable gaps.",
+      "rubric": [
+        "The viewer can enlarge the existing remote player without replacing its media, fit the whole frame or scroll at its decoded size, hide or restore the local preview, exit by keyboard, and retain call controls. A new call starts in compact view.",
+        "Voice callers learn how to share. Capture requires an eligible outgoing video track and a single window; cancellation or denied permission preserves the call and offers actionable neutral feedback.",
+        "Ending capture restores the camera; late capture after hangup is released. Browser assertions verify remote decoded window pixels, expansion and exit, and cleanup.",
+        "Product claims distinguish layout from transmitted resolution, system audio, real OS permissions, and real device validation."
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "call"
+        ],
+        "frontend/src/locales/zh-Hans.json": [
+          "call"
+        ]
+      }
+    }
+  ]
+}

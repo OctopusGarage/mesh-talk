@@ -630,6 +630,7 @@ export async function dispatchIntent(
                     clientId,
                     original.expiresAtMs,
                     original.protection,
+                    original.transferMode,
                   )
                 : chat.submitAccountGroupSticker(
                     owner,
@@ -730,6 +731,7 @@ export async function dispatchIntent(
           clientId,
           payload.expiresAtMs,
           payload.protection,
+          payload.transferMode,
         );
         accepted = {
           ...message,

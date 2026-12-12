@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>NSDockTilePlugIn</key>
+    <string>MeshTalkTile.docktileplugin</string>
     <key>NSCameraUsageDescription</key>
     <string>Mesh-Talk needs camera access for video calls and taking photos to send in chats.</string>
     <key>NSMicrophoneUsageDescription</key>

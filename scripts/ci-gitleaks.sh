@@ -50,4 +50,16 @@ if [[ "$reported_version" != "$version" ]]; then
     printf '%s\n' 'Unexpected Gitleaks version' >&2
     exit 1
 fi
+# Exercise the candidate ruleset with a generated, disposable positive control.
+# Use the historical RFC fixture path so a file-wide exception fails this check.
+probe="$stage/control/crates/mesh-talk-core/src/node/call"
+mkdir -p "$probe"
+printf 'password = "%s"\n' "$(openssl rand -hex 24)" > "$probe/member_media.rs"
+control_status=0
+config_path="$PWD/.gitleaks.toml"
+(cd "$stage/control" && "$scanner" dir . --config "$config_path" --redact --exit-code 42) || control_status=$?
+if [[ "$control_status" != 42 ]]; then
+    printf 'Scanner positive control failed (status %s)\n' "$control_status" >&2
+    exit 1
+fi
 "$scanner" git . --config .gitleaks.toml --redact -v

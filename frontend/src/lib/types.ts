@@ -1,4 +1,6 @@
 export type MessageProtection = "click" | "authenticate";
+export type AttachmentTransferMode = "encrypted" | "plainTcp";
+export type AttachmentPayloadMode = AttachmentTransferMode | "raw";
 
 // TypeScript mirrors of the Rust IPC structs (serde serializes field names as-is,
 // so these are snake_case). Keep in sync with src-tauri/src/chat_commands.rs + events.rs.
@@ -45,6 +47,7 @@ export interface PeerInfo {
 }
 
 export interface HistoryFileInfo {
+  transfer_mode?: AttachmentPayloadMode;
   image_dimensions?: [number, number];
   file_conv: string; // hex — pass to read_file/save_file
   name: string;
@@ -53,7 +56,15 @@ export interface HistoryFileInfo {
   media: boolean; // inline media (media button) vs attachment (attach button), by intent
 }
 
+export interface CallSummary {
+  call_id?: string;
+  outgoing: boolean;
+  video: boolean;
+  outcome: "completed" | "interrupted" | "failed";
+  seconds: number | null;
+}
 export interface HistoryItem {
+  call?: CallSummary;
   received_via?: ReceivedVia;
   file_message_aliases?: string[];
   protection?: MessageProtection | null;
@@ -386,7 +397,9 @@ export type PresenceMap = Record<string, PresenceInfo>;
 
 // --- Background-presence settings (src-tauri/src/settings.rs) ---
 
-export interface AppSettings {
+import type { ChatLayout } from "./chatLayout";
+
+export interface AppSettings extends Partial<ChatLayout> {
   /** Account-owned device preferences; never synchronized to linked devices. */
   screenshot_shortcuts?: import("./screenshotShortcuts").ScreenshotShortcuts;
   /** Closing the window hides it to the tray instead of quitting. */
@@ -608,7 +621,25 @@ export interface OutgoingFileStatus {
   consent?: "pending" | "accepted" | "declined";
 }
 
+export interface GroupAttachmentReceiptPage {
+  entries: Array<{
+    device_id: string;
+    state: "pending" | "accepted" | "declined" | "completed";
+    progress?: { done: number; total: number };
+  }>;
+  next_cursor: string | null;
+}
+
 export interface FileStatus {
+  transfer_mode?: AttachmentPayloadMode;
+  short_custody_deadline_ms?: number;
+  short_custody_elapsed?: boolean;
+  custody_confirmed?: boolean;
+  group_custody_pending?: boolean;
+  relay_notice?:
+    | "capacityUnavailable"
+    | "shortCustodyUnsupported"
+    | "plainCustodyUnavailable";
   /** A previously complete local manifest has expired or been removed. */
   unavailable?: boolean;
   file_conv: string;

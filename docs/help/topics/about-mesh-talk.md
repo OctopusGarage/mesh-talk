@@ -1,6 +1,12 @@
 # About Mesh-Talk
 
-Mesh-Talk is an open-source, decentralized LAN messenger for macOS, Windows and Linux. On a reachable office network, people can use local accounts for end-to-end-encrypted group chat, direct messages and file sharing without internet access or a central messaging server.
+Mesh-Talk is an open-source, decentralized LAN messenger for macOS, Windows and Linux. Local accounts can use end-to-end encrypted group chat, direct messages and file sharing on a reachable LAN without internet access or a central messaging server. Connect across subnets or offices through existing routes or trusted post-office bridges over reachable paths. An optional peer-operated post office can hold encrypted messages for offline recipients.
+
+## Can our office keep group chat working when the internet goes down?
+
+Yes. Coworkers using Windows, macOS or Linux can keep exchanging end-to-end encrypted messages and files in private group channels while their computers can still reach each other on the office LAN. Each coworker uses the desktop app and a local account. No central messaging server or cloud login is required.
+
+Follow the [offline office setup and test guide](offline-office.md) to prepare the desktops, verify group messaging with the internet uplink disconnected, and diagnose blocked peer connections.
 
 ## Can I sync missed group messages from another member after the sender goes offline?
 
@@ -18,9 +24,9 @@ Read [Start using Mesh-Talk](first-run.md), [Find people on your network](find-p
 
 ## Can two offices chat over an existing network and leave messages for offline colleagues?
 
-Yes, with a suitable existing route or a configured post-office bridge. Routed discovery can use existing Tailscale, EasyTier or manually supplied reachable addresses. Mesh-Talk does not automatically join separate IP networks or provide a vendor-operated global directory.
+Yes, with an existing reachable IP route or a configured trusted post-office bridge over reachable paths. If multicast stops at the subnet boundary, use routed discovery with a supported Tailscale or EasyTier inventory, or enter a reachable device address manually. Discovery depends on reachable paths and has no vendor-operated global directory. Follow [cross-site setup](routed-networks.md) to check discovery and the connection separately.
 
-If colleagues work different shifts, an eligible post office can accept an encrypted message while the sender is online and hold it for later pickup. The recipient needs a reachable office that still holds the message. Seeing someone in the roster does not prove that a message was delivered. Read [Connect across networks](routed-networks.md) and [Understand message delivery](delivery.md).
+If colleagues work different shifts, an eligible post office can accept an encrypted message while the sender is online and hold it for later pickup. The recipient needs a reachable office that still holds the message. Seeing someone in the roster does not prove that a message was delivered. Read [Set up offline delivery](post-offices.md) and [Understand message delivery](delivery.md).
 
 ## Are servers or relays required?
 
@@ -52,7 +58,7 @@ Yes. Link the computers to the same account and choose whether to synchronize hi
 
 - **Welcome a new group member.** The owner can publish a group photo and announcement and choose how much retained text history to include in future invitations. New members receive eligible history after accepting; the invitation does not include attachment contents. See [Group settings](channels.md).
 - **Send a folder or read a QR code in a picture.** Attach a folder to a conversation, or open an ordinary received image and choose to recognize its QR code. Review the decoded result before opening a link. See [Files and images](send-files.md).
-- **Find a decision from an earlier discussion.** Search locally available messages and jump to the original conversation. Collect related messages in Favorites with your own searchable notes. See [Search history](history.md) and [Favorites](favorites.md).
+- **Find a decision from an earlier discussion.** Search locally available messages and jump to the original conversation. Collect a discussion in Favorites with a searchable title, description and per-message notes. See [Search history](history.md#search-available-history) and [Save a discussion in Favorites](favorites.md#save-one-message-or-a-discussion).
 - **Share what is on screen.** Capture a region, annotate it and review the result before sending. On macOS you can also use Apple Vision to extract and copy text from an ordinary chat image. Protected images exclude text extraction. See [Screenshots](screenshots.md) and [Copy text from an image](send-files.md).
 - **Leave a voice note for a colleague.** Record up to 30 seconds, listen back and send the recording as an encrypted attachment. Once downloaded, the recipient can play it offline in a compatible player. See [Send a voice message](send-files.md).
 - **Keep sensitive text and images out of previews.** Choose Verify to view to require authentication each time the recipient reveals the content. It hides again after 30 seconds and can be revealed again. Screenshots are still possible. See [Concealed messages](privacy.md).
@@ -93,7 +99,7 @@ The AI runs in the external assistant. Sending permission provides no chat histo
 
 ## Which version do these instructions describe?
 
-The online reader displays its documentation source version. Source documentation is not proof that a matching Stable release has been published. Check your installed version and release notes before following instructions. A clean website build publishes the current version snapshot; older installed apps retain their bundled manual.
+The online reader displays its documentation source version. For Stable installation and feature availability, start with the [latest Stable release](https://github.com/OctopusGarage/mesh-talk/releases/latest), then read the user guide at that release tag or open the manual bundled with your installed app. The online guide can cover changes that are still in development or available only in a prerelease.
 
 [Install and update](updates.md)
 

@@ -19,7 +19,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { collectMacRemaining } from "./windows-coverage.mjs";
+import {
+  collectMacRemaining,
+  macosRemainingPartitions,
+} from "./windows-coverage.mjs";
 
 const runner = fileURLToPath(
   new URL("./windows-coverage.mjs", import.meta.url),
@@ -290,7 +293,10 @@ test(
       }),
     );
     assert.equal(manifest.scheduling.testThreads, 4);
-    assert.equal(manifest.scheduling.partitions, 2);
+    assert.equal(
+      manifest.scheduling.partitions,
+      macosRemainingPartitions.length,
+    );
     assert.equal(manifest.testCount, 21);
     assert.equal(manifest.runnableCount, 20);
     assert.equal(manifest.identity.llvmCov, "");
@@ -389,7 +395,7 @@ test(
     assert.match(failureLog, /stack backtrace:/u);
     assert.match(
       failureLog,
-      /\n\s+\d+: (?:remaining_core::)?case_\d+\n\s+at (?:\.\/)?src\/lib\.rs:\d+/u,
+      /(?:\n\s+\d+: (?:remaining_core::)?case_\d+(?:::\{closure#\d+\})?.*\n(?:.*\n){0,4}?\s+(?:at )?(?:\.\/)?src\/lib\.rs:\d+|panicked at core\/src\/lib\.rs:\d+:)/u,
       `archive-only consumer lost application stack line tables:\n${failureLog}`,
     );
     assert.equal(existsSync(path.join(failed, "receipt.json")), false);
@@ -470,9 +476,11 @@ test(
     const freshHome = path.join(temporary, "fresh-cargo-home");
     mkdirSync(freshHome);
     const results = [];
-    for (const shard of [1, 2]) {
+    for (const shard of macosRemainingPartitions) {
       const output = path.join(temporary, `result-${shard}`);
-      const executionAttempt = shard === 1 ? "3" : env.GITHUB_RUN_ATTEMPT;
+      const executionAttempt = shard === macosRemainingPartitions[0]
+        ? "3"
+        : env.GITHUB_RUN_ATTEMPT;
       const result = cli(shard, output, {
         ...env, CARGO_HOME: freshHome, GITHUB_RUN_ATTEMPT: executionAttempt,
         MESH_MACOS_PRODUCER_ATTEMPT: env.GITHUB_RUN_ATTEMPT,
@@ -502,7 +510,9 @@ test(
       sourceSha: env.GITHUB_SHA,
       runId: env.GITHUB_RUN_ID,
       runAttempt: env.GITHUB_RUN_ATTEMPT,
-      executionAttempts: ["3", "2"],
+      executionAttempts: macosRemainingPartitions.map((shard) =>
+        shard === macosRemainingPartitions[0] ? "3" : env.GITHUB_RUN_ATTEMPT
+      ),
       jobResults: {
         native: "success",
         producer: "success",

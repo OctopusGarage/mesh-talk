@@ -170,6 +170,25 @@ test.describe("narrow composer pane", () => {
       "body",
     );
     await expectNoHorizontalOverflow(page, "narrow pane sticker panel");
+    await expect(page.getByTestId("sticker-pack-switcher")).toContainText(
+      "Google Noto",
+    );
+    await expect(
+      page.getByTestId("sticker-option-pack:google-noto:1f602"),
+    ).toBeVisible();
+    const thumb = page
+      .getByTestId("sticker-option-pack:google-noto:1f602")
+      .locator("img");
+    await expect(thumb).toBeVisible();
+    const { width, height } = await thumb.evaluate((image) => {
+      const box = image.getBoundingClientRect();
+      return { width: box.width, height: box.height };
+    });
+    expect(height, `Thumbnail is ${width} × ${height} CSS pixels`).toBeCloseTo(
+      width,
+      1,
+    );
+    await expect(thumb).toHaveCSS("object-fit", "contain");
     await expect(page.getByTestId("expression-picker")).toHaveScreenshot(
       snapshotName("composer-stickers", "dark", 760, 620),
     );

@@ -55,6 +55,7 @@ export function requiredBrowserPaths(tier) {
     ["media-lifecycle.spec.ts", "ordinary media survives remount and is revoked on relogin and idle logout"],
     ["media-scroll.spec.ts", "image rows reserve their final geometry before bytes load"],
     ["media-scroll.spec.ts", "scrolling away and returning to latest reuses media without changing row height"],
+    ["media-scroll.spec.ts", "scrolling upward through cold mixed legacy image rows keeps visible messages moving in the gesture direction after pauses"],
     ...["dimensioned", "legacy"].flatMap(metadata => [
       ["media-scroll.spec.ts", `scrolling upward through cold mixed ${metadata} image rows keeps visible messages moving in the gesture direction`],
       ...["portrait", "panorama", "square", "small"].map(shape =>
@@ -77,6 +78,7 @@ export function requiredBrowserPaths(tier) {
     ["file-send-progress.spec.ts", "file sender preserves measured upload state until recipient custody"],
     ["file-send-progress.spec.ts", "image sender preserves measured upload state until recipient custody"],
     ["file-send-progress.spec.ts", "concurrent sends keep progress with their own file bubbles"],
+    ["file-send-progress.spec.ts", "deletes an oversized failed attachment before it has a message ID"],
     ["file-send-progress.spec.ts", "a failed folder send removes preparing progress and offers retry"],
     ["file-send-progress.spec.ts", "receive progress follows measured chunks with the shared motion cadence"],
     ["directory-transfer.spec.ts", "folder picker sends its path as an attachment"],

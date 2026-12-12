@@ -10,9 +10,44 @@ Attach a file in a conversation and control whether incoming transfers require a
 
 An attachment card and completed local file bytes are separate things. A file can be visible in history while its contents are not available locally.
 
+Files are encrypted by default. In a direct conversation or channel, choose
+**Send unencrypted** from the attachment tools when you want to send a single
+file as plaintext. The file contents are readable on the network path and by
+any post office that stores the attachment. The transfer still requires
+receiving permission and a compatible endpoint.
+
+Reachable devices can transfer files directly on a local network. A post office
+is optional and can keep a copy for later pickup. An interrupted download can
+resume when a permitted source still has the missing data.
+
+The file card shows the transfer mode and the deadline for short post-office
+custody when it has the original offer. Attachments above 64 MiB normally have
+three days of post-office custody, shortened by any earlier message expiry.
+A past deadline can still leave the sender or another authorized source
+available. Older relays and already stored legacy copies can follow their
+original policies. A body-custody confirmation records a previous relay
+acknowledgment.
+Group cards can also show when custody is pending for recipients.
+A recent relay reply can report insufficient space, missing short-custody
+support, or an unspecified plaintext rejection. An alternate source may
+remain available while this notice is visible.
+
+On a sent group attachment, expand **Member device receipts** to check
+reachable group devices and see their latest signed receipts. Compatible
+devices show download progress while they report it. **Received** means the
+device has verified the complete attachment. An offline device can still show
+its most recent signed receipt.
+
 ## Attach a folder
 
 Choose **Attach a folder** from the composer tools. Folder transfers use encrypted offers and chunks. The receiving policy applies to the specific offer. Seeing the folder card in a conversation does not establish that its contents have finished downloading.
+
+Ordinary files and packed folders can be up to 64 GiB each. Use **Attach a
+file** or **Attach a folder** for large items. Transfers above the legacy
+inventory size in encrypted mode (about 9.16 GiB) need compatible endpoints.
+Allow space for retained transfer data as well as the download. Saving a folder temporarily
+requires space for both its archive and extracted contents. A post office uses its
+own custody quota. Use a reachable compatible peer for files beyond that quota.
 
 ## Read a QR code in an image
 

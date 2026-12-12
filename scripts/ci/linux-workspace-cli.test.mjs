@@ -34,39 +34,71 @@ function linuxRuntimeFixture() {
   return { env, observed };
 }
 
+function workflowJobBlock(filename, jobId) {
+  const workflow = readFileSync(new URL(`../../.github/workflows/${filename}`, import.meta.url), "utf8");
+  if (!jobId) return workflow;
+  const startPattern = new RegExp(`^  ${jobId}:\\n`, "mu");
+  const start = workflow.search(startPattern);
+  assert.ok(start >= 0, `Missing job ${jobId} in ${filename}`);
+  const rest = workflow.slice(start + 1);
+  const nextRelative = rest.search(/^  [a-z0-9][a-z0-9-]*:\n/mu);
+  return nextRelative >= 0 ? workflow.slice(start, start + 1 + nextRelative) : workflow.slice(start);
+}
+
+function aptSteps(filename, jobId) {
+  const workflow = workflowJobBlock(filename, jobId);
+  return workflow.replace(/\\\r?\n\s*/gu, " ").split(/^      - /mu)
+    .filter(step => /^\s*sudo apt-get (?:update|install) /mu.test(step));
+}
+
 test("Linux producer and consumer explicitly install every sealed runtime package", () => {
   const { env, observed } = linuxRuntimeFixture();
   const sealed = archive.validateLinuxRuntime(env, observed).runtimePackages;
-  for (const [role, filename] of [
-    ["producer", "ci.yml"],
-    ["consumer", "linux-workspace-consumer.yml"],
+  for (const [filename, jobId, name] of [
+    ["ci.yml", "checks", "Install Tauri system dependencies (Linux)"],
+    ["ci.yml", "linux-static-quality", "Install Tauri system dependencies (Linux)"],
+    ["linux-workspace-consumer.yml", undefined, "Install native runtime and crash tools"],
   ]) {
-    const workflow = readFileSync(
-      new URL(`../../.github/workflows/${filename}`, import.meta.url),
-      "utf8",
-    ).replace(/\\\r?\n\s*/gu, " ");
-    const installs = [...workflow.matchAll(/^\s*sudo apt-get install -y ([^\r\n]+)$/gmu)];
-    assert.equal(installs.length, 1, `${role} has one existing native dependency owner`);
-    const requested = new Set(
-      installs[0][1].split(/\s+/u).map(value => value.split("=")[0].split(":")[0]),
-    );
-    for (const [name] of sealed) {
-      assert.ok(requested.has(name), `Linux ${role} must explicitly request sealed runtime package: ${name}`);
-    }
+    const selected = aptSteps(filename, jobId).filter(step => step.startsWith(`name: ${name}\n`));
+    assert.equal(selected.length, 1, name);
+    const command = selected[0].match(/^\s*sudo apt-get install -y ([^\r\n]+)$/mu);
+    assert.ok(command, name);
+    const requested = new Set(command[1].split(/\s+/u).map(value => value.split("=")[0].split(":")[0]));
+    for (const [pkg] of sealed) assert.ok(requested.has(pkg), `${name} must request ${pkg}`);
   }
 });
 
 test("Linux package setup preserves strict failures and bounds transient download retries", () => {
-  for (const filename of ["ci.yml", "linux-workspace-consumer.yml", "check-health.yml"]) {
-    const workflow = readFileSync(
-      new URL(`../../.github/workflows/${filename}`, import.meta.url), "utf8",
-    ).replace(/\\\r?\n\s*/gu, " ");
-    for (const phase of ["update", "install"]) {
-      const commands = [...workflow.matchAll(new RegExp(`^\\s*sudo apt-get ${phase} ([^\\r\\n]+)$`, "gmu"))];
-      assert.equal(commands.length, 1, `${filename} retains one ${phase} owner`);
-      assert.match(commands[0][1], /(?:^|\s)-o Acquire::Retries=3(?:\s|$)/u,
-        `${filename} ${phase} must bound failed-file retries`);
-      if (phase === "update") assert.match(commands[0][1], /(?:^|\s)--error-on=any(?:\s|$)/u);
+  for (const [filename, names] of [
+    ["ci.yml", ["Install Tauri system dependencies (Linux)", "Install debugger for current Linux measurements"]],
+    ["linux-workspace-consumer.yml", ["Install native runtime and crash tools"]],
+    ["check-health.yml", ["Native release inspection regression"]],
+  ]) {
+    const steps = filename === "ci.yml" ? aptSteps(filename, "checks") : aptSteps(filename);
+    assert.deepEqual(steps.map(step => step.split("\n")[0].slice("name: ".length)).sort(), [...names].sort());
+    for (const step of steps) {
+      for (const phase of ["update", "install"]) {
+        const commands = [...step.matchAll(new RegExp(`^\\s*sudo apt-get ${phase} ([^\\r\\n]+)$`, "gmu"))];
+        assert.equal(commands.length, 1, `${filename} must have one ${phase} per package step`);
+        assert.match(commands[0][1], /(?:^|\s)-o Acquire::Retries=3(?:\s|$)/u);
+        if (phase === "update") assert.match(commands[0][1], /(?:^|\s)--error-on=any(?:\s|$)/u);
+      }
+    }
+    if (filename === "ci.yml") {
+      const staticSteps = aptSteps(filename, "linux-static-quality");
+      assert.deepEqual(staticSteps.map(step => step.split("\n")[0].slice("name: ".length)), ["Install Tauri system dependencies (Linux)"]);
+      assert.ok(staticSteps[0].includes("steps.scope.outputs.full == 'true' }}"));
+      const native = steps.find(step => step.startsWith(`name: ${names[0]}\n`));
+      const debuggerOnly = steps.find(step => step.startsWith(`name: ${names[1]}\n`));
+      assert.ok(native.includes("steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}"));
+      assert.ok(debuggerOnly.includes("steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source != '' }}"));
+      assert.match(debuggerOnly, /^\s*sudo apt-get install -y -o Acquire::Retries=3 gdb$/mu);
+      const checksBlock = workflowJobBlock(filename, "checks");
+      const linuxIdleBuild = checksBlock.match(
+        /name: Build headless node for current Linux measurements[\s\S]*?if:\s*\$\{\{\s*([^}]+)\}\}/u,
+      );
+      assert.ok(linuxIdleBuild);
+      assert.equal(linuxIdleBuild[1].trim(), "steps.scope.outputs.full == 'true'");
     }
   }
 });

@@ -77,6 +77,8 @@ native resources stay live until Windows accepts the installer launch. Prepared 
 installation requires downloading again. Restart requests use Tauri's lifecycle handling and macOS
 LaunchServices rather than launching a child that inherits the login agent's process group.
 
+macOS builds sign the complete application with its configured bundle identifier. Before release, the macOS collector verifies the signed app inside the selected DMG and the updater packaging step verifies the extracted app before signing its archive. Both use the same identity check as local packaging.
+
 No paid Apple Developer ID or Windows publisher certificate is required for updater signatures.
 These signatures authenticate update bytes; they do not grant administrator rights or remove
 Gatekeeper/SmartScreen warnings for unsigned distribution. The system may request a password or
@@ -212,7 +214,12 @@ checksumming and signing the ZIP. It verifies the converted image and keeps
 it only when smaller. The ARM64 installer requires Apple silicon, which
 supports this disk-image format. Intel macOS uses UDBZ (bzip2) for older macOS installations, with the same
 verification and smaller-image selection. The updater payload is collected separately;
-the release verifier still checks that its executable matches the manual DMG.
+the release verifier checks that its executable, launcher artwork and complete
+signed default-icon kit match the manual DMG. The standard Tauri pre-bundle hook
+includes the macOS kit before either role is created; native collection rejects
+missing images, declaration/version/architecture mismatches and invalid nested
+signatures. The kit adds no updater authority, runtime download or idle work. See
+[built-in defaults](CUSTOMIZATION_PACKS.md#built-in-defaults-on-macos).
 
 Linux release links discard ordinary ELF symbols before building the native
 installers. The producer checks the executable inside the AppImage. Preserve
@@ -322,6 +329,12 @@ and verification instructions are separate collapsible sections. Users choose th
 from the download table rather than finding installers among automatic-update and audit assets.
 The template owner is `.github/release-notes.md`; `scripts/release/render-notes.mjs` applies
 the existing source identity and Stable/Nightly rules to every link and verification command.
+
+When correcting an installation instruction on a published release, update this
+template and the Stable/Nightly rendering tests in
+`scripts/diagnostics/release-notes.test.mjs` as part of the correction.
+GitHub release-body edits apply only to that release. Keep actionable first-run
+steps alongside the download verification instructions for both channels.
 
 The project site requests GitHub's latest Stable release metadata and presents
 its desktop ZIP packages directly. It accepts only published full releases,
@@ -601,6 +614,9 @@ publication to repair a follow-up dispatch.
 For a missing next-target PR after publication, run maintenance with the exact published
 `stable_tag`. Inspect Actions logs, release/tag source SHA and the resulting PR; retry the
 owning workflow rather than bypassing version or source checks.
+Preparation reads the draft by its GitHub release ID after creation or recovery.
+A missing draft read retries four times over 15 seconds; identity, source and
+permission failures stop the build dispatch.
 An incomplete or failed draft stays unpublished. Hosted automation acceptance must establish
 manual intent/exact-source checks, draft-only behavior, explicit build dispatch and next-target
 PR creation; local mocked tests do not prove GitHub settings or real signing/publication.

@@ -2957,6 +2957,8 @@ describe("send", () => {
     const client = useChat.getState().messages["account:original"][0].clientId!;
     failed = false;
     const retry = useChat.getState().retry(client);
+    useChat.getState().dismissFailedSend(client);
+    expect(useChat.getState().intents[client]).toBeDefined();
     await useChat
       .getState()
       .open({ kind: "account", id: "other", name: "Other" });
@@ -4231,6 +4233,38 @@ describe("send/action failures", () => {
     expect(msgs[0].pending).toBe(false);
     // "node down" maps to the relay-unreachable coarse reason.
     expect(msgs[0].failReason).toBe("relay-unreachable");
+  });
+
+  it("dismisses only the selected unaccepted send in the active conversation", async () => {
+    invoke.mockImplementation((cmd: string) =>
+      cmd === "owner_enqueue_file"
+        ? Promise.reject({
+            kind: "invalid-input",
+            message:
+              "invalid input: file too large: 9830400001 bytes (max 9830400000)",
+          })
+        : Promise.resolve([]),
+    );
+    useChat.setState({ active: acct });
+    await useChat.getState().sendFile("/tmp/duplicate.iso", false);
+    await useChat.getState().sendFile("/tmp/duplicate.iso", false);
+    const [first, second] = useChat.getState().messages[convKey(acct)];
+    const clientId = first.clientId!;
+    expect(first.failReason).toBe("file-too-large");
+    const attempts = () =>
+      invoke.mock.calls.filter(([cmd]) => cmd === "owner_enqueue_file").length;
+    expect(attempts()).toBe(2);
+    await useChat.getState().retry(clientId);
+    expect(attempts()).toBe(2);
+    useChat.setState({ active: null });
+    useChat.getState().dismissFailedSend(clientId);
+    expect(useChat.getState().intents[clientId]).toBeDefined();
+    useChat.setState({ active: acct });
+    useChat.getState().dismissFailedSend(clientId);
+    expect(useChat.getState().intents[clientId]).toBeUndefined();
+    expect(useChat.getState().messages[convKey(acct)]).toEqual([second]);
+    await useChat.getState().retry(clientId);
+    expect(useChat.getState().messages[convKey(acct)]).toEqual([second]);
   });
 
   it("retry re-sends a failed bubble and clears the failed state on success", async () => {

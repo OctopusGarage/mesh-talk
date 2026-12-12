@@ -406,7 +406,12 @@ pub(crate) async fn verify_session_identity(
             tokio::task::spawn_blocking(move || auth.verify_credentials(&username, &supplied))
                 .await
                 .map_err(|e| CommandError::Internal(format!("unlock verification: {e}")))?
-                .map_err(|_| CommandError::Authentication("Invalid password".into()))?;
+                .map_err(|error| match error {
+                    crate::services::auth_service::AuthError::InvalidCredentials => {
+                        CommandError::Authentication("Invalid password".into())
+                    }
+                    _ => CommandError::Service("Account credentials unavailable".into()),
+                })?;
         if verified != lease.owner() {
             return Err(CommandError::Authorization(
                 "account changed while locked".into(),

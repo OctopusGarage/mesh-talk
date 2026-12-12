@@ -184,7 +184,7 @@ impl Store {
         let lower=after.max(start-1);
         let upper=end.map_or(through,|end|through.min(end-1));
         let (index,scope_filter)=if scope.is_some(){("retained_events_commit","AND e.conversation=?2")}else{("retained_events_domain_commits","AND ?2 IS NULL")};
-        let mut statement=c.prepare(&format!("SELECT e.id,e.conversation,e.commit_ordinal,e.stored_bytes,(e.kind<>3 OR (?2 IS NOT NULL AND e.conversation<>?2) OR s.lifecycle<>0 OR coalesce(d.stamp=?5,0)) FROM retained_events e INDEXED BY {index} JOIN event_conversations s ON s.domain=e.domain AND s.conversation=e.conversation LEFT JOIN reaction_decoded d ON d.account=?6 AND d.scope=?7 AND d.event=e.id WHERE e.domain=?1 AND e.commit_ordinal>?3 AND e.commit_ordinal<=?4 {scope_filter} ORDER BY e.commit_ordinal LIMIT 64"))?;
+        let mut statement=c.prepare(&format!("SELECT e.id,e.conversation,e.commit_ordinal,e.encoded_bytes,(e.kind<>3 OR (?2 IS NOT NULL AND e.conversation<>?2) OR s.lifecycle<>0 OR coalesce(d.stamp=?5,0)) FROM retained_events e INDEXED BY {index} JOIN event_conversations s ON s.domain=e.domain AND s.conversation=e.conversation LEFT JOIN reaction_decoded d ON d.account=?6 AND d.scope=?7 AND d.event=e.id WHERE e.domain=?1 AND e.commit_ordinal>?3 AND e.commit_ordinal<=?4 {scope_filter} ORDER BY e.commit_ordinal LIMIT 64"))?;
         let mut rows=statement.query(params![DOMAIN.as_slice(),scope.as_ref().map(|v|v.as_bytes().as_slice()),lower,upper,stamp.as_slice(),self.owner.account().as_slice(),scope_key.as_slice()])?;
         let mut out=Vec::new();let mut charged=0usize;
         while let Some(row)=rows.next()? {
