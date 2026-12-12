@@ -1,5 +1,9 @@
 {
   "meshDrive": {
+    "linked": "我的关联设备",
+    "sync": "同步本页",
+    "syncHint": "在来源设备上分享给“我的关联设备”。同步会将独立副本保存到个人空间根目录。",
+    "syncDone": "本页已同步",
     "backupMenu": "备份与恢复",
     "backup": "备份个人空间",
     "recover": "恢复个人空间",

@@ -237,6 +237,9 @@ fn setup(c: &Connection) -> Result<(), LogError> {
         size INTEGER NOT NULL,secret BLOB,digest BLOB,modified INTEGER NOT NULL,
         revision INTEGER NOT NULL DEFAULT 1,trash INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY(owner,id));
+        CREATE TABLE IF NOT EXISTS drive_sync_v1(
+            owner TEXT NOT NULL,device TEXT NOT NULL,source TEXT NOT NULL,local TEXT NOT NULL,
+            PRIMARY KEY(owner,device,source),UNIQUE(owner,local));
         CREATE TABLE IF NOT EXISTS drive_version_v1(
             owner TEXT NOT NULL,head TEXT NOT NULL,id TEXT NOT NULL,revision INTEGER NOT NULL,
             size INTEGER NOT NULL,secret BLOB NOT NULL,digest BLOB NOT NULL,modified INTEGER NOT NULL,
@@ -264,7 +267,7 @@ impl Node {
         let db = self.storage.database();
         if !db.read(|c| {
             Ok(c.query_row(
-                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='drive_version_v1')",
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='drive_sync_v1')",
                 [],
                 |r| r.get::<_, bool>(0),
             )?)
@@ -410,10 +413,16 @@ impl Node {
         let owner = self.account_id();
         let new_id = Uuid::new_v4().to_string();
         if let Import { parent, path } = action {
-            return self.drive_import(parent, &path, None, &mut guard);
+            return self.drive_import(parent, &path, None, None, &mut guard);
         }
         if let Attachment { source } = action {
-            return self.drive_import(String::new(), Path::new(""), Some(&source), &mut guard);
+            return self.drive_import(
+                String::new(),
+                Path::new(""),
+                Some(&source),
+                None,
+                &mut guard,
+            );
         }
         if let Grant { account, .. } = &action
             && account.len() == 64

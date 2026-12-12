@@ -828,3 +828,133 @@ fn portable_snapshot_rejects_wrong_keys_corruption_and_collisions_without_replac
     assert_eq!(std::fs::read(out).unwrap(), vec![77; 300_001]);
     assert_eq!(std::fs::read_dir(restored.drive_root()).unwrap().count(), 1);
 }
+
+#[tokio::test]
+async fn sync_requires_both_certificates_and_imports_each_object_once() {
+    use crate::identity::account::Account;
+    use crate::node::account_devices::AccountDevice;
+    let root = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let alice = open(root.path());
+    let linked = Node::open_with_account(
+        DeviceIdentity::generate(),
+        Account::from_secret_bytes(alice.identity.secret_bytes().0),
+        Arc::new(Mutex::new(Roster::default())),
+        unbounded_channel().0,
+        unbounded_channel().0,
+        unbounded_channel().0,
+        &other.path().join("events.log"),
+        &other.path().join("sent.log"),
+        "pw",
+    )
+    .unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    for (to, from) in [(&alice, &linked), (&linked, &alice)] {
+        to.roster.lock().unwrap().update(
+            &from.signed_announce("device", port),
+            "127.0.0.1".parse().unwrap(),
+            &to.user_id(),
+        );
+    }
+    let service = alice.clone();
+    let server = tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            if let Ok(ch) = service.privacy_accept(stream).await {
+                service.serve_connection(ch).await;
+            }
+        }
+    });
+    let source = alice.account_id();
+    let device = alice.user_id();
+    let stage = other.path().join("shared");
+    for name in ["shared", "private"] {
+        let path = root.path().join(name);
+        std::fs::write(&path, b"linked copy").unwrap();
+        run(
+            &alice,
+            Import {
+                parent: String::new(),
+                path,
+            },
+        )
+        .unwrap();
+    }
+    let id = list(&alice, false)
+        .into_iter()
+        .find(|e| e.name == "shared")
+        .unwrap()
+        .id;
+    run(
+        &alice,
+        Grant {
+            id: id.clone(),
+            revision: 1,
+            account: source.clone(),
+            expires: super::super::node::now_millis() as i64 + 60_000,
+        },
+    )
+    .unwrap();
+    assert!(linked.drive_sync_received(&device, &id).is_err());
+    let certify = |to: &Node, from: &Node| {
+        to.account_devices
+            .lock()
+            .unwrap()
+            .insert(AccountDevice {
+                public: from.identity.public(),
+                certificate: to.account.certify(&from.identity.public().ed25519_pub),
+            })
+            .unwrap();
+    };
+    certify(&linked, &alice);
+    assert!(linked.drive_browse(&source, &device, 0).await.is_err());
+    certify(&alice, &linked);
+    assert_eq!(
+        linked
+            .drive_browse(&source, &device, 0)
+            .await
+            .unwrap()
+            .entries
+            .len(),
+        1
+    );
+    linked
+        .drive_download(&source, &device, id.clone(), 1, &stage, |commit| commit())
+        .await
+        .unwrap();
+    assert!(
+        linked
+            .drive_sync_import(&device, &id, &stage, |_| Err(NodeError::RequestConflict))
+            .is_err()
+    );
+    assert!(!linked.drive_sync_received(&device, &id).unwrap());
+    for _ in 0..2 {
+        linked
+            .drive_sync_import(&device, &id, &stage, |commit| commit())
+            .unwrap();
+    }
+    let files = list(&linked, false);
+    assert_eq!(files.len(), 1);
+    assert!(!files[0].shared);
+    assert!(linked.drive_sync_received(&device, &id).unwrap());
+    run(
+        &linked,
+        Trash {
+            id: files[0].id.clone(),
+            revision: 1,
+        },
+    )
+    .unwrap();
+    assert!(linked.drive_sync_received(&device, &id).unwrap());
+    run(
+        &linked,
+        Purge {
+            id: files[0].id.clone(),
+            revision: 2,
+        },
+    )
+    .unwrap();
+    assert!(!linked.drive_sync_received(&device, &id).unwrap());
+    server.abort();
+    let _ = server.await;
+}

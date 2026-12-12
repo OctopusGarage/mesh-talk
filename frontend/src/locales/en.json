@@ -1,5 +1,9 @@
 {
   "meshDrive": {
+    "linked": "My linked devices",
+    "sync": "Sync this page",
+    "syncHint": "In Share, choose My linked devices on the source. Sync imports independent files into your root folder.",
+    "syncDone": "Page synced",
     "backupMenu": "Backup & recovery",
     "backup": "Back up drive",
     "recover": "Restore drive",

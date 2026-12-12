@@ -55,11 +55,14 @@ export default function Contents({ owner, accounts, channels }: Props) {
   const { t, i18n } = useTranslation();
   const [days, setDays] = useState(7);
   const peers = useChat((s) => s.peers);
+  const ownAccount = useChat((s) => s.myAccountId);
+  const ownDevice = useChat((s) => s.myId);
   const [backup, setBackup] = useState(false);
   const [archive, setArchive] = useState(false);
   const [group, setGroup] = useState("");
   const [remote, setRemote] = useState("");
   const [source, device] = remote.split("/");
+  const sibling = !!remote && source === ownAccount;
   const step = remote ? 20 : 100;
   const [trail, setTrail] = useState<Entry[]>([]);
   const [query, setQuery] = useState("");
@@ -152,6 +155,32 @@ export default function Contents({ owner, accounts, channels }: Props) {
     notify("");
     try {
       const ref = item ? { id: item.id, revision: item.revision } : {};
+      if (op === "sync" && sibling && page) {
+        let failures = 0;
+        for (const entry of page.entries) {
+          if (!mounted.current) return;
+          try {
+            await invoke("owner_drive_remote", {
+              owner,
+              source,
+              device,
+              action: {
+                op: "save",
+                sync: true,
+                id: entry.id,
+                revision: entry.revision,
+                name: entry.name,
+              },
+            });
+          } catch (e) {
+            failures++;
+            fail(errorMessage(e));
+            break;
+          }
+        }
+        if (!failures) notify(t("meshDrive.syncDone"));
+        return;
+      }
       if (op === "send") {
         const [kind, target] = value.split("/");
         await invoke("owner_drive_send_copy", {
@@ -198,7 +227,12 @@ export default function Contents({ owner, accounts, channels }: Props) {
             op === "pin"
               ? { op: "save", ...ref, name: item?.name, group }
               : op === "save"
-                ? { op, ...ref, name: item?.name }
+                ? {
+                    op,
+                    ...ref,
+                    name: item?.name,
+                    ...(sibling ? { sync: true } : {}),
+                  }
                 : { op: "download", ...ref, path },
         });
       } else
@@ -227,10 +261,15 @@ export default function Contents({ owner, accounts, channels }: Props) {
     }
   }
   const targets = [
-    ...accounts.map((a) => ({
-      id: "account/" + a.account_id,
-      label: a.names[0] || a.account_id,
-    })),
+    ...(ownAccount
+      ? [{ id: "account/" + ownAccount, label: t("meshDrive.linked") }]
+      : []),
+    ...accounts
+      .filter((a) => a.account_id !== ownAccount)
+      .map((a) => ({
+        id: "account/" + a.account_id,
+        label: a.names[0] || a.account_id,
+      })),
     ...channels
       .filter(
         (c) =>
@@ -255,7 +294,6 @@ export default function Contents({ owner, accounts, channels }: Props) {
           <DialogDescription>{t("meshDrive.title")}</DialogDescription>
         </DialogHeader>
         <fieldset disabled={busy}>
-          {" "}
           <DriveBackup
             owner={owner}
             working={working}
@@ -375,6 +413,9 @@ export default function Contents({ owner, accounts, channels }: Props) {
               .filter(
                 (p) =>
                   p.post_office ||
+                  (ownAccount &&
+                    p.account_id === ownAccount &&
+                    p.user_id !== ownDevice) ||
                   (p.account_id &&
                     accounts.some((a) => a.account_id === p.account_id)),
               )
@@ -385,7 +426,11 @@ export default function Contents({ owner, accounts, channels }: Props) {
                     (p.post_office ? "office" : p.account_id) + "/" + p.user_id
                   }
                 >
-                  {p.post_office ? "📮 " : ""}
+                  {p.post_office
+                    ? "📮 "
+                    : ownAccount && p.account_id === ownAccount
+                      ? t("meshDrive.linked") + " · "
+                      : ""}
                   {p.name} · {p.user_id.slice(-6)}
                 </option>
               ))}
@@ -396,7 +441,21 @@ export default function Contents({ owner, accounts, channels }: Props) {
             {t("meshDrive.archiveHint")}
           </p>
         )}
-        {(archive || (remote && source !== "office")) && (
+        {sibling && (
+          <div className="flex flex-wrap gap-2 items-center">
+            <Button
+              size="sm"
+              disabled={!page?.entries.length}
+              onClick={() => void run("sync")}
+            >
+              {t("meshDrive.sync")}
+            </Button>
+            <span className="text-sm text-muted-foreground">
+              {t("meshDrive.syncHint")}
+            </span>
+          </div>
+        )}
+        {(archive || (remote && !sibling && source !== "office")) && (
           <select
             aria-label={t("meshDrive.group")}
             value={group}
@@ -735,15 +794,15 @@ export default function Contents({ owner, accounts, channels }: Props) {
               >
                 <option value="">{t("meshDrive.choose")}</option>
                 {targets
-                  .filter(
-                    (a) =>
-                      editor === "send" ||
-                      a.id.startsWith("account/") ||
-                      channels.some(
-                        (c) =>
-                          c.owner_account_id &&
-                          a.id === "group/" + c.channel_id,
-                      ),
+                  .filter((a) =>
+                    editor === "send"
+                      ? a.id !== "account/" + ownAccount
+                      : a.id.startsWith("account/") ||
+                        channels.some(
+                          (c) =>
+                            c.owner_account_id &&
+                            a.id === "group/" + c.channel_id,
+                        ),
                   )
                   .map((a) => (
                     <option key={a.id} value={a.id}>

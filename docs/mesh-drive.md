@@ -21,6 +21,23 @@ free space in addition to file storage. The drive initializes on demand,
 uses at most two desktop workers and reads pages of 100 entries. There is
 no periodic indexing task. Searches cover names across folders.
 
+## Selective device sync
+
+On the source device, share selected files with **My linked devices** for
+a chosen duration. On the receiving device, open the source under **Shared
+with me** and choose **Sync this page**. Both devices must be online and
+hold a verified certificate for the other device on this account. Neither
+contacts nor group memberships enable this feed. The publisher rechecks
+the grant and certificate before each block. This is opt-in file transfer
+separate from chat history and attachment sync.
+
+A page copies at most 20 files, one at a time, into the receiver's root.
+Each completed import and its source receipt commit together. A retry skips
+completed items, including items moved to trash. Permanent removal clears
+the receipt. A conflict stops the page without overwriting local files.
+Rename conflicting entries and retry. Local edits, deletion and revocation
+do not propagate to independent copies. Share a replacement explicitly.
+
 ## Encrypted backup and recovery
 
 In **Backup & recovery**, select **Back up drive**. Store the generated key

@@ -43,6 +43,11 @@ fn account(node: &Node, ch: &Channel) -> Option<String> {
     {
         return None;
     }
+    if peer.account_id.as_deref() == Some(node.account_id().as_str())
+        && !node.certified_sibling(public)
+    {
+        return None;
+    }
     peer.account_id
         .filter(|a| node.account_id_for_device(public).as_ref() == Some(a))
 }
@@ -55,6 +60,11 @@ impl Node {
         id: Option<&str>,
         filter: Option<&str>,
     ) -> Result<String, NodeError> {
+        // Linked-device pulls have a separate opt-in. Never bulk import a
+        // group feed simply because the receiving device belongs to me.
+        if reader == self.account_id() {
+            return serde_json::to_string(&[reader]).map_err(|_| unavailable());
+        }
         let groups = self.drive_read(|c, owner| {
             let sql = "SELECT account FROM drive_grant_v1
                 WHERE owner=?1 AND length(account)=64 AND (?2 IS NULL OR id=?2)

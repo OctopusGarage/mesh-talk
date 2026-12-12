@@ -353,3 +353,73 @@ it("keeps the recovery key out of persistent UI storage and requires a saved-key
     host.remove();
   }
 });
+
+it("offers explicit page sync for an online sibling outside the contact list", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const initial = useChat.getState();
+  useChat.setState({
+    ready: true,
+    myAccountId: "me",
+    myId: "here",
+    peers: [
+      {
+        user_id: "there",
+        name: "Laptop",
+        account_id: "me",
+        post_office: false,
+        addr: "127.0.0.1",
+      },
+    ],
+  });
+  bridge.invoke.mockReset().mockResolvedValue({
+    entries: [
+      { id: "source", name: "note.txt", revision: 2, size: 5, folder: false },
+    ],
+    more: false,
+    bytes: 5,
+  });
+  try {
+    await act(async () =>
+      root.render(
+        createElement(DriveDialog, {
+          owner: "profile",
+          accounts: [],
+          channels: [],
+        }),
+      ),
+    );
+    await act(async () => {
+      host.querySelector("button")!.click();
+      await import("./DriveContents");
+    });
+    const select = document.querySelector("select")!;
+    await act(async () => {
+      select.value = "me/there";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(bridge.invoke).toHaveBeenCalledTimes(2);
+    await act(async () =>
+      Array.from(document.querySelectorAll("button"))
+        .find((el) => el.textContent === i18n.t("meshDrive.sync"))!
+        .click(),
+    );
+    expect(bridge.invoke).toHaveBeenLastCalledWith("owner_drive_remote", {
+      owner: "profile",
+      source: "me",
+      device: "there",
+      action: {
+        op: "save",
+        sync: true,
+        id: "source",
+        revision: 2,
+        name: "note.txt",
+      },
+    });
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    useChat.setState(initial);
+  }
+});

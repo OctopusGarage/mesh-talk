@@ -74,6 +74,10 @@ fn replace(
         "DELETE FROM drive_grant_v1 WHERE owner=? AND id=?",
         params![owner, id],
     )?;
+    c.execute(
+        "UPDATE drive_sync_v1 SET local=? WHERE owner=? AND local=?",
+        params![new, owner, id],
+    )?;
     let update = "UPDATE drive_v1 SET id=?,size=?,secret=?,digest=?,modified=?,revision=revision+1 WHERE owner=? AND id=?";
     let now = super::super::node::now_millis() as i64;
     c.execute(

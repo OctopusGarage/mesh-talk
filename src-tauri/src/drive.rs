@@ -105,6 +105,7 @@ pub enum RemoteAction {
         group: Option<String>,
     },
     Save {
+        sync: Option<bool>,
         group: Option<String>,
         id: String,
         revision: i64,
@@ -133,9 +134,33 @@ pub async fn owner_drive_remote(
         revision,
         name,
         group,
+        sync,
     } = action
     {
         mesh_talk_core::node::DriveEntry::validate_name(&name)?;
+        let receipt = if sync == Some(true) {
+            if group.is_some() {
+                return Err(CommandError::InvalidInput("Invalid sync scope".into()));
+            }
+            let (peer, remote, account) = (device.clone(), id.clone(), source.clone());
+            let done = admission
+                .clone()
+                .blocking_at_commit(move |runtime, session, _| {
+                    session.checked_at_lock_revision(runtime, lock, || Ok(()))?;
+                    let handle = runtime.handle();
+                    if handle.account_id() != account {
+                        return Err(CommandError::InvalidInput("Wrong sync account".into()));
+                    }
+                    Ok(handle.drive_sync_received(&peer, &remote)?)
+                })
+                .await?;
+            if done {
+                return Ok(DrivePage::default());
+            }
+            Some((device.clone(), id.clone()))
+        } else {
+            None
+        };
         let (dir, path, permit) = admission
             .clone()
             .detached(move |runtime, session| {
@@ -157,6 +182,15 @@ pub async fn owner_drive_remote(
             .blocking_at_commit(move |runtime, session, _| {
                 let _keep = (dir, permit);
                 session.checked_at_lock_revision(runtime, lock, || Ok(()))?;
+                if let Some((peer, remote)) = receipt {
+                    let page =
+                        runtime
+                            .handle()
+                            .drive_sync_import(&peer, &remote, &path, |commit| {
+                                session.authorize_at_lock_revision(runtime, lock, commit)
+                            })?;
+                    return session.checked_at_lock_revision(runtime, lock, || Ok(page));
+                }
                 let page = runtime.handle().drive(
                     match group {
                         Some(group) => DriveAction::ArchiveImport { group, path },

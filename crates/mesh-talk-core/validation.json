@@ -22,6 +22,10 @@
         "guide": "docs/mesh-drive.md",
         "invariants": [
           {
+            "name": "A matching account announcement without mutual certification gives no drive sync. Retry preserves each committed independent import.",
+            "reference": "docs/mesh-drive.md#selective-device-sync"
+          },
+          {
             "name": "Drive backup recovery with a wrong key, damaged block or conflicting name cannot publish partial files.",
             "reference": "docs/mesh-drive.md#encrypted-backup-and-recovery"
           },

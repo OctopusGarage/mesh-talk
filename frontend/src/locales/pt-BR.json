@@ -1,5 +1,9 @@
 {
   "meshDrive": {
+    "linked": "Meus dispositivos vinculados",
+    "sync": "Sincronizar esta página",
+    "syncHint": "Compartilhe com Meus dispositivos vinculados na origem. As cópias ficam na raiz do espaço pessoal.",
+    "syncDone": "Página sincronizada",
     "backupMenu": "Backup e recuperação",
     "backup": "Fazer backup",
     "recover": "Restaurar arquivos",

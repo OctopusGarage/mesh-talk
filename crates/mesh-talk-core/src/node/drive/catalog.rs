@@ -285,6 +285,10 @@ pub(super) fn apply(
                     ));
                 }
                 if !folder {
+                    c.execute(
+                        "DELETE FROM drive_sync_v1 WHERE owner=? AND local=?",
+                        params![owner, id],
+                    )?;
                     let queue = "INSERT INTO drive_pending_v1 SELECT owner,id,'' FROM drive_version_v1 WHERE owner=? AND head=?";
                     c.execute(queue, params![owner, id])?;
                     c.execute(

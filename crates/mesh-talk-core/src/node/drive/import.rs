@@ -79,6 +79,7 @@ impl Node {
         parent: String,
         path: &Path,
         source: Option<&FavoriteSource>,
+        sync: Option<(&str, &str)>,
         guard: &mut impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
     ) -> Result<DrivePage, NodeError> {
         let owner = self.account_id();
@@ -99,6 +100,9 @@ impl Node {
         } else {
             collect(path, &parent, 0, &mut items)?;
             original = None;
+        }
+        if sync.is_some() && (items.len() != 1 || items[0].path.is_none()) {
+            return Err(invalid("Sync expects a regular file"));
         }
         let mut reservations = Vec::new();
         let result = (|| {
@@ -122,10 +126,18 @@ impl Node {
                 {
                     return Err(NodeError::RequestConflict);
                 }
+                if let Some((device, _)) = sync {
+                    self.require_drive_sibling(device)?;
+                }
                 self.storage.database().transaction(|c| {
                     self.storage.check_participant_account_on(c)?;
                     for item in &items {
                         catalog::apply(c, &owner, &item.action, &item.id, item.payload.as_ref())?;
+                    }
+                    if let Some((device, remote)) = sync {
+                        let sql =
+                            "INSERT INTO drive_sync_v1(owner,device,source,local) VALUES(?,?,?,?)";
+                        c.execute(sql, params![owner, device, remote, items[0].id])?;
                     }
                     Ok(())
                 })?;
@@ -143,5 +155,43 @@ impl Node {
             }
         }
         result
+    }
+}
+
+// The certificate is verified at both ends. A discovered matching account ID
+// alone cannot opt in a device or receive the linked-device feed.
+impl Node {
+    fn require_drive_sibling(&self, device: &str) -> Result<(), NodeError> {
+        let peer = self
+            .routing_peer(device)
+            .ok_or_else(|| invalid("Linked device unavailable"))?;
+        if peer.post_office
+            || peer.public == self.identity.public()
+            || peer.account_id != Some(self.account_id())
+            || !self.certified_sibling(&peer.public)
+        {
+            return Err(invalid("Certified linked device required"));
+        }
+        Ok(())
+    }
+    pub fn drive_sync_received(&self, device: &str, id: &str) -> Result<bool, NodeError> {
+        self.require_drive_sibling(device)?;
+        Uuid::parse_str(id).map_err(|_| invalid("Invalid sync item"))?;
+        self.drive_read(|c,owner|{
+            let sql="SELECT EXISTS(SELECT 1 FROM drive_sync_v1 WHERE owner=? AND device=? AND source=?)";
+            Ok(c.query_row(sql,params![owner,device,id],|r|r.get(0))?)
+        })
+    }
+    pub fn drive_sync_import(
+        &self,
+        device: &str,
+        id: &str,
+        path: &Path,
+        mut guard: impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
+    ) -> Result<DrivePage, NodeError> {
+        if self.drive_sync_received(device, id)? {
+            return Ok(DrivePage::default());
+        }
+        self.drive_import(String::new(), path, None, Some((device, id)), &mut guard)
     }
 }

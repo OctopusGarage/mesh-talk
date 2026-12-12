@@ -1,5 +1,9 @@
 {
   "meshDrive": {
+    "linked": "我嘅關聯裝置",
+    "sync": "同步呢頁",
+    "syncHint": "喺來源裝置分享畀「我嘅關聯裝置」。同步會將獨立副本儲存到個人空間根目錄。",
+    "syncDone": "呢頁已同步",
     "backupMenu": "備份同還原",
     "backup": "備份個人空間",
     "recover": "還原個人空間",
