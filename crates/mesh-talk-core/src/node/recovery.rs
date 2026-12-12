@@ -7,8 +7,8 @@ use crate::eventlog::LogError;
 use crate::eventlog::event::{ConversationId, EventId, EventKind};
 use crate::identity::{account::Account, account_keystore, device::DeviceIdentity, keystore};
 use crate::recovery::snapshot::{
-    SNAPSHOT_SCHEMA_VERSION, SnapshotError, SnapshotHeaderV1, SnapshotRecordV1, SnapshotWriter,
-    read_snapshot,
+    MAX_TOTAL_MEDIA_BYTES, SNAPSHOT_SCHEMA_VERSION, SnapshotError, SnapshotHeaderV1,
+    SnapshotRecordV1, SnapshotWriter, read_snapshot,
 };
 use crate::recovery::{BackupError, BackupPreview, archive, key::RecoveryKey};
 use crate::storage::record_log::EncryptedRecordLog;
@@ -23,11 +23,37 @@ const MEDIA_CHUNK_BYTES: usize = 64 * 1024;
 const RECOVERY_ORIGIN_MAGIC: &[u8; 6] = b"MTORIG";
 const RECOVERY_CONTACT_MAGIC: &[u8; 6] = b"MTRACC";
 
-struct MediaDigest(Sha256);
+struct StagedMedia {
+    path: PathBuf,
+    size: u64,
+    sha256: [u8; 32],
+}
+
+struct StagedReader {
+    file: std::fs::File,
+    hash: Sha256,
+}
+
+impl Read for StagedReader {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let len = self.file.read(buffer)?;
+        self.hash.update(&buffer[..len]);
+        Ok(len)
+    }
+}
+
+struct MediaDigest {
+    hash: Sha256,
+    remaining: u64,
+}
 
 impl Write for MediaDigest {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.update(bytes);
+        self.remaining = self
+            .remaining
+            .checked_sub(bytes.len() as u64)
+            .ok_or_else(|| std::io::Error::other("media larger than declared"))?;
+        self.hash.update(bytes);
         Ok(bytes.len())
     }
 
@@ -385,7 +411,7 @@ impl Node {
                 .map_err(|_| SnapshotError::Io)?;
             // Keep staged paths, not open handles: a valid archive can retain
             // thousands of independently referenced Favorites attachments.
-            let mut media_temp: HashMap<(bool, [u8; 32]), PathBuf> = HashMap::new();
+            let mut media_temp: HashMap<(bool, [u8; 32]), StagedMedia> = HashMap::new();
             // Legacy/channel sent rows are keyed only by (conversation, seq).
             // Old and new devices may both start at sequence 1, so keep imported
             // rows in a disjoint local sequence range. Their original event IDs
@@ -557,16 +583,25 @@ impl Node {
                             .expect("favorites mutex")
                             .restore_portable(&payload, &node.account_id())?;
                     }
-                    SnapshotRecordV1::MediaDescriptor { file_conv, .. }
-                    | SnapshotRecordV1::FavoriteMediaDescriptor { file_conv, .. } => {
+                    SnapshotRecordV1::MediaDescriptor {
+                        file_conv,
+                        size,
+                        sha256,
+                    }
+                    | SnapshotRecordV1::FavoriteMediaDescriptor {
+                        file_conv,
+                        size,
+                        sha256,
+                    } => {
                         let favorite =
                             matches!(record, SnapshotRecordV1::FavoriteMediaDescriptor { .. });
                         let path = staging_dir.join(format!(
                             "recovery-media-{favorite}-{}",
                             hex::encode(file_conv)
                         ));
-                        drop(std::fs::File::create(&path).map_err(|_| SnapshotError::Io)?);
-                        media_temp.insert((favorite, file_conv), path);
+                        drop(std::fs::File::create_new(&path).map_err(|_| SnapshotError::Io)?);
+                        media_temp
+                            .insert((favorite, file_conv), StagedMedia { path, size, sha256 });
                     }
                     SnapshotRecordV1::MediaChunk {
                         file_conv,
@@ -580,12 +615,12 @@ impl Node {
                     } => {
                         let favorite =
                             matches!(record, SnapshotRecordV1::FavoriteMediaChunk { .. });
-                        let path = media_temp
+                        let staged = media_temp
                             .get(&(favorite, file_conv))
                             .ok_or(SnapshotError::InvalidMedia)?;
                         std::fs::OpenOptions::new()
                             .append(true)
-                            .open(path)
+                            .open(&staged.path)
                             .and_then(|mut file| file.write_all(bytes))
                             .map_err(|_| SnapshotError::Io)?;
                     }
@@ -662,12 +697,11 @@ impl Node {
                 return Err(SnapshotError::InvalidAccount);
             }
             flush_sent(&mut sent)?;
-            for ((favorite, file_conv), path) in media_temp {
-                std::fs::OpenOptions::new()
-                    .write(true)
-                    .open(&path)
-                    .and_then(|file| file.sync_all())
-                    .map_err(|_| SnapshotError::Io)?;
+            for ((favorite, file_conv), staged) in media_temp {
+                let mut reader = StagedReader {
+                    file: std::fs::File::open(&staged.path).map_err(|_| SnapshotError::Io)?,
+                    hash: Sha256::new(),
+                };
                 let name = media_names
                     .get(&(favorite, file_conv))
                     .map(String::as_str)
@@ -677,10 +711,36 @@ impl Node {
                 } else {
                     &node.media
                 };
-                store
-                    .store_from_path(ConversationId::new(file_conv), name, &path)
+                // Verify the exact bytes re-encrypted from disk, including empty
+                // and interleaved files, before publishing the managed copy.
+                let prepared = store
+                    .prepare_from_reader_if(
+                        ConversationId::new(file_conv),
+                        name,
+                        &mut reader,
+                        staged.size,
+                        || Ok(()),
+                    )
                     .map_err(|_| SnapshotError::Io)?;
-                std::fs::remove_file(path).map_err(|_| SnapshotError::Io)?;
+                if reader.file.read(&mut [0]).map_err(|_| SnapshotError::Io)? != 0
+                    || <[u8; 32]>::from(reader.hash.finalize()) != staged.sha256
+                {
+                    return Err(SnapshotError::InvalidMedia);
+                }
+                drop(reader.file);
+                if favorite {
+                    let prepared = store
+                        .reuse_ciphertext(prepared, staged.sha256, staged.size, || Ok(()))
+                        .map_err(|_| SnapshotError::Io)?;
+                    store
+                        .publish_retained(prepared)
+                        .map_err(|_| SnapshotError::Io)?;
+                } else {
+                    store
+                        .publish_prepared(prepared)
+                        .map_err(|_| SnapshotError::Io)?;
+                }
+                std::fs::remove_file(staged.path).map_err(|_| SnapshotError::Io)?;
             }
             for bundle in identity_bundles {
                 node.import_file_message_identity(bundle)
@@ -830,12 +890,23 @@ impl Node {
         self.prepare_private_recalls_for_recovery()
             .map_err(|_| SnapshotError::Io)?;
         let mut record_count = 0u64;
-        self.visit_recovery_records(&mut |_| {
+        let files = self.visit_recovery_records(&mut |_| {
             record_count = record_count
                 .checked_add(1)
                 .ok_or(SnapshotError::SizeLimit)?;
             Ok(())
         })?;
+        // Descriptors and chunk counts are known before reading any attachment.
+        // Reject an impossible archive before decrypting multi-GiB sources.
+        let mut remaining = MAX_TOTAL_MEDIA_BYTES;
+        for &(_, size) in &files {
+            remaining = remaining
+                .checked_sub(size)
+                .ok_or(SnapshotError::SizeLimit)?;
+            record_count = record_count
+                .checked_add(1 + size.div_ceil(MEDIA_CHUNK_BYTES as u64))
+                .ok_or(SnapshotError::SizeLimit)?;
+        }
         let mut sources: Vec<_> = self
             .recovery_origins
             .iter()
@@ -854,7 +925,11 @@ impl Node {
             record_count,
         };
         let mut writer = SnapshotWriter::new(destination, &header)?;
-        self.visit_recovery_records(&mut |record| writer.push(&record))?;
+        let current = self.visit_recovery_records(&mut |record| writer.push(&record))?;
+        if current != files {
+            return Err(SnapshotError::InvalidMedia);
+        }
+        self.write_favorite_media(files, &mut |record| writer.push(&record))?;
         writer.finish()
     }
 
@@ -862,7 +937,7 @@ impl Node {
     fn visit_recovery_records(
         &self,
         emit: &mut dyn FnMut(SnapshotRecordV1) -> Result<(), SnapshotError>,
-    ) -> Result<(), SnapshotError> {
+    ) -> Result<Vec<(ConversationId, u64)>, SnapshotError> {
         use super::transcript_repository::TranscriptPageLimit;
         use crate::eventlog::repository::pages::PageBudget;
         let io = |_| SnapshotError::Io;
@@ -1214,30 +1289,45 @@ impl Node {
         for payload in portable.portable_records(&own, now) {
             emit(SnapshotRecordV1::Favorite { payload: payload? })?;
         }
+        drop(favorites);
+        let mut files = Vec::new();
         for item in self
             .favorite_media
             .managed_files()
             .map_err(|_| SnapshotError::Io)?
         {
             let (file_conv, _) = item.map_err(|_| SnapshotError::Io)?;
-            let Some(file) = favorite_files.get(&file_conv) else {
+            let Some(&size) = favorite_files.get(&file_conv) else {
                 continue;
             };
-            if file.size > super::favorites::recovery::PORTABLE_FILE_LIMIT {
-                continue;
-            }
-            let mut hash = MediaDigest(Sha256::new());
+            files.push((file_conv, size));
+        }
+        // Filesystem enumeration order can differ between the two snapshot passes.
+        files.sort_unstable_by_key(|(id, _)| *id.as_bytes());
+        Ok(files)
+    }
+
+    fn write_favorite_media(
+        &self,
+        files: Vec<(ConversationId, u64)>,
+        emit: &mut dyn FnMut(SnapshotRecordV1) -> Result<(), SnapshotError>,
+    ) -> Result<(), SnapshotError> {
+        for (file_conv, expected) in files {
+            let mut hash = MediaDigest {
+                hash: Sha256::new(),
+                remaining: expected,
+            };
             let size = self
                 .favorite_media
                 .copy_decrypted(file_conv, &mut hash)
                 .map_err(|_| SnapshotError::InvalidMedia)?;
-            if file.size != size {
+            if expected != size {
                 return Err(SnapshotError::InvalidMedia);
             }
             emit(SnapshotRecordV1::FavoriteMediaDescriptor {
                 file_conv: *file_conv.as_bytes(),
                 size,
-                sha256: hash.0.finalize().into(),
+                sha256: hash.hash.finalize().into(),
             })?;
             let mut sink = FavoriteMediaRecordSink {
                 emit,
@@ -1360,10 +1450,14 @@ fn preview_snapshot<R: Read>(source: R) -> Result<BackupPreview, SnapshotError> 
                 if !favorite.removed {
                     favorites += 1;
                 }
-                favorite_references.extend(favorite.files.into_iter().map(|file| file.file_conv));
+                for file in favorite.files {
+                    let id = super::favorites::conversation(&file.file_conv)
+                        .ok_or(SnapshotError::InvalidMedia)?;
+                    favorite_references.insert(*id.as_bytes());
+                }
             }
             SnapshotRecordV1::FavoriteMediaDescriptor { file_conv, .. } => {
-                favorite_media.insert(hex::encode(file_conv));
+                favorite_media.insert(file_conv);
             }
             _ => {}
         }
@@ -1373,7 +1467,10 @@ fn preview_snapshot<R: Read>(source: R) -> Result<BackupPreview, SnapshotError> 
         .iter()
         .filter(|id| !media.contains(*id))
         .count() as u64;
+    let mut covered_favorite_files: Vec<_> = favorite_media.iter().copied().collect();
+    covered_favorite_files.sort_unstable();
     Ok(BackupPreview {
+        covered_favorite_files,
         account_id: header.account_id.clone(),
         created_at_ms: header.created_at_ms,
         messages,

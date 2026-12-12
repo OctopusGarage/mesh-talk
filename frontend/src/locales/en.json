@@ -1651,8 +1651,31 @@
     "messageCount": "{{count}} messages",
     "loadMore": "Load more",
     "preview": "Preview",
-    "attachmentBackupHint": "Favorites backs up available attachments up to 64 MiB each. Larger files keep their card and notes only.",
-    "fileUnavailable": "File card saved; contents are not retained in Favorites."
+    "attachmentBackupHint": "Favorites can save a card without the file. Check local copies, backups and other devices separately. The entire backup is limited to 8 GiB.",
+    "verifyFile": "Check integrity",
+    "verified": "Integrity verified",
+    "cardsSaved": "Messages saved · Check attachments",
+    "chooseFile": "Choose matching file",
+    "storage": "Favorite storage",
+    "usage": "{{used}} used · Files retained {{retained}} / {{total}}",
+    "move": "Move storage…",
+    "offline": "Storage is offline. Reconnect the drive.",
+    "lowDisk": "Low disk space",
+    "free": "{{free}} free",
+    "budget": "Limit in MiB (blank for unlimited)",
+    "largest": "Largest files first",
+    "covered": "In last backup",
+    "unconfirmed": "Backup unconfirmed",
+    "replicas": "Other copies seen this session · {{count}}",
+    "status": {
+      "retained": "Retained on this device",
+      "pending": "Copy pending",
+      "unavailable": "Contents unavailable",
+      "corrupted": "Damaged copy",
+      "card_only": "File card only",
+      "expired": "Expired",
+      "failed": "Copy failed"
+    }
   },
   "drafts": {
     "label": "[Draft]",

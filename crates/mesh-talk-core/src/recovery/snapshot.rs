@@ -18,7 +18,7 @@ const MAX_ENCODED_RECORD_BYTES: usize = MAX_RECORD_BYTES + 1024;
 const MAX_HEADER_BYTES: usize = 4096;
 const MAX_MEDIA_CHUNK_BYTES: usize = 64 * 1024;
 const MAX_MEDIA_BYTES: u64 = 2 * 1024 * 1024 * 1024;
-const MAX_TOTAL_MEDIA_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+pub(crate) const MAX_TOTAL_MEDIA_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SnapshotHeaderV1 {

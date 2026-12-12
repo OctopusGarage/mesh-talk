@@ -6,11 +6,18 @@ import "@/lib/i18n";
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
-const owner = vi.hoisted(() => ({ current: true }));
+const owner = vi.hoisted(() => ({
+  current: true,
+  save: vi.fn(),
+  invoke: vi.fn(),
+}));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: owner.invoke }));
 beforeEach(() => {
   owner.current = true;
 });
 vi.mock("@/store/ownership", () => ({
+  currentRuntimeAccountId: () => null,
+  registerRuntimeSnapshot: vi.fn(),
   captureRuntimeOwner: () => ({ owner: "alice", current: () => owner.current }),
 }));
 vi.mock("@/store/packs", () => ({
@@ -18,7 +25,9 @@ vi.mock("@/store/packs", () => ({
     select({ packs: [] }),
 }));
 vi.mock("@/store/messageFavorites", () => ({
-  useMessageFavorites: { getState: () => ({ edit: vi.fn(), save: vi.fn() }) },
+  useMessageFavorites: {
+    getState: () => ({ edit: vi.fn(), save: owner.save }),
+  },
 }));
 import { FavoriteEditor, type FavoriteDraft } from "./FavoriteEditor";
 const draft: FavoriteDraft = {
@@ -60,7 +69,7 @@ it("explains which attachment contents will be backed up before saving", async (
     );
   try {
     await render(draft);
-    expect(document.body.textContent).not.toContain("64 MiB");
+    expect(document.body.textContent).not.toContain("8 GiB");
     const attachment = {
       ...draft.messages[0],
       file: {
@@ -73,12 +82,10 @@ it("explains which attachment contents will be backed up before saving", async (
     };
     for (const expiresAtMs of [undefined, Date.now() + 60_000]) {
       await render({ ...draft, messages: [{ ...attachment, expiresAtMs }] });
-      expect(document.body.textContent).toContain(
-        "Larger files keep their card and notes only",
-      );
+      expect(document.body.textContent).toContain("8 GiB");
     }
     await render({ ...draft, messages: [{ ...attachment, expiresAtMs: 1 }] });
-    expect(document.body.textContent).not.toContain("64 MiB");
+    expect(document.body.textContent).not.toContain("8 GiB");
   } finally {
     await act(async () => root.unmount());
   }
@@ -292,6 +299,95 @@ it("refreshes editor expiry on focus while refusing retired-owner clock publicat
     commits.mockClear();
     await act(async () => vi.advanceTimersByTime(1_000));
     expect(commits).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("reports card-only acceptance separately from retained bytes", async () => {
+  const root = createRoot(document.createElement("div"));
+  const onClose = vi.fn();
+  const file = {
+    name: "archive.zip",
+    fileConv: "original",
+    size: 20,
+    mime: "application/zip",
+    media: false,
+  };
+  owner.save.mockResolvedValueOnce({
+    metadata: { title: "", description: "", notes: {} },
+    messages: [{ id: "m1", file: { ...file, file_conv: "original" } }],
+  });
+  owner.invoke.mockImplementation(async (command) =>
+    command === "owner_favorite_file_status" ? "card_only" : null,
+  );
+  try {
+    await act(async () =>
+      root.render(
+        createElement(FavoriteEditor, {
+          draft: { ...draft, messages: [{ ...draft.messages[0], file }] },
+          onClose,
+        }),
+      ),
+    );
+    await act(async () =>
+      document
+        .querySelector<HTMLButtonElement>('[data-testid="favorite-save"]')!
+        .click(),
+    );
+    const receipt = document.querySelector('[data-testid="favorite-receipt"]')!;
+    expect(receipt.textContent).toContain("File card only");
+    expect(receipt.textContent).not.toContain("Retained on this device");
+    expect(onClose).not.toHaveBeenCalled();
+    await act(async () =>
+      [...receipt.querySelectorAll("button")]
+        .find((button) => button.textContent === "Done")!
+        .click(),
+    );
+    expect(onClose).toHaveBeenCalledOnce();
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("limits status requests to the visible files of a large selection", async () => {
+  const root = createRoot(document.createElement("div"));
+  owner.invoke.mockClear().mockImplementation(async () => "pending");
+  const messages = Array.from({ length: 100 }, (_, i) => ({
+    id: String(i),
+    file: {
+      name: "file-" + i + ".zip",
+      file_conv: "id-" + i,
+      size: 100,
+      mime: "application/zip",
+      media: false,
+    },
+  }));
+  owner.save.mockResolvedValueOnce({
+    metadata: { title: "", description: "", notes: {} },
+    messages,
+  });
+  try {
+    await act(async () =>
+      root.render(createElement(FavoriteEditor, { draft, onClose: () => {} })),
+    );
+    await act(async () =>
+      document
+        .querySelector<HTMLButtonElement>('[data-testid="favorite-save"]')!
+        .click(),
+    );
+    const receipt = document.querySelector('[data-testid="favorite-receipt"]')!;
+    expect(owner.invoke).toHaveBeenCalledTimes(20);
+    expect(receipt.textContent).toContain("file-0.zip");
+    expect(receipt.textContent).not.toContain("file-99.zip");
+    await act(async () =>
+      [...receipt.querySelectorAll("button")]
+        .find((button) => button.textContent === "5")!
+        .click(),
+    );
+    expect(owner.invoke).toHaveBeenCalledTimes(40);
+    expect(receipt.textContent).toContain("file-99.zip");
+    expect(receipt.textContent).not.toContain("file-0.zip");
   } finally {
     await act(async () => root.unmount());
   }

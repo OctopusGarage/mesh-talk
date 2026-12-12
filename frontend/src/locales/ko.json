@@ -1651,8 +1651,31 @@
     "messageCount": "메시지 {{count}}개",
     "loadMore": "더 불러오기",
     "preview": "미리 보기",
-    "attachmentBackupHint": "즐겨찾기에 보관된 첨부 파일은 개당 64 MiB까지 백업됩니다. 더 큰 파일은 카드와 메모만 저장합니다.",
-    "fileUnavailable": "파일 카드는 저장되었지만 파일 내용은 즐겨찾기에 보관되지 않았습니다."
+    "attachmentBackupHint": "각 파일을 확인하세요. 이 기기에 보관해도 백업이나 다른 기기의 사본이 보장되지는 않습니다. 전체 백업 한도는 8 GiB입니다.",
+    "verifyFile": "무결성 검사",
+    "verified": "무결성 확인됨",
+    "cardsSaved": "메시지를 저장했습니다. 첨부 파일을 확인하세요",
+    "chooseFile": "일치하는 파일 선택",
+    "storage": "즐겨찾기 저장 공간",
+    "usage": "{{used}} 사용 중 · {{total}}개 중 {{retained}}개 보관",
+    "move": "저장 위치 이동…",
+    "offline": "저장소가 오프라인입니다. 드라이브를 다시 연결하세요.",
+    "lowDisk": "디스크 공간 부족",
+    "free": "남은 공간 {{free}}",
+    "budget": "용량 제한(MiB, 비워 두면 무제한)",
+    "largest": "큰 파일부터",
+    "covered": "최근 백업에 포함됨",
+    "unconfirmed": "백업 미확인",
+    "replicas": "이번 세션에서 확인된 다른 사본 수: {{count}}",
+    "status": {
+      "retained": "이 기기에 보관됨",
+      "pending": "복사 대기 중",
+      "unavailable": "내용을 사용할 수 없음",
+      "corrupted": "사본 손상",
+      "card_only": "파일 카드만 저장됨",
+      "expired": "만료됨",
+      "failed": "복사 실패"
+    }
   },
   "drafts": {
     "label": "[작성 중]",

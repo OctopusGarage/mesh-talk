@@ -26,7 +26,7 @@ function deferred<T>() {
 }
 const reads = () =>
   bridge.invoke.mock.calls.filter(
-    ([command]) => command === "owner_favorite_file_available",
+    ([command]) => command === "owner_favorite_file_status",
   ).length;
 const saveButton = () =>
   [...host.querySelectorAll("button")].find(
@@ -42,7 +42,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   bridge.invoke.mockReset();
   bridge.invoke.mockImplementation(async (command) => {
-    if (command === "owner_favorite_file_available") return false;
+    if (command === "owner_favorite_file_status") return "card_only";
     throw new Error(`Unexpected native command: ${command}`);
   });
   useAuth.setState({
@@ -73,7 +73,7 @@ it("keeps settled missing-file availability quiet before sparse repair", async (
 it.each(["documents", "files", "focus", "visibility"])(
   "refreshes retained-file authority promptly on %s",
   async (kind) => {
-    let available = false;
+    let available = "card_only";
     bridge.invoke.mockImplementation(async () => available);
     await mount();
     expect(saveButton().disabled).toBe(true);
@@ -85,7 +85,7 @@ it.each(["documents", "files", "focus", "visibility"])(
       }),
     );
     expect(reads()).toBe(1);
-    available = true;
+    available = "retained";
     await act(async () => {
       if (kind === "documents")
         notifySyncInvalidation({
@@ -103,7 +103,7 @@ it.each(["documents", "files", "focus", "visibility"])(
   },
 );
 it("coalesces file arrivals during a held authority read without overlapping requests", async () => {
-  const held = deferred<boolean>();
+  const held = deferred<string>();
   let requests = 0,
     active = 0,
     peak = 0;
@@ -111,11 +111,11 @@ it("coalesces file arrivals during a held authority read without overlapping req
     requests++;
     active++;
     peak = Math.max(peak, active);
-    return (requests === 1 ? held.promise : Promise.resolve(true)).finally(
-      () => {
-        active--;
-      },
-    );
+    return (
+      requests === 1 ? held.promise : Promise.resolve("retained")
+    ).finally(() => {
+      active--;
+    });
   });
   await mount();
   expect(reads()).toBe(1);
@@ -125,7 +125,7 @@ it("coalesces file arrivals during a held authority read without overlapping req
     notifySyncInvalidation({ owner: "alice", kind: "files" });
   });
   expect(reads()).toBe(1);
-  await act(async () => held.resolve(false));
+  await act(async () => held.resolve("card_only"));
   expect(reads()).toBe(2);
   expect(peak).toBe(1);
   expect(saveButton().disabled).toBe(false);
@@ -133,7 +133,7 @@ it("coalesces file arrivals during a held authority read without overlapping req
 it.each(["owner", "unmount"])(
   "refuses a held availability result after %s retirement",
   async (retire) => {
-    const held = deferred<boolean>();
+    const held = deferred<string>();
     bridge.invoke.mockReturnValue(held.promise);
     await mount();
     expect(reads()).toBe(1);
@@ -143,7 +143,7 @@ it.each(["owner", "unmount"])(
       await act(async () => root.unmount());
       mounted = false;
     }
-    await act(async () => held.resolve(true));
+    await act(async () => held.resolve("retained"));
     await act(async () => {
       await vi.advanceTimersByTimeAsync(300_001);
     });
@@ -161,13 +161,13 @@ it("does not enable protected file actions when the authoritative read fails", a
   expect(host.textContent).toContain("Current favorite permission denied");
   expect(
     bridge.invoke.mock.calls.every(
-      ([command]) => command === "owner_favorite_file_available",
+      ([command]) => command === "owner_favorite_file_status",
     ),
   ).toBe(true);
 });
 
 it("shares a pending retained-file query between visible copies", async () => {
-  const held = deferred<boolean>();
+  const held = deferred<string>();
   bridge.invoke.mockReturnValue(held.promise);
   await act(async () =>
     root.render(
@@ -180,13 +180,13 @@ it("shares a pending retained-file query between visible copies", async () => {
     ),
   );
   expect(reads()).toBe(1);
-  await act(async () => held.resolve(true));
+  await act(async () => held.resolve("retained"));
   expect(saveButton().disabled).toBe(false);
 });
 
 it("holds a timed-out native read across invalidations and clears its error on recovery", async () => {
-  const held = deferred<boolean>();
-  bridge.invoke.mockReturnValueOnce(held.promise).mockResolvedValue(true);
+  const held = deferred<string>();
+  bridge.invoke.mockReturnValueOnce(held.promise).mockResolvedValue("retained");
   await mount();
   await act(async () => {
     notifySyncInvalidation({ owner: "alice", kind: "files" });
@@ -195,7 +195,7 @@ it("holds a timed-out native read across invalidations and clears its error on r
   });
   expect(host.textContent).toContain("Native read timed out");
   expect(reads()).toBe(1);
-  await act(async () => held.resolve(false));
+  await act(async () => held.resolve("card_only"));
   expect(reads()).toBe(2);
   expect(saveButton().disabled).toBe(false);
   expect(host.textContent).not.toContain("Native read timed out");
@@ -203,7 +203,7 @@ it("holds a timed-out native read across invalidations and clears its error on r
 
 it("keeps preview errors visible after a successful availability refresh", async () => {
   bridge.invoke.mockImplementation(async (command) => {
-    if (command === "owner_favorite_file_available") return true;
+    if (command === "owner_favorite_file_status") return "retained";
     throw new Error("Preview read failed");
   });
   await mount();
@@ -238,13 +238,13 @@ async function copies(keys: string[], distinct = false) {
   );
 }
 it("refreshes all live copies once when new views join a timed-out read", async () => {
-  const held = deferred<boolean>();
-  bridge.invoke.mockReturnValueOnce(held.promise).mockResolvedValue(true);
+  const held = deferred<string>();
+  bridge.invoke.mockReturnValueOnce(held.promise).mockResolvedValue("retained");
   await copies(["a"]);
   await act(async () => vi.advanceTimersByTimeAsync(10_001));
   await copies(["a", "b", "c"]);
   expect(reads()).toBe(1);
-  await act(async () => held.resolve(false));
+  await act(async () => held.resolve("card_only"));
   expect(reads()).toBe(2);
   expect([...host.querySelectorAll("button")].every((b) => !b.disabled)).toBe(
     true,
@@ -269,4 +269,84 @@ it("parks hidden file invalidations across distinct attachments until restoratio
   } finally {
     visibility.mockRestore();
   }
+});
+
+it("requires verified import, reports mismatch and recovers on retry", async () => {
+  let status = "corrupted";
+  bridge.invoke.mockImplementation(async (command, args) => {
+    if (command === "owner_favorite_file_status") return status;
+    if (command === "owner_retain_favorite_file") {
+      if (args.importLocal) throw new Error("Digest mismatch");
+      status = "retained";
+      return status;
+    }
+    return null;
+  });
+  await mount();
+  expect(host.textContent).toContain("Damaged copy");
+  const click = (text: string) =>
+    act(async () =>
+      [...host.querySelectorAll("button")]
+        .find((button) => button.textContent === text)!
+        .click(),
+    );
+  await click("Choose matching file");
+  expect(bridge.invoke).toHaveBeenCalledWith("owner_retain_favorite_file", {
+    owner: "alice",
+    fileConv: "retained",
+    importLocal: true,
+  });
+  expect(host.textContent).toContain("Digest mismatch");
+  expect(saveButton().disabled).toBe(true);
+  await click("Retry");
+  expect(host.textContent).not.toContain("Digest mismatch");
+  expect(saveButton().disabled).toBe(false);
+});
+
+it("cancels an active copy and stops progress reads after settlement", async () => {
+  const copy = deferred<string>();
+  bridge.invoke.mockImplementation(async (command, args) => {
+    if (command === "owner_favorite_file_status") return "card_only";
+    if (command === "owner_retain_favorite_file") return copy.promise;
+    if (command === "owner_favorite_progress") {
+      if (args.cancel) copy.resolve("card_only");
+      return 512;
+    }
+  });
+  await mount();
+  const click = (text: string) =>
+    act(async () =>
+      [...host.querySelectorAll("button")]
+        .find((button) => button.textContent === text)!
+        .click(),
+    );
+  await click("Retry");
+  expect(host.querySelector("progress")?.value).toBe(512);
+  await click("Cancel");
+  expect(bridge.invoke).toHaveBeenCalledWith("owner_favorite_progress", {
+    owner: "alice",
+    fileConv: "retained",
+    cancel: true,
+  });
+  expect(host.querySelector("progress")).toBeNull();
+  expect(saveButton().disabled).toBe(true);
+  const calls = bridge.invoke.mock.calls.length;
+  await act(async () => vi.advanceTimersByTimeAsync(60_000));
+  expect(bridge.invoke).toHaveBeenCalledTimes(calls);
+});
+
+it("authenticates contents only on demand and offers repair on failure", async () => {
+  bridge.invoke.mockImplementation(async (_, args) =>
+    args.verify ? "corrupted" : "retained",
+  );
+  await mount();
+  expect(saveButton().disabled).toBe(false);
+  await act(async () =>
+    [...host.querySelectorAll("button")]
+      .find((b) => b.textContent === "Check integrity")!
+      .click(),
+  );
+  expect(host.textContent).toContain("Damaged copy");
+  expect(saveButton().disabled).toBe(true);
+  expect(host.textContent).toContain("Choose matching file");
 });

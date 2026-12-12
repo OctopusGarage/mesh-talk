@@ -16,6 +16,12 @@ the regression as the new rule.
 
 ## Verify publication across filesystem and database commits
 
+An attachment card proves the reference was captured. Require independent
+evidence for retained bytes, observed replicas and inclusion in a completed
+backup. Verify a missing source and an equal-size wrong import after clearing
+history. The [Favorites owner](favorites.md#lifetime-and-files) exercises these
+boundaries in `retained_copy_retries_verify_bytes_enforce_budget_and_survive_migration`.
+
 A saved path is evidence of a specific publication. When a confirmed overwrite
 and its database receipt have different commit boundaries, exercise process
 exit on each side of the filesystem operation with an identical file already

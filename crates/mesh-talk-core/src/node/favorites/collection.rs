@@ -382,23 +382,40 @@ impl Node {
         metadata: FavoriteMetadata,
         guard: impl FnOnce(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
     ) -> Result<MessageFavorite, NodeError> {
+        if !valid_source(&source) || !valid_metadata(&metadata, &source) {
+            return Err(invalid("invalid favorite source or metadata"));
+        }
+        let existing = self.inspect_message_favorites(&source)?.existing;
+        let mut favorite = match &existing {
+            Some(item) => item.clone(),
+            None => self.capture_favorite(source.clone(), metadata.clone())?,
+        };
+        // Stage encrypted data without holding journal or session locks.
+        let mut prepared = Vec::new();
+        if existing.is_none() {
+            for file in favorite.messages.iter().filter_map(|m| m.file.as_ref()) {
+                let id =
+                    conversation(&file.file_conv).ok_or_else(|| invalid("invalid attachment"))?;
+                if !self.favorite_media.contains(id)
+                    && !prepared.iter().any(|(key, _, _)| *key == id)
+                    && let Some(write) = self.prepare_favorite(file, None)?
+                {
+                    prepared.push((id, write, file.size));
+                }
+            }
+        }
         let mut result = None;
         guard(&mut || {
             if result.is_some() {
                 return Err(invalid("favorite commit already executed"));
             }
-            if !valid_source(&source) || !valid_metadata(&metadata, &source) {
-                return Err(invalid("invalid favorite source or metadata"));
-            }
-            if let Some(existing) = self.inspect_message_favorites(&source)?.existing {
-                result = Some(existing);
-                return Ok(());
-            }
-            let mut favorite = self.capture_favorite(source.clone(), metadata.clone())?;
             let mut store = self.favorites.lock().expect("favorites mutex");
             if let Some(existing) = store.current.get(&favorite.id).filter(|r| !r.removed) {
                 result = Some(project(existing.favorite.clone(), self.expiry_now()));
                 return Ok(());
+            }
+            if existing.is_some() {
+                return Err(invalid("favorite removed during save"));
             }
             favorite.revision = store.next_revision()?;
             let generation = store.current.get(&favorite.id).map_or(Ok(1), |old| {
@@ -413,23 +430,6 @@ impl Node {
                 removed: false,
             };
             store.validate(&record).map_err(NodeError::Log)?;
-            // Preserve verified bytes separately so clearing history cannot prune them.
-            for message in &favorite.messages {
-                if let Some(file) = &message.file {
-                    if file.size > MAX_FAVORITE_FILE_BYTES {
-                        continue;
-                    }
-                    let conv = conversation(&file.file_conv)
-                        .ok_or_else(|| invalid("invalid attachment"))?;
-                    let Some(bytes) = self.read_media(conv).or_else(|| self.read_file(conv).ok())
-                    else {
-                        continue;
-                    };
-                    self.favorite_media
-                        .store_bytes(conv, &file.name, &bytes)
-                        .map_err(|e| NodeError::File(e.to_string()))?;
-                }
-            }
             // Re-resolve current visibility after potentially slow attachment copies.
             // The authority callback still encloses this check and the journal commit.
             let current = self.capture_favorite(source.clone(), metadata.clone())?;
@@ -443,8 +443,22 @@ impl Node {
             {
                 return Err(invalid("selected message expired"));
             }
+            self.check_favorite_budget(prepared.iter().map(|(id, _, size)| (*id, *size)))?;
+            for file in favorite.messages.iter().filter_map(|m| m.file.as_ref()) {
+                let id = conversation(&file.file_conv).ok_or_else(|| invalid("invalid file"))?;
+                if let Some(m) = self.active_attachment_manifest(id)? {
+                    self.favorite_media
+                        .remember_expected(id, m.original_checksum())
+                        .map_err(|e| NodeError::File(e.to_string()))?;
+                }
+            }
+            for (_, write, _) in prepared.drain(..) {
+                self.favorite_media
+                    .publish_retained(write)
+                    .map_err(|e| NodeError::File(e.to_string()))?;
+            }
             store.merge(record).map_err(NodeError::Log)?;
-            result = Some(favorite);
+            result = Some(favorite.clone());
             drop(store);
             self.note_account_local_change();
             Ok(())
@@ -521,9 +535,17 @@ impl Node {
             record.favorite.revision = store.next_revision()?;
             record.favorite.device_id = self.user_id();
             store.merge(record).map_err(NodeError::Log)?;
-            self.favorite_media
-                .prune_unreferenced(&store.live_files(self.expiry_now()))
-                .map_err(|e| NodeError::File(e.to_string()))?;
+            // The tombstone is already durable. An unplugged volume cannot
+            // undo it or authorize erasing a locator on a replacement disk.
+            if self.favorite_media.online() {
+                self.favorite_media
+                    .prune_unreferenced(&store.live_files(self.expiry_now()))
+                    .map_err(|e| NodeError::File(e.to_string()))?;
+            } else {
+                self.favorite_media
+                    .schedule_gc()
+                    .map_err(|e| NodeError::File(e.to_string()))?;
+            }
             executed = true;
             drop(store);
             self.note_account_local_change();
@@ -538,6 +560,10 @@ impl Node {
     }
     pub(in crate::node) fn prune_favorite_files(&self) -> Result<bool, NodeError> {
         let mut store = self.favorites.lock().expect("favorites mutex");
+        if !self.favorite_media.online() {
+            store.media_prune = None;
+            return Ok(false);
+        }
         let favorites_revision = *store.changes.borrow();
         let now = self.expiry_now();
         let media = self
@@ -579,6 +605,9 @@ impl Node {
             .is_none_or(|prior| prior.next_expiry.is_some()))
     }
     pub(in crate::node) fn missing_favorite_files(&self) -> Vec<ConversationId> {
+        if !self.favorite_media.online() {
+            return Vec::new();
+        }
         let store = self.favorites.lock().expect("favorites mutex");
         let mut files: Vec<_> = store
             .current
@@ -613,6 +642,12 @@ impl Node {
         file: ConversationId,
         revision: u64,
     ) -> Result<bool, NodeError> {
+        let Some(metadata) = self.favorite_file_metadata(file) else {
+            return Ok(false);
+        };
+        let Some(write) = self.prepare_favorite(&metadata, None)? else {
+            return Ok(false);
+        };
         let _commit = self.account_sync_commit.lock().expect("sync commit mutex");
         let (policy, current) = self.device_sync_policy_snapshot();
         if current != revision || !policy.history || !policy.attachments {
@@ -620,22 +655,7 @@ impl Node {
                 "favorite attachment policy changed".into(),
             ));
         }
-        let Some(metadata) = self.favorite_file_metadata(file) else {
-            return Ok(false);
-        };
-        if metadata.size > MAX_FAVORITE_FILE_BYTES {
-            return Ok(false);
-        }
-        let Some(bytes) = self.read_media(file).or_else(|| self.read_file(file).ok()) else {
-            return Ok(false);
-        };
-        let store = self.favorites.lock().expect("favorites mutex");
-        if !store.live_files(self.expiry_now()).contains(&file) {
-            return Ok(false);
-        }
-        self.favorite_media
-            .store_bytes(file, &metadata.name, &bytes)
-            .map_err(|e| NodeError::File(e.to_string()))?;
+        self.commit_favorite_retry(file, write, metadata.size)?;
         Ok(true)
     }
     pub(in crate::node) fn favorite_file_metadata(
@@ -678,17 +698,23 @@ impl Node {
         file_conv: ConversationId,
         dest: &Path,
     ) -> Result<(), NodeError> {
-        use std::io::Write;
-        let bytes = self
-            .read_favorite_file(file_conv)
+        let file = self
+            .favorite_file_metadata(file_conv)
             .ok_or_else(|| NodeError::File("favorite attachment unavailable".into()))?;
         let parent = dest
             .parent()
             .ok_or_else(|| invalid("invalid favorite destination"))?;
         let mut temp =
             tempfile::NamedTempFile::new_in(parent).map_err(|e| NodeError::File(e.to_string()))?;
-        temp.write_all(&bytes)
-            .and_then(|_| temp.as_file().sync_all())
+        let count = self
+            .favorite_media
+            .copy_decrypted(file_conv, &mut temp)
+            .map_err(|e| NodeError::File(e.to_string()))?;
+        if count != file.size {
+            return Err(invalid("favorite attachment size mismatch"));
+        }
+        temp.as_file()
+            .sync_all()
             .map_err(|e| NodeError::File(e.to_string()))?;
         if !self.favorite_file_available(file_conv) {
             return Err(NodeError::File("favorite attachment unavailable".into()));

@@ -1021,3 +1021,16 @@ validate signature, scope and causal parents. Missing ancestry or unsupported pe
 leave work pending. Its storage answer never settles another group effect or
 proves effective canonical preference. An unsupported reverse range export finishes
 the forward MRF/MRA exchange and reports Limited rather than cycling through More.
+
+### Retained Favorite attachments
+
+Open the encrypted volume setting with the existing profile. Do not hash the
+library at startup or on an idle timer. Only an active copy displays progress,
+sampling up to four selected file IDs per 500 ms visible turn. At most four
+local preparation jobs run on a node. A push decoder buffers two 64 KiB blocks
+between the decoder and media encryption. Sibling transfer queues hold four
+16 KiB frames. Preview retains its separate memory limit. Size summaries are
+requested by the storage view. The UI displays 20 rows per page. A configured
+budget uses logical file bytes and must never trigger automatic eviction.
+Exercise cancellation, offline storage, recovery and the large-file loopback
+in the [Favorites contract](favorites.md#ownership-and-acceptance).

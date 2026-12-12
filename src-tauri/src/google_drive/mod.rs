@@ -522,7 +522,7 @@ pub(crate) async fn google_drive_create_backup<R: tauri::Runtime>(
             recovery::setup::with_storage(&auth, &node, Some(lease.generation()), move |storage| {
                 storage.write(
                     "meta/backup_status.enc",
-                    &status,
+                    &status.into_stored(),
                     "Could not record backup status",
                 )
             })

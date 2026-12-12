@@ -46,6 +46,32 @@ pub struct BackupStatus {
     pub archive_bytes: u64,
 }
 
+// Append to the original bincode layout so older readers still see the
+// aggregate status. Both parts share one encrypted, atomic publication.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct StoredBackupStatus {
+    status: BackupStatus,
+    files: Vec<[u8; 32]>,
+}
+
+impl BackupStatus {
+    pub(crate) fn into_stored(mut self) -> StoredBackupStatus {
+        let files = std::mem::take(&mut self.preview.covered_favorite_files);
+        StoredBackupStatus {
+            status: self,
+            files,
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct BackupStatusResponse {
+    #[serde(flatten)]
+    status: BackupStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    covered_favorite_files: Option<Vec<String>>,
+}
+
 #[derive(Debug, Serialize)]
 pub struct RestoreComplete {
     pub username: String,
@@ -206,18 +232,18 @@ fn create_backup_offline(
             })
         })
         .map_err(CommandError::Authorization)??;
-    let status = BackupStatus {
-        destination: destination.display().to_string(),
-        preview: preview.clone(),
-        archive_bytes,
-    };
     // Local status contains no key. The archive itself is already durable, so a
     // failed status update does not invalidate the successful backup.
     if record_status {
+        let status = BackupStatus {
+            destination: destination.display().to_string(),
+            preview: preview.clone(),
+            archive_bytes,
+        };
         let prepared = FileManager::new(scratch.to_path_buf()).prepare_encrypted_write(
             username,
             "meta/backup_status.enc",
-            &status,
+            &status.into_stored(),
             auth_password,
         );
         if let Ok(prepared) = prepared
@@ -362,14 +388,43 @@ pub(crate) async fn create_backup_with_status<R: tauri::Runtime>(
 pub async fn backup_status(
     app_state: tauri::State<'_, AppState>,
     node_state: tauri::State<'_, NodeState>,
-) -> Result<Option<BackupStatus>, CommandError> {
-    setup::with_storage(&app_state, &node_state, None, |storage| {
-        if !storage.exists("meta/backup_status.enc") {
+    favorite_files: Option<Vec<String>>,
+) -> Result<Option<BackupStatusResponse>, CommandError> {
+    if favorite_files
+        .as_ref()
+        .is_some_and(|files| files.len() > 4096 || files.iter().any(|id| id.len() != 64))
+    {
+        return Err(CommandError::InvalidInput(
+            "Invalid favorite file selection".into(),
+        ));
+    }
+    setup::with_storage(&app_state, &node_state, None, move |storage| {
+        const PATH: &str = "meta/backup_status.enc";
+        const ERROR: &str = "Could not read backup status";
+        if !storage.exists(PATH) {
             return Ok(None);
         }
-        storage
-            .read("meta/backup_status.enc", "Could not read backup status")
-            .map(Some)
+        // Aggregate-only callers and older encrypted receipts need no file list.
+        if let Some(requested) = favorite_files
+            && let Ok(receipt) = storage.read::<StoredBackupStatus>(PATH, ERROR)
+        {
+            let covered = requested
+                .into_iter()
+                .filter(|id| {
+                    let mut raw = [0; 32];
+                    hex::decode_to_slice(id, &mut raw).is_ok()
+                        && receipt.files.binary_search(&raw).is_ok()
+                })
+                .collect();
+            return Ok(Some(BackupStatusResponse {
+                status: receipt.status,
+                covered_favorite_files: Some(covered),
+            }));
+        }
+        Ok(Some(BackupStatusResponse {
+            status: storage.read(PATH, ERROR)?,
+            covered_favorite_files: None,
+        }))
     })
     .await
 }

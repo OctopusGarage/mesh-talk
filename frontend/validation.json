@@ -629,6 +629,7 @@
         "frontend/src/store/messageFavorites.test.ts",
         "frontend/src/lib/api/messageFavorites.ts",
         "frontend/src/lib/api/messageFavorites.test.ts",
+        "frontend/src/lib/api/recovery.ts",
         "frontend/e2e/message-favorites.spec.ts"
       ],
       "frontend": [
@@ -636,6 +637,7 @@
         "src/features/chat/favorites/FavoriteEditor.test.ts",
         "src/features/chat/favorites/FavoritesDialog.test.ts",
         "src/features/chat/favorites/FavoriteAttachment.test.ts",
+        "src/features/chat/favorites/FavoriteStoragePanel.test.ts",
         "src/store/messageFavorites.test.ts",
         "src/lib/api/messageFavorites.test.ts",
         "src/lib/attachmentSave.test.ts",
@@ -648,6 +650,10 @@
         "summary": "Collect ordered messages as independent favorites with editable searchable group descriptions and individual notes.",
         "guide": "docs/favorites.md",
         "invariants": [
+          {
+            "name": "File cards and retained contents have independent outcomes. Only retained files enable preview and export. Visible copy progress stops on settlement, and storage shows scoped backup and replica evidence.",
+            "reference": "docs/favorites.md#lifetime-and-files"
+          },
           {
             "name": "Favorites are distinct from self-chat and contact pins; notes never modify original message content",
             "reference": "docs/favorites.md#collection-and-metadata"
@@ -667,7 +673,7 @@
         ]
       },
       "escalation": [
-        "Run frontend/e2e/message-favorites.spec.ts for grouped/single collection, searchable notes, edit/remove, duplicate lookup, exact original navigation, keyboard and narrow layouts; include relevant visual-regression scenarios for the sidebar change. Browser mocks do not establish native IPC authority or physical linked-device synchronization."
+        "Run frontend/e2e/message-favorites.spec.ts for grouped/single collection, searchable notes, edit/remove, duplicate lookup, exact original navigation, local storage and backup evidence, keyboard and narrow layouts; include relevant visual-regression scenarios for the sidebar change. Browser mocks do not establish native IPC authority or physical linked-device synchronization."
       ]
     },
     {

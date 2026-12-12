@@ -13,7 +13,7 @@ use std::{
 pub(super) const MAX_FAVORITES: usize = 4096;
 const MAX_SAFE_REVISION: u64 = 9_007_199_254_740_991;
 pub(super) const MAX_FAVORITE_BYTES: usize = 256 * 1024;
-pub(super) const MAX_FAVORITE_FILE_BYTES: u64 = 64 * 1024 * 1024;
+pub(super) const MAX_FAVORITE_FILE_BYTES: u64 = crate::file::MAX_TRANSFER_BYTES;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FavoriteSource {
@@ -160,6 +160,7 @@ pub(super) struct FavoriteStore {
     pub(super) current: BTreeMap<String, FavoriteRecord>,
     changes: tokio::sync::watch::Sender<u64>,
     media_prune: Option<FavoriteMediaPrune>,
+    replicas: BTreeMap<[u8; 32], BTreeSet<String>>,
 }
 
 struct FavoriteMediaPrune {
@@ -176,6 +177,7 @@ impl FavoriteStore {
             current: BTreeMap::new(),
             changes: tokio::sync::watch::channel(0).0,
             media_prune: None,
+            replicas: Default::default(),
         };
         for record in records {
             store.validate(&record)?;
@@ -240,6 +242,12 @@ impl FavoriteStore {
             .filter_map(|file| conversation(&file.file_conv))
             .any(|id| id == file)
     }
+    pub(in crate::node) fn note_favorite_replica(&mut self, file: ConversationId, device: String) {
+        self.replicas
+            .entry(*file.as_bytes())
+            .or_default()
+            .insert(device);
+    }
     pub(super) fn digest(&self) -> [u8; 32] {
         let mut hash = Sha256::new();
         hash.update(b"mesh-talk-favorites-v1");
@@ -278,6 +286,8 @@ pub(super) fn project(mut favorite: MessageFavorite, now: u64) -> MessageFavorit
 #[path = "favorites/capture_tests.rs"]
 mod capture_tests;
 mod collection;
+pub(super) mod retention;
+pub use retention::FavoriteStorage;
 pub(crate) mod recovery;
 #[cfg(test)]
 #[path = "favorites/recovery_tests.rs"]
