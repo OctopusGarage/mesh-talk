@@ -1724,17 +1724,37 @@ impl Node {
         mode: crate::file::TransferMode,
         mut on_progress: impl FnMut(FileProgress),
     ) -> Result<(FileManifestV3, ConversationId, StagedRaw), NodeError> {
-        let file = std::fs::File::open(path).map_err(|e| NodeError::File(format!("open: {e}")))?;
+        // Group sends already supply their packed source. Direct sends still
+        // own the selected directory here, inside the bounded staging worker.
+        let archive = if mode == crate::file::TransferMode::PlainTcp
+            && kind == FileKind::File
+            && path.is_dir()
+        {
+            Some(crate::file::directory::pack(path)?)
+        } else {
+            None
+        };
+        let source = archive.as_ref().map_or(path, |temp| temp.path());
+        let file =
+            std::fs::File::open(source).map_err(|e| NodeError::File(format!("open: {e}")))?;
         let size = file
             .metadata()
             .map_err(|e| NodeError::File(format!("stat file: {e}")))?
             .len();
         check_file_size(size, kind)?;
-        let name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "file".to_string());
-        let mime = mime_from_name(&name);
+        let (name, mime) = if archive.is_some() {
+            (
+                crate::file::directory::archive_name(path)?,
+                crate::file::directory::MIME.to_owned(),
+            )
+        } else {
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "file".to_string());
+            let mime = mime_from_name(&name);
+            (name, mime)
+        };
 
         // Raw mode still carries a key/nonce in the manifest for wire compatibility,
         // but they are never used to encrypt chunk data.

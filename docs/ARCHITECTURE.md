@@ -785,6 +785,11 @@ the message delivery WAL; portable recovery snapshots currently omit reactions.
     Startup burst and scan times are measured from launch; a manual trigger works during
     startup. The fallback scan visits each LAN /24 once, omits every local interface address,
     and excludes Tailscale's 100.64.0.0/10 overlay range.
+    On Linux, each nonempty sweep owns one temporary UDP sender on the listener's
+    local address. Unresolved neighbours can exhaust that sender's queue without
+    blocking routed queries on the listener. First-sight responses still target
+    the configured discovery port. Cancellation or the two-second budget drops
+    the sender. Hidden and idle clients retain no sweep socket.
     Desktop builds can additionally obtain candidate IPs from an already-running local
     Tailscale or EasyTier client through host-owned adapters. Both inventories run
     concurrently with independent deadlines and share a deduplicated, interleaved
@@ -2507,7 +2512,16 @@ envelope has a distinct local failure and cannot trigger futile eviction.
 Validation and permanent counter failures remain errors rather than capacity
 pressure. These local resource outcomes are not peer-event rejections.
 
-Draining continues until both base targets are met. Indexed expiry selection
+Maintenance also checks the same physical charge and plaintext reservations
+used for attachment admission. Once less than one transfer turn fits below the
+soft byte budget, senders can stop offering files before a write reaches the
+hard envelope. The existing maintenance owner requests draining at this boundary
+without requiring a further append. Capacity requests remain read-only.
+Draining aims for the base event count and 16 MiB of file headroom, capped at
+half the budget left after plaintext reservations. Only the expiry owner frees
+plaintext leases. Those leases alone cannot trigger encrypted mailbox eviction.
+
+Indexed expiry selection
 precedes least-recently-touched capacity selection. At most one selected mailbox
 is pending physical reclamation, preventing unchanged physical charge from
 causing repeated over-selection. Role pending state and repository retirement

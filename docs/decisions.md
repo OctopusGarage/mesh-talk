@@ -3,6 +3,42 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Isolate Linux subnet sweeps from routed discovery
+
+Unresolved neighbours can fill the UDP send queue before a routed query can
+leave the host. The bounded fallback sweep owns a temporary Linux sender.
+Keep routed queries on the listener so nonce replies retain their return path.
+
+## Keep attachment admission live at the relay soft limit
+
+Use the existing indexed maintenance transaction to detect a full attachment
+budget and restore headroom. Waiting for a rejected event at the hard envelope
+can strand clients that honor an earlier capacity refusal. A capacity query
+never schedules eviction. See [relay storage](ARCHITECTURE.md).
+
+## Diagnose relay paths at the authenticated endpoint
+
+Keep the requested address for retry and protocol negotiation. Use the winning
+socket for directory introductions and gateway provenance, including pooled
+fallbacks. The client can inspect a nested hint without adding a relay to its
+roster. Keep observations in the existing scheduler for the current session.
+See [relay route diagnostics](network-design-reference.md#relay-route-diagnostics).
+
+## Bind a gateway port to the directory connection
+
+Only a direct directory endpoint supplies the host for an advertised proxy
+port. A gateway can forward a directory connection without forwarding the
+responder's other ports. Keep member introductions from such responses and
+ignore the nested proxy hint. See [network design](network-design-reference.md).
+
+## Preserve both delivery file card layouts
+
+The native delivery store reads historical encrypted file cards and cards
+carrying an explicit transfer mode from the same outbox and transaction
+journal. The authenticated frame ends at the card. Require an exact, unique
+layout match and preserve current writes. Future additions need a distinct
+record tag. See [stored data compatibility](ai-coding-reliability.md#stored-data-compatibility-and-recovery).
+
 ## Ring the account and select one answering device
 
 Fan out one call invitation to the account’s known live device routes. The
@@ -109,6 +145,10 @@ owns selection, provenance and acceptance.
 
 Use the composer’s existing tools control for protected messages and expiry.
 Show active choices beside the draft so they can be reviewed before sending.
+Keep the microphone beside Send and group picture selection and capture under
+Camera. The paperclip selects a file or folder. Explain both [transfer modes](attachment-transfer.md#payload-modes)
+before opening the native picker, which can submit immediately. A less private
+choice must never become the default for the next attachment.
 Expose confirmed member copy counts in the group message’s status details.
 The [channel guide](help/topics/channels.md#understand-message-copy-status)
 describes member and post-office custody.

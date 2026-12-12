@@ -40,6 +40,11 @@ windows separate. Store measurements in PR/CI artifacts, not this guide.
 
 ### Outgoing file preparation
 
+File and folder choices create no idle work. Only a confirmed folder selection
+starts packing. Within the existing staging worker, budget one temporary archive
+(up to the directory limit) alongside the staged transfer. Drop the archive on
+return or error. The same group operation must never pack an archive twice.
+
 A send stages signed chunks on a blocking worker and checks retirement
 before reading the next chunk. Opening, idling and finishing a chat
 create no staging worker. Look up the final chunk through the event index and

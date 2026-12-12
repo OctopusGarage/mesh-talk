@@ -38,12 +38,20 @@ Foreground and scheduled delivery have separate handshake and retry orchestratio
 Payload framing, durable checkpoint formats, multisource scheduling and custody
 storage follow their respective transport paths.
 
+The CLI reports `file queued for` when `/sendfile` accepts the local outbox
+entry. Older builds used `file sent to` at the same point. Neither line proves
+recipient consent, delivery or export. Check the receiver's saved path and
+digest when validating a transfer.
+
 ## Payload modes
 
-Both modes are available for ordinary files in private and group conversations.
-The plaintext menu action selects a single file. Folder packaging uses the
-encrypted attachment path. Encryption is the default. A plaintext selection
-applies to one send and its retries. The signed manifest fixes the transfer mode.
+Ordinary files and folders in private and group conversations share one
+per-picker mode. Each opening defaults to encryption. A retry keeps the signed
+manifest's mode. Both paths use the bounded directory packer once before staging
+and restore the archive name and directory MIME type. Extraction uses the original
+archive length, excluding snapshot padding. A plaintext folder can expose entry
+names as well as file contents. Camera, voice, protected images and personal
+attachments have no plaintext selector.
 
 | Aspect | Encrypted | Plaintext (`PlainTcp`) |
 | --- | --- | --- |

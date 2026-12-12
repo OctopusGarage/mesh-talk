@@ -359,3 +359,36 @@ fn short_attachment_expiry_reclaims_only_its_mailbox_and_cannot_be_replayed() {
             .unwrap()
     );
 }
+
+#[test]
+fn full_attachment_budget_recovers_before_another_append() {
+    let root = tempfile::tempdir().unwrap();
+    let identity = DeviceIdentity::generate();
+    let profile = open(&root, &identity);
+    let mut state = relay(profile.clone());
+    state.set_limits_for_test(100, 0, 1536, 384).unwrap();
+    for key in 1..=3 {
+        state.record(&scoped(&identity, key), 100, None).unwrap();
+    }
+    assert!(!state.next_work_at(100).unwrap().has_work());
+    state.record(&scoped(&identity, 4), 100, None).unwrap();
+    assert!(state.next_work_at(100).unwrap().drain_requested);
+    drop(state);
+    drop(profile);
+    let profile = open(&root, &identity);
+    let mut state = relay(profile.clone());
+    state.set_limits_for_test(100, 0, 1536, 384).unwrap();
+    for _ in 0..32 {
+        if !state.next_work_at(100).unwrap().has_work() {
+            break;
+        }
+        let progress = state
+            .maintenance_step_at(100, RelayMaintenanceBudget::default())
+            .unwrap();
+        assert!(progress.selected_scopes <= 1);
+    }
+    assert!(!state.next_work_at(100).unwrap().has_work());
+    assert_eq!(state.physical_charge().unwrap().estimated_bytes, 1152);
+    assert_physical(&profile);
+    state.record(&scoped(&identity, 5), 101, None).unwrap();
+}

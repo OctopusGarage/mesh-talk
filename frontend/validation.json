@@ -1218,11 +1218,14 @@
     {
       "id": "frontend-composer-acceptance",
       "paths": [
+        "frontend/src/features/chat/Composer.tsx",
+        "frontend/src/features/chat/attachments/useAttachmentIntake.ts",
         "frontend/e2e/ui-audit-composer.spec.ts-snapshots/composer-stickers-dark-760x620.png",
         "frontend/e2e/ui-audit-composer.spec.ts",
         "frontend/e2e/composer-layout.spec.ts"
       ],
       "frontend": [
+        "src/features/chat/attachments/conversationIntake.test.ts",
         "src/features/chat/ComposerScreenshot.test.ts",
         "src/features/chat/ComposerAdmission.test.ts"
       ],
@@ -3003,6 +3006,10 @@
         "summary": "Capture a local photo, review or retake it, and stage it for explicit conversation-owned submission.",
         "guide": "docs/help/topics/send-files.md#take-a-photo",
         "invariants": [
+          {
+            "name": "Camera source icons distinguish Desk View from standard inputs. Hover and keyboard focus expose the purpose and full device name without changing the selected stream.",
+            "reference": "docs/help/topics/send-files.md#take-a-photo"
+          },
           {
             "name": "Camera tracks and preview URLs are released; late permission and encoding results cannot export after cancellation.",
             "reference": "docs/help/topics/send-files.md#take-a-photo"

@@ -1,3 +1,4 @@
+import type { AttachmentTransferMode } from "@/lib/types";
 import { decodeCodeBlock, encodeCodeBlock } from "@/lib/codeBlock";
 import {
   Popover,
@@ -5,7 +6,14 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { StickerPicker } from "./StickerPicker";
-import { useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useId,
+  useLayoutEffect,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { ComposerImagePreview } from "./ComposerImagePreview";
 import { AnimatePresence, motion } from "framer-motion";
 import { useTranslation } from "react-i18next";
@@ -16,6 +24,7 @@ import {
   CornerUpLeft,
   Paperclip,
   LockOpen,
+  Lock,
   FolderUp,
   Smile,
   Sticker as StickerIcon,
@@ -141,7 +150,7 @@ export function Composer({
   onProtectionChange,
   onDraftChange,
   onAttach,
-  onAttachPlain,
+  allowPlainTransfer,
   onCamera,
   onVoice,
   onAttachDirectory,
@@ -178,9 +187,9 @@ export function Composer({
   onDraftChange?: (text: string) => void;
   onCamera?: () => void;
   onVoice?: () => void;
-  onAttach?: () => void;
-  onAttachPlain?: () => void;
-  onAttachDirectory?: () => void;
+  onAttach?: (mode?: AttachmentTransferMode) => void;
+  allowPlainTransfer?: boolean;
+  onAttachDirectory?: (mode?: AttachmentTransferMode) => void;
   /** Send copied files after the user presses Enter or Send. */
   onPasteFiles?: (files: File[]) => Promise<void>;
   /** Capture and edit a screenshot (hideWindow = hide the app first). */
@@ -230,7 +239,7 @@ export function Composer({
   const [expiryOpen, setExpiryOpen] = useState(false);
   const [protectionOpen, setProtectionOpen] = useState(false);
   const [screenshotMenuOpen, setScreenshotMenuOpen] = useState(false);
-  const [attachmentsMenuOpen, setAttachmentsMenuOpen] = useState(false);
+  const [mediaMenu, setMediaMenu] = useState<"camera" | "files" | null>(null);
   const [showTools, setShowTools] = useState(false);
   const [pendingSend, setPendingSend] = useState<"text" | "files" | null>(null);
   const queuing = pendingSend === "text";
@@ -553,7 +562,7 @@ export function Composer({
     setExpressionTab(null);
     setShowTools(false);
     setScreenshotMenuOpen(false);
-    setAttachmentsMenuOpen(false);
+    setMediaMenu(null);
 
     setPanelPointerMotion(false);
     if (ref.current) {
@@ -924,106 +933,101 @@ export function Composer({
               </PopoverContent>
             </Popover>
           )}
-          {(onScreenshot ||
-            onAttach ||
-            onAttachPlain ||
-            onImage ||
-            onCamera ||
-            onVoice ||
-            onAttachDirectory) && (
+          {(onImage || onCamera) && (
+            <Popover
+              open={mediaMenu === "camera"}
+              onOpenChange={(open) => setMediaMenu(open ? "camera" : null)}
+            >
+              <PopoverTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  data-testid="composer-camera-menu"
+                  className="h-9 w-9 shrink-0 text-muted-foreground"
+                  title={t("composer.cameraMenu")}
+                  aria-label={t("composer.cameraMenu")}
+                >
+                  <Camera />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent
+                align="start"
+                className="w-56"
+                data-composer-popover=""
+                aria-label={t("composer.cameraMenu")}
+              >
+                {onImage && (
+                  <Button
+                    variant="ghost"
+                    data-testid="composer-image"
+                    className="h-10 w-full justify-start gap-3 px-3"
+                    onClick={() => {
+                      setMediaMenu(null);
+                      onImage();
+                    }}
+                  >
+                    <ImagePlus />
+                    {t("composer.image")}
+                  </Button>
+                )}
+                {onCamera && (
+                  <Button
+                    variant="ghost"
+                    data-testid="composer-camera"
+                    className="h-10 w-full justify-start gap-3 px-3"
+                    onClick={() => {
+                      setMediaMenu(null);
+                      onCamera();
+                    }}
+                  >
+                    <Camera />
+                    {t("cameraCapture.title")}
+                  </Button>
+                )}
+              </PopoverContent>
+            </Popover>
+          )}
+          {(onScreenshot || onImage || onCamera) && (
             <div
               className="mx-1 h-5 w-px shrink-0 bg-border"
               aria-hidden="true"
             />
           )}
-          {(onAttach ||
-            onAttachPlain ||
-            onImage ||
-            onCamera ||
-            onVoice ||
-            onAttachDirectory) && (
+          {(onAttach || onAttachDirectory) && (
             <Popover
-              open={attachmentsMenuOpen}
-              onOpenChange={setAttachmentsMenuOpen}
+              open={mediaMenu === "files"}
+              onOpenChange={(open) => setMediaMenu(open ? "files" : null)}
             >
               <PopoverTrigger asChild>
                 <Button
                   variant="ghost"
                   size="icon"
                   data-testid="composer-attachments"
-                  className="h-9 w-9 shrink-0 rounded-md text-muted-foreground"
-                  title={t("composer.attach")}
-                  aria-label={t("composer.attach")}
+                  className="h-9 w-9 shrink-0 text-muted-foreground"
+                  title={t("composer.attachments")}
+                  aria-label={t("composer.attachments")}
                 >
-                  <Paperclip className="h-4 w-4" />
+                  <Paperclip />
                 </Button>
               </PopoverTrigger>
               <PopoverContent
                 align="start"
-                className="w-52 p-1.5"
+                className="w-80 max-w-[calc(100vw-1rem)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto"
                 data-composer-popover=""
+                aria-label={t("composer.attachments")}
               >
-                {[
-                  {
-                    action: onImage,
-                    icon: ImagePlus,
-                    label: t("composer.image"),
-                    id: "composer-image",
-                    blocked: false,
-                  },
-                  {
-                    action: onCamera,
-                    icon: Camera,
-                    label: t("cameraCapture.title"),
-                    id: "composer-camera",
-                    blocked: false,
-                  },
-                  {
-                    action: onVoice,
-                    icon: Mic,
-                    label: t("voiceCapture.title"),
-                    id: "composer-voice",
-                    blocked: !!protection,
-                  },
-                  {
-                    action: onAttach,
-                    icon: Paperclip,
-                    label: t("composer.attach"),
-                    id: "composer-attach",
-                    blocked: !!protection,
-                  },
-                  {
-                    action: onAttachPlain,
-                    icon: LockOpen,
-                    label: t("composer.attachPlainFile"),
-                    id: "composer-attach-plain",
-                    blocked: !!protection,
-                  },
-                  {
-                    action: onAttachDirectory,
-                    icon: FolderUp,
-                    label: t("composer.attachDirectory"),
-                    id: "composer-attach-directory",
-                    blocked: !!protection,
-                  },
-                ]
-                  .filter((item) => item.action)
-                  .map(({ action, icon: Icon, label, id, blocked }) => (
-                    <Button
-                      key={id}
-                      variant="ghost"
-                      disabled={blocked}
-                      data-testid={id}
-                      className="h-10 w-full justify-start gap-3 px-3"
-                      onClick={() => {
-                        setAttachmentsMenuOpen(false);
-                        action?.();
-                      }}
-                    >
-                      <Icon className="h-4 w-4 shrink-0" />
-                      {label}
-                    </Button>
-                  ))}
+                <AttachmentChoices
+                  key={String(
+                    mediaMenu === "files" &&
+                      !!allowPlainTransfer &&
+                      !protection,
+                  )}
+                  allowPlain={!!allowPlainTransfer && !protection}
+                  blocked={!!protection}
+                  file={onAttach}
+                  folder={onAttachDirectory}
+                  close={() => setMediaMenu(null)}
+                />
               </PopoverContent>
             </Popover>
           )}
@@ -1243,7 +1247,7 @@ export function Composer({
                 setPanelPointerMotion(false);
                 setExpressionTab(null);
                 setScreenshotMenuOpen(false);
-                setAttachmentsMenuOpen(false);
+                setMediaMenu(null);
               }
               setShowTools((v) => !v);
             }}
@@ -1276,6 +1280,20 @@ export function Composer({
               codeBlock ? "max-h-64 font-mono whitespace-pre" : "max-h-40",
             )}
           />
+          {onVoice && (
+            <Button
+              variant="ghost"
+              size="icon"
+              data-testid="composer-voice"
+              disabled={!!protection}
+              className="h-9 w-9 shrink-0 text-muted-foreground"
+              aria-label={t("voiceCapture.title")}
+              title={t("voiceCapture.title")}
+              onClick={onVoice}
+            >
+              <Mic />
+            </Button>
+          )}
           <Button
             size="icon"
             data-testid="composer-send"
@@ -1319,5 +1337,112 @@ export function Composer({
         )}
       </div>
     </div>
+  );
+}
+
+// This state belongs to one open picker. Dismissal or cancellation must never
+// carry a plaintext choice into a later attachment.
+function AttachmentChoices({
+  allowPlain,
+  blocked,
+  file,
+  folder,
+  close,
+}: {
+  allowPlain: boolean;
+  blocked: boolean;
+  file?: (mode?: AttachmentTransferMode) => void;
+  folder?: (mode?: AttachmentTransferMode) => void;
+  close: () => void;
+}) {
+  const { t } = useTranslation();
+  const [plain, setPlain] = useState(false);
+  const group = useId();
+  return (
+    <>
+      {allowPlain && (
+        <fieldset className="mb-1 border-b pb-1">
+          <legend className="px-3 pt-2 pb-1 text-xs font-medium text-muted-foreground">
+            {t("composer.transferMode")}
+          </legend>
+          {[false, true].map((isPlain) => {
+            const Icon = isPlain ? LockOpen : Lock;
+            const selected = plain === isPlain;
+            return (
+              <label
+                key={String(isPlain)}
+                className={cn(
+                  "flex cursor-pointer items-start gap-3 rounded-md px-3 py-2 focus-within:ring-2 focus-within:ring-ring",
+                  selected
+                    ? isPlain
+                      ? "bg-destructive/10"
+                      : "bg-accent"
+                    : "hover:bg-accent/50",
+                )}
+              >
+                <Icon
+                  aria-hidden="true"
+                  className={cn(
+                    "mt-0.5 size-4 shrink-0",
+                    selected && isPlain && "text-destructive",
+                  )}
+                />
+                <span className="min-w-0 flex-1 text-[13px] font-medium leading-5">
+                  {t(isPlain ? "files.plaintextMode" : "files.encryptedMode")}
+                  <span className="mt-0.5 block text-xs font-normal leading-4 text-muted-foreground">
+                    {t(
+                      isPlain ? "composer.plainHint" : "composer.encryptedHint",
+                    )}
+                  </span>
+                </span>
+                <input
+                  type="radio"
+                  name={group}
+                  checked={selected}
+                  onChange={() => setPlain(isPlain)}
+                  data-testid={
+                    isPlain ? "composer-mode-plain" : "composer-mode-encrypted"
+                  }
+                  className="mt-1 size-3.5 shrink-0 accent-signal"
+                />
+              </label>
+            );
+          })}
+        </fieldset>
+      )}
+      {[
+        {
+          action: file,
+          icon: Paperclip,
+          label: t("composer.attach"),
+          id: "composer-attach",
+        },
+        {
+          action: folder,
+          icon: FolderUp,
+          label: t("composer.attachDirectory"),
+          id: "composer-attach-directory",
+        },
+      ].map(
+        ({ action, icon: Icon, label, id }) =>
+          action && (
+            <Button
+              key={id}
+              variant="ghost"
+              disabled={blocked}
+              data-testid={id}
+              className="h-10 w-full justify-start gap-3 px-3"
+              onClick={() => {
+                close();
+                if (allowPlain && plain) action("plainTcp");
+                else action();
+              }}
+            >
+              <Icon />
+              {label}
+            </Button>
+          ),
+      )}
+    </>
   );
 }

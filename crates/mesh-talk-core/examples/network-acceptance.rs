@@ -118,6 +118,19 @@ async fn command(node: &NodeRuntime, line: &str) -> Result<(), Box<dyn std::erro
         "verify-peer" => node
             .handle()
             .replace_verified_dm_pull_peers(vec![argument()?.to_owned()]),
+        // Like desktop settings, call participation is separate from mailbox consent.
+        "relay-calls" => node.handle().set_relay_calls_enabled(argument()? == "on"),
+        "call-routes" => {
+            let handle = node.handle();
+            for peer in node.peers() {
+                emit(format!(
+                    "live {} {} {}",
+                    peer.public.user_id(),
+                    peer.has_direct_route(),
+                    handle.has_relay_call_route(&peer)
+                ));
+            }
+        }
         "relay" => node.handle().set_post_office_enabled(argument()? == "on"),
         "bridge" => node
             .handle()
