@@ -106,6 +106,11 @@ TEST_PACKAGE=mesh-talk-core TEST_FILTER=node::account_sync` selects Rust unit
 - From `frontend/`: `npm run format` (Prettier) + `npm run lint` (ESLint flat config).
 - Write documentation and reusable prompts in English unless a specific exception is needed.
 - Reference `specifications/development_conventions.md` for naming nuances.
+- For desktop menus and popovers with radio or checkbox options, keep rows
+  flat. Never put a focus ring around the whole label or its explanatory text.
+  Show selection on the control and keep keyboard focus visible there. Verify
+  opening, pointer selection and arrow-key navigation using the
+  [focus regression rule](docs/ai-coding-reliability.md#desktop-choice-rows).
 
 ## Domain Language
 

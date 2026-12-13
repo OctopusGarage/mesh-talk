@@ -9,14 +9,18 @@ export interface Transfer {
   etaSeconds?: number | null;
   lastAdvancedAt?: number;
   delivered?: boolean;
-  consent?: "pending" | "accepted" | "declined";
+  offerOnly?: boolean;
+  consent?: "pending" | "accepted" | "declined" | "mixed";
 }
 
 interface TransfersState {
   // Keyed by per-file id for saves, or optimistic message key for sends.
   transfers: Record<string, Transfer>;
   applyProgress: (e: FileProgressEvent) => void;
-  applyUploadStatus: (id: string, status: OutgoingFileStatus) => void;
+  applyUploadStatus: (
+    id: string,
+    status: OutgoingFileStatus & { offerOnly?: boolean },
+  ) => void;
   clear: (key: string) => void;
   reset: () => void;
 }
@@ -95,13 +99,18 @@ export const useTransfers = create<TransfersState>((set) => ({
     set((s) => {
       const next = { ...s.transfers };
       if (status.delivered) {
-        if (s.transfers[id]?.delivered) return s;
+        if (
+          s.transfers[id]?.delivered &&
+          (!s.transfers[id].offerOnly || status.offerOnly)
+        )
+          return s;
         next[id] = {
           fileConv: id,
           direction: "send",
           done: status.total,
           total: status.total,
           delivered: true,
+          ...(status.offerOnly ? { offerOnly: true } : {}),
         };
         return { transfers: boundTransfers(next) };
       }

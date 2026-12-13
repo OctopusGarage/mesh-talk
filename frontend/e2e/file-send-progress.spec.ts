@@ -45,6 +45,40 @@ for (const attachment of [
         confirmed: false,
       };
       win.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+        if (
+          cmd === "group_attachment_receipts" &&
+          args.direct === true &&
+          args.manifest === win.__upload.id
+        )
+          return {
+            entries: [
+              {
+                device_id: "bob_bbbb2222",
+                state: "accepted",
+                progress: { done: 2, total: 8 },
+              },
+              { device_id: "offline_device", state: "declined" },
+            ],
+            next_cursor: null,
+          };
+        if (cmd === "download_projection") {
+          const change = args.change as {
+            kind: string;
+            id: string;
+            path?: string;
+          };
+          if (change.kind === "original") {
+            if (change.path) {
+              if (change.path !== path) throw Error("wrong source");
+              return [change.id];
+            }
+            return path;
+          }
+        }
+        if (cmd === "plugin:opener|reveal_item_in_dir") {
+          document.body.dataset.revealed = String((args.paths as string[])[0]);
+          return;
+        }
         if (cmd === "plugin:dialog|open") return path;
         const result = await original(cmd, args);
         if (cmd === "owner_enqueue_file")
@@ -84,6 +118,21 @@ for (const attachment of [
       await expect(
         bubble.getByText("Waiting for recipient approval…", { exact: true }),
       ).toBeVisible();
+      await bubble.getByRole("button", { name: /Show original in/ }).click();
+      await expect(page.locator("body")).toHaveAttribute(
+        "data-revealed",
+        attachment.path,
+      );
+      await bubble
+        .getByText("large.bin", { exact: true })
+        .click({ button: "right" });
+      await expect(
+        page.getByRole("menuitem", { name: "Copy original path" }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("menuitem", { name: "Save sent copy as…" }),
+      ).toBeVisible();
+      await page.keyboard.press("Escape");
       await page.evaluate(() => {
         (
           window as unknown as { __upload: { consent: string } }
@@ -138,6 +187,37 @@ for (const attachment of [
       await expect(bubble.getByRole("progressbar")).toHaveCount(0);
       await expect(bubble.getByText(/%|left/)).toHaveCount(0);
     }
+    if (attachment.kind === "file") {
+      await page.evaluate(() => {
+        (
+          window as unknown as { __upload: { consent: string } }
+        ).__upload.consent = "mixed";
+      });
+      await expect(bubble.getByText("Device statuses differ")).toBeVisible();
+      await expect(
+        bubble.getByText("Recipient declined this attachment"),
+      ).toHaveCount(0);
+      const receipts = bubble
+        .locator("details")
+        .filter({ hasText: "Recipient devices" });
+      await receipts.locator("summary").click();
+      await expect(
+        receipts.getByText("Declined", { exact: true }),
+      ).toBeVisible();
+      await expect(receipts.getByText("25%", { exact: true })).toBeVisible();
+      await expect(receipts.getByText(/Last checked/)).toBeVisible();
+      await testInfo.attach("recipient-devices", {
+        body: await bubble.screenshot(),
+        contentType: "image/png",
+      });
+      await receipts.locator("summary").click();
+      await page.evaluate(() => {
+        (
+          window as unknown as { __upload: { consent: string } }
+        ).__upload.consent = "accepted";
+      });
+      await expect(bubble.getByText("50%", { exact: true })).toBeVisible();
+    } else await expect(bubble.getByText("Recipient devices")).toHaveCount(0);
     const halfProgressImage = testInfo.outputPath("upload-half.png");
     await page.screenshot({ path: halfProgressImage });
     await testInfo.attach("upload-at-half", {
@@ -182,6 +262,8 @@ for (const attachment of [
       )
       .toBe(true);
     await expect(bubble.getByRole("progressbar")).toHaveCount(0);
+    if (attachment.kind === "file")
+      await expect(bubble.getByText(/^Received ·/)).toBeVisible();
   });
 
 test("concurrent sends keep progress with their own file bubbles", async ({

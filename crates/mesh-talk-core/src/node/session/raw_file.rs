@@ -110,7 +110,7 @@ impl From<ReceiveFailure> for NativePullFailure {
 const MAGIC: &[u8; 4] = b"MRF1";
 
 /// Control frames stay within the Noise payload budget.
-const FRAME_LIMIT: u64 = 60 * 1024;
+const FRAME_LIMIT: u64 = crate::file::RANGE_FRAME_BYTES;
 const REQUEST_CHUNKS: usize = 256;
 const INITIAL_REQUEST_CHUNKS: usize = 8;
 const LEGACY_REQUEST_CHUNKS: usize = 14_000;
@@ -358,6 +358,11 @@ fn bitmap_complete(bitmap: &[u8], total: u32) -> bool {
 ///
 /// Implementors live in the `node` layer; this crate only defines the contract.
 pub(crate) trait RawReceiveStore: Send + Sync {
+    /// Only a relay with a signed-range grant may stop at a shorter prefix.
+    fn body_limit(&self) -> Option<u64> {
+        None
+    }
+
     /// Absolute path at which the reconstructed file should be written.
     /// Used for fallocate pre-allocation and chunk pwrite.
     fn target_path(&self, conv: ConversationId) -> io::Result<std::path::PathBuf>;
@@ -1054,6 +1059,12 @@ pub(in crate::node) fn offer_conversation(bytes: &[u8]) -> Option<ConversationId
     }
 }
 
+pub(in crate::node) async fn reject_capacity(
+    channel: &mut SecureChannel<tokio::net::TcpStream>,
+) -> Result<(), SessionError> {
+    write_control(channel, &packet(&Frame::CapacityUnavailable)?).await
+}
+
 pub(crate) async fn receive_preluded(
     channel: &mut SecureChannel<tokio::net::TcpStream>,
     store: &dyn RawReceiveStore,
@@ -1111,26 +1122,42 @@ async fn receive_preluded_classified(
         return Ok(ReceiveOutcome::AlreadyComplete);
     }
 
+    let body_bytes = store.body_limit().unwrap_or(manifest.size());
+    let partial = body_bytes < manifest.size();
+    if body_bytes > manifest.size()
+        || partial
+            && (!manifest.uses_verified_ranges()
+                || mode != TransferMode::PlainTcp
+                || body_bytes == 0
+                || !body_bytes.is_multiple_of(u64::from(chunk_size)))
+    {
+        return Err(SessionError::UnexpectedMessage.into());
+    }
+    let end = if partial {
+        (body_bytes / u64::from(chunk_size)) as u32
+    } else {
+        total
+    };
     let prepared = with_staged_file_io(|| {
         let index = manifest
             .range_author()
             .map(|author| ReceiveIndex::reserve(store, &manifest, author))
             .transpose()?;
-        let (target, bitmap) = open_reserved_receive(store, expected_conv, manifest.size())?;
+        let (target, bitmap) = open_reserved_receive(store, expected_conv, body_bytes)?;
         Ok::<_, io::Error>((target, bitmap, index))
     });
     let (mut target, mut bitmap, mut proof) = match prepared {
         Ok(prepared) => prepared,
         Err(error) => {
             if error.kind() == io::ErrorKind::StorageFull {
-                let _ = write_control(channel, &packet(&Frame::CapacityUnavailable)?).await;
+                let _ = reject_capacity(channel).await;
             }
             return Err(error.into());
         }
     };
 
     let mut direct = (mode == TransferMode::PlainTcp)
-        .then(|| crate::transport::plain_file::ReceiveFile::new(manifest.size()))
+        .then(|| crate::transport::plain_file::ReceiveFile::new(body_bytes))
         .transpose()?;
     let mut received = 0;
     let mut next_index = 0;
@@ -1144,7 +1171,7 @@ async fn receive_preluded_classified(
         } else {
             LEGACY_REQUEST_CHUNKS + 1
         };
-        let missing: Vec<_> = (next_index..total)
+        let missing: Vec<_> = (next_index..end)
             .filter(|&index| !bitmap_get(&bitmap, index))
             .take(limit)
             .collect();
@@ -1233,6 +1260,13 @@ async fn receive_preluded_classified(
             request_window =
                 crate::file::next_receive_window(request_window, REQUEST_CHUNKS, started.elapsed());
         }
+    }
+
+    if partial {
+        // Every completed window has synced its data, proof and bitmap. The
+        // sender must keep other sources eligible and must not record Held.
+        write_control(channel, &packet(&Frame::Fallback)?).await?;
+        return Ok(ReceiveOutcome::Partial { received });
     }
 
     let file_hash = if let Some(receiver) = direct.as_mut() {
@@ -1547,6 +1581,24 @@ mod tests {
     // -----------------------------------------------------------------------
     // Frame serialization round-trip
     // -----------------------------------------------------------------------
+
+    #[test]
+    fn largest_snapshot_partial_offer_fits_one_control_frame() {
+        let size = crate::file::snapshot_layout::MAX_SNAPSHOT_BYTES;
+        let chunk_size = crate::file::verified_ranges::chunk_bytes(size) as u32;
+        let total = size.div_ceil(u64::from(chunk_size)) as u32;
+        let bytes = packet(&Frame::PartialOffer {
+            file_conv: ConversationId::new([0; 32]),
+            total,
+            chunk_size,
+            available: vec![0; total.div_ceil(8) as usize],
+        })
+        .unwrap();
+        assert!(bytes.len() <= crate::transport::MAX_PLAINTEXT);
+        assert!(
+            matches!(unpack(&bytes).unwrap(), Frame::PartialOffer {total: n, ..} if n == total)
+        );
+    }
 
     #[test]
     fn frame_offer_round_trips() {

@@ -191,6 +191,10 @@ pub fn run_tauri_configured(
     }
 
     let builder = tauri::Builder::default()
+        .register_asynchronous_uri_scheme_protocol(
+            "meshvideo",
+            crate::chat_commands::video_protocol,
+        )
         // Single-instance MUST be the first plugin registered (Tauri requirement): its
         // callback runs in the already-running process when a second launch is attempted,
         // so we surface the existing window instead of spawning a duplicate that would
@@ -555,6 +559,10 @@ pub fn run_tauri_configured(
                 crate::chat_commands::read_file,
                 crate::chat_commands::read_media,
                 crate::chat_commands::read_media_preview,
+                crate::chat_commands::early_thumbnail,
+                crate::chat_commands::open_video_reader,
+                crate::chat_commands::activate_video_reader,
+                crate::chat_commands::close_video_reader,
                 crate::chat_commands::local_image_dimensions,
                 crate::chat_commands::react_dm,
                 crate::chat_commands::react_channel,

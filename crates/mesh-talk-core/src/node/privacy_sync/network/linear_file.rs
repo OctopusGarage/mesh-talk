@@ -25,9 +25,7 @@ impl GuardedSyncStore<'_> {
             return Ok(None);
         }
         let manifest = self.node.files.lock().expect("files lock").manifest(file)?;
-        let Some(manifest) = manifest
-            .filter(|m| m.protection().is_none() && m.kind() == Some(crate::file::FileKind::File))
-        else {
+        let Some(manifest) = manifest.filter(crate::node::files::ordered_payload) else {
             return Ok(None);
         };
         let Some((_, _, offer, _)) = self.node.incoming_offer(file, None, Some(&self.peer))? else {
@@ -175,8 +173,7 @@ impl GuardedSyncStore<'_> {
         if row.from != own.user_id()
             || manifest.is_none_or(|m| {
                 m.file_conv() != file
-                    || m.protection().is_some()
-                    || m.kind() != Some(crate::file::FileKind::File)
+                    || !crate::node::files::ordered_payload(&m)
                     || m.chunk_count() != c.total
             })
             || self

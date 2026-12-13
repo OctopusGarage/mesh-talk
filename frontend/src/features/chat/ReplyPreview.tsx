@@ -47,6 +47,11 @@ export function ReplyPreview({
       available &&
       withinInlineCap(file.name, file.size),
     image ? blobMime(file.name, file.mime) : undefined,
+    {
+      reuse: true,
+      preview: image && /\.(png|jpe?g)$/i.test(file.name),
+      retryKey: 0,
+    },
   );
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const summary = hidden

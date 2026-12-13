@@ -304,6 +304,7 @@ export function MediaPreview({
   const video = isVideo(name);
   const [qrImage, setQrImage] = useState<string | null>(null);
   const {
+    cachedPoster,
     savedPath,
     status,
     available,
@@ -530,8 +531,11 @@ export function MediaPreview({
     }
   };
   const reveal = () =>
-    revealSavedAttachment(fileConv, captureChatOwnership(), (error) =>
-      setError(t("files.couldntOpen", { error: errorMessage(error) })),
+    revealSavedAttachment(
+      { fileConv, name, mime, size, media: true },
+      captureChatOwnership(),
+      (error) =>
+        setError(t("files.couldntOpen", { error: errorMessage(error) })),
     );
   // The detail bar shown at the bottom of the lightbox: filename · size · download. Clicks
   // here don't dismiss the lightbox.
@@ -576,12 +580,16 @@ export function MediaPreview({
   // Capture a real (non-black) poster frame for the inline video. If the codec can't be
   // decoded (notably iPhone .mov / HEVC), the poster never arrives — treat that as
   // unsupported and show a hint instead of a dead black box.
+  const decodedPoster = useVideoPoster(
+    video && !cachedPoster ? url : null,
+    fileConv,
+  );
+  const videoFailed = !cachedPoster && decodedPoster.failed;
   const {
     poster,
     width: videoWidth,
     height: videoHeight,
-    failed: videoFailed,
-  } = useVideoPoster(video ? url : null, fileConv);
+  } = cachedPoster ?? decodedPoster;
 
   // Shared "can't preview inline" card: a hint plus a reachable Save button, so a file is
   // never a dead end (no empty bubble, no broken-image icon).
@@ -683,7 +691,7 @@ export function MediaPreview({
       "file-image-unsupported",
     );
   }
-  if (!available || !url) {
+  if (!available || (!url && !cachedPoster)) {
     if (selectedArtwork)
       return (
         <div className={frameClass} {...frameProps}>
@@ -828,7 +836,7 @@ export function MediaPreview({
               >
                 <video
                   ref={playerRef}
-                  src={url}
+                  src={url ?? undefined}
                   poster={poster ?? undefined}
                   width={videoWidth}
                   height={videoHeight}
@@ -855,6 +863,8 @@ export function MediaPreview({
       </>
     );
   }
+
+  if (!url) return null;
 
   // An available Blob URL is not yet a displayable image. Keep the same local
   // surface until onLoad; a decoded URL skips preparation on virtualized remounts.

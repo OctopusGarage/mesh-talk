@@ -980,7 +980,7 @@ per chunk and a whole-file SHA-256 checksum without the frame-sized hash list.
 The receiver validates the declared chunk geometry and verifies the whole file
 before exposing a save. Older clients continue receiving MFM3-sized files but
 must upgrade to receive MFM4 offers. Empty files retain their one-empty-chunk encoding.
-Ordinary files and directory archives admit up to 64 GiB. Above the legacy
+Ordinary files and directory archives admit up to 118 GiB. Above the legacy
 200,000-ID inventory, compatible peers can request consecutive signed chunks from
 the original sender using the accepted offer and the receiver's last durable
 chunk. Each page checks the predecessor and the final chunk must match the
@@ -1020,6 +1020,27 @@ waits until the extracted folder is durable so failed extraction remains retryab
 
 See the [attachment transfer architecture](attachment-transfer.md) for offer,
 consent, receipt, transfer modes and restartable delivery before export.
+
+The desktop download projection owns a separate device-local index of original
+send locations. A committed attachment ID can refer to a file or directory on
+this device. The sender registers its absolute path after acceptance, using
+canonical group metadata for a group send. Temporary captures, protected sends
+and expiring messages do not register originals. The index keeps up to 500
+recent entries within 4 MiB per local user, account and device, across WebView
+clears. Its absence or corruption cannot invalidate export receipts or the queue.
+Opening the profile returns IDs only. Activation rechecks the device scope,
+file type, creation time where available, and Unix device and inode before
+returning a path. No per-row filesystem scan or idle polling runs. A local path
+never supplies attachment bytes, proves delivery or travels in a sync event.
+
+A saved destination is a receipt for a past export. On activation, the desktop
+probes only the matching committed path outside session and writer locks.
+Permission and opener failures preserve it. After confirmed absence and an
+explicit recovery request, the core retires only the same owner, account,
+device, attachment and path. Existing accepted offers can reenter the normal
+download queue without writing a new consent decision. Local availability
+and verified export remain separate from historical delivery. The desktop
+keeps up to 500 manual retries per session to exclude automatic replay.
 
 The desktop automatic download worker persists accepted pending work and saved
 locations under its local user, cryptographic account and device before updating

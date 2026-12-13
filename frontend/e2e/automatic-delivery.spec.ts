@@ -1059,6 +1059,60 @@ test("group image record discloses member and post-office copies separately from
   ).toBe(true);
 });
 
+test("group history shows one file while both submit and operation status are unavailable", async ({
+  page,
+}) => {
+  await enterChat(page);
+  const group = page.getByTestId("conversation-row-chan_team_dddd4444");
+  await group.click();
+  await page.evaluate(() => {
+    const host = window as unknown as {
+      __TAURI_INTERNALS__: {
+        invoke(
+          command: string,
+          args: Record<string, unknown>,
+        ): Promise<unknown>;
+      };
+      __releaseUpload(): void;
+    };
+    const original = host.__TAURI_INTERNALS__.invoke;
+    let held = true;
+    const gate = new Promise<void>((resolve) => {
+      host.__releaseUpload = () => {
+        held = false;
+        resolve();
+      };
+    });
+    host.__TAURI_INTERNALS__.invoke = async (command, args) => {
+      if (command === "plugin:dialog|open") return "/tmp/late-status.mp4";
+      if (held && command === "owner_account_group_operation_status")
+        return null;
+      if (held && command === "owner_list_account_group_operations") return [];
+      const result = await original(command, args);
+      if (command === "owner_submit_account_group_file") await gate;
+      return result;
+    };
+  });
+  await revealComposerAttachments(page);
+  await page.getByTestId("composer-attach").click();
+  const upload = page.getByTestId("group-upload");
+  await expect(upload).toBeVisible();
+  await page.getByTestId("conversation-row-acc_carol_cccc3333").click();
+  await expect(upload).toHaveCount(0);
+  await group.click();
+  const bubble = page
+    .getByTestId("message-bubble")
+    .filter({ hasText: "late-status.mp4" });
+  await expect(bubble.getByText("123 B", { exact: true })).toBeVisible();
+  await expect(bubble).toHaveCount(1);
+  await expect(upload).toBeVisible();
+  await page.evaluate(() =>
+    (window as unknown as { __releaseUpload(): void }).__releaseUpload(),
+  );
+  await expect(upload).toHaveCount(0);
+  await expect(bubble).toHaveCount(1);
+});
+
 test("typed channel File stays pending until canonical metadata commits and original-ID replay stays singular", async ({
   page,
 }) => {
@@ -1109,11 +1163,31 @@ test("typed channel File stays pending until canonical metadata commits and orig
   const bubble = page
     .getByTestId("message-bubble")
     .filter({ hasText: "account-group-upload.bin" });
-  await expect(bubble).toHaveCount(1);
-  const preparation = bubble.getByRole("progressbar", { name: /Preparing/ });
-  await expect(preparation).toBeVisible();
-  await expect(preparation).not.toHaveAttribute("aria-valuenow", /.+/);
-  await expect(bubble.getByText("0 B", { exact: true })).toHaveCount(0);
+  const upload = page.getByTestId("group-upload");
+  await expect(upload).toContainText("account-group-upload.bin");
+  await expect(bubble).toHaveCount(0);
+  await expect(upload).toContainText("File details pending");
+  await expect(upload.getByRole("progressbar")).toHaveCount(0);
+  const progress = (done: number) =>
+    page.evaluate((done) => {
+      const host = window as unknown as {
+        __typedFileArgs: { progressKey: string };
+        __mockEmit(name: string, payload: Record<string, unknown>): void;
+      };
+      host.__mockEmit("file-progress", {
+        file_conv: host.__typedFileArgs.progressKey,
+        direction: "prepare",
+        done,
+        total: 4,
+      });
+    }, done);
+  await progress(1);
+  const preparation = upload.getByRole("progressbar", { name: /Preparing/ });
+  await expect(preparation).toHaveAttribute("aria-valuenow", "25");
+  await progress(4);
+  await expect(preparation).toHaveCount(0);
+  await expect(upload).toContainText("File details pending");
+  await expect(upload.getByText("0 B", { exact: true })).toHaveCount(0);
   await expect(
     page.getByText(
       "The result is unconfirmed. Check this operation before retrying.",
@@ -1123,13 +1197,13 @@ test("typed channel File stays pending until canonical metadata commits and orig
   await expect(
     page.getByRole("button", { name: "Check status", exact: true }),
   ).toHaveCount(0);
-  await expect(bubble.getByRole("status", { name: /sending/i })).toBeVisible();
   await page.evaluate(() =>
     (
       window as unknown as { __mockReleaseDeferred(): void }
     ).__mockReleaseDeferred(),
   );
-  await expect(preparation).toHaveCount(0);
+  await expect(upload).toHaveCount(0);
+  await expect(bubble).toHaveCount(1);
   await expect(bubble.getByText("123 B", { exact: true })).toBeVisible();
   const result = await page.evaluate(async () => {
     const host = window as unknown as {

@@ -16,6 +16,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Semaphore;
 
 mod mailbox_watch;
+mod progressive;
 
 type ChunkClaims = std::sync::Mutex<std::collections::HashSet<(Author, u32)>>;
 type PendingChunks = std::sync::Mutex<
@@ -1028,6 +1029,15 @@ impl Node {
         if is_relay && !self.relay_allowed(channel.peer_identity()) {
             return;
         }
+        if first.starts_with(progressive::THUMBNAIL) {
+            let _ = tokio::time::timeout(SERVE_IDLE_TIMEOUT, async {
+                if let Some(bytes) = self.thumbnail_response(&store, &first).await {
+                    let _ = channel.send(&bytes).await;
+                }
+            })
+            .await;
+            return;
+        }
         if first == super::files::IMAGE_FRAME_PROBE {
             let _ = channel.send(super::files::IMAGE_FRAME_SUPPORTED).await;
             return;
@@ -1385,6 +1395,13 @@ impl Node {
         authorized: impl Fn() -> bool + Send,
     ) -> Result<Served, super::session::SessionError> {
         use super::session::raw_file::{self, ReceiveOutcome};
+        if let Err(error) = self.check_attachment_space(&manifest) {
+            if matches!(&error, crate::eventlog::LogError::Io(e) if e.kind() == std::io::ErrorKind::StorageFull)
+            {
+                let _ = raw_file::reject_capacity(channel).await;
+            }
+            return Err(error.into());
+        }
         let conv = manifest.file_conv();
         let mode = manifest.transfer_mode();
         let chunks = manifest.chunk_count();
@@ -2227,10 +2244,14 @@ impl Node {
                 notify: false,
             });
         }
+        self.check_attachment_space(manifest)?;
         let complete = if manifest.uses_verified_ranges() {
             match self.pull_direct_file(manifest, cursor).await {
                 Ok(complete) => complete,
                 Err(failure) => {
+                    if failure == super::session::raw_file::NativePullFailure::LocalStorage {
+                        self.note_file_progress_change();
+                    }
                     self.observe_native_pull_failure(failure);
                     false
                 }

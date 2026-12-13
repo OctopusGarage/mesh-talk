@@ -61,6 +61,8 @@ pub enum CommandError {
     AuthenticationRequired(String),
     #[serde(rename = "authorization")]
     Authorization(String),
+    #[serde(rename = "storage-full")]
+    StorageFull(String),
     #[serde(rename = "io")]
     Io(String),
     #[serde(rename = "not-started")]
@@ -115,6 +117,7 @@ impl std::fmt::Display for CommandError {
             | CommandError::Auth(msg)
             | CommandError::AuthenticationRequired(msg)
             | CommandError::Authorization(msg)
+            | CommandError::StorageFull(msg)
             | CommandError::Io(msg)
             | CommandError::NotStarted(msg)
             | CommandError::InvalidInput(msg)
@@ -184,6 +187,11 @@ impl From<mesh_talk_core::node::NodeError> for CommandError {
             }
 
             // Appending the event locally failed: I/O vs at-rest crypto vs everything else.
+            NodeError::Log(LogError::Io(error))
+                if error.kind() == std::io::ErrorKind::StorageFull =>
+            {
+                CommandError::StorageFull(msg)
+            }
             NodeError::Log(LogError::Io(_)) | NodeError::Log(LogError::CorruptFile(_)) => {
                 CommandError::Io(msg)
             }
@@ -3224,6 +3232,7 @@ mod tests {
                 CommandError::Authorization("denied".into()),
                 "authorization",
             ),
+            (CommandError::StorageFull("full".into()), "storage-full"),
             (CommandError::Io("io".into()), "io"),
             (CommandError::NotStarted("ns".into()), "not-started"),
             (CommandError::InvalidInput("bad".into()), "invalid-input"),

@@ -1208,6 +1208,13 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
             if (change.kind !== "open" && change.scope !== scope)
               throw new Error("download profile changed");
             if (change.kind === "receipts") return value.paths;
+            if (change.kind === "check_saved") {
+              const { id, expected } = args.change as {
+                id: string;
+                expected: string;
+              };
+              return value.paths[id] === expected ? "present" : "changed";
+            }
             if (change.queue) value.queue = change.queue;
             localStorage.setItem(key, JSON.stringify(value));
             return change.kind === "open"

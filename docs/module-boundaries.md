@@ -110,6 +110,12 @@ their distinct authorization contracts.
 
 ### Inline media presentation
 
+`ui/features/chat/ProgressiveMedia.tsx` owns the visible, accepted attachment's
+temporary thumbnail or playback reader. The host issues window-bound capabilities
+in `src-tauri/src/chat_commands/playback.rs`. Core checks the offer and selects
+authorized sources in `node/serving/progressive.rs`. These paths cannot advance
+attachment progress. See [partial reads](attachment-transfer.md#preview-an-incomplete-attachment).
+
 `ui/features/chat/MediaPreview.tsx` owns ordinary inline image/video presentation.
 `useImageViewport.ts` owns the image lightbox's zoom, pan, backdrop gestures and
 active resize/wheel listeners. The view uses relative zoom and reset controls.
