@@ -61,7 +61,7 @@
 .help-results {
   min-height: 0;
   overflow: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior: none;
   padding-right: 0.25rem;
 }
 .help-result {
@@ -99,7 +99,7 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior: none;
   padding: 0.25rem 0.75rem 1.5rem 0.125rem;
   font-size: 0.875rem;
   line-height: 1.75;

@@ -8840,3 +8840,57 @@ it("updates an existing one-copy group row to two on a native delivery invalidat
     stop();
   }
 });
+
+it("resends saved bytes after pack removal and records recents only on acceptance", async () => {
+  const { usePacks } = await import("./packs");
+  const { personal } = await import("@/lib/personalStickers");
+  const { encodeStickerMediaName } = await import("@/lib/stickerMedia");
+  const previous = usePacks.getState();
+  const readPack = vi.fn();
+  usePacks.setState({
+    packs: [],
+    scope: { owner: "local", account: "me" },
+    readPack,
+  });
+  try {
+    const lib = personal()!;
+    const id = "pack:cats:wave";
+    const name = encodeStickerMediaName(id, "👋", "png", "Wave");
+    const row = {
+      hash: "a".repeat(64),
+      name,
+      mime: "image/png",
+      size: 3,
+      rank: 1,
+      recent: null,
+      version: null,
+      pending: false,
+    };
+    const asset = {
+      id,
+      label: "Wave",
+      emoji: "👋",
+      url: "data:image/png;base64,AQID",
+    };
+    vi.spyOn(lib, "read").mockResolvedValue(asset);
+    const recent = vi.spyOn(lib, "add").mockResolvedValue(true);
+    invoke.mockImplementation((cmd: string) => {
+      if (cmd === "write_temp_file")
+        return Promise.resolve("/tmp/saved-sticker.png");
+      if (cmd === "owner_enqueue_file")
+        return Promise.resolve({ id: "file-event", fileConv: "file-conv" });
+      return Promise.resolve([]);
+    });
+    useChat.setState({
+      active: { kind: "account", id: "target", name: "Target" },
+    });
+    await useChat.getState().sendSticker(id, "👋", null, row);
+    expect(readPack).not.toHaveBeenCalled();
+    expect(
+      invoke.mock.calls.find(([cmd]) => cmd === "write_temp_file")?.[1],
+    ).toMatchObject({ bytes: [1, 2, 3], ext: "png", name });
+    expect(recent).toHaveBeenCalledExactlyOnceWith(asset, true);
+  } finally {
+    usePacks.setState(previous, true);
+  }
+});

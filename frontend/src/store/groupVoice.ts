@@ -9,7 +9,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { create } from "zustand";
 import { calls } from "@/lib/api/calls";
 import { subscribeDocumentInvalidation } from "@/lib/syncInvalidation";
-import type { CallSignalEvent } from "@/lib/types";
+import type { CallSignalEvent, VoiceRelay } from "@/lib/types";
 import { gatherComplete, hasSiteRelay, useCalls } from "./calls";
 import {
   addMemberMediaCandidate,
@@ -103,6 +103,8 @@ type State = {
   muted: boolean;
   extended: boolean;
   sharing: boolean;
+  forwardingAudio: boolean;
+  relayEligible: boolean;
   error: string | null;
 };
 export const useGroupVoice = create<State>(() => ({
@@ -112,6 +114,8 @@ export const useGroupVoice = create<State>(() => ({
   connected: false,
   extended: false,
   sharing: false,
+  forwardingAudio: false,
+  relayEligible: false,
   muted: false,
   error: null,
 }));
@@ -191,6 +195,7 @@ async function send(
   } catch (error) {
     if (
       !room ||
+      useSettings.getState().assistance?.receive_calls === false ||
       !current() ||
       room.invite !== invite ||
       !(room.roster.has(to) || room.carriers.has(to)) ||
@@ -265,10 +270,11 @@ async function carryNegotiation(
         carriable(inner.kind)
       )
         await applyPacket(inner, origin, room.self);
-    } else if (origin === from) {
+    } else if (origin === from && canAssist(room)) {
       const targetAccount = await member(packet.group, target);
       if (
         session === room &&
+        canAssist(room) &&
         known(origin) &&
         targetAccount &&
         (room.roster.get(target) === targetAccount ||
@@ -304,6 +310,8 @@ function requestMemberMedia(
   sdp: string,
 ) {
   const ice = meetingIceCredential(sdp);
+  if (useSettings.getState().assistance?.receive_calls === false)
+    return Promise.resolve([]);
   const carriers = [...room.roster.keys()]
     .filter((id) => id !== target && id !== room.self)
     .sort();
@@ -335,6 +343,17 @@ function requestMemberMedia(
   );
 }
 
+function canAssist(room: Session) {
+  const prefs = useSettings.getState();
+  return (
+    prefs.owner === room.owner &&
+    prefs.assistance?.enabled !== false &&
+    (room.fanout
+      ? useGroupVoice.getState().sharing
+      : prefs.voiceRelay !== "off")
+  );
+}
+
 async function grantMemberMedia(
   room: Session,
   from: string,
@@ -342,6 +361,7 @@ async function grantMemberMedia(
 ) {
   if (
     room.forwarding >= CAPACITY ||
+    !canAssist(room) ||
     packet.target === from ||
     packet.target === room.self ||
     !room.roster.has(packet.target)
@@ -455,6 +475,8 @@ export function stopGroupVoice(notify: boolean = false, end: boolean = false) {
     connected: false,
     extended: false,
     sharing: false,
+    forwardingAudio: false,
+    relayEligible: false,
     muted: false,
     invites: {},
     error: null,
@@ -467,10 +489,17 @@ function fail(room: Session, message: string) {
   useGroupVoice.setState({ error: message });
 }
 
-export function shareGroupVoice(enabled: boolean) {
+function applyRelayMode(mode: VoiceRelay) {
   if (!session?.fanout) return;
-  session.fanout.setSharing(enabled);
-  useGroupVoice.setState({ sharing: enabled });
+  if (useSettings.getState().assistance?.enabled === false) mode = "off";
+  session.fanout.setSharing(mode);
+  useGroupVoice.setState({ sharing: mode !== "off" });
+}
+
+export function shareGroupVoice(enabled: boolean) {
+  const resume =
+    useSettings.getState().voiceRelay === "auto" ? "auto" : "always";
+  applyRelayMode(enabled ? resume : "off");
 }
 
 export function muteGroupVoice() {
@@ -515,6 +544,8 @@ async function openRoom(invite: Invite, self: string, owner: string) {
     error: null,
     extended: false,
     sharing: false,
+    forwardingAudio: false,
+    relayEligible: false,
     muted: false,
   });
   try {
@@ -551,12 +582,24 @@ async function openRoom(invite: Invite, self: string, owner: string) {
           )
             useGroupVoice.setState({ connected });
         },
+        (relayEligible, forwardingAudio) => {
+          const current = useGroupVoice.getState();
+          if (
+            session === room &&
+            (current.relayEligible !== relayEligible ||
+              current.forwardingAudio !== forwardingAudio)
+          )
+            useGroupVoice.setState({ relayEligible, forwardingAudio });
+        },
       );
       if (session !== room) {
         fanout.close();
         return null;
       }
       room.fanout = fanout;
+      const prefs = useSettings.getState();
+      if (prefs.owner === owner && prefs.voiceRelay !== "off")
+        applyRelayMode(prefs.voiceRelay);
       useGroupVoice.setState({ extended: true });
     }
     let checking = false;
@@ -1162,7 +1205,11 @@ async function applyHostRoster(
   useGroupVoice.setState({
     active: { group: packet.group, host: false, joining: false },
   });
-  if (initial && room.referrals.size)
+  if (
+    initial &&
+    room.referrals.size &&
+    useSettings.getState().assistance?.enabled !== false
+  )
     void send(host, room.invite, "introduce", {
       devices: [...room.referrals].filter((id) => !room.roster.has(id)),
     }).catch(() => {});
@@ -1249,6 +1296,14 @@ async function applyAnswer(
 
 async function applyPacket(packet: Packet, from: string, self: string) {
   if (!self || from === self || !useSettings.getState().callsEnabled) return;
+  const permission = useSettings.getState().assistance;
+  if (
+    packet.kind === "via" &&
+    (packet.target === self
+      ? permission?.receive_calls === false
+      : permission?.enabled === false)
+  )
+    return;
   const room = session;
   const closing = closingCarrier;
   if (
@@ -1421,6 +1476,7 @@ async function applyPacket(packet: Packet, from: string, self: string) {
       return;
     }
     case "introduce":
+      if (useSettings.getState().assistance?.receive_calls === false) return;
       if (self !== host || room.roster.get(from) !== account) return;
       for (const id of packet.devices) {
         if (
@@ -1459,6 +1515,7 @@ async function applyPacket(packet: Packet, from: string, self: string) {
       );
       if (
         room.roster.get(from) === account &&
+        useSettings.getState().assistance?.receive_calls !== false &&
         mapping?.carrier === from &&
         mapping.target === packet.target
       )
@@ -1536,4 +1593,11 @@ export function handleGroupVoiceSignal(event: CallSignalEvent, self: string) {
 
 useSettings.subscribe((state, previous) => {
   if (previous.callsEnabled && !state.callsEnabled) stopGroupVoice();
+  else if (session?.fanout && state.owner !== session.owner)
+    shareGroupVoice(false);
+  else if (
+    state.voiceRelay !== previous.voiceRelay ||
+    state.assistance?.enabled !== previous.assistance?.enabled
+  )
+    applyRelayMode(state.voiceRelay);
 });

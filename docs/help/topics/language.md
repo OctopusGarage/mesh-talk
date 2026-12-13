@@ -2,6 +2,13 @@
 
 Choose an interface language and decide how the app behaves at login or when closed.
 
+## Find a setting
+
+Type a setting name in **Search settings**. Select a result or use the arrow
+keys and Enter. For example, searching for **Message text size** opens **Chat
+layout**. Press Escape to clear the search. Choosing a result leaves the
+setting unchanged.
+
 ## Change the display language
 
 1. Open **More → Settings → Appearance & language**.

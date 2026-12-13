@@ -2,6 +2,8 @@ import { useId, useEffect, useRef, useState } from "react";
 import {
   Camera,
   RotateCcw,
+  Video,
+  Square,
   ScanLine,
   Laptop,
   Smartphone,
@@ -15,6 +17,11 @@ import {
   DialogDescription,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  recordCameraClip,
+  VIDEO_SECONDS,
+  videoFormat,
+} from "./attachments/mediaRecording";
 import { cn } from "@/lib/utils";
 
 /**
@@ -71,15 +78,48 @@ function classifyDevice(device: MediaDeviceInfo): ScoredDevice {
   };
 }
 
-/** One opening owns its stream and still image; only confirmation exports a File. */
+function RecordingClock({ started }: { started: number }) {
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    const tick = setInterval(
+      () =>
+        setElapsed(
+          Math.min(
+            VIDEO_SECONDS,
+            Math.floor((performance.now() - started) / 1000),
+          ),
+        ),
+      1000,
+    );
+    return () => clearInterval(tick);
+  }, [started]);
+  const clock = (n: number) =>
+    String(Math.floor(n / 60)).padStart(2, "0") +
+    ":" +
+    String(n % 60).padStart(2, "0");
+  return (
+    <span
+      data-testid="camera-timer"
+      className="absolute top-3 flex items-center gap-2 rounded-full bg-black/70 px-3 py-1 text-sm font-medium tabular-nums"
+    >
+      <span className="size-2 rounded-full bg-red-500" />
+      {clock(elapsed)}{" "}
+      <span className="text-white/75">−{clock(VIDEO_SECONDS - elapsed)}</span>
+    </span>
+  );
+}
+
+/** Only confirmed captures leave this dialog. */
 export function CameraCaptureDialog({
   onCancel,
   onConfirm,
   onPickImage,
+  allowVideo = true,
 }: {
   onCancel: () => void;
   onConfirm: (file: File) => void;
   onPickImage: () => void;
+  allowVideo?: boolean;
 }) {
   const { t } = useTranslation();
   const pickerId = useId();
@@ -87,6 +127,13 @@ export function CameraCaptureDialog({
   const stream = useRef<MediaStream | null>(null);
   const generation = useRef(0);
   const encoding = useRef(false);
+  const recording = useRef<AbortController | null>(null);
+  const [videoMode, setVideoMode] = useState(false);
+  const [running, setRunning] = useState<{
+    stop: () => void;
+    started: number;
+  } | null>(null);
+  const [canRecord] = useState(() => !!videoFormat());
 
   // Enumerated + classified devices. Populated once after first permission grant.
   const [devices, setDevices] = useState<ScoredDevice[]>([]);
@@ -97,12 +144,14 @@ export function CameraCaptureDialog({
   const [busy, setBusy] = useState(false);
   const [mirrored, setMirrored] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [photo, setPhoto] = useState<File | null>(null);
-  const [photoUrl, setPhotoUrl] = useState<string | null>(null);
+  const [review, setReview] = useState<File | null>(null);
+  const [reviewUrl, setReviewUrl] = useState<string | null>(null);
   // Incremented to trigger a fresh acquisition attempt.
   const [attempt, setAttempt] = useState(0);
 
   function release() {
+    recording.current?.abort();
+    recording.current = null;
     stream.current?.getTracks().forEach((track) => track.stop());
     stream.current = null;
     if (video.current) video.current.srcObject = null;
@@ -110,7 +159,7 @@ export function CameraCaptureDialog({
 
   // ── Acquisition ────────────────────────────────────────────────────────────
   useEffect(() => {
-    if (photo) return;
+    if (review) return;
     const token = ++generation.current;
     let alive = true;
     setReady(false);
@@ -175,7 +224,14 @@ export function CameraCaptureDialog({
           try {
             acquired = await navigator.mediaDevices.getUserMedia({
               audio: false,
-              video: videoConstraints,
+              video: videoMode
+                ? {
+                    ...videoConstraints,
+                    width: { ideal: 1280 },
+                    height: { ideal: 720 },
+                    frameRate: { ideal: 30, max: 30 },
+                  }
+                : videoConstraints,
             });
             break;
           } catch (err) {
@@ -206,6 +262,8 @@ export function CameraCaptureDialog({
               if (!alive || token !== generation.current) return;
               release();
               setReady(false);
+              setBusy(false);
+              setRunning(null);
               setError("disconnected");
               setAttempt((v) => v + 1);
             },
@@ -252,18 +310,18 @@ export function CameraCaptureDialog({
       generation.current = token + 1;
       release();
     };
-  }, [attempt, deviceId, photo]);
+  }, [attempt, deviceId, review, videoMode]);
 
-  // ── Photo URL lifecycle ─────────────────────────────────────────────────────
+  // ── Review URL lifecycle ─────────────────────────────────────────────────────
   useEffect(() => {
-    if (!photo) {
-      setPhotoUrl(null);
+    if (!review) {
+      setReviewUrl(null);
       return;
     }
-    const url = URL.createObjectURL(photo);
-    setPhotoUrl(url);
+    const url = URL.createObjectURL(review);
+    setReviewUrl(url);
     return () => URL.revokeObjectURL(url);
-  }, [photo]);
+  }, [review]);
 
   // ── Capture ─────────────────────────────────────────────────────────────────
   function capture() {
@@ -300,7 +358,7 @@ export function CameraCaptureDialog({
           }
           release();
           setReady(false);
-          setPhoto(
+          setReview(
             new File([blob], `photo-${Date.now()}.jpg`, { type: "image/jpeg" }),
           );
         },
@@ -311,6 +369,40 @@ export function CameraCaptureDialog({
       encoding.current = false;
       setBusy(false);
       setError("captureFailed");
+    }
+  }
+
+  async function record() {
+    const track = stream.current?.getVideoTracks()[0];
+    if (!allowVideo || !track || busy || recording.current || !ready) return;
+    const controller = new AbortController();
+    recording.current = controller;
+    setBusy(true);
+    try {
+      const file = await recordCameraClip(track, controller.signal, (stop) => {
+        setRunning({ stop, started: performance.now() });
+      });
+      if (controller.signal.aborted) return;
+      if (!file) throw new DOMException("Empty recording", "NotReadableError");
+      setReview(file);
+    } catch (failure) {
+      if (controller.signal.aborted) return;
+      const name = failure instanceof DOMException ? failure.name : "";
+      setError(
+        name === "NotAllowedError" || name === "SecurityError"
+          ? "micDenied"
+          : name === "QuotaExceededError"
+            ? "tooLarge"
+            : "recordFailed",
+      );
+    } finally {
+      if (recording.current === controller) {
+        recording.current = null;
+        release();
+        setReady(false);
+        setBusy(false);
+        setRunning(null);
+      }
     }
   }
 
@@ -332,7 +424,7 @@ export function CameraCaptureDialog({
     >
       <DialogContent
         data-testid="camera-dialog"
-        className="max-w-2xl gap-3"
+        className="max-h-[94dvh] max-w-2xl gap-3 overflow-y-auto"
         onInteractOutside={(event) => event.preventDefault()}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
@@ -343,13 +435,60 @@ export function CameraCaptureDialog({
             ?.focus();
         }}
       >
-        <DialogTitle>{t("cameraCapture.title")}</DialogTitle>
+        <DialogTitle className="sr-only">
+          {t("cameraCapture.device")}
+        </DialogTitle>
         <DialogDescription className="sr-only">
-          {t(photo ? "cameraCapture.review" : "cameraCapture.hint")}
+          {t(
+            videoMode
+              ? "cameraCapture.videoHint"
+              : review
+                ? "cameraCapture.review"
+                : "cameraCapture.hint",
+          )}
         </DialogDescription>
+        {allowVideo && !review ? (
+          <div
+            className="mx-auto flex rounded-full bg-muted p-1"
+            role="group"
+            aria-label={t("cameraCapture.device")}
+          >
+            {[false, true].map((mode) => {
+              const Icon = mode ? Video : Camera;
+              return (
+                <button
+                  type="button"
+                  key={String(mode)}
+                  aria-pressed={videoMode === mode}
+                  data-testid={mode ? "camera-mode-video" : "camera-mode-photo"}
+                  disabled={busy}
+                  onClick={() => {
+                    if (mode !== videoMode) {
+                      setReady(false);
+                      setVideoMode(mode);
+                    }
+                  }}
+                  className={cn(
+                    "flex items-center gap-2 rounded-full px-4 py-1.5 text-sm font-medium focus-visible:ring-2 focus-visible:ring-ring",
+                    mode === videoMode
+                      ? "bg-background text-foreground shadow-sm"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <Icon className="size-4" aria-hidden="true" />
+                  {t(mode ? "cameraCapture.video" : "cameraCapture.photo")}
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="font-semibold">
+            {t(videoMode ? "cameraCapture.video" : "cameraCapture.title")}
+          </div>
+        )}
 
         {/* ── Device picker ───────────────────────────────────────────────── */}
-        {!photo && hasMultipleDevices && (
+        {!review && hasMultipleDevices && (
           <div className="relative flex min-w-0 justify-center">
             <div
               className="group/picker flex max-w-full flex-wrap justify-center gap-1 rounded-xl border bg-muted/40 p-1"
@@ -405,12 +544,29 @@ export function CameraCaptureDialog({
           </div>
         )}
 
-        {/* ── Preview / photo area ─────────────────────────────────────────── */}
-        <div className="relative flex w-full aspect-[4/3] max-h-[55dvh] items-center justify-center overflow-hidden rounded-lg bg-black text-white">
-          {photo && photoUrl ? (
+        {/* ── Preview / review area ─────────────────────────────────────────── */}
+        <div
+          className={cn(
+            "relative flex w-full max-h-[min(55dvh,calc(94dvh-16rem))] min-h-32 items-center justify-center overflow-hidden rounded-lg bg-black text-white",
+            videoMode ? "aspect-video" : "aspect-[4/3]",
+          )}
+        >
+          {review && reviewUrl && videoMode ? (
+            <video
+              key="playback"
+              data-testid="camera-playback"
+              controls
+              playsInline
+              preload="metadata"
+              src={reviewUrl}
+              aria-label={t("cameraCapture.video")}
+              onError={() => setError("recordFailed")}
+              className="h-full w-full object-contain"
+            />
+          ) : review && reviewUrl ? (
             <img
               data-testid="camera-photo"
-              src={photoUrl}
+              src={reviewUrl}
               alt={t("cameraCapture.photoAlt")}
               className="h-full w-full object-contain"
             />
@@ -429,15 +585,16 @@ export function CameraCaptureDialog({
             />
           )}
 
+          {running && <RecordingClock started={running.started} />}
           {/* Loading state */}
-          {!photo && !ready && !error && (
+          {!review && !ready && !error && (
             <p role="status" className="absolute px-6 text-center text-sm">
               {t("cameraCapture.starting")}
             </p>
           )}
 
           {/* In-stream switch button: appears when ready + multiple cameras */}
-          {!photo && ready && hasMultipleDevices && (
+          {!review && ready && !busy && hasMultipleDevices && (
             <button
               type="button"
               aria-label={t("cameraCapture.switchCamera")}
@@ -457,6 +614,18 @@ export function CameraCaptureDialog({
           )}
         </div>
 
+        {videoMode && !review && !error && !busy && (
+          <p
+            className="text-center text-xs text-muted-foreground"
+            role="status"
+          >
+            {t(
+              canRecord
+                ? "cameraCapture.videoHint"
+                : "cameraCapture.videoUnsupported",
+            )}
+          </p>
+        )}
         {/* ── Error banner ─────────────────────────────────────────────────── */}
         {error && (
           <p role="alert" className="text-sm text-destructive">
@@ -468,13 +637,14 @@ export function CameraCaptureDialog({
 
         {/* ── Action row ───────────────────────────────────────────────────── */}
         <div className="flex flex-wrap items-center justify-end gap-2">
-          {photo ? (
+          {review ? (
             <>
               <Button
                 variant="outline"
                 data-testid="camera-retake"
                 onClick={() => {
-                  setPhoto(null);
+                  setReview(null);
+                  setError(null);
                   setAttempt((value) => value + 1);
                 }}
               >
@@ -482,12 +652,42 @@ export function CameraCaptureDialog({
                 {t("cameraCapture.retake")}
               </Button>
               <Button
-                data-testid="camera-use-photo"
-                onClick={() => onConfirm(photo)}
+                data-testid={
+                  videoMode ? "camera-use-video" : "camera-use-photo"
+                }
+                disabled={!!error}
+                onClick={() => onConfirm(review)}
               >
-                {t("cameraCapture.usePhoto")}
+                {t(
+                  videoMode
+                    ? "cameraCapture.useVideo"
+                    : "cameraCapture.usePhoto",
+                )}
               </Button>
             </>
+          ) : videoMode && !error ? (
+            <div className="flex w-full justify-center">
+              <Button
+                data-testid={running ? "camera-stop" : "camera-record"}
+                variant="destructive"
+                disabled={!canRecord || !ready || (busy && !running)}
+                className="gap-2 rounded-full px-5"
+                onClick={() => (running ? running.stop() : void record())}
+              >
+                {running ? (
+                  <Square className="size-3 fill-current" />
+                ) : (
+                  <span className="size-3 rounded-full bg-current" />
+                )}
+                {t(
+                  running
+                    ? "cameraCapture.stop"
+                    : busy
+                      ? "cameraCapture.preparing"
+                      : "cameraCapture.record",
+                )}
+              </Button>
+            </div>
           ) : (
             <>
               <Button
@@ -505,14 +705,16 @@ export function CameraCaptureDialog({
                   {t("cameraCapture.retry")}
                 </Button>
               )}
-              <Button
-                data-testid="camera-shutter"
-                disabled={!ready || busy || !!error}
-                onClick={capture}
-              >
-                <Camera className="h-4 w-4" />
-                {t(busy ? "cameraCapture.capturing" : "cameraCapture.title")}
-              </Button>
+              {!videoMode && (
+                <Button
+                  data-testid="camera-shutter"
+                  disabled={!ready || busy || !!error}
+                  onClick={capture}
+                >
+                  <Camera className="h-4 w-4" />
+                  {t(busy ? "cameraCapture.capturing" : "cameraCapture.title")}
+                </Button>
+              )}
             </>
           )}
         </div>

@@ -1,3 +1,4 @@
+import { expandOfflineContacts } from "./helpers/sidebar-actions";
 import { test, expect } from "./helpers/portable-evidence";
 import {
   enterChat,
@@ -301,6 +302,7 @@ test("delivery details close on navigation and app lock, including a late status
   const trigger = page.getByTestId("delivery-details-trigger");
   await trigger.click();
   await expect(page.getByTestId("delivery-details")).toBeVisible();
+  await expandOfflineContacts(page);
   await page.getByTestId("conversation-row-acc_carol_cccc3333").click();
   await expect(page.getByTestId("delivery-details")).toBeHidden();
   await openBobDm(page);
@@ -478,6 +480,7 @@ test("a native picker completed after conversation navigation cannot send to the
       ),
     )
     .toBe(true);
+  await expandOfflineContacts(page);
   await page.getByTestId("conversation-row-acc_carol_cccc3333").click();
   // Exact retired-picker completion is covered through ConversationView in conversationIntake.test.ts.
   const enqueues = await page.evaluate(() => {
@@ -591,6 +594,7 @@ for (const accepted of [true, false]) {
       .filter({ hasText: submitted });
     await expect(bubble).toHaveCount(1);
     await input.fill("a separate next draft");
+    await expandOfflineContacts(page);
     await page.getByTestId("conversation-row-acc_carol_cccc3333").click();
     await openBobDm(page);
     await expect(input).toHaveValue("a separate next draft");
@@ -1007,6 +1011,7 @@ test("group image record discloses member and post-office copies separately from
             file: {
               file_conv: "image-bytes",
               name: "record-photo.png",
+              image_dimensions: [594, 556],
               size: 120,
               mime: "image/png",
               media: true,
@@ -1018,6 +1023,10 @@ test("group image record discloses member and post-office copies separately from
   });
   await page.getByTestId("conversation-row-chan_team_dddd4444").click();
   const bubble = page.getByRole("article", { name: /\[Photo\]/ });
+  await expect(bubble.locator("[data-media-frame]")).toBeVisible();
+  const frame = await bubble.locator("[data-media-frame]").boundingBox();
+  expect(frame!.width).toBeCloseTo(320, 1);
+  expect(frame!.height).toBeCloseTo((320 * 556) / 594, 1);
   const member = bubble.getByRole("button", {
     name: "Last confirmed: 1 member copy",
   });
@@ -1097,6 +1106,7 @@ test("group history shows one file while both submit and operation status are un
   await page.getByTestId("composer-attach").click();
   const upload = page.getByTestId("group-upload");
   await expect(upload).toBeVisible();
+  await expandOfflineContacts(page);
   await page.getByTestId("conversation-row-acc_carol_cccc3333").click();
   await expect(upload).toHaveCount(0);
   await group.click();
@@ -1135,6 +1145,14 @@ test("typed channel File stays pending until canonical metadata commits and orig
     host.__TAURI_INTERNALS__.invoke = async (command, args) => {
       if (command === "plugin:dialog|open")
         return "/tmp/account-group-upload.bin";
+      if (command === "file_statuses")
+        return (args.fileConvs as string[]).map((file_conv) => ({
+          file_conv,
+          transfer_mode: "encrypted",
+          done: 1,
+          total: 1,
+          ready: true,
+        }));
       if (command === "group_attachment_receipts") {
         host.__groupReceiptReads.push(args);
         if ([1, 3].includes(host.__groupReceiptReads.length))
@@ -1243,12 +1261,21 @@ test("typed channel File stays pending until canonical metadata commits and orig
           }
         ).__groupReceiptReads,
     );
-  const disclosure = bubble.locator("details");
-  const trigger = disclosure.locator("summary");
-  await expect(trigger).toHaveText("Member device receipts");
+  await page.setViewportSize({ width: 760, height: 560 });
+  const trigger = bubble.getByLabel("Member device receipts");
+  const disclosure = bubble
+    .locator("details")
+    .filter({ has: page.getByLabel("Member device receipts") });
+  const transfer = bubble.getByLabel("Transfer details · Encrypted transfer");
+  await expect(trigger).toBeVisible();
+  await expect(disclosure.getByText("Member device receipts")).toBeHidden();
+  await transfer.click();
+  await expect(bubble.getByTestId("file-transfer-mode")).toBeVisible();
   expect(await reads()).toHaveLength(0);
   await trigger.focus();
   await trigger.press("Enter");
+  await expect(bubble.getByTestId("file-transfer-mode")).toBeHidden();
+  await expect(disclosure.getByText("Member device receipts")).toBeVisible();
   await expect(disclosure.getByRole("alert")).toHaveText(
     /Could not load receipts/,
   );
@@ -1256,6 +1283,11 @@ test("typed channel File stays pending until canonical metadata commits and orig
   await expect(disclosure.getByText("Received", { exact: true })).toBeVisible();
   await expect(disclosure.getByText("Accepted", { exact: true })).toBeVisible();
   await expect(disclosure.getByRole("progressbar")).toHaveCount(0);
+  expect(
+    await disclosure.evaluate(
+      (panel) => panel.scrollWidth <= panel.clientWidth,
+    ),
+  ).toBe(true);
   await disclosure.getByRole("button", { name: "Next page" }).click();
   await expect(disclosure.getByRole("alert")).toBeVisible();
   await disclosure.getByRole("button", { name: "Retry" }).click();
@@ -1263,6 +1295,9 @@ test("typed channel File stays pending until canonical metadata commits and orig
   await expect(
     disclosure.getByRole("button", { name: "Next page" }),
   ).toHaveCount(0);
+  await transfer.click();
+  await expect(disclosure.getByText("Declined", { exact: true })).toBeHidden();
+  await expect(bubble.getByTestId("file-transfer-mode")).toBeVisible();
   expect(await reads()).toEqual(
     [null, null, "next-receipt-page", "next-receipt-page"].map((cursor) => ({
       owner: "u_self",

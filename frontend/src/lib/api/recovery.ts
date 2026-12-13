@@ -2,6 +2,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { invokeSensitive } from "./sensitiveInvoke";
 
 export interface BackupPreview {
+  migration?: boolean;
+  portable_documents?: number;
+  portable_preferences?: number;
   account_id: string;
   created_at_ms: number;
   messages: number;
@@ -15,6 +18,7 @@ export interface BackupPreview {
 }
 
 export interface BackupCreated {
+  parts?: number;
   recovery_key: string;
   preview: BackupPreview;
   archive_bytes: number;
@@ -29,6 +33,7 @@ export interface BackupSetup {
 }
 
 export interface BackupStatus {
+  covered_favorite_files?: string[];
   destination: string;
   preview: BackupPreview;
   archive_bytes: number;
@@ -47,11 +52,19 @@ export const recovery = {
     invoke<void>("confirm_backup_key", { recoveryKey }),
   setDestination: (destination: BackupDestination) =>
     invoke<void>("set_backup_destination", { destination }),
-  status: () => invoke<BackupStatus | null>("backup_status"),
-  create: (destination: string, recoveryKey?: string) =>
+  status: (favoriteFiles?: string[]) =>
+    favoriteFiles
+      ? invoke<BackupStatus | null>("backup_status", { favoriteFiles })
+      : invoke<BackupStatus | null>("backup_status"),
+  create: (
+    destination: string,
+    recoveryKey?: string,
+    mode?: "migration" | "split_migration",
+  ) =>
     invokeSensitive<BackupCreated>("create_backup", {
       destination,
       recoveryKey,
+      mode,
     }),
   inspect: (path: string, recoveryKey: string) =>
     invoke<BackupPreview>("inspect_backup", { path, recoveryKey }),

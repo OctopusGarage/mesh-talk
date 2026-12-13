@@ -1,5 +1,5 @@
 //! Optional Favorites protocol, separately versioned from frozen history encodings.
-use super::super::favorites::{FavoriteRecord, MAX_FAVORITE_BYTES, MAX_FAVORITE_FILE_BYTES};
+use super::super::favorites::{FavoriteRecord, MAX_FAVORITE_BYTES};
 use super::*;
 use std::ops::Bound::{Excluded, Unbounded};
 const PAGE: usize = 8;
@@ -23,23 +23,6 @@ impl Node {
         )
         .await;
     }
-    pub(in crate::node) async fn serve_favorite_attachment(
-        self: &Arc<Self>,
-        channel: &mut SecureChannel<TcpStream>,
-        account: &str,
-        file: ConversationId,
-    ) {
-        let size = self
-            .favorite_file_size(file)
-            .unwrap_or(0)
-            .min(MAX_FAVORITE_FILE_BYTES);
-        let _ = bounded_favorite_exchange(
-            attachment_deadline(size),
-            self.serve_favorite_attachment_inner(channel, account, file),
-        )
-        .await;
-    }
-
     async fn serve_message_favorites_inner(
         self: &Arc<Self>,
         channel: &mut SecureChannel<TcpStream>,
@@ -255,174 +238,6 @@ impl Node {
                     return Ok((next, digest));
                 }
                 _ => return Err(NodeError::Channel("unexpected favorites response".into())),
-            }
-        }
-    }
-    async fn serve_favorite_attachment_inner(
-        self: &Arc<Self>,
-        channel: &mut SecureChannel<TcpStream>,
-        account: &str,
-        file: ConversationId,
-    ) {
-        if account != self.account_id()
-            || !channel.io_admitted()
-            || !self.certified_sibling(channel.peer_identity())
-        {
-            return;
-        }
-        let (policy, revision) = self.device_sync_policy_snapshot();
-        if !policy.history || !policy.attachments {
-            return;
-        }
-        let Ok(Some(bytes)) = self
-            .account_blocking(move |node| Ok(node.read_favorite_file(file)))
-            .await
-        else {
-            return;
-        };
-        let checksum: [u8; 32] = Sha256::digest(&bytes).into();
-        if self
-            .send_account_frame(
-                channel,
-                AccountSyncVersion::V2,
-                revision,
-                &AccountHistoryFrame::AttachmentStart {
-                    file_conv: *file.as_bytes(),
-                    name: "favorite.bin".into(),
-                    size: bytes.len() as u64,
-                    sha256: checksum,
-                },
-            )
-            .await
-            .is_err()
-        {
-            return;
-        }
-        for chunk in bytes.chunks(MAX_CHUNK) {
-            if self
-                .send_account_frame(
-                    channel,
-                    AccountSyncVersion::V2,
-                    revision,
-                    &AccountHistoryFrame::AttachmentChunk {
-                        bytes: chunk.to_vec(),
-                    },
-                )
-                .await
-                .is_err()
-            {
-                return;
-            }
-        }
-        let _ = self
-            .send_account_frame(
-                channel,
-                AccountSyncVersion::V2,
-                revision,
-                &AccountHistoryFrame::AttachmentComplete,
-            )
-            .await;
-    }
-    pub(super) async fn pull_favorite_attachment(
-        self: &Arc<Self>,
-        peer: &PeerRecord,
-        file: ConversationId,
-        revision: u64,
-    ) -> Result<(), NodeError> {
-        let mut channel = self
-            .privacy_dial(peer.addr, &peer.public)
-            .await
-            .map_err(transport)?;
-        self.send_account_frame(
-            &mut channel,
-            AccountSyncVersion::V2,
-            revision,
-            &AccountHistoryFrame::FavoriteAttachmentRequest {
-                version: 1,
-                account_id: self.account_id(),
-                file_conv: *file.as_bytes(),
-            },
-        )
-        .await?;
-        let mut pending: Option<(usize, [u8; 32], Vec<u8>)> = None;
-        loop {
-            let bytes = tokio::time::timeout(READ_TIMEOUT, channel.recv())
-                .await
-                .map_err(|_| NodeError::Channel("favorite attachment timed out".into()))?
-                .map_err(transport)?;
-            let Some((AccountSyncVersion::V2, frame)) =
-                AccountHistoryFrame::decode_versioned(&bytes)
-            else {
-                return Err(NodeError::Channel("invalid favorite attachment".into()));
-            };
-            match frame {
-                AccountHistoryFrame::AttachmentStart {
-                    file_conv,
-                    size,
-                    sha256,
-                    ..
-                } if pending.is_none()
-                    && file_conv == *file.as_bytes()
-                    && size <= MAX_FAVORITE_FILE_BYTES =>
-                {
-                    pending = Some((size as usize, sha256, Vec::new()));
-                }
-                AccountHistoryFrame::AttachmentChunk { bytes } if pending.is_some() => {
-                    let (size, _, data) = pending.as_mut().unwrap();
-                    if data.len() + bytes.len() > *size {
-                        return Err(NodeError::Channel("oversized favorite attachment".into()));
-                    }
-                    data.extend(bytes);
-                }
-                AccountHistoryFrame::AttachmentComplete if pending.is_some() => {
-                    let (size, checksum, data) = pending.take().unwrap();
-                    if data.len() != size || <[u8; 32]>::from(Sha256::digest(&data)) != checksum {
-                        return Err(NodeError::Channel(
-                            "favorite attachment checksum mismatch".into(),
-                        ));
-                    }
-                    return self
-                        .account_blocking(move |node| {
-                            let _commit =
-                                node.account_sync_commit.lock().expect("sync commit mutex");
-                            let (policy, current) = node.device_sync_policy_snapshot();
-                            if current != revision || !policy.history || !policy.attachments {
-                                return Err(NodeError::Authorization(
-                                    "favorite attachment policy changed".into(),
-                                ));
-                            }
-                            let store = node.favorites.lock().expect("favorites mutex");
-                            let metadata = store
-                                .current
-                                .values()
-                                .filter(|r| !r.removed)
-                                .filter(|r| !node.favorite_has_protected_content(&r.favorite))
-                                .flat_map(|r| &r.favorite.messages)
-                                .filter(|m| {
-                                    m.expires_at_ms.is_none_or(|end| end > node.expiry_now())
-                                })
-                                .filter_map(|m| m.file.as_ref())
-                                .find(|f| {
-                                    f.file_conv == hex::encode(file.as_bytes())
-                                        && f.size == size as u64
-                                })
-                                .ok_or_else(|| {
-                                    NodeError::Authorization(
-                                        "favorite attachment unavailable".into(),
-                                    )
-                                })?;
-                            node.favorite_media
-                                .store_bytes(file, &metadata.name, &data)
-                                .map_err(|e| NodeError::File(e.to_string()))?;
-                            Ok(())
-                        })
-                        .await;
-                }
-                _ => {
-                    return Err(NodeError::Channel(
-                        "unexpected favorite attachment response".into(),
-                    ));
-                }
             }
         }
     }
@@ -663,6 +478,29 @@ mod tests {
             .pull_message_favorites_page(&peer, None)
             .await
             .unwrap();
+        // Revoke consent after the request was accepted and before publication.
+        let (_, revision) = receiver.device_sync_policy_snapshot();
+        let retiring = std::sync::Arc::downgrade(&receiver);
+        receiver
+            .favorite_media
+            .before_prepare_for_test(Box::new(move || {
+                retiring
+                    .upgrade()
+                    .unwrap()
+                    .set_device_sync_category(super::SyncCategory::Attachments, false)
+                    .unwrap();
+            }));
+        assert!(
+            receiver
+                .pull_favorite_attachment(&peer, file, revision)
+                .await
+                .is_err()
+        );
+        assert!(!receiver.favorite_media.contains(file));
+        assert!(!receiver.device_sync_policy().attachments);
+        receiver
+            .set_device_sync_category(super::SyncCategory::Attachments, true)
+            .unwrap();
         let (_, attachment_revision) = receiver.device_sync_policy_snapshot();
         receiver
             .pull_favorite_attachment(&peer, file, attachment_revision)
@@ -806,6 +644,125 @@ mod tests {
         );
         server.abort();
     }
+    #[tokio::test]
+    async fn favorite_sync_rejects_wrong_size_then_streams_past_64_mib() {
+        use crate::node::{FavoriteFile, FavoriteMessage, FavoriteSource, MessageFavorite};
+        use std::io::{Read, Seek, Write};
+        let (dir, source, receiver) = sibling_nodes();
+        const SIZE: u64 = 64 * 1024 * 1024 + 1;
+        let file = super::ConversationId::new([77; 32]);
+        let favorite = MessageFavorite {
+            id: "bc".repeat(32),
+            source: FavoriteSource {
+                kind: "account".into(),
+                target: "ab".repeat(16),
+                message_ids: vec!["cd".repeat(32)],
+            },
+            source_label: "peer".into(),
+            metadata: Default::default(),
+            messages: vec![FavoriteMessage {
+                id: "cd".repeat(32),
+                who: "ab".repeat(16),
+                sender_name: "peer".into(),
+                text: String::new(),
+                wall_clock: 1,
+                expires_at_ms: None,
+                sticker: None,
+                file: Some(FavoriteFile {
+                    file_conv: hex::encode(file.as_bytes()),
+                    name: "large.bin".into(),
+                    size: SIZE,
+                    mime: "application/octet-stream".into(),
+                    media: false,
+                }),
+            }],
+            saved_at_ms: 1,
+            revision: 1,
+            device_id: source.user_id(),
+        };
+        for node in [&source, &receiver] {
+            node.set_device_sync_category(super::SyncCategory::History, true)
+                .unwrap();
+            node.set_device_sync_category(super::SyncCategory::Attachments, true)
+                .unwrap();
+            node.favorites
+                .lock()
+                .unwrap()
+                .merge(super::FavoriteRecord {
+                    generation: 1,
+                    favorite: favorite.clone(),
+                    removed: false,
+                })
+                .unwrap();
+        }
+        let mut input = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        input.seek(std::io::SeekFrom::Start(SIZE - 1)).unwrap();
+        input.write_all(&[0xab]).unwrap();
+        source
+            .favorite_media
+            .store_from_path(file, "large.bin", input.path())
+            .unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let peer = sibling_peer(&receiver, &source, listener.local_addr().unwrap());
+        let (_, revision) = receiver.device_sync_policy_snapshot();
+
+        // A peer's declared size must agree with the live card before staging.
+        let wrong_header = async {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut channel = source.privacy_accept(stream).await.unwrap();
+            channel.recv().await.unwrap();
+            super::send_frame(
+                &mut channel,
+                super::AccountSyncVersion::V2,
+                &super::AccountHistoryFrame::AttachmentStart {
+                    file_conv: *file.as_bytes(),
+                    name: "favorite.bin".into(),
+                    size: SIZE - 1,
+                    sha256: [0; 32],
+                },
+            )
+            .await
+            .unwrap();
+        };
+        let ((), result) = tokio::join!(
+            wrong_header,
+            receiver.pull_favorite_attachment(&peer, file, revision)
+        );
+        assert!(matches!(result, Err(super::NodeError::Authorization(_))));
+        assert!(!receiver.favorite_media.contains(file));
+        assert_eq!(
+            receiver.favorite_storage().unwrap().files[0].observed_replicas,
+            0
+        );
+
+        let serve = async {
+            let (stream, _) = listener.accept().await.unwrap();
+            let channel = source.privacy_accept(stream).await.unwrap();
+            source.serve_connection(channel).await;
+        };
+        let ((), result) = tokio::join!(
+            serve,
+            receiver.pull_favorite_attachment(&peer, file, revision)
+        );
+        result.unwrap();
+        assert_eq!(
+            receiver.favorite_storage().unwrap().files[0].observed_replicas,
+            1
+        );
+        assert_eq!(
+            source.favorite_storage().unwrap().files[0].observed_replicas,
+            0
+        );
+        let dest = dir.path().join("exported.bin");
+        receiver.save_favorite_file(file, &dest).unwrap();
+        let mut output = std::fs::File::open(dest).unwrap();
+        assert_eq!(output.metadata().unwrap().len(), SIZE);
+        output.seek(std::io::SeekFrom::End(-1)).unwrap();
+        let mut tail = [0];
+        output.read_exact(&mut tail).unwrap();
+        assert_eq!(tail, [0xab]);
+    }
+
     #[tokio::test(start_paused = true)]
     async fn favorites_whole_exchange_deadline_does_not_reset_for_continuous_progress() {
         let ticks = std::sync::atomic::AtomicUsize::new(0);

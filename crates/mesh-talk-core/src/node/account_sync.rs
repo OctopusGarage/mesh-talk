@@ -56,6 +56,7 @@ use document_comparisons::{ControlInputs, ControlPairCredit, DocumentComparisons
 mod attachment_selection;
 mod availability;
 mod fanout;
+mod favorite_attachment;
 mod favorites;
 mod local_maintenance;
 mod wake;

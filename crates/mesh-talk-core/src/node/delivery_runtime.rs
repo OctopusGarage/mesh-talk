@@ -2861,6 +2861,15 @@ impl Node {
                 return true;
             }
         }
+        // Ordinary offices take priority. A volunteer cannot retire a queued
+        // proof or confer recipient delivery, even after durable custody.
+        if self.peer_mailbox.borrow().send {
+            let _ = tokio::time::timeout(
+                super::route_timing::MAX_CONTROL_DEADLINE,
+                self.try_peer_deposit(destination),
+            )
+            .await;
+        }
         false
     }
 
@@ -3202,6 +3211,7 @@ impl Node {
         if !offices
             .iter()
             .any(|office| self.relay_send_allowed(&office.public))
+            && !self.peer_mailbox_helper_available()
         {
             return None;
         }

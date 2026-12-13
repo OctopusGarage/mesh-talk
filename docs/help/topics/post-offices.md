@@ -8,17 +8,17 @@ A team can operate a headless post office with a persistent keystore. Use a rele
 
 ## Configure participation
 
-1. Open **More → Settings → Network & delivery**.
+1. Open **More → Settings → Messaging & delivery**.
 2. Review **Use post offices**, the master switch for relay participation.
-3. Review **Send through post offices** and **Receive through post offices** independently.
-4. To opt into participant introductions, review **Discover peers through a post office**. Its availability depends on the parent settings and visibility policy.
-5. Choose a **Preferred post office** from known eligible direct candidates if you have a preference.
+3. Expand **Advanced delivery settings** to review **Send through post offices** and **Receive through post offices** independently.
+4. Under **Discovery & connections**, to opt into participant introductions, review **Discover peers through a post office**. Its availability depends on the parent settings and visibility policy.
+5. Under **Messaging & delivery → Advanced delivery settings**, choose a **Preferred post office** from known eligible direct candidates if you have a preference.
 
 The preferred choice is saved intent, not proof the relay is currently connected or handling a message. Disabling the master switch retains dependent saved choices; the app shows why they are inactive.
 
 ## Choose whether to share your registration office
 
-**Share my originating post office**, under **Network & delivery**, is off by
+**Share my originating post office**, under **Discovery & connections**, is off by
 default. Enable it only if you want people discovering this device to see the
 name and identity of its registration office, including through forwarding
 offices. This choice belongs to the person sharing the information; viewing

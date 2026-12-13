@@ -57,7 +57,7 @@ export function DeliveryRecoveryProvider({
           onOpenChange={close}
           onCloseAutoFocus={restoreFocus}
           initialTarget={{
-            category: "connection",
+            category: "delivery",
             controlId: "setting-post-office",
           }}
         />

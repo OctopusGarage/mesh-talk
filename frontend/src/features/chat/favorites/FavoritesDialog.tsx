@@ -5,7 +5,7 @@ import {
   startRecoveryRefresh,
 } from "@/lib/recoveryRefresh";
 import { FavoriteMessageText } from "./FavoriteMessageText";
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Star, ChevronLeft, Pencil, Search, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
@@ -35,9 +35,14 @@ import { useChat } from "@/store/chat";
 import { subscribeDocumentInvalidation } from "@/lib/syncInvalidation";
 import { errorMessage } from "@/lib/error";
 import { FavoriteEditor, type FavoriteDraft } from "./FavoriteEditor";
+import { FavoritePages, FILE_PAGE } from "./FavoritePages";
 import { FavoriteAttachment } from "./FavoriteAttachment";
 import { messageSummary } from "@/lib/messagePresentation";
 import { usePacks } from "@/store/packs";
+
+const FavoriteStoragePanel = lazy(async () => ({
+  default: (await import("./FavoriteStoragePanel")).FavoriteStoragePanel,
+}));
 
 function expired(message: FavoriteMessage, now: number) {
   return message.expires_at_ms != null && message.expires_at_ms <= now;
@@ -88,8 +93,13 @@ function FavoritesContents({ onClose }: { onClose: () => void }) {
   const loading = useMessageFavorites((s) => s.loading);
   const error = useMessageFavorites((s) => s.error);
   const hasMore = useMessageFavorites((s) => s.hasMore);
+  const [storage, setStorage] = useState(false);
   const [query, setQuery] = useState("");
+  const [offset, setOffset] = useState(0);
   const [selected, setSelected] = useState<MessageFavorite | null>(null);
+  const paginate =
+    (selected?.messages.filter((message) => message.file).length ?? 0) >
+    FILE_PAGE;
   const [editing, setEditing] = useState<MessageFavorite | null>(null);
   const [removing, setRemoving] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
@@ -244,7 +254,16 @@ function FavoritesContents({ onClose }: { onClose: () => void }) {
           <DialogTitle>{t("messageFavorites.title")}</DialogTitle>
           <DialogDescription>{t("messageFavorites.hint")}</DialogDescription>
         </DialogHeader>
-        {selected ? (
+        {storage ? (
+          <Suspense fallback={<p role="status">{t("common.loading")}</p>}>
+            <FavoriteStoragePanel
+              onBack={(name) => {
+                setStorage(false);
+                if (name) setQuery([...name].slice(0, 200).join(""));
+              }}
+            />
+          </Suspense>
+        ) : selected ? (
           <>
             <div className="flex flex-wrap items-center gap-2 border-b pb-3">
               <Button
@@ -300,6 +319,7 @@ function FavoritesContents({ onClose }: { onClose: () => void }) {
             </div>
             <div
               className="min-h-0 space-y-4 overflow-y-auto px-1"
+              key={offset}
               data-expiry-clock={clock}
             >
               {selected.metadata.title && (
@@ -320,61 +340,75 @@ function FavoritesContents({ onClose }: { onClose: () => void }) {
                 {formatDay(selected.saved_at_ms)}
               </p>
               <ol className="divide-y">
-                {selected.messages.map((message, index) => (
-                  <li key={message.id} className="space-y-2 py-4">
-                    <div className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
-                      <span className="break-all font-medium text-foreground">
-                        {message.sender_name || message.who}
-                      </span>
-                      <time>
-                        {formatDay(message.wall_clock)}{" "}
-                        {formatTime(message.wall_clock)}
-                      </time>
-                    </div>
-                    {expired(message, clock) ? (
-                      <p className="text-sm text-muted-foreground">
-                        {t("messageFavorites.contentUnavailable")}
-                      </p>
-                    ) : (
-                      <>
-                        {(message.text || message.sticker) && (
-                          <FavoriteMessageText
-                            text={message.text}
-                            sticker={message.sticker}
-                            fallback=""
-                          />
-                        )}
-                        {message.file && (
-                          <FavoriteAttachment
-                            key={message.file.file_conv}
-                            file={message.file}
-                          />
-                        )}
-                      </>
-                    )}
-                    {selected.metadata.notes[message.id] && (
-                      <div className="rounded-md bg-accent/50 p-3">
-                        <p className="mb-1 text-xs font-medium text-muted-foreground">
-                          {t("messageFavorites.noteFor", { index: index + 1 })}
-                        </p>
-                        <p className="whitespace-pre-wrap break-words text-sm">
-                          {selected.metadata.notes[message.id]}
-                        </p>
+                {selected.messages
+                  .slice(offset, paginate ? offset + FILE_PAGE : undefined)
+                  .map((message, index) => (
+                    <li key={message.id} className="space-y-2 py-4">
+                      <div className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
+                        <span className="break-all font-medium text-foreground">
+                          {message.sender_name || message.who}
+                        </span>
+                        <time>
+                          {formatDay(message.wall_clock)}{" "}
+                          {formatTime(message.wall_clock)}
+                        </time>
                       </div>
-                    )}
-                    <Button
-                      size="sm"
-                      variant="link"
-                      className="h-auto px-0 text-xs"
-                      disabled={opening || expired(message, clock)}
-                      onClick={() => original(selected, message)}
-                    >
-                      {t("messageFavorites.viewOriginal")}
-                    </Button>
-                  </li>
-                ))}
+                      {expired(message, clock) ? (
+                        <p className="text-sm text-muted-foreground">
+                          {t("messageFavorites.contentUnavailable")}
+                        </p>
+                      ) : (
+                        <>
+                          {(message.text || message.sticker) && (
+                            <FavoriteMessageText
+                              text={message.text}
+                              sticker={message.sticker}
+                              fallback=""
+                            />
+                          )}
+                          {message.file && (
+                            <FavoriteAttachment
+                              key={message.file.file_conv}
+                              file={message.file}
+                            />
+                          )}
+                        </>
+                      )}
+                      {selected.metadata.notes[message.id] && (
+                        <div className="rounded-md bg-accent/50 p-3">
+                          <p className="mb-1 text-xs font-medium text-muted-foreground">
+                            {t("messageFavorites.noteFor", {
+                              index: offset + index + 1,
+                            })}
+                          </p>
+                          <p className="whitespace-pre-wrap break-words text-sm">
+                            {selected.metadata.notes[message.id]}
+                          </p>
+                        </div>
+                      )}
+                      <Button
+                        size="sm"
+                        variant="link"
+                        className="h-auto px-0 text-xs"
+                        disabled={opening || expired(message, clock)}
+                        onClick={() => original(selected, message)}
+                      >
+                        {t("messageFavorites.viewOriginal")}
+                      </Button>
+                    </li>
+                  ))}
               </ol>
             </div>
+            {paginate && (
+              <FavoritePages
+                total={selected.messages.length}
+                offset={offset}
+                change={(value) => {
+                  retireDetailActions();
+                  setOffset(value);
+                }}
+              />
+            )}
             {confirmRemove && (
               <div className="space-y-2 border-t pt-3">
                 <p className="text-sm">{t("messageFavorites.removeConfirm")}</p>
@@ -401,21 +435,30 @@ function FavoritesContents({ onClose }: { onClose: () => void }) {
           </>
         ) : (
           <>
-            <label className="relative block">
-              <Search
-                className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-muted-foreground"
-                aria-hidden="true"
-              />
-              <span className="sr-only">{t("messageFavorites.search")}</span>
-              <Input
-                data-testid="favorites-search"
-                className="pl-9"
-                value={query}
-                maxLength={200}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder={t("messageFavorites.search")}
-              />
-            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="relative block min-w-40 flex-1">
+                <Search
+                  className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                <span className="sr-only">{t("messageFavorites.search")}</span>
+                <Input
+                  data-testid="favorites-search"
+                  className="pl-9"
+                  value={query}
+                  maxLength={200}
+                  onChange={(event) => setQuery(event.target.value)}
+                  placeholder={t("messageFavorites.search")}
+                />
+              </label>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setStorage(true)}
+              >
+                {t("messageFavorites.storage")}
+              </Button>
+            </div>
             <div className="min-h-0 overflow-y-auto" aria-busy={loading}>
               {error && (
                 <div role="alert" className="space-y-2 py-5 text-sm">
@@ -456,6 +499,7 @@ function FavoritesContents({ onClose }: { onClose: () => void }) {
                       className="block w-full space-y-1.5 rounded-md px-3 py-4 text-left hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       onClick={() => {
                         retireDetailActions();
+                        setOffset(0);
                         setSelected(item);
                         setActionError(null);
                       }}

@@ -6,6 +6,8 @@
 //! `pub(crate)` (rather than `pub`) means an external consumer's semver contract is the
 //! re-exports, not every internal type.
 
+mod peer_mailbox;
+pub use peer_mailbox::PeerMailboxPolicy;
 mod enrollment;
 pub use enrollment::{DeviceEnrollment, EnrolledDevice, EnrollmentSource};
 mod account_access;
@@ -99,7 +101,7 @@ pub(crate) mod message;
 mod message_actions;
 pub(crate) mod name_directory;
 mod network_cost;
-pub use network_cost::{GroupFileSharingStatus, NetworkCost};
+pub use network_cost::{GroupFileSharingStatus, NetworkAssistance, NetworkCost};
 mod host_reception;
 pub(crate) mod node;
 mod opaque_receive_cache;
@@ -243,7 +245,7 @@ mod current_profile_page;
 
 pub use favorites::{
     FavoriteFile, FavoriteInspection, FavoriteMessage, FavoriteMetadata, FavoriteSource,
-    LanReviewText, MessageFavorite, MessageFavoriteList,
+    FavoriteStorage, LanReviewText, MessageFavorite, MessageFavoriteList,
 };
 
 mod remote_history;

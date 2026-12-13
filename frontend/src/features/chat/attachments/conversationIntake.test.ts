@@ -1843,3 +1843,48 @@ it("retains failed voice capture for retry and rejects stale submissions", async
   await act(async () => intake.cancelVoice());
   expect(intake.voiceOpen).toBe(false);
 });
+
+it("keeps confirmed videos in the draft and submits the binary payload as media", async () => {
+  let intake!: ReturnType<typeof useAttachmentIntake>;
+  function Probe() {
+    intake = useAttachmentIntake(i18n.t);
+    return null;
+  }
+  await act(async () => root.render(createElement(Probe)));
+  await act(async () => intake.openCamera());
+  expect(intake.cameraVideoAllowed).toBe(true);
+  const video = file("video-1.mp4", "video/mp4");
+  await act(async () => intake.confirmCamera(video));
+  expect(intake.stagedScreenshot).toBe(video);
+  await act(async () => intake.consumeCapture(video));
+  expect(intake.stagedScreenshot).toBeNull();
+  expect(intake.captureActive).toBe(true);
+  expect(useChat.getState().sendFile).not.toHaveBeenCalled();
+  native.invoke.mockResolvedValueOnce("/cache/video-1.mp4");
+  await act(async () => {
+    await intake.pasteFiles([video]);
+  });
+  expect(native.invoke).toHaveBeenCalledWith(
+    "write_camera_video",
+    new Uint8Array([1, 2]),
+    { headers: { "x-video-name": "video-1.mp4" } },
+  );
+  expect(useChat.getState().sendFile).toHaveBeenCalledWith(
+    "/cache/video-1.mp4",
+    true,
+  );
+});
+
+it("does not admit video into a protected capture", async () => {
+  let intake!: ReturnType<typeof useAttachmentIntake>;
+  function Probe() {
+    intake = useAttachmentIntake(i18n.t, { protection: "authenticate" });
+    return null;
+  }
+  await act(async () => root.render(createElement(Probe)));
+  await act(async () => intake.openCamera());
+  expect(intake.cameraVideoAllowed).toBe(false);
+  await act(async () => intake.confirmCamera(file("video-1.mp4", "video/mp4")));
+  expect(intake.stagedScreenshot).toBeNull();
+  expect(intake.cameraOpen).toBe(true);
+});

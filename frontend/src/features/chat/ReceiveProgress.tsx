@@ -1,3 +1,4 @@
+import { visibleRelayNotice } from "./attachmentCustody";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { HardDrive, Image, ImageOff } from "lucide-react";
@@ -35,11 +36,7 @@ export function PostOfficeCustodyDeadline({ status }: { status?: FileStatus }) {
           }),
     [deadline, i18n.resolvedLanguage],
   );
-  const notice =
-    !status?.short_custody_elapsed &&
-    (!status?.custody_confirmed || status.group_custody_pending)
-      ? status?.relay_notice
-      : undefined;
+  const notice = visibleRelayNotice(status);
   if (!date && !notice) return null;
   return (
     <>
@@ -94,7 +91,17 @@ export function ImageWaitSurface() {
           />
         </svg>
       ) : (
-        <Image size={24} strokeWidth={1.5} />
+        <svg
+          width="24"
+          height="12"
+          viewBox="0 0 24 12"
+          fill="currentColor"
+          className="image-wait-dots"
+        >
+          <circle cx="4" cy="6" r="2" />
+          <circle cx="12" cy="6" r="2" />
+          <circle cx="20" cy="6" r="2" />
+        </svg>
       )}
     </span>
   );

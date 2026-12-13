@@ -1,5 +1,18 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import { Settings } from "lucide-react";
+import {
+  Settings,
+  SlidersHorizontal,
+  Palette,
+  Bell,
+  Keyboard,
+  ShieldCheck,
+  FolderDown,
+  History,
+  Radar,
+  Mail,
+  Network,
+  Plug,
+} from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import {
@@ -18,6 +31,21 @@ import {
 import { useSettingsController } from "./settings/useSettingsController";
 import { SettingsError } from "./settings/primitives";
 import { SettingsPage } from "./settings/SettingsPage";
+import { SettingsSearch } from "./settings/SettingsSearch";
+
+const icons = {
+  general: SlidersHorizontal,
+  appearance: Palette,
+  notifications: Bell,
+  shortcuts: Keyboard,
+  privacy: ShieldCheck,
+  files: FolderDown,
+  history: History,
+  connection: Radar,
+  delivery: Mail,
+  assistance: Network,
+  integrations: Plug,
+};
 
 /** Composition only: category navigation never derives selection from scroll position. */
 export function SettingsDialog({
@@ -61,9 +89,12 @@ export function SettingsDialog({
       focusTarget.current,
     );
     if (!editor) return;
+    const details = editor.closest("details");
+    if (details) details.open = true;
     editor.scrollIntoView({ block: "nearest" });
-    if (editor.matches(":disabled")) panel.current?.focus();
-    else editor.focus();
+    if (editor.matches(":disabled"))
+      panel.current?.focus({ preventScroll: true });
+    else editor.focus({ preventScroll: true });
     focusTarget.current = null;
   }, []);
   useLayoutEffect(() => {
@@ -107,11 +138,26 @@ export function SettingsDialog({
       window.removeEventListener("resize", revealCategory);
     };
   }, [open, category]);
+  const navigate = (destination: SettingsCategory, controlId?: string) => {
+    if (
+      !controller.settings?.calls_enabled &&
+      (controlId === "setting-ringtone" ||
+        controlId === "setting-media-device-check" ||
+        controlId === "setting-voice-relay")
+    ) {
+      destination = "notifications";
+      controlId = "setting-calls";
+    }
+    focusTarget.current = controlId ? "#" + controlId : null;
+    if (panel.current) panel.current.scrollTop = 0;
+    panel.current?.focus({ preventScroll: true });
+    if (category === destination) focusRequestedControl();
+    else setCategory(destination);
+  };
   const showControl = (controlId: string) => {
     const destination = settingsCategoryForControl(controlId);
     if (!destination) return;
-    focusTarget.current = `#${controlId}`;
-    setCategory(destination);
+    navigate(destination, controlId);
   };
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -133,30 +179,44 @@ export function SettingsDialog({
         onEscapeKeyDown={(event) => {
           if (
             event.target instanceof Element &&
-            event.target.closest("[data-shortcut-recording]")
+            event.target.closest(
+              '[data-shortcut-recording], [role="combobox"][aria-expanded="true"]',
+            )
           )
             event.preventDefault();
+        }}
+        onOpenAutoFocus={(event) => {
+          const active = navigation.current?.querySelector<HTMLButtonElement>(
+            '[aria-current="page"]',
+          );
+          if (active) {
+            event.preventDefault();
+            active.focus({ preventScroll: true });
+          }
         }}
         onCloseAutoFocus={onCloseAutoFocus}
         className="grid h-[min(44rem,calc(100vh-2rem))] supports-[height:100dvh]:h-[min(44rem,calc(100dvh-2rem))] max-w-[min(56rem,calc(100vw-2rem))] grid-rows-[auto_minmax(0,1fr)_auto] gap-4 overflow-clip"
         data-testid="settings-dialog"
       >
-        <DialogHeader>
+        <DialogHeader className="relative flex-row items-center justify-between gap-2">
           <DialogTitle>{t("settings.title")}</DialogTitle>
-          <DialogDescription>{t("settings.description")}</DialogDescription>
+          <DialogDescription className="sr-only">
+            {t("settings.description")}
+          </DialogDescription>
+          <SettingsSearch key={controller.identity} onSelect={navigate} />
         </DialogHeader>
         <div className="flex min-h-0 min-w-0 gap-5 max-[700px]:flex-col max-[700px]:gap-3">
           <nav
             ref={navigation}
             aria-label={t("redesign.settingsNav")}
-            className="flex w-40 shrink-0 flex-col gap-1 overflow-y-auto border-r pr-3 max-[700px]:w-auto max-[700px]:flex-row max-[700px]:overflow-x-auto max-[700px]:border-b max-[700px]:border-r-0 max-[700px]:pb-2 max-[700px]:pr-0"
+            className="flex w-56 shrink-0 flex-col gap-1 overflow-y-auto overscroll-none border-r pr-3 max-[700px]:w-auto max-[700px]:flex-row max-[700px]:overflow-x-auto max-[700px]:border-b max-[700px]:border-r-0 max-[700px]:pb-2 max-[700px]:pr-0"
           >
             {SETTINGS_GROUPS.map((group) => (
               <div
                 key={group.id}
                 role="group"
                 aria-labelledby={`settings-group-${group.id}`}
-                className="mb-4 flex shrink-0 flex-col gap-1 last:mb-0 max-[700px]:mb-0 max-[700px]:flex-row max-[700px]:items-center max-[700px]:border-r max-[700px]:pr-3 max-[700px]:last:border-r-0 max-[700px]:last:pr-0"
+                className="mb-3 flex shrink-0 flex-col gap-1 last:mb-0 max-[700px]:mb-0 max-[700px]:flex-row max-[700px]:items-center max-[700px]:border-r max-[700px]:pr-3 max-[700px]:last:border-r-0 max-[700px]:last:pr-0"
               >
                 <p
                   id={`settings-group-${group.id}`}
@@ -164,20 +224,27 @@ export function SettingsDialog({
                 >
                   {t(`settings.groups.${group.id}`)}
                 </p>
-                {group.categories.map((id) => (
-                  <button
-                    key={id}
-                    type="button"
-                    id={`settings-nav-${id}`}
-                    data-testid={`settings-nav-${id}`}
-                    aria-current={category === id ? "page" : undefined}
-                    aria-controls="settings-category-panel"
-                    onClick={() => setCategory(id)}
-                    className={`shrink-0 rounded-md px-2.5 py-2 text-left text-[13px] font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring ${category === id ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground"}`}
-                  >
-                    {t(`settings.categories.${id}`)}
-                  </button>
-                ))}
+                {group.categories.map((id) => {
+                  const Icon = icons[id];
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      id={`settings-nav-${id}`}
+                      data-testid={`settings-nav-${id}`}
+                      aria-current={category === id ? "page" : undefined}
+                      aria-controls="settings-category-panel"
+                      onClick={() => {
+                        focusTarget.current = null;
+                        setCategory(id);
+                      }}
+                      className={`flex shrink-0 items-center gap-2 rounded-md px-2.5 py-2 text-left text-[13px] font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring ${category === id ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground"}`}
+                    >
+                      <Icon aria-hidden className="size-4 shrink-0" />
+                      {t(`settings.categories.${id}`)}
+                    </button>
+                  );
+                })}
               </div>
             ))}
           </nav>
@@ -187,7 +254,7 @@ export function SettingsDialog({
             role="region"
             aria-labelledby={`settings-nav-${category}`}
             tabIndex={0}
-            className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain pr-2 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-none pr-2 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
             <div
               key={`${controller.identity}:${category}`}
@@ -200,11 +267,11 @@ export function SettingsDialog({
                 </h2>
                 <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
                   {t(
-                    category === "general" ||
-                      category === "appearance" ||
-                      category === "shortcuts"
-                      ? "settings.scopeComputer"
-                      : "settings.scopeAccount",
+                    category === "appearance"
+                      ? "settings.appearanceSyncHint"
+                      : category === "general" || category === "shortcuts"
+                        ? "settings.scopeComputer"
+                        : "settings.scopeAccount",
                   )}
                 </p>
               </div>

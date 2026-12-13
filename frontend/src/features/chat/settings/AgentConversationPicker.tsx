@@ -90,7 +90,7 @@ export function AgentConversationPicker({
         <fieldset disabled={busy} className="min-w-0">
           <legend className="sr-only">{t("agentAccess.conversations")}</legend>
           <div
-            className="max-h-56 overflow-y-auto overscroll-contain"
+            className="max-h-56 overflow-y-auto overscroll-none"
             data-testid="agent-conversation-list"
           >
             {visibleOptions.map(({ destination, label }) => (

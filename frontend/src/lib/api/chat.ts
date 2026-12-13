@@ -632,6 +632,11 @@ export const chat = {
     invoke<void>("set_channel_history_policy", { channelId, policy }),
   setChannelReplicaEnabled: (channelId: string, enabled: boolean) =>
     invoke<void>("set_channel_replica_enabled", { channelId, enabled }),
+  groupFileSharingStatus: (owner: string) =>
+    invoke<NonNullable<import("../types").ChannelMemberInfo["file_sharing"]>>(
+      "group_file_sharing_status",
+      { owner },
+    ),
   setGroupFileSharingOverride: (
     owner: string,
     networkCost: "unknown" | "unrestricted" | "restricted",
@@ -821,6 +826,10 @@ export const chat = {
     bytes: number[],
   ) => invoke<void>("register_sticker_source", { owner, account, name, bytes }),
 
+  writeCameraVideo: (bytes: Uint8Array, name: string) =>
+    invoke<string>("write_camera_video", bytes, {
+      headers: { "x-video-name": name },
+    }),
   /** Write picked/pasted bytes to a temp file for the file-send pipeline.
    * Preserve a supplied filename; otherwise synthesize one for clipboard bytes. */
   writeTempFile: (bytes: number[], ext: string, name?: string) =>

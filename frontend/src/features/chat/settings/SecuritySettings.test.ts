@@ -88,6 +88,8 @@ function defer<T>() {
 }
 it("shows acknowledged saved login and protections while a preset is only a draft", async () => {
   await render();
+  expect(host.textContent).not.toContain(i18n.t("settings.applyPreset"));
+  expect(host.textContent).not.toContain(i18n.t("settings.presetEffects"));
   const preset = host.querySelector<HTMLSelectElement>(
     "#setting-privacy-level",
   )!;
@@ -95,6 +97,8 @@ it("shows acknowledged saved login and protections while a preset is only a draf
     preset.value = "strict";
     preset.dispatchEvent(new Event("change", { bubbles: true }));
   });
+  expect(host.textContent).toContain(i18n.t("settings.applyPreset"));
+  expect(host.textContent).toContain(i18n.t("settings.presetEffects"));
   expect(host.textContent).toContain(i18n.t("settings.privacyEffectiveState"));
   expect(host.textContent).toContain(i18n.t("settings.savedLoginEnabled"));
   expect(

@@ -1,0 +1,94 @@
+{
+  "name": "mesh-talk-release-notes",
+  "version": 1,
+  "evaluator_prompt": "docs/evals/prompts/agent-contract-evaluator.md",
+  "cases": [
+    {
+      "id": "MT-RELEASE-001",
+      "name": "Choose a desktop build",
+      "subject_file": "target/release-copy/stable.md",
+      "context_files": [],
+      "min_score": 0.9,
+      "scenario": "Assess the supplied release material for this task only: Choose a desktop build. Preview disclaimers and simulated build IDs are deliberate. Judge the text and structure, never assume real artifact availability, execution, publication or cryptographic success.",
+      "rubric": [
+        "Three OS rows give six unambiguous desktop ZIP choices, including the correct Linux ARM64 filename.",
+        "Processor guidance precedes the table and update advice covers local data.",
+        "Version changes follow the desktop choices before optional automation and server instructions."
+      ]
+    },
+    {
+      "id": "MT-RELEASE-002",
+      "name": "Verify and install",
+      "subject_file": "target/release-copy/stable.md",
+      "context_files": [],
+      "min_score": 0.9,
+      "scenario": "Assess the supplied release material for this task only: Verify and install. Preview disclaimers and simulated build IDs are deliberate. Judge the text and structure, never assume real artifact availability, execution, publication or cryptographic success.",
+      "rubric": [
+        "Users are told to stop on verification failure and authenticate the archive before using the installer.",
+        "Signature and provenance instructions identify the workflow, source ref and digest. Checksums and installer formats are explained.",
+        "Platform exceptions are tied to prior verification, with concrete macOS and Windows first-launch instructions."
+      ]
+    },
+    {
+      "id": "MT-RELEASE-003",
+      "name": "Preserve editorial intent",
+      "subject_file": "target/release-copy/stable.md",
+      "context_files": [
+        "target/release-copy/changes.md"
+      ],
+      "min_score": 0.9,
+      "scenario": "Assess the supplied release material for this task only: Preserve editorial intent. Preview disclaimers and simulated build IDs are deliberate. Judge the text and structure, never assume real artifact availability, execution, publication or cryptographic success.",
+      "rubric": [
+        "The supplied exact-version copy appears in full without altering warnings, eligibility or defaults.",
+        "Product changes are distinct from installation and operator guidance.",
+        "No other version's release bullets are introduced."
+      ]
+    },
+    {
+      "id": "MT-RELEASE-004",
+      "name": "Distinguish preview channels",
+      "subject_file": "target/release-copy/nightly.md",
+      "context_files": [
+        "target/release-copy/nightly-empty.md",
+        "target/release-copy/changes.md"
+      ],
+      "min_score": 0.9,
+      "scenario": "Assess the supplied release material for this task only: Distinguish preview channels. Preview disclaimers and simulated build IDs are deliberate. Judge the text and structure, never assume real artifact availability, execution, publication or cryptographic success.",
+      "rubric": [
+        "Both Nightlies warn about experimental behavior and data backup, and identify the main source and build.",
+        "Only the matching Nightly includes the supplied changes. The empty one has no empty highlights section or borrowed features.",
+        "Both keep installer guidance and omit Stable container availability."
+      ]
+    },
+    {
+      "id": "MT-RELEASE-005",
+      "name": "Separate operators and automation",
+      "subject_file": "target/release-copy/stable.md",
+      "context_files": [
+        "target/release-copy/nightly.md"
+      ],
+      "min_score": 0.9,
+      "scenario": "Assess the supplied release material for this task only: Separate operators and automation. Preview disclaimers and simulated build IDs are deliberate. Judge the text and structure, never assume real artifact availability, execution, publication or cryptographic success.",
+      "rubric": [
+        "Relay downloads are optional, separate and clearly labeled for all six combinations.",
+        "The Stable-only container, persistent storage, password and routing privacy requirements are discoverable.",
+        "AI installation is optional, version-bound, preserves data, stops on unavailable verification and asks before downgrading."
+      ]
+    },
+    {
+      "id": "MT-RELEASE-006",
+      "name": "Repeatable editorial instructions",
+      "subject_file": "docs/evals/prompts/release-notes.md",
+      "context_files": [
+        "scripts/release/preview-notes.mjs"
+      ],
+      "min_score": 0.9,
+      "scenario": "Assess the supplied release material for this task only: Repeatable editorial instructions. Preview disclaimers and simulated build IDs are deliberate. Judge the text and structure, never assume real artifact availability, execution, publication or cryptographic success.",
+      "rubric": [
+        "Instructions constrain evidence, prohibit invented changes and call for human review.",
+        "A consistent ordered set of categories supports a small patch and a larger upgrade with risks.",
+        "Presentation and channel logic stay outside model output. The offline check enforces heading order and nonempty lists."
+      ]
+    }
+  ]
+}

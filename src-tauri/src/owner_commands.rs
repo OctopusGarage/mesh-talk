@@ -1371,6 +1371,7 @@ mod tests {
                     crate::chat_commands::send_dm,
                     crate::chat_commands::call_ice_servers,
                     crate::chat_commands::send_call_signal,
+                    crate::chat_commands::group_voice_fanout_status,
                     crate::chat_commands::group_voice_fanout_candidates,
                     crate::chat_commands::group_voice_fanout_open,
                     crate::chat_commands::group_voice_fanout_connect,
@@ -1401,6 +1402,8 @@ mod tests {
                     crate::chat_commands::save_file,
                     crate::chat_commands::save_file_to_dir,
                     crate::chat_commands::downloads::download_projection,
+                    crate::chat_commands::write_camera_video,
+                    crate::chat_commands::delete_temp_file,
                     crate::chat_commands::write_temp_file,
                     super::owner_create_channel,
                     super::owner_new_account_group_operation_id,
@@ -1427,6 +1430,12 @@ mod tests {
                     crate::lan_review::owner_revoke_lan_review,
                     crate::message_favorites::owner_inspect_message_favorites,
                     crate::message_favorites::owner_favorite_file_available,
+                    crate::message_favorites::owner_favorite_storage,
+                    crate::message_favorites::owner_favorite_file_status,
+                    crate::message_favorites::owner_retain_favorite_file,
+                    crate::message_favorites::owner_favorite_progress,
+                    crate::message_favorites::owner_set_favorite_budget,
+                    crate::message_favorites::owner_move_favorite_storage,
                     crate::message_favorites::owner_read_favorite_file,
                     crate::message_favorites::owner_save_favorite_file,
                     super::owner_node_identity,
@@ -1986,6 +1995,14 @@ mod tests {
                 .unwrap(),
             json!([device])
         );
+        let mut status = scope.clone();
+        status["automatic"] = json!(true);
+        let observed = fixture
+            .invoke("group_voice_fanout_status", status.clone())
+            .unwrap();
+        assert_eq!(observed["forwarding"], false);
+        status["owner"] = json!("bob");
+        assert!(fixture.invoke("group_voice_fanout_status", status).is_err());
         scope["meeting"] = json!("");
         assert_eq!(
             fixture
@@ -4252,6 +4269,43 @@ mod tests {
                 .unwrap(),
             true
         );
+        assert_eq!(
+            fixture
+                .invoke("owner_favorite_file_status", available.clone())
+                .unwrap(),
+            "retained"
+        );
+        let summary = fixture
+            .invoke(
+                "owner_favorite_storage",
+                serde_json::json!({"owner":"alice"}),
+            )
+            .unwrap();
+        assert_eq!(summary["bytes"], bytes.len());
+        assert_eq!(summary["files"][0]["file_conv"], *file_conv);
+        assert!(
+            fixture
+                .invoke(
+                    "owner_set_favorite_budget",
+                    serde_json::json!({"owner":"bob","budgetBytes":1})
+                )
+                .is_err()
+        );
+        fixture
+            .invoke(
+                "owner_set_favorite_budget",
+                serde_json::json!({"owner":"alice","budgetBytes":1}),
+            )
+            .unwrap();
+        assert_eq!(
+            fixture
+                .invoke(
+                    "owner_favorite_storage",
+                    serde_json::json!({"owner":"alice"})
+                )
+                .unwrap()["budget_bytes"],
+            1
+        );
         // The registered command's raw response is decoded as an array by invoke.
         assert_eq!(
             fixture
@@ -5245,6 +5299,44 @@ mod tests {
             },
         )
         .map(|body| body.deserialize::<serde_json::Value>().unwrap())
+    }
+
+    #[test]
+    fn registered_camera_video_stages_binary_under_the_recorded_name() {
+        let fixture = Fixture::new();
+        let write = |name: &'static str| {
+            let mut request = tauri::webview::InvokeRequest {
+                cmd: "write_camera_video".into(),
+                callback: tauri::ipc::CallbackFn(0),
+                error: tauri::ipc::CallbackFn(1),
+                url: if cfg!(windows) {
+                    "http://tauri.localhost"
+                } else {
+                    "tauri://localhost"
+                }
+                .parse()
+                .unwrap(),
+                body: tauri::ipc::InvokeBody::Raw(b"....ftypisom".to_vec()),
+                headers: Default::default(),
+                invoke_key: tauri::test::INVOKE_KEY.into(),
+            };
+            request
+                .headers
+                .insert("x-video-name", name.parse().unwrap());
+            tauri::test::get_ipc_response(&fixture.webview, request)
+        };
+        assert!(write("../video-1.mp4").is_err());
+        assert!(write("video-1.webm").is_err());
+        let path = write("video-1.mp4")
+            .unwrap()
+            .deserialize::<String>()
+            .unwrap();
+        assert!(std::path::Path::new(&path).ends_with("video-1.mp4"));
+        assert_eq!(std::fs::read(&path).unwrap(), b"....ftypisom");
+        fixture
+            .invoke("delete_temp_file", serde_json::json!({"path":path}))
+            .unwrap();
+        assert!(!std::path::Path::new(&path).exists());
     }
 
     #[test]

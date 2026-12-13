@@ -1,3 +1,4 @@
+import { expandOfflineContacts } from "./helpers/sidebar-actions";
 import { waitForChatShell } from "./helpers/session";
 import { test, expect } from "./tauri-mock";
 import type { Page } from "@playwright/test";
@@ -34,6 +35,7 @@ test("offline deletion requires confirmation and erases history across restart a
   page,
 }, testInfo) => {
   await login(page);
+  await expandOfflineContacts(page);
   await page.evaluate((account) => {
     (
       window as unknown as {
@@ -116,6 +118,7 @@ test("coming online during confirmation still allows personal deletion", async (
   page,
 }) => {
   await login(page);
+  await expandOfflineContacts(page);
   await confirmCarol(page);
   await setCarolOnline(page);
   await expect(page.getByTestId("delete-contact-confirm")).toBeEnabled();
@@ -126,6 +129,7 @@ test("coming online during confirmation still allows personal deletion", async (
 
 test("failed deletion preserves the row and allows retry", async ({ page }) => {
   await login(page);
+  await expandOfflineContacts(page);
   await confirmCarol(page);
   await page.evaluate(() =>
     (
@@ -144,6 +148,7 @@ test("never-chatted contact expires at its native deadline and returns after a f
 }) => {
   await page.clock.install();
   await login(page);
+  await expandOfflineContacts(page);
   await page.evaluate(async (account) => {
     const win = window as unknown as {
       __emptyContactHistory: boolean;

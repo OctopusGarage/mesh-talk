@@ -10,7 +10,7 @@ pub(in crate::node) use channel_receive::ChannelFileTurn;
 pub(in crate::node) use image_frame::{
     IMAGE_FRAME_PROBE, IMAGE_FRAME_SUPPORTED, ImageFrameCapabilities,
 };
-mod chunks;
+pub(in crate::node) mod chunks;
 mod export;
 mod receipts;
 mod reception;
@@ -2609,6 +2609,61 @@ impl Node {
         Ok(FileProgress { done, total })
     }
 
+    pub(in crate::node) fn migration_attachment_available(
+        &self,
+        card: &AnyManifest,
+    ) -> Result<bool, NodeError> {
+        let file = card.file_conv();
+        if self.expired_received_file(file)?
+            || matches!(
+                self.attachment_consent_status(file)?,
+                Some(super::ReceiveDecision::Pending | super::ReceiveDecision::Declined)
+            )
+        {
+            return Ok(false);
+        }
+        let Some(active) = self.active_attachment_manifest(file)? else {
+            return Ok(false);
+        };
+        if active.protection().is_some() || !same_file_transfer(card, &active) {
+            return Ok(false);
+        }
+        self.file_ready_to_save(file)
+    }
+
+    /// The stopped profile owns these sources. Never commit a download or reclaim
+    /// chunks during export. SnapshotWriter verifies the original length and hash.
+    pub(in crate::node) fn copy_migration_attachment(
+        &self,
+        card: &AnyManifest,
+        sink: &mut impl Write,
+    ) -> Result<(), NodeError> {
+        let file = card.file_conv();
+        let io = |error: std::io::Error| NodeError::File(error.to_string());
+        if !card.transfer_mode().is_encrypted()
+            && let Some(path) =
+                super::raw_receive_store::NodeRawReceiveStore::new(self.storage.clone())
+                    .completed_cache_path(&self.raw_receive_claims, file)
+        {
+            let mut input = std::fs::File::open(path).map_err(io)?;
+            if let Some(layout) = card.snapshot_layout() {
+                layout.restore(&mut input, sink, || Ok(())).map_err(io)?;
+            } else {
+                std::io::copy(&mut input, sink).map_err(io)?;
+            }
+            return Ok(());
+        }
+        let chunks = self.chunk_ids(file)?;
+        if chunks.total != u64::from(card.chunk_count()) {
+            self.media.copy_decrypted(file, sink).map_err(io)?;
+            return Ok(());
+        }
+        let mut source = chunks::PlaintextChunks::new(self, card)?;
+        std::io::copy(&mut source, sink).map_err(io)?;
+        source.finish().map_err(io)?;
+        Ok(())
+    }
+
     /// Whether a save can attempt current chunks or a retained managed-media copy.
     /// Historical exports alone do not imply that this node still holds the bytes.
     /// This bounded metadata/path check does not read content: save verifies the
@@ -2959,7 +3014,7 @@ impl Node {
                 .managed_media_for_export(file_conv, &manifest)?
                 .is_some()
             {
-                publish_attachment_export(dest, manifest.size(), |part| {
+                publish_attachment_export(dest, manifest.original_size(), |part| {
                     let mut output = std::fs::File::create(part)
                         .map_err(|e| export_io_error("create staged attachment", e))?;
                     let mut checksum = Sha256::new();
@@ -2971,7 +3026,7 @@ impl Node {
                         .copy_decrypted(file_conv, &mut sink)
                         .map_err(|e| NodeError::File(format!("decrypt media: {e}")))?;
                     let actual: [u8; 32] = checksum.finalize().into();
-                    if actual != manifest.checksum() {
+                    if actual != manifest.original_checksum() {
                         return Err(NodeError::File("media checksum mismatch".into()));
                     }
                     Ok(())

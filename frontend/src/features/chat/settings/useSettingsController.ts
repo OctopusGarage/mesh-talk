@@ -78,7 +78,11 @@ export function useSettingsController(open: boolean) {
       next.screenshot_shortcuts ?? { ...DEFAULT_SCREENSHOT_SHORTCUTS },
     );
     store.setPrivacy(privacyFromSettings(next));
-    store.setCallsEnabled(next.calls_enabled);
+    store.setCallsEnabled(
+      next.calls_enabled,
+      next.voice_relay ?? "off",
+      next.assistance,
+    );
     store.setNotificationsEnabled(next.notifications);
     store.setRingtone(asRingtoneId(next.ringtone));
   }, []);
@@ -205,6 +209,17 @@ export function useSettingsController(open: boolean) {
         ) {
           store.setChatLayout(
             readChatLayout({ ...store.chatLayout, ...patch }),
+          );
+        }
+        if (
+          (patch.assistance || patch.voice_relay) &&
+          lease.current() &&
+          store.owner === lease.owner
+        ) {
+          store.setCallsEnabled(
+            store.callsEnabled,
+            patch.voice_relay ?? store.voiceRelay,
+            patch.assistance ?? store.assistance,
           );
         }
         // Presets are normalized by the backend; never duplicate that policy in each page.

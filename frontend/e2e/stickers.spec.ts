@@ -565,10 +565,21 @@ test("received sticker image displays without installing the sender's pack", asy
         .evaluate((img) => (img as HTMLImageElement).naturalWidth),
     )
     .toBeGreaterThan(0);
+  await page.getByTestId("message-sticker").last().click({ button: "right" });
+  await page.getByTestId("save-sticker").click();
   await revealComposerTools(page);
   await page.getByTestId("composer-emoji").click();
   await page.getByTestId("composer-stickers").click();
   await expect(page.getByTestId("sticker-pack-uninstalled")).toHaveCount(0);
+  const panel = page.getByTestId("sticker-panel");
+  await panel.getByRole("button", { name: "My stickers", exact: true }).click();
+  const saved = panel.locator("[data-sticker-hash]");
+  await expect(saved).toHaveAttribute(
+    "data-sticker-hash",
+    createHash("sha256").update(Buffer.from(bytes)).digest("hex"),
+  );
+  await saved.click();
+  await expect(page.getByTestId("message-sticker")).toHaveCount(2);
 });
 
 for (const theme of ["light", "dark"] as const) {
@@ -649,3 +660,92 @@ for (const theme of ["light", "dark"] as const) {
     }
   });
 }
+
+test("organize, tag, export and restore individual stickers without installing a pack", async ({
+  page,
+}, info) => {
+  const pack = parsePack(
+    readFileSync(resolve("../site/market/packs/google-noto.zip")),
+  );
+  if (pack.kind !== "sticker") throw Error("fixture");
+  await enterBobDm(page);
+  await revealComposerTools(page);
+  await page.getByTestId("composer-emoji").click();
+  await page.getByTestId("composer-stickers").click();
+  const panel = page.getByTestId("sticker-panel");
+  const button = (name: string) =>
+    panel.getByRole("button", { name, exact: true });
+  await button("My stickers").click();
+  await panel.locator("input[multiple]").setInputFiles(
+    pack.stickers.slice(0, 21).map(({ url }, i) => {
+      const [header, body] = url.split(",");
+      const mimeType = header.slice(5, -7);
+      return {
+        name: i + "." + mimeType.split("/")[1],
+        mimeType,
+        buffer: Buffer.from(body, "base64"),
+      };
+    }),
+  );
+  const tiles = panel.locator("[data-sticker-hash]");
+  await expect(button("Next page")).toBeEnabled();
+  await expect(tiles.first()).toBeEnabled();
+  const hash = await tiles.first().getAttribute("data-sticker-hash");
+  await tiles.first().hover();
+  await page.mouse.down();
+  await button("Next page").hover();
+  await expect(tiles).toHaveCount(1);
+  await tiles.first().hover();
+  await page.mouse.up();
+  await expect(tiles.first()).toHaveAttribute("data-sticker-hash", hash!);
+  await tiles.first().click({ button: "right" });
+  await page.getByText("Edit search tags", { exact: true }).click();
+  await panel.getByLabel("Edit search tags").fill("personal-wave");
+  await button("Save").click();
+  const search = panel.getByRole("searchbox");
+  await search.fill("personal-wave");
+  await expect(tiles).toHaveCount(1);
+  await search.fill("");
+  await button("Organize").click();
+  const download = page.waitForEvent("download");
+  await button("Export stickers").click();
+  const archive = info.outputPath("saved.mtstickers");
+  await (await download).saveAs(archive);
+  const first = await tiles.first().getAttribute("data-sticker-hash");
+  await tiles.first().click();
+  await button("Next page").click();
+  await tiles.first().click();
+  await button("Remove from my stickers").click();
+  await expect(tiles).toHaveCount(19);
+  await button("Undo").click();
+  await expect(button("Next page")).toBeVisible();
+  await button("Previous page").click();
+  await expect(tiles.first()).toHaveAttribute("data-sticker-hash", first!);
+  if (await button("Organize").isVisible()) await button("Organize").click();
+  await tiles.first().click();
+  await button("Remove from my stickers").click();
+  await panel.locator('input[accept=".mtstickers"]').setInputFiles(archive);
+  await expect(panel.getByText("Added to stickers")).toBeVisible();
+  await expect(button("Next page")).toBeEnabled();
+});
+
+test("save one installed sticker and resend it from the personal collection", async ({
+  page,
+}) => {
+  await seedMarketPacks(page, ["google-noto"]);
+  await enterBobDm(page);
+  await revealComposerTools(page);
+  await page.getByTestId("composer-emoji").click();
+  await page.getByTestId("composer-stickers").click();
+  const panel = page.getByTestId("sticker-panel");
+  const source = page.getByTestId("sticker-option-pack:google-noto:1f602");
+  await source.click({ button: "right" });
+  await page.getByTestId("save-sticker").click();
+  await panel.getByRole("button", { name: "My stickers", exact: true }).click();
+  const saved = panel.locator("[data-sticker-hash]");
+  await expect(saved).toHaveCount(1);
+  await saved.click();
+  await expect(page.getByTestId("message-sticker").last()).toBeVisible();
+  await page.getByTestId("message-sticker").last().click({ button: "right" });
+  await expect(page.getByTestId("save-sticker")).toBeDisabled();
+});

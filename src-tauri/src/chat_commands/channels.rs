@@ -252,6 +252,8 @@ pub async fn channel_members(
                                 .unwrap_or_else(|| user_id.clone())
                         };
                         ChannelMemberInfo {
+                            replica_declared: (reference.is_none() && user_id == node.user_id())
+                                .then(|| node.channel_replica_declared(channel, &user_id)),
                             file_sharing: (reference.is_none() && user_id == node.user_id())
                                 .then(|| node.group_file_sharing_status()),
                             user_id,
@@ -333,6 +335,18 @@ pub async fn set_channel_replica_enabled(
                 .map_err(CommandError::from)
             })
         })
+        .await
+}
+
+/// One bounded observation when the device assistance page opens.
+#[tauri::command]
+pub async fn group_file_sharing_status(
+    app: tauri::State<'_, AppState>,
+    state: tauri::State<'_, NodeState>,
+    owner: String,
+) -> Result<mesh_talk_core::node::GroupFileSharingStatus, CommandError> {
+    RuntimeAdmission::capture(&app, &state, &owner)?
+        .with_runtime(|runtime| Ok(runtime.handle().group_file_sharing_status()))
         .await
 }
 

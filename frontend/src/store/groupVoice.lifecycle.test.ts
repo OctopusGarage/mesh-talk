@@ -110,7 +110,12 @@ beforeEach(() => {
         : `account:${fields(args).deviceId}`
       : undefined,
   );
-  useSettings.setState({ callsEnabled: true });
+  useSettings.setState({
+    callsEnabled: true,
+    owner: "owner",
+    voiceRelay: "off",
+    assistance: undefined,
+  });
 });
 afterEach(() => {
   stopGroupVoice();
@@ -1369,6 +1374,7 @@ describe("group voice routes and distributed admission", () => {
       setSharing: vi.fn(),
       control: vi.fn().mockResolvedValue(undefined),
     };
+    useSettings.setState({ voiceRelay: "auto" });
     let onConnected!: (value: boolean) => void;
     let sendTrack!: Parameters<typeof openVoiceFanout>[3];
     vi.mocked(openVoiceFanout).mockImplementation(
@@ -1381,7 +1387,7 @@ describe("group voice routes and distributed admission", () => {
     await startGroupVoice("g", "local", "owner", ["a", "b"], "distributed");
     const meeting = lastPacket("a", "announce")!.meeting;
     const distributed = (from: string, kind: string, payload = {}) =>
-      signal(from, kind, { protocol: "group-voice-2", ...payload }, meeting);
+      signal(from, kind, { protocol: "group-voice-3", ...payload }, meeting);
     distributed("a", "join");
     await flush();
     distributed("b", "join");
@@ -1394,11 +1400,28 @@ describe("group voice routes and distributed admission", () => {
       "b",
     ]);
     expect(Peer.all).toHaveLength(0);
+    expect(shared.setSharing).toHaveBeenNthCalledWith(1, "auto");
+    shareGroupVoice(false);
+    expect(shared.setSharing).toHaveBeenLastCalledWith("off");
     shareGroupVoice(true);
-    expect(shared.setSharing).toHaveBeenCalledWith(true);
+    expect(shared.setSharing).toHaveBeenLastCalledWith("auto");
+    expect(useSettings.getState().voiceRelay).toBe("auto");
+    useSettings.getState().setCallsEnabled(true, "off");
+    expect(shared.setSharing).toHaveBeenLastCalledWith("off");
+    expect(useGroupVoice.getState().sharing).toBe(false);
+    shareGroupVoice(true);
+    expect(shared.setSharing).toHaveBeenLastCalledWith("always");
     expect(useGroupVoice.getState().sharing).toBe(true);
-    const control = { op: "want", hosts: [] } as const;
-    await sendTrack("b", { op: "want", hosts: [] });
+    const control = {
+      op: "want",
+      receiverKey: "04" + "c".repeat(128),
+      hosts: [],
+    } as const;
+    await sendTrack("b", {
+      op: "want",
+      receiverKey: "04" + "c".repeat(128),
+      hosts: [],
+    });
     expect(lastPacket("b", "track")).toMatchObject({ control });
     distributed("a", "track", { control });
     distributed("outsider", "track", { control });
@@ -1447,6 +1470,7 @@ describe("group voice routes and distributed admission", () => {
   });
 
   it("adds only authorized member media mappings and retires the carrier grant on roster removal", async () => {
+    useSettings.setState({ voiceRelay: "always" });
     const credential = { username: "abcd", password: "x".repeat(24) };
     const ice =
       sdp +
@@ -1486,6 +1510,18 @@ describe("group voice routes and distributed admission", () => {
     });
     await vi.advanceTimersByTimeAsync(1500);
     expect(lastPacket("host", "offer")).toMatchObject({ sdp: ice });
+    useSettings.setState({ voiceRelay: "off" });
+    signal("host", "assist", {
+      target: "other",
+      connection: "blocked",
+      ...credential,
+    });
+    await flush();
+    expect(invoke).not.toHaveBeenCalledWith(
+      "group_voice_media_grant",
+      expect.anything(),
+    );
+    useSettings.setState({ voiceRelay: "always" });
     for (const target of ["host", "local", "outsider", "other"])
       signal("host", "assist", {
         target,
@@ -1514,6 +1550,7 @@ describe("group voice routes and distributed admission", () => {
   });
 
   it("opens a relayed invitation only as its addressed recipient and forwards opaque packets while admitted", async () => {
+    useSettings.setState({ voiceRelay: "always" });
     const previous = useAuth.getState().user;
     useAuth.setState({
       user: { id: "owner", username: "local", display_name: "Local" },
@@ -1825,6 +1862,7 @@ it("honors a matching repair for the offerer and rejects stale credentials durin
 });
 
 it("retires a member relay grant that arrives after its requester leaves", async () => {
+  useSettings.setState({ voiceRelay: "always" });
   let finish!: (address: [string, number]) => void;
   const grant = new Promise<[string, number]>((resolve) => {
     finish = resolve;
@@ -1896,4 +1934,46 @@ it("rejects an invalid decrypted envelope before capture, and rejects invalid ex
   } finally {
     useAuth.setState({ user: previous });
   }
+});
+
+it("withdraws an active relay when assistance is paused and ignores retired status", async () => {
+  const shared = {
+    sync: vi.fn(),
+    control: vi.fn(),
+    setSharing: vi.fn(),
+    close: vi.fn(),
+  };
+  vi.mocked(openVoiceFanout).mockResolvedValueOnce(shared);
+  useSettings.setState({ voiceRelay: "always" });
+  await startGroupVoice("g", "local", "owner", ["a", "b"], "distributed");
+  const report = vi.mocked(openVoiceFanout).mock.calls.slice(-1)[0]![5]!;
+  report(true, false);
+  expect(useGroupVoice.getState().relayEligible).toBe(true);
+  report(true, true);
+  expect(useGroupVoice.getState().forwardingAudio).toBe(true);
+  const current = useGroupVoice.getState();
+  report(true, true);
+  expect(useGroupVoice.getState()).toBe(current);
+  useSettings.setState({
+    assistance: {
+      enabled: false,
+      messages: true,
+      files: true,
+      metered_files: false,
+      receive_calls: true,
+      receive_messages: true,
+      receive_files: true,
+    },
+  });
+  expect(shared.setSharing).toHaveBeenLastCalledWith("off");
+  expect(useGroupVoice.getState().sharing).toBe(false);
+  shareGroupVoice(true);
+  expect(shared.setSharing).toHaveBeenLastCalledWith("off");
+  useSettings.setState({ assistance: undefined });
+  expect(shared.setSharing).toHaveBeenLastCalledWith("always");
+  useSettings.setState({ owner: "other" });
+  expect(shared.setSharing).toHaveBeenLastCalledWith("off");
+  stopGroupVoice();
+  report(true, true);
+  expect(useGroupVoice.getState().forwardingAudio).toBe(false);
 });

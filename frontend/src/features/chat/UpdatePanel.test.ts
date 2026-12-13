@@ -284,3 +284,60 @@ it("keeps update actions disabled until the native channel save settles and allo
   expect(button("Check for updates").disabled).toBe(false);
   expect(host.textContent).not.toContain("Preferences unavailable");
 });
+
+it("keeps notices visible, expands ordinary changes on demand and resets for the next release", async () => {
+  const notes = [
+    "### Before you update",
+    "- Back up your profile.",
+    "### What's new",
+    "- Save a file.",
+    "- Send a photo.",
+    "### Improvements",
+    "- Resume a transfer.",
+    "### Fixes",
+    "- Restore the last draft.",
+    "###  Known issues  ",
+    "- Older peers show less detail.",
+  ].join("\n");
+  mocks.check.mockResolvedValue({ ...candidate, notes });
+  await click("Check for updates");
+  const summary = () => host.querySelector('[data-testid="update-notes"]')!;
+  expect(summary().querySelectorAll("li")).toHaveLength(5);
+  expect(summary().textContent).toContain("Back up your profile.");
+  expect(summary().textContent).toContain("Older peers show less detail.");
+  expect(summary().textContent).not.toContain("Restore the last draft.");
+  await click("Show more changes");
+  expect(button("Show fewer changes").getAttribute("aria-expanded")).toBe(
+    "true",
+  );
+  expect(summary().textContent).toContain("Restore the last draft.");
+  await click("Show fewer changes");
+  expect(summary().textContent).not.toContain("Restore the last draft.");
+  await click("Show more changes");
+  await act(async () =>
+    useUpdates.setState({
+      release: { ...candidate, notes, latest_version: "0.5.0" },
+    }),
+  );
+  expect(button("Show more changes").getAttribute("aria-expanded")).toBe(
+    "false",
+  );
+  expect(mocks.check).toHaveBeenCalledTimes(1);
+  expect(mocks.openUrl).not.toHaveBeenCalled();
+});
+
+it("renders supplied text inertly and keeps the release link for empty Nightly notes", async () => {
+  mocks.check.mockResolvedValue({
+    ...candidate,
+    notes: "### Chat\n- <a href='x'>Text</a>",
+  });
+  await click("Check for updates");
+  expect(host.querySelector('[data-testid="update-notes"] a')).toBeNull();
+  expect(host.textContent).toContain("<a href='x'>Text</a>");
+  await act(async () =>
+    useUpdates.setState({ release: { ...candidate, notes: "" } }),
+  );
+  expect(host.querySelector('[data-testid="update-notes"]')).toBeNull();
+  await click("View release page");
+  expect(mocks.openUrl).toHaveBeenCalledWith(candidate.release_url);
+});

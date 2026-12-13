@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { errorMessage } from "@/lib/error";
 import type { UpdateChannel } from "@/lib/types";
 import { useUpdates } from "@/store/updates";
+import { UpdateNotes } from "./UpdateNotes";
 
 function readableSize(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
@@ -162,26 +163,41 @@ export function UpdatePanel() {
       </div>
 
       {release && (
-        <div
-          className="mt-3 space-y-2.5 border-t border-border/70 pt-3"
-          role="status"
-        >
+        <div className="mt-3 space-y-2.5 border-t border-border/70 pt-3">
           {!release.is_newer ? (
-            <p className="flex items-center gap-2 text-sm">
+            <p role="status" className="flex items-center gap-2 text-sm">
               <CheckCircle2 className="h-4 w-4 text-emerald-600" />
               {t("about.updates.current", { version: release.current_version })}
             </p>
           ) : (
             <>
-              <p className="text-sm font-medium">
-                {t("about.updates.available", {
-                  version: release.latest_version,
-                })}
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                <p className="text-sm font-medium" role="status">
+                  {t("about.updates.available", {
+                    version: release.latest_version,
+                  })}
+                </p>
+                {!installing && (
+                  <Button
+                    size="sm"
+                    variant="link"
+                    className="h-auto p-0 text-xs"
+                    onClick={() => void openRelease()}
+                  >
+                    {t(
+                      release.automatic_install
+                        ? "about.updates.downloadManually"
+                        : "about.updates.releaseNotes",
+                    )}
+                    <ExternalLink aria-hidden="true" className="h-3.5 w-3.5" />
+                  </Button>
+                )}
+              </div>
               {release.notes && (
-                <div className="max-h-28 overflow-y-auto whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground">
-                  {release.notes}
-                </div>
+                <UpdateNotes
+                  key={release.latest_version}
+                  notes={release.notes}
+                />
               )}
               {release.package_name ? (
                 <>
@@ -288,32 +304,11 @@ export function UpdatePanel() {
                       )}
                     </Button>
                   ) : null}
-                  {release.automatic_install && !installing && (
-                    <Button
-                      size="sm"
-                      variant="link"
-                      className="ml-3 h-auto px-0 text-xs"
-                      onClick={() => void openRelease()}
-                    >
-                      {t("about.updates.downloadManually")}
-                    </Button>
-                  )}
                 </>
               ) : (
                 <p className="text-xs leading-relaxed text-muted-foreground">
                   {t("about.updates.noPackage")}
                 </p>
-              )}
-              {!release.automatic_install && (
-                <Button
-                  size="sm"
-                  variant="link"
-                  className="ml-2 h-auto px-0"
-                  onClick={() => void openRelease()}
-                >
-                  {t("about.updates.releaseNotes")}
-                  <ExternalLink className="h-3.5 w-3.5" />
-                </Button>
               )}
             </>
           )}

@@ -67,7 +67,7 @@ export function useAttachmentIntake(
   } | null>(null);
 
   const [stagedScreenshot, setStagedScreenshot] = useState<{
-    file: File;
+    file: File | null;
     current: Current;
   } | null>(null);
 
@@ -162,13 +162,17 @@ export function useAttachmentIntake(
     current: Current,
     policy: AttachmentSendOptions,
     mime?: string,
+    cameraVideo = false,
   ) {
     if (!current()) return;
     if (policy.protection && bytes.byteLength > IMAGE_INLINE_CAP)
       throw new Error(t("protectedMessage.imageTooLarge"));
     if (bytes.byteLength > BYTE_LIMIT)
       throw new Error("Copied file exceeds 64 MB; use Attach instead");
-    const path = await chat.writeTempFile(Array.from(bytes), ext, name);
+    const path =
+      cameraVideo && name
+        ? await chat.writeCameraVideo(bytes, name)
+        : await chat.writeTempFile(Array.from(bytes), ext, name);
     if (!current()) {
       await chat.deleteTempFile(path).catch(() => {});
       return;
@@ -278,6 +282,8 @@ export function useAttachmentIntake(
           () => current() && sourceCurrent(),
           policy,
           file.type,
+          screenshotPolicies.current.has(file) &&
+            file.type.startsWith("video/"),
         );
         if (accepted === undefined) return;
         handedOffCount++;
@@ -481,18 +487,30 @@ export function useAttachmentIntake(
       }
     },
     cameraOpen: !!camera?.current(),
+    cameraVideoAllowed: !!camera && !camera.policy.protection,
     openCamera: () => {
       const current = capture();
       if (current()) setCamera({ current, policy: snapshot() });
     },
     cancelCamera: () => setCamera(null),
     confirmCamera: (file: File) => {
-      if (!camera?.current()) return;
+      if (
+        !camera?.current() ||
+        (camera.policy.protection && !isProtectedImage(file.name))
+      )
+        return;
       screenshotPolicies.current.set(file, camera.policy);
       setStagedScreenshot({ file, current: camera.current });
       setCamera(null);
     },
     dragOver,
+    captureActive: !!stagedScreenshot?.current(),
+    consumeCapture: (file: File) => {
+      // Only the composer should retain the bytes after handoff.
+      setStagedScreenshot((value) =>
+        value?.file === file ? { ...value, file: null } : value,
+      );
+    },
     stagedScreenshot: stagedScreenshot?.current()
       ? stagedScreenshot.file
       : null,

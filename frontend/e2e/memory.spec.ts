@@ -1,5 +1,6 @@
 import { runConversationChurn } from "./helpers/conversation-churn";
 import { waitForChatShell } from "./helpers/session";
+import { expandOfflineContacts } from "./helpers/sidebar-actions";
 import { test, expect } from "./tauri-mock";
 import type { Page } from "@playwright/test";
 
@@ -319,6 +320,7 @@ test.describe("Frontend memory-growth guardrails", () => {
     await expect(
       page.getByRole("log").getByText("channel kickoff"),
     ).toBeVisible();
+    await expandOfflineContacts(page);
     await activate(CAROL.account);
     await expect(page.getByTestId("conversation-empty")).toBeVisible();
 

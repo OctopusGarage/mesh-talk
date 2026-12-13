@@ -60,7 +60,7 @@ export function HistorySettings({
           }
         />
       )}
-      <div className="pt-5">
+      <div id="setting-backup" tabIndex={-1} className="pt-5">
         <SettingsRow
           title={t("recovery.createBackup")}
           desc={t("recovery.exportIntro")}

@@ -182,8 +182,8 @@ impl PortableFavorites<'_> {
     pub(in crate::node) fn portable_files(
         &self,
         now: u64,
-    ) -> Result<HashMap<ConversationId, FavoriteFile>, SnapshotError> {
-        let mut files: HashMap<ConversationId, FavoriteFile> = HashMap::new();
+    ) -> Result<HashMap<ConversationId, u64>, SnapshotError> {
+        let mut files: HashMap<ConversationId, u64> = HashMap::new();
         for file in self
             .records
             .iter()
@@ -193,10 +193,12 @@ impl PortableFavorites<'_> {
             .filter_map(|m| m.file.as_ref())
         {
             let conv = conversation(&file.file_conv).ok_or(SnapshotError::InvalidEncoding)?;
-            if files.get(&conv).is_some_and(|old| old.size != file.size) {
+            if files
+                .insert(conv, file.size)
+                .is_some_and(|old| old != file.size)
+            {
                 return Err(SnapshotError::InvalidMedia);
             }
-            files.entry(conv).or_insert_with(|| file.clone());
         }
         Ok(files)
     }

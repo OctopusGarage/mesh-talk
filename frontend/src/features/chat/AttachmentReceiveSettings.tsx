@@ -105,6 +105,7 @@ export function AttachmentReceiveSettings({
   const control = (
     <div className="space-y-1.5">
       <select
+        id={account ? undefined : "setting-attachment-receive"}
         data-testid={
           account ? "contact-attachment-receive" : "global-attachment-receive"
         }

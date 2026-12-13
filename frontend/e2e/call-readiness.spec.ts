@@ -1,5 +1,5 @@
 import { test, expect } from "./tauri-mock";
-import { BOB, enterChat, openBobDm } from "./helpers/session";
+import { BOB, CHANNEL, enterChat, openBobDm } from "./helpers/session";
 import type { PeerInfo } from "../src/lib/types";
 
 test.use({ mockCallsEnabled: true });
@@ -120,3 +120,40 @@ for (const direct of [true, null]) {
     ).toHaveAttribute("data-state", "active");
   });
 }
+
+test("group voice keeps one start action and dismisses manual options without capture", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 760, height: 520 });
+  await prepare(page, true);
+  await page.getByTestId(`conversation-row-${CHANNEL.id}`).click();
+  const header = page.getByTestId("conversation-header");
+  const start = header.getByRole("button", {
+    name: "Start group voice",
+    exact: true,
+  });
+  await expect(start).toHaveCount(1);
+  await expect(
+    header.getByRole("button", { name: "Meeting options" }),
+  ).toHaveCount(0);
+  await start.focus();
+  await start.click({ button: "right" });
+  const options = page.getByRole("menuitem");
+  await expect(options).toHaveText([
+    "Start a group call · Up to 8 devices",
+    "Call with older clients · Up to 4 devices",
+  ]);
+  await expect(options.last()).toBeInViewport();
+  await page.keyboard.press("End");
+  await expect(options.last()).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(options).toHaveCount(0);
+  await expect(start).toBeFocused();
+  expect(
+    await page.evaluate(
+      () =>
+        (window as unknown as { __callReadiness: { capture: number } })
+          .__callReadiness.capture,
+    ),
+  ).toBe(0);
+});

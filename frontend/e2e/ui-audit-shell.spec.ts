@@ -222,6 +222,14 @@ for (const language of [
       language,
     );
     await enterChat(page);
+    const toggle = page.getByTestId("offline-contacts-toggle");
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expectMinTargetSize(toggle, 32, "offline contacts");
+    await expectElementsWithin(
+      page,
+      '[data-testid="offline-contacts-toggle"]',
+      '[data-testid="conversation-nav"]',
+    );
     const bounds = await page.evaluate(() => {
       const sidebar = document.querySelector('[data-testid="sidebar"]');
       const search = document.querySelector(
