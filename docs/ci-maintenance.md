@@ -233,6 +233,13 @@ Each checks the producer artifact ID, manifest digest, clean source, platform,
 paths and bytes before running its own multicast and desktop checks. Windows
 builds independently. Never reuse a Linux session as macOS evidence.
 
+Windows CI passes `--ci-driver` only for the native evaluation build. Keep the
+production app and CLI on the original locked release command. The separate
+example uses `cargo rustc` with final-target optimization level 1 and retains
+Thin LTO. Combining the commands would enable test-only KDF features on
+production targets. Compare both compile intervals and all native scenarios
+on equivalent cold runners before attributing a change in total duration.
+
 Historical renderer, tray, window and network incident comparisons are manual
 workflows. Their former development-branch bootstrap triggers do not provide
 ordinary candidate acceptance. Keep their diagnostic tools available; normal

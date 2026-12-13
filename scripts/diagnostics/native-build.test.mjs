@@ -56,6 +56,23 @@ test("native build records clean source and the exact frontend and binaries afte
   assert.equal(f.git(["status", "--porcelain"]), "", "build manifest remains ignored");
 });
 
+test("CI driver codegen stays isolated from production binaries and source verification", async t => {
+  const f = await fixture(t);
+  await f.build();
+  const [frontend, production, driver] = f.calls;
+  await f.build({ ciDriver: true });
+  assert.deepEqual(f.calls.slice(3), [
+    frontend, production,
+    { ...driver, args: ["rustc", ...driver.args.slice(1), "--", "-C", "opt-level=1"] },
+  ]);
+  assert.equal((await f.verify()).buildVerified, true);
+  await assert.rejects(f.build({
+    ciDriver: true,
+    run: (program, args, options) => args.includes("--example") ? completed("") : f.run(program, args, options),
+  }), /did not report the required example/u);
+  assert.equal((await f.verify()).buildVerified, false);
+});
+
 test("missing proof and binaries from a previous commit cannot certify current source", async t => {
   const f = await fixture(t);
   assert.equal((await f.verify()).buildVerified, false);

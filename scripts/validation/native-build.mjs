@@ -67,7 +67,7 @@ async function requireCargoExecutables(output, required, paths, root) {
   }
 }
 
-export async function buildNative({ root = process.cwd(), env = process.env, run = runCommand, log = console.log } = {}) {
+export async function buildNative({ root = process.cwd(), env = process.env, run = runCommand, log = console.log, ciDriver = false } = {}) {
   root = path.resolve(root);
   const manifestFile = nativeBuildManifest(root);
   // Failed attempts supersede earlier proof, even when source stayed at the same SHA.
@@ -78,7 +78,16 @@ export async function buildNative({ root = process.cwd(), env = process.env, run
   const commands = [
     { program: "npm", args: ["run", "build"], cwd: path.join(root, "frontend") },
     { program: "cargo", args: ["build", "--release", "--locked", "--message-format=json", "--target-dir", "target", "-p", "mesh-talk", "--bin", "mesh-talk", "-p", "mesh-talk-core", "--bin", "mesh-talk-node"], cwd: root, executables: { productionApp: "bin", node: "bin" } },
-    { program: "cargo", args: ["build", "--release", "--locked", "--message-format=json", "--target-dir", "target", "-p", "mesh-talk", "--example", "native-contact-eval"], cwd: root, executables: { app: "example" } },
+    // Only the example may use dev features. Keep the production invocation
+    // separate and forward codegen flags to the final driver target alone.
+    {
+      program: "cargo", cwd: root, executables: { app: "example" },
+      args: [
+        ciDriver ? "rustc" : "build", "--release", "--locked", "--message-format=json",
+        "--target-dir", "target", "-p", "mesh-talk", "--example", "native-contact-eval",
+        ...(ciDriver ? ["--", "-C", "opt-level=1"] : []),
+      ],
+    },
   ];
   for (const command of commands) {
     log(`[native-build] ${command.program} ${command.args.join(" ")}`);
@@ -153,7 +162,8 @@ export async function restoreNativeBuild({ root = process.cwd(), stage, sourceSh
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   if (process.argv.length === 2) await buildNative();
+  else if (process.argv.length === 3 && process.argv[2] === "--ci-driver") await buildNative({ ciDriver: true });
   else if (process.argv.length === 4 && process.argv[2] === "--restore") {
     await restoreNativeBuild({ stage: process.argv[3], sourceSha: process.env.EVAL_SOURCE_SHA, expectedManifestDigest: process.env.NATIVE_MANIFEST_SHA256 });
-  } else throw Error("Usage: node scripts/validation/native-build.mjs [--restore DIR]");
+  } else throw Error("Usage: node scripts/validation/native-build.mjs [--ci-driver | --restore DIR]");
 }
