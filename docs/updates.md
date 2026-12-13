@@ -525,6 +525,22 @@ workflow checks and owning `validation.json` contracts together. A new product-v
 consumer must derive the existing target or declare a checked projection in that owner;
 it must not introduce another manually maintained version constant.
 
+### Release page format
+
+Keep the six desktop ZIPs in three platform rows, followed by update advice,
+the exact version's curated changes and installation steps. Keep verification,
+first-launch exceptions, AI-assisted installation and headless hosting in four
+separate disclosures. Keep verification failure advice visible. The Nightly
+warning precedes the same layout. The template owns repeated copy and links.
+
+For new changelog sections use the ordered, optional categories from the
+[editor prompt](evals/prompts/release-notes.md). The release notes tests check
+the current Cargo section when present. Historical entries retain their original
+format. Preview locally with `node scripts/release/preview-notes.mjs`. This uses
+the publication renderer with simulated build identities and writes only under
+`target/release-copy/`. Stop on errors. Never upload previews or treat an AI
+score as verification of packages or approval to publish.
+
 ### Manual release preparation
 
 Ordinary pushes to `main` do not create release proposals, infer versions from commit
@@ -535,7 +551,9 @@ ready. Maintainers own the release decision and product-facing notes:
    if the intended version differs from Cargo's current target. Do not change version
    projections by hand. Add the corresponding `## VERSION` section to root `CHANGELOG.md`,
    describing user-visible changes, compatibility or migration requirements and known
-   limitations. Existing linked version headings remain readable. Keep historical sections.
+   limitations. Use the [release editor prompt](evals/prompts/release-notes.md)
+   and run the [offline preview](evals/README.md#release-notes) before review.
+   Existing linked version headings remain readable. Keep historical sections.
 2. Review and merge that PR through the normal checks. A Stable draft requires a nonempty,
    unique changelog section for its exact numeric Cargo version. A different version's
    section never substitutes for missing notes. Changelog contents are maintained prose,

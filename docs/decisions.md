@@ -3,6 +3,14 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Keep release presentation independent of editorial assistance
+
+[Release pages](updates.md#release-page-format) share one template across
+Stable and Nightly. AI may draft the reviewed version section in the
+changelog. The renderer owns channel identity, asset links and verification.
+Check new sections for consistent ordering, preserve historical sections and
+run model reviews offline from publication with simulated build identities.
+
 ## Trust explicit sharing declarations for optional cached files
 
 A device may limit outgoing copies of other members' group attachments to

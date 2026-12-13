@@ -207,6 +207,8 @@
         "frontend/package-lock.json",
         "src-tauri/tauri.conf.json",
         ".github/release-notes.md",
+        "docs/evals/prompts/release-notes.md",
+        "docs/evals/release-notes-ai-eval-suite.json",
         "docs/post-office-release.md",
         "src-tauri/entitlements.plist",
         "src-tauri/Info.plist",
@@ -269,6 +271,10 @@
           {
             "name": "Every standard macOS bundle includes the signed architecture-matched offline icon kit before DMG/updater creation; native and portable acceptance reject incomplete kits and bind launcher and nested kit identity between both installation roles.",
             "reference": "docs/CUSTOMIZATION_PACKS.md#built-in-defaults-on-macos"
+          },
+          {
+            "name": "Stable and Nightly share a download-first layout, retain exact-version changes and separate optional operator instructions. Check the current curated entry for ordered categories and replay historical notes without rewriting them.",
+            "reference": "docs/updates.md#release-page-format"
           },
           {
             "name": "Stable release display titles equal their canonical version tags at draft preparation, artifact verification and final publication.",

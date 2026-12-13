@@ -15,6 +15,8 @@ import {
   releaseHighlights,
   renderReleaseNotes,
 } from "../release/render-notes.mjs";
+import { checkReleaseCopy, previewNotes } from "../release/preview-notes.mjs";
+import { readVersion } from "../release/version.mjs";
 
 const template = readFileSync(
   new URL("../../.github/release-notes.md", import.meta.url),
@@ -41,23 +43,40 @@ for (const nightly of [false, true]) {
       changelog,
     });
     const prompt = notes.match(
-      /^### Install or update with AI\n\n[^\n]+\n\n```text\n([\s\S]*?)\n```$/m,
+      /^<summary>Install or update with AI<\/summary>\n\n[^\n]+\n\n```text\n([\s\S]*?)\n```$/m,
     )?.[1];
     assert.ok(prompt, "include a copyable installation prompt");
-    assert.ok(prompt.includes(`Install Mesh Talk ${tag} on this computer`));
+    assert.ok(prompt.includes(`Install Mesh-Talk ${tag} on this computer`));
     assert.ok(prompt.split("\n").includes(`https://github.com/${source.repository}/releases/tag/${tag}`));
-    const firstRun = notes.split("### First run (unsigned app)\n")[1]?.split("### Using it")[0];
+    const firstRun = notes.split("<summary>First launch on macOS or Windows</summary>")[1]?.split("</details>")[0];
     assert.ok(firstRun, "include first-run guidance in the rendered release");
     assert.match(firstRun, /Verifying your download[\s\S]*Open Anyway/);
     assert.ok(firstRun.includes("/usr/bin/xattr -dr com.apple.quarantine /Applications/mesh-talk.app\n"));
     assert.match(firstRun, /SmartScreen[\s\S]*More info[\s\S]*Run anyway/);
     assert.ok(notes.includes("chmod +x *.AppImage"));
     assert.match(notes, /mesh-talk_v0\.1\.6/);
-    const downloads = notes.split("### Downloads\n")[1].split("### Installation")[0];
+    const downloads = notes.split(`### Download Mesh-Talk \`${tag}\`\n`)[1].split("**Updating?**")[0];
+    assert.equal(downloads.match(/^\| \*\*/gm)?.length, 3);
+    assert.equal(downloads.match(/\.zip\)/g)?.length, 6);
+    assert.equal(notes.match(/<details>/g)?.length, 4);
+    assert.equal(notes.match(/<\/details>/g)?.length, 4);
+    const blocks = [...notes.matchAll(/<details>\n<summary>(.+?)<\/summary>\n([\s\S]*?)<\/details>/g)];
+    assert.deepEqual(blocks.map((block) => block[1]), [
+      "Verifying your download",
+      "First launch on macOS or Windows",
+      "Install or update with AI",
+      "Host a post office for offline delivery",
+    ]);
+    assert.match(blocks[0][2], /cosign verify-blob[\s\S]*gh attestation verify[\s\S]*SHA256SUMS/);
+    assert.match(prompt, /Stop if any check fails/);
+    assert.match(prompt, /Ask before downgrading/);
+    assert.equal(blocks[3][2].match(/\.zip\)/g)?.length, 6);
+    const positions = ["### Download Mesh-Talk", "**Updating?**", "Curated release benefit", "### Install and get started", "<details>", "[User guide]"].map((part) => notes.indexOf(part));
+    assert.ok(positions.every((pos, i) => pos >= 0 && (!i || pos > positions[i - 1])));
     const base = `https://github.com/${source.repository}/releases/download/${tag}`;
     for (const platform of ["macos_arm64", "macos_x86_64", "windows_x86_64", "windows_arm64", "linux_x86_64", "linux_aarch64"]) {
       assert.ok(downloads.includes(`](${base}/mesh-talk_${tag}_${platform}.zip)`), platform);
-      assert.ok(notes.includes(`](${base}/mesh-talk-post-office_${tag}_${platform}.zip)`), `relay ${platform}`);
+      assert.ok(blocks[3][2].includes(`](${base}/mesh-talk-post-office_${tag}_${platform}.zip)`), `relay ${platform}`);
     }
     assert.doesNotMatch(downloads, /from \*\*Assets\*\*|mesh-talk-update|mesh-talk-patch/);
     assert.ok(
@@ -282,5 +301,40 @@ test("curated category headings are the release structure without an extra gener
   });
   assert.ok(notes.includes(body));
   assert.doesNotMatch(notes, /### Release highlights/);
-  assert.match(notes, /### Downloads/);
+  assert.match(notes, /### Download Mesh-Talk/);
+});
+
+test("the current Cargo target uses the editorial contract when notes exist", () => {
+  const copy = releaseHighlights(readFileSync(new URL("../../CHANGELOG.md", import.meta.url), "utf8"), readVersion(fileURLToPath(new URL("../../", import.meta.url))), { required: false });
+  if (copy) checkReleaseCopy(copy);
+});
+
+test("offline previews preserve curated changes and allow fixes-only releases", () => {
+  const body = "### Fixes\n\n- Retrying a message leaves one copy\n  in the conversation.";
+  const input = `## 0.1.6\n\n${body}\n\n## 0.1.5\n\n- Earlier release.`;
+  const previews = previewNotes(template, input, "0.1.6");
+  assert.deepEqual(previews, previewNotes(template, input, "0.1.6"));
+  assert.equal(previews["changes.md"], body);
+  for (const key of ["stable.md", "nightly.md"]) {
+    assert.ok(previews[key].includes(body));
+    assert.doesNotMatch(previews[key], /Earlier release/);
+  }
+  assert.doesNotMatch(previews["nightly-empty.md"], /Retrying|Earlier release|### Fixes/);
+  assert.throws(() => previewNotes(template, input, "0.1.7"), /missing/);
+  assert.throws(() => previewNotes(template, input, "0.1.5"), /category/);
+  assert.equal(previewNotes(template, input, "0.1.5", true)["changes.md"], "- Earlier release.");
+});
+
+test("release copy rejects format drift, duplicate categories and template controls", () => {
+  checkReleaseCopy(["Before you update", "What's new", "Improvements", "Fixes", "Known issues"].map((title) => `### ${title}\n\n- Reviewed change.`).join("\n\n"));
+  for (const body of [
+    "### Misc\n- Update.",
+    "### Fixes\n### Known issues\n- Update.",
+    "### Fixes\n- One.\n### Fixes\n- Two.",
+    "### Fixes\n- One.\n### Improvements\n- Two.",
+    "### Fixes\n- One.\n### Known issues",
+    "### Fixes\nUnstructured prose",
+    "### Fixes\n- <details>",
+    "### Fixes\n- __TAG__",
+  ]) assert.throws(() => checkReleaseCopy(body));
 });
