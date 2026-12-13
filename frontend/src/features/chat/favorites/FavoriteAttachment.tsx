@@ -1,6 +1,7 @@
 import { startTrackedRead } from "@/lib/readDeadline";
 import { isRefreshVisible, startRecoveryRefresh } from "@/lib/recoveryRefresh";
 import {
+  notifySyncInvalidation,
   subscribeDocumentInvalidation,
   subscribeSyncInvalidation,
 } from "@/lib/syncInvalidation";
@@ -11,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import {
   messageFavorites,
   type FavoriteMessage,
+  type FavoriteFileStatus,
 } from "@/lib/api/messageFavorites";
 import { captureRuntimeOwner } from "@/store/ownership";
 import { saveAttachment } from "@/lib/attachmentSave";
@@ -19,13 +21,14 @@ import { errorMessage } from "@/lib/error";
 import { isVideo } from "@/lib/mediaTypes";
 import { attachmentLabel } from "@/lib/directoryAttachment";
 import { fileGlyph, blobMime, withinInlineCap } from "../mediaFile";
+import { FavoriteProgress } from "./FavoriteProgress";
 
 type Lease = ReturnType<typeof captureRuntimeOwner>;
 const pendingAvailability = new Map<
   string,
   {
     lease: Lease;
-    read: ReturnType<typeof startTrackedRead<boolean>>;
+    read: ReturnType<typeof startTrackedRead<FavoriteFileStatus>>;
     failed: boolean;
     retryRequested: boolean;
   }
@@ -39,7 +42,7 @@ function readAvailability(lease: Lease, fileConv: string) {
     return pending;
   }
   const read = startTrackedRead(() =>
-    messageFavorites.fileAvailable(lease.owner!, fileConv),
+    messageFavorites.fileStatus(lease.owner!, fileConv),
   );
   const entry = { lease, read, failed: false, retryRequested: false };
   void read.result.catch(() => {
@@ -68,7 +71,12 @@ export function FavoriteAttachment({
       alive.current = false;
     };
   }, []);
-  const [ready, setReady] = useState<boolean | null>(null);
+  const [status, setStatus] = useState<FavoriteFileStatus | null>(null);
+  const [verified, setVerified] = useState(false);
+  const ready = status === "retained";
+  const [retaining, setRetaining] = useState(false);
+  const revision = useRef(0);
+  const retryRead = useRef<() => void>(() => {});
   const [availabilityError, setAvailabilityError] = useState<string | null>(
     null,
   );
@@ -90,17 +98,27 @@ export function FavoriteAttachment({
       try {
         do {
           dirty = false;
+          const observed = revision.current;
           const entry = readAvailability(lease, file.file_conv);
           const { read } = entry;
           try {
             const available = await read.result;
-            if (active && lease.current()) {
-              setReady(available);
+            if (active && lease.current() && observed === revision.current) {
+              setVerified(false);
+              setStatus(available);
+              if (available !== "retained") {
+                revision.current++;
+                setUrl(null);
+                setSaved(false);
+              }
               setAvailabilityError(null);
             }
           } catch (e) {
-            if (active && lease.current()) {
-              setReady(false);
+            if (active && lease.current() && observed === revision.current) {
+              revision.current++;
+              setStatus(null);
+              setSaved(false);
+              setUrl(null);
               setAvailabilityError(errorMessage(e));
             }
           }
@@ -111,6 +129,7 @@ export function FavoriteAttachment({
         reading = false;
       }
     };
+    retryRead.current = () => void refresh();
     const stopDocuments = subscribeDocumentInvalidation(
       lease.owner!,
       () => void refresh(),
@@ -136,6 +155,59 @@ export function FavoriteAttachment({
     },
     [url],
   );
+  const retain = async (importLocal: boolean) => {
+    if (busy || !lease.current()) return;
+    setBusy(true);
+    setRetaining(true);
+    setActionError(null);
+    try {
+      const result = await messageFavorites.retainFile(
+        lease.owner!,
+        file.file_conv,
+        importLocal,
+      );
+      if (!lease.current()) return;
+      revision.current++;
+      if (alive.current) {
+        setStatus(result);
+        setAvailabilityError(null);
+      }
+      notifySyncInvalidation({ owner: lease.owner!, kind: "files" });
+    } catch (e) {
+      if (alive.current && lease.current()) setActionError(errorMessage(e));
+    } finally {
+      if (alive.current && lease.current()) {
+        setBusy(false);
+        setRetaining(false);
+      }
+    }
+  };
+  const verify = async () => {
+    if (busy || !ready || !lease.current()) return;
+    const observed = ++revision.current;
+    setBusy(true);
+    setActionError(null);
+    setVerified(false);
+    try {
+      const result = await messageFavorites.verifyFile(
+        lease.owner!,
+        file.file_conv,
+      );
+      if (!alive.current || !lease.current() || revision.current !== observed)
+        return;
+      revision.current++;
+      setStatus(result);
+      setVerified(result === "retained");
+      if (result !== "retained") {
+        setUrl(null);
+        setSaved(false);
+      }
+    } catch (e) {
+      if (alive.current && lease.current()) setActionError(errorMessage(e));
+    } finally {
+      if (alive.current && lease.current()) setBusy(false);
+    }
+  };
   const save = async () => {
     if (busy || !ready || !lease.current()) return;
     setBusy(true);
@@ -164,11 +236,12 @@ export function FavoriteAttachment({
     setBusy(true);
     setActionError(null);
     try {
+      const observed = revision.current;
       const bytes = await messageFavorites.readFile(
         lease.owner!,
         file.file_conv,
       );
-      if (alive.current && lease.current())
+      if (alive.current && lease.current() && observed === revision.current)
         setUrl(
           URL.createObjectURL(
             new Blob([bytes], { type: blobMime(file.name, file.mime) }),
@@ -191,17 +264,56 @@ export function FavoriteAttachment({
           </p>
           <p className="text-xs text-muted-foreground">
             {humanSize(file.size)} ·{" "}
-            {t(
-              ready === null
-                ? "common.loading"
-                : ready
-                  ? "personal.saved"
-                  : "messageFavorites.fileUnavailable",
-            )}
+            {status
+              ? t(`messageFavorites.status.${status}`)
+              : availabilityError
+                ? t("common.loadFailed")
+                : t("common.loading")}
           </p>
         </div>
       </div>
+      {retaining && (
+        <FavoriteProgress
+          files={[{ fileConv: file.file_conv, size: file.size }]}
+        />
+      )}
       <div className="flex flex-wrap gap-2">
+        {ready && (
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={busy}
+            onClick={() => void verify()}
+          >
+            {t(
+              verified
+                ? "messageFavorites.verified"
+                : "messageFavorites.verifyFile",
+            )}
+          </Button>
+        )}
+        {!ready && status !== "expired" && (
+          <>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy || (!status && !availabilityError)}
+              onClick={() =>
+                status ? void retain(false) : retryRead.current()
+              }
+            >
+              {t("common.retry")}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy || !status}
+              onClick={() => void retain(true)}
+            >
+              {t("messageFavorites.chooseFile")}
+            </Button>
+          </>
+        )}
         <Button
           size="sm"
           variant="outline"

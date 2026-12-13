@@ -9,6 +9,7 @@ type ReceivingWindow = Window & {
     ready: boolean;
     releaseRead: (() => void) | null;
     reads: number;
+    thumbnailReads: number;
   };
   __TAURI_INTERNALS__: {
     invoke: (
@@ -18,23 +19,29 @@ type ReceivingWindow = Window & {
   };
 };
 
-async function seedImage(page: Page, done = 0, delayedDecode = false) {
+async function seedImage(
+  page: Page,
+  done = 0,
+  delayedDecode = false,
+  early = false,
+) {
   await enterChat(page);
   const png = await page.evaluate(
-    ({ account, device, done, delayedDecode }) => {
+    ({ account, device, done, delayedDecode, early }) => {
       const win = window as unknown as ReceivingWindow;
       win.__imageReceiving = {
         done,
         ready: false,
         releaseRead: null,
         reads: 0,
+        thumbnailReads: 0,
       };
       const canvas = document.createElement("canvas");
       canvas.width = 800;
-      canvas.height = 600;
+      canvas.height = delayedDecode ? 1024 : 600;
       const context = canvas.getContext("2d")!;
       context.fillStyle = "#d3e9df";
-      context.fillRect(0, 0, 800, 600);
+      context.fillRect(0, 0, canvas.width, canvas.height);
       context.fillStyle = "#356b60";
       context.fillRect(80, 80, 640, 440);
       const base64 = canvas.toDataURL("image/png").split(",")[1];
@@ -50,7 +57,12 @@ async function seedImage(page: Page, done = 0, delayedDecode = false) {
             done: probe.done,
             total: 4,
             ready: probe.ready,
+            ...(early && { consent: "accepted", transfer_mode: "encrypted" }),
           }));
+        if (command === "early_thumbnail") {
+          probe.thumbnailReads++;
+          return bytes;
+        }
         if (
           (command === "read_media" || command === "read_media_preview") &&
           args.fileConv === "receiving-image"
@@ -72,6 +84,9 @@ async function seedImage(page: Page, done = 0, delayedDecode = false) {
               reply_to: null,
               file: {
                 name: "receipt.png",
+                image_dimensions: delayedDecode
+                  ? [canvas.width, canvas.height]
+                  : undefined,
                 size: bytes.byteLength,
                 mime: "image/png",
                 file_conv: "receiving-image",
@@ -86,13 +101,15 @@ async function seedImage(page: Page, done = 0, delayedDecode = false) {
         // This fixture URL is fulfilled with the same PNG; production uses Blob URLs.
         const createObjectURL = URL.createObjectURL.bind(URL);
         URL.createObjectURL = (value) =>
-          value instanceof Blob && value.type === "image/png"
+          win.__imageReceiving.reads === 1 &&
+          value instanceof Blob &&
+          value.type === "image/png"
             ? `${location.origin}/receiving-fixture.png`
             : createObjectURL(value);
       }
       return base64;
     },
-    { ...BOB, done, delayedDecode },
+    { ...BOB, done, delayedDecode, early },
   );
   await page.getByTestId(`conversation-row-${BOB.account}`).click();
   return { row: page.locator('[data-message-id="receiving-message"]'), png };
@@ -123,6 +140,13 @@ test("image receipt preserves its frame through chunks, local read and image loa
     png = seeded.png;
     const row = seeded.row;
     const initial = await row.boundingBox();
+    const frame = row.locator("[data-media-frame]");
+    const expectReservedFrame = async () => {
+      const box = await frame.boundingBox();
+      expect(box!.width).toBeCloseTo(250, 1);
+      expect(box!.height).toBeCloseTo(320, 1);
+    };
+    await expectReservedFrame();
     await expect(row.getByRole("progressbar")).toHaveAttribute(
       "aria-valuenow",
       "0",
@@ -140,8 +164,12 @@ test("image receipt preserves its frame through chunks, local read and image loa
       });
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await expect.poll(motion).toEqual(["image-wait-light", "2"]);
+    const dot = waiting.locator(".image-wait-dots circle").first();
+    await expect(dot).toHaveCSS("animation-name", "image-wait-pulse");
+    await expect(dot).toHaveCSS("animation-iteration-count", "3");
     await page.emulateMedia({ reducedMotion: "reduce" });
     await expect.poll(motion).toEqual(["none", "1"]);
+    await expect(dot).toHaveCSS("animation-name", "none");
     await expect(row.getByText("0%", { exact: true })).toHaveCount(0);
     expect(
       await page.evaluate(
@@ -165,6 +193,7 @@ test("image receipt preserves its frame through chunks, local read and image loa
       "75",
     );
     await expect(row.getByText("Receiving image · 75%")).toBeVisible();
+    await expectReservedFrame();
     await page.evaluate(async () => {
       const host = window as unknown as ReceivingWindow;
       host.__imageReceiving.done = 4;
@@ -201,10 +230,14 @@ test("image receipt preserves its frame through chunks, local read and image loa
       )
       .toBe(1);
     await expect(row.getByTestId("file-image")).toHaveCount(0);
+    await expectReservedFrame();
+    const preparingSurface = await waiting.elementHandle();
     await page.evaluate(() =>
       (window as unknown as ReceivingWindow).__imageReceiving.releaseRead!(),
     );
     await requested;
+    await expectReservedFrame();
+    expect(await preparingSurface!.evaluate((el) => el.isConnected)).toBe(true);
     const image = row.getByTestId("file-image");
     await expect(image).toHaveCSS("opacity", "0");
     await expect(
@@ -226,10 +259,54 @@ test("image receipt preserves its frame through chunks, local read and image loa
     await expect(
       row.getByRole("button", { name: "View full size" }),
     ).toBeEnabled();
+    await expectReservedFrame();
     const final = await row.boundingBox();
     expect(Math.abs(final!.height - initial!.height)).toBeLessThanOrEqual(1);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
     await image.click();
-    await expect(page.getByTestId("file-image-lightbox")).toBeVisible();
+    const dialog = page.getByTestId("file-image-lightbox");
+    await expect(dialog).toBeVisible();
+    const preview = dialog.getByTestId("image-preview-backdrop");
+    await expect(preview).toBeVisible();
+    await expect(preview).toHaveCSS("background-image", /receiving-fixture/);
+    await expect(dialog.locator("img")).toBeHidden();
+    await expect(dialog.getByRole("status")).toHaveText("Preparing image");
+    await expect(dialog.locator(".image-original-wait")).toHaveCSS(
+      "animation-name",
+      "image-wait-appear",
+    );
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect(dialog.locator(".image-original-wait")).toHaveCSS(
+      "animation-name",
+      "none",
+    );
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () => (window as unknown as ReceivingWindow).__imageReceiving.reads,
+        ),
+      )
+      .toBe(2);
+    await page.evaluate(() =>
+      (window as unknown as ReceivingWindow).__imageReceiving.releaseRead!(),
+    );
+    const original = dialog.locator("img");
+    await expect(original).toBeVisible();
+    await expect(preview).toHaveCount(0);
+    const firstBounds = await original.boundingBox();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await image.click();
+    await expect(original).toBeVisible();
+    await expect(preview).toHaveCount(0);
+    const reopened = await original.boundingBox();
+    for (const axis of ["width", "height", "x", "y"] as const)
+      expect(reopened![axis]).toBeCloseTo(firstBounds![axis], 1);
+    expect(
+      await page.evaluate(
+        () => (window as unknown as ReceivingWindow).__imageReceiving.reads,
+      ),
+    ).toBe(2);
     await page.keyboard.press("Escape");
     await expect(
       row.getByRole("button", { name: "View full size" }),
@@ -237,6 +314,52 @@ test("image receipt preserves its frame through chunks, local read and image loa
   } finally {
     releaseImage();
   }
+});
+
+test("keeps an early image in its frame until the local preview loads", async ({
+  page,
+}) => {
+  const { row } = await seedImage(page, 2, false, true);
+  const thumb = row.locator('img[alt=""]');
+  await expect(thumb).toBeVisible();
+  const frame = row.locator("[data-media-frame]");
+  const before = await frame.boundingBox();
+  await page.evaluate(async () => {
+    const host = window as unknown as ReceivingWindow;
+    host.__imageReceiving.done = 4;
+    host.__imageReceiving.ready = true;
+    const identity = await host.__TAURI_INTERNALS__.invoke(
+      "owner_node_identity",
+      { owner: "u_self" },
+    );
+    host.__mockEmit("node-state-changed", {
+      ...(identity as Record<string, unknown>),
+      kind: "files",
+    });
+  });
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => (window as unknown as ReceivingWindow).__imageReceiving.reads,
+      ),
+    )
+    .toBe(1);
+  await expect(thumb).toBeVisible();
+  await expect(row.getByRole("button", { name: "View full size" })).toHaveCount(
+    0,
+  );
+  await page.evaluate(() =>
+    (window as unknown as ReceivingWindow).__imageReceiving.releaseRead!(),
+  );
+  await expect(row.getByTestId("file-image")).toHaveCSS("opacity", "1");
+  await expect(thumb).toHaveCount(0);
+  expect((await frame.boundingBox())!.height).toBeCloseTo(before!.height, 1);
+  expect(
+    await page.evaluate(
+      () =>
+        (window as unknown as ReceivingWindow).__imageReceiving.thumbnailReads,
+    ),
+  ).toBe(1);
 });
 
 for (const theme of ["light", "dark", "oled", "cat-acrylic"]) {

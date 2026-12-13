@@ -1651,3 +1651,19 @@ it("discards stale native rows when deletion overtakes a load reply", async () =
   expect(journal.entries.has(contact)).toBe(false);
   expect(observations).toHaveBeenCalledTimes(2);
 });
+
+it("publishes the first second past ten minutes during IPC silence without another read", async () => {
+  getPresence
+    .mockResolvedValueOnce({ bob: { online: false, last_seen_secs: 600 } })
+    .mockReturnValue(new Promise(() => {}));
+  const stop = usePresence.getState().start();
+  try {
+    await vi.advanceTimersByTimeAsync(999);
+    expect(usePresence.getState().map.bob.last_seen_secs).toBe(600);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(usePresence.getState().map.bob.last_seen_secs).toBe(601);
+    expect(getPresence).toHaveBeenCalledTimes(1);
+  } finally {
+    stop();
+  }
+});

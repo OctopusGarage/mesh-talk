@@ -159,7 +159,7 @@ Press **Escape** or use the close button to return to the conversation.
 
 ## Take a photo
 
-Open **Camera** in the message tools. Choose **Send a picture** for an existing picture or **Take photo** for a new one. Allow camera
+Open **Camera** in the message tools. Choose **Send a picture** for an existing picture or **Open camera** for a new one. Allow camera
 access when prompted. When multiple cameras are available, hover over an icon above the preview or
 focus it with the keyboard to see the full device name and purpose. Select the
 laptop for the built-in camera, the scan frame for a top-down Desk View, or the
@@ -176,6 +176,20 @@ JPEG with a maximum long edge of 1920 pixels.
 If access is denied, allow camera access in your operating system's privacy
 settings and retry. If the camera is unavailable or busy, close other apps using
 it and retry, or choose an existing photo instead.
+
+## Record a video
+
+Choose **Camera** → **Open camera** → **Video**. Select a camera and start
+recording. Allow microphone access when prompted. The timer shows elapsed
+and remaining time. Choose **Stop** or let recording stop at 60 seconds.
+
+Play the clip back with sound. Choose **Retake** to discard it or **Use video**
+to add it to the composer. Choose **Send** to send the attachment. Any text
+draft stays in the composer for a separate message.
+
+Recordings use MP4 or WebM depending on device support. If the clip exceeds
+48 MiB, record a shorter one. If recording is unavailable, attach an existing
+video as a file. Protected image messages only offer photo capture.
 
 ## Send a voice message
 

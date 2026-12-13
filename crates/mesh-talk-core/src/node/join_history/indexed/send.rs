@@ -288,7 +288,9 @@ impl Node {
                 format!("channel_recovery_history_selected {channel:?}")
             });
         }
-        if !self.channel_replica_enabled(channel, &self.user_id()) {
+        if !self.network_assistance().shares_messages()
+            || !self.channel_replica_enabled(channel, &self.user_id())
+        {
             return Ok((Vec::new(), more));
         }
         let projection = match self.account_group_projection(channel) {

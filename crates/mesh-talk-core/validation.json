@@ -61,6 +61,38 @@
       }
     },
     {
+      "id": "core-peer-mailbox",
+      "paths": [
+        "crates/mesh-talk-core/src/node/peer_mailbox.rs",
+        "crates/mesh-talk-core/src/node/peer_mailbox/",
+        "crates/mesh-talk-core/src/node/delivery_runtime.rs",
+        "crates/mesh-talk-core/src/node/delivery_runtime_tests.rs",
+        "crates/mesh-talk-core/src/node/serving.rs",
+        "crates/mesh-talk-core/src/node/participant_runtime.rs",
+        "crates/mesh-talk-core/src/node/runtime_startup.rs",
+        "crates/mesh-talk-core/src/node/runtime.rs",
+        "crates/mesh-talk-protocol/src/mailbox/peer.rs"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk-core",
+          "filters": [
+            "peer_mailbox"
+          ]
+        }
+      ],
+      "capability": {
+        "summary": "Deliver private messages through an explicitly approved LAN device.",
+        "guide": "docs/network-design-reference.md#client-mailboxes",
+        "invariants": [
+          {
+            "name": "Require a signed recipient grant and separate local consent for each role. Volunteer storage cannot confirm recipient delivery.",
+            "reference": "docs/network-design-reference.md#client-mailboxes"
+          }
+        ]
+      }
+    },
+    {
       "id": "core-live-relay-calls",
       "paths": [
         "crates/mesh-talk-core/src/voice_fanout/mod.rs",
@@ -94,6 +126,9 @@
             "node::call::relayed::",
             "node::call::member_media::",
             "member_udp_path_needs_both_ice_grants",
+            "conference_tickets_bind_the_publisher",
+            "network_assistance_revokes_hosted_conference",
+            "network_assistance_revokes_active_member_udp_path",
             "group_voice_member_requires_the_exact_accepted_device",
             "group_voice_relay_call_checks_membership_at_both_sites",
             "directory_only_devices_exchange_ephemeral_calls",
@@ -110,7 +145,7 @@
             "reference": "docs/post-office-federation.md#distribute-conference-audio-at-a-site"
           },
           {
-            "name": "Relayed group meeting signals require current accepted membership at both endpoints, including when the recipient has only a federated directory route. Unknown group operations and missing membership at either site fail admission.",
+            "name": "Only group-voice-3 admits distributed track controls over either relay path. Relayed group meeting signals require current accepted membership at both endpoints, including when the recipient has only a federated directory route. Unknown group operations and missing membership at either site fail admission.",
             "reference": "docs/help/topics/calls.md#group-voice-meetings"
           },
           {
@@ -1551,7 +1586,8 @@
       "paths": [
         "crates/mesh-talk-core/src/node/favorites.rs",
         "crates/mesh-talk-core/src/node/favorites/",
-        "crates/mesh-talk-core/src/node/account_sync/favorites.rs"
+        "crates/mesh-talk-core/src/node/account_sync/favorites.rs",
+        "crates/mesh-talk-core/src/node/account_sync/favorite_attachment.rs"
       ],
       "rust": [
         {
@@ -1579,6 +1615,10 @@
           {
             "name": "Protected text and images are excluded atomically from capture; retained canonical protection also blocks snapshot presentation, file reads/exports, certified-sibling exchange and portable Favorites export without changing the Favorites wire layout",
             "reference": "docs/privacy-controls.md#protected-messages"
+          },
+          {
+            "name": "File cards do not assert retained bytes. Authorized copies stream and verify before publication, honor the selected volume and logical budget, and survive transcript cleanup",
+            "reference": "docs/favorites.md#lifetime-and-files"
           },
           {
             "name": "Canonical source resolution and atomic grouped capture never accept caller-claimed source plaintext; ordinary retention does not erase favorites",
@@ -2179,7 +2219,7 @@
             "reference": "docs/backup-recovery.md#snapshot-compatibility"
           },
           {
-            "name": "New backups retain visible chat file, folder, photo and video cards without transfer chunks or cached contents. Peer avatars, independently retained Favorite contents and earlier snapshot formats remain recoverable.",
+            "name": "Standard backups retain visible chat file, folder, photo and video cards without transfer chunks or cached contents. Local migration additionally verifies eligible attachment bytes, signed portable documents and contact and appearance preferences. Both modes preserve peer avatars and independently retained Favorite contents, including files also present in chat. Earlier formats remain recoverable.",
             "reference": "docs/backup-recovery.md#snapshot-compatibility"
           },
           {
@@ -2800,6 +2840,8 @@
     {
       "id": "core-group-file-network-cost",
       "paths": [
+        "crates/mesh-talk-core/src/node/channel.rs",
+        "crates/mesh-talk-core/src/node/group_file_delivery.rs",
         "crates/mesh-talk-core/src/node/network_cost.rs",
         "crates/mesh-talk-core/src/node/files.rs",
         "crates/mesh-talk-core/src/node/files/chunks.rs",
@@ -2821,6 +2863,8 @@
           "package": "mesh-talk-core",
           "filters": [
             "node::network_cost::tests::",
+            "node::group_chain_tests::network_assistance_revokes_replication_but_preserves_incoming_and_signed_intent",
+            "node::group_chain_tests::sharers_only_requires_explicit_group_declaration_and_honors_revocation",
             "node::group_chain_tests::metered_group_file_replica_pauses_both_directions_without_losing_history_or_chunks",
             "node::group_chain_tests::metered_group_file_replica_preserves_explicit_attachment_consent",
             "startup_network_options_precede_discovery_and_delivery_launch",

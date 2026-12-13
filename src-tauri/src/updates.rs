@@ -6,6 +6,7 @@ mod channel;
 mod delta_catalog;
 pub(crate) mod delta_codec;
 pub mod native;
+mod notes;
 
 use std::{path::PathBuf, sync::OnceLock, time::Duration};
 
@@ -182,13 +183,7 @@ fn describe_release(
         latest_version: release.tag_name[1..].to_string(),
         is_newer: newer,
         release_url: format!("{RELEASES_URL}/tag/{}", release.tag_name),
-        notes: release
-            .body
-            .as_deref()
-            .unwrap_or("")
-            .chars()
-            .take(1200)
-            .collect(),
+        notes: notes::summary(release.body.as_deref().unwrap_or_default()),
         package_name: if newer {
             asset.map(|asset| asset.name.clone())
         } else {

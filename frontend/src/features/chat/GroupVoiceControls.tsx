@@ -1,5 +1,7 @@
 import {
-  ChevronDown,
+  Users,
+  Ellipsis,
+  Network,
   Headphones,
   Mic,
   MicOff,
@@ -9,10 +11,12 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  Popover,
-  PopoverTrigger,
-  PopoverContent,
-} from "@/components/ui/popover";
+  ContextMenu,
+  ContextMenuTrigger,
+  ContextMenuContent,
+  ContextMenuItem,
+} from "@/components/ui/context-menu";
+import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import {
   joinGroupVoice,
@@ -67,72 +71,67 @@ export function GroupVoiceEntry({
   const active = useGroupVoice((state) => state.active);
   const directCall = useCalls((state) => state.phase !== "idle");
   if (!enabled || active || directCall) return null;
-  const canJoin = !!invite;
-  const label = t(canJoin ? "groupVoice.join" : "groupVoice.start");
-  const Icon = canJoin ? PhoneIncoming : Phone;
-  return (
-    <>
+  if (invite) {
+    return (
       <Button
         type="button"
-        variant={canJoin ? "default" : "ghost"}
-        size={canJoin ? "sm" : "icon"}
-        aria-label={label}
-        title={label}
-        onClick={() => {
-          if (canJoin)
-            void joinGroupVoice(invite, self, owner, memberDevices());
-          else void startGroupVoice(group, self, owner, memberDevices());
-        }}
+        size="sm"
+        onClick={() =>
+          void joinGroupVoice(invite, self, owner, memberDevices())
+        }
       >
-        <Icon aria-hidden="true" className="h-4 w-4" />
-        {canJoin && label}
+        <PhoneIncoming aria-hidden="true" className="size-4" />
+        {t("groupVoice.join")}
       </Button>
-      {!canJoin && (
-        <Popover>
-          <PopoverTrigger asChild>
-            <Button
-              type="button"
-              size="icon"
-              variant="ghost"
-              aria-label={t("groupVoice.options")}
-              title={t("groupVoice.options")}
-            >
-              <ChevronDown aria-hidden="true" className="h-3 w-3" />
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent align="end" className="grid">
-            <Button
-              variant="ghost"
-              onClick={() =>
-                void startGroupVoice(
-                  group,
-                  self,
-                  owner,
-                  memberDevices(),
-                  "distributed",
-                )
-              }
-            >
-              {t("groupVoice.distributed")}
-            </Button>
-            <Button
-              variant="ghost"
-              onClick={() =>
-                void startGroupVoice(
-                  group,
-                  self,
-                  owner,
-                  memberDevices(),
-                  "mesh",
-                )
-              }
-            >
-              {t("groupVoice.compatible")}
-            </Button>
-          </PopoverContent>
-        </Popover>
-      )}
-    </>
+    );
+  }
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild data-context-menu>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label={t("groupVoice.start")}
+          title={t("groupVoice.startHint")}
+          onClick={() =>
+            void startGroupVoice(group, self, owner, memberDevices())
+          }
+        >
+          <Phone aria-hidden="true" className="size-4" />
+        </Button>
+      </ContextMenuTrigger>
+      <ContextMenuContent className="max-w-[calc(100vw-1rem)]">
+        <ContextMenuItem
+          onSelect={() =>
+            void startGroupVoice(
+              group,
+              self,
+              owner,
+              memberDevices(),
+              "distributed",
+            )
+          }
+        >
+          <Users
+            aria-hidden="true"
+            className="size-4 shrink-0 text-muted-foreground"
+          />
+          {t("groupVoice.distributed")}
+        </ContextMenuItem>
+        <ContextMenuItem
+          onSelect={() =>
+            void startGroupVoice(group, self, owner, memberDevices(), "mesh")
+          }
+        >
+          <Phone
+            aria-hidden="true"
+            className="size-4 shrink-0 text-muted-foreground"
+          />
+          {t("groupVoice.compatible")}
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }
 
@@ -179,9 +178,19 @@ function RemoteAudio({ stream }: { stream: MediaStream }) {
 }
 
 export function GroupVoiceControls() {
+  const assistance = useSettings((s) => s.assistance?.enabled !== false);
   const { t } = useTranslation();
-  const { active, audio, connected, muted, error, extended, sharing } =
-    useGroupVoice();
+  const {
+    active,
+    audio,
+    connected,
+    muted,
+    error,
+    extended,
+    sharing,
+    forwardingAudio,
+    relayEligible,
+  } = useGroupVoice();
   if (!active && !error) return null;
   const muteAction = t(muted ? "groupVoice.unmute" : "groupVoice.mute");
   const MicIcon = muted ? MicOff : Mic;
@@ -192,7 +201,7 @@ export function GroupVoiceControls() {
     >
       {active && (
         <div className="flex flex-wrap items-center gap-2">
-          <span role="status" className="w-full text-sm font-semibold">
+          <span role="status" className="min-w-0 flex-1 text-sm font-semibold">
             {active.joining
               ? t(active.host ? "groupVoice.starting" : "groupVoice.joining")
               : connected
@@ -203,36 +212,78 @@ export function GroupVoiceControls() {
                       : "call.connecting",
                   )}
           </span>
-          <Button
-            variant="secondary"
-            size="icon"
-            aria-pressed={muted}
-            onClick={muteGroupVoice}
-            aria-label={muteAction}
-            title={muteAction}
-          >
-            <MicIcon aria-hidden="true" />
-          </Button>
           {extended && (
+            <details className="group/relay contents" key={active.group}>
+              <summary
+                aria-label={t(
+                  forwardingAudio
+                    ? "groupVoice.relayActive"
+                    : "groupVoice.shareMedia",
+                )}
+                title={t(
+                  forwardingAudio
+                    ? "groupVoice.relayActive"
+                    : "groupVoice.shareMedia",
+                )}
+                className="flex size-8 cursor-pointer list-none items-center justify-center rounded-md hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden"
+              >
+                {forwardingAudio ? (
+                  <Network aria-hidden="true" className="size-4 text-signal" />
+                ) : (
+                  <Ellipsis aria-hidden="true" className="size-4" />
+                )}
+              </summary>
+              <div className="w-full space-y-1 border-y py-2 text-[13px]">
+                <label className="flex cursor-pointer items-center justify-between gap-2 font-medium">
+                  {t(
+                    assistance
+                      ? "groupVoice.relayMeeting"
+                      : "settings.assist.off",
+                  )}
+                  <Switch
+                    aria-label={t("groupVoice.relayMeeting")}
+                    disabled={!assistance}
+                    checked={sharing && assistance}
+                    onCheckedChange={shareGroupVoice}
+                  />
+                </label>
+                <p className="text-xs text-muted-foreground" aria-live="polite">
+                  {t(
+                    forwardingAudio
+                      ? "groupVoice.relayActive"
+                      : !sharing
+                        ? "groupVoice.relayHint"
+                        : relayEligible
+                          ? "groupVoice.relayReady"
+                          : "groupVoice.relayPaused",
+                  )}
+                </p>
+              </div>
+            </details>
+          )}
+          <div className="flex w-full flex-wrap items-center gap-2">
             <Button
               variant="secondary"
-              aria-pressed={sharing}
-              onClick={() => shareGroupVoice(!sharing)}
+              size="icon"
+              aria-pressed={muted}
+              onClick={muteGroupVoice}
+              aria-label={muteAction}
+              title={muteAction}
             >
-              {t("groupVoice.shareMedia")}
+              <MicIcon aria-hidden="true" />
             </Button>
-          )}
-          <Button variant="secondary" onClick={() => stopGroupVoice(true)}>
-            {t("groupVoice.leave")}
-          </Button>
-          {active.host && (
-            <Button
-              variant="destructive"
-              onClick={() => stopGroupVoice(true, true)}
-            >
-              {t("groupVoice.end")}
+            <Button variant="secondary" onClick={() => stopGroupVoice(true)}>
+              {t("groupVoice.leave")}
             </Button>
-          )}
+            {active.host && (
+              <Button
+                variant="destructive"
+                onClick={() => stopGroupVoice(true, true)}
+              >
+                {t("groupVoice.end")}
+              </Button>
+            )}
+          </div>
         </div>
       )}
       {error && (

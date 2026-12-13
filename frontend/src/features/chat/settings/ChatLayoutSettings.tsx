@@ -65,6 +65,8 @@ export function ChatLayoutSettings({ settings, update }: Props) {
 
   return (
     <section
+      id="setting-chat-layout"
+      tabIndex={-1}
       aria-labelledby="chat-layout-heading"
       className="@container space-y-4 rounded-xl border bg-card p-4 text-card-foreground"
     >

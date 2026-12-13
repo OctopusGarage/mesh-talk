@@ -32,7 +32,13 @@ fn wrong_key_cannot_complete_restore() {
 fn changed_version_or_frame_metadata_is_rejected_before_publication() {
     let archive = encrypted(b"private history");
     let mut future = archive.clone();
+    // The version byte is authenticated even between two supported modes.
     future[8] = 2;
+    assert_eq!(
+        read_archive(Cursor::new(&future), &mut Vec::new(), &KEY).unwrap_err(),
+        ArchiveError::InvalidArchive
+    );
+    future[8] = 3;
     assert_eq!(
         read_archive(Cursor::new(future), &mut Vec::new(), &KEY).unwrap_err(),
         ArchiveError::UnsupportedVersion

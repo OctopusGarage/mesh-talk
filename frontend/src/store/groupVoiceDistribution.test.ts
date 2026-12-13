@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   distributionPlan,
   createVoiceKey,
+  createVoiceExchange,
+  wrapVoiceKey,
   importVoiceKey,
   openVoiceFrame,
   sealVoiceFrame,
@@ -81,9 +83,35 @@ it("rejects modified audio and a signature from a different speaker", async () =
   ).rejects.toThrow();
 });
 
-it("round-trips an exported subscriber key and rejects invalid frame boundaries", async () => {
+it("unwraps a listener-bound key and rejects invalid frame boundaries", async () => {
   const key = await createVoiceKey();
-  const subscriber = await importVoiceKey(key.secret, key.publicKey);
+  const listener = await createVoiceExchange();
+  const wrapped = await wrapVoiceKey(key, "room", "bob", listener.publicKey);
+  const subscriber = await importVoiceKey(listener, "room", "bob", wrapped);
+  expect(listener.privateKey.extractable).toBe(false);
+  expect(subscriber.aes.extractable).toBe(false);
+  expect(key).not.toHaveProperty("secret");
+  expect(wrapped).not.toHaveProperty("secret");
+  const other = await createVoiceExchange();
+  await Promise.all(
+    [
+      importVoiceKey(other, "room", "bob", wrapped),
+      importVoiceKey(listener, "other", "bob", wrapped),
+      importVoiceKey(listener, "room", "eve", wrapped),
+      importVoiceKey(listener, "room", "bob", {
+        ...wrapped,
+        senderKey: other.publicKey,
+      }),
+      importVoiceKey(listener, "room", "bob", {
+        ...wrapped,
+        publicKey: other.publicKey,
+      }),
+      importVoiceKey(listener, "room", "bob", {
+        ...wrapped,
+        wrappedKey: "00".repeat(40),
+      }),
+    ].map((attempt) => expect(attempt).rejects.toThrow()),
+  );
   const clear = Uint8Array.of(1, 2, 3);
   const payload = await sealVoiceFrame(key.key, "room", 0xffffffff, clear);
   expect(
@@ -91,9 +119,9 @@ it("round-trips an exported subscriber key and rejects invalid frame boundaries"
       await openVoiceFrame(subscriber, "room", 0xffffffff, payload),
     ),
   ).toEqual(clear);
-  await expect(importVoiceKey("zz", key.publicKey)).rejects.toThrow(
-    "Invalid key encoding",
-  );
+  await expect(
+    importVoiceKey(listener, "room", "bob", { ...wrapped, senderKey: "zz" }),
+  ).rejects.toThrow("Invalid key encoding");
   for (const sequence of [-1, 0x100000000, 0.5])
     await expect(
       sealVoiceFrame(key.key, "room", sequence, clear),

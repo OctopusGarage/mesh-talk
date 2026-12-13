@@ -191,7 +191,11 @@ function AccountTotpSession() {
     }
   };
   return (
-    <section className="space-y-3 border-t py-4">
+    <section
+      id="setting-authenticator"
+      tabIndex={-1}
+      className="space-y-3 border-t py-4"
+    >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
         <h3 className="text-sm font-semibold">{t("totp.title")}</h3>
         <span role="status" className="inline-flex">

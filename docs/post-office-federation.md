@@ -548,6 +548,14 @@ other listeners keep their streams. Each listener's grant carries a generation
 so a delayed retry can recover its current assignment. The publisher waits up to
 20 seconds for a remote allocation reply, including directory refresh on both
 legs. Listener stalls have a separate six-second threshold.
+The publisher prefers eligible offices before participating members. A member
+can opt in locally for one meeting or save an account preference on this device.
+Automatic participation uses the system network cost independently of any file
+sharing override. Withdrawing a local offer closes the affected member tracks
+and retains office grants and the device's own publication. A successful UDP
+send to another listener on someone else's track signals recent forwarding.
+It does not establish playback or end-to-end delivery.
+
 A consenting member on multiple interfaces signs a recipient-specific address
 for each directly routed device. The addresses share one UDP allocation and
 port. Only a successful authenticated binding starts delivery to that listener.

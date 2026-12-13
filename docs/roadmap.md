@@ -4,6 +4,43 @@ This roadmap tracks product work still to be developed or evaluated. Current
 features and their operating contracts are documented in the
 [documentation hub](README.md).
 
+## Security and privacy
+
+Use the [security and privacy requirements](security-requirements.md) to
+evaluate address exposure to group members, relay-only delivery across all
+paths, and separate identities for different groups. Start by measuring what
+each observer can learn during discovery, messaging, file recovery and calls.
+Preserve serverless LAN use and define failure behavior before offering
+stricter modes. Anonymity remains a research goal.
+
+## Network assistance and discovery follow-up
+
+Build on the [device controls](settings.md#network-preferences-and-effective-behavior).
+Show active assistance by type, with bytes sent for others separately from
+personal traffic. Offer a time-limited pause from the tray. Preserve saved
+preferences across restart, sleep and account switches, and never resume a
+feature the user disabled during a pause. Consider daily upload limits once
+all transfer paths can charge the same device budget, including retries and
+concurrent file transfers. Evaluate power and background restrictions for
+each supported platform.
+
+Evaluate separate controls for finding peers and announcing this device.
+A strict LAN-only or offline mode needs enforcement across manual addresses,
+existing connections, routed networks, post offices and call transports.
+Test those paths on multiple interfaces before promising isolation.
+
+### Extend client mailboxes
+
+Build on [LAN private delivery](network-design-reference.md#client-mailboxes).
+Show the last successful grant and actual custody separately from delivery.
+Evaluate encrypted attachments with explicit size and metering controls,
+resumable transfers and independent recipient consent. Keep live forwarding
+and scoped announcements separate from durable storage. Before enabling
+cross-network or multi-hop carriage, define loop suppression, hop and byte
+budgets, revocation and traffic disclosure. Require separate linked-device
+authorization for asynchronous account sync. Never infer these grants from
+volunteering local storage.
+
 ## Desktop UI technology and native experience
 
 **Status:** Deferred. Resume with a baseline for the current desktop app.
@@ -206,6 +243,34 @@ message with a recipient receipt without a separately installed VPN client.
   WebRTC call media and large-file throughput separately if either motivates
   the requirement.
 
+## Group voice quality, automatic selection and capacity
+
+**Proposed work.** Keep [group voice](help/topics/calls.md#group-voice-meetings)
+one click away. Retain WebRTC for small calls and older clients, and develop
+distributed audio for larger groups. Keep the one-call override available.
+
+1. **Evaluate Opus for distributed audio first.** Compare Opus with the
+   current 8 kHz G.711 PCMU codec using the same speech, devices and network
+   conditions. Include blind listening tests, constrained uplinks, packet loss
+   and jitter. Measure speech clarity, audio gaps, end-to-end delay, bandwidth
+   and CPU per device. Define acceptance thresholds from repeated baseline
+   runs. Verify codec negotiation and fallback with existing clients before
+   changing the default.
+2. **Improve automatic selection.** At call start, consider client capabilities,
+   expected attendance, available relays and recent network quality. Test large
+   groups with few callers, mixed versions and unreachable relays. Compare
+   expected and actual attendance, join success and time to first audio against
+   today's reachable-device rule. Keep the selected mode fixed after invitations
+   go out. Explain how to retry when a participant cannot join.
+3. **Validate larger calls in stages.** Establish an eight-device baseline on
+   real hardware, then evaluate 16 devices and, if successful, 32. Verify every
+   speaker reaches every other participant on LAN and across sites. Measure
+   endpoint and relay CPU, memory, bandwidth and playback gaps during joins,
+   departures and relay failure. Preserve encryption, forwarding consent and
+   the [distributed audio resource limits](performance-requirements.md#distributed-group-audio).
+   Confirm capture and relay resources return to idle. Raise each limit only
+   after that size meets the agreed quality and resource thresholds.
+
 ## Calls and file transfers on shared networks
 
 **Status:** Long-term evaluation. Start by measuring whether a large transfer
@@ -314,26 +379,117 @@ import or export features belong in the first version.
 
 ## Contribution incentives and resource priority
 
-**Status:** Deferred. Revisit when there is measured contention for optional
-shared resources.
+The [first version](settings.md#declared-group-sharing) trusts the latest
+explicit sharing choice in each group. A member can declare willingness and
+provide no service. Keep this distinction visible and preserve saved choices
+when introducing stronger evidence. No contribution history is collected.
 
-Explore whether useful contributions should earn limited scheduling preference
-for optional forum content, files or cache forwarding. Basic chat retains its
-normal service regardless of contribution. Existing authorization and content
-integrity checks still apply.
+### Future experiment with verified help
 
-- **Design goal:** Give peers who make resources available to others earlier
-  access to optional shared content when demand is high. A peer may enable
-  sharing and receive no requests. When designing the preference, consider
-  how to recognize that availability alongside completed transfers, and whether
-  contributors experience shorter waits for content.
-- **Open decisions:** Define eligible work, how to verify it, who evaluates
-  contributions, and whether any reputation can travel between nodes. Points,
-  signed receipts and broader reputation aggregation are research options.
-- **First experiment:** Under measured contention for one optional resource,
-  compare ordinary scheduling with a limited preference based on useful work
-  observed by the serving node. Distinguish enabling sharing from completing
-  useful forwarding.
-- **Acceptance:** Verify that new and low-contribution peers continue to get
-  service, basic chat is unaffected, and duplicate or replayed claims do not
-  earn extra credit. Measure the CPU, network and storage cost of accounting.
+Run a small opt-in experiment on **cached group attachments only**. Compare
+normal scheduling with **Prefer recent helpers in this group**. Keep the
+default unchanged. Never upgrade a self-declaration to verified history.
+Explain that the preference applies only when multiple eligible requests
+compete for upload capacity on this device.
+
+- First reproduce contention in a local test with a provider, a recent helper
+  and a newcomer. Confirm the serving path can choose between pending requests
+  before allocating the next bounded transfer. An allow/deny check alone cannot
+  prioritize work. If no queue forms, retain normal service and defer the UI.
+- For the pilot, remember one verified contribution per authenticated device
+  and group in a bounded, session-only set. A qualifying device supplied a
+  previously missing, verified range of another author's attachment that
+  this device requested. The message announcing the attachment is insufficient.
+  No extra weight for repeated transfers. Discard evidence on opt-out, group
+  exit, sign-out or restart. Do not backfill from chat history.
+- Try one extra turn for a recent helper, then serve the oldest ordinary
+  request if one is waiting. Never delay a lone request, preempt a transfer
+  or reject an eligible newcomer. Use comparable byte budgets per turn.
+- Ship the preference only if the same workload shows lower helper wait time,
+  bounded newcomer waits and no extra idle traffic. Cover duplicate requests,
+  concurrent sources, cancellation, account changes and a lying client claiming
+  to share without supplying data. Keep the pilot local to the existing protocol.
+
+### Future scheduling and admission options
+
+Under [Network assistance](settings.md#network-preferences-and-effective-behavior),
+evaluate a separate preference for verified help on this device. Apply it to optional
+outgoing assistance. Preserve the master switch, service permissions, membership,
+privacy, network cost and capacity checks. Denied requests stay denied.
+Evaluate the authenticated requester at the provider, never a name in a request.
+
+| Choice | Admission and scheduling |
+| --- | --- |
+| All eligible peers (default) | Preserve normal service and collect no new contribution history. |
+| Prefer verified contributors | When busy, give recent contributors more turns. Keep a minimum share for others and lend unused capacity to either queue. |
+| Verified contributors only | Require recent local evidence even when idle. Explain the risk of mutual exclusion before enabling. Allow explicit named exceptions without marking them verified. |
+
+After the pilot, evaluate scheduling across accounts. Compare the pilot with
+three preferred turns then one ordinary turn, with rotation within each
+queue and a maximum wait under load.
+New peers and older clients start as unknown. Two strict peers with no history
+cannot bootstrap each other. Offer a deliberate exception or a switch to
+preference mode. Never silently relax strict mode or penalize a declined request.
+
+### What counts as help
+
+Start with direct reciprocity. If Carol supplied Alice a missing authenticated
+chunk from Bob's file, Alice may prefer Carol when Carol asks for help.
+Dave cannot infer that contribution just because Carol says she helped Alice.
+Use the same service and group initially. Show the scope in the setting.
+Treat cross-service recognition and trusted third-party witnesses as separate
+experiments requiring consent and abuse tests.
+
+| Service | Candidate evidence at the provider | Boundary |
+| --- | --- | --- |
+| Cached attachments | Locally requested, missing third-party ranges received from the authenticated helper and verified against the approved manifest | Count distinct useful ranges once. Exclude originals, self-transfers and duplicate sources. |
+| Group history or public content | Needed, previously absent third-party events admitted under current membership and signature checks | Exclude discovery chatter, unsolicited floods and replay. Keep required control traffic independent. |
+| [Client mailboxes](network-design-reference.md#client-mailboxes) | Recipient retrieves and admits a new valid envelope through the helper | A grant, a deposit acknowledgement or a delivery receipt alone cannot establish useful storage by a particular helper. Check a new depositor only. Honor existing pickup, acknowledgement, revocation and deletion rights. |
+| Call forwarding | Useful authenticated media observed on an attributed forwarding path | Defer until path attribution is reliable. Never interrupt an active call to adjust preference. |
+
+Never gate original sends, basic chat, direct delivery, linked-device sync,
+account recovery, membership changes or safety controls on contribution.
+Discovery, incoming help and volunteer admission remain independent.
+An exception cannot bypass the underlying access policy.
+
+### Evidence, privacy and abuse resistance after the pilot
+
+- A signed capability announcement identifies the claimant. It earns no
+  eligibility. A fresh response to a one-use challenge can demonstrate
+  availability for that request only. Do not mint credit for probes, uptime,
+  settings screenshots, client versions or self-reported byte counters.
+- At the receiving node, correlate the requested object and outstanding
+  operation with the authenticated serving device and verified completion.
+  Attribute concurrent downloads only to the first valid source of each
+  missing range. Ignore retries, partial failures and the local account's
+  other devices. A new identity starts unknown. Group certified siblings for
+  rate limits and queue turns, but do not transfer eligibility to a new device.
+- Trial a rolling seven-day window with at least two distinct useful objects
+  in separate sessions. Cap counted work per object, author, account and day.
+  Test thresholds against tiny files, synthetic content and sparse LAN use.
+  These values are experimental. Recent help cannot prove continuous sharing.
+  Colluding identities can still manufacture apparent demand. No global score,
+  transferable points, peer-supplied testimonials or public contributor list.
+- Keep bounded, expiring evidence in the local encrypted profile under the
+  core service owner. Use keyed deduplication tokens and coarse time buckets.
+  Retain no payload, filename, message text or exportable relationship graph.
+  Purge on opt-out, scope removal or profile deletion. Missing or corrupt
+  evidence means unknown. Let users inspect and reset local history.
+- Evaluate a shared policy after normal authorization and before reserving
+  optional capacity. Return ordinary, preferred or denied with a local reason.
+  Recheck current permissions before service. Observe completion in the
+  relevant receiving path, never in UI code. Avoid synthetic transfers,
+  periodic probes and new idle timers.
+
+### Expansion and acceptance
+
+1. With opt-in local measurement, compare ordinary and preferred scheduling
+   under the same offered load. Measure contributor and newcomer wait times,
+   starvation, useful throughput, CPU, bytes and retained state. Check idle
+   behavior after all requests finish.
+2. Enable strict admission only after testing cold starts, exceptions,
+   unavailable evidence, expiry, restart, opt-out and older clients. Verify
+   that fake claims, replay, split ranges and linked devices gain no extra turns.
+3. Expand service by service after validating attribution and continuity.
+   Test mailbox pickup after eligibility expires, uninterrupted calls, and
+   unchanged basic chat when every volunteer chooses strict admission.

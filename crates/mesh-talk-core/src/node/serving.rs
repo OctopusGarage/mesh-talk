@@ -1033,6 +1033,14 @@ impl Node {
             self.serve_drive(&mut channel, request).await;
             return;
         }
+        if first.starts_with(mesh_talk_protocol::mailbox::peer::PREFIX) {
+            let _ = tokio::time::timeout(
+                SERVE_IDLE_TIMEOUT,
+                self.serve_peer_mailbox(&mut channel, &first),
+            )
+            .await;
+            return;
+        }
         if first.starts_with(progressive::THUMBNAIL) {
             let _ = tokio::time::timeout(SERVE_IDLE_TIMEOUT, async {
                 if let Some(bytes) = self.thumbnail_response(&store, &first).await {
@@ -1829,10 +1837,11 @@ impl Node {
                             self.relay_receive_allowed(&public)
                         } else {
                             public == *source
-                                || parent.is_some_and(|channel| {
-                                    self.plain_group_replica_current(channel, &public)
-                                        .unwrap_or(false)
-                                })
+                                || self.network_assistance().receive_files
+                                    && parent.is_some_and(|channel| {
+                                        self.plain_group_replica_current(channel, &public)
+                                            .unwrap_or(false)
+                                    })
                         }
                 };
                 if !authorized() {
@@ -2907,7 +2916,11 @@ impl Node {
         }
         let mut peers = Vec::new();
         for (peer, channel_allowed) in candidates {
-            if channel_allowed
+            if (channel_allowed
+                && (self.network_assistance().receive_files
+                    || original == Some(&peer.public)
+                    || self.certified_sibling(&peer.public)
+                    || files.has_author(file, Author::from_ed25519(peer.public.ed25519_pub))?))
                 || (!channel_bound
                     && files.has_author(file, Author::from_ed25519(peer.public.ed25519_pub))?)
             {

@@ -865,6 +865,8 @@ impl NodeRuntime {
             events,
             network,
             network_cost,
+            assistance,
+            peer_mailbox,
             discovery_socket,
             lease,
             work,
@@ -875,6 +877,8 @@ impl NodeRuntime {
             events,
             network,
             network_cost,
+            assistance,
+            peer_mailbox,
             discovery_socket,
             lease,
             work,
@@ -890,6 +894,8 @@ impl NodeRuntime {
         events: Option<RuntimeEvents>,
         network: RuntimeNetworkOptions,
         network_cost: super::NetworkCost,
+        assistance: super::NetworkAssistance,
+        peer_mailbox: super::PeerMailboxPolicy,
         discovery_socket: Option<tokio::net::UdpSocket>,
         supplied_lease: Option<crate::storage::profile::ProfileStorageLease>,
         startup_work: Arc<super::runtime_work::RuntimeWork>,
@@ -1081,6 +1087,8 @@ impl NodeRuntime {
         );
         node.set_post_office_enabled(post_office_enabled);
         node.initialize_physical_lan_only(network.physical_lan_only);
+        node.set_network_assistance(assistance);
+        node.set_peer_mailbox(peer_mailbox);
         node.set_network_cost(network_cost);
         let names = Arc::new(Mutex::new(names));
         // Load policy and verified account proofs before discovery or accept/drain tasks.

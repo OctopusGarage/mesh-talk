@@ -108,6 +108,15 @@ async fn browser_member_media_host() {
 
 #[tokio::test]
 async fn member_udp_path_needs_both_ice_grants_and_pins_their_udp_ports() {
+    verify_media_retirement(false).await;
+}
+
+#[tokio::test]
+async fn network_assistance_revokes_active_member_udp_path() {
+    verify_media_retirement(true).await;
+}
+
+async fn verify_media_retirement(revoke: bool) {
     use ring::hmac;
     use tokio::{
         net::UdpSocket,
@@ -183,7 +192,14 @@ async fn member_udp_path_needs_both_ice_grants_and_pins_their_udp_ports() {
         assert!(timeout(Duration::from_millis(100), arrival).await.is_err());
     }
     assert_not_delivered(&clients[1], b"ungranted source").await;
-    lock.send(()).unwrap();
+    if revoke {
+        nodes[0].set_network_assistance(crate::node::NetworkAssistance {
+            enabled: false,
+            ..Default::default()
+        });
+    } else {
+        lock.send(()).unwrap();
+    }
     tokio::task::yield_now().await;
     clients[0].send_to(b"after lock", a).await.unwrap();
     assert_not_delivered(&clients[1], b"after lock").await;
@@ -191,6 +207,15 @@ async fn member_udp_path_needs_both_ice_grants_and_pins_their_udp_ports() {
 
 #[tokio::test]
 async fn conference_tickets_bind_the_publisher_recipient_epoch_and_retire_on_lock() {
+    verify_conference_retirement(false).await;
+}
+
+#[tokio::test]
+async fn network_assistance_revokes_hosted_conference() {
+    verify_conference_retirement(true).await;
+}
+
+async fn verify_conference_retirement(revoke: bool) {
     use crate::node::{ConferenceHost, ConferenceMode, ConferenceScope};
     use tokio::{
         sync::mpsc,
@@ -300,6 +325,7 @@ async fn conference_tickets_bind_the_publisher_recipient_epoch_and_retire_on_loc
         .await
         .unwrap();
     }
+    assert!(!host.conference_forwarding(group, "test-conference").0);
     source.send_conference(&output, 1, b"sealed once").unwrap();
     let mut handles = std::collections::HashSet::new();
     for _ in 0..2 {
@@ -310,6 +336,9 @@ async fn conference_tickets_bind_the_publisher_recipient_epoch_and_retire_on_loc
         assert!(handles.insert(handle));
         assert_eq!((seq, bytes.as_slice()), (1, b"sealed once".as_slice()));
     }
+    assert!(host.conference_forwarding(group, "test-conference").0);
+    assert!(!host.conference_forwarding(group, "other").0);
+    assert!(!source.conference_forwarding(group, "test-conference").0);
     // One copy of each unseen frame survives reordering at both the relay
     // and receiving endpoint. A repeated datagram cannot reach playback twice.
     for sequence in [3, 2, 2, 4] {
@@ -326,6 +355,19 @@ async fn conference_tickets_bind_the_publisher_recipient_epoch_and_retire_on_loc
         assert!(handles.contains(&id) && [2, 3, 4].contains(&sequence));
         assert_eq!(bytes, b"reordered");
         assert!(frames.insert((id, sequence)), "duplicate frame");
+    }
+    if revoke {
+        host.set_network_assistance(crate::node::NetworkAssistance {
+            enabled: false,
+            ..Default::default()
+        });
+        assert!(!host.conference_forwarding(group, "test-conference").0);
+        source.set_network_assistance(crate::node::NetworkAssistance {
+            receive_calls: false,
+            ..Default::default()
+        });
+        assert!(source.send_conference(&output, 5, b"retired").is_err());
+        return;
     }
     lock.send(()).unwrap();
     timeout(Duration::from_secs(2), async {

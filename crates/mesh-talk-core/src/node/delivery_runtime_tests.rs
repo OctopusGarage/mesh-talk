@@ -15260,3 +15260,112 @@ async fn online_retry_skips_full_message_and_confirms_next_on_same_device_edge()
     assert_ne!(a.delivery_status(full), Some(DeliveryStatus::Delivered));
     workers.shutdown().await;
 }
+
+#[tokio::test]
+async fn peer_mailbox_requires_three_consents_and_delivers_after_sender_stops() {
+    let dirs = [
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+    ];
+    let (alice, bob, carol) = (
+        DeviceIdentity::generate(),
+        DeviceIdentity::generate(),
+        DeviceIdentity::generate(),
+    );
+    let (alice_account, bob_account, carol_account) = (
+        Account::generate(),
+        Account::generate(),
+        Account::generate(),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let ap = Announce::new_with_account(&alice, &alice_account, "Alice", 1);
+    let bp = Announce::new_with_account(&bob, &bob_account, "Bob", 1);
+    let cp = Announce::new_with_account(
+        &carol,
+        &carol_account,
+        "Carol",
+        listener.local_addr().unwrap().port(),
+    );
+    let account = bob_account.account_id();
+    let (a, _) = node(dirs[0].path(), alice, alice_account, &bp);
+    let (b, mut inbox) = node(dirs[1].path(), bob, bob_account, &ap);
+    let (c, _) = node(dirs[2].path(), carol, carol_account, &ap);
+    for client in [&a, &b] {
+        client.roster.lock().unwrap().update(
+            &cp,
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            &client.user_id(),
+        );
+    }
+    c.roster
+        .lock()
+        .unwrap()
+        .update(&bp, IpAddr::V4(Ipv4Addr::LOCALHOST), &c.user_id());
+    let task = tokio::spawn(c.clone().run_accept_loop(listener));
+    let host = PeerMailboxPolicy {
+        host: true,
+        clients: vec![a.user_id(), b.user_id()],
+        ..Default::default()
+    };
+    let receive = PeerMailboxPolicy {
+        receive: true,
+        helper: c.user_id(),
+        correspondents: vec![a.user_id()],
+        ..Default::default()
+    };
+    b.set_peer_mailbox(receive.clone());
+    assert!(b.fetch_peer_mail(&a.user_id()).await.is_none());
+    c.set_peer_mailbox(host);
+    let id = a
+        .enqueue_to_account(&account, b"offline via helper", None)
+        .await
+        .unwrap();
+    let d = a.delivery.lock().unwrap().message(id).unwrap().destinations[0].clone();
+    a.set_peer_mailbox(PeerMailboxPolicy {
+        send: true,
+        helper: c.user_id(),
+        correspondents: vec![b.user_id()],
+        ..Default::default()
+    });
+    assert!(a.try_peer_deposit(&d).await.is_none());
+    b.fetch_peer_mail(&a.user_id()).await.expect("grant");
+    a.set_peer_mailbox(Default::default());
+    assert!(a.try_peer_deposit(&d).await.is_none());
+    a.set_peer_mailbox(PeerMailboxPolicy {
+        send: true,
+        helper: c.user_id(),
+        correspondents: vec![b.user_id()],
+        ..Default::default()
+    });
+    a.flush_delivery(id).await;
+    assert_eq!(a.delivery_status(id), Some(DeliveryStatus::Awaiting));
+    let count = || {
+        c.storage
+            .database()
+            .read(|cx| {
+                Ok(cx.query_row(
+                    "SELECT count(*) FROM client_envelope WHERE length(body)>0",
+                    [],
+                    |r| r.get::<_, i64>(0),
+                )?)
+            })
+            .unwrap()
+    };
+    assert_eq!(count(), 1);
+    a.try_peer_deposit(&d).await.expect("idempotent deposit");
+    assert_eq!(count(), 1);
+    assert!(!c.log.lock().unwrap().has(&d.event.id).unwrap());
+    let sender = a.user_id();
+    drop(a);
+    b.set_peer_mailbox(Default::default());
+    assert!(b.fetch_peer_mail(&sender).await.is_none());
+    assert_eq!(count(), 1);
+    b.set_peer_mailbox(receive);
+    b.fetch_peer_mail(&sender).await.expect("fetch");
+    assert_eq!(inbox.try_recv().unwrap().text, b"offline via helper");
+    assert_eq!(count(), 0);
+    b.fetch_peer_mail(&sender).await.unwrap();
+    assert!(inbox.try_recv().is_err());
+    task.abort();
+}

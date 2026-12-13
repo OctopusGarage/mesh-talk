@@ -16,6 +16,12 @@ the regression as the new rule.
 
 ## Verify publication across filesystem and database commits
 
+An attachment card proves the reference was captured. Require independent
+evidence for retained bytes, observed replicas and inclusion in a completed
+backup. Verify a missing source and an equal-size wrong import after clearing
+history. The [Favorites owner](favorites.md#lifetime-and-files) exercises these
+boundaries in `retained_copy_retries_verify_bytes_enforce_budget_and_survive_migration`.
+
 A saved path is evidence of a specific publication. When a confirmed overwrite
 and its database receipt have different commit boundaries, exercise process
 exit on each side of the filesystem operation with an identical file already
@@ -1716,7 +1722,10 @@ untagged sequence. Freeze the previous writer's bytes independently of the new
 struct and reopen an encrypted log with both generations. Verify pending
 transactions, explicit modes, rejection of malformed records and unchanged
 bytes after read-only replay. The delivery store owns this regression in
-`legacy_file_cards_reopen_without_rewriting_the_outbox`.
+`legacy_file_cards_reopen_without_rewriting_the_outbox`. Keep extensions
+after the entire legacy record, including any optional suffix. For encrypted
+backup receipts, `backup_status_is_private_durable_and_reports_corruption_without_changing_the_key`
+covers both aggregate-only and per-file records.
 
 Before replacing an installed application, fetch and compare the intended source
 base with the current integration branch and inspect persisted schema compatibility.
@@ -2023,6 +2032,12 @@ existing frame, file, count, depth and byte limits. Preserve exact account/devic
 bindings and path/consent checks. Display metadata and frontend validation are
 not authorization. Bound queues and retained retry state as well as active work;
 do not remove backpressure to make a benchmark look faster.
+
+When distributing temporary media keys, check which recorded envelopes
+become readable if a long-term device key leaks later. Expiry limits delivery
+and cannot erase a retained ciphertext. The shared-route audio owner wraps
+keys before signaling. Exercise wrong-recipient, changed-scope and retirement
+cases in `groupVoiceDistribution.test.ts` and `groupVoiceFanout.test.ts`.
 
 Presentation classifiers shared with history/IPC consumers must tolerate absent
 legacy fields before calling string methods. A frontend static type does not
@@ -2608,6 +2623,13 @@ can exhaust its budget before any decode or geometry observation. The
 preparation before releasing media and checks an absent row through a snapshot-only
 observer; retain its exact geometry and cache assertions. Keep independent
 negative controls outside the journey's active retention window.
+For staged media, matching final frame sizes can hide a discarded loading
+surface or a blank frame. The [image receipt fixture](../frontend/e2e/image-receiving.spec.ts)
+holds the read and decode separately. Check continuity across both boundaries,
+then compare the first and cached opens and the number of original reads.
+Exercise geometry retention independently of pixel readiness. The
+[preview tests](../frontend/src/features/chat/MediaPreview.test.ts) replace an
+expired URL and require the same frame while the new image is still disabled.
 DOMRect measurements are floating-point values. Preserve required dimensions and
 row stability with explicit subpixel comparison precision rather than exact
 numeric equality; do not widen the visible layout allowance or readiness deadline.
@@ -2630,6 +2652,9 @@ Shared audit helpers must make teardown explicit when a later assertion still
 needs the open menu; preserve default cleanup for other callers. The
 [focus owner](module-boundaries.md#dialog-focus-ownership) retains real keyboard
 navigation and activation controls in both themes.
+Verify the computed vertical overscroll policy on the actual scroller, as in
+the [profile and settings checks](../frontend/e2e/ui-audit-dialogs.spec.ts).
+`contain` blocks scroll chaining but still permits local rubber-banding.
 For dialogs with an independently scrolling body, keep the frame outside the scroll
 chain. When a shortcut expands a section, reveal it inside the body after layout.
 Check that its controls and the dialog close button are simultaneously reachable.
@@ -3263,6 +3288,14 @@ in a scheduler-local slot may remain unavailable to other workers. Keep startup
 readiness separate from the measured held-work progress condition.
 
 ### Bounded diagnostics and reproducible evidence
+
+When projecting a document into a short UI summary, bound the source at
+ingress, select the intended section, then apply the display budget to
+complete items. Test a preamble longer than the entire display budget,
+missing or ambiguous boundaries and a wrapped final item. The
+[update notes owner](../src-tauri/src/updates/notes.rs) exercises these
+cases against the release template. The [About panel tests](../frontend/src/features/chat/UpdatePanel.test.ts)
+check that collapsing ordinary items keeps upgrade notices visible.
 
 A deadlock regression must not hang its own runner: bound coordination, arrange
 fixture release even when assertions fail, and use an isolated process with an

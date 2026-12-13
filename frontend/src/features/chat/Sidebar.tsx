@@ -6,7 +6,7 @@ import { useGroupControlOperation } from "./useGroupControlOperation";
 import { canManageChannel } from "./channelPermissions";
 import { FavoritesDialog } from "./favorites/FavoritesDialog";
 import { useEffect, useMemo, useState } from "react";
-import { Network, Radar, Wifi, WifiOff, X } from "lucide-react";
+import { ChevronRight, Network, Radar, Wifi, WifiOff, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -29,12 +29,13 @@ import { useContactPolicy } from "@/store/contactPolicy";
 import { ProfileDialog } from "./ProfileDialog";
 import { useAuth } from "@/store/auth";
 import { chat, diag } from "@/lib/api";
-import { useChat } from "@/store/chat";
+import { convKey, useChat } from "@/store/chat";
 import { usePrivacy } from "@/store/privacy";
 import { hasReconnectingPresence, usePresence } from "@/store/presence";
 import {
   conversationList,
-  onlineContactsFirst,
+  groupContacts,
+  type ConversationListRow,
   sidebarPeopleCounts,
 } from "./sidebar/conversationList";
 import { ConversationSection } from "./sidebar/ConversationSection";
@@ -58,10 +59,53 @@ function SectionLabel({
   action?: React.ReactNode;
 }) {
   return (
-    <div className="flex items-center justify-between px-2.5 pb-1.5 pt-4 text-[11px] font-semibold uppercase tracking-[0.11em] text-muted-foreground">
+    <div className="flex flex-wrap items-center justify-between gap-x-1 px-2.5 pb-1.5 pt-4 text-[11px] font-semibold uppercase tracking-[0.11em] text-muted-foreground">
       <span>{children}</span>
       {action}
     </div>
+  );
+}
+
+function OfflineContactsToggle({
+  rows,
+  expanded,
+  onToggle,
+}: {
+  rows: readonly ConversationListRow[];
+  expanded: boolean;
+  onToggle: () => void;
+}) {
+  const { t } = useTranslation();
+  const unread = useChat((s) => s.unread);
+  const count = useMemo(
+    () =>
+      expanded
+        ? 0
+        : rows.reduce((sum, row) => sum + (unread[convKey(row.conv)] ?? 0), 0),
+    [expanded, rows, unread],
+  );
+  return (
+    <button
+      type="button"
+      data-testid="offline-contacts-toggle"
+      aria-expanded={expanded}
+      onClick={onToggle}
+      className="-my-1.5 flex min-h-8 items-center gap-1 rounded-md px-1 text-xs font-medium normal-case tracking-normal hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [@media(hover:none)]:min-h-11"
+    >
+      <ChevronRight
+        aria-hidden="true"
+        className={cn("size-3.5", expanded && "rotate-90")}
+      />
+      {t("presence.offline")} {rows.length}
+      {count > 0 && (
+        <span
+          aria-label={t("conversation.unreadSummary", { count })}
+          className="rounded-full bg-primary px-1.5 text-[11px] text-primary-foreground"
+        >
+          {count > 999 ? "999+" : count}
+        </span>
+      )}
+    </button>
   );
 }
 
@@ -77,7 +121,8 @@ export function Sidebar() {
   const policyError = useContactPolicy((s) => s.error);
   const owner = useAuth((s) => s.user?.id);
   const generation = useAuth((s) => s.generation);
-  const favoritesScope = useChat((s) => `${s.runEpoch}:${s.identityEpoch}`);
+  const runtime = useChat((s) => `${s.runEpoch}:${s.identityEpoch}`);
+  const sessionScope = `${owner}:${generation}:${runtime}`;
   const invisible = usePrivacy((s) =>
     s.owner === owner && s.loaded ? s.snapshot?.invisible : undefined,
   );
@@ -228,17 +273,20 @@ export function Sidebar() {
     channelRows,
     hiddenChannels,
     previousAccountRows,
-    listSize,
+    listSize: totalRows,
   } = useMemo(
     () =>
       conversationList(accounts, channels, favorites, t, myAccountId, ready),
     [accounts, channels, favorites, t, ready, myAccountId],
   );
-  const accountRows = useMemo(
-    () => onlineContactsFirst(sourceAccountRows, presenceMap),
-    [sourceAccountRows, presenceMap],
+  const [expandedScope, setExpandedScope] = useState<string | null>(null);
+  const showOffline = expandedScope === sessionScope;
+  const { visible: accountRows, folded } = useMemo(
+    () => groupContacts(sourceAccountRows, presenceMap, showOffline),
+    [sourceAccountRows, presenceMap, showOffline],
   );
   const pinnedCount = pinnedRows.length;
+  const listSize = showOffline ? totalRows : totalRows - folded.length;
   const {
     attachNav,
     navScrollParent,
@@ -281,10 +329,10 @@ export function Sidebar() {
         <div
           className={owner ? "grid grid-cols-[auto_minmax(0,1fr)]" : undefined}
         >
-          <FavoritesDialog key={`${owner}:${generation}:${favoritesScope}`} />
+          <FavoritesDialog key={sessionScope} />
           {owner && (
             <DriveDialog
-              key={`drive-${owner}:${generation}:${favoritesScope}`}
+              key={`drive-${sessionScope}`}
               owner={owner}
               accounts={accounts}
               channels={channels}
@@ -314,7 +362,21 @@ export function Sidebar() {
           </>
         )}
 
-        <SectionLabel>{t("sidebar.directMessages")}</SectionLabel>
+        <SectionLabel
+          action={
+            folded.length > 0 && (
+              <OfflineContactsToggle
+                rows={folded}
+                expanded={showOffline}
+                onToggle={() =>
+                  setExpandedScope(showOffline ? null : sessionScope)
+                }
+              />
+            )
+          }
+        >
+          {t("sidebar.directMessages")}
+        </SectionLabel>
         {!policyLoaded && (
           <div
             className="px-2.5 py-2 text-xs text-muted-foreground"
@@ -421,10 +483,7 @@ export function Sidebar() {
         className="sidebar-tools grid min-w-0 grid-cols-2 gap-1 border-t px-2 py-1.5"
         aria-label={t("redesign.tools")}
       >
-        <UnreadMessages
-          compact
-          key={`${owner}:${generation}:${favoritesScope}`}
-        />
+        <UnreadMessages compact key={sessionScope} />
         <FilesTray navigation compact />
       </div>
 

@@ -108,7 +108,7 @@ pub(in crate::node) struct ChunkIds<'a> {
     headers: FileHeaders<'a>,
 }
 
-pub(super) struct PlaintextChunks<'a> {
+pub(in crate::node) struct PlaintextChunks<'a> {
     node: &'a Node,
     manifest: &'a crate::file::AnyManifest,
     ids: ChunkIds<'a>,
@@ -118,7 +118,7 @@ pub(super) struct PlaintextChunks<'a> {
 }
 
 impl<'a> PlaintextChunks<'a> {
-    pub(super) fn new(
+    pub(in crate::node) fn new(
         node: &'a Node,
         manifest: &'a crate::file::AnyManifest,
     ) -> Result<Self, NodeError> {
@@ -143,7 +143,7 @@ impl<'a> PlaintextChunks<'a> {
 
     /// Encryption consumes the declared length. Verify EOF/checksum before its
     /// prepared ciphertext can be published, including the empty-file chunk.
-    pub(super) fn finish(&mut self) -> std::io::Result<()> {
+    pub(in crate::node) fn finish(&mut self) -> std::io::Result<()> {
         if self.read(&mut [0])? != 0 {
             return Err(std::io::Error::other("file size mismatch"));
         }

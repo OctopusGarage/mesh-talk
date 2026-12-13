@@ -14,7 +14,7 @@ receive settings](post-offices.md) and [recipient confirmation](delivery.md).
 ## Use an existing reachable path
 
 1. Set up the routed network outside Mesh-Talk, such as Tailscale or EasyTier.
-2. Open **More → Settings → Network & delivery**.
+2. Open **More → Settings → Discovery & connections**.
 3. Choose **Device discovery scope → Local and routed networks**. Mesh-Talk can use supported local Tailscale and EasyTier inventories when available.
 4. If discovery is unavailable, choose **Add device address…** and supply the reachable remote endpoint. An IP address or hostname uses the default discovery port. For a custom discovery port, append it as `host:port`, or use `[IPv6]:port` for an IPv6 address. A sent query still needs a valid reply before the device appears.
 5. Check **More → Connection** to distinguish discovery from an established connection.

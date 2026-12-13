@@ -209,6 +209,9 @@ Identify local development builds explicitly before replacing an installed relea
   frontend private metadata is versionless and Tauri inherits Cargo. Never broadly replace
   matching dependency, fixture, history, wire or schema versions. Keep source builds `BASE-dev`,
   Nightlies `BASE-nightly.RUN.ATTEMPT`, official tagged builds `BASE`, and standard SemVer ordering.
+- For release copy, follow the [editor prompt](docs/evals/prompts/release-notes.md)
+  and [preview checks](docs/evals/README.md#release-notes). Keep version-specific
+  copy in `CHANGELOG.md` and shared presentation in `.github/release-notes.md`.
 - Version/changelog preparation and next-development-target changes use reviewed PRs. Ordinary main
   pushes must not create automatic release proposals or commit-derived product notes. Stable publication
   remains explicit through the existing verified tagged-release workflow; no direct main push,

@@ -34,12 +34,38 @@ withholds that member's content and file access; other messages and personal not
 remain. `View original` uses the exact namespace, conversation and message ID;
 unavailable originals never fall back to matching text or timestamps.
 
-Already available authorized attachment bytes up to 64 MiB per file can be copied
-to an independent encrypted favorites media store. Unavailable or larger files
-retain their file cards; a card does not promise retained bytes. Collection does
-not grant transfer consent. File access requires a live unexpired favorite
-reference; removing the last reference permits cleanup. Account-data deletion
-removes the collection with the account's other local encrypted data.
+Saving the message and retaining its file are separate outcomes. The receipt
+lists each attachment individually. Missing content keeps a card without
+granting transfer consent. Local read, verification, quota and write errors fail
+the attempted copy. Retry reads authorized local data. Import accepts a regular
+file only when its size and SHA-256 match the original manifest or the encrypted
+local binding retained at capture. Older cards without trusted checksums cannot
+authorize imports by filename. Protected or explicitly expired members remain
+ineligible. Removing the final live reference allows reclamation.
+
+The ordinary transfer limit (64 GiB) applies to retention. The 64 MiB in-memory
+limit still applies to preview. The Core streams through the existing authenticated
+media writer, verifies the staged ciphertext, rechecks the source and desktop
+authorization and publishes before journal success. A cancelled or rejected
+selection cannot expose a partial entry. Normal availability checks validate the
+header and length. Explicit integrity checks, reading, export, migration and backup authenticate contents.
+
+The account profile owns the journal, keys, encrypted bindings, capacity setting
+and volume selection. Only ciphertext moves into a private directory on the
+selected volume. Migration checks its marker, authenticates every copied file,
+then validates the inventory revision and source and destination stamps before
+committing the pointer. Old payload cleanup is best effort after publication.
+An offline or replaced volume must not trigger a new store or locator deletion.
+Keep the original profile and the selected disk together. A moved directory
+alone cannot restore an account. A crash can leave unpublished encrypted files.
+
+The optional budget counts logical bytes once per retained file ID. Lowering it
+never evicts files. The owner checks available disk space separately. An
+account-local index of up to 4,096 recent digests can reuse verified immutable
+ciphertext via hard links within the managed store. Encrypted bindings retain
+the original authentication context. Independent writes remain valid when
+linking is unavailable. No links point to a user's downloaded file. Logical
+usage can differ from physical disk allocation.
 
 Attachment discovery filters live, missing, size-bounded file candidates before
 canonical source protection checks. Unrelated metadata lookups and empty queues
@@ -58,9 +84,8 @@ tombstones. Restore retains the account identity, generates a fresh device, and
 re-encrypts the collection and retained files under the new local password.
 Expired message content and file access stay unavailable, and removal records
 continue to reject stale edits within the same generation. Retained files remain
-subject to live references and the 64 MiB per-file bound; missing bytes stay
-card-only and are counted separately in the preview. Ordinary media and retained
-Favorite files share the archive's aggregate media budget. Restore also supports
+subject to live references and the 8 GiB total archive limit. Missing bytes stay
+card-only and are counted separately in the preview. The storage view only reports coverage from a successfully recorded local or Drive backup. Older receipts have unknown coverage. The archive may subsequently have been deleted. Restore also supports
 the early schema-4 Favorites format. Archives created before Favorites support
 contain no collection records. See [snapshot compatibility](backup-recovery.md#snapshot-compatibility).
 
@@ -74,6 +99,14 @@ Pages are bounded to eight records, with 16 KiB chunks and a 256 KiB record limi
 Whole-exchange deadlines reuse the existing history/file budgets; per-chunk
 timeouts do not replace them. Unchanged journals use a digest response, and file
 transfers run separately through the existing bounded fair attachment workers.
+
+A sender can announce a locally authenticated checksum immediately. Files
+without that binding require a complete authenticated read before the first
+frame. Only the first frame gets an additional startup allowance of one second
+per 512 KiB (up to 120 seconds) plus one second per full 16 MiB. Both peers
+verify the streamed bytes before completion. A successful verified pull records
+the source device for this session only. This count is a lower bound on observed
+sources and cannot establish current availability or backup coverage.
 
 Both devices must allow **Message history** to exchange collection content,
 including title, description, message notes and removal records. Both must also

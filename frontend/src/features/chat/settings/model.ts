@@ -5,48 +5,133 @@ export const SETTINGS_GROUPS = [
     categories: ["general", "appearance", "notifications", "shortcuts"],
   },
   { id: "privacyData", categories: ["privacy", "files", "history"] },
-  { id: "connectionExtensions", categories: ["connection", "integrations"] },
+  {
+    id: "connectionExtensions",
+    categories: ["connection", "delivery", "assistance", "integrations"],
+  },
 ] as const;
 export type SettingsCategory =
   (typeof SETTINGS_GROUPS)[number]["categories"][number];
 export const SETTINGS_CATEGORIES: readonly SettingsCategory[] =
   SETTINGS_GROUPS.flatMap((group) => [...group.categories]);
 
-const CONTROL_CATEGORIES: Record<string, SettingsCategory> = {
-  "setting-language": "appearance",
-  "setting-wallpaper": "appearance",
-  "setting-launch-at-login": "general",
-  "setting-close-to-tray": "general",
-  "setting-screenshot-capture": "shortcuts",
-  "setting-screenshot-hidden": "shortcuts",
-  "setting-screenshot-global": "shortcuts",
-  "setting-notifications": "notifications",
-  "setting-notification-preview": "notifications",
-  "setting-calls": "notifications",
-  "setting-ringtone": "notifications",
-  "setting-media-device-check": "notifications",
-  "setting-privacy-level": "privacy",
-  "setting-auto-lock": "privacy",
-  "setting-lock-when-hidden": "privacy",
-  "setting-confirm-copy": "privacy",
-  "setting-clipboard-clear": "privacy",
-  "setting-stay-signed-in": "privacy",
-  "setting-download-folder": "files",
-  "setting-retention": "history",
-  "setting-discovery-scope": "connection",
-  "setting-bridge-discovery": "connection",
-  "setting-origin-sharing": "connection",
-  "setting-post-office": "connection",
-  "setting-bridge-hub": "connection",
-  "setting-local-agent-access": "integrations",
+/** Search only translated labels. Never mount a page or inspect account values to build results. */
+export const SETTINGS_CONTROLS: Record<
+  SettingsCategory,
+  Record<string, string>
+> = {
+  general: {
+    "setting-launch-at-login": "settings.launchAtLogin",
+    "setting-close-to-tray": "settings.closeToTray",
+  },
+  appearance: {
+    "setting-language": "settings.language",
+    "setting-theme": "settings.theme",
+    "setting-wallpaper": "redesign.wallpaper",
+    "setting-app-icon": "settings.appIcon",
+    "setting-chat-layout": "settings.chatLayout.title",
+  },
+  notifications: {
+    "setting-notifications": "settings.notifications",
+    "setting-notification-preview": "settings.notificationPreview",
+    "setting-calls": "settings.calls",
+    "setting-ringtone": "settings.ringtone",
+    "setting-media-device-check": "mediaCheck.title",
+  },
+  shortcuts: {
+    "setting-screenshot-capture": "screenshot.now",
+    "setting-screenshot-hidden": "screenshot.hidden",
+    "setting-screenshot-global": "screenshot.shortcuts.globalTitle",
+  },
+  privacy: {
+    "setting-privacy-level": "settings.privacyLevel",
+    "setting-auto-lock": "settings.autoLock",
+    "setting-lock-when-hidden": "settings.lockWhenHidden",
+    "setting-stay-signed-in": "settings.staySignedIn",
+    "setting-startup-verification": "settings.startupVerification",
+    "setting-authenticator": "totp.title",
+    "setting-confirm-copy": "settings.confirmCopy",
+    "setting-clipboard-clear": "settings.clipboardClear",
+    "setting-hidden-contacts": "contactVisibility.title",
+  },
+  files: {
+    "setting-attachment-receive": "files.globalReceiveMode",
+    "setting-download-folder": "settings.downloadFolder",
+  },
+  history: {
+    "setting-retention": "settings.retention",
+    "setting-backup": "recovery.createBackup",
+  },
+  connection: {
+    "invisible-switch": "privacy.title",
+    "contacts-only-switch": "privacy.contactsOnly",
+    "setting-discovery-scope": "settings.discoveryScope",
+    "setting-discovery-port": "settings.discoveryPort",
+    "setting-bridge-discovery": "settings.bridgeDiscovery",
+    "setting-origin-sharing": "settings.originSharing",
+  },
+  delivery: {
+    "setting-post-office": "settings.postOffice",
+    "setting-post-office-send": "settings.postOfficeSend",
+    "setting-post-office-receive": "settings.postOfficeReceive",
+    "setting-bridge-hub": "settings.bridgeHub",
+    "setting-mailbox-send": "settings.mailbox.send",
+    "setting-mailbox-receive": "settings.mailbox.receive",
+    "setting-assistance-receive_messages": "settings.assist.receive_messages",
+    "setting-assistance-receive_files": "settings.assist.receive_files",
+    "setting-assistance-receive_calls": "settings.assist.receive_calls",
+  },
+  assistance: {
+    "setting-mailbox-host": "settings.mailbox.host",
+    "setting-assistance-enabled": "settings.assist.enabled",
+    "setting-assistance-messages": "settings.assist.messages",
+    "setting-assistance-files": "settings.assist.files",
+    "setting-assistance-sharers-only": "settings.assist.sharersOnly",
+    "setting-voice-relay": "settings.assist.calls",
+  },
+  integrations: {
+    "setting-local-agent-access": "agentAccess.title",
+  },
 };
+/** Additional labels lead to their owning editor, including nested choices. */
+export const SETTINGS_SUBITEMS: Record<string, string[]> = {
+  "setting-privacy-level": ["settings.sections.privacyPreset"],
+  "setting-chat-layout": [
+    "settings.chatLayout.side",
+    "settings.chatLayout.spacing",
+    "settings.chatLayout.size",
+  ],
+  "setting-discovery-scope": [
+    "settings.discoveryScopeLocal",
+    "settings.discoveryScopeRouted",
+  ],
+  "setting-bridge-discovery": ["settings.sections.crossNetwork"],
+  "setting-post-office": ["settings.sections.offlineDelivery"],
+  "setting-local-agent-access": [
+    "agentAccess.duration",
+    "agentAccess.conversations",
+    "agentAccess.activityTitle",
+    "agentAccess.setupTitle",
+  ],
+};
+export function appIconSurface(native: boolean, userAgent: string) {
+  if (!native) return null;
+  if (/Macintosh|Mac OS X/i.test(userAgent)) return "dock";
+  if (/Windows NT/i.test(userAgent)) return "shortcut";
+  if (/Linux/i.test(userAgent)) return "tray";
+  return null;
+}
+
 export function settingsCategoryForControl(
   controlId?: string,
 ): SettingsCategory | undefined {
-  return controlId &&
-    Object.prototype.hasOwnProperty.call(CONTROL_CATEGORIES, controlId)
-    ? CONTROL_CATEGORIES[controlId]
-    : undefined;
+  if (!controlId) return undefined;
+  return SETTINGS_CATEGORIES.find((category) =>
+    Object.prototype.hasOwnProperty.call(
+      SETTINGS_CONTROLS[category],
+      controlId,
+    ),
+  );
 }
 export type InactiveReason =
   | "loading"

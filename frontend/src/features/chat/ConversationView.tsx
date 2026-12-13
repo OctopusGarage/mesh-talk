@@ -1,3 +1,4 @@
+import { PANE_OVERSCROLL } from "@/lib/desktopScroll";
 import { useSettings } from "@/store/settings";
 import { InlineMediaScrollingContext } from "./inlineMediaScrolling";
 import {
@@ -831,7 +832,7 @@ export function ConversationView() {
               role="log"
               aria-live="off"
               aria-label={t("conversation.messageLog", { name: headerName })}
-              className="h-full py-3"
+              className={`h-full py-3 ${PANE_OVERSCROLL}`}
               // Keep a short conversation anchored to the bottom (just above the composer)
               // instead of floating at the top with a large empty gap below it.
               alignToBottom
@@ -1227,6 +1228,8 @@ export function ConversationView() {
           onExpiryDurationChange={isPersonal ? undefined : setExpiryDurationMs}
           screenshotAvailable={attachments.screenshotAvailable}
           stagedScreenshot={attachments.stagedScreenshot}
+          captureActive={attachments.captureActive}
+          onCaptureConsumed={attachments.consumeCapture}
           key={`${owner}:${authGeneration}:${key}`}
           protectionReset={
             protectionReset?.key === draftKey ? protectionReset : undefined
@@ -1257,8 +1260,8 @@ export function ConversationView() {
           replyTo={replyTo}
           replyAuthorName={replyTo ? replyAuthorName(replyTo) : undefined}
           prefill={prefill?.key === draftKey ? prefill : null}
-          onSendSticker={(id, fallback) => {
-            void sendSticker(id, fallback, expiresAtSend());
+          onSendSticker={(id, fallback, saved) => {
+            void sendSticker(id, fallback, expiresAtSend(), saved);
             setExpiryDurationMs(null);
           }}
           onCancelReply={() => setReply(null)}
@@ -1336,6 +1339,7 @@ export function ConversationView() {
       )}
       {attachments.cameraOpen && (
         <CameraCaptureDialog
+          allowVideo={attachments.cameraVideoAllowed}
           onCancel={attachments.cancelCamera}
           onConfirm={attachments.confirmCamera}
           onPickImage={() => {

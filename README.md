@@ -1,159 +1,130 @@
-# Mesh-Talk
+<p align="center">
+  <img src="src-tauri/icons/128x128.png" width="80" height="80" alt="">
+</p>
 
-**Open-source, decentralized desktop messaging for local-first teams.**
+<h1 align="center">Mesh-Talk</h1>
 
-Mesh-Talk is a cross-platform messenger for **macOS, Windows, and Linux** that
-prioritizes direct peer communication, end-to-end encryption, and resilience
-without a mandatory central server.
+<p align="center">
+  <strong>Chat and share files on your local network, even when the internet goes down.</strong>
+</p>
 
-[![Release](https://img.shields.io/github/v/release/OctopusGarage/mesh-talk?sort=semver)](https://github.com/OctopusGarage/mesh-talk/releases)
-[![CI](https://github.com/OctopusGarage/mesh-talk/actions/workflows/ci.yml/badge.svg)](https://github.com/OctopusGarage/mesh-talk/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-287260.svg)](LICENSE)
-[![Platform: macOS | Windows | Linux](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-000000?logo=linux&logoColor=white)](#install)
+<p align="center">
+  <a href="https://github.com/OctopusGarage/mesh-talk/releases/latest"><strong>Download Mesh-Talk</strong></a>
+  &nbsp; · &nbsp; <a href="docs/help/README.md">User guide</a>
+  &nbsp; · &nbsp; <a href="https://octopusgarage.github.io/mesh-talk/">Website</a>
+  &nbsp; · &nbsp; <a href="#build-from-source">Build from source</a>
+</p>
 
-[Project site](https://octopusgarage.github.io/mesh-talk/) ·
-[Download](https://github.com/OctopusGarage/mesh-talk/releases) ·
-[User guide](docs/help/README.md) ·
-[Marketplace](https://octopusgarage.github.io/marketplace/) ·
-[Technical documentation](docs/README.md)
+Mesh-Talk is an open-source, decentralized LAN messenger for **macOS, Windows and Linux**.
+On a LAN where devices can reach each other, direct messages, group chats and file
+sharing are end-to-end encrypted by default. No internet connection or central
+server is required. Across subnets or offices, Mesh-Talk uses existing network
+routes or a trusted bridge over a reachable path.
 
 <p align="center">
   <a href="site/screenshots/app-conversations@2x.webp">
-    <img src="site/screenshots/app-conversations@2x.webp" width="860"
-         alt="Mesh-Talk showing a group conversation, contact list and message composer">
+    <img src="site/screenshots/app-conversations@2x.webp" width="900" alt="Mesh-Talk desktop app showing demo data with contacts on the left and a group conversation and message composer on the right">
   </a>
 </p>
-<p align="center"><sub>Default desktop appearance · Demo data. Click to open full resolution.</sub></p>
 
-## Quick Start (30 seconds)
-
-1. Install from [GitHub Releases](https://github.com/OctopusGarage/mesh-talk/releases).
-2. Create a local account on each device.
-3. Verify safety numbers before relying on contact identity.
-4. Start chatting on the same LAN, or configure routed/post-office paths.
-
-## Why Mesh-Talk
-
-- **No mandatory central messaging server** for same-LAN communication.
-- **End-to-end encrypted messaging and file transfer** with identity verification.
-- **Cross-network operation** through existing routes or trusted post-office bridges.
-- **Offline delivery options** through eligible peer-operated post offices.
-- **Account-level multi-device sync** with explicit retention and availability boundaries.
-
-If you need a practical overview first, start with:
-[Offline office setup](docs/help/topics/offline-office.md) ·
-[Cross-network setup](docs/help/topics/routed-networks.md) ·
-[Post-office delivery](docs/help/topics/post-offices.md)
-
-## What You Can Do
-
-| Capability | What it gives you | Details |
-| --- | --- | --- |
-| Direct encrypted chat | One-to-one and group messaging across reachable peers | [Delivery model](docs/help/topics/delivery.md) |
-| Local-first file exchange | Encrypted file cards + content transfer with resume semantics | [Send files](docs/help/topics/send-files.md) |
-| Group history recovery | Returning members can recover retained history from authorized peers | [Group recovery](docs/help/topics/channels.md#share-retained-history) |
-| Identity assurance | Safety-number verification for contacts | [Privacy & verification](docs/help/topics/privacy.md) |
-| Local productivity features | Replies, reactions, mentions, favorites, search, drafts, mute controls | [User guide](docs/help/README.md) |
-| Optional calls (experimental) | Direct voice/video and group voice meetings across reachable sites (up to eight devices using shared routes, or four in WebRTC compatibility mode) | [Calls](docs/help/topics/calls.md) |
-| Scoped bot/agent sending | Local integrations can send to explicitly granted chats only | [Bot integrations](docs/bot-integrations.md) |
+<p align="center">
+  <a href="https://github.com/OctopusGarage/mesh-talk/releases"><img src="https://img.shields.io/github/v/release/OctopusGarage/mesh-talk?sort=semver&amp;style=flat-square&amp;color=16786c" alt="Latest release"></a>
+  <a href="https://github.com/OctopusGarage/mesh-talk/actions/workflows/ci.yml"><img src="https://github.com/OctopusGarage/mesh-talk/actions/workflows/ci.yml/badge.svg" alt="Build and test status"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-16786c?style=flat-square" alt="MIT license"></a>
+</p>
 
 ## Install
 
-1. Download your OS/CPU package from
-   [GitHub Releases](https://github.com/OctopusGarage/mesh-talk/releases).
-2. Install with the platform package below.
-3. Create a local account and verify contact safety numbers before relying on identity.
+Choose the [latest stable release](https://github.com/OctopusGarage/mesh-talk/releases/latest)
+for each computer's operating system and processor.
 
-| Platform | Install |
+| macOS | Windows | Linux |
+| --- | --- | --- |
+| Open the DMG and drag Mesh-Talk to Applications. | Run the EXE installer or deploy the MSI. | Install the DEB or RPM package, or run the AppImage. |
+
+[Verify a download](SECURITY.md#verifying-a-download) ·
+[Updates and release channels](docs/updates.md) ·
+[Choose an interface language](docs/help/topics/language.md)
+
+## Send your first message
+
+1. On each computer, open Mesh-Talk and choose [**Create identity**](docs/help/topics/first-run.md). Each person
+   creates a local account. Keep the password safe. There is no online password reset.
+2. Connect both computers to the same LAN. Open the other person's conversation
+   from the sidebar and choose **Verify contact**. Compare the full safety numbers
+   in person or over another trusted channel before marking the contact verified.
+3. Send a message. To try a file, open the paperclip menu and leave
+   **Encrypted transfer** selected. Ask the recipient to open the file.
+
+If the sidebar is empty, [check local discovery](docs/help/topics/find-people.md).
+If you are setting up an office, [test with the internet disconnected](docs/help/topics/offline-office.md).
+
+## When a teammate goes offline
+
+Imagine you post a drawing in a group. A colleague receives it, you close your
+laptop, and a third teammate comes online later. **Your colleague can supply
+the missing message** if they're reachable, authorized to share and still
+have the message and keys. The file can resume from an eligible source that
+still has the bytes, subject to the recipient's approval. A file card alone
+doesn't mean the download finished.
+
+[Group history recovery](docs/help/topics/channels.md#share-retained-history) ·
+[Resumable transfers](docs/help/topics/send-files.md) ·
+[Message status](docs/help/topics/delivery.md)
+
+| When you need to… | How it works |
 | --- | --- |
-| macOS | Open the DMG and drag Mesh-Talk to Applications. |
-| Windows | Run the EXE installer, or use the MSI for managed installation. |
-| Linux | Install DEB/RPM or run the AppImage. |
+| [Reach another office](docs/help/topics/routed-networks.md) | Use an existing route or opt into a trusted post-office bridge. Mesh-Talk cannot create a VPN or make an unreachable network reachable. |
+| [Leave a message for later](docs/help/topics/post-offices.md) | An optional peer-operated post office can hold recipient-encrypted messages for up to 30 days, subject to capacity. The recipient must reach it before the copy expires. Storage alone does not confirm delivery. |
+| [Use a second computer](docs/help/topics/link-devices.md) | Link the device and choose what to sync. History and attachments require an eligible direct connection to a linked device that still has the data. Post offices can't replace that source. |
 
-Release assets include checksums, signatures, and provenance notes. Use
-[install and update guide](docs/updates.md) for detailed platform behavior,
-channels (Stable/Nightly), and troubleshooting.
+## In a conversation
 
-Interface languages include English, Spanish, Portuguese, Japanese, Korean,
-Simplified Chinese, Traditional Chinese, and Cantonese. Change language in
-**Settings → Appearance & language → Language**. See
-[language preferences](docs/help/topics/language.md).
-
-## Operational Model (Important)
-
-Mesh-Talk is designed around explicit network and retention boundaries:
-
-- **Same LAN:** automatic signed multicast discovery + direct encrypted links.
-- **Different LANs:** reachable routed paths or opt-in post-office bridge setup.
-- **Recipient offline:** eligible post offices can hold encrypted events
-  (capacity-limited, up to 30 days).
-- **Group recovery:** requires another authorized member with sharing enabled and
-  retained required data/keys.
-- **Account sync:** requires reachable eligible source device and retained source data;
-  relay custody is not a substitute for direct account sync.
-
-For diagrams and constraints, see
-[network topology guide](docs/network-topologies.md) and
-[network architecture baseline](docs/network-design-reference.md).
-
-## Security and Privacy
-
-Mesh-Talk uses per-device identities and authenticated encrypted transport:
-
-- Device identities: **Ed25519** (signing) + **X25519** (key agreement)
-- Transport: **Noise** authenticated encryption
-- Direct messaging: **Double Ratchet**
-- Channels: sender-key ratchet epochs on membership changes
-- Local data: encrypted at rest
-
-Read exact guarantees and limits in:
-[Security posture](docs/ARCHITECTURE.md#8-security-posture-summary) ·
-[Post-office metadata privacy](docs/post-office-metadata-privacy.md)
-
-## Automation and AI Integrations
-
-- Search the manual through the
-  [documentation MCP endpoint](tools/help/README.md).
-- Send messages from scoped local tooling via the
-  [MCP server/CLI integration](docs/bot-integrations.md).
-- Use the desktop loopback API for authorized assistant sending through your
-  unlocked local account: [Local agent access](docs/help/topics/local-agent-access.md).
-
-Messaging grants are scoped and do **not** expose chat history.
-
-## Screenshots
+- **Keep work together.** Reply, mention a teammate, search a conversation or
+  [save related messages with notes](docs/help/topics/favorites.md). You can
+  keep a separate copy of a favorite attachment before clearing the chat.
+- **Talk live.** Enable experimental [calling](docs/help/topics/calls.md) in settings
+  for direct voice and video calls or group voice. Calls need a live media path.
+  Group voice supports up to eight devices when everyone supports the updated
+  key exchange, or four in compatibility mode. Both limits include your device.
+- **Make it yours.** Save individual stickers or install themes, avatar libraries
+  and sticker packs from the [Marketplace](https://octopusgarage.github.io/marketplace/).
+  Installed packs work offline. [Create a pack](https://octopusgarage.github.io/marketplace/studio/)
+  or [host your own](docs/CUSTOMIZATION_PACKS.md).
 
 <p align="center">
-  <a href="site/screenshots/app-verification@2x.webp">
-    <img src="site/screenshots/app-verification@2x.webp" width="420"
-         alt="Mesh-Talk safety-number verification dialog">
-  </a>
-  <a href="site/screenshots/themes@2x.webp">
-    <img src="site/screenshots/themes@2x.webp" width="420"
-         alt="Mesh-Talk appearance settings with installable themes">
-  </a>
+  <a href="site/screenshots/app-verification@2x.webp"><img src="site/screenshots/app-verification.webp" width="48%" alt="Compare a contact’s safety numbers before verifying their identity"></a>
+  <a href="site/screenshots/themes@2x.webp"><img src="site/screenshots/themes.webp" width="48%" alt="Appearance settings with a choice of installed themes"></a>
 </p>
-<p align="center"><sub>Left: safety-number verification · Right: optional themes. Click to open full resolution.</sub></p>
 
-## Marketplace and Customization
+## Security and privacy
 
-Mesh-Talk supports optional customization packs (themes, avatar libraries,
-sticker packs), including offline use after installation.
+**Encryption protects message content. It does not hide every connection.**
+Direct peers and post offices can see the addresses of devices that connect
+to them. A relay can also observe timing and traffic volume. Public discovery
+can reveal your display name and device identity on the LAN.
 
-- Browse and install: [Marketplace](https://octopusgarage.github.io/marketplace/)
-- Build and validate packs in browser: [Pack Studio](https://octopusgarage.github.io/marketplace/studio/)
-- Pack format and hosting: [Customization packs guide](docs/CUSTOMIZATION_PACKS.md)
+Keep **Encrypted transfer** on for private files. If you explicitly choose
+**Unencrypted transfer**, network observers and post offices may read file
+contents and names. Local history is encrypted at rest, but files you export
+are readable at their destination.
 
-## Build from Source
+[Verify a contact](docs/help/topics/verify-contact.md) ·
+[Privacy controls](docs/privacy-controls.md) ·
+[Relay metadata](docs/post-office-metadata-privacy.md) ·
+[Known limitations and private reporting](SECURITY.md)
 
-Prerequisites:
+## Bots and local agents
 
-- Rust (stable)
-- Node.js 22.12+ with npm
-- Python 3.11+
-- GNU Make
-- Platform prerequisites from
-  [deployment guide](specifications/deployment_guide.md#prerequisites)
+[Search the manual through MCP](tools/help/README.md) without connecting to a
+chat account. To send messages, use a [scoped bot or MCP client](docs/bot-integrations.md)
+or grant a [local agent](docs/help/topics/local-agent-access.md) access to selected
+conversations on an unlocked desktop. Sending grants do not expose chat history.
+
+## Build from source
+
+Install stable Rust, Node.js 22.12+ with npm, Python 3.11+, GNU Make and the
+[platform prerequisites](specifications/deployment_guide.md#prerequisites).
 
 ```bash
 git clone https://github.com/OctopusGarage/mesh-talk.git
@@ -162,16 +133,15 @@ make dev
 make tauri-dev
 ```
 
-- `make dev` installs locked dependencies and contributor hooks.
-- `make tauri-dev` runs the desktop app in development mode.
-- `make tauri-build` creates production bundles under `target/release/bundle/`.
+`make dev` installs dependencies and contributor hooks. `make tauri-dev` starts the
+desktop app. To [package a build](specifications/deployment_guide.md), run
+`make tauri-build` and look in `target/release/bundle/`.
 
-For source packaging and release-specific behavior:
-[deployment guide](specifications/deployment_guide.md).
+<details>
+<summary><strong>Run a headless node</strong></summary>
 
-### Run headless node (optional)
-
-Before first launch, create a password file (private permissions recommended):
+Create a private password file at `~/.mesh-talk/alice/password` before the first
+launch. Restrict access to the user running the node.
 
 ```bash
 cargo run -p mesh-talk-core --bin mesh-talk-node -- \
@@ -180,47 +150,37 @@ cargo run -p mesh-talk-core --bin mesh-talk-node -- \
   --name Alice
 ```
 
-## Architecture at a Glance
+</details>
 
-Desktop app, headless node, and scoped local agents share the same UI-free Rust core.
-Optional post offices provide custody for offline recipients.
+<details>
+<summary><strong>Architecture and repository map</strong></summary>
 
-[![Architecture overview](docs/architecture-overview.svg)](docs/architecture-overview.svg)
+The desktop app and headless node share a Rust core. Devices discover each other
+through signed announcements on the LAN. Authorized peers synchronize
+signed, content-addressed events. Synchronization depends on retained data
+and available paths.
 
-Primary references:
+[![Desktop, headless node and optional post offices](docs/architecture-overview.svg)](docs/architecture-overview.svg)
 
-- [Architecture reference](docs/ARCHITECTURE.md)
-- [Communication channels](docs/communication-channels.md)
-- [Module boundaries](docs/module-boundaries.md)
-- [Domain glossary](CONTEXT.md)
-
-## Repository Layout
-
-| Path | Responsibility |
+| Source | Responsibility |
 | --- | --- |
-| `crates/mesh-talk-protocol/` | App-owned compatibility formats |
-| `crates/mesh-talk-core/` | UI-free protocol core + `mesh-talk-node` CLI |
-| `crates/mesh-talk-integrations/` | Scoped local messaging service + bot/admin CLI |
-| `crates/mesh-talk-mcp/` | MCP adapter for messaging tools |
-| `src-tauri/` | Desktop shell and IPC commands |
-| `frontend/` | React UI and Playwright tests |
-| `docs/`, `specifications/` | Architecture, operations, standards |
+| [Protocol](crates/mesh-talk-protocol/) | Wire formats and compatibility |
+| [Core](crates/mesh-talk-core/) | Identity, transport, encrypted messaging, sync and the node CLI |
+| [Integrations](crates/mesh-talk-integrations/) and [MCP](crates/mesh-talk-mcp/) | Scoped messaging grants, bot host and adapters |
+| [Desktop](src-tauri/) and [frontend](frontend/) | Tauri 2 shell, React UI and Playwright tests |
 
-## Develop and Validate
+[Architecture](docs/ARCHITECTURE.md) · [Network design](docs/network-design-reference.md) · [Network topologies](docs/network-topologies.md) ·
+[Communication channels](docs/communication-channels.md) · [Module boundaries](docs/module-boundaries.md) ·
+[Glossary](CONTEXT.md)
 
-Use focused checks while iterating; run broader gates before merge:
+</details>
 
-```bash
-make test                        # Rust workspace tests
-make e2e                         # Multi-process backend scenarios
-(cd frontend && npm run e2e)     # Playwright desktop UI scenarios
-./scripts/check-health.sh        # CI-equivalent health gate
-```
+## Contributing
 
-Contributor workflow and validation policy:
-[CONTRIBUTING.md](CONTRIBUTING.md) ·
-[Testing feedback loop](docs/testing-feedback-loop.md) ·
-[Repository documentation map](docs/README.md)
+Start with the [contributor guide](CONTRIBUTING.md) and the
+[documentation map](docs/README.md). Run `make test-plan` to see which tests
+your changes affect, then `make test-changed` to run them. See the
+[validation guide](docs/testing-feedback-loop.md) for broader checks.
 
 <details>
 <summary>Build, quality and security badges</summary>
@@ -241,8 +201,5 @@ Contributor workflow and validation policy:
 
 </details>
 
-## Community
-
-- Security reports: [SECURITY.md](SECURITY.md)
-- Conduct: [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
-- License: [MIT](LICENSE)
+[Roadmap](docs/roadmap.md) · [Code of conduct](CODE_OF_CONDUCT.md) ·
+[Report a vulnerability privately](SECURITY.md#reporting-a-vulnerability) · [MIT license](LICENSE)

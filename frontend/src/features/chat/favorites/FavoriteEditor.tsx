@@ -1,3 +1,6 @@
+import { FavoriteAttachment } from "./FavoriteAttachment";
+import { FavoritePages, FILE_PAGE } from "./FavoritePages";
+import { FavoriteProgress } from "./FavoriteProgress";
 import { useFavoriteClock } from "./useFavoriteClock";
 import { FavoriteMessageText } from "./FavoriteMessageText";
 import { useEffect, useRef, useState } from "react";
@@ -51,8 +54,12 @@ export function FavoriteEditor({
       mounted.current = false;
     };
   }, []);
+  const [offset, setOffset] = useState(0);
+  const [receipt, setReceipt] = useState<MessageFavorite | null>(null);
   const clock = useFavoriteClock(
-    draft.messages.map((message) => message.expiresAtMs),
+    receipt
+      ? receipt.messages.map((message) => message.expires_at_ms)
+      : draft.messages.map((message) => message.expiresAtMs),
     draft.messages.length > 0,
     lease.current,
   );
@@ -81,6 +88,8 @@ export function FavoriteEditor({
         // Preserve newly typed remarks on a concurrent duplicate. The next
         // explicit Save edits that item's existing revision with this draft.
         setAlreadySaved(true);
+      } else if (!existing && result.messages.some((message) => message.file)) {
+        setReceipt(result);
       } else onClose();
     } catch (e) {
       if (lease.current() && mounted.current) setError(errorMessage(e));
@@ -88,6 +97,48 @@ export function FavoriteEditor({
       if (lease.current() && mounted.current) setSaving(false);
     }
   };
+  if (receipt) {
+    const files = receipt.messages.filter((message) => message.file);
+    return (
+      <Dialog
+        open
+        onOpenChange={(open) => {
+          if (!open) onClose();
+        }}
+      >
+        <DialogContent className="max-w-2xl" data-testid="favorite-receipt">
+          <DialogHeader>
+            <DialogTitle>{t("messageFavorites.cardsSaved")}</DialogTitle>
+            <DialogDescription>
+              {t("messageFavorites.attachmentBackupHint")}
+            </DialogDescription>
+          </DialogHeader>
+          <div key={offset} className="max-h-[55dvh] space-y-2 overflow-y-auto">
+            {files
+              .slice(offset, offset + FILE_PAGE)
+              .map(
+                (message) =>
+                  message.file &&
+                  (message.expires_at_ms != null &&
+                  message.expires_at_ms <= clock ? (
+                    <p key={message.id}>
+                      {t("messageFavorites.status.expired")}
+                    </p>
+                  ) : (
+                    <FavoriteAttachment key={message.id} file={message.file} />
+                  )),
+              )}
+          </div>
+          <FavoritePages
+            total={files.length}
+            offset={offset}
+            change={setOffset}
+          />
+          <Button onClick={onClose}>{t("common.done")}</Button>
+        </DialogContent>
+      </Dialog>
+    );
+  }
   return (
     <Dialog
       open
@@ -203,6 +254,19 @@ export function FavoriteEditor({
               ))}
             </ol>
           </div>
+          {saving &&
+            !existing &&
+            draft.messages.some((message) => message.file) && (
+              <FavoriteProgress
+                files={draft.messages.flatMap((message) =>
+                  message.file &&
+                  message.file.fileConv &&
+                  (message.expiresAtMs == null || message.expiresAtMs > clock)
+                    ? [message.file]
+                    : [],
+                )}
+              />
+            )}
           {alreadySaved && (
             <p role="status" className="text-sm text-muted-foreground">
               {t("messageFavorites.alreadySaved")}

@@ -83,6 +83,26 @@ beforeEach(() => {
   useSettings.setState({ callsEnabled: false, ringtone: DEFAULT_RINGTONE });
 });
 
+it("restores local relay consent and protects a later withdrawal against stale reads", async () => {
+  invoke.mockResolvedValueOnce({ calls_enabled: true, voice_relay: "auto" });
+  await useSettings.getState().load();
+  expect(useSettings.getState().voiceRelay).toBe("auto");
+  let finish!: (v: unknown) => void;
+  invoke.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  const pending = useSettings.getState().load();
+  useSettings.getState().setCallsEnabled(true, "off");
+  finish({ calls_enabled: true, voice_relay: "always" });
+  await pending;
+  expect(useSettings.getState().voiceRelay).toBe("off");
+  useSettings.getState().setCallsEnabled(true, "always");
+  useSettings.getState().setOwner("bob");
+  expect(useSettings.getState().voiceRelay).toBe("off");
+});
+
 it("does not install an old owner's delayed settings", async () => {
   let finish!: (value: {
     calls_enabled: boolean;

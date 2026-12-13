@@ -549,10 +549,19 @@ impl Node {
         &self,
         conversation: &ConversationId,
     ) -> Result<bool, LogError> {
+        self.replica_for_peer(conversation, false)
+    }
+
+    fn replica_for_peer(
+        &self,
+        conversation: &ConversationId,
+        sibling: bool,
+    ) -> Result<bool, LogError> {
         let me = self.user_id();
         let book = self.channels.lock().expect("channels lock not poisoned");
         if book.state(conversation).is_some() {
-            return Ok(book.replica_enabled(*conversation, &me));
+            return Ok((sibling || self.network_assistance().shares_messages())
+                && book.replica_enabled(*conversation, &me));
         }
         drop(book);
         for scope in self.manifest_scopes(*conversation) {
@@ -740,6 +749,16 @@ impl GuardedSyncStore<'_> {
                         .map(|origin| (event.id, origin))
                 })
                 .collect();
+            if !self.node.network_assistance().receive_messages
+                && origins
+                    .values()
+                    .any(|source| source.via == super::reception_effects::ReceivedVia::Member)
+            {
+                self.denied = true;
+                return Some(Err(LogError::AdmissionRejected(
+                    "group member recovery disabled".into(),
+                )));
+            }
             // The proof itself and every committed ancestor have passed both the
             // event-log integrity check and the channel membership projection.
             let guard = self
@@ -1081,7 +1100,9 @@ impl GuardedSyncStore<'_> {
             .privacy
             .generation
             .load(std::sync::atomic::Ordering::SeqCst);
-        let sharing = self.node.shares_replica(conversation)?;
+        let sharing = self
+            .node
+            .replica_for_peer(conversation, self.node.certified_sibling(&self.peer))?;
         let established = self
             .node
             .channels
@@ -1233,7 +1254,11 @@ impl GuardedSyncStore<'_> {
                 allowed
             });
         }
-        if !self.inbound && !self.node.shares_replica(conversation)? {
+        if !self.inbound
+            && !self
+                .node
+                .replica_for_peer(conversation, self.node.certified_sibling(&self.peer))?
+        {
             // Share-off applies to outbound retries and explicit sends too.
             // Own records can advance only across parents the receiver already
             // has, or other eligible own records in this same ordered batch.
@@ -1309,7 +1334,11 @@ impl GuardedSyncStore<'_> {
         conversation: &ConversationId,
         payloads: bool,
     ) -> Result<Vec<Event>, LogError> {
-        if self.inbound && !self.node.shares_replica(conversation)? {
+        if self.inbound
+            && !self
+                .node
+                .replica_for_peer(conversation, self.node.certified_sibling(&self.peer))?
+        {
             return Ok(Vec::new());
         }
         let guard = self
@@ -1797,6 +1826,22 @@ impl SyncStore for GuardedSyncStore<'_> {
                 .lock()
                 .expect("channel membership commit lock")
         });
+        if !node.network_assistance().receive_messages
+            && node
+                .incoming_origin(&self.peer, &event)
+                .is_some_and(|source| source.via == super::reception_effects::ReceivedVia::Member)
+            && node
+                .channels
+                .lock()
+                .expect("channels lock")
+                .state(&event.conversation_id)
+                .is_some()
+        {
+            self.denied = true;
+            return Err(LogError::AdmissionRejected(
+                "group member recovery disabled".into(),
+            ));
+        }
         if let Some(result) = self.stage_uninvited_channel(&event) {
             return result;
         }
@@ -1807,6 +1852,27 @@ impl SyncStore for GuardedSyncStore<'_> {
                 .expect("files lock not poisoned")
                 .contains_file(event.conversation_id)?
         };
+        if known_file
+            && !node.network_assistance().receive_files
+            && node
+                .incoming_origin(&self.peer, &event)
+                .is_some_and(|source| source.via == super::reception_effects::ReceivedVia::Member)
+        {
+            for scope in node.manifest_scopes(event.conversation_id) {
+                if node
+                    .channels
+                    .lock()
+                    .expect("channels lock")
+                    .state(&scope?.parent)
+                    .is_some()
+                {
+                    self.denied = true;
+                    return Err(LogError::AdmissionRejected(
+                        "group attachment recovery disabled".into(),
+                    ));
+                }
+            }
+        }
         let personal_author = (!known_file
             && matches!(event.kind, EventKind::Message | EventKind::FileManifest))
         .then(|| self.node.historical_author(event.author.ed25519_pub()))

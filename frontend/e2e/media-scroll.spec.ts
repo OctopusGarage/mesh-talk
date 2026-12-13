@@ -175,6 +175,7 @@ test("scrolling away and returning to latest reuses media without changing row h
     });
   await expect(row.getByRole("status")).toBeVisible();
   await waitForLiveEdge();
+  await expect(log).toHaveCSS("overscroll-behavior-y", "none");
   await expect(row).toBeInViewport();
   await releaseImages(page);
   // Decode and layout belong to the same mounted row. The virtualizer can

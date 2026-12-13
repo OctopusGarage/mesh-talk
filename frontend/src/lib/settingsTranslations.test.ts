@@ -1,3 +1,8 @@
+import {
+  SETTINGS_CATEGORIES as categoryKeys,
+  SETTINGS_CONTROLS,
+  SETTINGS_SUBITEMS,
+} from "../features/chat/settings/model";
 import { createInstance } from "i18next";
 import { describe, expect, it } from "vitest";
 
@@ -5,18 +10,6 @@ const locales = import.meta.glob<Record<string, unknown>>("../locales/*.json", {
   eager: true,
   import: "default",
 });
-const categoryKeys = [
-  "general",
-  "appearance",
-  "notifications",
-  "shortcuts",
-  "connection",
-  "privacy",
-  "integrations",
-  "files",
-  "history",
-];
-
 describe("settings translations", () => {
   for (const [path, locale] of Object.entries(locales)) {
     it(`provides all settings categories in ${path}`, async () => {
@@ -28,6 +21,17 @@ describe("settings translations", () => {
       });
       const categories = i18n.t("settings.categories", { returnObjects: true });
       expect(Object.keys(categories).sort()).toEqual([...categoryKeys].sort());
+      for (const key of [
+        "settings.search",
+        "settings.noMatches",
+        ...Object.values(SETTINGS_CONTROLS).flatMap((group) =>
+          Object.values(group),
+        ),
+        ...Object.values(SETTINGS_SUBITEMS).flat(),
+      ]) {
+        expect(i18n.exists(key), key).toBe(true);
+        expect(i18n.t(key).trim()).not.toBe("");
+      }
       for (const key of categoryKeys) {
         expect(i18n.exists(`settings.categories.${key}`)).toBe(true);
         expect(i18n.t(`settings.categories.${key}`).trim()).not.toBe("");
