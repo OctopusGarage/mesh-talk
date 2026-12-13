@@ -143,3 +143,25 @@ it.each(["quota", "lost microphone", "cancel", "stalled stop"] as const)(
     expect(vi.getTimerCount()).toBe(0);
   },
 );
+
+it("does not request the microphone for an already cancelled clip", async () => {
+  const f = setup();
+  f.controller.abort();
+  expect(await f.record()).toBeNull();
+  expect(f.request).not.toHaveBeenCalled();
+});
+
+it.each(["camera", "microphone"] as const)(
+  "rejects an ended %s before recording",
+  async (device) => {
+    const f = setup();
+    Object.assign(device === "camera" ? f.camera : f.mic, {
+      readyState: "ended",
+    });
+    await expect(f.record()).rejects.toMatchObject({
+      name: "NotReadableError",
+    });
+    expect(f.mic.stop).toHaveBeenCalledOnce();
+    expect(f.start).not.toHaveBeenCalled();
+  },
+);

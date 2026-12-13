@@ -4,7 +4,11 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { VirtuosoHandle } from "react-virtuoso";
 import type { ChatMessage } from "@/store/chat";
-import { rememberDecodedImage } from "./inlineMediaScrolling";
+import {
+  rememberDecodedImage,
+  decodedImageFor,
+  forgetDecodedImage,
+} from "./inlineMediaScrolling";
 import { encodeStickerMediaName } from "@/lib/stickerMedia";
 import {
   estimateMessageRowHeights,
@@ -1692,3 +1696,22 @@ it.each([false, true])(
     }
   },
 );
+
+it("evicts old image frames and preserves a replacement when an older URL expires", () => {
+  const remember = (id: number, url = "blob:" + id) =>
+    rememberDecodedImage({
+      fileConv: "cache-" + id,
+      url,
+      dimensions: [30, 40],
+      current: () => true,
+    });
+  for (let i = 0; i <= 64; i++) remember(i);
+  expect(decodedImageFor("cache-0")).toBeUndefined();
+  expect(decodedImageFor("cache-1")?.dimensions).toEqual([30, 40]);
+  remember(1, "blob:new");
+  forgetDecodedImage("cache-1", "blob:1");
+  expect(decodedImageFor("cache-1")?.url).toBe("blob:new");
+  forgetDecodedImage("cache-1", "blob:new");
+  expect(decodedImageFor("cache-1")).toBeUndefined();
+  for (let i = 2; i <= 64; i++) forgetDecodedImage("cache-" + i, "blob:" + i);
+});

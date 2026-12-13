@@ -65,11 +65,19 @@ vi.mock("./settings/NotificationSettings", () => {
 vi.mock("./settings/NetworkSettings", () => {
   loaded.push("NetworkSettings");
   return {
-    NetworkSettings: () =>
+    AssistanceSettings: () =>
       createElement("input", {
-        "data-testid": "NetworkSettings",
-        id: "setting-launch-at-login",
+        "data-testid": "AssistanceSettings",
+        id: "setting-assistance-enabled",
       }),
+    DiscoverySettings: () =>
+      createElement("input", { id: "setting-discovery-scope" }),
+    DeliverySettings: () =>
+      createElement(
+        "details",
+        {},
+        createElement("input", { id: "setting-mailbox-send" }),
+      ),
   };
 });
 vi.mock("./settings/SecuritySettings", () => {
@@ -209,5 +217,108 @@ it("opens and reopens directly at the requested category without importing the p
   } finally {
     await act(async () => root.unmount());
     container.remove();
+  }
+});
+
+it("navigates settings search by keyboard and pointer without applying a value", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  const scroll = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = vi.fn();
+  try {
+    await act(async () => {
+      root.render(
+        createElement<NonNullable<Parameters<typeof SettingsDialog>[0]>>(
+          SettingsDialog,
+          { open: true },
+        ),
+      );
+    });
+    const search =
+      document.querySelector<HTMLInputElement>('[role="combobox"]')!;
+    const type = (value: string) =>
+      act(() => {
+        search.focus();
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )!.set!.call(search, value);
+        search.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    const key = (key: string, isComposing = false) =>
+      act(() => {
+        search.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key,
+            isComposing,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      });
+    const options = () =>
+      Array.from(document.querySelectorAll<HTMLElement>('[role="option"]'));
+    type("nonexistent-setting");
+    expect(options()[0].getAttribute("aria-disabled")).toBe("true");
+    key("Enter");
+    expect(search.value).toBe("nonexistent-setting");
+    key("Escape");
+    expect(search.getAttribute("aria-expanded")).toBe("false");
+    type("mailbox");
+    expect(options()).toHaveLength(3);
+    key("ArrowUp");
+    expect(search.getAttribute("aria-activedescendant")).toBe(options()[2].id);
+    key("ArrowDown");
+    expect(search.getAttribute("aria-activedescendant")).toBe(options()[0].id);
+    key("Enter", true);
+    expect(search.value).toBe("mailbox");
+    type("SETTINGS.launchAtLogin");
+    key("Enter");
+    expect(document.activeElement?.id).toBe("setting-launch-at-login");
+    expect(search.value).toBe("");
+    type("settings.assist.calls");
+    act(() => {
+      const item = options()[0];
+      expect(
+        item.dispatchEvent(
+          new MouseEvent("mousedown", { bubbles: true, cancelable: true }),
+        ),
+      ).toBe(false);
+      item.click();
+    });
+    await vi.waitFor(() =>
+      expect(
+        document.querySelector('[data-testid="NotificationSettings"]'),
+      ).not.toBeNull(),
+    );
+    expect(search.value).toBe("");
+    type("settings.categories.assistance");
+    key("Enter");
+    await vi.waitFor(() =>
+      expect(
+        document.querySelector('[data-testid="AssistanceSettings"]'),
+      ).not.toBeNull(),
+    );
+    type("settings.mailbox.send");
+    key("Enter");
+    await vi.waitFor(() =>
+      expect(document.activeElement?.id).toBe("setting-mailbox-send"),
+    );
+    expect(document.activeElement?.closest("details")?.open).toBe(true);
+    type("settings.discoveryScope");
+    key("Enter");
+    await vi.waitFor(() =>
+      expect(document.activeElement?.id).toBe("setting-discovery-scope"),
+    );
+    type("mailbox");
+    act(() => search.blur());
+    expect(options()).toHaveLength(0);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    Element.prototype.scrollIntoView = scroll;
+    vi.unstubAllGlobals();
   }
 });

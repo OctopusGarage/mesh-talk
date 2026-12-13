@@ -1927,3 +1927,45 @@ it("rejects an invalid decrypted envelope before capture, and rejects invalid ex
     useAuth.setState({ user: previous });
   }
 });
+
+it("withdraws an active relay when assistance is paused and ignores retired status", async () => {
+  const shared = {
+    sync: vi.fn(),
+    control: vi.fn(),
+    setSharing: vi.fn(),
+    close: vi.fn(),
+  };
+  vi.mocked(openVoiceFanout).mockResolvedValueOnce(shared);
+  useSettings.setState({ voiceRelay: "always" });
+  await startGroupVoice("g", "local", "owner", ["a", "b"], "distributed");
+  const report = vi.mocked(openVoiceFanout).mock.calls.slice(-1)[0]![5]!;
+  report(true, false);
+  expect(useGroupVoice.getState().relayEligible).toBe(true);
+  report(true, true);
+  expect(useGroupVoice.getState().forwardingAudio).toBe(true);
+  const current = useGroupVoice.getState();
+  report(true, true);
+  expect(useGroupVoice.getState()).toBe(current);
+  useSettings.setState({
+    assistance: {
+      enabled: false,
+      messages: true,
+      files: true,
+      metered_files: false,
+      receive_calls: true,
+      receive_messages: true,
+      receive_files: true,
+    },
+  });
+  expect(shared.setSharing).toHaveBeenLastCalledWith("off");
+  expect(useGroupVoice.getState().sharing).toBe(false);
+  shareGroupVoice(true);
+  expect(shared.setSharing).toHaveBeenLastCalledWith("off");
+  useSettings.setState({ assistance: undefined });
+  expect(shared.setSharing).toHaveBeenLastCalledWith("always");
+  useSettings.setState({ owner: "other" });
+  expect(shared.setSharing).toHaveBeenLastCalledWith("off");
+  stopGroupVoice();
+  report(true, true);
+  expect(useGroupVoice.getState().forwardingAudio).toBe(false);
+});

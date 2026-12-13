@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import "@/lib/i18n";
+import * as recording from "./attachments/mediaRecording";
 import { CameraCaptureDialog } from "./CameraCaptureDialog";
 let root: Root;
 let host: HTMLDivElement;
@@ -497,3 +498,89 @@ it("requests sound only on Record, and keeps photo capture available after denia
   ).not.toBeNull();
   expect(confirm).not.toHaveBeenCalled();
 });
+
+async function readyVideo() {
+  vi.stubGlobal("MediaRecorder", { isTypeSupported: () => true });
+  await render();
+  await click("camera-mode-video");
+  await click("camera-mode-video");
+  await act(async () => {
+    document.querySelector("video")!.dispatchEvent(new Event("loadeddata"));
+  });
+}
+
+it("counts recording time and waits for confirmation after stopping a clip", async () => {
+  const file = new File(["clip"], "clip.mp4", { type: "video/mp4" });
+  vi.spyOn(recording, "recordCameraClip").mockImplementationOnce(
+    (_track, _signal, started) =>
+      new Promise<File>((resolve) => started(() => resolve(file))),
+  );
+  await readyVideo();
+  vi.useFakeTimers();
+  try {
+    await click("camera-record");
+    act(() => vi.advanceTimersByTime(2000));
+    expect(
+      document.querySelector('[data-testid="camera-timer"]')?.textContent,
+    ).toContain("00:02");
+    await click("camera-stop");
+    expect(document.querySelector('[data-testid="camera-timer"]')).toBeNull();
+    expect(
+      document.querySelector('[data-testid="camera-playback"]'),
+    ).not.toBeNull();
+    expect(confirm).not.toHaveBeenCalled();
+    await click("camera-use-video");
+    expect(confirm.mock.calls[0][0]).toBe(file);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("blocks review for empty recordings and reports failed playback", async () => {
+  vi.spyOn(recording, "recordCameraClip")
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce(
+      new File(["broken"], "bad.mp4", { type: "video/mp4" }),
+    );
+  await readyVideo();
+  await click("camera-record");
+  expect(document.querySelector('[role="alert"]')).not.toBeNull();
+  expect(document.querySelector('[data-testid="camera-playback"]')).toBeNull();
+  await act(async () => root.render(null));
+  await readyVideo();
+  await click("camera-record");
+  act(() => {
+    document
+      .querySelector('[data-testid="camera-playback"]')!
+      .dispatchEvent(new Event("error"));
+  });
+  expect(document.querySelector('[role="alert"]')).not.toBeNull();
+  expect(confirm).not.toHaveBeenCalled();
+});
+
+it.each(["success", "error"])(
+  "ignores late recorder %s after closing the camera",
+  async (outcome) => {
+    let settle!: () => void;
+    const record = vi
+      .spyOn(recording, "recordCameraClip")
+      .mockImplementationOnce(
+        () =>
+          new Promise<File>((resolve, reject) => {
+            settle = () =>
+              outcome === "success"
+                ? resolve(new File(["late"], "late.mp4"))
+                : reject(new Error("closed"));
+          }),
+      );
+    await readyVideo();
+    await click("camera-record");
+    await act(async () => root.render(null));
+    expect(record.mock.calls[0][1].aborted).toBe(true);
+    await act(async () => settle());
+    expect(confirm).not.toHaveBeenCalled();
+    expect(
+      document.querySelector('[data-testid="camera-playback"]'),
+    ).toBeNull();
+  },
+);

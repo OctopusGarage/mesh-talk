@@ -40,6 +40,7 @@ vi.mock("../OfflineConnectDialog", () => ({
 }));
 import {
   NetworkSettings,
+  DiscoverySettings,
   AssistanceSettings,
   DeliverySettings,
 } from "./NetworkSettings";
@@ -476,4 +477,182 @@ it("limits cached attachments to declared sharers only when explicitly selected"
   await renderAssistance();
   expect(toggle().disabled).toBe(true);
   expect(toggle().getAttribute("aria-checked")).toBe("true");
+});
+
+it("edits discovery and delivery independently, including an unavailable preferred office", async () => {
+  mocks.peers = [
+    {
+      user_id: "office",
+      name: "LAN office",
+      post_office: true,
+      discovered_on_lan: true,
+      online: true,
+    },
+  ];
+  controller.settings!.bridge_hub_id = "away";
+  const toggle = async (id: string) =>
+    act(async () =>
+      host.querySelector<HTMLButtonElement>("#setting-" + id)!.click(),
+    );
+  await act(async () =>
+    root.render(createElement(DiscoverySettings, { controller })),
+  );
+  await toggle("bridge-discovery");
+  expect(mocks.update).toHaveBeenLastCalledWith(
+    { bridge_discovery_enabled: false },
+    "connection",
+  );
+  await act(async () =>
+    root.render(createElement(DeliverySettings, { controller })),
+  );
+  for (const option of [
+    "post-office-send",
+    "post-office-receive",
+    "post-office",
+  ]) {
+    await toggle(option);
+    expect(mocks.update).toHaveBeenLastCalledWith(
+      { [option.replace(/-/g, "_") + "_enabled"]: false },
+      "delivery",
+    );
+  }
+  const hub = host.querySelector<HTMLSelectElement>("#setting-bridge-hub")!;
+  expect(hub.value).toBe("away");
+  expect(hub.selectedOptions[0].disabled).toBe(true);
+  act(() => {
+    hub.value = "office";
+    hub.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(mocks.update).toHaveBeenLastCalledWith(
+    { bridge_hub_id: "office" },
+    "delivery",
+  );
+});
+
+it("keeps file upload policy separate from temporary cost exceptions", async () => {
+  mocks.status
+    .mockRejectedValueOnce(new Error("unavailable"))
+    .mockResolvedValueOnce({
+      network_cost: "restricted",
+      paused: true,
+      override_enabled: false,
+    });
+  await act(async () =>
+    root.render(createElement(AssistanceSettings, { controller })),
+  );
+  expect(host.querySelector('[role="alert"]')).not.toBeNull();
+  const click = async (label: string) =>
+    act(async () =>
+      Array.from(host.querySelectorAll("button"))
+        .find((b) => b.textContent === label)!
+        .click(),
+    );
+  await click("common.retry");
+  await click("members.fileSharingAllow");
+  expect(mocks.override).toHaveBeenCalledWith("alice", "restricted", true);
+  expect(mocks.status).toHaveBeenCalledTimes(3);
+  expect(mocks.update).not.toHaveBeenCalled();
+  const files = host.querySelector<HTMLSelectElement>(
+    "#setting-assistance-files",
+  )!;
+  for (const value of ["off", "always", "auto"]) {
+    act(() => {
+      files.value = value;
+      files.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(mocks.update).toHaveBeenLastCalledWith(
+      {
+        assistance: expect.objectContaining({
+          files: value !== "off",
+          metered_files: value === "always",
+          receive_files: true,
+        }),
+      },
+      "assistance",
+    );
+  }
+});
+
+it("adds a live device to mailbox correspondents without granting hosting", async () => {
+  const id = "a".repeat(32);
+  mocks.peers = [
+    {
+      name: "Desk",
+      user_id: id,
+      discovered_on_lan: true,
+      online: true,
+      post_office: false,
+    },
+  ];
+  const policy = {
+    send: true,
+    receive: false,
+    helper: "b".repeat(32),
+    host: false,
+    clients: [],
+    correspondents: [],
+  };
+  controller.settings!.peer_mailbox = policy;
+  await act(async () =>
+    root.render(createElement(DeliverySettings, { controller })),
+  );
+  const add = host.querySelector<HTMLSelectElement>(
+    "#setting-mailbox-correspondents",
+  )!;
+  act(() => {
+    add.value = id;
+    add.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(mocks.update).toHaveBeenCalledWith(
+    { peer_mailbox: { ...policy, correspondents: [id] } },
+    "delivery",
+  );
+});
+
+it.each(["error", "paused"])(
+  "ignores a late %s sharing result after an owner change",
+  async (result) => {
+    let finish!: () => void;
+    mocks.status.mockReturnValueOnce(
+      new Promise((resolve, reject) => {
+        finish = () =>
+          result === "error"
+            ? reject(new Error("previous owner"))
+            : resolve({
+                paused: true,
+                network_cost: "restricted",
+                override_enabled: false,
+              });
+      }),
+    );
+    await act(async () =>
+      root.render(createElement(AssistanceSettings, { controller })),
+    );
+    await act(async () =>
+      root.render(
+        createElement(AssistanceSettings, {
+          controller: { ...controller, owner: "bob" },
+        }),
+      ),
+    );
+    expect(mocks.status).toHaveBeenLastCalledWith("bob");
+    await act(async () => finish());
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).not.toContain("members.fileSharingAllow");
+  },
+);
+
+it("rejects an unknown upload or call policy", async () => {
+  controller.settings!.calls_enabled = true;
+  await act(async () =>
+    root.render(createElement(AssistanceSettings, { controller })),
+  );
+  for (const id of ["setting-assistance-files", "setting-voice-relay"]) {
+    const select = host.querySelector<HTMLSelectElement>("#" + id)!;
+    act(() => {
+      select.value = "unknown";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  }
+  expect(mocks.update).not.toHaveBeenCalled();
 });
