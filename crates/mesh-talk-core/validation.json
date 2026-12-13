@@ -30,7 +30,7 @@
             "reference": "docs/mesh-drive.md#automatic-placement"
           },
           {
-            "name": "Resumable repairs verify saved frames, tolerate a lost source and preserve the original until full authenticated publication.",
+            "name": "Resumable repairs verify saved frames, combine complementary valid segments across damaged replicas, tolerate a lost source and preserve the original until full authenticated publication.",
             "reference": "docs/mesh-drive.md#resumable-repair"
           },
           {

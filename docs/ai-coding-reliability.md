@@ -528,6 +528,13 @@ unbounded. A generic timeout error also triggers the wrong retry/recovery path.
 Use the existing owning budget for the whole logical operation, including permit
 waits and all alternatives; carry its remaining time into subordinate work where
 needed. Distinguish observation deadlines, admission refusal and transport failure.
+Scope a failed integrity check to the independently verifiable range.
+For [Drive repair](mesh-drive.md#resumable-repair), retry a holder only after
+the verified offset advances. Transport failure retires the holder for the
+operation. The [storage loopback](../crates/mesh-talk-core/src/node/drive/stores.rs)
+checks both complementary corruption and exhaustion at one offset, including
+preservation of the destination.
+
 Preserve the owner-defined retry policy and original operation identity. Do not
 reset the overall budget on every attempt or increase it just to hide a hang.
 The [linked-adoption admission regression](../src-tauri/src/runtime_admission.rs)

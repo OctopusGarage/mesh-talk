@@ -201,8 +201,12 @@ policy must allow it. Disabling post offices also disables standalone access.
 
 Choose **Resume from replicas** on a personal file to retrieve ciphertext
 in groups of eight authenticated frames. Up to sixteen receipt holders are
-tried in deterministic rotation. A failed or corrupt source is skipped for
-this attempt. Each request expires after thirty seconds. Older offices
+tried in deterministic rotation. Each holder gets at most one request per
+segment. A connection or protocol failure retires that holder for the repair.
+A holder with a corrupt segment can still supply a different segment once
+another holder supplies valid bytes for the current one. If every holder
+fails at the same offset, the repair stops with only the verified prefix.
+Each request expires after thirty seconds. Older offices
 without range support still work with single-office repair.
 
 One resumable repair runs at a time. An interruption leaves a partial

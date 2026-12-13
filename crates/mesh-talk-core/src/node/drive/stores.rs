@@ -204,7 +204,7 @@ mod tests {
             )
         };
         assert!(protect(true).is_err());
-        let (_second, other) = host(&n, root.path()).await;
+        let (second, other) = host(&n, root.path()).await;
         protect(true).unwrap();
         for _ in 0..2 {
             n.drive_place(&id, 1, |commit| commit()).await.unwrap();
@@ -214,6 +214,35 @@ mod tests {
         protect(false).unwrap();
         assert!(n.drive_place(&id, 1, |commit| commit()).await.is_err());
         let part = path.with_extension("partial");
+        // Neither replica can repair this file alone. The first holder in
+        // request order has a broken head but is the only usable tail.
+        let second_remote = std::fs::read_dir(root.path().join(&second).join(n.user_id()))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let (first, last) = if device < second {
+            (&remote, &second_remote)
+        } else {
+            (&second_remote, &remote)
+        };
+        let mut damaged = bytes.clone();
+        damaged[0] ^= 1;
+        std::fs::write(first, &damaged).unwrap();
+        std::fs::write(last, &damaged).unwrap();
+        std::fs::write(&path, b"untouched").unwrap();
+        assert!(n.drive_resume(&id, 1, |commit| commit()).await.is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"untouched");
+        assert_eq!(part.metadata().unwrap().len(), 0);
+        damaged[0] ^= 1;
+        *damaged.last_mut().unwrap() ^= 1;
+        std::fs::write(last, damaged).unwrap();
+        n.drive_resume(&id, 1, |commit| commit()).await.unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        assert!(!part.exists());
+        std::fs::write(first, &bytes).unwrap();
+        std::fs::write(last, &bytes).unwrap();
         std::fs::write(&part, &bytes[..262200]).unwrap();
         std::fs::write(&path, b"untouched").unwrap();
         let mut calls = 0;

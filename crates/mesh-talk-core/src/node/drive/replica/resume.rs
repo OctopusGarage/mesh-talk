@@ -13,7 +13,7 @@ impl Node {
         object: &Object,
         offset: u64,
         len: u64,
-    ) -> Result<Vec<u8>, NodeError> {
+    ) -> Result<Option<Vec<u8>>, NodeError> {
         let req = Request::Range(opaque(object, office)?, offset, len);
         let mut channel = self.drive_request("office", office, req).await?;
         if channel.recv().await.map_err(|_| failed())? != len.to_le_bytes() {
@@ -29,11 +29,12 @@ impl Node {
         }
         let mut verify = Verifier::new(object);
         verify.remaining -= offset / FRAME * (256 << 10);
-        verify.push(&segment)?;
-        if !verify.frame.is_empty() {
-            return Err(failed());
+        // A readable but damaged range says nothing about other offsets.
+        // Keep transport errors separate so unreachable nodes stay retired.
+        if verify.push(&segment).is_err() || !verify.frame.is_empty() {
+            return Ok(None);
         }
-        Ok(segment)
+        Ok(Some(segment))
     }
 
     pub async fn drive_resume(
@@ -100,6 +101,9 @@ impl Node {
         if crate::storage::space::available_bytes(&root).map_err(io)? < len - offset + (64 << 20) {
             return Err(failed());
         }
+        // Each holder gets at most one request per offset. Only advancing
+        // through an authenticated segment can replenish the candidate list.
+        let mut damaged = Vec::new();
         while offset < len {
             guard(&mut || self.drive_object(id, revision).map(|_| ()))?;
             let n = SEGMENT.min(len - offset);
@@ -108,14 +112,16 @@ impl Node {
             };
             let request = self.fetch_segment(office, &object, offset, n);
             match tokio::time::timeout(Duration::from_secs(30), request).await {
-                Ok(Ok(segment)) => {
+                Ok(Ok(Some(segment))) => {
                     guard(&mut || Ok(()))?;
                     verify.push(&segment)?;
                     file.write_all(&segment).await.map_err(io)?;
                     file.flush().await.map_err(io)?;
                     offset += n;
                     sources.rotate_left(1);
+                    sources.append(&mut damaged);
                 }
+                Ok(Ok(None)) => damaged.push(sources.remove(0)),
                 _ => {
                     sources.remove(0);
                 }
