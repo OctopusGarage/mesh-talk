@@ -1,5 +1,5 @@
 import {
-  ChevronDown,
+  Users,
   Headphones,
   Mic,
   MicOff,
@@ -9,10 +9,11 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  Popover,
-  PopoverTrigger,
-  PopoverContent,
-} from "@/components/ui/popover";
+  ContextMenu,
+  ContextMenuTrigger,
+  ContextMenuContent,
+  ContextMenuItem,
+} from "@/components/ui/context-menu";
 import { Button } from "@/components/ui/button";
 import {
   joinGroupVoice,
@@ -67,72 +68,67 @@ export function GroupVoiceEntry({
   const active = useGroupVoice((state) => state.active);
   const directCall = useCalls((state) => state.phase !== "idle");
   if (!enabled || active || directCall) return null;
-  const canJoin = !!invite;
-  const label = t(canJoin ? "groupVoice.join" : "groupVoice.start");
-  const Icon = canJoin ? PhoneIncoming : Phone;
-  return (
-    <>
+  if (invite) {
+    return (
       <Button
         type="button"
-        variant={canJoin ? "default" : "ghost"}
-        size={canJoin ? "sm" : "icon"}
-        aria-label={label}
-        title={label}
-        onClick={() => {
-          if (canJoin)
-            void joinGroupVoice(invite, self, owner, memberDevices());
-          else void startGroupVoice(group, self, owner, memberDevices());
-        }}
+        size="sm"
+        onClick={() =>
+          void joinGroupVoice(invite, self, owner, memberDevices())
+        }
       >
-        <Icon aria-hidden="true" className="h-4 w-4" />
-        {canJoin && label}
+        <PhoneIncoming aria-hidden="true" className="size-4" />
+        {t("groupVoice.join")}
       </Button>
-      {!canJoin && (
-        <Popover>
-          <PopoverTrigger asChild>
-            <Button
-              type="button"
-              size="icon"
-              variant="ghost"
-              aria-label={t("groupVoice.options")}
-              title={t("groupVoice.options")}
-            >
-              <ChevronDown aria-hidden="true" className="h-3 w-3" />
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent align="end" className="grid">
-            <Button
-              variant="ghost"
-              onClick={() =>
-                void startGroupVoice(
-                  group,
-                  self,
-                  owner,
-                  memberDevices(),
-                  "distributed",
-                )
-              }
-            >
-              {t("groupVoice.distributed")}
-            </Button>
-            <Button
-              variant="ghost"
-              onClick={() =>
-                void startGroupVoice(
-                  group,
-                  self,
-                  owner,
-                  memberDevices(),
-                  "mesh",
-                )
-              }
-            >
-              {t("groupVoice.compatible")}
-            </Button>
-          </PopoverContent>
-        </Popover>
-      )}
-    </>
+    );
+  }
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild data-context-menu>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label={t("groupVoice.start")}
+          title={t("groupVoice.startHint")}
+          onClick={() =>
+            void startGroupVoice(group, self, owner, memberDevices())
+          }
+        >
+          <Phone aria-hidden="true" className="size-4" />
+        </Button>
+      </ContextMenuTrigger>
+      <ContextMenuContent className="max-w-[calc(100vw-1rem)]">
+        <ContextMenuItem
+          onSelect={() =>
+            void startGroupVoice(
+              group,
+              self,
+              owner,
+              memberDevices(),
+              "distributed",
+            )
+          }
+        >
+          <Users
+            aria-hidden="true"
+            className="size-4 shrink-0 text-muted-foreground"
+          />
+          {t("groupVoice.distributed")}
+        </ContextMenuItem>
+        <ContextMenuItem
+          onSelect={() =>
+            void startGroupVoice(group, self, owner, memberDevices(), "mesh")
+          }
+        >
+          <Phone
+            aria-hidden="true"
+            className="size-4 shrink-0 text-muted-foreground"
+          />
+          {t("groupVoice.compatible")}
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }
 

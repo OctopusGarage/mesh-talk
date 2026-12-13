@@ -2004,9 +2004,9 @@
     "disconnected": "La cámara se desconectó. Reintenta para usar la cámara integrada o elige una foto."
   },
   "groupVoice": {
-    "options": "Opciones de reunión",
-    "distributed": "Rutas compartidas · hasta 8 dispositivos",
-    "compatible": "Reunión compatible · hasta 4 dispositivos",
+    "startHint": "Iniciar llamada de grupo · Clic derecho para ver más opciones",
+    "distributed": "Llamada de grupo · Hasta 8 dispositivos",
+    "compatible": "Para versiones anteriores · Hasta 4 dispositivos",
     "shareMedia": "Compartir mi conexión",
     "noPeers": "No hay dispositivos de otros miembros accesibles. Inténtalo cuando otro miembro esté en línea y tenga conexión directa.",
     "starting": "Iniciando la llamada de grupo…",

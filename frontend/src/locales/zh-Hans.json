@@ -2004,9 +2004,9 @@
     "disconnected": "相机已断开连接。重试以使用内置相机，或选择一张照片。"
   },
   "groupVoice": {
-    "options": "会议选项",
-    "distributed": "共享路径会议 · 最多 8 台设备",
-    "compatible": "兼容会议 · 最多 4 台设备",
+    "startHint": "发起群语音，右键查看更多选项",
+    "distributed": "发起多人语音 · 最多 8 台设备",
+    "compatible": "兼容旧版客户端 · 最多 4 台设备",
     "shareMedia": "共享我的网络转发语音",
     "noPeers": "目前没有可直连的群成员设备。等其他成员上线并可直连后再试。",
     "starting": "正在发起群语音…",

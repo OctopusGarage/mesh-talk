@@ -87,11 +87,13 @@ it("resolves reachable devices when starting or joining a meeting", async () => 
       ),
     );
   await render();
+  expect(host.querySelectorAll("button")).toHaveLength(1);
   await click("groupVoice.start");
   expect(f.start).toHaveBeenCalledWith("g", "me", "owner", ["peer"]);
   const invite = { expires: Date.now() + 10000 };
   f.state.invites.g = invite;
   await render();
+  expect(host.querySelector("[data-context-menu]")).toBeNull();
   await click("groupVoice.join");
   expect(f.join).toHaveBeenCalledWith(invite, "me", "owner", ["peer"]);
   expect(members).toHaveBeenCalledTimes(2);
@@ -150,10 +152,17 @@ it.each([
           }),
         ),
       );
-      await click("groupVoice.options");
-      const option = [...document.querySelectorAll("button")].find(
-        (button) => button.textContent === label,
-      )!;
+      await act(async () => {
+        host
+          .querySelector("button")!
+          .dispatchEvent(
+            new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+          );
+      });
+      expect(f.start).not.toHaveBeenCalled();
+      const option = [
+        ...document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+      ].find((button) => button.textContent === label)!;
       await act(async () => option.click());
       expect(f.start).toHaveBeenCalledExactlyOnceWith(
         "g",

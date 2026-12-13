@@ -2004,9 +2004,9 @@
     "disconnected": "The camera was disconnected. Retry to use the built-in camera, or choose a photo."
   },
   "groupVoice": {
-    "options": "Meeting options",
-    "distributed": "Shared routes · up to 8 devices",
-    "compatible": "Compatible meeting · up to 4 devices",
+    "startHint": "Start group voice · Right-click for more options",
+    "distributed": "Start a group call · Up to 8 devices",
+    "compatible": "Call with older clients · Up to 4 devices",
     "shareMedia": "Share my connection",
     "noPeers": "No other group device is reachable. Try again when another member is online with a direct connection.",
     "starting": "Starting group voice…",

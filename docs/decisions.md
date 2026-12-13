@@ -269,6 +269,10 @@ show an active call once a peer connection is connected. Check both independent
 browser participants for advancing inbound audio samples when changing this
 flow. For an indirect pair, keep the original devices as the WebRTC endpoints. A participating member can carry their sealed signaling and offer a scoped UDP candidate. The original offerer owns recovery of that pair. See [group voice meetings](help/topics/calls.md#group-voice-meetings).
 
+The group header has one voice action. Start automatically by device count,
+or join when invited. The start button’s context menu offers a one-call
+override for larger groups or older clients without changing future calls.
+
 Distributed meetings use a separate signaling version and per-speaker encrypted
 audio. A site delegate can subscribe once and distribute that track to local
 listeners. Member forwarding requires per-meeting consent. Legacy WebRTC rooms
