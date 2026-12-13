@@ -4124,6 +4124,39 @@ mod tests {
         assert_eq!(restored["paths"][id], serde_json::json!(interrupted));
         assert_eq!(receipt().as_deref(), interrupted.to_str());
 
+        // Original locations never replace the export receipt or disclose the
+        // path in a profile-open response. Resolve it only on user activation.
+        let original_root = tempfile::tempdir().unwrap();
+        let original = original_root.path().join("manual.bin");
+        std::fs::write(&original, payload).unwrap();
+        let lookup = serde_json::json!({"kind":"original","scope":missing["scope"],"id":id});
+        let mut register = lookup.clone();
+        register["path"] = serde_json::json!(original);
+        assert_eq!(open(register.clone()), serde_json::json!([id]));
+        assert_eq!(open(lookup.clone()), serde_json::json!(original));
+        let reopened = open(serde_json::json!({"kind":"open"}));
+        assert_eq!(reopened["originals"], serde_json::json!([id]));
+        assert_eq!(reopened["paths"], restored["paths"]);
+        assert!(
+            !reopened
+                .to_string()
+                .contains(&serde_json::json!(original).to_string())
+        );
+        register["path"] = serde_json::json!(source);
+        assert!(open(register).is_null());
+        assert!(
+            fixture
+                .invoke(
+                    "download_projection",
+                    serde_json::json!({
+                        "owner":"alice","change":{"kind":"original","id":id,"scope":"other-device"}
+                    })
+                )
+                .is_err()
+        );
+        std::fs::remove_file(&original).unwrap();
+        assert!(open(lookup).is_null());
+
         std::fs::write(&interrupted, b"user edit after restore").unwrap();
         let again = open(serde_json::json!({"kind":"open"}));
         assert_eq!(again["paths"], restored["paths"]);

@@ -39,6 +39,9 @@
     {
       "id": "frontend-download-projection",
       "paths": [
+        "frontend/src/features/chat/ConversationHistoryDialog.tsx",
+        "frontend/src/features/chat/MessageBubble.tsx",
+        "frontend/src/store/outgoingIntent.ts",
         "frontend/src/lib/downloadProjection.ts",
         "frontend/src/lib/automaticDownloads.ts",
         "frontend/src/lib/automaticDownloads.test.ts",
@@ -46,6 +49,9 @@
         "frontend/src/lib/savedDownloads.ts"
       ],
       "frontend": [
+        "src/features/chat/ConversationHistoryDialog.test.ts",
+        "src/features/chat/attachments/attachmentDecisionConsumers.test.ts",
+        "src/store/outgoingIntent.test.ts",
         "src/lib/automaticDownloads.test.ts",
         "src/lib/attachmentSave.test.ts",
         "src/lib/savedDownloads.test.ts"
@@ -54,6 +60,10 @@
         "summary": "Persist device-local automatic export progress and replay its original publication after interruption.",
         "guide": "docs/ARCHITECTURE.md#device-local-attachment-exports",
         "invariants": [
+          {
+            "name": "Original send locations stay device-local and separate from saved copies. Reveal checks owner and source availability and cannot satisfy attachment recovery.",
+            "reference": "docs/ARCHITECTURE.md#device-local-attachment-exports"
+          },
           {
             "name": "An interrupted export keeps its destination and verified source until durable publication. Owner and device changes isolate queued work and filesystem receipts.",
             "reference": "docs/ARCHITECTURE.md#device-local-attachment-exports"

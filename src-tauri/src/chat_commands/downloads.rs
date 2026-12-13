@@ -44,6 +44,85 @@ impl DownloadProjection {
         Ok(())
     }
 }
+// Source hints are not exports. A source can be edited after it was sent and
+// must never satisfy a download, retry, preview or custody check.
+#[derive(Serialize, Deserialize)]
+struct Original {
+    id: String,
+    path: std::path::PathBuf,
+    directory: bool,
+    created: Option<std::time::SystemTime>,
+    #[cfg(unix)]
+    identity: (u64, u64),
+}
+
+impl Original {
+    fn inspect(id: String, path: std::path::PathBuf) -> Option<Self> {
+        if !path.is_absolute() || path.to_str()?.len() > 32768 {
+            return None;
+        }
+        let metadata = std::fs::symlink_metadata(&path).ok()?;
+        if !metadata.is_file() && !metadata.is_dir() {
+            return None;
+        }
+        Some(Self {
+            id,
+            path,
+            directory: metadata.is_dir(),
+            created: metadata.created().ok(),
+            #[cfg(unix)]
+            identity: {
+                use std::os::unix::fs::MetadataExt;
+                (metadata.dev(), metadata.ino())
+            },
+        })
+    }
+
+    fn available(&self) -> bool {
+        let Some(now) = Self::inspect(self.id.clone(), self.path.clone()) else {
+            return false;
+        };
+        #[cfg(unix)]
+        if self.identity != now.identity {
+            return false;
+        }
+        self.directory == now.directory && self.created == now.created
+    }
+}
+
+const ORIGINAL_LIMIT: usize = 500;
+fn originals(path: &std::path::Path) -> Result<Vec<Original>, CommandError> {
+    let rows: Vec<Original> =
+        config_store::read_optional_json(path, MAX_BYTES)?.unwrap_or_default();
+    Ok(rows)
+}
+
+fn remember_original(
+    path: &std::path::Path,
+    entry: Original,
+    commit: impl FnOnce(config_store::PreparedAccountWrite) -> Result<(), CommandError>,
+) -> Result<Vec<String>, CommandError> {
+    let mut rows = originals(path)?;
+    rows.retain(|row| row.id != entry.id);
+    rows.insert(0, entry);
+    rows.truncate(ORIGINAL_LIMIT);
+    // Leave room for pretty printing even with long, heavily escaped paths.
+    let mut remaining = MAX_BYTES as usize - 2;
+    for (i, row) in rows.iter().enumerate() {
+        let bytes = serde_json::to_vec_pretty(row)
+            .map_err(|e| CommandError::Io(e.to_string()))?
+            .len()
+            + 64;
+        if bytes > remaining {
+            rows.truncate(i);
+            break;
+        }
+        remaining -= bytes;
+    }
+    commit(config_store::prepare_account_write(path, &rows)?)?;
+    Ok(rows.into_iter().map(|row| row.id).collect())
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum DownloadChange {
@@ -54,6 +133,11 @@ pub(crate) enum DownloadChange {
     Queue {
         scope: String,
         queue: Vec<serde_json::Value>,
+    },
+    Original {
+        scope: String,
+        id: String,
+        path: Option<std::path::PathBuf>,
     },
     Receipts {
         scope: String,
@@ -137,7 +221,8 @@ pub(super) fn scope(runtime: &mesh_talk_core::node::NodeRuntime) -> String {
 }
 
 #[tauri::command]
-pub(crate) async fn download_projection(
+pub(crate) async fn download_projection<R: tauri::Runtime>(
+    handle: tauri::AppHandle<R>,
     owner: String,
     change: DownloadChange,
     app: tauri::State<'_, AppState>,
@@ -157,6 +242,45 @@ pub(crate) async fn download_projection(
                     .lock()
                     .map_err(|_| CommandError::Internal("download writer unavailable".into()))
             };
+            let sources = path.with_extension("originals.json");
+            if let DownloadChange::Original {
+                scope: expected,
+                id,
+                path: source,
+            } = change
+            {
+                if expected != scope || id.is_empty() || id.len() > 128 {
+                    return Err(CommandError::Authorization("invalid original scope".into()));
+                }
+                if let Some(source) = source {
+                    use tauri::Manager;
+                    let cache = handle
+                        .path()
+                        .app_cache_dir()
+                        .map_err(|e| CommandError::Io(e.to_string()))?;
+                    if source.starts_with(cache.join("pasted"))
+                        || source.starts_with(crate::data_dir())
+                    {
+                        return Ok(serde_json::Value::Null);
+                    }
+                    let Some(entry) = Original::inspect(id, source) else {
+                        return Ok(serde_json::Value::Null);
+                    };
+                    let _guard = writer()?;
+                    let ids = remember_original(&sources, entry, |prepared| {
+                        admission.checked_at_lock_revision(runtime, revision, || {
+                            prepared.commit_durable()
+                        })
+                    })?;
+                    return Ok(serde_json::json!(ids));
+                }
+                let row = originals(&sources)?
+                    .into_iter()
+                    .find(|row| row.id == id && row.available());
+                return admission.checked_at_lock_revision(runtime, revision, || {
+                    Ok(serde_json::json!(row.map(|row| row.path)))
+                });
+            }
             let guard = writer()?;
             let committed_paths = |legacy: &BTreeMap<String, String>| {
                 admission.checked_at_lock_revision(runtime, revision, || {
@@ -217,7 +341,14 @@ pub(crate) async fn download_projection(
                 .filter_map(|v| v["fileConv"].as_str().map(str::to_owned))
                 .collect::<Vec<_>>();
             let resumable = node.journaled_downloads(&owner, &ids)?;
+            // Optional source hints must not prevent queue recovery.
+            let original_ids: Vec<_> = originals(&sources)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|row| row.id)
+                .collect();
             let response = serde_json::json!({
+                "originals": original_ids,
                 "scope":scope, "paths":paths, "queue":value.queue, "resumable":resumable
             });
             admission.checked_at_lock_revision(runtime, revision, || Ok(response))
@@ -228,6 +359,33 @@ pub(crate) async fn download_projection(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn original_locations_survive_edits_but_never_follow_replacements() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sources.json");
+        let source = dir.path().join("report");
+        assert!(Original::inspect("a".into(), source.clone()).is_none());
+        std::fs::write(&source, "old").unwrap();
+        let remember = |id: &str, file| {
+            remember_original(
+                &path,
+                Original::inspect(id.into(), file).unwrap(),
+                config_store::PreparedAccountWrite::commit_durable,
+            )
+            .unwrap()
+        };
+        assert_eq!(remember("a", source.clone()), ["a"]);
+        std::fs::write(&source, "edited").unwrap();
+        assert!(originals(&path).unwrap()[0].available());
+        std::fs::rename(&source, dir.path().join("moved")).unwrap();
+        assert!(!originals(&path).unwrap()[0].available());
+        std::fs::create_dir(&source).unwrap();
+        assert!(!originals(&path).unwrap()[0].available());
+        assert_eq!(remember("b", source.clone()), ["b", "a"]);
+        assert!(originals(&path).unwrap()[0].available());
+        assert_eq!(remember("b", source), ["b", "a"]);
+    }
+
     fn apply(
         path: &std::path::Path,
         scope: &str,

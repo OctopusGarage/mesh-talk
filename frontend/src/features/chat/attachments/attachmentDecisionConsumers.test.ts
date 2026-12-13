@@ -59,6 +59,20 @@ vi.mock("@/store/fileAvailability", () => ({
   watchFileAvailability: () => () => {},
 }));
 vi.mock("@/lib/savedDownloads", () => ({
+  useOriginals: () => new Set(["attachment"]),
+  originalLocationLabel: () => "files.originalFolder",
+  withOriginal: async (
+    _id: string,
+    _lease: unknown,
+    activate: (path: string) => Promise<void>,
+    unavailable: () => void,
+  ) => {
+    try {
+      await activate("/work/document.txt");
+    } catch {
+      unavailable();
+    }
+  },
   useSavedDownloadPath: (key: string) => fixture.saved[key],
   useSavedDownloads: () => fixture.saved,
   savedDownloadPath: (key: string) => fixture.saved[key],
@@ -120,7 +134,7 @@ async function render(consumer: string, open = true) {
         : createElement(MessageBubble, {
             m: {
               id: "message",
-              fromMe: false,
+              fromMe: consumer === "sender",
               who: "Alice",
               text: "",
               wallClock: 1,
@@ -283,3 +297,23 @@ it.each(["bubble", "tray"])(
     );
   },
 );
+
+it("locates the sender's original before an exported copy without checking download readiness", async () => {
+  fixture.saved.attachment = "/Downloads/document.txt";
+  await render("sender");
+  const button = host.querySelector<HTMLButtonElement>(
+    `button[aria-label="${i18n.t("files.originalFolder")}"]`,
+  )!;
+  expect(button.disabled).toBe(false);
+  await act(async () => button.click());
+  expect(fixture.reveal).toHaveBeenCalledExactlyOnceWith("/work/document.txt");
+  fixture.reveal.mockRejectedValueOnce(new Error("moved"));
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('button[title="document.txt"]')!
+      .click(),
+  );
+  expect(fixture.setError).toHaveBeenCalledWith(
+    i18n.t("files.originalUnavailable"),
+  );
+});

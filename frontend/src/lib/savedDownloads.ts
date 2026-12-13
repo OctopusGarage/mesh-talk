@@ -1,6 +1,12 @@
-import { nativeDownloads, readDownloadPaths } from "./downloadProjection";
+import {
+  nativeDownloads,
+  readDownloadPaths,
+  registerOriginal,
+  resolveOriginal,
+} from "./downloadProjection";
 import { useSyncExternalStore } from "react";
 import { invalidateFileAvailability } from "@/store/fileAvailability";
+import { isMacOverlay } from "./platform";
 import { useAuth } from "@/store/auth";
 
 const KEY = "mesh-talk-downloads";
@@ -62,14 +68,22 @@ let nativeScope: {
   owner: string;
   scope: string;
   paths: Record<string, string>;
+  originals: ReadonlySet<string>;
   writes: Promise<void>;
 } | null = null;
 export function installDownloadPaths(
   owner: string,
   scope: string,
   paths: Record<string, string>,
+  originals: string[] = [],
 ) {
-  nativeScope = { owner, scope, paths, writes: Promise.resolve() };
+  nativeScope = {
+    owner,
+    scope,
+    paths,
+    originals: new Set(originals),
+    writes: Promise.resolve(),
+  };
   cached = { owner, paths };
   listeners.forEach((listener) => listener());
 }
@@ -157,4 +171,67 @@ export function rememberSavedDownloadForOwner(
     // The in-memory location remains available for this session.
   }
   if (active) listeners.forEach((listener) => listener());
+}
+
+const noOriginals: ReadonlySet<string> = new Set();
+export function useOriginals(enabled: boolean) {
+  const owner = useAuth((s) => (enabled ? s.user?.id : undefined));
+  return useSyncExternalStore(
+    enabled ? subscribe : subscribeNothing,
+    () =>
+      owner && nativeScope?.owner === owner
+        ? nativeScope.originals
+        : noOriginals,
+    () => noOriginals,
+  );
+}
+
+// Recording a hint is optional. Never convert a committed send into a retry.
+export function rememberOriginal(owner: string, id: string, path: string) {
+  const profile = nativeScope;
+  if (!id || !path || profile?.owner !== owner || profile.originals.has(id))
+    return;
+  profile.writes = profile.writes
+    .then(async () => {
+      if (profile !== nativeScope || profile.originals.has(id)) return;
+      const ids = await registerOriginal(owner, profile.scope, id, path);
+      if (profile !== nativeScope || !ids) return;
+      profile.originals = new Set(ids);
+      listeners.forEach((notify) => notify());
+    })
+    .catch(() => {});
+}
+
+export async function withOriginal(
+  id: string,
+  lease: { current: () => boolean },
+  activate: (path: string) => Promise<void>,
+  unavailable: () => void,
+) {
+  const profile = nativeScope;
+  const current = () =>
+    lease.current() &&
+    profile === nativeScope &&
+    profile?.owner === useAuth.getState().user?.id;
+  if (!profile?.originals.has(id) || !current()) return;
+  try {
+    const path = await resolveOriginal(profile.owner, profile.scope, id);
+    if (!current()) return;
+    if (path) return await activate(path);
+    const next = new Set(profile.originals);
+    next.delete(id);
+    profile.originals = next;
+    listeners.forEach((notify) => notify());
+  } catch {
+    // An opener or clipboard failure does not prove the original was removed.
+  }
+  if (current()) unavailable();
+}
+
+export function originalLocationLabel() {
+  if (isMacOverlay()) return "files.originalFinder";
+  return typeof navigator !== "undefined" &&
+    /Windows/i.test(navigator.userAgent)
+    ? "files.originalExplorer"
+    : "files.originalFolder";
 }

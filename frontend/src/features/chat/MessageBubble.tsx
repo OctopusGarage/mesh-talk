@@ -34,6 +34,7 @@ import {
   CornerUpLeft,
   Download,
   FolderOpen,
+  Save,
   RotateCw,
   Smile,
   Ellipsis,
@@ -62,7 +63,13 @@ import {
   attachmentLabel,
   isDirectoryAttachment,
 } from "@/lib/directoryAttachment";
-import { useSavedDownloadPath } from "@/lib/savedDownloads";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import {
+  useSavedDownloadPath,
+  useOriginals,
+  withOriginal,
+  originalLocationLabel,
+} from "@/lib/savedDownloads";
 import { errorMessage } from "@/lib/error";
 import { copySensitiveText } from "@/lib/sensitiveClipboard";
 import { formatTime, humanSize, shortId } from "@/lib/format";
@@ -81,6 +88,7 @@ import {
 } from "@/store/chat";
 import {
   useFileStatus,
+  useFileAvailability,
   refreshFileAvailability,
   markUnavailableFileError,
 } from "@/store/fileAvailability";
@@ -314,6 +322,7 @@ function AttachmentReceipts({
 /** A file/media message body: inline media for images/small videos, else a file card with
  * a Save action. Reuses the shared MediaPreview (lazy bytes + revoked blob URLs). */
 function FileBubble({
+  original,
   file,
   mine,
   metadataPending,
@@ -326,6 +335,7 @@ function FileBubble({
   readOnly,
   localPreview,
 }: {
+  original?: () => void;
   file: NonNullable<ChatMessage["file"]>;
   mine: boolean;
   metadataPending?: boolean;
@@ -363,6 +373,17 @@ function FileBubble({
       ? messageId || undefined
       : undefined;
 
+  const actionLabel = original
+    ? t(originalLocationLabel())
+    : metadataPending
+      ? t("transfer.sending")
+      : savedPath
+        ? t("files.reveal")
+        : !available
+          ? t(readOnly ? "recovery.mediaUnavailable" : "transfer.waiting")
+          : automatic
+            ? t(autoFailure ? "contactVisibility.retry" : "common.loading")
+            : t(mine ? "files.saveSentCopy" : "common.save");
   const saveAs = async () => {
     const lease = captureChatOwnership();
     if (
@@ -376,7 +397,7 @@ function FileBubble({
     try {
       setSaving(true);
       await saveAttachment(file, lease, {
-        mode: directory ? "default" : "as",
+        mode: directory && !mine ? "default" : "as",
       });
     } catch (e) {
       if (lease.current() && markUnavailableFileError(file.fileConv, e)) return;
@@ -480,9 +501,30 @@ function FileBubble({
       <div className="flex items-center gap-2">
         {fileGlyph(file.name, file.mime)}
         <div className="min-w-0 flex-1">
-          <div className="truncate">
-            {attachmentLabel(file.name, file.mime, file, t("message.sticker"))}
-          </div>
+          {original ? (
+            <button
+              type="button"
+              className="block max-w-full truncate text-left hover:underline"
+              onClick={() => original()}
+              title={file.name}
+            >
+              {attachmentLabel(
+                file.name,
+                file.mime,
+                file,
+                t("message.sticker"),
+              )}
+            </button>
+          ) : (
+            <div className="truncate">
+              {attachmentLabel(
+                file.name,
+                file.mime,
+                file,
+                t("message.sticker"),
+              )}
+            </div>
+          )}
           <div className="min-h-7">
             {mine && !failed && !readOnly ? (
               <TransferBar
@@ -515,52 +557,42 @@ function FileBubble({
         <button
           type="button"
           onClick={() => {
-            if (savedPath) void reveal();
+            if (original) original();
+            else if (savedPath) void reveal();
             else if (automatic) retryAutomaticDownload(file.fileConv);
             else void saveAs();
           }}
           disabled={
             metadataPending ||
             !file.fileConv ||
-            (!savedPath &&
+            (!original &&
+              !savedPath &&
               (!available || saving || (automatic && !autoFailure)))
           }
           title={
-            metadataPending
-              ? t("transfer.sending")
-              : !available
-                ? t(readOnly ? "recovery.mediaUnavailable" : "transfer.waiting")
-                : savedPath
-                  ? t("files.savedTo", { path: savedPath })
-                  : t(
-                      automatic
-                        ? autoFailure
-                          ? "contactVisibility.retry"
-                          : "common.loading"
-                        : "common.save",
-                    )
+            !original && savedPath
+              ? t("files.savedTo", { path: savedPath })
+              : actionLabel
           }
           aria-label={
-            savedPath
-              ? t("files.reveal")
-              : t(
-                  automatic
-                    ? autoFailure
-                      ? "contactVisibility.retry"
-                      : "common.loading"
-                    : "common.save",
-                )
+            original || savedPath
+              ? actionLabel
+              : automatic
+                ? t(autoFailure ? "contactVisibility.retry" : "common.loading")
+                : t("common.save")
           }
           data-download-error={autoFailure || undefined}
           className={cn(
             "rounded-md p-1 transition-colors disabled:cursor-not-allowed disabled:opacity-40",
             mine
-              ? "text-primary-foreground/80 hover:bg-primary-foreground/15"
+              ? "text-foreground/80 hover:bg-foreground/10"
               : "text-muted-foreground hover:bg-accent hover:text-foreground",
           )}
         >
-          {savedPath ? (
+          {original || savedPath ? (
             <FolderOpen className="h-4 w-4" />
+          ) : mine && available ? (
+            <Save className="h-4 w-4" />
           ) : (
             <Download className="h-4 w-4" />
           )}
@@ -780,6 +812,46 @@ export function MessageBubble({
       : undefined,
   );
   const isSticker = !!presentation;
+  const originalId =
+    mine &&
+    !masked &&
+    !m.protection &&
+    !m.recalled &&
+    !m.metadataPending &&
+    !isSticker
+      ? m.file?.fileConv
+      : undefined;
+  const originals = useOriginals(!!originalId);
+  const original =
+    originalId && originals.has(originalId)
+      ? (copy = false) =>
+          void withOriginal(
+            originalId,
+            captureChatOwnership(),
+            async (path) => {
+              if (copy)
+                await copySensitiveText(path, t("settings.confirmCopyPrompt"));
+              else await revealItemInDir(path);
+            },
+            () => setError(t("files.originalUnavailable")),
+          )
+      : undefined;
+  const saveSentCopy = async () => {
+    if (!m.file) return;
+    const lease = captureChatOwnership();
+    try {
+      await refreshFileAvailability([m.file.fileConv]);
+      if (!lease.current()) return;
+      if (!useFileAvailability.getState().statuses[m.file.fileConv]?.ready) {
+        setError(t("files.unavailable"));
+        return;
+      }
+      await saveAttachment(m.file, lease, { mode: "as" });
+    } catch (error) {
+      if (lease.current())
+        setError(t("files.couldntSave", { error: errorMessage(error) }));
+    }
+  };
   const [pickerOpen, setPickerOpen] = useState(false);
   // Copy the message text to the clipboard. File messages have no text → no-op.
   const copyText = async () => {
@@ -1068,6 +1140,7 @@ export function MessageBubble({
                   )
                 ) : isFile ? (
                   <FileBubble
+                    original={original}
                     file={m.file!}
                     mine={mine}
                     metadataPending={m.metadataPending}
@@ -1095,14 +1168,34 @@ export function MessageBubble({
             <ContextMenuContent data-testid="message-context-menu">
               {!masked && (
                 <>
-                  <ContextMenuItem
-                    data-testid="msg-copy"
-                    disabled={!m.text || !!m.protection}
-                    onSelect={() => void copyText()}
-                  >
-                    <Copy className="h-3.5 w-3.5 opacity-70" />
-                    {t("common.copy")}
-                  </ContextMenuItem>
+                  {original && (
+                    <>
+                      <ContextMenuItem onSelect={() => original()}>
+                        <FolderOpen className="size-3.5" />
+                        {t(originalLocationLabel())}
+                      </ContextMenuItem>
+                      <ContextMenuItem onSelect={() => original(true)}>
+                        <Copy className="size-3.5" />
+                        {t("files.copyOriginalPath")}
+                      </ContextMenuItem>
+                    </>
+                  )}
+                  {originalId && (
+                    <ContextMenuItem onSelect={() => void saveSentCopy()}>
+                      <Download className="size-3.5" />
+                      {t("files.saveSentCopy")}
+                    </ContextMenuItem>
+                  )}
+                  {!originalId && (
+                    <ContextMenuItem
+                      data-testid="msg-copy"
+                      disabled={!m.text || !!m.protection}
+                      onSelect={() => void copyText()}
+                    >
+                      <Copy className="h-3.5 w-3.5 opacity-70" />
+                      {t("common.copy")}
+                    </ContextMenuItem>
+                  )}
                   <ContextMenuItem
                     data-testid="msg-reply"
                     disabled={!m.id || readOnly}

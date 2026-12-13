@@ -301,7 +301,12 @@ export function startAutomaticDownloads() {
       .then(() => openDownloadProjection(lease.owner!))
       .then((value) => {
         if (!current()) return;
-        installDownloadPaths(lease.owner!, value.scope, value.paths);
+        installDownloadPaths(
+          lease.owner!,
+          value.scope,
+          value.paths,
+          value.originals,
+        );
         value.resumable.forEach((id) => resumable.add(id));
         for (const [id, origin] of lateReceipts)
           if (origin === value.scope) resumable.add(id);

@@ -46,6 +46,18 @@ devices show download progress while they report it. **Received** means the
 device has verified the complete attachment. An offline device can still show
 its most recent signed receipt.
 
+## Find a file you sent
+
+On the computer you sent from, click the folder icon on a file card to
+select the original file or folder in your file manager. Right-click the
+card to copy its path or choose **Save sent copy as…** to export the version
+you sent, if still available. Editing the original does not change that copy.
+
+Other computers do not receive your path. Older messages, pasted items and
+attachments whose originals are missing may offer only the saved copy or a
+save action. If the original moved, Mesh Talk does not search for another
+file with the same name.
+
 ## Attach a folder
 
 Choose **Attach a folder** from the composer tools. Folder transfers use encrypted offers and chunks. The receiving policy applies to the specific offer. Seeing the folder card in a conversation does not establish that its contents have finished downloading.

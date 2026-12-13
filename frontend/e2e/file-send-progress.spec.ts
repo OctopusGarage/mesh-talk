@@ -61,6 +61,24 @@ for (const attachment of [
             ],
             next_cursor: null,
           };
+        if (cmd === "download_projection") {
+          const change = args.change as {
+            kind: string;
+            id: string;
+            path?: string;
+          };
+          if (change.kind === "original") {
+            if (change.path) {
+              if (change.path !== path) throw Error("wrong source");
+              return [change.id];
+            }
+            return path;
+          }
+        }
+        if (cmd === "plugin:opener|reveal_item_in_dir") {
+          document.body.dataset.revealed = String((args.paths as string[])[0]);
+          return;
+        }
         if (cmd === "plugin:dialog|open") return path;
         const result = await original(cmd, args);
         if (cmd === "owner_enqueue_file")
@@ -100,6 +118,21 @@ for (const attachment of [
       await expect(
         bubble.getByText("Waiting for recipient approval…", { exact: true }),
       ).toBeVisible();
+      await bubble.getByRole("button", { name: /Show original in/ }).click();
+      await expect(page.locator("body")).toHaveAttribute(
+        "data-revealed",
+        attachment.path,
+      );
+      await bubble
+        .getByText("large.bin", { exact: true })
+        .click({ button: "right" });
+      await expect(
+        page.getByRole("menuitem", { name: "Copy original path" }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("menuitem", { name: "Save sent copy as…" }),
+      ).toBeVisible();
+      await page.keyboard.press("Escape");
       await page.evaluate(() => {
         (
           window as unknown as { __upload: { consent: string } }

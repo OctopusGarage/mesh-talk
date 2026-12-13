@@ -411,3 +411,88 @@ it("publishes native saved paths only after durable acknowledgement and keeps a 
     vi.unstubAllGlobals();
   }
 });
+
+it("keeps original locations separate from exported copies and rechecks the active device on use", async () => {
+  const {
+    installDownloadPaths,
+    clearDownloadPaths,
+    rememberOriginal,
+    withOriginal,
+    useOriginals,
+    originalLocationLabel,
+  } = await import("./savedDownloads");
+  const owner = "sender";
+  const previous = useAuth.getState().user;
+  const invoke = vi.fn().mockResolvedValueOnce(["card"]);
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const use = vi.fn(async (_path: string) => {});
+  const unavailable = vi.fn();
+  const lease = { current: () => true };
+  const show = () => withOriginal("card", lease, use, unavailable);
+  function Observer() {
+    const ids = useOriginals(true);
+    return createElement("span", null, ids.has("card") ? "original" : "absent");
+  }
+  vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  try {
+    useAuth.setState({
+      user: { id: owner, username: owner, display_name: owner },
+    });
+    installDownloadPaths(owner, "desktop", { card: "/export/snapshot" });
+    act(() => root.render(createElement(Observer)));
+    expect(host.textContent).toBe("absent");
+    rememberOriginal("another", "card", "/bad");
+    await act(async () => {
+      rememberOriginal(owner, "card", "/work/report");
+      rememberOriginal(owner, "card", "/wrong");
+    });
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(invoke.mock.calls[0][1]).toEqual({
+      owner,
+      change: {
+        kind: "original",
+        scope: "desktop",
+        id: "card",
+        path: "/work/report",
+      },
+    });
+    expect(host.textContent).toBe("original");
+    expect(savedDownloadPath("card")).toBe("/export/snapshot");
+    invoke.mockResolvedValueOnce("/work/report");
+    await show();
+    expect(use).toHaveBeenCalledWith("/work/report");
+    invoke.mockRejectedValueOnce(new Error("offline"));
+    await show();
+    expect(unavailable).toHaveBeenCalledOnce();
+    expect(host.textContent).toBe("original");
+    invoke.mockResolvedValueOnce(null);
+    await act(show);
+    expect(host.textContent).toBe("absent");
+    expect(savedDownloadPath("card")).toBe("/export/snapshot");
+    act(() => installDownloadPaths(owner, "desktop", {}, ["card"]));
+    invoke.mockResolvedValueOnce("/work/report");
+    const pending = show();
+    act(() => installDownloadPaths(owner, "other-device", {}));
+    await pending;
+    expect(use).toHaveBeenCalledOnce();
+    expect(host.textContent).toBe("absent");
+    await show();
+    expect(unavailable).toHaveBeenCalledTimes(2);
+    for (const [agent, label] of [
+      ["Macintosh", "originalFinder"],
+      ["Windows NT", "originalExplorer"],
+      ["Linux", "originalFolder"],
+    ]) {
+      vi.stubGlobal("navigator", { userAgent: agent });
+      expect(originalLocationLabel()).toBe("files." + label);
+    }
+  } finally {
+    act(() => root.unmount());
+    clearDownloadPaths(owner, "desktop");
+    clearDownloadPaths(owner, "other-device");
+    useAuth.setState({ user: previous });
+    vi.unstubAllGlobals();
+  }
+});

@@ -8,6 +8,8 @@
   accepted or declined the transfer. A post office holding an attachment for
   an offline recipient is shown separately from confirmed delivery. Older
   clients may provide less detail.
+- On the sending computer, locate the original file or folder from chat
+  and history, or save a separate copy of the version you sent.
 - In group chats, a delayed history refresh no longer leaves a duplicate
   “Preparing file…” card after the sent attachment appears.
 - Preview supported images and start playing supported videos while an

@@ -1021,6 +1021,18 @@ waits until the extracted folder is durable so failed extraction remains retryab
 See the [attachment transfer architecture](attachment-transfer.md) for offer,
 consent, receipt, transfer modes and restartable delivery before export.
 
+The desktop download projection owns a separate device-local index of original
+send locations. A committed attachment ID can refer to a file or directory on
+this device. The sender registers its absolute path after acceptance, using
+canonical group metadata for a group send. Temporary captures, protected sends
+and expiring messages do not register originals. The index keeps up to 500
+recent entries within 4 MiB per local user, account and device, across WebView
+clears. Its absence or corruption cannot invalidate export receipts or the queue.
+Opening the profile returns IDs only. Activation rechecks the device scope,
+file type, creation time where available, and Unix device and inode before
+returning a path. No per-row filesystem scan or idle polling runs. A local path
+never supplies attachment bytes, proves delivery or travels in a sync event.
+
 The desktop automatic download worker persists accepted pending work and saved
 locations under its local user, cryptographic account and device before updating
 the tray. The native projection allows 500 saved paths, 4,096 queued offers and

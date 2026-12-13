@@ -33,7 +33,13 @@ import {
   attachmentLabel,
   isDirectoryAttachment,
 } from "@/lib/directoryAttachment";
-import { useSavedDownloads } from "@/lib/savedDownloads";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import {
+  useSavedDownloads,
+  useOriginals,
+  withOriginal,
+  originalLocationLabel,
+} from "@/lib/savedDownloads";
 import {
   useFileAvailability,
   watchFileAvailability,
@@ -288,6 +294,21 @@ export function ConversationHistoryDialog({
   }, [items]);
   const statuses = useFileAvailability((s) => s.statuses);
   const savedPaths = useSavedDownloads(open);
+  const originals = useOriginals(open);
+  const hasOriginal = (message: ChatMessage) =>
+    message.fromMe &&
+    !message.protection &&
+    !message.recalled &&
+    !!message.file &&
+    originals.has(message.file.fileConv);
+  const showOriginal = (id: string) =>
+    withOriginal(id, captureChatOwnership(), revealItemInDir, () =>
+      setHistory((previous) =>
+        previous?.key === key
+          ? { ...previous, error: t("files.originalUnavailable") }
+          : previous,
+      ),
+    );
   const historyFileKeys = files
     .map((m) => m.file?.fileConv)
     .filter((fileConv) => fileConv && !savedPaths[fileConv])
@@ -595,18 +616,23 @@ export function ConversationHistoryDialog({
                             variant="secondary"
                             className="h-7"
                             disabled={
+                              !hasOriginal(m) &&
                               !savedPaths[m.file.fileConv] &&
                               !statuses[m.file.fileConv]?.ready
                             }
                             onClick={() =>
-                              void (savedPaths[m.file!.fileConv]
-                                ? revealFile(m.file!.fileConv)
-                                : saveFile(m.file!))
+                              void (hasOriginal(m)
+                                ? showOriginal(m.file!.fileConv)
+                                : savedPaths[m.file!.fileConv]
+                                  ? revealFile(m.file!.fileConv)
+                                  : saveFile(m.file!))
                             }
                           >
-                            {savedPaths[m.file.fileConv]
-                              ? t("files.reveal")
-                              : t("common.save")}
+                            {hasOriginal(m)
+                              ? t(originalLocationLabel())
+                              : savedPaths[m.file.fileConv]
+                                ? t("files.reveal")
+                                : t("common.save")}
                           </Button>
                         </div>
                       ),
