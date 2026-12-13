@@ -1686,7 +1686,7 @@
             "reference": "docs/backup-recovery.md#google-drive-security-and-boundaries"
           },
           {
-            "name": "Recovery keys are acknowledged once, hidden on later visits and reused natively; failed setup cannot create an unrecoverable backup.",
+            "name": "Local migration and volume splitting require explicit selection. Recovery keys are acknowledged once, hidden on later visits and reused natively; failed setup cannot create an unrecoverable backup.",
             "reference": "docs/backup-recovery.md#create-a-backup"
           },
           {

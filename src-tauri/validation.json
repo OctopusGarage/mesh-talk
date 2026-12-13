@@ -1114,7 +1114,7 @@
       ],
       "consumers": ["desktop-session"],
       "capability": {
-        "summary": "Create consistent manual encrypted backups with one acknowledged reusable local recovery key, then verify and transactionally restore into a new local profile.",
+        "summary": "Create consistent manual encrypted backups and optional split local migrations with one acknowledged reusable local recovery key, then verify and transactionally restore into a new local profile.",
         "guide": "docs/backup-recovery.md",
         "invariants": [
           {

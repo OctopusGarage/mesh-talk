@@ -1708,7 +1708,10 @@ untagged sequence. Freeze the previous writer's bytes independently of the new
 struct and reopen an encrypted log with both generations. Verify pending
 transactions, explicit modes, rejection of malformed records and unchanged
 bytes after read-only replay. The delivery store owns this regression in
-`legacy_file_cards_reopen_without_rewriting_the_outbox`.
+`legacy_file_cards_reopen_without_rewriting_the_outbox`. Keep extensions
+after the entire legacy record, including any optional suffix. For encrypted
+backup receipts, `backup_status_is_private_durable_and_reports_corruption_without_changing_the_key`
+covers both aggregate-only and per-file records.
 
 Before replacing an installed application, fetch and compare the intended source
 base with the current integration branch and inspect persisted schema compatibility.

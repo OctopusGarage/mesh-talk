@@ -852,9 +852,11 @@ Resume and federation preserve the deadline. See
 [offline custody](attachment-transfer.md#offline-custody-retention-and-recall).
 
 History Data measures retained transcript records and file cards. Ordinary
-attachment bytes and transfer state are excluded. New backups keep the cards for
-files, folders and inline media. Only independently retained Favorite attachments
-carry attachment contents. See [Backup and recovery](backup-recovery.md).
+attachment bytes and transfer state are excluded. Standard backups keep cards for files, folders and inline media.
+Only independently retained Favorite attachments carry contents by default.
+Explicit local migration also includes eligible attachment bytes and portable
+account documents and preferences. The destination creates a new device.
+Google Drive and standard exports retain their existing budgets and formats. See [Backup and recovery](backup-recovery.md).
 
 ## Chunk-addressed file transfer protocol (v2)
 

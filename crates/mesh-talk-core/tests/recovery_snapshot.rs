@@ -1,7 +1,7 @@
 use mesh_talk_core::identity::account::Account;
 use mesh_talk_core::recovery::snapshot::{
-    SNAPSHOT_SCHEMA_VERSION, SnapshotError, SnapshotHeaderV1, SnapshotRecordV1, SnapshotValidator,
-    SnapshotWriter, read_snapshot, write_snapshot,
+    MIGRATION_SCHEMA_VERSION, SNAPSHOT_SCHEMA_VERSION, SnapshotError, SnapshotHeaderV1,
+    SnapshotRecordV1, SnapshotValidator, SnapshotWriter, read_snapshot, write_snapshot,
 };
 use std::io::Cursor;
 
@@ -29,7 +29,7 @@ fn received() -> SnapshotRecordV1 {
 
 #[test]
 fn valid_history_snapshot_completes() {
-    for schema_version in [1, SNAPSHOT_SCHEMA_VERSION] {
+    for schema_version in [1, SNAPSHOT_SCHEMA_VERSION, MIGRATION_SCHEMA_VERSION] {
         let mut header = header();
         header.schema_version = schema_version;
         if schema_version >= 4 {
@@ -61,7 +61,7 @@ fn account_fingerprint_must_match_secret() {
 #[test]
 fn incompatible_or_ambiguous_snapshot_header_is_rejected() {
     let mut future = header();
-    future.schema_version = SNAPSHOT_SCHEMA_VERSION + 1;
+    future.schema_version = MIGRATION_SCHEMA_VERSION + 1;
     assert_eq!(
         SnapshotValidator::new(future).unwrap_err(),
         SnapshotError::UnsupportedVersion
@@ -1287,4 +1287,43 @@ fn unified_schema_five_combines_both_collections_without_legacy_tag_guessing() {
     }
     let bytes = raw_record_snapshot(4, &[bincode::serialize(&received()).unwrap()]);
     assert!(read_snapshot(Cursor::new(bytes), |_| Ok(())).is_ok());
+}
+
+#[test]
+fn migration_requires_bound_media_and_allowlisted_portable_data() {
+    use mesh_talk_core::node::{AccountPreference, SyncCategory};
+    let mut current = header();
+    current.schema_version = MIGRATION_SCHEMA_VERSION;
+    current.record_count = 4;
+    let mut validator = SnapshotValidator::new(current).unwrap();
+    let pref = SnapshotRecordV1::PortablePreference(AccountPreference {
+        category: SyncCategory::Contacts,
+        key: "remark".into(),
+        value: Some("test".into()),
+        revision: 1,
+        device_id: "a".repeat(32),
+    });
+    validator.accept(&pref).unwrap();
+    assert_eq!(validator.accept(&pref), Err(SnapshotError::DuplicateRecord));
+    assert_eq!(
+        validator.accept(&SnapshotRecordV1::MediaDescriptor {
+            file_conv: [1; 32],
+            size: 1,
+            sha256: [2; 32]
+        }),
+        Err(SnapshotError::InvalidMedia)
+    );
+    assert_eq!(
+        validator.accept(&SnapshotRecordV1::PortableDocument {
+            metadata: b"{}".to_vec(),
+            payload: vec![]
+        }),
+        Err(SnapshotError::InvalidEncoding)
+    );
+    let mut legacy = header();
+    legacy.schema_version = SNAPSHOT_SCHEMA_VERSION;
+    assert_eq!(
+        SnapshotValidator::new(legacy).unwrap().accept(&pref),
+        Err(SnapshotError::UnsupportedVersion)
+    );
 }

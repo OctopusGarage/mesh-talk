@@ -493,6 +493,7 @@ pub(crate) async fn google_drive_create_backup<R: tauri::Runtime>(
                 path.display().to_string(),
                 recovery_key,
                 false,
+                recovery::BackupMode::Standard,
                 Some(connection.generation),
                 password,
             ))
