@@ -338,6 +338,37 @@ async fn plain_tcp_post_office_survives_sender_shutdown_and_relay_restart() {
     .expect("offline recipient recovered the offer and payload from the restarted relay");
     let exported = root.path().join("export.bin");
     recipient.save_file(file, &exported).unwrap();
+    assert_eq!(std::fs::read(&exported).unwrap(), payload);
+
+    // The sender is offline. Recover from retained custody after the recipient
+    // loses both its exported file and managed copy, preserving prior approval.
+    recipient
+        .record_download_receipt("recipient", file, &exported)
+        .unwrap();
+    std::fs::remove_file(&exported).unwrap();
+    let cache = recipient_profile.join(format!(".raw-{}.bin", hex::encode(file.as_bytes())));
+    if cache.exists() {
+        std::fs::remove_file(cache).unwrap();
+    }
+    assert!(keep.is_file());
+    assert!(!recipient.file_ready_to_save(file).unwrap());
+    let consent = recipient.attachment_consent_status(file).unwrap();
+    assert!(
+        recipient
+            .recover_missing_export("recipient", file, exported.to_str().unwrap())
+            .unwrap()
+    );
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while !recipient.file_ready_to_save(file).unwrap() {
+            recipient.pull_pending_files().await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("second authenticated pull from retained custody");
+    assert_eq!(recipient.attachment_consent_status(file).unwrap(), consent);
+    assert!(!exported.exists());
+    recipient.save_file(file, &exported).unwrap();
     assert_eq!(std::fs::read(exported).unwrap(), payload);
     stop.send(()).unwrap();
     relay_task.await.unwrap();
@@ -707,7 +738,26 @@ async fn plain_tcp_and_encrypted_16mib_loopback() {
     );
     let pull_export = dir.path().join("saved-receiver-initiated.bin");
     bob_node.save_file(pull_file, &pull_export).unwrap();
-    assert_eq!(std::fs::read(pull_export).unwrap(), pull_bytes);
+    assert_eq!(std::fs::read(&pull_export).unwrap(), pull_bytes);
+
+    // A completed private PlainTcp destination releases the sender's staged
+    // copy. A retry must not read the user's original or fake local completion.
+    bob_node
+        .record_download_receipt("bob", pull_file, &pull_export)
+        .unwrap();
+    std::fs::remove_file(&pull_export).unwrap();
+    let cache = bob_storage_dir.join(format!(".raw-{}.bin", hex::encode(pull_file.as_bytes())));
+    if cache.exists() {
+        std::fs::remove_file(cache).unwrap();
+    }
+    assert!(
+        bob_node
+            .recover_missing_export("bob", pull_file, pull_export.to_str().unwrap())
+            .unwrap()
+    );
+    bob_node.pull_pending_files().await;
+    assert!(!bob_node.file_ready_to_save(pull_file).unwrap());
+    assert!(!pull_export.exists());
     alice_accept.abort();
     bob_accept.abort();
     proxy_task.abort();

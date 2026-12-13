@@ -212,3 +212,109 @@ for (const { width, height, viewport } of [
     await expect(player).toHaveJSProperty("videoWidth", width);
   });
 }
+
+test("accepted incomplete video decodes a frame from ranges without a full read", async ({
+  page,
+}) => {
+  const bytes = Buffer.from(clips[0].base64, "base64");
+  let ranges = 0;
+  await page.route("**/progressive-clip.webm", async (route) => {
+    const match = /^bytes=(\d+)-(\d*)$/.exec(
+      route.request().headers().range ?? "",
+    );
+    if (!match) return route.abort();
+    ranges++;
+    const first = Number(match[1]);
+    const last = Math.min(
+      bytes.length - 1,
+      match[2] ? Number(match[2]) : bytes.length - 1,
+      first + 1023,
+    );
+    await route.fulfill({
+      status: 206,
+      headers: {
+        "Content-Type": "video/webm",
+        "Content-Range": `bytes ${first}-${last}/${bytes.length}`,
+        "Accept-Ranges": "bytes",
+        "Cache-Control": "no-store",
+      },
+      body: bytes.subarray(first, last + 1),
+    });
+  });
+  await enterChat(page);
+  await page.evaluate(({ account, device }) => {
+    const win = window as unknown as {
+      __TAURI_INTERNALS__: {
+        invoke: (
+          cmd: string,
+          args: Record<string, unknown>,
+        ) => Promise<unknown>;
+        convertFileSrc: (path: string, protocol: string) => string;
+      };
+      fullReads: number;
+    };
+    const api = win.__TAURI_INTERNALS__;
+    const original = api.invoke;
+    win.fullReads = 0;
+    api.convertFileSrc = () => location.origin + "/progressive-clip.webm";
+    api.invoke = async (cmd, args) => {
+      if (cmd === "open_video_reader" && args.fileConv === "partial")
+        return "token";
+      if (cmd === "close_video_reader" || cmd === "activate_video_reader")
+        return;
+      if (
+        ["read_file", "read_media"].includes(cmd) &&
+        args.fileConv === "partial"
+      )
+        win.fullReads++;
+      if (cmd === "file_statuses")
+        return (args.fileConvs as string[]).map((file_conv) => ({
+          file_conv,
+          ready: false,
+          done: 1,
+          total: 4096,
+          consent: "accepted",
+          transfer_mode: "encrypted",
+        }));
+      const result = await original(cmd, args);
+      if (cmd === "owner_account_history" && args.account === account)
+        return [
+          ...(result as unknown[]),
+          {
+            id: "partial-video",
+            from_me: false,
+            who: device,
+            text: "",
+            wall_clock: Date.now(),
+            reply_to: null,
+            file: {
+              file_conv: "partial",
+              name: "clip.webm",
+              size: 180 * 1024 * 1024,
+              media: false,
+              mime: "video/webm",
+            },
+          },
+        ];
+      return result;
+    };
+  }, BOB);
+  await openBobDm(page);
+  const video = page.locator('video[src*="progressive-clip"]');
+  await expect(video).toBeVisible();
+  await expect
+    .poll(() => video.evaluate((el: HTMLVideoElement) => el.readyState))
+    .toBeGreaterThanOrEqual(2);
+  await expect(video).toHaveJSProperty("paused", true);
+  await video.evaluate(async (el: HTMLVideoElement) => {
+    el.muted = true;
+    await el.play();
+  });
+  await expect(video).toHaveJSProperty("videoWidth", clips[0].width);
+  expect(ranges).toBeGreaterThan(1);
+  expect(
+    await page.evaluate(
+      () => (window as unknown as { fullReads: number }).fullReads,
+    ),
+  ).toBe(0);
+});

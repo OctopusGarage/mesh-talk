@@ -69,7 +69,15 @@ export async function candidateEvidence({ repo, before, after, read, now = Date.
   const commit = await read(`git/commits/${candidate}`);
   assert.deepEqual(commit.parents.map(p => p.sha), [before, pr.head.sha], "candidate base or head changed");
   assert.ok(commit.sha === candidate && commit.tree.sha === main.tree.sha, "candidate tree differs");
-  return { jobs: page.jobs, files: comparison.files, run, pr, candidate, url: `https://github.com/${repo}/actions/runs/${run.id}/attempts/${run.run_attempt}` };
+  // GitHub copies successful jobs into partial reruns under new IDs and
+  // attempt numbers. The original execution interval survives that copy.
+  let firstJobs;
+  if (file === "ci.yml" && run.run_attempt > 1) {
+    const first = await read(`actions/runs/${run.id}/attempts/1/jobs?per_page=100`);
+    assert.equal(first.jobs.length, first.total_count, "incomplete first attempt");
+    firstJobs = first.jobs;
+  }
+  return { jobs: page.jobs, firstJobs, files: comparison.files, run, pr, candidate, url: `https://github.com/${repo}/actions/runs/${run.id}/attempts/${run.run_attempt}` };
 }
 
 export function requireJob(jobs, name, step) {
@@ -82,6 +90,26 @@ export function requireJob(jobs, name, step) {
     assert.ok(steps.length === 1 && steps[0].conclusion === "success", `missing execution: ${step}`);
   }
   return job;
+}
+
+// A successful final gate can qualify an untouched platform after another
+// platform retried. Never accept a job which failed, was skipped or ran again.
+export function requireFirstExecution(evidence, name, step) {
+  const { jobs, firstJobs, run } = evidence;
+  const current = requireJob(jobs, name, step);
+  if (run.run_attempt === 1) {
+    assert.equal(current.run_attempt, 1, "retried job");
+    return;
+  }
+  assert.ok(Number.isSafeInteger(run.run_attempt) && run.run_attempt > 1 && Array.isArray(firstJobs), "missing first attempt");
+  const first = requireJob(firstJobs, name, step);
+  assert.equal(first.run_attempt, 1);
+  assert.ok(current.run_attempt === 1 || current.run_attempt === run.run_attempt);
+  for (const job of [first, current]) {
+    assert.ok(job.run_id === run.id && job.head_sha === run.head_sha && job.status === "completed", "different job source");
+    assert.ok(Date.parse(job.completed_at) >= Date.parse(job.started_at), "invalid execution interval");
+  }
+  assert.ok(first.started_at === current.started_at && first.completed_at === current.completed_at, "platform job reran");
 }
 
 export function githubReader(repo, token) {
@@ -118,12 +146,8 @@ export async function findMainResults(profile, options) {
   const policy = profiles[profile];
   assert.ok(policy, "unknown main CI profile");
   const evidence = await candidateEvidence(options, policy);
-  // Only an uninterrupted first pass qualifies. A successful retry can mask
-  // exactly the load-dependent failure that an independent main run detects.
-  assert.equal(evidence.run.run_attempt, 1, "retried PR requires fresh main tests");
-  for (const [name, step] of policy.jobs) {
-    assert.equal(requireJob(evidence.jobs, name, step).run_attempt, 1);
-  }
+  if (profile !== "ci") assert.equal(evidence.run.run_attempt, 1, "retried PR requires fresh main tests");
+  for (const [name, step] of policy.jobs) requireFirstExecution(evidence, name, step);
   const { run, candidate } = evidence;
   const names = profile === "backend"
     ? ["backend-core-windows-2022-1", "backend-core-macos-26-intel-1"]

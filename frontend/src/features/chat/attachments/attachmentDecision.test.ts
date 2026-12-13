@@ -6,17 +6,23 @@ function setup() {
   const decideAttachment = vi.fn(async (_id: string, _accept: boolean) => {});
   const refreshAvailability = vi.fn(async (_ids: string[]) => {});
   const reportError = vi.fn();
+  const getStatus = vi.fn(() => ({
+    consent: "pending" as const,
+    receive_space_shortfall: 10,
+  }));
   const decide = createAttachmentDecision({
     captureOwnership: () => ({ current: () => current }),
     decideAttachment,
     refreshAvailability,
     reportError,
+    getStatus,
   });
   return {
     decide,
     decideAttachment,
     refreshAvailability,
     reportError,
+    getStatus,
     retire: () => {
       current = false;
     },
@@ -83,6 +89,24 @@ describe("attachment approval continuation", () => {
       expect(s.reportError).not.toHaveBeenCalled();
     },
   );
+  it("refreshes a low-space offer without a second toast, preserving the error if refresh fails", async () => {
+    const s = setup();
+    const full = { kind: "storage-full", message: "full" };
+    s.decideAttachment.mockRejectedValue(full);
+    await s.decide("file", true);
+    expect(s.refreshAvailability).toHaveBeenCalledWith(["file"]);
+    expect(s.reportError).not.toHaveBeenCalled();
+    s.getStatus.mockReturnValue({
+      consent: "pending",
+      receive_space_shortfall: 0,
+    });
+    await s.decide("file", true);
+    expect(s.reportError).toHaveBeenCalledWith(full);
+    s.reportError.mockClear();
+    s.refreshAvailability.mockRejectedValue(new Error("offline"));
+    await s.decide("file", true);
+    expect(s.reportError).toHaveBeenCalledWith(full);
+  });
   it("reports native approval failures without refreshing", async () => {
     const s = setup();
     const error = new Error("native approval failed");

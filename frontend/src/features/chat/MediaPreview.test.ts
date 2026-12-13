@@ -19,6 +19,7 @@ const state = vi.hoisted(() => ({
   } as FileStatus,
   sources: vi.fn(),
   failPreview: false,
+  cachedPoster: false,
   videoPoster: null as string | null,
   videoFailed: false,
   previewError: null as null | (() => void),
@@ -126,6 +127,10 @@ vi.mock("./mediaFile", () => ({
       ? state.url
       : null;
   },
+  cachedVideoPoster: () =>
+    state.cachedPoster
+      ? { poster: "data:image/jpeg;base64,YQ==", width: 200, height: 100 }
+      : undefined,
   useVideoPoster: () => ({
     poster: state.videoPoster,
     failed: state.videoFailed,
@@ -151,6 +156,7 @@ beforeEach(() => {
   ancestorMenu.mockClear();
   document.body.addEventListener("contextmenu", ancestorMenu);
   state.failPreview = false;
+  state.cachedPoster = false;
   state.videoPoster = null;
   state.videoFailed = false;
   state.savedPath = undefined;
@@ -1174,6 +1180,28 @@ it("shows waiting, loading, and poster states for a received video", async () =>
     host.querySelector('[data-testid="file-video"]')?.getAttribute("src"),
   ).toBe(state.videoPoster);
   expect(host.querySelector('button[aria-label="files.playVideo"]')).toBeNull();
+});
+
+it("reuses a video poster without reading the clip until play", async () => {
+  state.cachedPoster = true;
+  state.url = "blob:clip";
+  await act(async () =>
+    root.render(
+      createElement(MediaPreview, {
+        fileConv: "clip",
+        name: "clip.mp4",
+        size: 32 * 1024 * 1024,
+      }),
+    ),
+  );
+  expect(host.querySelector('[data-testid="file-video"]')).not.toBeNull();
+  expect(state.sources.mock.calls.some(([enabled]) => enabled)).toBe(false);
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('button[aria-label="files.playVideo"]')!
+      .click(),
+  );
+  expect(host.querySelector("video")?.getAttribute("src")).toBe("blob:clip");
 });
 
 it("offers a save action after an unsupported video decode", async () => {

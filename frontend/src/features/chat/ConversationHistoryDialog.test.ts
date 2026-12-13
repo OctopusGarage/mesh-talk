@@ -59,6 +59,20 @@ vi.mock("@/store/fileAvailability", () => ({
   watchFileAvailability: () => () => {},
 }));
 vi.mock("@/lib/savedDownloads", () => ({
+  useOriginals: () => new Set(["history-file"]),
+  originalLocationLabel: () => "files.originalFolder",
+  withOriginal: async (
+    _id: string,
+    _lease: unknown,
+    activate: (path: string) => Promise<void>,
+    unavailable: () => void,
+  ) => {
+    try {
+      await activate("/work/photos");
+    } catch {
+      unavailable();
+    }
+  },
   useSavedDownloads: () => dialog.saved,
   savedDownloadPath: (key: string) => dialog.saved[key],
   useSavedDownloadPath: () => undefined,
@@ -330,5 +344,47 @@ it("reveals a saved history attachment and reports a file manager failure in the
     await act(async () => root.unmount());
     dialog.saved = {};
     dialog.reveal.mockReset();
+  }
+});
+
+it("reveals a sent folder from history without a saved download or available replica", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const [item] = await historyApi.ownerHistory();
+  historyApi.ownerHistory.mockResolvedValueOnce([
+    {
+      ...item,
+      fromMe: true,
+      file: {
+        fileConv: "history-file",
+        name: "photos.tar",
+        size: 10,
+        media: false,
+        mime: "application/x-mesh-talk-directory-tar",
+      },
+    },
+  ]);
+  try {
+    await act(async () =>
+      root.render(
+        createElement(ConversationHistoryDialog, {
+          conversation: { kind: "account", id: "alice", name: "Alice" },
+        }),
+      ),
+    );
+    await act(async () => dialog.onOpenChange?.(true));
+    const button = [...container.querySelectorAll("button")].find(
+      (item) => item.textContent === i18n.t("files.originalFolder"),
+    )!;
+    expect(button.disabled).toBe(false);
+    await act(async () => button.click());
+    expect(dialog.reveal).toHaveBeenCalledWith("/work/photos");
+    dialog.reveal.mockRejectedValueOnce(new Error("moved"));
+    await act(async () => button.click());
+    expect(container.textContent).toContain(
+      i18n.t("files.originalUnavailable"),
+    );
+  } finally {
+    await act(async () => root.unmount());
   }
 });

@@ -3,6 +3,7 @@ import {
   enterChat,
   openBobDm,
   revealComposerAttachments,
+  revealComposerCamera,
 } from "./helpers/session";
 import { seedMarketPacks } from "./helpers/packs";
 import { prepareForScreenshot, snapshotName } from "./helpers/visual-snapshot";
@@ -25,8 +26,10 @@ test("composer toolbar targets have visible keyboard focus at narrow width", asy
 
   for (const id of [
     "composer-screenshot",
+    "composer-camera-menu",
     "composer-attachments",
     "composer-emoji",
+    "composer-voice",
     "composer-send",
   ]) {
     await expectMinTargetSize(page.getByTestId(id), 36, id);
@@ -39,7 +42,8 @@ test("composer toolbar targets have visible keyboard focus at narrow width", asy
     "composer-image",
     "composer-camera",
   ]) {
-    await revealComposerAttachments(page);
+    if (id.startsWith("composer-attach")) await revealComposerAttachments(page);
+    else await revealComposerCamera(page);
     await expectMinTargetSize(page.getByTestId(id), 36, id);
     await expectVisibleFocus(page, page.getByTestId(id));
   }
@@ -136,7 +140,7 @@ test.describe("narrow composer pane", () => {
     await page.getByTestId("composer-more-tools").click();
 
     await revealComposerAttachments(page);
-    await expect(page.getByTestId("composer-image")).toBeVisible();
+    await expect(page.getByTestId("composer-attach-directory")).toBeVisible();
     await expectElementsWithin(
       page,
       '[data-composer-popover][data-state="open"]',
@@ -144,6 +148,17 @@ test.describe("narrow composer pane", () => {
     );
     await expectNoHorizontalOverflow(page, "narrow pane attachment menu");
     await page.keyboard.press("Escape");
+    await expect(page.getByTestId("composer-attachments")).toBeFocused();
+    await revealComposerCamera(page);
+    await expect(page.getByTestId("composer-image")).toBeVisible();
+    await expectElementsWithin(
+      page,
+      '[data-composer-popover][data-state="open"]',
+      "body",
+    );
+    await expectNoHorizontalOverflow(page, "narrow pane camera menu");
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("composer-camera-menu")).toBeFocused();
 
     await page.getByTestId("composer-emoji").click();
     await expect(page.getByTestId("emoji-picker")).toBeVisible();

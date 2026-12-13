@@ -1367,6 +1367,11 @@ impl NodeRuntime {
         self.participant.discovery_available()
     }
 
+    /// Session-local relay evidence for a peer from the current roster snapshot.
+    pub fn relay_diagnostics(&self, peer: &PeerRecord) -> Option<super::RelayDiagnostics> {
+        self.node.relay_diagnostics(peer)
+    }
+
     /// A snapshot of currently-known peers.
     pub fn peers(&self) -> Vec<PeerRecord> {
         match self.node.cached_peer_snapshot() {

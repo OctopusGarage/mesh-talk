@@ -169,7 +169,7 @@ pub fn save(
     dir: &Path,
     manifest: &AnyManifest,
 ) -> Result<PathBuf, NodeError> {
-    let result = save_retained(dir, manifest.name(), manifest.size(), |archive| {
+    let result = save_retained(dir, manifest.name(), manifest.original_size(), |archive| {
         node.save_directory_archive(file_conv, archive)
     })?;
     node.complete_directory_save(file_conv)?;
@@ -190,20 +190,23 @@ pub(crate) fn save_retained(
     let dest = crate::util::savename::safe_save_path(dir, name)
         .ok_or_else(|| invalid("could not place directory safely"))?;
     fs::create_dir_all(dir)
-        .map_err(|e| NodeError::File(format!("create download directory: {e}")))?;
+        .map_err(|e| crate::node::files::export_io_error("create download directory", e))?;
+    // The verified archive and extracted tree coexist until publication.
+    crate::storage::space::require(dir, size.saturating_mul(2))
+        .map_err(crate::eventlog::LogError::from)?;
     let staging = tempfile::tempdir_in(dir)
-        .map_err(|e| NodeError::File(format!("create staging directory: {e}")))?;
+        .map_err(|e| crate::node::files::export_io_error("create staging directory", e))?;
     let archive = staging.path().join("transfer.tar");
     let extracted = staging.path().join("folder");
     fs::create_dir(&extracted)
-        .map_err(|e| NodeError::File(format!("create extraction directory: {e}")))?;
+        .map_err(|e| crate::node::files::export_io_error("create extraction directory", e))?;
     write_archive(&archive)?;
     extract(&archive, &extracted, size)?;
     #[cfg(unix)]
     sync_directories(&extracted)
-        .map_err(|e| NodeError::File(format!("sync extracted directory: {e}")))?;
+        .map_err(|e| crate::node::files::export_io_error("sync extracted directory", e))?;
     fs::rename(&extracted, &dest)
-        .map_err(|e| NodeError::File(format!("finish directory save: {e}")))?;
+        .map_err(|e| crate::node::files::export_io_error("finish directory save", e))?;
     #[cfg(unix)]
     File::open(dir)
         .and_then(|folder| folder.sync_all())
@@ -312,16 +315,16 @@ fn extract(archive_path: &Path, target: &Path, archive_size: u64) -> Result<(), 
                 .write(true)
                 .create_new(true)
                 .open(&dest)
-                .map_err(|e| NodeError::File(format!("create archive file: {e}")))?;
+                .map_err(|e| crate::node::files::export_io_error("create archive file", e))?;
             let copied = std::io::copy(&mut entry, &mut output)
-                .map_err(|e| NodeError::File(format!("extract archive entry: {e}")))?;
+                .map_err(|e| crate::node::files::export_io_error("extract archive entry", e))?;
             if copied != entry.size() {
                 return Err(invalid("archive entry is truncated"));
             }
             output
                 .flush()
                 .and_then(|_| output.sync_all())
-                .map_err(|e| NodeError::File(format!("sync archive entry: {e}")))?;
+                .map_err(|e| crate::node::files::export_io_error("sync archive entry", e))?;
         } else {
             return Err(invalid("archive contains a link or unsupported entry"));
         }

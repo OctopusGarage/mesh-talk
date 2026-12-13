@@ -6,7 +6,7 @@ import { existsSync, readFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, w
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { reservedCohorts } from "../ci/asan.mjs";
+import { asanArchiveArgs, reservedCohorts } from "../ci/asan.mjs";
 import { versions } from "../ci/windows-coverage.mjs";
 
 const owner = new URL("../ci/asan.mjs", import.meta.url);
@@ -64,7 +64,7 @@ test("ASan reserved inventory rejects missing, duplicate, renamed and ignored co
 
 test("ASan union proves all selected cases once, with default ignored cases excluded", async () => {
   const { verifyAsanUnion } = await load();
-  assert.deepEqual(verifyAsanUnion(bundles(), identity), { totalTests: 13, executedTests: 12, ignoredTests: 1, shards: 8 });
+  assert.deepEqual(verifyAsanUnion(bundles(), identity), { totalTests: 21, executedTests: 20, ignoredTests: 1, shards: 8 });
 });
 
 test("ASan union rejects missing, duplicate, empty and overlapping partitions", async () => {
@@ -219,7 +219,7 @@ test("ASan artifact collector binds source, run, attempt and the receipt's actua
     for (const [name, value] of [["receipt", bundle.receipt], ["full", bundle.full], ["selected", bundle.selected]]) writeFileSync(path.join(directory, `${name}.json`), JSON.stringify(value));
     writeFileSync(path.join(directory, "execution.jsonl"), bundle.execution);
   }
-  assert.deepEqual(collectAsan(root, identity), { totalTests: 13, executedTests: 12, ignoredTests: 1, shards: 8 });
+  assert.deepEqual(collectAsan(root, identity), { totalTests: 21, executedTests: 20, ignoredTests: 1, shards: 8 });
   const original = path.join(root, expectedName(1));
   for (const wrong of [expectedName(1).replace("-2-shard-", "-1-shard-"), "asan-renamed-shard-1"]) {
     const renamed = path.join(root, wrong); renameSync(original, renamed);
@@ -238,6 +238,11 @@ test("ASan artifact collector binds source, run, attempt and the receipt's actua
 
 test("ASan compiles once and binds every consumer to the current producer archive", () => {
   const workflow = readFileSync(new URL("../../.github/workflows/sanitizers.yml", import.meta.url), "utf8");
+  assert.deepEqual(asanArchiveArgs, [
+    "--locked", "-p", "mesh-talk-core", "--lib",
+    "--config", "profile.test.package.mesh-talk-core.opt-level=0",
+    "-Z", "build-std", "--target", "x86_64-unknown-linux-gnu",
+  ]);
   const producer = workflow.split("  cohort:\n")[1].split("  shards:\n")[0];
   const consumers = workflow.split("  shards:\n")[1].split("  asan:\n")[0];
   assert.match(producer, /node scripts\/ci\/asan.mjs build tmp\/asan-build/u);

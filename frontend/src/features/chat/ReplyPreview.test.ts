@@ -16,8 +16,13 @@ vi.mock("@/lib/savedDownloads", () => ({
 }));
 vi.mock("./mediaFile", async (original) => ({
   ...(await original<typeof import("./mediaFile")>()),
-  useFileObjectUrl: (id: string, enabled: boolean) => {
-    state.read(id, enabled);
+  useFileObjectUrl: (
+    id: string,
+    enabled: boolean,
+    _mime: string,
+    options: unknown,
+  ) => {
+    state.read(id, enabled, options);
     return enabled ? `blob:${id}` : null;
   },
 }));
@@ -55,6 +60,11 @@ async function render(message = photo) {
 }
 it("shows recognizable photo content and replaces a failed image with a stable fallback", async () => {
   await render();
+  expect(state.read).toHaveBeenCalledWith("photo-bytes", true, {
+    preview: true,
+    reuse: true,
+    retryKey: 0,
+  });
   expect(host.querySelector("img")?.getAttribute("src")).toBe(
     "blob:photo-bytes",
   );

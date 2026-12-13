@@ -156,6 +156,8 @@ pub struct FileStatus {
     group_custody_pending: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     relay_notice: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    receive_space_shortfall: Option<u64>,
 }
 
 #[derive(serde::Serialize)]
@@ -180,6 +182,7 @@ pub async fn group_attachment_receipts(
     file_conv: String,
     manifest: String,
     cursor: Option<String>,
+    direct: Option<bool>,
 ) -> Result<GroupAttachmentReceiptPage, CommandError> {
     use mesh_talk_core::node::ReceiveDecision;
     let admission = RuntimeAdmission::capture(&app, &state, &owner)?;
@@ -202,7 +205,9 @@ pub async fn group_attachment_receipts(
         .detached(move |runtime, admission| {
             Box::pin(async move {
                 let node = runtime.handle();
-                let page = if let Ok(_permit) = QUERIES.try_acquire() {
+                let page = if direct.unwrap_or(false) {
+                    node.private_attachment_receipts(file, manifest, after)?
+                } else if let Ok(_permit) = QUERIES.try_acquire() {
                     node.refresh_group_attachment_receipts(file, manifest, after, || {
                         admission.checked(runtime, || Ok(())).is_ok()
                     })
@@ -249,11 +254,31 @@ pub async fn file_statuses(
         .map(|file_conv| parse_channel_id(&file_conv).map(|id| (file_conv, id)))
         .collect::<Result<Vec<_>, _>>()?;
     let node = state.node_handle().await?;
+    let available = std::cell::OnceCell::new();
     ids.into_iter()
         .map(|(file_conv, id)| {
             let status = node.attachment_card_status(id)?;
             let consent = node.attachment_consent_status(id)?;
+            let receive_space_shortfall = status
+                .as_ref()
+                .filter(|s| {
+                    s.receive_bytes_needed > 0
+                        && matches!(
+                            consent,
+                            Some(
+                                mesh_talk_core::node::ReceiveDecision::Accepted
+                                    | mesh_talk_core::node::ReceiveDecision::Pending
+                            )
+                        )
+                })
+                .and_then(|s| {
+                    available
+                        .get_or_init(|| node.attachment_volume_available().ok())
+                        .and_then(|free| s.receive_bytes_needed.checked_sub(free))
+                        .filter(|bytes| *bytes > 0)
+                });
             Ok(FileStatus {
+                receive_space_shortfall,
                 file_conv,
                 done: status.as_ref().map_or(0, |s| s.progress.done),
                 total: status.as_ref().map_or(0, |s| s.progress.total),

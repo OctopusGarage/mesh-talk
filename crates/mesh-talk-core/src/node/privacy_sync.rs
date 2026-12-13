@@ -106,11 +106,13 @@ impl GuardedSyncStore<'_> {
 
         let node = self.node;
         let manifest = node.files.lock().expect("files lock").manifest(file)?;
-        if !manifest.is_some_and(|manifest| {
-            manifest.transfer_mode().is_encrypted()
-                && manifest.protection().is_none()
-                && manifest.kind() == Some(crate::file::FileKind::File)
-        }) {
+        let Some(manifest) = manifest.filter(super::files::ordered_payload) else {
+            return Ok(false);
+        };
+        // The first raster must pass the ordinary decrypted signature check.
+        // Never let a sparse source establish a later window on an empty log.
+        let automatic_image = super::media_store::automatic_inline_image(&manifest);
+        if automatic_image && first.seq <= 1 {
             return Ok(false);
         }
         if node.attachment_consent_status(file)? != Some(ReceiveDecision::Accepted)
@@ -129,6 +131,9 @@ impl GuardedSyncStore<'_> {
             return Ok(false);
         }
         let log = node.log.lock().expect("log lock");
+        if automatic_image && log.count_and_last_id(&file)?.0 == 0 {
+            return Ok(false);
+        }
         if log
             .version_vector(&file)?
             .keys()

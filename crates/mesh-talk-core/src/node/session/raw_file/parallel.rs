@@ -1258,6 +1258,58 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn relay_prefix_is_durable_bounded_and_never_confirms_the_full_body() {
+        let source = tempfile::tempdir().unwrap();
+        let relay = tempfile::tempdir().unwrap();
+        let (manifest, bytes) = parallel_source(source.path(), 7);
+        let file = manifest.file_conv();
+        let prefix = 3 * u64::from(manifest.chunk_size().unwrap());
+        for expected in [3, 0] {
+            let sender = DeviceIdentity::generate();
+            let public = sender.public();
+            let receiver = DeviceIdentity::generate();
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let body = File::open(source.path().join("source.bin")).unwrap();
+            let index = File::open(source.path().join("source.index")).unwrap();
+            let tx = async {
+                let mut channel =
+                    SecureChannel::accept(listener.accept().await.unwrap().0, &sender)
+                        .await
+                        .unwrap();
+                send_from_replica(&mut channel, &manifest, &body, &index, || true)
+                    .await
+                    .unwrap()
+            };
+            let rx = async {
+                let store =
+                    NodeRawReceiveStoreWithManifest::in_directory(relay.path(), manifest.clone())
+                        .with_body_limit(prefix);
+                let mut channel = SecureChannel::connect(
+                    TcpStream::connect(addr).await.unwrap(),
+                    &receiver,
+                    Some(&public),
+                )
+                .await
+                .unwrap();
+                let offer = channel.recv().await.unwrap();
+                receive_preluded(&mut channel, &store, file, &offer, || true, || {})
+                    .await
+                    .unwrap()
+            };
+            let (complete, result) = tokio::join!(tx, rx);
+            assert!(!complete);
+            assert!(matches!(result,ReceiveOutcome::Partial{received} if received==expected));
+            assert!(NodeRawReceiveStore::open_replica_in(relay.path(), &manifest).is_err());
+            let part = NodeRawReceiveStore::open_partial_in(relay.path(), &manifest).unwrap();
+            assert_eq!(part.available, vec![7]);
+            let mut saved = Vec::new();
+            std::io::Read::read_to_end(&mut &part.body, &mut saved).unwrap();
+            assert_eq!(saved, bytes[..prefix as usize]);
+        }
+    }
+
+    #[tokio::test]
     async fn surviving_native_sources_recover_another_lanes_page_and_publish_once() {
         let staging = tempfile::tempdir().unwrap();
         let received = tempfile::tempdir().unwrap();

@@ -30,6 +30,13 @@ destination. Verify that failure removes only the operation's own temporary.
 The attachment export owner exercises both plaintext and encrypted inputs in
 the `plain_tcp_and_encrypted_16mib_loopback` regression.
 
+Treat free-space admission as a snapshot. Check the volume that will own
+each write before accepting an offer and again at publication. Preserve the
+last durable checkpoint on write failure and surface the shortfall in the
+existing attachment card. Test recovery without another consent record or
+duplicate export. A partial relay reservation can advertise only verified
+ranges and must never produce a complete custody receipt.
+
 A separately stored attachment extent must reach disk before its durable
 database reference. Test rollback tails, duplicate delivery, altered
 ciphertext, process restart and last-reference deletion. Test peak database
@@ -347,6 +354,12 @@ probe must identify the source device and account within the existing deadline.
 A real cache-path failure must preserve the cache API's error chain rather than time out. This
 control proves error visibility, not the cause of an earlier hosted timeout.
 
+Bounded background traffic can still starve interactive work through a shared
+kernel send queue. Keep Linux subnet sweeps off the discovery listener. Verify
+the source port separation with
+`fallback_sweep_leaves_linux_routed_sender_independent` and exercise a routed
+query during a sweep on a sparse LAN. Retain per-packet visibility checks.
+
 An empty discovery snapshot admits no blocking cache task. A relay drain with
 no relay candidates must return before consulting historical peer proofs. A
 retirement fixture that holds the cache writer must seed a signed peer so it
@@ -596,6 +609,12 @@ Exercise a valid reply after both refresh waits. The group voice fanout browser
 scenario checks that two listeners bind to the resulting downstream grant.
 
 ## R05: Bounded work must also make progress
+
+When a preflight check can stop a producer, verify that recovery does not
+depend on the refused operation reaching a later admission gate. Exercise the
+boundary with no further writes from that producer, including reopen and an
+idle check after recovery. The indexed relay regression
+`full_attachment_budget_recovers_before_another_append` covers this case.
 
 ### Admission and retry deadlines
 
@@ -1450,6 +1469,16 @@ object. Cosmetic profile refreshes must not restart inactivity timers, republish
 call state or count as user input. The mounted [App regressions](../frontend/src/App.test.ts)
 exercise metadata updates, actual input and same-owner session replacement.
 
+<a id="desktop-choice-rows"></a>
+**Desktop choice rows.** Popovers can autofocus a checked radio even when a
+pointer opens the menu. A label-level `focus-within` ring then frames the entire
+description. Keep the label clickable and flat. Use the radio or checkmark for
+selection, subtle hover feedback and a visible `:focus-visible` indicator on
+the control itself. Preserve forced colors and native keyboard behavior.
+In the [composer browser test](../frontend/e2e/composer-layout.spec.ts), check
+computed row borders, shadows and outlines on open, after a label click and
+after arrow navigation. Check focus on the control and Escape restoration too.
+
 A closing popup's delayed cleanup can outlive a newer popup's focus ownership.
 Default restoration may act only while focus is neutral or still belongs to the
 closing content. Reuse the [shared focus owner](module-boundaries.md#dialog-focus-ownership)
@@ -1505,6 +1534,14 @@ owner, change the relevant policy revision, or remove the source; then resume.
 Assert no stale mutation or plaintext publication, plus a valid positive path.
 The [desktop session owner](module-boundaries.md#2-feature-owners-and-shared-decisions)
 and [runtime admission](../src-tauri/src/runtime_admission.rs) define the shared seam.
+
+Bind host-relative directory hints to the authenticated socket. Test a direct
+request that succeeds over a different, proxied endpoint, including channel
+reuse. Attribute observations to the winner while keeping the attempted
+address separate for scheduling. Authentication
+identifies the responder but cannot prove a forwarding host exposes the
+responder's other ports. Exercise direct and proxied directory replies with
+the same member and gateway assertions in the bridge client loopback tests.
 
 ## R07: Observation is not mutation ownership
 
@@ -1583,6 +1620,21 @@ slice as an empty collection. The [reaction-summary contract](ARCHITECTURE.md),
 and [inspector flows](../frontend/e2e/reaction-summaries.spec.ts) exercise these
 boundaries with incomplete inline rows and read-only contexts.
 
+When a committed group file still needs history metadata, reconcile the
+pending send at the shared history publication point. An automatic invalidation
+can supersede an explicit reload. Match the account, group, operation and public
+event ID, keep the history position, and never retry based on a missing row.
+The [chat store tests](../frontend/src/store/chat.test.ts) delay the matching
+row until an automatic refresh and include same-name files on either side.
+Observe each published list, including when history precedes the submit reply.
+For a new outgoing file during an unresolved send, reuse the bounded operation
+observer. Match only committed identities before exposing the list. Two sends
+of the same photo retain distinct client IDs through out-of-order refreshes.
+When neither the submit response nor operation status is available, keep
+pending group uploads outside the timeline. Exercise a conversation switch
+during this gap and verify that only the real event renders as a message.
+Use measured progress only while active and never infer transfer from missing metadata.
+
 **Evidence:** hold IPC unresolved beyond the observation deadline, attempt a
 duplicate action, then settle the original call with success and with refusal in
 separate cases. Switch sessions during the wait. Assert bounded UI observation,
@@ -1643,6 +1695,14 @@ contract when its behavior changes. See the
 [desktop storage decision](decisions.md#keep-recoverable-desktop-business-state-in-its-native-profile).
 
 ### Stored data compatibility and recovery
+
+Treat positional bincode fields and enum discriminants as persisted identifiers,
+including nested records. A default on an inserted field cannot recover an
+untagged sequence. Freeze the previous writer's bytes independently of the new
+struct and reopen an encrypted log with both generations. Verify pending
+transactions, explicit modes, rejection of malformed records and unchanged
+bytes after read-only replay. The delivery store owns this regression in
+`legacy_file_cards_reopen_without_rewriting_the_outbox`.
 
 Before replacing an installed application, fetch and compare the intended source
 base with the current integration branch and inspect persisted schema compatibility.
@@ -2373,7 +2433,11 @@ applies to sequential popovers: content removal alone precedes deferred focus
 restoration, which can dismiss an already opened successor. The Composer keyboard
 regression in `ComposerAdmission.test.ts` waits for each closing popover's trigger
 to regain focus before activating the next control, retaining image, camera and
-screenshot action assertions without enlarging timeouts.
+screenshot action assertions without enlarging timeouts. When restoring a toolbar,
+assert the location and availability of each action in addition to its callback.
+Keep a less private transfer choice local to the open picker and capture it before
+native selection. Test cancellation, reopening and retry independently in
+`ComposerAdmission.test.ts` and `conversationIntake.test.ts`.
 
 External publication metadata must follow the owning contract even when an API
 accepts a mutation. Derive Stable titles from the validated version tag and check
@@ -2878,7 +2942,13 @@ expression preview/fallback/decode geometry consistent and preserve incoming
 consent, unavailable, retry and protected/read-only access through the existing
 [inline-media owner](module-boundaries.md#inline-media-presentation).
 
-Attachment save status follows the last successful local outcome. A verified saved path takes precedence over an earlier automatic-write error, including recovery through Save as. Both the conversation card and received-files view use that precedence. The [download recovery browser fixture](../frontend/e2e/download-remembered.spec.ts) covers explicit retry and saving to a different destination.
+When projecting device decisions to an account, require agreement across
+external destinations. Keep mixed outcomes visible by device. An early offer
+acknowledgment or a complete progress counter cannot settle the payload.
+The [direct delivery regressions](../crates/mesh-talk-core/src/node/delivery_runtime_tests.rs)
+exercise split decisions and an early card acknowledgment.
+
+Attachment save status follows the last successful local outcome. A receipt never proves current filesystem availability. The [shared reveal action](../frontend/src/lib/attachmentSave.ts) checks the exact destination at activation, distinguishes missing paths from access failures and rechecks ownership after confirmation. Cover deletion, remount, cancellation and a racing replacement in [save tests](../frontend/src/lib/attachmentSave.test.ts) and the registered download command. A verified saved path takes precedence over an earlier automatic-write error, including recovery through Save as. Both the conversation card and received-files view use that precedence. The [download recovery browser fixture](../frontend/e2e/download-remembered.spec.ts) covers explicit retry and saving to a different destination.
 
 Browser diagnostics fixtures must check the native command arguments. For manual discovery, the React adapter separates a user-entered endpoint into the host and optional discovery port expected by IPC. A bare IPv6 address stays intact. The [connection recovery browser scenario](../frontend/e2e/connection-recovery.spec.ts) checks the IPC payload and the query-sent state. The native diagnostics test observes the UDP query at a bound endpoint. Both boundaries are needed to validate manual discovery.
 
@@ -2942,6 +3012,10 @@ may never repeat an already completed transition. Arm blocking test gates after
 bootstrap so observation cannot create a setup dependency cycle. The selected-source
 and queued-source controls in `node/account_group/tests/` retain the real page,
 live-child and settlement predicates rather than substituting aggregate status.
+For a held Control page followed by Inventory recovery, establish the initial
+owner-signed Inventory on the receiver before the hold. The selected-source
+Control fixture compares the exact owner and receiver metadata and name both
+before and after the operation. A role page alone does not prove this baseline.
 An inbound-only source cannot converge a bidirectional union digest through
 one-way reads. Keep the required receiver owners live during preparation, or
 finish symmetric repair after all initial publications before measuring. Bind
