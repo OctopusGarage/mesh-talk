@@ -3,6 +3,13 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Measure Linux build capacity before reclaiming SDKs
+
+For workspace, ASan and native UI producers, skip SDK removal when the hosted
+image already has ample free space. Keep reporting actual capacity before
+cache restoration and retain cleanup on smaller images. Release and mutation
+jobs keep their existing policy. See [CI maintenance](ci-maintenance.md).
+
 ## Isolate Linux subnet sweeps from routed discovery
 
 Unresolved neighbours can fill the UDP send queue before a routed query can
@@ -105,6 +112,13 @@ Record main push outcomes by first-parent commit. Preserve the first failed
 workflow and its time to rerun even when the final attempt succeeds. Use the
 [timing report](testing-feedback-loop.md) to evaluate changes against actual
 time to green. The [CI maintenance guide](ci-maintenance.md) owns failure triage.
+
+## Keep first-pass Rust evidence independent across platforms
+
+A retry on another platform may leave successful jobs in the final run under
+new IDs. Preserve those results only after the final candidate gate and the
+[original execution checks](pr-merge-flow.md) establish that the platform and
+its shared inputs never reran. Missing proof selects fresh verification.
 
 ## Reuse Linux workspace archives on partial CI reruns
 

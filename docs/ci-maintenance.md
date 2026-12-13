@@ -29,6 +29,10 @@ the unchanged source, run, compiler/configuration and content bindings. Reject
 missing, ambiguous, future or mismatched evidence; a newer failed producer must
 not be hidden by silently falling back to older successful output. Full inventory
 and upstream-success requirements still apply after a partial rerun.
+Before automatic PR recovery requests a retry, the write job must recheck
+the completed first attempt and its unique PR association. Read the open PR
+again and match its current head to the failed source. A delayed recovery must
+never restart work for a superseded commit.
 For Linux workspace consumers and macOS remaining-test shards, rerun failed jobs
 on the same source. Consumers download the successful producer's binary archive
 and metadata by immutable artifact ID. The collector checks each receipt against
@@ -51,7 +55,9 @@ release-gates and release-reuse regressions own these producer/consumer boundari
 ### Respond to a main push failure
 
 For **CI workflow** failures on `main`, dispatch the **Main CI recovery**
-workflow with the failed CI run ID. Its summary links the original completed
+workflow with the failed CI run ID. Read the downloaded run JSON through
+`MESH_FAILED_RUN` and match its ID to the dispatch input. GitHub owns the
+dispatch payload at `GITHUB_EVENT_PATH`. The recovery summary links the original completed
 workflow and failed jobs and steps. For supported Rust steps it extracts failing
 Nextest case names from a bounded log scan. Test assertions need investigation
 on their original attempt. The response may request a single targeted retry only
@@ -214,6 +220,14 @@ and syntax checks. The non-instrumented ASan archive protocol executes once befo
 the required sanitizer producer, while actual instrumentation controls remain on
 every consumer. Pure syntax does not establish either runtime contract.
 
+Rust CI builds the Vite distribution and checks WKWebView syntax once on
+Ubuntu in parallel with scope classification. The build independently verifies
+scope. Only full runs upload `frontend/dist` for one day. The two Linux build
+jobs, Windows workspace and macOS Host restore that exact same-run artifact ID
+before native compilation. Do not copy node_modules or Rust outputs. Keep the
+independent macOS remaining archive free of this dependency. Match each
+coverage proof to the step in the job actually performing the check.
+
 The two Ubuntu native sessions share a release build within one workflow run.
 Each checks the producer artifact ID, manifest digest, clean source, platform,
 paths and bytes before running its own multicast and desktop checks. Windows
@@ -371,7 +385,12 @@ their compatibility has been established.
 Hosted Ubuntu Rust jobs prepare disk capacity before restoring Cargo outputs.
 The [runner storage owner](../scripts/ci/runner-storage.mjs) reclaims only three
 fixed unused SDK directories from disposable image contents and reports actual
-free bytes before and after. Each heavy job uploads that small measurement before
+free bytes before and after. The Linux workspace, native UI and ASan producers
+use `--prepare-if-needed` to skip deletion when at least 80 GiB is already free
+on the root filesystem. This threshold is a cleanup trigger, not a peak usage
+estimate. Recheck headroom after runner image, cache or profile changes.
+Release and mutation builds retain unconditional preparation.
+Each heavy job uploads that small measurement before
 cache expansion, so a later exhausted runner does not erase the preparation evidence.
 It preserves the workspace, build caches and tools
 used by compilation and analysis; local/self-hosted contexts and redirected paths
@@ -810,6 +829,10 @@ archiving pass the same manifest-bound Cargo override for unoptimized
 `mesh-talk-core` tests. Preserve optimized crypto dependencies, debug assertions,
 line tables, Linux and Windows LLVM coverage, and runtime deadlines. Compare
 producer plus slowest shard and verify actual LCOV reports and complete inventories.
+Standalone Backend E2E uses the same core test override through
+`backend-runner.mjs --ci-profile` and the separate large-folder command. Keep
+the four real CLI suites and exact large-folder test serial on each platform.
+Compare compilation and scenario times separately on cold and warm runs.
 Resource measurement and release builds keep their own profiles. The ASan
 producer independently seals its instrumented build arguments.
 

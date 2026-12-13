@@ -31,12 +31,14 @@ export function validateBackendOutput(output, expected, { allowFiltered = false 
   return successful;
 }
 
-export function backendCargoArgs(target, coverage = false) {
+export function backendCargoArgs(target, coverage = false, ciProfile = false) {
   assert.ok(Object.hasOwn(BACKEND_SUITES, target), `Unknown backend suite: ${target}`);
-  return [...(coverage ? ["llvm-cov", "--no-report"] : ["test"]), "--locked", "-p", "mesh-talk-core", "--test", target, "--", "--ignored", "--test-threads=1", "--nocapture"];
+  // cargo-llvm-cov has its own CLI and rejects Cargo's --config option.
+  const profile = ciProfile && !coverage ? ["--config", "profile.test.package.mesh-talk-core.opt-level=0"] : [];
+  return [...(coverage ? ["llvm-cov", "--no-report"] : ["test"]), "--locked", ...profile, "-p", "mesh-talk-core", "--test", target, "--", "--ignored", "--test-threads=1", "--nocapture"];
 }
 
-export async function runCargo(target, { env = process.env, command = ["cargo", ...backendCargoArgs(target, env.EVAL_COVERAGE === "1")], maxOutputBytes = 16 * 1024 * 1024, timeoutMs = 20 * 60 * 1000, signal, cwd } = {}) {
+export async function runCargo(target, { env = process.env, ciProfile = false, command = ["cargo", ...backendCargoArgs(target, env.EVAL_COVERAGE === "1", ciProfile)], maxOutputBytes = 16 * 1024 * 1024, timeoutMs = 20 * 60 * 1000, signal, cwd } = {}) {
   const result = await runCommand(command[0], command.slice(1), {
     cwd, env: { ...env, CARGO_TERM_COLOR: "never" }, timeoutMs, maxOutputBytes, outputLimitIsFailure: true, signal,
   });
@@ -337,7 +339,7 @@ export async function runArchivedBackend(directory, output, options = {}) {
   return report;
 }
 
-async function main() {
+async function main(ciProfile) {
   const sourceSha = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
   assert.match(sourceSha, /^[0-9a-f]{40}$/);
   if (process.env.EVAL_SOURCE_SHA) assert.equal(sourceSha, process.env.EVAL_SOURCE_SHA, "Runner checkout differs from requested revision");
@@ -345,7 +347,8 @@ async function main() {
   await mkdir(root, { recursive: true });
   const report = { schema: 1, sourceSha, platform: process.platform, native: true, mocked: false, startedAt: new Date().toISOString(), suites: {}, kdf: "fast-test-kdf via existing self-dev-dependency; release binary unaffected" };
   try {
-    const failures = await evaluateBackendSuites(runCargo, async (target, result) => {
+    const runSuite = target => runCargo(target, { ciProfile });
+    const failures = await evaluateBackendSuites(runSuite, async (target, result) => {
       // The integration fixtures use generated throwaway accounts. Still redact
       // recognizable secrets before publishing diagnostics as public artifacts.
       const log = (result.output ?? result.failure).replace(/(--password\s+|password[=:]\s*)\S+/gi, "$1[REDACTED]");
@@ -404,7 +407,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     validateBackendOutput(await readFile(process.argv[3], "utf8"), [LARGE_FOLDER_SCENARIO], { allowFiltered: true });
     console.log("Large-folder acceptance: 1 real scenario passed");
   } else {
-    assert.equal(process.argv.length, 2, "Usage: backend-runner.mjs [--build-native | --validate-large-folder FILE]");
-    await main();
+    const ciProfile = process.argv[2] === "--ci-profile";
+    assert.equal(process.argv.length, ciProfile ? 3 : 2, "Usage: backend-runner.mjs [--ci-profile | --build-native | --validate-large-folder FILE]");
+    await main(ciProfile);
   }
 }
