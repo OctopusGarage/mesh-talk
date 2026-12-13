@@ -846,17 +846,26 @@ producer independently seals its instrumented build arguments.
 The hosted `macos-remaining` profile in `scripts/ci/windows-coverage.mjs`
 requires identical absolute checkout and target paths for embedded CLI lookups.
 It selects every enabled default workspace target except exactly `mesh-talk`,
-with five hash partitions, four test workers, two compiler jobs, default ignored
+with four hash partitions, four test workers, two compiler jobs, default ignored
 policy, no retries and no LLVM coverage instrumentation. Reject inherited LLVM
 activation, Rust flags/wrappers and unexpected target/build overrides; bind the
 accepted profile environment, compiler, source, configuration, resolved features
 and run attempt. Preserve the existing Windows eight serial instrumented shards.
-The producer retains Cargo’s HTML compilation timings and logs the elapsed time for dSYM generation and hashing. Read these alongside nextest archive/extraction timings and the runner start timestamp when investigating the critical path.
+Only this archive profile sets eight codegen units for Core tests. Keep the
+override in both Nextest build passes and in the producer identity. Compare
+the Core test unit duration and maximum child RSS under comparable loads.
+Two workers generate and hash dSYM bundles in parallel. Each takes the next
+binary when free. Stop admission on failure, drain both workers and preserve
+the original manifest order. The producer records CPU, wall time and maximum
+child RSS alongside the dSYM generation and hashing interval. Main also
+retains Cargo’s HTML timings. Compare with Nextest archive/extraction timings
+and the runner start timestamp when investigating the critical path.
 When fresh tests are selected, hosted CI admits the remaining-workspace producer immediately after full scope,
-in parallel with the native Host lane. Two archive consumers depend only on scope
-and that producer; they do not wait for Host, Health or WebKit. The native lane
-retains all-target Clippy, ordinary production workspace compilation, workspace
-doctests, frontend preparation, native real-tool fixtures and Host-only coverage.
+in parallel with the native Host lane. Four archive consumers depend only on scope
+and that producer. They can start before Host, Health or WebKit finish.
+The native lane restores the shared frontend, runs the native tool fixtures,
+checks the workspace and measures Host coverage. Linux static quality checks
+own all-target Clippy and workspace doctests.
 The standalone `workspace-coverage.sh macos` command still runs Host first and
 admits the remaining partition only after Host succeeds; hosted parallelism does
 not weaken either partition's failure semantics. The existing required
@@ -877,14 +886,15 @@ binary archives in separate one-day artifacts with compression disabled; retain
 small metadata and execution diagnostics separately. Producer hashes and the exact
 Rust version are trusted job outputs, not values recovered from downloaded files.
 
-Additional macOS jobs share the existing five-runner capacity with native,
+The four consumers leave room for one other job within the shared five-runner
+limit when the pool is otherwise idle. They compete with native,
 backend and browser work. Preserve browser readiness/admission gates and the
 existing job watchdogs. Measure producer compilation, symbol packaging, transfer,
 queues, consumer tails and aggregate runner minutes on the same source. The
 historical roughly 47-minute serial macOS lane may move into the high twenties
 before queues; that is a hypothesis, not a thirty-minute acceptance guarantee.
 The historical roughly 46-minute Linux lane is the archive comparison baseline;
-macOS aggregate work also consumes the shared five-runner capacity.
+The macOS collector runs on Ubuntu.
 
 Linux keeps the existing `checks` job ID and `workspace-checks-checks` cache
 cohort as its sole main-only native/instrumented cache writer. The producer runs
