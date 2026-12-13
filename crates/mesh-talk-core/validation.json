@@ -3195,6 +3195,7 @@
             "node::session::raw_file::deadline_tests::",
             "plaintext_verification_can_finish_after_the_control_idle_deadline",
             "legacy_plaintext_can_finish_after_the_control_idle_deadline",
+            "repeated_plaintext_range_does_not_extend_the_senders_deadline",
             "slow_staged_io_yields_the_worker_to_independent_network_tasks",
             "cancelled_native_send_retires_the_channel_and_returns_capacity",
             "download_priority_snapshot_includes_new_requests_without_rotating_tickets",
@@ -3316,6 +3317,7 @@
       },
       "consumers": ["desktop-chat"],
       "escalation": [
+        "On Windows verify that pending native sends retain admission after the peer sees bytes. Join the sender through that gate before advancing the plaintext control clock. Preserve real cancellation, legacy confirmation and replay deadline checks.",
         "Run real loopback two-relay federation with unavailable direct client endpoints, pre-approval custody, sender shutdown, recipient approval/save and exact completion; include independent-recipient replay/compaction and revoke/expiry evidence. Installed Mac-to-Mac acceptance and deployed relay capacity/retention remain separate native requirements."
       ]
     },
