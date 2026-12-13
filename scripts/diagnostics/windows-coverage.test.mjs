@@ -41,7 +41,8 @@ test("Windows execution partitions keep all eight native jobs directly required"
     "utf8",
   );
   assert.match(workflow, /name: Windows workspace tests .*\/8\)/u);
-  assert.match(workflow, /shard: \[1, 2, 3, 4, 5, 6, 7, 8\]/u);
+  const order = JSON.parse(workflow.match(/shard: (\[[0-9, ]+\])/u)[1]);
+  assert.deepEqual(order.sort((a, b) => a - b), windowsPartitions);
   assert.doesNotMatch(workflow, /\n  qualify:|\n  acceptance:/u);
 });
 

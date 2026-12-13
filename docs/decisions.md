@@ -11,6 +11,14 @@ relay envelope can be opened after compromise of the recipient device key.
 Keep four-device WebRTC meetings available for mixed versions. See the
 [media contract](network-design-reference.md#f-calls-live-signaling-and-separate-media).
 
+## Balance instrumented test shards by platform
+
+Replay full per-case timings before changing the partitioner. Use per-binary
+round robin on Linux and keep the shorter measured Windows tail with hashing.
+Offer longer Windows shards first without a new dependency. Keep ASan outliers
+in two exact cohorts and include the receiving hash shards in the comparison.
+See [CI maintenance](ci-maintenance.md).
+
 ## Keep independent resource checks off the Linux archive path
 
 Run the current Linux idle measurement alongside archive production. Require
