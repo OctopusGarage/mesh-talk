@@ -11,6 +11,8 @@ test("Linux profile preserves the full instrumented default cohort and old targe
     "--config", "profile.test.package.mesh-talk-core.opt-level=0",
   ]);
   assert.deepEqual(profile.partitions, [1, 2]);
+  assert.equal(profile.partition, "count");
+  for (const name of ["windows", "macos-remaining"]) assert.equal(archive.archiveProfile(name).partition, "hash");
   assert.equal(profile.testThreads, 4);
   assert.equal(profile.targetRelative, "target/llvm-cov-target");
   assert.equal(archive.archiveProfile("windows").testThreads, 1);
@@ -363,6 +365,7 @@ try { if(mode==='produce') writeFileSync(output,JSON.stringify(await produce(art
       manifestFile = path.join(artifact, "manifest.json"),
       original = readFileSync(manifestFile, "utf8"),
       manifest = JSON.parse(original);
+    assert.equal(manifest.scheduling.partition, "count");
     assert.equal(manifest.identity.targetDirectory, target);
     assert.equal(
       manifest.identity.runtime.kind,

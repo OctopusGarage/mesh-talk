@@ -750,7 +750,10 @@ is an observed resource risk, not proof of an earlier runner-disconnection cause
 ASan compiles its core library once into an official Nextest archive, then runs
 eight serial partitions. Runners 1–6 use Nextest `hash:ID/6`, excluding the
 twelve exact reserved test names owned by `scripts/ci/asan.mjs`. Runners 7 and 8
-execute the two fixed cohorts. Use per-case execution records from complete
+execute the two fixed cohorts. Returning a case to its hash partition can
+free space for an outlier from a slower partition. Replay the entire inventory,
+including those returning cases, with the pinned Nextest hash before moving
+names. Use per-case execution records from complete
 runs to move slow cases off the longest hash partitions. Compare the slowest
 partition across all eight runners, including the receiving cohorts, before
 accepting a rebalance. List and run use identical selectors;
@@ -906,7 +909,14 @@ steps require fresh execution only when workspace evidence is unavailable.
 The collector requires all three resource outcomes on both paths. Native Linux default-archive and ignored
 adapter fixtures gate the product archive. One full instrumented workspace
 archive then admits two four-worker default partitions and one serial ignored
-consumer. Windows runs eight parallel shards with serial tests.
+consumer. Linux uses Nextest `count` to alternate runnable cases within each
+binary. Seal the partition method with the schedule and use the same selector
+for both inventories and execution. Windows and macOS retain `hash`.
+
+Windows runs eight parallel shards with serial tests. Order the matrix by
+descending mean case time summed per shard across comparable full runs.
+This is a scheduling hint. Runner start order is not guaranteed. Keep all
+eight eligible immediately and use the Node installation from scope validation.
 Only verified main receipts use four concurrent slots and rely on the
 producer's explicit scope approval instead of repeating checkout eight times.
 Keep all eight check names. macOS retains two
