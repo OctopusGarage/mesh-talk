@@ -1,3 +1,12 @@
+import { Heart, History } from "lucide-react";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
+import { usePersonal, type Saved } from "@/lib/personalStickers";
+import { PersonalStickerGrid } from "./PersonalStickerGrid";
+import { AddSticker } from "./PersonalStickerActions";
 import { ArrowLeft, Check, ChevronDown, Settings2 } from "lucide-react";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -22,23 +31,30 @@ export function StickerPicker({
   selected: string | null;
   onSelect: (id: string) => void;
   disabled: boolean;
-  onSend: (id: string, fallback: string) => void;
+  onSend: (id: string, fallback: string, saved?: Saved) => void;
 }) {
   const { t } = useTranslation();
+  const { lib, selected: last } = usePersonal();
+  const category = selected ?? last;
+  const personal = category === ":mine" || category === ":recent";
   const installed = usePacks((s) => s.packs);
   const packs = useMemo(
     () => installed.filter((item) => item.kind === "sticker"),
     [installed],
   );
   const current =
-    packs.find((pack) => pack.id === selected) ??
+    packs.find((pack) => pack.id === category) ??
     packs.find((pack) => pack.id === "google-noto") ??
     packs[0];
   const name = (pack: (typeof packs)[number]) =>
     pack.id === "cats" && pack.name === "Cat Stickers"
       ? t("composer.stickerPackCats")
       : pack.name;
-  const [view, setView] = useState<View>("grid");
+  const source = selected?.startsWith(":source:")
+    ? selected.slice(8)
+    : undefined;
+  const [panelView, setView] = useState<View>("grid");
+  const view = source ? "manage" : panelView;
   const [query, setQuery] = useState("");
   const panel = useRef<HTMLDivElement>(null);
   const showSearch = packs.length >= 6 || query.length > 0;
@@ -55,14 +71,19 @@ export function StickerPicker({
     }
     panel.current?.querySelector<HTMLElement>(selector)?.focus();
   }, [view, showSearch, packs.length]);
-  const request = usePackRequest(current?.id, view === "grid");
+  const request = usePackRequest(current?.id, view === "grid" && !personal);
   const stickers = useMemo(
     () => installedStickers(request.pack ? [request.pack] : []),
     [request.pack],
   );
-  const back = () => setView(view === "manage" ? "packs" : "grid");
+  const back = () => {
+    if (source)
+      onSelect(packs.some((p) => p.id === source) ? source : (last ?? ":mine"));
+    setView(source ? "grid" : view === "manage" ? "packs" : "grid");
+  };
   const choose = (id: string) => {
     onSelect(id);
+    void lib?.select(id).catch(() => {});
     setView("grid");
     setQuery("");
   };
@@ -112,35 +133,75 @@ export function StickerPicker({
     >
       <div className="shrink-0 border-b px-2 py-1">
         {view === "grid" ? (
-          current ? (
-            <button
-              type="button"
-              data-testid="sticker-pack-switcher"
-              data-primary-focus
-              className={action + " w-full justify-between font-medium"}
-              aria-label={t("composer.chooseStickerPack", {
-                name: name(current),
-              })}
-              onClick={() => {
-                setQuery("");
-                setView("packs");
-              }}
-            >
-              <span className="truncate">{name(current)}</span>
-              <ChevronDown aria-hidden="true" className="size-4 shrink-0" />
-            </button>
-          ) : (
-            <button
-              type="button"
-              data-testid="sticker-pack-manage"
-              data-primary-focus
-              className={action}
-              onClick={() => setView("manage")}
-            >
-              <Settings2 aria-hidden="true" className="size-4" />
-              {t("composer.manageStickers")}
-            </button>
-          )
+          <div className="flex items-center gap-1">
+            {([":recent", ":mine"] as const).map((id) => {
+              const Icon = id === ":mine" ? Heart : History;
+              const label = t(
+                id === ":mine"
+                  ? "personalStickers.mine"
+                  : "personalStickers.recent",
+              );
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  className={action + " shrink-0 aria-pressed:bg-accent"}
+                  title={label}
+                  aria-label={label}
+                  aria-pressed={category === id}
+                  onClick={() => choose(id)}
+                >
+                  <Icon
+                    className="size-4"
+                    fill={
+                      id === ":mine" && category === id
+                        ? "currentColor"
+                        : "none"
+                    }
+                  />
+                </button>
+              );
+            })}
+            {current ? (
+              <button
+                type="button"
+                data-testid="sticker-pack-switcher"
+                data-primary-focus
+                className={
+                  action + " min-w-0 flex-1 justify-between font-medium"
+                }
+                aria-label={t("composer.chooseStickerPack", {
+                  name: name(current),
+                })}
+                onClick={() => {
+                  setQuery("");
+                  setView("packs");
+                }}
+              >
+                <span className="truncate">
+                  {personal
+                    ? t(
+                        category === ":mine"
+                          ? "personalStickers.mine"
+                          : "personalStickers.recent",
+                      )
+                    : name(current)}
+                </span>
+                <ChevronDown aria-hidden="true" className="size-4 shrink-0" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                data-testid="sticker-pack-manage"
+                data-primary-focus
+                className={action}
+                onClick={() => setView("manage")}
+              >
+                <Settings2 aria-hidden="true" className="size-4" />
+                {t("composer.manageStickers")}
+              </button>
+            )}
+          </div>
         ) : (
           <>
             <div className="flex items-center justify-between gap-2">
@@ -191,7 +252,7 @@ export function StickerPicker({
       </div>
       {view === "manage" ? (
         <div className={scrollArea}>
-          <PackManager kind="sticker" />
+          <PackManager kind="sticker" focusPack={source} />
         </div>
       ) : view === "packs" ? (
         <div className={scrollArea} aria-label={t("composer.stickerPacks")}>
@@ -225,6 +286,13 @@ export function StickerPicker({
             </p>
           )}
         </div>
+      ) : personal ? (
+        <PersonalStickerGrid
+          key={category}
+          recent={category === ":recent"}
+          disabled={disabled}
+          onSend={onSend}
+        />
       ) : (
         <div
           key={current?.id}
@@ -255,24 +323,30 @@ export function StickerPicker({
           )}
           <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,3.5rem),1fr))] gap-1">
             {stickers.map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                data-testid={`sticker-option-${s.id}`}
-                disabled={disabled}
-                onClick={() => onSend(s.id, s.emoji)}
-                title={s.label ?? s.emoji}
-                aria-label={t("composer.sendSticker", {
-                  emoji: s.label ?? s.emoji,
-                })}
-                className="grid min-w-0 place-items-center rounded-lg p-1 hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <StickerThumb
-                  src={s.url}
-                  alt={s.label ?? s.emoji}
-                  fallback={s.emoji}
-                />
-              </button>
+              <ContextMenu key={s.id}>
+                <ContextMenuTrigger asChild>
+                  <button
+                    type="button"
+                    data-testid={`sticker-option-${s.id}`}
+                    disabled={disabled}
+                    onClick={() => onSend(s.id, s.emoji)}
+                    title={s.label ?? s.emoji}
+                    aria-label={t("composer.sendSticker", {
+                      emoji: s.label ?? s.emoji,
+                    })}
+                    className="grid min-w-0 place-items-center rounded-lg p-1 hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <StickerThumb
+                      src={s.url}
+                      alt={s.label ?? s.emoji}
+                      fallback={s.emoji}
+                    />
+                  </button>
+                </ContextMenuTrigger>
+                <ContextMenuContent data-composer-popover="">
+                  <AddSticker asset={s} />
+                </ContextMenuContent>
+              </ContextMenu>
             ))}
           </div>
         </div>

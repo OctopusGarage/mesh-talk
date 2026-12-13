@@ -24,7 +24,9 @@ import { captureRuntimeOwner } from "@/store/ownership";
 export function PackManager({
   kind,
   category,
+  focusPack,
 }: {
+  focusPack?: string;
   kind: "avatar" | "theme" | "sticker";
   category?: "personal" | "group";
 }) {
@@ -32,6 +34,7 @@ export function PackManager({
   const fileRef = useRef<HTMLInputElement>(null);
   const packs = usePacks((s) => s.packs).filter(
     (pack) =>
+      (!focusPack || pack.id === focusPack) &&
       pack.kind === kind &&
       (pack.kind !== "avatar" || pack.category === category),
   );
@@ -189,6 +192,7 @@ export function PackManager({
     catalog(source)
       .entries.filter(
         (item) =>
+          (!focusPack || item.id === focusPack) &&
           item.kind === kind &&
           (kind !== "avatar" || item.category === category),
       )
@@ -247,6 +251,15 @@ export function PackManager({
             </div>
           ))}
         </div>
+      )}
+      {focusPack && (
+        <p role="status" className="break-all text-xs text-muted-foreground">
+          {focusPack}
+          {!refreshing &&
+            !available.length &&
+            !packs.length &&
+            " · " + t("composer.noMatchingStickerPacks")}
+        </p>
       )}
       <MarketplaceSourceControls browser={browser} disabled={busy !== null} />
       {available.length > 0 && (

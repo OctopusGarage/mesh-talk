@@ -747,6 +747,7 @@ export interface PresenceDelta {
 
 /** Existing pending download metadata; candidates confer no delivery authority. */
 export interface PendingStickerSource {
+  checksum?: string;
   file_conv: string;
   name: string;
   mime: string;

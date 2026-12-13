@@ -1,3 +1,4 @@
+import { digest } from "@/lib/marketplace";
 import { invoke } from "@tauri-apps/api/core";
 import { archivePack } from "@/lib/packArchive";
 import { parsePack } from "@/lib/pack";
@@ -10,6 +11,8 @@ import type {
 } from "./packs";
 
 interface RecordSnapshot {
+  references?: string[];
+  indexed?: boolean;
   revision: number;
   catalog: PackCatalogRow;
   archive: string | null;
@@ -23,6 +26,10 @@ type Request =
       kind: "replace";
       id: string;
       expected: number | null;
+      artwork?: {
+        index: Record<string, string>;
+        release: Record<string, string>;
+      };
       catalog: PackCatalogRow;
       archive: string | null;
     };
@@ -72,13 +79,33 @@ export function nativePackStorage(
     scope: PackScope,
     row: StoredPack,
     expected: number | null,
+    previous?: RecordSnapshot | null,
   ) {
+    const index: Record<string, string> = {},
+      release: Record<string, string> = {};
+    async function members(pack: StoredPack["pack"], old: boolean) {
+      if (pack?.kind !== "sticker") return;
+      for (const item of pack.stickers) {
+        current(scope);
+        const body = item.url.split(",")[1];
+        const hash = await digest(
+          Uint8Array.from(atob(body), (c) => c.charCodeAt(0)),
+        );
+        if (!old) index[hash] = item.id;
+        else if (!index[hash] && previous?.references?.includes(hash))
+          release[hash] = body;
+      }
+    }
+    await members(row.pack, false);
+    if (previous?.references?.some((hash) => !index[hash]))
+      await members(stored(previous).pack, true);
     current(scope);
     const changed = await request<boolean>(scope, {
       kind: "replace",
       id: row.id,
       expected,
       catalog: metadata(row),
+      artwork: { index, release },
       archive: row.archive ? encodeDocumentBytes(row.archive) : null,
     });
     current(scope);
@@ -123,7 +150,14 @@ export function nativePackStorage(
   }
   async function get(scope: PackScope, id: string) {
     const record = await snapshot(scope, id, true);
-    return record ? stored(record) : undefined;
+    if (!record) return undefined;
+    const row = stored(record);
+    // Index pre-existing native sticker archives on their first demanded read.
+    if (row.pack?.kind === "sticker" && record.indexed === false) {
+      if (!(await replace(scope, row, record.revision, record)))
+        throw new Error("Library changed");
+    }
+    return row;
   }
   return {
     ...legacy,
@@ -157,7 +191,10 @@ export function nativePackStorage(
         const previous = await snapshot(scope, id, true);
         current(scope);
         const next = mutate(previous ? stored(previous) : undefined);
-        if (next && !(await replace(scope, next, previous?.revision ?? null)))
+        if (
+          next &&
+          !(await replace(scope, next, previous?.revision ?? null, previous))
+        )
           throw new Error("Library changed. Review and try again.");
         return next;
       })();

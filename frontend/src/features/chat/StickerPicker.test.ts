@@ -197,3 +197,72 @@ it("retries a failed pack read and sends the fallback only when enabled", async 
   await click(id);
   expect(onSend).toHaveBeenCalledExactlyOnceWith("pack:cats:wave", "👋");
 });
+
+it("opens saved artwork without packs and sends its immutable content selector", async () => {
+  const { personal } = await import("@/lib/personalStickers");
+  const { encodeStickerMediaName } = await import("@/lib/stickerMedia");
+  const readPack = vi.fn();
+  usePacks.setState({
+    scope: { owner: "local", account: "me" },
+    packs: [],
+    readPack,
+  });
+  const lib = personal()!;
+  const row = {
+    hash: "a".repeat(64),
+    name: encodeStickerMediaName("pack:cats:wave", "👋", "png", "Wave"),
+    size: 3,
+    mime: "image/png",
+    rank: 1,
+    recent: null,
+    version: null,
+    pending: false,
+  };
+  vi.spyOn(lib, "load").mockResolvedValue(undefined);
+  vi.spyOn(lib, "select").mockResolvedValue(true);
+  vi.spyOn(lib, "snapshot").mockReturnValue({
+    revision: 1,
+    catalog: { rows: [row], selected: null },
+  });
+  vi.spyOn(lib, "read").mockResolvedValue({
+    id: "pack:cats:wave",
+    emoji: "👋",
+    url: "data:image/png;base64,AQID",
+  });
+  await render();
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('[aria-label="personalStickers.mine"]')!
+      .click(),
+  );
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('[aria-label="composer.sendSticker"]')!
+      .click(),
+  );
+  expect(onSend).toHaveBeenCalledExactlyOnceWith("pack:cats:wave", "👋", row);
+  expect(readPack).not.toHaveBeenCalled();
+});
+
+it.each([true, false])(
+  "returns from the source to an available pack or personal collection (installed=%s)",
+  async (installed) => {
+    const onSelect = vi.fn();
+    usePacks.setState({ packs: installed ? [packMetadata(pack("cats"))] : [] });
+    await act(async () =>
+      root.render(
+        createElement(StickerPicker, {
+          selected: ":source:cats",
+          onSelect,
+          disabled: false,
+          onSend,
+        }),
+      ),
+    );
+    expect(host.querySelector("section")?.getAttribute("aria-label")).toBe(
+      "sticker",
+    );
+    await click("sticker-pack-back");
+    expect(onSelect).toHaveBeenCalledWith(installed ? "cats" : ":mine");
+  },
+);

@@ -1260,8 +1260,8 @@ export function ConversationView() {
           replyTo={replyTo}
           replyAuthorName={replyTo ? replyAuthorName(replyTo) : undefined}
           prefill={prefill?.key === draftKey ? prefill : null}
-          onSendSticker={(id, fallback) => {
-            void sendSticker(id, fallback, expiresAtSend());
+          onSendSticker={(id, fallback, saved) => {
+            void sendSticker(id, fallback, expiresAtSend(), saved);
             setExpiryDurationMs(null);
           }}
           onCancelReply={() => setReply(null)}

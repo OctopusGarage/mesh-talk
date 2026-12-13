@@ -1,3 +1,4 @@
+import { useStickerActions } from "./useStickerActions";
 import type { AttachmentTransferMode } from "@/lib/types";
 import { decodeCodeBlock, encodeCodeBlock } from "@/lib/codeBlock";
 import {
@@ -5,8 +6,10 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { StickerPicker } from "./StickerPicker";
 import {
+  lazy,
+  Suspense,
+  useCallback,
   useId,
   useLayoutEffect,
   useEffect,
@@ -51,6 +54,9 @@ import {
   AttachmentBatchError,
   removeHandedOffFiles,
 } from "./attachments/attachmentBatch";
+const StickerPicker = lazy(async () => ({
+  default: (await import("./StickerPicker")).StickerPicker,
+}));
 
 const expiryOptions = [
   [null, "composer.keep"],
@@ -214,7 +220,11 @@ export function Composer({
    * message). `n` is a bump counter so the same text can be re-applied. */
   prefill?: { text: string; n: number; applyIf?: () => boolean } | null;
   /** Send a bundled sticker (by id, with its emoji fallback) as its own message. */
-  onSendSticker?: (stickerId: string, fallback: string) => void;
+  onSendSticker?: (
+    stickerId: string,
+    fallback: string,
+    saved?: import("@/lib/personalStickers").Saved,
+  ) => void;
   /** Pick + send an image/video via the NATIVE file dialog (reliable in the webview;
    * a JS `<input type=file>` is flaky in WKWebView). Paste/screenshot still use bytes. */
   onImage?: () => void;
@@ -316,6 +326,12 @@ export function Composer({
     "emoji" | "stickers" | null
   >(null);
   const [stickerPack, setStickerPack] = useState<string | null>(null);
+  const stickerNotice = useStickerActions(
+    useCallback((id: string) => {
+      setStickerPack(id);
+      setExpressionTab("stickers");
+    }, []),
+  );
   const [panelPointerMotion, setPanelPointerMotion] = useState(false);
   const panelMotion = { pointer: panelPointerMotion, reduced: !motionOK };
 
@@ -721,6 +737,14 @@ export function Composer({
       )}
 
       <div className="group relative mx-auto max-w-[820px]">
+        {stickerNotice && (
+          <div
+            role="status"
+            className="pointer-events-none fixed bottom-24 left-1/2 z-[80] -translate-x-1/2 rounded-lg bg-foreground px-3 py-2 text-sm text-background shadow-lg"
+          >
+            {stickerNotice}
+          </div>
+        )}
         {suggestions.length > 0 && (
           <div
             data-testid="mention-popover"
@@ -841,17 +865,29 @@ export function Composer({
                   </div>
                 </div>
               ) : onSendSticker ? (
-                <StickerPicker
-                  selected={stickerPack}
-                  onSelect={setStickerPack}
-                  disabled={!!protection}
-                  onSend={(id, fallback) => {
-                    onSendSticker(id, fallback);
-                    ref.current?.focus();
-                    setPanelPointerMotion(false);
-                    setExpressionTab(null);
-                  }}
-                />
+                <Suspense
+                  fallback={
+                    <p
+                      role="status"
+                      className="p-3 text-sm text-muted-foreground"
+                    >
+                      {t("common.loading")}
+                    </p>
+                  }
+                >
+                  <StickerPicker
+                    selected={stickerPack}
+                    onSelect={setStickerPack}
+                    disabled={!!protection}
+                    onSend={(id, fallback, saved) => {
+                      if (saved) onSendSticker(id, fallback, saved);
+                      else onSendSticker(id, fallback);
+                      ref.current?.focus();
+                      setPanelPointerMotion(false);
+                      setExpressionTab(null);
+                    }}
+                  />
+                </Suspense>
               ) : null}
             </motion.div>
           )}

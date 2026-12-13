@@ -229,3 +229,64 @@ it("rejects mismatched legacy and native archives without silently treating them
   invoke.mockResolvedValueOnce({ rows: [], migrated: true });
   expect(await io.pending!(scope)).toEqual([]);
 });
+
+it("indexes a legacy sticker pack on demand and retains only referenced bytes on uninstall", async () => {
+  const gif = Uint8Array.from([...strToU8("GIF89a"), 1, 0, 1, 0]);
+  const id = "test.stickers";
+  const archive = zipSync({
+    "manifest.json": strToU8(
+      JSON.stringify({
+        format: 1,
+        id,
+        name: "Cats",
+        version: "1.0.0",
+        kind: "sticker",
+        stickers: [
+          {
+            id: "wave",
+            label: "Wave",
+            fallback: "👋",
+            file: "images/wave.gif",
+          },
+        ],
+      }),
+    ),
+    "images/wave.gif": gif,
+  });
+  const row = { ...old, id, archive, pack: parsePack(archive) };
+  const record = {
+    catalog: metadata(row),
+    revision: 3,
+    archive: Buffer.from(archive).toString("base64"),
+    indexed: false,
+  };
+  const invoke = vi
+    .fn()
+    .mockResolvedValueOnce({ record })
+    .mockResolvedValueOnce(false)
+    .mockResolvedValueOnce({ record })
+    .mockResolvedValueOnce(true);
+  const io = nativePackStorage(legacy(), metadata, invoke);
+  io.setScope!(scope);
+  await expect(io.get!(scope, id)).rejects.toThrow("Library changed");
+  expect(await io.get!(scope, id)).toEqual(row);
+  const { index, release } = invoke.mock.calls[3][1].artwork;
+  const hash = Buffer.from(await crypto.subtle.digest("SHA-256", gif)).toString(
+    "hex",
+  );
+  expect(index).toEqual({ [hash]: "wave" });
+  expect(release).toEqual({});
+  invoke
+    .mockResolvedValueOnce({
+      record: { ...record, indexed: true, revision: 4, references: [hash] },
+    })
+    .mockResolvedValueOnce(true);
+  await io.update(scope, id, () => ({ ...row, pack: null, archive: null }));
+  expect(invoke.mock.calls[5][1]).toMatchObject({
+    expected: 4,
+    artwork: {
+      index: {},
+      release: { [hash]: Buffer.from(gif).toString("base64") },
+    },
+  });
+});
