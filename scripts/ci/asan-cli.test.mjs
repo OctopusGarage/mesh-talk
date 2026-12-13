@@ -100,21 +100,25 @@ test("real pinned Nextest preserves the full default-lib union and rejects faile
       #[test] fn continuous_same_endpoint_heartbeats_do_not_restart_history_after_original_lease() {}
     } } }
     mod opaque_relay { mod incremental_tests {
-      #[test] fn append_after_confirmed_history_counts_exact_old_mailbox_probes() {}
       #[test] fn incremental_mailbox_six_scope_rotation_stays_metadata_and_network_quiet() {}
     } }
-    mod channels { mod fanout_tests {
-      #[test] fn channel_custody_sweeps_accumulate_across_offset_channel_cursors() {}
-    } }
+    mod group_chain_tests {
+      #[test] fn group_chain_crosses_three_lans_without_sender_routes_or_relays() {}
+    }
+    mod account_profile_data { mod indexed { mod tests {
+      #[test] fn indexed_signed_profile_wire_quota_keeps_existing_value_replaceable() {}
+    } } }
     mod account_documents {
       mod sync { mod group_control_tests {
         #[test] fn selected_row_growth_truncates_at_the_last_emitted_key() {}
-        #[test] fn a_full_page_first_row_is_emitted_before_any_continuation() {}
       } }
       mod tests {
     #[test] fn group_control_broken_obsolete_cache_does_not_downgrade_a_large_current_view() {}
     #[test] fn group_inventory_long_canonical_names_fit_payload_budget_and_preserve_required_members() {}
-    mod inventory_causality { #[test] fn group_inventory_directory_known_unavailable_source_can_be_acknowledged_by_another_source() {} }
+    mod inventory_causality {
+      #[test] fn group_inventory_directory_known_unavailable_source_can_be_acknowledged_by_another_source() {}
+      #[test] fn group_inventory_directory_normal_control_history_growth_stays_available() {}
+    }
     #[test] fn group_control_unavailable_obsolete_cache_cannot_orphan_a_large_negative_head() {}
     #[test] fn group_control_normal_authorization_history_growth_keeps_bounded_current_heads() {}
   } } }`;

@@ -147,7 +147,8 @@ jobs:
       # Preserve all eight check names without reserving eight runners for receipts.
       max-parallel: ${{ inputs.verified_source != '' && 4 || 8 }}
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        # Offer longer serial shards first when shared runner capacity is tight.
+        shard: [3, 8, 5, 1, 4, 6, 2, 7]
     defaults:
       run:
         shell: bash
@@ -180,10 +181,7 @@ jobs:
           Write-Host "Native temporary storage: $([IO.Path]::GetTempPath()) -> $env:RUNNER_TEMP"
           "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
           "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
-        with:
-          node-version: 22
+      # ci-scope already installed Node 22 on every executing consumer.
       - uses: dtolnay/rust-toolchain@stable
         if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
         with:
