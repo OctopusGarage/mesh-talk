@@ -732,10 +732,17 @@ export const chat = {
     fileConv: string,
     manifest: string,
     cursor: string | null,
+    direct = false,
   ) =>
     invoke<import("../types").GroupAttachmentReceiptPage>(
       "group_attachment_receipts",
-      { owner, fileConv, manifest, cursor },
+      {
+        owner,
+        fileConv,
+        manifest,
+        cursor,
+        ...(direct ? { direct: true } : {}),
+      },
     ),
   mediaMigrationWarning: () => invoke<boolean>("media_migration_warning"),
   attachmentReceivePolicy: (account?: string) =>
@@ -777,6 +784,16 @@ export const chat = {
     invoke<ArrayBuffer | number[]>("read_file", { fileConv }).then(mediaBytes),
   /** Read DURABLE media bytes (image/screenshot/video) from the chat-media store. Survives
    * chunk prune + restart, unlike readFile (transient chunks). Rejects if none is stored. */
+  earlyThumbnail: (fileConv: string) =>
+    invoke<ArrayBuffer | number[]>("early_thumbnail", { fileConv }).then(
+      mediaBytes,
+    ),
+  openVideoReader: (fileConv: string) =>
+    invoke<string>("open_video_reader", { fileConv }),
+  activateVideoReader: (token: string) =>
+    invoke<void>("activate_video_reader", { token }),
+  closeVideoReader: (token: string) =>
+    invoke<void>("close_video_reader", { token }),
   readMediaPreview: (fileConv: string) =>
     invoke<ArrayBuffer | number[]>("read_media_preview", { fileConv }).then(
       mediaBytes,

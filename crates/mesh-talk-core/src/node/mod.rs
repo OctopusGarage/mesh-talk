@@ -44,6 +44,7 @@ mod account_transition_runtime;
 mod account_transition_store;
 pub(crate) mod attachment_consent;
 mod bridge_client;
+pub use bridge_client::RelayDiagnostics;
 pub(crate) mod bridge_directory;
 pub(crate) mod call;
 pub(crate) mod channel;

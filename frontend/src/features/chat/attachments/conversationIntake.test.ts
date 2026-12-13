@@ -147,47 +147,71 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-it("submits plaintext only for the explicitly selected private attachment", async () => {
-  await act(async () => {
-    useChat.setState({
-      myAccountId: "sender",
-      sendFile: useChat.getInitialState().sendFile,
-      intents: {},
-      reload: vi.fn().mockResolvedValue(undefined),
-    });
-  });
+it("cancelling a plaintext folder leaves the next file encrypted", async () => {
   native.open
-    .mockResolvedValueOnce("/native/plain.txt")
-    .mockResolvedValueOnce("/native/encrypted.txt");
-  let rejectPlain = true;
-  native.invoke.mockImplementation(
-    (command: string, args: { path?: string }) => {
-      if (command !== "owner_enqueue_file") return Promise.resolve();
-      if (args.path === "/native/plain.txt" && rejectPlain) {
-        rejectPlain = false;
-        return Promise.reject(new Error("temporarily unavailable"));
-      }
-      return Promise.resolve({ id: args.path, fileConv: args.path });
-    },
-  );
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce("/native/private.txt");
+  const sendFile = vi.fn().mockResolvedValue(undefined);
+  useChat.setState({ sendFile });
   await act(async () => {
-    await composer.onAttachPlain!();
+    await composer.onAttachDirectory!("plainTcp");
     await composer.onAttach!();
   });
-  const [failed] = Object.values(useChat.getState().intents);
-  expect(failed.message.failed).toBe(true);
-  await act(async () => {
-    await useChat.getState().retry(failed.message.clientId!);
-  });
-  const submissions = native.invoke.mock.calls
-    .filter(([command]) => command === "owner_enqueue_file")
-    .map(([, args]) => [args.path, args.transferMode]);
-  expect(submissions).toEqual([
-    ["/native/plain.txt", "plainTcp"],
-    ["/native/encrypted.txt", undefined],
-    ["/native/plain.txt", "plainTcp"],
-  ]);
+  expect(sendFile).toHaveBeenCalledOnce();
+  expect(sendFile.mock.calls[0][0]).toBe("/native/private.txt");
+  expect(sendFile.mock.calls[0][4]).toBeUndefined();
 });
+
+it.each(["onAttach", "onAttachDirectory"] as const)(
+  "limits plaintext to %s and its retry",
+  async (pick) => {
+    await act(async () => {
+      useChat.setState({
+        myAccountId: "sender",
+        sendFile: useChat.getInitialState().sendFile,
+        intents: {},
+        reload: vi.fn().mockResolvedValue(undefined),
+      });
+    });
+    native.open
+      .mockResolvedValueOnce("/native/plain.txt")
+      .mockResolvedValueOnce("/native/encrypted.txt");
+    let rejectPlain = true;
+    native.invoke.mockImplementation(
+      (command: string, args: { path?: string }) => {
+        if (command !== "owner_enqueue_file") return Promise.resolve();
+        if (args.path === "/native/plain.txt" && rejectPlain) {
+          rejectPlain = false;
+          return Promise.reject(new Error("temporarily unavailable"));
+        }
+        return Promise.resolve({ id: args.path, fileConv: args.path });
+      },
+    );
+    await act(async () => {
+      expect(composer.allowPlainTransfer).toBe(true);
+      await composer[pick]!("plainTcp");
+      expect(native.open).toHaveBeenCalledWith(
+        pick === "onAttachDirectory"
+          ? { multiple: false, directory: true }
+          : { multiple: false },
+      );
+      await composer.onAttach!();
+    });
+    const [failed] = Object.values(useChat.getState().intents);
+    expect(failed.message.failed).toBe(true);
+    await act(async () => {
+      await useChat.getState().retry(failed.message.clientId!);
+    });
+    const submissions = native.invoke.mock.calls
+      .filter(([command]) => command === "owner_enqueue_file")
+      .map(([, args]) => [args.path, args.transferMode]);
+    expect(submissions).toEqual([
+      ["/native/plain.txt", "plainTcp"],
+      ["/native/encrypted.txt", undefined],
+      ["/native/plain.txt", "plainTcp"],
+    ]);
+  },
+);
 
 it("deletes a pasted temp file when the conversation changes during staging", async () => {
   const path = deferred<string>();

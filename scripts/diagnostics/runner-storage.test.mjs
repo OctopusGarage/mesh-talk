@@ -61,6 +61,7 @@ test("CLI rejects missing confirmation and arbitrary path arguments", () => {
   for (const args of [
     [],
     ["--prepare", "/tmp"],
+    ["--prepare-if-needed", "/tmp"],
     ["--measure", "/tmp"],
     ["--root", "/tmp"],
   ]) {
@@ -91,6 +92,34 @@ test("rejects non-Ubuntu and symlink roots", posix, async (t) => {
     assertHostedUbuntu(context(join(parent, "linked") + "/")),
     /real directory/,
   );
+});
+
+test("conditional preparation preserves SDKs at 80 GiB and reclaims below it", async (t) => {
+  const root = await fixture(t);
+  const path = "usr/share/dotnet";
+  await payload(root, path);
+  const capacity = 80 * 1024 ** 3;
+  const options = {
+    ...context(root),
+    onlyIfNeeded: true,
+    measure: async () => capacity,
+  };
+  await assert.rejects(
+    prepareRunnerStorage({ ...options, env: {} }),
+    /requires a disposable GitHub-hosted Linux runner/,
+  );
+  const report = await prepareRunnerStorage(options);
+  assert.deepEqual(report.removed, []);
+  assert.equal(report.availableBytesBefore, capacity);
+  assert.equal(report.availableBytesAfter, capacity);
+  assert.equal(report.skipped.length, 3);
+  assert.equal(await readFile(join(root, path, "keep"), "utf8"), "payload");
+  const low = await prepareRunnerStorage({
+    ...options,
+    measure: async () => capacity - 1,
+  });
+  assert.deepEqual(low.removed, [`/${path}`]);
+  await assert.rejects(lstat(join(root, path)), { code: "ENOENT" });
 });
 
 test("removes only the fixed unused SDK directories and reports actual filesystem measurements", async (t) => {

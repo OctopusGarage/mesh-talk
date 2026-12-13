@@ -67,6 +67,9 @@
     {
       "id": "frontend-download-projection",
       "paths": [
+        "frontend/src/features/chat/ConversationHistoryDialog.tsx",
+        "frontend/src/features/chat/MessageBubble.tsx",
+        "frontend/src/store/outgoingIntent.ts",
         "frontend/src/lib/downloadProjection.ts",
         "frontend/src/lib/automaticDownloads.ts",
         "frontend/src/lib/automaticDownloads.test.ts",
@@ -74,6 +77,9 @@
         "frontend/src/lib/savedDownloads.ts"
       ],
       "frontend": [
+        "src/features/chat/ConversationHistoryDialog.test.ts",
+        "src/features/chat/attachments/attachmentDecisionConsumers.test.ts",
+        "src/store/outgoingIntent.test.ts",
         "src/lib/automaticDownloads.test.ts",
         "src/lib/attachmentSave.test.ts",
         "src/lib/savedDownloads.test.ts"
@@ -82,6 +88,14 @@
         "summary": "Persist device-local automatic export progress and replay its original publication after interruption.",
         "guide": "docs/ARCHITECTURE.md#device-local-attachment-exports",
         "invariants": [
+          {
+            "name": "Missing saved destinations offer explicit recovery across attachment surfaces. A failed reveal alone cannot discard a receipt or replay automatic export.",
+            "reference": "docs/ARCHITECTURE.md#device-local-attachment-exports"
+          },
+          {
+            "name": "Original send locations stay device-local and separate from saved copies. Reveal checks owner and source availability and cannot satisfy attachment recovery.",
+            "reference": "docs/ARCHITECTURE.md#device-local-attachment-exports"
+          },
           {
             "name": "An interrupted export keeps its destination and verified source until durable publication. Owner and device changes isolate queued work and filesystem receipts.",
             "reference": "docs/ARCHITECTURE.md#device-local-attachment-exports"
@@ -948,6 +962,11 @@
     {
       "id": "frontend-outgoing",
       "paths": [
+        "frontend/src/features/chat/ConversationView.tsx",
+        "frontend/src/features/chat/ConversationView.test.ts",
+        "frontend/e2e/automatic-delivery.spec.ts",
+        "frontend/src/store/conversationHistory.ts",
+        "frontend/src/store/conversationState.ts",
         "frontend/src/store/outgoingIntent.ts",
         "frontend/src/store/outgoingIntent.test.ts",
         "frontend/src/store/outgoingMediaPreviews.ts",
@@ -958,12 +977,15 @@
         "frontend/src/lib/pack.ts"
       ],
       "frontend": [
+        "src/features/chat/ConversationView.test.ts",
+        "src/store/chat.test.ts",
         "src/store/outgoingIntent.test.ts",
         "src/store/outgoingMediaPreviews.test.ts",
         "src/lib/imageDimensions.test.ts",
         "src/lib/pack.test.ts"
       ],
       "escalation": [
+        "Run e2e/automatic-delivery.spec.ts with delayed group file submission and unavailable operation status. Assert a single historical message throughout reconciliation.",
         "File approval/progress changes require e2e/file-send-progress.spec.ts, including file-offer receipt before approval and byte completion.",
         "Run e2e/stickers.spec.ts for delayed admission with exact selected artwork, canonical decode continuity, narrow layout and reduced motion. Local previews never establish file availability or custody."
       ],
@@ -972,6 +994,10 @@
         "summary": "Own optimistic outgoing intents and project backend acceptance within the current frontend owner lifetime.",
         "guide": "docs/module-boundaries.md#coordinated-state-owners",
         "invariants": [
+          {
+            "name": "Automatic and explicit history refreshes retire committed group file placeholders by exact event ID without reordering or resubmitting same-name sends.",
+            "reference": "docs/ai-coding-reliability.md#r07-observation-is-not-mutation-ownership"
+          },
           {
             "name": "Accepted intents reconcile by exact event identity",
             "reference": "docs/ARCHITECTURE.md"
@@ -985,7 +1011,7 @@
             "reference": "docs/ARCHITECTURE.md"
           },
           {
-            "name": "File offer receipt does not stop approval and byte-progress refresh",
+            "name": "File offer receipt does not stop approval and byte-progress refresh. Mixed device decisions remain separate from payload completion.",
             "reference": "docs/module-boundaries.md#coordinated-state-owners"
           },
           {
@@ -1246,16 +1272,19 @@
     {
       "id": "frontend-composer-acceptance",
       "paths": [
+        "frontend/src/features/chat/Composer.tsx",
+        "frontend/src/features/chat/attachments/useAttachmentIntake.ts",
         "frontend/e2e/ui-audit-composer.spec.ts-snapshots/composer-stickers-dark-760x620.png",
         "frontend/e2e/ui-audit-composer.spec.ts",
         "frontend/e2e/composer-layout.spec.ts"
       ],
       "frontend": [
+        "src/features/chat/attachments/conversationIntake.test.ts",
         "src/features/chat/ComposerScreenshot.test.ts",
         "src/features/chat/ComposerAdmission.test.ts"
       ],
       "escalation": [
-        "Composer browser scenario changes require keyboard, focus, popover containment and existing visual baseline assertions in the complete browser spec."
+        "Run the complete composer browser spec for option styling changes. Verify flat attachment rows on open, click and arrow navigation, visible control focus, Escape restoration, popover containment and existing visual baselines."
       ]
     },
     {
@@ -2682,6 +2711,8 @@
     {
       "id": "frontend-inline-media",
       "paths": [
+        "frontend/src/features/chat/ProgressiveMedia.tsx",
+        "frontend/src/features/chat/ProgressiveMedia.test.ts",
         "frontend/src/lib/imageDimensions.ts",
         "frontend/src/lib/savedDownloads.ts",
         "frontend/src/lib/savedDownloads.test.ts",
@@ -2721,7 +2752,9 @@
       ],
       "frontend": [
         "src/lib/savedDownloads.test.ts",
+        "src/features/chat/ProgressiveMedia.test.ts",
         "src/features/chat/MediaPreview.test.ts",
+        "src/features/chat/ReplyPreview.test.ts",
         "src/features/chat/ImageQrResult.test.ts",
         "src/features/chat/mediaObjectUrlCache.test.ts",
         "src/features/chat/mediaFileRead.test.ts",
@@ -2750,7 +2783,7 @@
             "reference": "docs/module-boundaries.md#inline-media-presentation"
           },
           {
-            "name": "Ordinary media reuse shares admitted reads and URLs, bounds idle Blob bytes and entries, expires idle URLs, and revokes on owner/runtime retirement; protected reveals remain ephemeral. Failed full reads retain only three short commit-race retries, then owned file/activation events and five-minute repair, with serial coalescing and no recovery timer after success. Failed bounded previews do not fall back to originals or retry automatically.",
+            "name": "PNG and JPEG quotes share bounded previews. Cached video posters avoid reloading the clip until play. Ordinary media reuse shares admitted reads and URLs, bounds idle Blob bytes and entries, expires idle URLs, and revokes on owner/runtime retirement; protected reveals remain ephemeral. Failed full reads retain only three short commit-race retries, then owned file/activation events and five-minute repair, with serial coalescing and no recovery timer after success. Failed bounded previews do not fall back to originals or retry automatically.",
             "reference": "docs/module-boundaries.md#inline-media-presentation"
           },
           {
@@ -3031,6 +3064,10 @@
         "summary": "Capture a local photo, review or retake it, and stage it for explicit conversation-owned submission.",
         "guide": "docs/help/topics/send-files.md#take-a-photo",
         "invariants": [
+          {
+            "name": "Camera source icons distinguish Desk View from standard inputs. Hover and keyboard focus expose the purpose and full device name without changing the selected stream.",
+            "reference": "docs/help/topics/send-files.md#take-a-photo"
+          },
           {
             "name": "Camera tracks and preview URLs are released; late permission and encoding results cannot export after cancellation.",
             "reference": "docs/help/topics/send-files.md#take-a-photo"

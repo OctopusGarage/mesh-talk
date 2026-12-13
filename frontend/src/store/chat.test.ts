@@ -30,6 +30,7 @@ vi.mock("@/lib/events", () => ({
 }));
 
 import { useChat, convKey, reactionFromMe } from "./chat";
+import { requestConversationReload } from "./conversationHistory";
 import { emptyReception } from "./reception";
 import { subscribeSyncInvalidation } from "@/lib/syncInvalidation";
 import type { AccountGroupOperationStatus, PeerInfo } from "@/lib/types";
@@ -3234,6 +3235,29 @@ describe("send", () => {
     expect(rows.find((m) => m.id === "second")?.delivery).toBe("delivered");
   });
 
+  it("sends a video without waiting for an image header read", async () => {
+    invoke.mockImplementation((cmd: string) =>
+      cmd === "owner_enqueue_file"
+        ? new Promise(() => {})
+        : Promise.resolve([]),
+    );
+    useChat.setState({
+      active: { kind: "account", id: "target", name: "Target" },
+    });
+    void useChat.getState().sendFile("/tmp/clip.MP4", true);
+    await vi.waitFor(() =>
+      expect(
+        invoke.mock.calls.some(([cmd]) => cmd === "owner_enqueue_file"),
+      ).toBe(true),
+    );
+    expect(
+      invoke.mock.calls.some(([cmd]) => cmd === "local_image_dimensions"),
+    ).toBe(false);
+    expect(useChat.getState().messages["account:target"][0].file?.media).toBe(
+      true,
+    );
+  });
+
   it("reads source dimensions before publishing the first optimistic image row", async () => {
     let resolveDimensions!: (value: number[]) => void;
     const observed: unknown[] = [];
@@ -3282,6 +3306,207 @@ describe("send", () => {
     expect(
       invoke.mock.calls.some(([cmd]) => cmd === "owner_enqueue_file"),
     ).toBe(false);
+  });
+
+  it.each(["plainTcp", "encrypted"] as const)(
+    "retires the %s group file placeholder when automatic history wins the reload race",
+    async (mode) => {
+      const active = { kind: "channel", id: "group", name: "Group" } as const;
+      useChat.setState({ active });
+      const history: unknown[] = [];
+      invoke.mockImplementation(async (cmd: string) => {
+        if (cmd === "owner_new_account_group_operation_id") return "upload";
+        if (cmd === "owner_submit_account_group_file")
+          return committedGroupMessage("upload", active.id, "sent", "file");
+        if (cmd === "channel_history") return history.slice();
+        return [];
+      });
+      await useChat
+        .getState()
+        .sendFile("/tmp/example.mov", false, undefined, undefined, mode);
+      const key = convKey(active);
+      const clientId = useChat.getState().messages[key][0].clientId;
+      expect(clientId).toBeTruthy();
+      const card = (id: string) => ({
+        id,
+        from_me: true,
+        who: "me",
+        text: "",
+        wall_clock: 1,
+        file: {
+          name: "example.mov",
+          size: 123,
+          mime: "video/quicktime",
+          file_conv: id,
+          transfer_mode: mode,
+          media: false,
+        },
+      });
+      const refresh = () =>
+        requestConversationReload(useChat.setState, useChat.getState);
+      history.push(card("different"));
+      await refresh();
+      expect(useChat.getState().messages[key]).toHaveLength(2);
+      history.push(card("sent"), card("later"));
+      await refresh();
+      const rows = useChat.getState().messages[key];
+      expect(rows.map((row) => row.id)).toEqual(["different", "sent", "later"]);
+      expect(rows[1]).toMatchObject({
+        id: "sent",
+        clientId,
+        pending: false,
+        metadataPending: false,
+        file: { fileConv: "sent" },
+      });
+      expect(useChat.getState().intents[clientId!].message.id).toBe("sent");
+      expect(
+        invoke.mock.calls.filter(
+          ([cmd]) => cmd === "owner_submit_account_group_file",
+        ),
+      ).toHaveLength(1);
+    },
+  );
+
+  it("keeps one canonical group photo per send when the same image is sent twice", async () => {
+    const active = { kind: "channel", id: "group", name: "Group" } as const;
+    useChat.setState({ active });
+    const key = convKey(active);
+    const history: unknown[] = [];
+    let count = 0;
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "local_image_dimensions") return [594, 556];
+      if (cmd === "owner_new_account_group_operation_id") return "op" + ++count;
+      if (cmd === "owner_submit_account_group_file")
+        return committedGroupMessage(
+          "op" + count,
+          active.id,
+          "event" + count,
+          "file",
+        );
+      if (cmd === "channel_history") return history.slice();
+      return [];
+    });
+    const send = () => useChat.getState().sendFile("/tmp/screenshot.png", true);
+    await send();
+    await send();
+    const rows = () => useChat.getState().messages[key];
+    const clients = rows().map((row) => row.clientId);
+    expect(new Set(clients).size).toBe(2);
+    const photo = (n: number) => ({
+      id: "event" + n,
+      from_me: true,
+      who: "me",
+      wall_clock: n,
+      text: "",
+      file: {
+        file_conv: "content" + n,
+        name: "screenshot.png",
+        mime: "image/png",
+        media: true,
+        size: 54542,
+      },
+    });
+    const refresh = () =>
+      requestConversationReload(useChat.setState, useChat.getState);
+    const visible: number[] = [];
+    const stop = useChat.subscribe((state) =>
+      visible.push(state.messages[key].length),
+    );
+    history.push(photo(2));
+    await refresh();
+    expect(rows()).toHaveLength(2);
+    expect(rows().find((row) => row.id === "event2")?.clientId).toBe(
+      clients[1],
+    );
+    history.unshift(photo(1));
+    await refresh();
+    await refresh();
+    stop();
+    expect(Math.max(...visible)).toBe(2);
+    expect(rows()).toHaveLength(2);
+    for (const n of [1, 2])
+      expect(rows()[n - 1]).toMatchObject({
+        id: "event" + n,
+        clientId: clients[n - 1],
+        pending: false,
+        metadataPending: false,
+        file: { media: true, fileConv: "content" + n },
+      });
+    expect(
+      invoke.mock.calls.filter(
+        ([cmd]) => cmd === "owner_submit_account_group_file",
+      ),
+    ).toHaveLength(2);
+  });
+
+  it("resolves a group photo from a committed ticket while the submit reply is outstanding", async () => {
+    const active = { kind: "channel", id: "group", name: "Group" } as const;
+    const key = convKey(active);
+    useChat.setState({ active });
+    const status = committedGroupMessage("upload", active.id, "photo", "file");
+    let release!: (value: typeof status) => void;
+    const reply = new Promise<typeof status>((resolve) => {
+      release = resolve;
+    });
+    let submitted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      submitted = resolve;
+    });
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "local_image_dimensions") return [594, 556];
+      if (cmd === "owner_new_account_group_operation_id") return "upload";
+      if (cmd === "owner_submit_account_group_file") {
+        submitted();
+        return reply;
+      }
+      if (cmd === "owner_account_group_operation_status") return status;
+      if (cmd === "channel_history")
+        return [
+          {
+            id: "photo",
+            from_me: true,
+            who: "me",
+            text: "",
+            wall_clock: 1,
+            file: {
+              name: "screenshot.png",
+              size: 54542,
+              media: true,
+              mime: "image/png",
+              file_conv: "content",
+            },
+          },
+        ];
+      return [];
+    });
+    const sending = useChat.getState().sendFile("/tmp/screenshot.png", true);
+    await started;
+    const clientId = useChat.getState().messages[key][0].clientId;
+    const visible: number[] = [];
+    const stop = useChat.subscribe((state) =>
+      visible.push(state.messages[key].length),
+    );
+    try {
+      await useChat.getState().reload();
+      await vi.waitFor(() =>
+        expect(useChat.getState().messages[key][0]).toMatchObject({
+          id: "photo",
+          clientId,
+          pending: false,
+        }),
+      );
+    } finally {
+      release(status);
+      await sending;
+      stop();
+    }
+    expect(Math.max(...visible)).toBe(1);
+    expect(useChat.getState().messages[key]).toHaveLength(1);
+    expect(
+      invoke.mock.calls.filter(
+        ([cmd]) => cmd === "owner_submit_account_group_file",
+      ),
+    ).toHaveLength(1);
   });
 
   it("accepted file metadata is unknown until exact-ID history, and accepted sends cannot retry", async () => {

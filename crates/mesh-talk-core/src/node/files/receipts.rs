@@ -148,6 +148,34 @@ impl Node {
         Ok(())
     }
 
+    /// Called only after a confirmed missing destination and explicit user action.
+    /// Preserve consent and completion history. Queue demand before retiring the
+    /// receipt so an interrupted retry cannot strand an accepted attachment.
+    pub fn recover_missing_export(
+        &self,
+        owner: &str,
+        file: ConversationId,
+        expected: &str,
+    ) -> Result<bool, NodeError> {
+        let key = ReceiptKey::new(self, owner, file);
+        if !self.file_ready_to_save(file)?
+            && self.attachment_consent_status(file)? == Some(crate::node::ReceiveDecision::Accepted)
+        {
+            self.files
+                .lock()
+                .expect("files lock")
+                .request_download(file)?;
+            self.note_file_download_demand();
+        }
+        Ok(self.storage.database().transaction(|db| {
+            self.storage.check_participant_account_on(db)?;
+            Ok(db.execute(
+                "DELETE FROM download_receipts WHERE owner=?1 AND account=?2 AND device=?3 AND file=?4 AND path=?5",
+                params![owner, key.account, key.device, key.file, expected],
+            )? == 1)
+        })?)
+    }
+
     /// Import the owner-scoped WebView map once, preserving any fresher native
     /// receipts written before the renderer's first restore. Empty native state
     /// after eviction cannot resurrect a historical browser path.

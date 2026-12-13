@@ -42,6 +42,16 @@ pub struct PeerEndpoint {
 }
 
 impl PeerEndpoint {
+    fn is_direct(&self) -> bool {
+        matches!(
+            self.source,
+            RouteSource::Lan
+                | RouteSource::Discovery
+                | RouteSource::RoutedQuery
+                | RouteSource::Authenticated
+        )
+    }
+
     fn public_presence_deadline(&self) -> Option<Instant> {
         match self.source {
             RouteSource::Lan | RouteSource::Discovery => Some(self.last_seen + PUBLIC_PRESENCE_TTL),
@@ -218,15 +228,14 @@ impl PeerRecord {
     /// A known application route without an intermediate Mesh Talk post office.
     /// Discovery is a candidate; transport still verifies reachability and identity.
     pub fn has_direct_route(&self) -> bool {
-        self.routes.iter().any(|route| {
-            matches!(
-                route.source,
-                RouteSource::Lan
-                    | RouteSource::Discovery
-                    | RouteSource::RoutedQuery
-                    | RouteSource::Authenticated
-            )
-        })
+        self.routes.iter().any(PeerEndpoint::is_direct)
+    }
+
+    /// A proxy can forward a connection without forwarding other ports on the host.
+    pub(crate) fn selected_route_is_direct(&self) -> bool {
+        self.routes
+            .iter()
+            .any(|route| route.addr == self.addr && route.is_direct())
     }
 
     /// Whether this peer has a current, directly discovered LAN path.
@@ -2126,10 +2135,13 @@ mod routed_tests {
         ] {
             peer.routes[0].source = source;
             assert_eq!(peer.has_direct_route(), direct, "{source:?}");
+            assert_eq!(peer.selected_route_is_direct(), direct, "{source:?}");
         }
         let mut direct = peer.routes[0].clone();
         direct.source = RouteSource::RoutedQuery;
+        direct.addr.set_port(47476);
         peer.routes.push(direct);
+        assert!(!peer.selected_route_is_direct());
         assert!(
             peer.has_direct_route(),
             "an indirect preferred route must not hide an alternative direct route"

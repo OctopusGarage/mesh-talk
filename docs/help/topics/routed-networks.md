@@ -21,6 +21,20 @@ receive settings](post-offices.md) and [recipient confirmation](delivery.md).
 
 Mesh-Talk does not install a VPN, join IP subnets, or make an unreachable address reachable. **Local network only** limits public discovery sources; it is not a connection firewall and does not revoke an already authorized contact.
 
+## Understand the route details
+
+In **More → Connection → Peers**, expand **Route details** under a post office.
+Compare the directory target with the address that last replied. A gateway can
+answer on behalf of another office without forwarding all its ports. A reported
+office without a verified host is shown for troubleshooting only. You can still
+exchange messages through connected, trusted post offices without seeing each
+one as a connection choice.
+
+The estimated cost helps order relay candidates. A lower value generally
+indicates a faster or more reliable route. A retry delay applies to the indicated
+operation. Discovery hops describe how a device was introduced. Check the
+message's delivery status to see whether the recipient confirmed it.
+
 ## Use a post-office bridge
 
 A configured, trusted post-office bridge can introduce opted-in participants across sites. **Use post offices**, relay send/receive permissions, and **Discover peers through a post office** are separate choices. Invisible mode suppresses public disclosure.

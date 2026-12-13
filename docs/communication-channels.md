@@ -5,6 +5,26 @@ Start with the audience and the evidence the caller needs to return success.
 Mesh Talk's public Node operations express these choices today. In Rust and on
 the wire, `channel` also names a group conversation. Preserve that existing meaning.
 
+## Choose by delivery requirements
+
+A recorded voice message and a live call can carry the same voice. The
+recording must arrive intact, even after a disconnect. Live audio has a
+playback deadline. Recovering a call means hearing the current speaker again.
+
+| What travels | Current path | Evidence that matters |
+| --- | --- | --- |
+| Durable chat message or attachment offer | Private or group event delivery | Local acceptance gives a message ID. Recipient delivery needs separate evidence. |
+| Attachment bytes, including ordinary chat images, voice recordings and video files | [Resumable chunks](attachment-transfer.md#payload-modes) over authenticated TCP connections, encrypted by default, with optional post-office custody | The receiver verifies the complete object. An offer, custody receipt and local export each prove a different step. |
+| Call invitation and negotiation | Short-lived device signals over direct Noise or a live forwarding route | A ringing acknowledgement proves the invitation reached a device. Expired invitations cannot ring on reconnect. |
+| Live audio or video | WebRTC for direct calls and compatible group voice. [Shared-route group voice](help/topics/calls.md#group-voice-meetings) distributes encrypted per-speaker tracks over UDP. | Check advancing received audio samples or decoded video frames independently of signaling and connection state. |
+
+Peer identity and discovery can serve several paths. Each path still checks
+its own authorization, reachability and recovery rules. For example, a
+[call whiteboard](help/topics/calls.md#sketch-together-on-a-whiteboard) exchanges
+edits over a WebRTC data channel. Sending the sketch as a PNG starts ordinary
+attachment delivery. See the [roadmap](roadmap.md#calls-and-file-transfers-on-shared-networks)
+for work on bandwidth contention.
+
 ## Choose an existing entry point
 
 | Feature intent | Entry point or owner | What the caller can rely on |
@@ -18,7 +38,7 @@ the wire, `channel` also names a group conversation. Preserve that existing mean
 | Synchronize my devices | [Account sync](../crates/mesh-talk-core/src/node/account_sync.rs) and [account documents](../crates/mesh-talk-core/src/node/account_documents) | The category owner defines portable state, merge/deletion behavior and policy. For example, a supported account preference uses `set_account_preference`. An authorized sibling receives only enabled data. |
 | Publish my avatar, introduction or display name to eligible known devices | [Account profile edits](../crates/mesh-talk-core/src/node/account_profile_io.rs), `save_account_profile_if`, or [avatar publication](../crates/mesh-talk-core/src/node/profile_io.rs), `set_avatar_if` | A signed profile revision establishes authorship. Publication selects eligible peer devices, excluding post offices as readers. A newly discovered eligible peer can receive the retained revision. |
 | Offer an attachment or retrieve its bytes | [Files](../crates/mesh-talk-core/src/node/files.rs), `enqueue_file_to_account` or `enqueue_file_channel_progress_expiring_if`, and [consent](../crates/mesh-talk-core/src/node/file_consent.rs) | A durable offer has a message identity. See [attachment transfer](attachment-transfer.md#duplicate-work-and-completion) for availability, permission, custody, device completion and save evidence. |
-| Signal an active call or share live media | [Call signaling](../crates/mesh-talk-core/src/node/call.rs), `send_call_signal_if`, and the [media contract](network-design-reference.md#f-calls-live-signaling-and-separate-media) | Signaling targets a live device over direct Noise or short-lived office forwarding. The device acknowledges ringing. WebRTC verifies the media path independently. Expired offers are discarded. |
+| Signal an active call or share live media | [Call signaling](../crates/mesh-talk-core/src/node/call.rs), `send_call_signal_if`, and the [media contract](network-design-reference.md#f-calls-live-signaling-and-separate-media) | Signaling targets a live device over direct Noise or short-lived office forwarding. The device acknowledges ringing. Verify the negotiated media path independently. Expired offers are discarded. |
 
 Desktop commands that await an immediate delivery attempt can use
 `send_to_account_if` and `send_sticker_to_account_expiring_if`. Pass the host

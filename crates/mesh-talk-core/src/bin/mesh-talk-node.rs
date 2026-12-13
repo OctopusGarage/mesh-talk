@@ -1119,7 +1119,8 @@ fn handle_sendfile(
                     )
                     .await
                 {
-                    Ok(_) => emit(&format!("file sent to {uid}")),
+                    // The durable outbox can still be waiting for consent or a route.
+                    Ok(_) => emit(&format!("file queued for {uid}")),
                     Err(e) => emit(&format!("file send failed: {e}")),
                 }
             }));

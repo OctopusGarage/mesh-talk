@@ -33,7 +33,12 @@ it.each([
 );
 
 describe("media read IPC bytes", () => {
-  it.each(["readMedia", "readFile", "readMediaPreview"] as const)(
+  it.each([
+    "readMedia",
+    "readFile",
+    "readMediaPreview",
+    "earlyThumbnail",
+  ] as const)(
     "%s turns a fallback JSON byte array into binary image data",
     async (method) => {
       const pngHeader = [137, 80, 78, 71, 13, 10, 26, 10];
@@ -46,6 +51,21 @@ describe("media read IPC bytes", () => {
     },
   );
 
+  it("uses the file only when opening a video and its token for playback and release", async () => {
+    invoke.mockResolvedValueOnce("reader");
+    const token = await chat.openVideoReader("clip");
+    expect(invoke).toHaveBeenCalledWith("open_video_reader", {
+      fileConv: "clip",
+    });
+    await chat.activateVideoReader(token);
+    expect(invoke).toHaveBeenCalledWith("activate_video_reader", {
+      token: "reader",
+    });
+    await chat.closeVideoReader(token);
+    expect(invoke).toHaveBeenCalledWith("close_video_reader", {
+      token: "reader",
+    });
+  });
   it("requests the bounded preview as a binary command", async () => {
     const bytes = new Uint8Array([137, 80, 78, 71]).buffer;
     invoke.mockResolvedValueOnce(bytes);

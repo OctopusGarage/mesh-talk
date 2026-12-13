@@ -206,6 +206,75 @@ message with a recipient receipt without a separately installed VPN client.
   WebRTC call media and large-file throughput separately if either motivates
   the requirement.
 
+## Calls and file transfers on shared networks
+
+**Status:** Long-term evaluation. Start by measuring whether a large transfer
+on a shared uplink disrupts a call or delays chat. Preserve the separate
+[delivery requirements](communication-channels.md#choose-by-delivery-requirements)
+for messages, attachments, signaling and live media.
+
+1. **Establish a baseline.** Run a call alone, a large attachment alone, then
+   both with interactive chat and background sync. Start each workload first
+   in separate runs. Cover direct LAN and cross-site routes, constrained
+   uplinks, loss, jitter and a mid-transfer disconnect. Record the actual
+   signaling, media and file routes separately. Compare p95 ringing and chat
+   receipt latency, audio gaps, video freezes, file throughput, verified
+   completion time and bytes retransmitted after recovery. Set regression
+   limits from repeated runs before tuning.
+2. **Protect interactive traffic under contention.** If the baseline shows
+   interference, test limiting bulk work at the sender or relay that owns the
+   congested queue. Bound queued bytes and wait time. Keep call controls and
+   audio responsive, adapt video load and reserve progress for files and
+   background sync. Verify that transfers recover throughput after hangup,
+   resume missing chunks after reconnect and produce the original digest.
+3. **Share route observations selectively.** Reuse fresh reachability,
+   latency, loss and throughput measurements where paths overlap. Scope them
+   to the endpoint, transport and network, expire stale samples and recheck
+   authorization on every switch. Compare a fast high-delay route with a
+   slower low-delay route. Test link changes and relay failure for repeated
+   switching, playback gaps and lost file progress.
+4. **Measure distribution across sites.** Add listeners and file recipients
+   at one remote site. Count upstream bytes, relay CPU, memory and storage.
+   Preserve [one upstream audio subscription per site and track](performance-requirements.md#distributed-group-audio).
+   Evaluate reuse of retained file chunks only for authorized recipients.
+   Test membership removal, forwarding consent withdrawal and relay restart.
+   Live media must leave no replay queue. File custody must retain its expiry
+   and access rules.
+5. **Evaluate transport changes only for a measured gap.** Compare a bounded
+   QUIC or WebRTC data channel prototype with the current path on the same
+   workload. Include blocked UDP, older peers, offline custody, restart,
+   fallback and desktop and headless resource costs. Recommend adoption only
+   with a reproducible gain and a compatible rollback path.
+
+For each experiment record topology, build, sample duration and remaining
+gaps. Check startup, idle and return to idle against the
+[performance requirements](performance-requirements.md#apply-to-every-feature).
+After teardown, verify that capture, route probes, queues and relay leases
+are released when their owners have no remaining work.
+
+### Preview before full transfer and playback while downloading
+
+The [partial media path](attachment-transfer.md#preview-an-incomplete-attachment)
+supports direct author thumbnails and seekable video reads from signed chunks.
+The remaining acceptance work covers native decoders and physical networks. Measure time to first recognizable image and first playable
+frame separately from verified export. Include cold history, remount, a slow
+sender, and a recipient with no local copy.
+
+- **Early preview.** Compare the direct author thumbnail and decoder first
+  frame against a separately generated video poster on cold history. Honor acceptance, expiry, recall and membership changes
+  independently of whether the original finishes. Exclude protected content.
+  Preserve file-card fallback for older clients. Show that a rejected,
+  substituted or stale preview never becomes visible or marks delivery.
+- **Playback while downloading.** Exercise the authenticated range reader
+  in each native WebView with real seekable formats. Bound retained bytes, concurrent reads and speculative
+  traffic. Test late metadata, seek, cancellation, source loss and restart.
+  Playable ranges cannot certify a complete file. Verify the final export
+  against the original digest and retire all readers on lock or withdrawal.
+- **Multiple sites.** Compare one original sender with authorized replicas
+  across two sites. Measure duplicate ranges, upstream bytes and listener
+  fairness. Verify recovery after one source leaves and that a withdrawn
+  grant stops new reads. Keep saved-file fallback for unsupported codecs.
+
 ## Remote computer control
 
 **Status:** Future exploration. Explore whether Mesh Talk should let users
