@@ -864,6 +864,7 @@
     "receiptAccepted": "已同意",
     "receiptCompleted": "已收齊",
     "groupCustodyPending": "部分群組成員嘅郵局託管仍然等緊確認。",
+    "transferDetails": "傳輸詳情",
     "encryptedMode": "加密傳輸",
     "plaintextMode": "明文傳輸",
     "shortCustodyUntil": "如果郵局已託管，截止時間係 {{date}}",

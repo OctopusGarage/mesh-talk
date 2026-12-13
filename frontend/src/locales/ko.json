@@ -864,6 +864,7 @@
     "receiptAccepted": "수락됨",
     "receiptCompleted": "수신 완료",
     "groupCustodyPending": "일부 그룹 수신자를 위한 우체국 보관이 확인 대기 중입니다.",
+    "transferDetails": "전송 세부 정보",
     "encryptedMode": "암호화 전송",
     "plaintextMode": "암호화되지 않은 전송",
     "shortCustodyUntil": "우체국에 보관된 경우의 만료 시각: {{date}}",

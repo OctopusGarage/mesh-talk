@@ -864,6 +864,7 @@
     "receiptAccepted": "Aceptado",
     "receiptCompleted": "Recibido",
     "groupCustodyPending": "La custodia en la oficina de correo está pendiente para algunos destinatarios del grupo.",
+    "transferDetails": "Detalles de la transferencia",
     "encryptedMode": "Transferencia cifrada",
     "plaintextMode": "Transferencia sin cifrar",
     "shortCustodyUntil": "Plazo de custodia en la oficina de correo, si se almacenó: {{date}}",

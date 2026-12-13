@@ -163,6 +163,12 @@ partition lease.
 Direct LAN delivery works without a post office. If no authorized source is
 reachable, the transfer waits and can resume when one returns.
 
+In chat, the device or group icon opens attachment receipts. On a file card
+it sits beside the transfer details icon when both are available. Only one
+panel opens at a time per card. Viewing transfer details must not query
+recipient devices. A device receipt does not indicate that a person read
+the message.
+
 The direct sender opens **Recipient devices** for a local page of up to 16
 external device bindings from the exact retained outbox card and file pair.
 Exclude linked copies, incoming cards, erased offers and recalls. The approval
@@ -344,8 +350,11 @@ pressure can evict custody sooner.
 Encrypted short custody needs a compatible sender, recipient, and admitting
 post office. Direct transfer stays available. Grants and unmarked ciphertext
 from earlier versions remain subject to their original rules. The desktop file
-card displays the signed transfer mode and derives the policy deadline from
-retained offer metadata. It refreshes with the existing visible-file snapshot.
+card uses a closed or open lock for encrypted or plaintext transfers. In chat,
+expand transfer details for the mode label, custody deadline derived from retained
+offer metadata, and relay observations. An information icon opens those details
+when the mode is unknown. Progress, errors and consent controls stay visible.
+The card refreshes with the existing visible-file snapshot.
 A displayed body confirmation describes an earlier relay acknowledgment for
 a recipient. Group pending state describes a local dispatch awaiting confirmation.
 See

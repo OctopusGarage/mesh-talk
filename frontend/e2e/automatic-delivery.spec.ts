@@ -1135,6 +1135,14 @@ test("typed channel File stays pending until canonical metadata commits and orig
     host.__TAURI_INTERNALS__.invoke = async (command, args) => {
       if (command === "plugin:dialog|open")
         return "/tmp/account-group-upload.bin";
+      if (command === "file_statuses")
+        return (args.fileConvs as string[]).map((file_conv) => ({
+          file_conv,
+          transfer_mode: "encrypted",
+          done: 1,
+          total: 1,
+          ready: true,
+        }));
       if (command === "group_attachment_receipts") {
         host.__groupReceiptReads.push(args);
         if ([1, 3].includes(host.__groupReceiptReads.length))
@@ -1243,12 +1251,21 @@ test("typed channel File stays pending until canonical metadata commits and orig
           }
         ).__groupReceiptReads,
     );
-  const disclosure = bubble.locator("details");
-  const trigger = disclosure.locator("summary");
-  await expect(trigger).toHaveText("Member device receipts");
+  await page.setViewportSize({ width: 760, height: 560 });
+  const trigger = bubble.getByLabel("Member device receipts");
+  const disclosure = bubble
+    .locator("details")
+    .filter({ has: page.getByLabel("Member device receipts") });
+  const transfer = bubble.getByLabel("Transfer details · Encrypted transfer");
+  await expect(trigger).toBeVisible();
+  await expect(disclosure.getByText("Member device receipts")).toBeHidden();
+  await transfer.click();
+  await expect(bubble.getByTestId("file-transfer-mode")).toBeVisible();
   expect(await reads()).toHaveLength(0);
   await trigger.focus();
   await trigger.press("Enter");
+  await expect(bubble.getByTestId("file-transfer-mode")).toBeHidden();
+  await expect(disclosure.getByText("Member device receipts")).toBeVisible();
   await expect(disclosure.getByRole("alert")).toHaveText(
     /Could not load receipts/,
   );
@@ -1256,6 +1273,11 @@ test("typed channel File stays pending until canonical metadata commits and orig
   await expect(disclosure.getByText("Received", { exact: true })).toBeVisible();
   await expect(disclosure.getByText("Accepted", { exact: true })).toBeVisible();
   await expect(disclosure.getByRole("progressbar")).toHaveCount(0);
+  expect(
+    await disclosure.evaluate(
+      (panel) => panel.scrollWidth <= panel.clientWidth,
+    ),
+  ).toBe(true);
   await disclosure.getByRole("button", { name: "Next page" }).click();
   await expect(disclosure.getByRole("alert")).toBeVisible();
   await disclosure.getByRole("button", { name: "Retry" }).click();
@@ -1263,6 +1285,9 @@ test("typed channel File stays pending until canonical metadata commits and orig
   await expect(
     disclosure.getByRole("button", { name: "Next page" }),
   ).toHaveCount(0);
+  await transfer.click();
+  await expect(disclosure.getByText("Declined", { exact: true })).toBeHidden();
+  await expect(bubble.getByTestId("file-transfer-mode")).toBeVisible();
   expect(await reads()).toEqual(
     [null, null, "next-receipt-page", "next-receipt-page"].map((cursor) => ({
       owner: "u_self",

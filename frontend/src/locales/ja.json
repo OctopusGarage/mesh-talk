@@ -864,6 +864,7 @@
     "receiptAccepted": "承認済み",
     "receiptCompleted": "受信済み",
     "groupCustodyPending": "一部のグループメンバーの郵便局保管は確認待ちです。",
+    "transferDetails": "転送の詳細",
     "encryptedMode": "暗号化転送",
     "plaintextMode": "暗号化なしの転送",
     "shortCustodyUntil": "郵便局に保管されている場合の期限：{{date}}",

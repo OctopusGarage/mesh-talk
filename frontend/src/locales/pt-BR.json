@@ -864,6 +864,7 @@
     "receiptAccepted": "Aceito",
     "receiptCompleted": "Recebido",
     "groupCustodyPending": "A custódia no correio está pendente para alguns destinatários do grupo.",
+    "transferDetails": "Detalhes da transferência",
     "encryptedMode": "Transferência criptografada",
     "plaintextMode": "Transferência sem criptografia",
     "shortCustodyUntil": "Prazo de custódia no correio, se armazenado: {{date}}",

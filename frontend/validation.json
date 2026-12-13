@@ -2710,6 +2710,7 @@
         "frontend/e2e/media-lifecycle.spec.ts",
         "frontend/e2e/media-hook-harness.tsx",
         "frontend/src/features/chat/MediaPreview.test.ts",
+        "frontend/src/features/chat/attachmentCustody.ts",
         "frontend/src/features/chat/ReceiveProgress.tsx",
         "frontend/src/features/chat/ReceiveProgress.test.ts",
         "frontend/e2e/image-receiving.spec.ts",
@@ -2962,6 +2963,7 @@
     {
       "id": "frontend-file-receive-progress",
       "paths": [
+        "frontend/src/features/chat/attachmentCustody.ts",
         "frontend/src/features/chat/ReceiveProgress.tsx",
         "frontend/src/features/chat/ReceiveProgress.test.ts",
         "frontend/e2e/file-receive-controls.spec.ts",
@@ -4010,6 +4012,7 @@
         "frontend/e2e/media-recovery.spec.ts",
         "frontend/e2e/media-lifecycle.spec.ts",
         "frontend/e2e/media-hook-harness.tsx",
+        "frontend/src/features/chat/attachmentCustody.ts",
         "frontend/src/features/chat/ReceiveProgress.tsx",
         "frontend/src/features/chat/ReceiveProgress.test.ts",
         "frontend/e2e/image-receiving.spec.ts",

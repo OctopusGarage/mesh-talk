@@ -1,3 +1,4 @@
+import { visibleRelayNotice } from "./attachmentCustody";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { HardDrive, Image, ImageOff } from "lucide-react";
@@ -35,11 +36,7 @@ export function PostOfficeCustodyDeadline({ status }: { status?: FileStatus }) {
           }),
     [deadline, i18n.resolvedLanguage],
   );
-  const notice =
-    !status?.short_custody_elapsed &&
-    (!status?.custody_confirmed || status.group_custody_pending)
-      ? status?.relay_notice
-      : undefined;
+  const notice = visibleRelayNotice(status);
   if (!date && !notice) return null;
   return (
     <>

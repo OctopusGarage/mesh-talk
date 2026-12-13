@@ -864,6 +864,7 @@
     "receiptAccepted": "Accepted",
     "receiptCompleted": "Received",
     "groupCustodyPending": "Post-office custody is pending for group recipients.",
+    "transferDetails": "Transfer details",
     "encryptedMode": "Encrypted transfer",
     "plaintextMode": "Unencrypted transfer",
     "shortCustodyUntil": "Post-office custody deadline, if stored: {{date}}",

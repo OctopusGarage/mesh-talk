@@ -80,12 +80,21 @@ test("an incomplete attachment shows progress and cannot be saved from chat or t
     "50",
   );
   await expect(bubble.getByRole("button", { name: "Loading…" })).toBeDisabled();
+  const details = bubble.getByLabel("Transfer details · Unencrypted transfer");
+  await expect(details).toBeVisible();
+  await expect(bubble.getByTestId("file-transfer-mode")).toBeHidden();
+  await expect(bubble.getByTestId("file-custody-deadline")).toBeHidden();
+  await details.click();
+  await expect(bubble.getByTestId("file-custody-deadline")).toBeVisible();
   await expect(bubble.getByTestId("file-transfer-mode")).toHaveText(
     "Unencrypted transfer",
   );
   await expect(bubble.getByTestId("file-custody-deadline")).toContainText(
     "still supply the file",
   );
+
+  await details.press("Enter");
+  await expect(bubble.getByTestId("file-custody-deadline")).toBeHidden();
 
   const setLowSpace = (low: boolean) =>
     page.evaluate(async (low) => {
