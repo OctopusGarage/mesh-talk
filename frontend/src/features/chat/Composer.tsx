@@ -1371,14 +1371,7 @@ function AttachmentChoices({
             return (
               <label
                 key={String(isPlain)}
-                className={cn(
-                  "flex cursor-pointer items-start gap-3 rounded-md px-3 py-2 focus-within:ring-2 focus-within:ring-ring",
-                  selected
-                    ? isPlain
-                      ? "bg-destructive/10"
-                      : "bg-accent"
-                    : "hover:bg-accent/50",
-                )}
+                className="flex cursor-pointer items-start gap-3 rounded-md px-3 py-2 hover:bg-accent/50"
               >
                 <Icon
                   aria-hidden="true"
@@ -1403,7 +1396,7 @@ function AttachmentChoices({
                   data-testid={
                     isPlain ? "composer-mode-plain" : "composer-mode-encrypted"
                   }
-                  className="mt-1 size-3.5 shrink-0 accent-signal"
+                  className="mt-1 size-3.5 shrink-0 accent-signal focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                 />
               </label>
             );

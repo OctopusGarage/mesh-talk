@@ -1462,6 +1462,16 @@ object. Cosmetic profile refreshes must not restart inactivity timers, republish
 call state or count as user input. The mounted [App regressions](../frontend/src/App.test.ts)
 exercise metadata updates, actual input and same-owner session replacement.
 
+<a id="desktop-choice-rows"></a>
+**Desktop choice rows.** Popovers can autofocus a checked radio even when a
+pointer opens the menu. A label-level `focus-within` ring then frames the entire
+description. Keep the label clickable and flat. Use the radio or checkmark for
+selection, subtle hover feedback and a visible `:focus-visible` indicator on
+the control itself. Preserve forced colors and native keyboard behavior.
+In the [composer browser test](../frontend/e2e/composer-layout.spec.ts), check
+computed row borders, shadows and outlines on open, after a label click and
+after arrow navigation. Check focus on the control and Escape restoration too.
+
 A closing popup's delayed cleanup can outlive a newer popup's focus ownership.
 Default restoration may act only while focus is neutral or still belongs to the
 closing content. Reuse the [shared focus owner](module-boundaries.md#dialog-focus-ownership)

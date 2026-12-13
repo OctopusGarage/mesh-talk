@@ -1230,7 +1230,7 @@
         "src/features/chat/ComposerAdmission.test.ts"
       ],
       "escalation": [
-        "Composer browser scenario changes require keyboard, focus, popover containment and existing visual baseline assertions in the complete browser spec."
+        "Run the complete composer browser spec for option styling changes. Verify flat attachment rows on open, click and arrow navigation, visible control focus, Escape restoration, popover containment and existing visual baselines."
       ]
     },
     {
