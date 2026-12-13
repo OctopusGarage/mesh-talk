@@ -11,6 +11,8 @@ use std::io::{Read, Write};
 use zeroize::Zeroize;
 
 pub const SNAPSHOT_SCHEMA_VERSION: u16 = 6;
+pub const MIGRATION_SCHEMA_VERSION: u16 = 7;
+const MAX_DOCUMENT_RECORD: usize = 12 * 1024 * 1024 + 4096;
 const MAGIC: &[u8; 8] = b"MTSNAP1\0";
 const MAX_RECORDS: u64 = 10_000_000;
 const MAX_RECORD_BYTES: usize = 1024 * 1024;
@@ -145,6 +147,12 @@ pub enum SnapshotRecordV1 {
         conversation: [u8; 32],
         message_id: [u8; 32],
     },
+    // JSON preserves the signed, internally tagged document key representation.
+    PortableDocument {
+        metadata: Vec<u8>,
+        payload: Vec<u8>,
+    },
+    PortablePreference(crate::node::AccountPreference),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -232,7 +240,13 @@ impl<W: Write> SnapshotWriter<W> {
                 encoded[..4].copy_from_slice(&tag.to_le_bytes());
             }
         }
-        if encoded.len() > MAX_ENCODED_RECORD_BYTES {
+        if encoded.len()
+            > if matches!(record, SnapshotRecordV1::PortableDocument { .. }) {
+                MAX_DOCUMENT_RECORD
+            } else {
+                MAX_ENCODED_RECORD_BYTES
+            }
+        {
             return Err(SnapshotError::SizeLimit);
         }
         self.destination
@@ -297,7 +311,13 @@ pub fn read_snapshot<R: Read>(
             .read_exact(&mut len)
             .map_err(|_| SnapshotError::InvalidEncoding)?;
         let record_len = u32::from_be_bytes(len) as usize;
-        if record_len > MAX_ENCODED_RECORD_BYTES {
+        if record_len
+            > if header.schema_version == MIGRATION_SCHEMA_VERSION {
+                MAX_DOCUMENT_RECORD
+            } else {
+                MAX_ENCODED_RECORD_BYTES
+            }
+        {
             return Err(SnapshotError::SizeLimit);
         }
         let mut bytes = vec![0u8; record_len];
@@ -344,8 +364,16 @@ fn decode_record(schema: u16, bytes: &[u8]) -> Result<SnapshotRecordV1, Snapshot
             _ => {}
         }
     }
+    let limit = if schema == MIGRATION_SCHEMA_VERSION && tag == 18 {
+        MAX_DOCUMENT_RECORD
+    } else {
+        MAX_ENCODED_RECORD_BYTES
+    };
+    if bytes.len() > limit {
+        return Err(SnapshotError::SizeLimit);
+    }
     codec()
-        .with_limit(MAX_ENCODED_RECORD_BYTES as u64)
+        .with_limit(limit as u64)
         .deserialize(bytes)
         .map_err(|_| SnapshotError::InvalidEncoding)
 }
@@ -361,6 +389,10 @@ impl std::error::Error for SnapshotError {}
 #[derive(Debug)]
 pub struct SnapshotValidator {
     own_account_id: String,
+    migration_files: HashMap<[u8; 32], (u64, [u8; 32])>,
+    preference_keys: HashSet<(u8, String)>,
+    portable_account: [u8; 32],
+    portable_keys: std::collections::BTreeSet<crate::node::AccountDocumentKey>,
     schema_version: u16,
     legacy_four_family: Option<LegacyFourFamily>,
     language_profiles: HashSet<String>,
@@ -417,7 +449,7 @@ struct FileCardInfo {
 
 impl SnapshotValidator {
     pub fn new(header: SnapshotHeaderV1) -> Result<Self, SnapshotError> {
-        if !(1..=SNAPSHOT_SCHEMA_VERSION).contains(&header.schema_version) {
+        if !(1..=MIGRATION_SCHEMA_VERSION).contains(&header.schema_version) {
             return Err(SnapshotError::UnsupportedVersion);
         }
         if header.record_count > MAX_RECORDS {
@@ -439,6 +471,12 @@ impl SnapshotValidator {
             return Err(SnapshotError::InvalidAccount);
         }
         Ok(Self {
+            migration_files: HashMap::new(),
+            preference_keys: HashSet::new(),
+            portable_account: Account::from_secret_bytes(header.account_secret)
+                .public()
+                .ed25519_pub,
+            portable_keys: Default::default(),
             own_account_id: header.account_id.clone(),
             schema_version: header.schema_version,
             legacy_four_family: None,
@@ -489,6 +527,39 @@ impl SnapshotValidator {
             }
         }
         match record {
+            SnapshotRecordV1::PortablePreference(pref) => {
+                if self.schema_version != MIGRATION_SCHEMA_VERSION {
+                    return Err(SnapshotError::UnsupportedVersion);
+                }
+                if !pref.valid() {
+                    return Err(SnapshotError::InvalidEncoding);
+                }
+                if !self
+                    .preference_keys
+                    .insert((pref.category as u8, pref.key.clone()))
+                {
+                    return Err(SnapshotError::DuplicateRecord);
+                }
+                if self.preference_keys.len() > crate::node::account_preferences::MAX_KEYS {
+                    return Err(SnapshotError::SizeLimit);
+                }
+            }
+            SnapshotRecordV1::PortableDocument { metadata, payload } => {
+                if self.schema_version != MIGRATION_SCHEMA_VERSION {
+                    return Err(SnapshotError::UnsupportedVersion);
+                }
+                if metadata.len() > 4096 {
+                    return Err(SnapshotError::SizeLimit);
+                }
+                let meta: crate::node::AccountDocumentMeta =
+                    serde_json::from_slice(metadata).map_err(|_| SnapshotError::InvalidEncoding)?;
+                if !meta.valid_for_migration(&self.portable_account, payload) {
+                    return Err(SnapshotError::InvalidEncoding);
+                }
+                if !self.portable_keys.insert(meta.key) {
+                    return Err(SnapshotError::DuplicateRecord);
+                }
+            }
             SnapshotRecordV1::LocalSuppression { .. } => {
                 if self.schema_version < 6 {
                     return Err(SnapshotError::UnsupportedVersion);
@@ -671,8 +742,16 @@ impl SnapshotValidator {
                 if favorite && self.schema_version < 4 {
                     return Err(SnapshotError::UnsupportedVersion);
                 }
+                if !favorite
+                    && self.schema_version == MIGRATION_SCHEMA_VERSION
+                    && self.migration_files.get(file_conv) != Some(&(*size, *sha256))
+                {
+                    return Err(SnapshotError::InvalidMedia);
+                }
                 let limit = if favorite {
                     crate::node::favorites::recovery::PORTABLE_FILE_LIMIT
+                } else if self.schema_version == MIGRATION_SCHEMA_VERSION {
+                    crate::file::MAX_TRANSFER_BYTES
                 } else {
                     MAX_MEDIA_BYTES
                 };
@@ -680,7 +759,12 @@ impl SnapshotValidator {
                     .total_media_bytes
                     .checked_add(*size)
                     .ok_or(SnapshotError::SizeLimit)?;
-                if *size > limit || self.total_media_bytes > MAX_TOTAL_MEDIA_BYTES {
+                let max_total = if self.schema_version == MIGRATION_SCHEMA_VERSION {
+                    super::archive::MIGRATION_BYTES
+                } else {
+                    MAX_TOTAL_MEDIA_BYTES
+                };
+                if *size > limit || self.total_media_bytes > max_total {
                     return Err(SnapshotError::SizeLimit);
                 }
                 if self
@@ -791,6 +875,16 @@ impl SnapshotValidator {
                 }
                 let card =
                     crate::file::decode_manifest(manifest).ok_or(SnapshotError::InvalidFileCard)?;
+                if self.schema_version == MIGRATION_SCHEMA_VERSION && card.protection().is_none() {
+                    let identity = (card.original_size(), card.original_checksum());
+                    if self
+                        .migration_files
+                        .insert(*card.file_conv().as_bytes(), identity)
+                        .is_some_and(|old| old != identity)
+                    {
+                        return Err(SnapshotError::InvalidFileCard);
+                    }
+                }
                 if self
                     .file_cards
                     .insert(

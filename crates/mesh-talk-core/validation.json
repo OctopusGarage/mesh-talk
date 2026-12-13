@@ -2116,7 +2116,7 @@
             "reference": "docs/backup-recovery.md#snapshot-compatibility"
           },
           {
-            "name": "New backups retain visible chat file, folder, photo and video cards without transfer chunks or cached contents. Peer avatars, independently retained Favorite contents and earlier snapshot formats remain recoverable.",
+            "name": "Standard backups retain visible chat file, folder, photo and video cards without transfer chunks or cached contents. Local migration additionally verifies eligible attachment bytes, signed portable documents and contact and appearance preferences. Earlier formats remain recoverable.",
             "reference": "docs/backup-recovery.md#snapshot-compatibility"
           },
           {

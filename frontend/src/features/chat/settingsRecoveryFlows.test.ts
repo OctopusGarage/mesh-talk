@@ -682,3 +682,44 @@ it("requires reconnection after explicitly disconnecting the backup destination"
   await click("connect-drive");
   expect(exportButton().disabled).toBe(false);
 });
+
+it.each(["migration", "split_migration"] as const)(
+  "includes local attachment contents only by explicit request (%s)",
+  async (mode) => {
+    mocks.save.mockResolvedValue("/tmp/move.mtbackup");
+    mocks.create.mockResolvedValue({
+      archive_bytes: 128,
+      parts: mode === "split_migration" ? 3 : 1,
+      preview: {
+        migration: true,
+        messages: 1,
+        media_files: 1,
+        missing_media: 1,
+        missing_favorite_files: 1,
+      },
+    });
+    await openBackup();
+    const option = host.querySelector<HTMLInputElement>(
+      'input[type="checkbox"]:not([data-testid])',
+    )!;
+    expect(option.checked).toBe(false);
+    await act(async () => option.click());
+    const split = host.querySelectorAll<HTMLInputElement>(
+      'input[type="checkbox"]:not([data-testid])',
+    )[1];
+    expect(split.checked).toBe(false);
+    if (mode === "split_migration") await act(async () => split.click());
+    await act(async () => exportButton().click());
+    expect(mocks.create).toHaveBeenCalledWith(
+      "/tmp/move.mtbackup",
+      undefined,
+      mode,
+    );
+    expect(host.textContent).toContain("recovery.missingMedia");
+    expect(host.textContent).toContain("recovery.missingFavoriteFiles");
+    expect(host.textContent).toContain("recovery.portableCounts");
+    expect(host.textContent?.includes("recovery.parts")).toBe(
+      mode === "split_migration",
+    );
+  },
+);

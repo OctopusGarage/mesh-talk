@@ -18,7 +18,18 @@ const FRAME_SIZE: usize = 1 + 8 + 4;
 const TAG_SIZE: usize = 16;
 const CHUNK_SIZE: usize = 64 * 1024;
 const MAX_BYTES: u64 = 8 * 1024 * 1024 * 1024;
-const MAX_CHUNKS: u64 = MAX_BYTES / CHUNK_SIZE as u64 + 1;
+const MIGRATION_VERSION: u8 = 2;
+pub(super) const MIGRATION_BYTES: u64 = 256 * 1024 * 1024 * 1024;
+fn byte_limit(version: u8) -> u64 {
+    if version == MIGRATION_VERSION {
+        MIGRATION_BYTES
+    } else {
+        MAX_BYTES
+    }
+}
+fn chunk_limit(version: u8) -> u64 {
+    byte_limit(version) / CHUNK_SIZE as u64 + 1
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArchiveError {
@@ -120,12 +131,23 @@ pub struct ArchiveWriter<W: Write> {
 }
 
 impl<W: Write> ArchiveWriter<W> {
-    pub fn new(mut destination: W, key: &[u8; 32]) -> Result<Self, ArchiveError> {
+    pub fn new(destination: W, key: &[u8; 32]) -> Result<Self, ArchiveError> {
+        Self::with_migration(destination, key, false)
+    }
+    pub(crate) fn with_migration(
+        mut destination: W,
+        key: &[u8; 32],
+        migration: bool,
+    ) -> Result<Self, ArchiveError> {
         let mut salt = [0u8; 16];
         OsRng.fill_bytes(&mut salt);
         let mut header = [0u8; HEADER_SIZE];
         header[..8].copy_from_slice(MAGIC);
-        header[8] = VERSION;
+        header[8] = if migration {
+            MIGRATION_VERSION
+        } else {
+            VERSION
+        };
         header[9..].copy_from_slice(&salt);
         destination
             .write_all(&header)
@@ -149,7 +171,7 @@ impl<W: Write> ArchiveWriter<W> {
         if self.buffer.is_empty() {
             return Ok(());
         }
-        if self.info.chunks >= MAX_CHUNKS {
+        if self.info.chunks >= chunk_limit(self.header[8]) {
             return Err(ArchiveError::SizeLimit);
         }
         let (frame, ciphertext) = seal(
@@ -177,7 +199,7 @@ impl<W: Write> ArchiveWriter<W> {
             .plaintext_bytes
             .checked_add(bytes.len() as u64)
             .ok_or(ArchiveError::SizeLimit)?;
-        if self.info.plaintext_bytes > MAX_BYTES {
+        if self.info.plaintext_bytes > byte_limit(self.header[8]) {
             return Err(ArchiveError::SizeLimit);
         }
         self.hasher.update(bytes);
@@ -260,7 +282,7 @@ pub fn read_archive<R: Read, W: Write>(
     if &header[..8] != MAGIC {
         return Err(ArchiveError::InvalidArchive);
     }
-    if header[8] != VERSION {
+    if !matches!(header[8], VERSION | MIGRATION_VERSION) {
         return Err(ArchiveError::UnsupportedVersion);
     }
     let salt: [u8; 16] = header[9..]
@@ -326,7 +348,7 @@ pub fn read_archive<R: Read, W: Write>(
             .plaintext_bytes
             .checked_add(plaintext.len() as u64)
             .ok_or(ArchiveError::SizeLimit)?;
-        if info.plaintext_bytes > MAX_BYTES || info.chunks >= MAX_CHUNKS {
+        if info.plaintext_bytes > byte_limit(header[8]) || info.chunks >= chunk_limit(header[8]) {
             return Err(ArchiveError::SizeLimit);
         }
         hasher.update(&plaintext);

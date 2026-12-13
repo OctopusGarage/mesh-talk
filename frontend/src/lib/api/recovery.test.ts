@@ -65,3 +65,13 @@ it("propagates native setup and remembered-grant failures to their UI retry owne
   await expect(googleDrive.resume("view")).rejects.toBe(failure);
   await expect(googleDrive.forget("view")).rejects.toBe(failure);
 });
+
+it("requests split migration only on the local command", async () => {
+  await recovery.create("/tmp/move.mtbackup", undefined, "split_migration");
+  expect(requests).toEqual([
+    {
+      command: "create_backup",
+      args: { destination: "/tmp/move.mtbackup", mode: "split_migration" },
+    },
+  ]);
+});

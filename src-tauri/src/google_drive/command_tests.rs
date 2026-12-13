@@ -680,6 +680,7 @@ fn registered_local_recovery_and_cloud_generation_checks_share_the_same_authorit
             .to_string(),
         key.clone(),
         false,
+        recovery::BackupMode::Standard,
         Some(old + 1),
         None,
     ))

@@ -391,6 +391,10 @@ Cancel leaves the old value. **Create a backup first** opens the existing backup
 workflow without saving the shorter retention window. Increasing retention or
 selecting Forever does not require a destructive-change confirmation.
 
+**Move to another computer** and optional 2 GiB volume splitting apply only
+to the current local export. A new dialog starts with the standard scope.
+See [migration contents and limits](backup-recovery.md#move-to-another-computer).
+
 Last-backup status is available without preparing a recovery key. First-time
 backup setup asks the user to save and acknowledge one reusable recovery key;
 later exports use the encrypted saved key without a typing challenge. The selected

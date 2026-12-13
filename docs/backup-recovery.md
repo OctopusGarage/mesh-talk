@@ -36,6 +36,31 @@ Creating either a local or Google Drive backup also requires
 before the snapshot is exported. The recovery-key challenge remains separate:
 it checks that you saved the key, while identity verification authorizes export.
 
+## Move to another computer
+
+Choose **Local file → Move to another computer** for a one-time migration.
+The default backup and Google Drive keep the smaller, cards-only format.
+Migration adds eligible chat attachments already available on this device,
+including Saved Messages and folder archives. Protected, expired, declined,
+pending-consent and incomplete files are excluded from attachment export.
+It also transfers signed account drafts, read receipts, customization packs
+and avatar overrides, together with account contact and appearance preferences.
+Only data held by those account stores travels. Machine-specific paths, OS
+permissions, saved logins, pending sends and device keys stay on the old computer.
+
+Choose **Split into 2 GiB parts** for a removable drive. Keep the selected
+`.mtbackup` and every numbered sibling (`.002`, `.003`, ...) in one folder
+with unchanged names. Select only the first file on the new computer. A missing
+or damaged part prevents installation. Copy the complete set again before retrying.
+Use a client with migration support on both computers.
+
+Messaging pauses throughout the local export and verification. Allow space
+for the encrypted output and a private plaintext verification copy on the source.
+The destination needs scratch space for the decrypted snapshot, staged media
+and the new profile at the same time. Keep the original device until you have
+checked the missing counts, opened important attachments and confirmed settings
+after signing in. A successful export does not imply every card had local bytes.
+
 ## Restore after losing a device
 
 1. On the signed-out screen, select **Restore from encrypted backup**.
@@ -61,12 +86,12 @@ The backup includes visible message history, received peer avatars, file
 cards, and Favorites with their
 titles, descriptions, message notes and independently retained attachments. A
 favorite remains recoverable after its source chat history has been cleared.
-Photos, videos, regular files and folders restore as chat cards, including
+With a standard backup, photos, videos, regular files and folders restore as chat cards, including
 items sent to yourself. Save any contents you need separately or retain a
 supported attachment in Favorites.
 The preview counts each ordinary card without backed-up contents as missing
 media, including photo, video, file and folder cards. It reports missing Favorite
-files separately. It excludes local UI
+files separately. The standard backup excludes local UI
 customizations (including your own avatar override), machine settings, pending
 deliveries, old device keys, and files outside Mesh-Talk's media store. It never
 merges a backup into an existing local profile.
@@ -78,7 +103,19 @@ A password reset cannot supply either one.
 
 ## Snapshot compatibility
 
-New backups use snapshot schema 6 and retain all earlier record tags. New
+Migration uses authenticated envelope version 2 with a 256 GiB plaintext
+budget and snapshot schema 7. The record ceiling remains ten million.
+Ordinary media is limited to the transfer owner's 64 GiB per file and streamed
+in 64 KiB records. Tag 18 carries signed document metadata and a bounded
+payload (up to 12 MiB for packs). Tag 19 carries account preferences.
+Validation rejects foreign signatures, invalid hashes, out-of-scope keys and
+duplicates before publication. The optional split wrapper prefixes the first
+volume with `MTVOLS1\0` and a big-endian 16-bit count capped at 130. Publish
+numbered parts first and the selected entry last, without replacing existing
+files. A crash during publication may leave orphaned numbered parts. Choose
+a new destination name after checking the old files.
+
+Standard backups use snapshot schema 6 and retain all earlier record tags. Standard
 exports omit ordinary chat media and attachment contents from both the media
 store and signed transfer streams. A staged transfer without a card also stays out of the
 archive. The exporter checks indexed metadata before loading transfer events.
@@ -97,8 +134,7 @@ The reader also accepts both earlier development schema-4 formats: Favorites-onl
 and account-profile/creation metadata. Their colliding extension tags are decoded
 strictly with bounded exact encodings; a snapshot cannot mix the two families.
 Missing authoritative creation metadata remains unknown. Schema 5 keeps Favorites
-at tags 12–14 and appends creation metadata and profiles at tags 15–16; new exports
-always use schema 6. The outer authenticated archive format is unchanged.
+at tags 12–14 and appends creation metadata and profiles at tags 15–16; standard exports use schema 6 and authenticated envelope version 1.
 
 Schema 6 appends exact local deletion facts at tag 17. Each fact names both the
 original conversation and message ID; it does not suppress an intentionally
@@ -118,7 +154,7 @@ the selected Favorite source channels through existing bounded canonical and
 recall turns, outside the Favorite journal lock. A source change or protection
 read/storage failure aborts the export instead of silently omitting a Favorite.
 This preparation belongs to the requested export, not application startup.
-The snapshot reader accepts up to 2 GiB per ordinary media file and 64 MiB per
+For standard archives, the snapshot reader accepts up to 2 GiB per ordinary media file and 64 MiB per
 Favorite attachment. Both count toward the 8 GiB aggregate media limit. The
 outer archive also caps total plaintext at 8 GiB, including non-media records
 and snapshot framing. Size, chunk order and SHA-256 are checked before

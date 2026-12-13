@@ -45,6 +45,12 @@ impl From<std::io::Error> for BackupError {
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct BackupPreview {
+    #[serde(default)]
+    pub migration: bool,
+    #[serde(default)]
+    pub portable_documents: u64,
+    #[serde(default)]
+    pub portable_preferences: u64,
     pub account_id: String,
     pub created_at_ms: u64,
     pub messages: u64,

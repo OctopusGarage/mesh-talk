@@ -36,20 +36,29 @@ impl Write for MediaDigest {
     }
 }
 
-struct FavoriteMediaRecordSink<'a> {
+struct MediaRecordSink<'a> {
+    favorite: bool,
     emit: &'a mut dyn FnMut(SnapshotRecordV1) -> Result<(), SnapshotError>,
     file_conv: ConversationId,
     buffer: Vec<u8>,
     index: u32,
 }
 
-impl FavoriteMediaRecordSink<'_> {
+impl MediaRecordSink<'_> {
     fn push_buffer(&mut self) -> Result<(), SnapshotError> {
         let bytes = std::mem::take(&mut self.buffer);
-        (self.emit)(SnapshotRecordV1::FavoriteMediaChunk {
-            file_conv: *self.file_conv.as_bytes(),
-            index: self.index,
-            bytes,
+        (self.emit)(if self.favorite {
+            SnapshotRecordV1::FavoriteMediaChunk {
+                file_conv: *self.file_conv.as_bytes(),
+                index: self.index,
+                bytes,
+            }
+        } else {
+            SnapshotRecordV1::MediaChunk {
+                file_conv: *self.file_conv.as_bytes(),
+                index: self.index,
+                bytes,
+            }
         })?;
         self.index = self.index.checked_add(1).ok_or(SnapshotError::SizeLimit)?;
         Ok(())
@@ -63,7 +72,7 @@ impl FavoriteMediaRecordSink<'_> {
     }
 }
 
-impl Write for FavoriteMediaRecordSink<'_> {
+impl Write for MediaRecordSink<'_> {
     fn write(&mut self, mut bytes: &[u8]) -> std::io::Result<usize> {
         let total = bytes.len();
         while !bytes.is_empty() {
@@ -190,8 +199,20 @@ impl Node {
         key: &RecoveryKey,
         created_at_ms: u64,
     ) -> Result<archive::ArchiveInfo, BackupError> {
-        let mut writer = archive::ArchiveWriter::new(destination, key.as_bytes())?;
-        self.write_recovery_snapshot(&mut writer, created_at_ms)?;
+        self.write_portable_archive(destination, key, created_at_ms, false)
+    }
+
+    /// Include exportable chat attachments only on explicit user request.
+    pub fn write_portable_archive<W: Write>(
+        &self,
+        destination: W,
+        key: &RecoveryKey,
+        created_at_ms: u64,
+        migration: bool,
+    ) -> Result<archive::ArchiveInfo, BackupError> {
+        let mut writer =
+            archive::ArchiveWriter::with_migration(destination, key.as_bytes(), migration)?;
+        self.write_portable_snapshot(&mut writer, created_at_ms, migration)?;
         Ok(writer.finish()?)
     }
 
@@ -240,11 +261,15 @@ impl Node {
         new_password: &str,
     ) -> Result<Arc<Self>, SnapshotError> {
         let mut media_names = HashMap::new();
+        let mut restored_media = HashSet::new();
         let mut account_created_at_ms = None;
         let mut signed_ids = HashSet::new();
         let mut manifest_parents = HashMap::new();
         let header = read_snapshot(&mut source, |record| {
             match record {
+                SnapshotRecordV1::MediaDescriptor { file_conv, .. } => {
+                    restored_media.insert(file_conv);
+                }
                 SnapshotRecordV1::FileCard { manifest, .. } => {
                     let card = crate::file::decode_manifest(&manifest)
                         .ok_or(SnapshotError::InvalidFileCard)?;
@@ -530,6 +555,19 @@ impl Node {
                     | SnapshotRecordV1::DmLanguageDecision { .. } => {}
                     SnapshotRecordV1::AccountCreation { .. }
                     | SnapshotRecordV1::LocalSuppression { .. } => {}
+                    SnapshotRecordV1::PortablePreference(pref) => {
+                        node.account_preferences
+                            .lock()
+                            .expect("preferences mutex")
+                            .merge(pref)
+                            .map_err(|_| SnapshotError::Io)?;
+                    }
+                    SnapshotRecordV1::PortableDocument { metadata, payload } => {
+                        let meta = serde_json::from_slice(&metadata)
+                            .map_err(|_| SnapshotError::InvalidEncoding)?;
+                        node.restore_portable_document(meta, &payload)
+                            .map_err(|_| SnapshotError::Io)?;
+                    }
                     SnapshotRecordV1::AccountProfile { profile } => {
                         node.receive_account_profile(&profile)
                             .map_err(|_| SnapshotError::InvalidEncoding)?;
@@ -637,6 +675,21 @@ impl Node {
                             .expect("log mutex")
                             .get(&event_id)
                             .map_err(|_| SnapshotError::Io)?;
+                        // The fresh device has no recipient completion. Retain the
+                        // signed card as local sibling evidence for a verified copy.
+                        // Never synthesize a network completion or delivery receipt.
+                        if header.schema_version
+                            == crate::recovery::snapshot::MIGRATION_SCHEMA_VERSION
+                            && let Some(proof) = original.as_ref()
+                            && let Some(card) = crate::file::decode_manifest(&manifest)
+                            && restored_media.contains(card.file_conv().as_bytes())
+                        {
+                            node.account_file_proofs
+                                .lock()
+                                .expect("file proofs lock")
+                                .insert(proof.clone())
+                                .map_err(|_| SnapshotError::InvalidEvent)?;
+                        }
                         let row = super::received_log::ReceivedEntry {
                             conversation: ConversationId::new(conversation),
                             event_id,
@@ -818,10 +871,20 @@ impl Node {
 
     /// Write the currently supported local plaintext records as typed snapshot
     /// rows. The host calls this only after its runtime has fully stopped.
+    #[cfg(test)]
     pub(in crate::node) fn write_recovery_snapshot<W: Write>(
         &self,
         destination: W,
         created_at_ms: u64,
+    ) -> Result<(), SnapshotError> {
+        self.write_portable_snapshot(destination, created_at_ms, false)
+    }
+
+    fn write_portable_snapshot<W: Write>(
+        &self,
+        destination: W,
+        created_at_ms: u64,
+        migration: bool,
     ) -> Result<(), SnapshotError> {
         self.prune_expired_received()
             .map_err(|_| SnapshotError::Io)?;
@@ -830,12 +893,15 @@ impl Node {
         self.prepare_private_recalls_for_recovery()
             .map_err(|_| SnapshotError::Io)?;
         let mut record_count = 0u64;
-        self.visit_recovery_records(&mut |_| {
+        let extra = self.visit_recovery_records(migration, true, &mut |_| {
             record_count = record_count
                 .checked_add(1)
                 .ok_or(SnapshotError::SizeLimit)?;
             Ok(())
         })?;
+        record_count = record_count
+            .checked_add(extra)
+            .ok_or(SnapshotError::SizeLimit)?;
         let mut sources: Vec<_> = self
             .recovery_origins
             .iter()
@@ -846,7 +912,11 @@ impl Node {
             sources.push(current);
         }
         let header = SnapshotHeaderV1 {
-            schema_version: SNAPSHOT_SCHEMA_VERSION,
+            schema_version: if migration {
+                crate::recovery::snapshot::MIGRATION_SCHEMA_VERSION
+            } else {
+                SNAPSHOT_SCHEMA_VERSION
+            },
             account_secret: self.account.secret_bytes(),
             account_id: self.account_id(),
             source_device_ed25519_pubs: sources,
@@ -854,15 +924,65 @@ impl Node {
             record_count,
         };
         let mut writer = SnapshotWriter::new(destination, &header)?;
-        self.visit_recovery_records(&mut |record| writer.push(&record))?;
+        self.visit_recovery_records(migration, false, &mut |record| writer.push(&record))?;
         writer.finish()
     }
 
     /// Offline snapshot passes retain at most one body page and one media chunk.
     fn visit_recovery_records(
         &self,
+        migration: bool,
+        counting: bool,
         emit: &mut dyn FnMut(SnapshotRecordV1) -> Result<(), SnapshotError>,
-    ) -> Result<(), SnapshotError> {
+    ) -> Result<u64, SnapshotError> {
+        let mut extra = 0u64;
+        let mut exported = HashSet::new();
+        if migration {
+            use super::AccountDocumentDomain as Domain;
+            for category in [
+                super::SyncCategory::Contacts,
+                super::SyncCategory::Appearance,
+            ] {
+                for pref in self.account_preferences(category) {
+                    emit(SnapshotRecordV1::PortablePreference(pref))?;
+                }
+            }
+            for domain in [
+                Domain::Draft,
+                Domain::ReadReceipt,
+                Domain::CustomizationPack,
+                Domain::AvatarOverride,
+            ] {
+                let mut cursor = None;
+                loop {
+                    let page = self
+                        .account_documents(domain, cursor.as_ref(), 32)
+                        .map_err(|_| SnapshotError::Io)?;
+                    for meta in page.items {
+                        if counting {
+                            extra = extra.checked_add(1).ok_or(SnapshotError::SizeLimit)?;
+                            continue;
+                        }
+                        let payload = if meta.tombstone {
+                            Vec::new()
+                        } else {
+                            self.account_document(&meta.key)
+                                .map_err(|_| SnapshotError::Io)?
+                                .ok_or(SnapshotError::InvalidEncoding)?
+                                .payload()
+                                .to_vec()
+                        };
+                        emit(SnapshotRecordV1::PortableDocument {
+                            metadata: serde_json::to_vec(&meta)
+                                .map_err(|_| SnapshotError::InvalidEncoding)?,
+                            payload,
+                        })?;
+                    }
+                    let Some(next) = page.next else { break };
+                    cursor = Some(next);
+                }
+            }
+        }
         use super::transcript_repository::TranscriptPageLimit;
         use crate::eventlog::repository::pages::PageBudget;
         let io = |_| SnapshotError::Io;
@@ -1118,6 +1238,14 @@ impl Node {
                 .map_err(io)?;
             for row in page.rows {
                 if self.snapshot_file_visible(&row)? {
+                    let attachment = if migration {
+                        Some(
+                            crate::file::decode_manifest(&row.plaintext)
+                                .ok_or(SnapshotError::InvalidFileCard)?,
+                        )
+                    } else {
+                        None
+                    };
                     emit(SnapshotRecordV1::FileCard {
                         conversation: *row.conversation.as_bytes(),
                         event_id: *row.event_id.as_bytes(),
@@ -1125,6 +1253,39 @@ impl Node {
                         wall_clock: row.wall_clock,
                         manifest: row.plaintext,
                     })?;
+                    if let Some(card) = attachment {
+                        let file = card.file_conv();
+                        if card.protection().is_some()
+                            || !exported.insert(file)
+                            || !self
+                                .migration_attachment_available(&card)
+                                .map_err(|_| SnapshotError::Io)?
+                        {
+                            continue;
+                        }
+                        let size = card.original_size();
+                        emit(SnapshotRecordV1::MediaDescriptor {
+                            file_conv: *file.as_bytes(),
+                            size,
+                            sha256: card.original_checksum(),
+                        })?;
+                        if counting {
+                            extra = extra
+                                .checked_add(size.div_ceil(MEDIA_CHUNK_BYTES as u64))
+                                .ok_or(SnapshotError::SizeLimit)?;
+                        } else {
+                            let mut sink = MediaRecordSink {
+                                favorite: false,
+                                emit,
+                                file_conv: file,
+                                buffer: Vec::with_capacity(MEDIA_CHUNK_BYTES),
+                                index: 0,
+                            };
+                            self.copy_migration_attachment(&card, &mut sink)
+                                .map_err(|_| SnapshotError::InvalidMedia)?;
+                            sink.finish()?;
+                        }
+                    }
                 }
             }
             let Some(next) = page.next else {
@@ -1239,7 +1400,8 @@ impl Node {
                 size,
                 sha256: hash.0.finalize().into(),
             })?;
-            let mut sink = FavoriteMediaRecordSink {
+            let mut sink = MediaRecordSink {
+                favorite: true,
                 emit,
                 file_conv,
                 buffer: Vec::with_capacity(MEDIA_CHUNK_BYTES),
@@ -1254,7 +1416,7 @@ impl Node {
             }
             sink.finish()?;
         }
-        Ok(())
+        Ok(extra)
     }
     fn snapshot_file_visible(
         &self,
@@ -1328,6 +1490,8 @@ impl Node {
 }
 
 fn preview_snapshot<R: Read>(source: R) -> Result<BackupPreview, SnapshotError> {
+    let mut portable_documents = 0;
+    let mut portable_preferences = 0;
     let mut messages = 0u64;
     let mut channels = HashSet::new();
     let mut file_cards = 0u64;
@@ -1338,6 +1502,8 @@ fn preview_snapshot<R: Read>(source: R) -> Result<BackupPreview, SnapshotError> 
     let mut favorite_references = HashSet::new();
     let header = read_snapshot(source, |record| {
         match record {
+            SnapshotRecordV1::PortableDocument { .. } => portable_documents += 1,
+            SnapshotRecordV1::PortablePreference(_) => portable_preferences += 1,
             SnapshotRecordV1::SentDm { .. } | SnapshotRecordV1::ReceivedDm { .. } => {
                 messages += 1;
             }
@@ -1374,6 +1540,9 @@ fn preview_snapshot<R: Read>(source: R) -> Result<BackupPreview, SnapshotError> 
         .filter(|id| !media.contains(*id))
         .count() as u64;
     Ok(BackupPreview {
+        migration: header.schema_version == crate::recovery::snapshot::MIGRATION_SCHEMA_VERSION,
+        portable_documents,
+        portable_preferences,
         account_id: header.account_id.clone(),
         created_at_ms: header.created_at_ms,
         messages,
@@ -1704,6 +1873,67 @@ mod suppression_recovery_tests {
         assert!(!restored.file_ready_to_save(directory).unwrap());
         assert!(!restored.file_ready_to_save(inline).unwrap());
         assert!(restored.read_media(inline).is_none());
+
+        let draft = crate::node::AccountDocumentKey::Draft {
+            conversation: crate::node::DocumentConversation::Account("a".repeat(32)),
+        };
+        let original = node
+            .put_account_document_if(draft.clone(), b"private draft".to_vec(), None, |commit| {
+                commit()
+            })
+            .unwrap();
+        let pref = node
+            .set_account_preference(
+                crate::node::SyncCategory::Appearance,
+                "language".into(),
+                Some("zh-Hans".into()),
+            )
+            .unwrap();
+        let mut migration = Vec::new();
+        let key = RecoveryKey::generate();
+        node.write_portable_archive(&mut migration, &key, 101, true)
+            .unwrap();
+        let (moved, preview) = Node::install_encrypted_recovery_archive(
+            Cursor::new(&migration),
+            &key,
+            dir.path(),
+            &dir.path().join("migrated"),
+            "new password",
+        )
+        .unwrap();
+        assert_eq!(
+            moved.account_preferences(crate::node::SyncCategory::Appearance),
+            vec![pref]
+        );
+        let saved = moved.account_document(&draft).unwrap().unwrap();
+        assert_eq!(saved.meta, original);
+        assert_eq!(saved.payload(), b"private draft");
+        assert!(preview.migration);
+        assert_eq!(preview.portable_documents, 1);
+        assert_eq!(preview.portable_preferences, 1);
+        assert_eq!(preview.media_files, 3);
+        assert_eq!(preview.missing_media, 0);
+        for id in [file, directory, inline] {
+            assert!(moved.file_ready_to_save(id).unwrap());
+            let output = dir.path().join(format!("output-{id:?}"));
+            moved.save_file(id, &output).unwrap();
+            assert_eq!(std::fs::read(output).unwrap(), node.read_file(id).unwrap());
+        }
+        assert_eq!(moved.read_media(inline).unwrap(), b"picture content");
+        let last = migration.len() - 1;
+        migration[last] ^= 1;
+        let rejected = dir.path().join("damaged");
+        assert!(
+            Node::install_encrypted_recovery_archive(
+                Cursor::new(migration),
+                &key,
+                dir.path(),
+                &rejected,
+                "new password"
+            )
+            .is_err()
+        );
+        assert!(!rejected.exists());
 
         // Earlier archives could retain both signed transfer chunks and cached inline media.
         records.push(SnapshotRecordV1::MediaDescriptor {

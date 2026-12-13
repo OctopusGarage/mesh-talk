@@ -1,6 +1,16 @@
 //! Manual encrypted backup and transactional offline restore.
 
 pub(crate) mod setup;
+mod volumes;
+
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BackupMode {
+    #[default]
+    Standard,
+    Migration,
+    SplitMigration,
+}
 
 use crate::chat_commands::{NodeState, RuntimeAuthority};
 use crate::commands::CommandError;
@@ -14,7 +24,7 @@ use mesh_talk_core::recovery::{
 use mesh_talk_core::storage::file_manager::FileManager;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
-use std::io::{Seek, SeekFrom, Write};
+use std::io::Write;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -34,6 +44,7 @@ const COMPLETE_MARKER: &str = "recovery-publish.complete.json";
 
 #[derive(Serialize)]
 pub struct BackupCreated {
+    pub parts: usize,
     pub recovery_key: String,
     pub preview: BackupPreview,
     pub archive_bytes: u64,
@@ -126,6 +137,7 @@ fn create_backup_offline(
     username: &str,
     auth_password: &str,
     record_status: bool,
+    mode: BackupMode,
     proof: &crate::app_lock::SensitiveAction,
     retired: Option<mesh_talk_core::node::RetiredNode>,
 ) -> Result<BackupCreated, CommandError> {
@@ -155,7 +167,7 @@ fn create_backup_offline(
             "A backup already exists at this path".into(),
         ));
     }
-    let mut temp = tempfile::NamedTempFile::new_in(parent)
+    let mut temp = volumes::Output::new(parent, matches!(mode, BackupMode::SplitMigration))
         .map_err(|_| CommandError::Io("Could not create backup file".into()))?;
     let reopened = if retired.is_none() {
         Some(Node::open_recovery_profile(profile, password).map_err(backup_error)?)
@@ -167,44 +179,22 @@ fn create_backup_offline(
         .map(|retired| retired.node())
         .or(reopened.as_deref())
         .ok_or_else(|| CommandError::Internal("Backup storage owner missing".into()))?;
-    node.write_encrypted_recovery_archive(temp.as_file_mut(), key, now_ms())
-        .map_err(backup_error)?;
-    temp.as_file_mut()
-        .sync_all()
-        .map_err(|_| CommandError::Io("Could not save backup file".into()))?;
-    temp.as_file_mut()
-        .seek(SeekFrom::Start(0))
+    node.write_portable_archive(
+        &mut temp,
+        key,
+        now_ms(),
+        !matches!(mode, BackupMode::Standard),
+    )
+    .map_err(backup_error)?;
+    let source = temp
+        .verify_source()
         .map_err(|_| CommandError::Io("Could not verify backup file".into()))?;
-    let preview = Node::inspect_encrypted_recovery_archive(temp.as_file_mut(), key, scratch)
-        .map_err(backup_error)?;
+    let preview =
+        Node::inspect_encrypted_recovery_archive(source, key, scratch).map_err(backup_error)?;
+    let archive_bytes = temp.bytes;
+    let parts = temp.count();
     authority
-        .current(|_| ())
-        .map_err(CommandError::Authorization)?;
-    let archive_bytes = temp
-        .as_file()
-        .metadata()
-        .map_err(|_| CommandError::Io("Could not read backup size".into()))?
-        .len();
-    // `persist_noclobber` uses create-new semantics; a destination that appeared
-    // during export is never overwritten.
-    authority
-        .current(|_| {
-            proof.commit(|| {
-                temp.persist_noclobber(destination).map_err(|error| {
-                    if error.error.kind() == std::io::ErrorKind::AlreadyExists {
-                        CommandError::InvalidInput("A backup already exists at this path".into())
-                    } else {
-                        CommandError::Io("Could not publish backup file".into())
-                    }
-                })?;
-                if sync_directory(parent).is_err() {
-                    let _ = fs::remove_file(destination);
-                    let _ = sync_directory(parent);
-                    return Err(CommandError::Io("Could not sync backup folder".into()));
-                }
-                Ok(())
-            })
-        })
+        .current(|_| proof.commit(|| temp.publish(destination, parent)))
         .map_err(CommandError::Authorization)??;
     let status = BackupStatus {
         destination: destination.display().to_string(),
@@ -233,6 +223,7 @@ fn create_backup_offline(
         }
     }
     Ok(BackupCreated {
+        parts,
         recovery_key: key.display(),
         preview,
         archive_bytes,
@@ -248,6 +239,7 @@ pub async fn create_backup<R: tauri::Runtime>(
     node_state: tauri::State<'_, NodeState>,
     destination: String,
     recovery_key: Option<String>,
+    mode: Option<BackupMode>,
     password: Option<String>,
 ) -> Result<BackupCreated, CommandError> {
     let generation = app_state
@@ -266,6 +258,7 @@ pub async fn create_backup<R: tauri::Runtime>(
         destination,
         recovery_key,
         true,
+        mode.unwrap_or_default(),
         Some(generation),
         password,
     )
@@ -279,6 +272,7 @@ pub(crate) async fn create_backup_with_status<R: tauri::Runtime>(
     destination: String,
     recovery_key: String,
     record_status: bool,
+    mode: BackupMode,
     expected_generation: Option<u64>,
     verification_password: Option<String>,
 ) -> Result<BackupCreated, CommandError> {
@@ -336,6 +330,7 @@ pub(crate) async fn create_backup_with_status<R: tauri::Runtime>(
                 &username,
                 &auth_password,
                 record_status,
+                mode,
                 &proof,
                 retired,
             );
@@ -394,8 +389,7 @@ pub async fn inspect_backup(
     tokio::task::spawn_blocking(move || {
         fs::create_dir_all(crate::data_dir())
             .map_err(|_| CommandError::Io("Could not create recovery scratch folder".into()))?;
-        let file =
-            File::open(path).map_err(|_| CommandError::Io("Could not open backup".into()))?;
+        let file = volumes::open(Path::new(&path))?;
         Node::inspect_encrypted_recovery_archive(file, &key, &crate::data_dir())
             .map_err(backup_error)
     })
@@ -567,7 +561,7 @@ fn restore_offline(
     let staged_profile = stage.path().join("accounts").join(&user.user_id);
     fs::create_dir_all(staged_profile.parent().unwrap())
         .map_err(|_| CommandError::Io("Could not stage recovered account".into()))?;
-    let file = File::open(source).map_err(|_| CommandError::Io("Could not open backup".into()))?;
+    let file = volumes::open(source)?;
     let (installed, preview) = Node::install_encrypted_recovery_archive(
         file,
         key,
@@ -747,6 +741,29 @@ mod tests {
         source
             .write_encrypted_recovery_archive(File::create(&archive).unwrap(), &key, 42)
             .unwrap();
+        let migration_path = dir.path().join("move.mtbackup");
+        let mut migration = volumes::Output::new(dir.path(), true).unwrap();
+        source
+            .write_portable_archive(&mut migration, &key, 43, true)
+            .unwrap();
+        let checked = Node::inspect_encrypted_recovery_archive(
+            migration.verify_source().unwrap(),
+            &key,
+            dir.path(),
+        )
+        .unwrap();
+        assert!(checked.migration);
+        migration.publish(&migration_path, dir.path()).unwrap();
+        let moved = restore_offline(
+            &dir.path().join("moved"),
+            &migration_path,
+            &key,
+            "alice",
+            "new password",
+        )
+        .unwrap();
+        assert_eq!(moved.preview.account_id, original_account);
+        assert_ne!(moved.device_id, original_device);
         let target = dir.path().join("target");
         let complete = restore_offline(&target, &archive, &key, "alice", "new password").unwrap();
         assert_eq!(complete.preview.account_id, original_account);
@@ -861,6 +878,7 @@ mod tests {
             "local-b",
             "pw",
             false,
+            BackupMode::Standard,
             &proof,
             Some(retired_a),
         );
@@ -908,6 +926,7 @@ mod tests {
             "local-b",
             "pw",
             false,
+            BackupMode::Standard,
             &proof,
             Some(exact_retired),
         )
