@@ -2598,6 +2598,9 @@ For staged media, matching final frame sizes can hide a discarded loading
 surface or a blank frame. The [image receipt fixture](../frontend/e2e/image-receiving.spec.ts)
 holds the read and decode separately. Check continuity across both boundaries,
 then compare the first and cached opens and the number of original reads.
+Exercise geometry retention independently of pixel readiness. The
+[preview tests](../frontend/src/features/chat/MediaPreview.test.ts) replace an
+expired URL and require the same frame while the new image is still disabled.
 DOMRect measurements are floating-point values. Preserve required dimensions and
 row stability with explicit subpixel comparison precision rather than exact
 numeric equality; do not widen the visible layout allowance or readiness deadline.

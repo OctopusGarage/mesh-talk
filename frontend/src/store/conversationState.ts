@@ -258,11 +258,14 @@ export function reconcileMessages(
       const old = m.id ? known.find((p) => p.id === m.id) : undefined;
       return {
         ...m,
-        ...(m.fromMe &&
-        !m.protection &&
+        // An older history projection may omit dimensions for either sender.
+        ...(!m.protection &&
         !m.recalled &&
-        m.file &&
-        old?.file &&
+        m.file?.media &&
+        old?.file?.media &&
+        !old.protection &&
+        !old.recalled &&
+        old.fromMe === m.fromMe &&
         m.file.fileConv &&
         m.file.fileConv === old.file.fileConv &&
         !m.file.imageDimensions &&

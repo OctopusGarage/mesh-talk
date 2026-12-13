@@ -196,8 +196,13 @@ cannot leave permanent padding. Bounded, session-owned decoded
 geometry supports virtualized remounts. Each retained decode also records its
 last committed display frame: a remount during active scrolling must retain that
 frame, even if decoding has already discovered a different ratio. The same
-64-entry, session-owned URL cache owns both values; scroll settlement publishes
-the decoded ratio without another cache or background task.
+64-entry, session-owned image cache owns both values. Scroll settlement publishes
+the decoded ratio without another cache or background task. Keep the latest
+displayed frame by attachment identity when a thumbnail URL expires. Both the
+row estimate and renderer may reuse that frame for missing dimensions. Only an
+exact live URL can skip preparation. Selected local previews remain URL-scoped.
+An incoming or outgoing history refresh may retain an omitted hint only for the
+same ordinary image event and attachment. Supplied dimensions take precedence.
 The conversation viewport owns reader
 anchor and live-edge correction when a previously unknown image changes height.
 Its existing observer tracks both the scroller and current item list; image load
@@ -222,7 +227,7 @@ lets remounted rows skip the preparation surface. Transfer readiness
 must not swap an ordinary preview from a compact file card to an image row.
 
 Image receipt uses an opaque theme surface and the image presentation of
-`ReceiveProgress.tsx`. Waiting and decode preparation show a photo glyph and a
+`ReceiveProgress.tsx`. Waiting and decode preparation show three dots and a
 low-contrast light sweep. An active app icon pack may supply a bounded 24-unit stroke path, color and duration for its variant. The image wait surface traces that artwork in place of the default sweep and renders it statically under reduced motion. Both surfaces leave progress and terminal states to the transfer owner. The sweep starts after 180 ms, runs twice and settles
 to a static surface. Reduced motion keeps that surface static. A known zero
 remains accessible without a visible percentage. Positive incomplete chunk counts drive a small radial
@@ -236,7 +241,7 @@ speed, stall cause, cancel action or thumbnail is inferred from chunk counts.
 Ordinary file progress and attachment consent retain their existing presentation.
 
 Keep one preparation surface mounted between local read and thumbnail load.
-The default glyph fades in after 160 ms and pulses twice. A visible early
+The dots fade in after 160 ms, pulse in sequence three times and settle. A visible early
 thumbnail stays inside the same frame until the local preview loads, fails
 or leaves view. Completion must not request another early thumbnail.
 The lightbox fades its backdrop on every open. While the original loads, it

@@ -38,10 +38,10 @@ async function seedImage(
       };
       const canvas = document.createElement("canvas");
       canvas.width = 800;
-      canvas.height = 600;
+      canvas.height = delayedDecode ? 1024 : 600;
       const context = canvas.getContext("2d")!;
       context.fillStyle = "#d3e9df";
-      context.fillRect(0, 0, 800, 600);
+      context.fillRect(0, 0, canvas.width, canvas.height);
       context.fillStyle = "#356b60";
       context.fillRect(80, 80, 640, 440);
       const base64 = canvas.toDataURL("image/png").split(",")[1];
@@ -84,6 +84,9 @@ async function seedImage(
               reply_to: null,
               file: {
                 name: "receipt.png",
+                image_dimensions: delayedDecode
+                  ? [canvas.width, canvas.height]
+                  : undefined,
                 size: bytes.byteLength,
                 mime: "image/png",
                 file_conv: "receiving-image",
@@ -137,6 +140,13 @@ test("image receipt preserves its frame through chunks, local read and image loa
     png = seeded.png;
     const row = seeded.row;
     const initial = await row.boundingBox();
+    const frame = row.locator("[data-media-frame]");
+    const expectReservedFrame = async () => {
+      const box = await frame.boundingBox();
+      expect(box!.width).toBeCloseTo(250, 1);
+      expect(box!.height).toBeCloseTo(320, 1);
+    };
+    await expectReservedFrame();
     await expect(row.getByRole("progressbar")).toHaveAttribute(
       "aria-valuenow",
       "0",
@@ -154,8 +164,12 @@ test("image receipt preserves its frame through chunks, local read and image loa
       });
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await expect.poll(motion).toEqual(["image-wait-light", "2"]);
+    const dot = waiting.locator(".image-wait-dots circle").first();
+    await expect(dot).toHaveCSS("animation-name", "image-wait-pulse");
+    await expect(dot).toHaveCSS("animation-iteration-count", "3");
     await page.emulateMedia({ reducedMotion: "reduce" });
     await expect.poll(motion).toEqual(["none", "1"]);
+    await expect(dot).toHaveCSS("animation-name", "none");
     await expect(row.getByText("0%", { exact: true })).toHaveCount(0);
     expect(
       await page.evaluate(
@@ -179,6 +193,7 @@ test("image receipt preserves its frame through chunks, local read and image loa
       "75",
     );
     await expect(row.getByText("Receiving image · 75%")).toBeVisible();
+    await expectReservedFrame();
     await page.evaluate(async () => {
       const host = window as unknown as ReceivingWindow;
       host.__imageReceiving.done = 4;
@@ -215,11 +230,13 @@ test("image receipt preserves its frame through chunks, local read and image loa
       )
       .toBe(1);
     await expect(row.getByTestId("file-image")).toHaveCount(0);
+    await expectReservedFrame();
     const preparingSurface = await waiting.elementHandle();
     await page.evaluate(() =>
       (window as unknown as ReceivingWindow).__imageReceiving.releaseRead!(),
     );
     await requested;
+    await expectReservedFrame();
     expect(await preparingSurface!.evaluate((el) => el.isConnected)).toBe(true);
     const image = row.getByTestId("file-image");
     await expect(image).toHaveCSS("opacity", "0");
@@ -242,6 +259,7 @@ test("image receipt preserves its frame through chunks, local read and image loa
     await expect(
       row.getByRole("button", { name: "View full size" }),
     ).toBeEnabled();
+    await expectReservedFrame();
     const final = await row.boundingBox();
     expect(Math.abs(final!.height - initial!.height)).toBeLessThanOrEqual(1);
     await page.emulateMedia({ reducedMotion: "no-preference" });

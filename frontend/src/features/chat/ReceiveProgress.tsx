@@ -91,7 +91,17 @@ export function ImageWaitSurface() {
           />
         </svg>
       ) : (
-        <Image size={24} strokeWidth={1.5} />
+        <svg
+          width="24"
+          height="12"
+          viewBox="0 0 24 12"
+          fill="currentColor"
+          className="image-wait-dots"
+        >
+          <circle cx="4" cy="6" r="2" />
+          <circle cx="12" cy="6" r="2" />
+          <circle cx="20" cy="6" r="2" />
+        </svg>
       )}
     </span>
   );

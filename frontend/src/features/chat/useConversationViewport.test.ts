@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { VirtuosoHandle } from "react-virtuoso";
 import type { ChatMessage } from "@/store/chat";
+import { rememberDecodedImage } from "./inlineMediaScrolling";
 import { encodeStickerMediaName } from "@/lib/stickerMedia";
 import {
   estimateMessageRowHeights,
@@ -36,6 +37,34 @@ const messages: ChatMessage[] = [
     replyTo: null,
   },
 ];
+
+it("estimates a returning image from its displayed frame only within the same session", () => {
+  let current = true;
+  const file = {
+    fileConv: "returning",
+    media: true,
+    name: "photo.jpg",
+    mime: "image/jpeg",
+    size: 1024,
+  };
+  rememberDecodedImage({
+    fileConv: file.fileConv,
+    url: "blob:expired",
+    dimensions: [1600, 200],
+    presentation: { frame: { width: 320, height: 40 } },
+    current: () => current,
+  });
+  const estimate = (hidden = false, imageDimensions?: [number, number]) =>
+    estimateMessageRowHeights(
+      [{ ...messages[0], file: { ...file, imageDimensions } }],
+      () => hidden,
+    )?.[0];
+  expect(estimate()).toBe(44 + 40);
+  expect(estimate(true)).toBe(44 + 44);
+  expect(estimate(false, [400, 800])).toBe(44 + 320);
+  current = false;
+  expect(estimate()).toBe(44 + 240);
+});
 
 it("reserves only visible media geometry in a mixed conversation", () => {
   const file: NonNullable<ChatMessage["file"]> = {

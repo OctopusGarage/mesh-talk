@@ -50,22 +50,13 @@ import { useVideoPoster } from "./mediaFile";
 import { ProgressiveMedia } from "./ProgressiveMedia";
 import { useMediaPreviewSource } from "./useMediaPreviewSource";
 import { useImageViewport } from "./useImageViewport";
-import { InlineMediaScrollingContext } from "./inlineMediaScrolling";
-
-// A live URL that has already decoded can skip replaying its preparation surface.
-type DecodedImage = {
-  fileConv: string;
-  dimensions: [number, number];
-  presentation?: { frame: ReturnType<typeof inlineImageFrame> };
-  current: () => boolean;
-};
-const decodedImages = new Map<string, DecodedImage>();
-
-function rememberDecodedImage(url: string, image: DecodedImage) {
-  if (decodedImages.size >= 64 && !decodedImages.has(url))
-    decodedImages.delete(decodedImages.keys().next().value!);
-  decodedImages.set(url, image);
-}
+import {
+  InlineMediaScrollingContext,
+  decodedImageFor,
+  forgetDecodedImage,
+  rememberDecodedImage,
+  type DecodedImage,
+} from "./inlineMediaScrolling";
 
 function useInlineImageDecode(
   fileConv: string,
@@ -88,15 +79,19 @@ function useInlineImageDecode(
   } | null>(null);
   const ownedImage = (image: DecodedImage | undefined) =>
     image?.fileConv === fileConv && image.current() ? image : undefined;
-  const canonicalImage = ownedImage(
-    decoded?.url === url ? decoded.image : decodedImages.get(url ?? ""),
-  );
+  const previousImage = decodedImageFor(fileConv);
+  const canonicalImage =
+    decoded?.url === url
+      ? ownedImage(decoded.image)
+      : previousImage?.url === url
+        ? previousImage
+        : undefined;
   const selectedImage =
     selectedPreview &&
     ownedImage(
       selectedDecoded?.url === selectedPreview.url
         ? selectedDecoded.image
-        : decodedImages.get(selectedPreview.url),
+        : decodedImageFor(fileConv, selectedPreview.url),
     );
   const imageReady = !!url && !!canonicalImage;
   const imageSource = useRef<{
@@ -122,10 +117,11 @@ function useInlineImageDecode(
     if (!url || !currentImage(event.currentTarget) || !width || !height) return;
     const image: DecodedImage = {
       fileConv,
+      url,
       dimensions: [width, height],
       current: imageLease.current,
     };
-    rememberDecodedImage(url, image);
+    rememberDecodedImage(image);
     setDecoded({ url, selected: !!selectedPreview, image });
     if (selectedPreview?.current()) selectedPreview.release();
   };
@@ -135,7 +131,7 @@ function useInlineImageDecode(
   const imgFailed = !!url && failedImageUrl === url;
   const failImage = (event: SyntheticEvent<HTMLImageElement>) => {
     if (!url || !currentImage(event.currentTarget)) return;
-    decodedImages.delete(url);
+    forgetDecodedImage(fileConv, url);
     setDecoded(null);
     setFailedImageUrl(url);
   };
@@ -154,10 +150,11 @@ function useInlineImageDecode(
       return;
     const image: DecodedImage = {
       fileConv,
+      url: selectedPreview.url,
       dimensions: [target.naturalWidth, target.naturalHeight],
       current: () => imageLease.current() && selectedPreview.current(),
     };
-    rememberDecodedImage(selectedPreview.url, image);
+    rememberDecodedImage(image, selectedPreview.url);
     setSelectedDecoded({ url: selectedPreview.url, image });
   };
   const failSelectedImage = () => {
@@ -166,6 +163,7 @@ function useInlineImageDecode(
   };
   return {
     imageReady,
+    previousFrame: previousImage?.presentation?.frame,
     decodedDimensions: canonicalImage?.dimensions ?? selectedImage?.dimensions,
     decodedImage: canonicalImage ?? selectedImage,
     rememberSelectedImage,
@@ -329,6 +327,7 @@ export function MediaPreview({
   );
   const {
     imageReady,
+    previousFrame,
     decodedDimensions,
     decodedImage,
     rememberSelectedImage,
@@ -360,7 +359,7 @@ export function MediaPreview({
     ? undefined
     : suppliedFrame && (!decodedFrame || matchingShape)
       ? suppliedFrame
-      : decodedFrame;
+      : (decodedFrame ?? previousFrame);
   const scrolling = useContext(InlineMediaScrollingContext);
   const [settledGeometry, setSettledGeometry] = useState({
     fileConv,
@@ -841,7 +840,7 @@ export function MediaPreview({
     <div
       aria-hidden={!!imageReady}
       key="preparation"
-      className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden rounded-lg bg-card text-card-foreground ring-1 ring-inset ring-border"
+      className="image-preparation pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden rounded-lg bg-card text-card-foreground ring-1 ring-inset ring-border"
       style={{
         // Reveal the fully painted image beneath one dissolving surface. Fading
         // both layers would let the wallpaper bleed through halfway through.

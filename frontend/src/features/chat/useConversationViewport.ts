@@ -1,3 +1,4 @@
+import { decodedImageFor } from "./inlineMediaScrolling";
 import {
   useCallback,
   useEffect,
@@ -52,6 +53,7 @@ export function estimateMessageRowHeights(
     if (isImage(file.name)) {
       const height =
         inlineImageFrame(file.imageDimensions)?.height ??
+        decodedImageFor(file.fileConv)?.presentation?.frame?.height ??
         (message.fromMe ? 144 : 240);
       return insets + Math.round(height);
     }

@@ -169,6 +169,7 @@ beforeEach(() => {
   state.current = true;
   state.scrolling = false;
   state.confirm = false;
+  state.session++;
   state.url = `blob:ordinary-image-${++imageSequence}`;
   state.status = {
     file_conv: "ordinary-image",
@@ -197,6 +198,7 @@ afterEach(async () => {
 async function renderImage(
   readOnly = false,
   localPreview?: { url: string; current: () => boolean; release: () => void },
+  fileConv = "ordinary-image",
 ) {
   await act(async () =>
     root.render(
@@ -204,7 +206,7 @@ async function renderImage(
         InlineMediaScrollingContext.Provider,
         { value: state.scrolling },
         createElement(MediaPreview, {
-          fileConv: "ordinary-image",
+          fileConv,
           name: "photo.png",
           size: 100,
           mime: "image/png",
@@ -1298,12 +1300,43 @@ it("reveals the saved full-size image and reports native errors", async () => {
   expect(state.setError).toHaveBeenCalledWith("files.couldntOpen");
 });
 
+it("keeps the last displayed frame after the preview URL expires without trusting replacement pixels", async () => {
+  await renderImage();
+  await loadImage(
+    host.querySelector<HTMLImageElement>('[data-testid="file-image"]')!,
+    200,
+    800,
+  );
+  await act(async () => root.render(null));
+  state.url = null;
+  await renderImage();
+  const ratio = () =>
+    host.querySelector<HTMLElement>("[data-media-frame]")!.style.aspectRatio;
+  expect(ratio()).toBe("80 / 320");
+  expect(host.textContent).toContain("transfer.imagePreparing");
+  state.url = "blob:reissued";
+  await renderImage();
+  const replacement = host.querySelector<HTMLImageElement>(
+    '[data-testid="file-image"]',
+  )!;
+  expect(ratio()).toBe("80 / 320");
+  expect(replacement.style.opacity).toBe("0");
+  expect(replacement.closest("button")!.disabled).toBe(true);
+  await loadImage(replacement, 200, 800);
+  expect(ratio()).toBe("80 / 320");
+  expect(replacement.style.opacity).toBe("1");
+});
+
 it("evicts old decoded geometry and rebuilds it from a later load", async () => {
   const firstUrl = state.url;
   for (let index = 0; index < 65; index++) {
     state.url =
       index === 0 ? firstUrl : `blob:geometry-budget-${imageSequence}-${index}`;
-    await renderImage();
+    await renderImage(
+      false,
+      undefined,
+      index === 0 ? "ordinary-image" : `asset-${index}`,
+    );
     await loadImage(
       host.querySelector<HTMLImageElement>('[data-testid="file-image"]')!,
       1600,
