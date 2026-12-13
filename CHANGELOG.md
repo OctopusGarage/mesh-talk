@@ -10,6 +10,8 @@
   clients may provide less detail.
 - On the sending computer, locate the original file or folder from chat
   and history, or save a separate copy of the version you sent.
+- If a saved file or folder is missing, you can save another copy from
+  this device or retry the download when an authorized source remains.
 - In group chats, a delayed history refresh no longer leaves a duplicate
   “Preparing file…” card after the sent attachment appears.
 - Preview supported images and start playing supported videos while an

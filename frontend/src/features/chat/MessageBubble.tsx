@@ -66,6 +66,7 @@ import {
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import {
   useSavedDownloadPath,
+  manualRecovery,
   useOriginals,
   withOriginal,
   originalLocationLabel,
@@ -360,11 +361,12 @@ function FileBubble({
   const autoFailure = useAutomaticDownloads((s) =>
     savedPath ? undefined : s.failures[file.fileConv],
   );
-  const automatic = useChat(
-    (s) =>
-      !mine &&
-      s.incomingFiles.some((entry) => entry.fileConv === file.fileConv),
-  );
+  const automatic =
+    useChat(
+      (s) =>
+        !mine &&
+        s.incomingFiles.some((entry) => entry.fileConv === file.fileConv),
+    ) && !manualRecovery(file.fileConv);
   const directory = isDirectoryAttachment(file.mime);
   const approvalNeeded =
     !mine && (status?.consent === "pending" || status?.consent === "declined");
@@ -409,7 +411,7 @@ function FileBubble({
   };
 
   const reveal = () =>
-    revealSavedAttachment(file.fileConv, captureChatOwnership(), (error) =>
+    revealSavedAttachment(file, captureChatOwnership(), (error) =>
       setError(t("files.couldntOpen", { error: errorMessage(error) })),
     );
 

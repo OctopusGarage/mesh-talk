@@ -4164,6 +4164,23 @@ mod tests {
             std::fs::read(&interrupted).unwrap(),
             b"user edit after restore"
         );
+        let mut check = serde_json::json!({"kind":"check_saved","scope":missing["scope"],"id":id,"expected":interrupted,"recover":false});
+        assert_eq!(open(check.clone()), "present");
+        std::fs::remove_file(&interrupted).unwrap();
+        assert_eq!(open(check.clone()), "missing");
+        assert_eq!(receipt().as_deref(), interrupted.to_str());
+        check["recover"] = true.into();
+        let mut stale = check.clone();
+        stale["expected"] = serde_json::json!(previous);
+        assert_eq!(open(stale), "changed");
+        assert_eq!(open(check.clone()), "retired");
+        assert_eq!(open(check), "changed");
+        assert!(receipt().is_none());
+        assert!(
+            open(serde_json::json!({"kind":"open"}))["paths"]
+                .get(id)
+                .is_none()
+        );
     }
 
     #[test]

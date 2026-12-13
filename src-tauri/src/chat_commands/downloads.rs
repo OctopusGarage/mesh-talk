@@ -134,6 +134,12 @@ pub(crate) enum DownloadChange {
         scope: String,
         queue: Vec<serde_json::Value>,
     },
+    CheckSaved {
+        scope: String,
+        id: String,
+        expected: String,
+        recover: bool,
+    },
     Original {
         scope: String,
         id: String,
@@ -242,6 +248,40 @@ pub(crate) async fn download_projection<R: tauri::Runtime>(
                     .lock()
                     .map_err(|_| CommandError::Internal("download writer unavailable".into()))
             };
+            if let DownloadChange::CheckSaved {
+                scope: expected_scope,
+                id,
+                expected,
+                recover,
+            } = &change
+            {
+                if expected_scope != &scope {
+                    return Err(CommandError::Authorization(
+                        "download profile changed".into(),
+                    ));
+                }
+                let file = super::parse_channel_id(id)?;
+                let paths = node.download_receipts(&owner, &BTreeMap::new())?;
+                if paths.get(id) != Some(expected) {
+                    return Ok(serde_json::json!("changed"));
+                }
+                // Probe only a committed destination outside the writer and session locks.
+                let present = std::path::Path::new(expected)
+                    .try_exists()
+                    .map_err(|e| CommandError::Io(e.to_string()))?;
+                return admission.checked_at_lock_revision(runtime, revision, || {
+                    let outcome = if present {
+                        "present"
+                    } else if !recover {
+                        "missing"
+                    } else if node.recover_missing_export(&owner, file, expected)? {
+                        "retired"
+                    } else {
+                        "changed"
+                    };
+                    Ok(serde_json::json!(outcome))
+                });
+            }
             let sources = path.with_extension("originals.json");
             if let DownloadChange::Original {
                 scope: expected,

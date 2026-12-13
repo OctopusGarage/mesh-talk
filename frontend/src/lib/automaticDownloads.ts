@@ -13,6 +13,7 @@ import {
   clearDownloadPaths,
   rememberSavedDownloadForOwner,
   savedDownloadPath,
+  manualRecovery,
 } from "@/lib/savedDownloads";
 import { captureChatOwnership, useChat, type IncomingFile } from "@/store/chat";
 import {
@@ -136,6 +137,7 @@ export function startAutomaticDownloads() {
       const status = useFileAvailability.getState().statuses[fileConv];
       if (
         completed.has(fileConv) ||
+        manualRecovery(fileConv) ||
         savedDownloadPath(fileConv) ||
         (!resumable.has(fileConv) && status?.unavailable) ||
         (!resumable.has(fileConv) &&

@@ -58,9 +58,18 @@ attachments whose originals are missing may offer only the saved copy or a
 save action. If the original moved, Mesh Talk does not search for another
 file with the same name.
 
+## Recover a missing download
+
+Click **Reveal** on the file or folder. If the saved item is gone, choose
+**Get another copy**. If this device still has the contents, choose a new
+destination. Otherwise, an accepted transfer can resume from an authorized
+source. When the contents are ready, choose **Save**. A sender, sharing
+member or post office may have already discarded its copy. Reconnect a
+detached drive before retrying if the original download is still on it.
+
 ## Attach a folder
 
-Choose **Attach a folder** from the composer tools. Folder transfers use encrypted offers and chunks. The receiving policy applies to the specific offer. Seeing the folder card in a conversation does not establish that its contents have finished downloading.
+Choose **Attach a folder** from the composer tools. Encrypted transfer is the default. Where available, unencrypted transfer can be faster for large folders. Use it only for public data because network observers and post offices may see contents and file names. The receiving policy applies to the specific offer. Seeing the folder card in a conversation does not establish that its contents have finished downloading.
 
 Ordinary files and packed folders can be up to 64 GiB each. Use **Attach a
 file** or **Attach a folder** for large items. Transfers above the legacy

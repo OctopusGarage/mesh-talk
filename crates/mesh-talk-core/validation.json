@@ -152,6 +152,10 @@
         "guide": "docs/ARCHITECTURE.md#device-local-attachment-exports",
         "invariants": [
           {
+            "name": "Recovery retires only the missing export receipt and preserves consent. A retained source can supply bytes again after completion.",
+            "reference": "docs/ARCHITECTURE.md#device-local-attachment-exports"
+          },
+          {
             "name": "An interrupted manual export restores a receipt only for its verified publication. Recovery preserves the selected destination and keeps transfer inputs until the receipt commits. Owner and device changes isolate queued work and receipts.",
             "reference": "docs/ARCHITECTURE.md#device-local-attachment-exports"
           },

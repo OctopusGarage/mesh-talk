@@ -24,6 +24,7 @@ import {
   CornerUpLeft,
   Paperclip,
   LockOpen,
+  Zap,
   Lock,
   FolderUp,
   Smile,
@@ -1381,7 +1382,19 @@ function AttachmentChoices({
                   )}
                 />
                 <span className="min-w-0 flex-1 text-[13px] font-medium leading-5">
-                  {t(isPlain ? "files.plaintextMode" : "files.encryptedMode")}
+                  <span className="flex flex-wrap items-baseline gap-x-2">
+                    {t(isPlain ? "files.plaintextMode" : "files.encryptedMode")}
+                    <span className="inline-flex items-center gap-1 text-xs font-normal text-muted-foreground">
+                      {isPlain && (
+                        <Zap aria-hidden="true" className="size-3 shrink-0" />
+                      )}
+                      {t(
+                        isPlain
+                          ? "composer.plainSpeed"
+                          : "composer.recommendedMode",
+                      )}
+                    </span>
+                  </span>
                   <span className="mt-0.5 block text-xs font-normal leading-4 text-muted-foreground">
                     {t(
                       isPlain ? "composer.plainHint" : "composer.encryptedHint",

@@ -531,8 +531,11 @@ export function MediaPreview({
     }
   };
   const reveal = () =>
-    revealSavedAttachment(fileConv, captureChatOwnership(), (error) =>
-      setError(t("files.couldntOpen", { error: errorMessage(error) })),
+    revealSavedAttachment(
+      { fileConv, name, mime, size, media: true },
+      captureChatOwnership(),
+      (error) =>
+        setError(t("files.couldntOpen", { error: errorMessage(error) })),
     );
   // The detail bar shown at the bottom of the lightbox: filename · size · download. Clicks
   // here don't dismiss the lightbox.

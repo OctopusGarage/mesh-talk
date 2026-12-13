@@ -725,6 +725,9 @@ On the sending device, prefer revealing the original over exporting another
 copy. Original locations belong to the [local attachment projection](ARCHITECTURE.md#device-local-attachment-exports).
 An original may have been edited since sending. Its location and the saved
 destination of the sent snapshot are independent. Never match by filename.
+Recover missing exports only on user request, using retained content or
+existing authorized download sources. Never read a sender’s original path
+as a fallback for a completed transfer.
 
 Post-office custody for attachments above 64 MiB expires three days from the
 signed file offer, capped by any earlier message expiry. Plaintext custody uses

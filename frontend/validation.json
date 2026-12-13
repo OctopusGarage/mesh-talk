@@ -61,6 +61,10 @@
         "guide": "docs/ARCHITECTURE.md#device-local-attachment-exports",
         "invariants": [
           {
+            "name": "Missing saved destinations offer explicit recovery across attachment surfaces. A failed reveal alone cannot discard a receipt or replay automatic export.",
+            "reference": "docs/ARCHITECTURE.md#device-local-attachment-exports"
+          },
+          {
             "name": "Original send locations stay device-local and separate from saved copies. Reveal checks owner and source availability and cannot satisfy attachment recovery.",
             "reference": "docs/ARCHITECTURE.md#device-local-attachment-exports"
           },

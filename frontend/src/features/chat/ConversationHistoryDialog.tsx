@@ -351,8 +351,8 @@ export function ConversationHistoryDialog({
     }
   };
 
-  const revealFile = (fileConv: string) =>
-    revealSavedAttachment(fileConv, captureChatOwnership(), (error) =>
+  const revealFile = (file: NonNullable<ChatMessage["file"]>) =>
+    revealSavedAttachment(file, captureChatOwnership(), (error) =>
       setHistory((previous) =>
         previous?.key === key
           ? { ...previous, error: errorMessage(error) }
@@ -624,7 +624,7 @@ export function ConversationHistoryDialog({
                               void (hasOriginal(m)
                                 ? showOriginal(m.file!.fileConv)
                                 : savedPaths[m.file!.fileConv]
-                                  ? revealFile(m.file!.fileConv)
+                                  ? revealFile(m.file!)
                                   : saveFile(m.file!))
                             }
                           >

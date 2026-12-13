@@ -76,6 +76,10 @@ test("composer reveals secondary actions on demand", async ({ page }) => {
       const plain = page.getByTestId("composer-mode-plain");
       const rows = page.locator("label").filter({ has: encrypted.or(plain) });
       await expect(encrypted).toBeChecked();
+      await expect(rows.first()).toContainText("Recommended");
+      await expect(rows.last()).toContainText("May be faster");
+      await expect(rows.last()).toContainText("Public data only");
+      await expect(rows.last().locator("svg.lucide-zap")).toBeVisible();
       const expectFlatRows = async () => {
         await expect(rows).toHaveCount(2);
         for (const row of await rows.all()) {

@@ -1033,6 +1033,15 @@ file type, creation time where available, and Unix device and inode before
 returning a path. No per-row filesystem scan or idle polling runs. A local path
 never supplies attachment bytes, proves delivery or travels in a sync event.
 
+A saved destination is a receipt for a past export. On activation, the desktop
+probes only the matching committed path outside session and writer locks.
+Permission and opener failures preserve it. After confirmed absence and an
+explicit recovery request, the core retires only the same owner, account,
+device, attachment and path. Existing accepted offers can reenter the normal
+download queue without writing a new consent decision. Local availability
+and verified export remain separate from historical delivery. The desktop
+keeps up to 500 manual retries per session to exclude automatic replay.
+
 The desktop automatic download worker persists accepted pending work and saved
 locations under its local user, cryptographic account and device before updating
 the tray. The native projection allows 500 saved paths, 4,096 queued offers and

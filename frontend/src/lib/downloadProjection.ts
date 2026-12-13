@@ -82,3 +82,15 @@ export const resolveOriginal = (owner: string, scope: string, id: string) =>
     owner,
     change: { kind: "original", scope, id },
   });
+
+export const checkSavedPath = (
+  owner: string,
+  scope: string,
+  id: string,
+  expected: string,
+  recover: boolean,
+) =>
+  invoke<"present" | "missing" | "changed" | "retired">("download_projection", {
+    owner,
+    change: { kind: "check_saved", scope, id, expected, recover },
+  });

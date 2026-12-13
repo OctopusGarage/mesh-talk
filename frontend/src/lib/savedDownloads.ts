@@ -1,5 +1,6 @@
 import {
   nativeDownloads,
+  checkSavedPath,
   readDownloadPaths,
   registerOriginal,
   resolveOriginal,
@@ -69,6 +70,7 @@ let nativeScope: {
   scope: string;
   paths: Record<string, string>;
   originals: ReadonlySet<string>;
+  manual: Set<string>;
   writes: Promise<void>;
 } | null = null;
 export function installDownloadPaths(
@@ -82,6 +84,7 @@ export function installDownloadPaths(
     scope,
     paths,
     originals: new Set(originals),
+    manual: new Set(),
     writes: Promise.resolve(),
   };
   cached = { owner, paths };
@@ -148,6 +151,7 @@ export function rememberSavedDownloadForOwner(
         (id) => !Object.prototype.hasOwnProperty.call(paths, id),
       );
       profile.paths = paths;
+      for (const id of profile.manual) if (paths[id]) profile.manual.delete(id);
       if (evicted.length) invalidateFileAvailability(evicted);
       listeners.forEach((listener) => listener());
     });
@@ -171,6 +175,41 @@ export function rememberSavedDownloadForOwner(
     // The in-memory location remains available for this session.
   }
   if (active) listeners.forEach((listener) => listener());
+}
+
+// The existing automatic journal already completed this item. A user-initiated
+// recovery must never replay that journal or silently reuse a deleted path.
+export function manualRecovery(id: string) {
+  return !!nativeScope?.manual.has(id);
+}
+
+export async function checkSavedDestination(
+  id: string,
+  path: string,
+  recover: boolean,
+) {
+  const profile = nativeScope;
+  const current = () =>
+    profile === nativeScope &&
+    profile?.owner === useAuth.getState().user?.id &&
+    profile?.paths[id] === path;
+  if (!profile || !current()) return "changed";
+  const result = await checkSavedPath(
+    profile.owner,
+    profile.scope,
+    id,
+    path,
+    recover,
+  );
+  if (!current()) return "changed";
+  if (result === "retired") {
+    profile.manual.add(id);
+    if (profile.manual.size > CAP)
+      profile.manual.delete(profile.manual.values().next().value!);
+  }
+  if (result === "changed" || result === "retired")
+    await rememberSavedDownloadForOwner(profile.owner, id, path);
+  return result;
 }
 
 const noOriginals: ReadonlySet<string> = new Set();

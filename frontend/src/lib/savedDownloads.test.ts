@@ -496,3 +496,46 @@ it("keeps original locations separate from exported copies and rechecks the acti
     vi.unstubAllGlobals();
   }
 });
+
+it("refreshes just the committed receipt projection after a missing destination is retired", async () => {
+  const {
+    installDownloadPaths,
+    checkSavedDestination,
+    clearDownloadPaths,
+    manualRecovery,
+  } = await import("./savedDownloads");
+  const previous = useAuth.getState().user;
+  const invoke = vi
+    .fn()
+    .mockResolvedValueOnce("missing")
+    .mockResolvedValueOnce("retired")
+    .mockResolvedValueOnce({ other: "/kept" });
+  vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
+  try {
+    useAuth.setState({
+      user: { id: "bob", username: "bob", display_name: "Bob" },
+    });
+    installDownloadPaths("bob", "pc", { card: "/old", other: "/kept" });
+    expect(await checkSavedDestination("card", "/wrong", true)).toBe("changed");
+    expect(await checkSavedDestination("card", "/old", false)).toBe("missing");
+    expect(savedDownloadPath("card")).toBe("/old");
+    expect(await checkSavedDestination("card", "/old", true)).toBe("retired");
+    expect(invoke.mock.calls[1][1]).toEqual({
+      owner: "bob",
+      change: {
+        kind: "check_saved",
+        scope: "pc",
+        id: "card",
+        expected: "/old",
+        recover: true,
+      },
+    });
+    expect(savedDownloadPath("card")).toBeUndefined();
+    expect(savedDownloadPath("other")).toBe("/kept");
+    expect(manualRecovery("card")).toBe(true);
+  } finally {
+    clearDownloadPaths("bob", "pc");
+    useAuth.setState({ user: previous });
+    vi.unstubAllGlobals();
+  }
+});

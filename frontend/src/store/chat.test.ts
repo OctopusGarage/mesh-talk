@@ -3367,6 +3367,72 @@ describe("send", () => {
     },
   );
 
+  it("keeps one canonical group photo per send when the same image is sent twice", async () => {
+    const active = { kind: "channel", id: "group", name: "Group" } as const;
+    useChat.setState({ active });
+    const key = convKey(active);
+    const history: unknown[] = [];
+    let count = 0;
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "local_image_dimensions") return [594, 556];
+      if (cmd === "owner_new_account_group_operation_id") return "op" + ++count;
+      if (cmd === "owner_submit_account_group_file")
+        return committedGroupMessage(
+          "op" + count,
+          active.id,
+          "event" + count,
+          "file",
+        );
+      if (cmd === "channel_history") return history.slice();
+      return [];
+    });
+    const send = () => useChat.getState().sendFile("/tmp/screenshot.png", true);
+    await send();
+    await send();
+    const rows = () => useChat.getState().messages[key];
+    const clients = rows().map((row) => row.clientId);
+    expect(new Set(clients).size).toBe(2);
+    const photo = (n: number) => ({
+      id: "event" + n,
+      from_me: true,
+      who: "me",
+      wall_clock: n,
+      text: "",
+      file: {
+        file_conv: "content" + n,
+        name: "screenshot.png",
+        mime: "image/png",
+        media: true,
+        size: 54542,
+      },
+    });
+    const refresh = () =>
+      requestConversationReload(useChat.setState, useChat.getState);
+    history.push(photo(2));
+    await refresh();
+    expect(rows()).toHaveLength(2);
+    expect(rows().find((row) => row.id === "event2")?.clientId).toBe(
+      clients[1],
+    );
+    history.unshift(photo(1));
+    await refresh();
+    await refresh();
+    expect(rows()).toHaveLength(2);
+    for (const n of [1, 2])
+      expect(rows()[n - 1]).toMatchObject({
+        id: "event" + n,
+        clientId: clients[n - 1],
+        pending: false,
+        metadataPending: false,
+        file: { media: true, fileConv: "content" + n },
+      });
+    expect(
+      invoke.mock.calls.filter(
+        ([cmd]) => cmd === "owner_submit_account_group_file",
+      ),
+    ).toHaveLength(2);
+  });
+
   it("accepted file metadata is unknown until exact-ID history, and accepted sends cannot retry", async () => {
     let history: unknown[] = [];
     invoke.mockImplementation((cmd: string) => {
