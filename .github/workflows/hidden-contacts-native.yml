@@ -180,7 +180,7 @@ jobs:
         run: node --test scripts/diagnostics/hidden-contacts-report.test.mjs scripts/diagnostics/png-evidence.test.mjs scripts/diagnostics/native-core-scenarios.test.mjs
       - name: Build source-pinned frontend, production app, CLI and native driver
         if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && runner.os == 'Windows' }}
-        run: node scripts/validation/native-build.mjs
+        run: node scripts/validation/native-build.mjs --ci-driver
       - name: Require a successful Linux producer before download
         if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && runner.os == 'Linux' }}
         env:

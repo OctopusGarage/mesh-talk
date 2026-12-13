@@ -503,6 +503,7 @@
         "scripts/diagnostics/standards-wiring.test.mjs"
       ],
       "escalation": [
+        "Windows native CI may tune only the final evaluation example. Keep the production release app and CLI separate from dev features, verify every executable and reject stale proof after a failed driver build.",
         "Fast PR creation forwards explicit --owner/--reason only to the existing affected-plan checker, retaining default ownership blockers and separate platform selectors. Validate literal argument boundaries, malformed selections and checker failure before publication. Fast PR creation checks source integrity; use --full-preflight for comprehensive local preparation. Required CI must pass before merge; focused diagnostics alone do not certify native or platform execution."
       ]
     },
