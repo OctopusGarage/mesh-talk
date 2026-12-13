@@ -6,6 +6,7 @@ import "@/lib/i18n";
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: bridge.invoke }));
 import { FavoriteAttachment } from "./FavoriteAttachment";
+import { CopyProgress } from "./CopyProgress";
 import { useAuth } from "@/store/auth";
 import { useChat } from "@/store/chat";
 import { notifySyncInvalidation } from "@/lib/syncInvalidation";
@@ -32,6 +33,11 @@ const saveButton = () =>
   [...host.querySelectorAll("button")].find(
     (button) => button.textContent?.trim() === "Save",
   )!;
+const action = (label: string) =>
+  [...host.querySelectorAll("button")].find(
+    (b) => b.textContent?.trim() === label,
+  )!;
+const press = (label: string) => act(async () => action(label).click());
 async function mount() {
   await act(async () =>
     root.render(createElement(FavoriteAttachment, { file })),
@@ -284,13 +290,7 @@ it("requires verified import, reports mismatch and recovers on retry", async () 
   });
   await mount();
   expect(host.textContent).toContain("Damaged copy");
-  const click = (text: string) =>
-    act(async () =>
-      [...host.querySelectorAll("button")]
-        .find((button) => button.textContent === text)!
-        .click(),
-    );
-  await click("Choose matching file");
+  await press("Choose matching file");
   expect(bridge.invoke).toHaveBeenCalledWith("owner_retain_favorite_file", {
     owner: "alice",
     fileConv: "retained",
@@ -298,7 +298,7 @@ it("requires verified import, reports mismatch and recovers on retry", async () 
   });
   expect(host.textContent).toContain("Digest mismatch");
   expect(saveButton().disabled).toBe(true);
-  await click("Retry");
+  await press("Retry");
   expect(host.textContent).not.toContain("Digest mismatch");
   expect(saveButton().disabled).toBe(false);
 });
@@ -314,15 +314,9 @@ it("cancels an active copy and stops progress reads after settlement", async () 
     }
   });
   await mount();
-  const click = (text: string) =>
-    act(async () =>
-      [...host.querySelectorAll("button")]
-        .find((button) => button.textContent === text)!
-        .click(),
-    );
-  await click("Retry");
+  await press("Retry");
   expect(host.querySelector("progress")?.value).toBe(512);
-  await click("Cancel");
+  await press("Cancel");
   expect(bridge.invoke).toHaveBeenCalledWith("owner_favorite_progress", {
     owner: "alice",
     fileConv: "retained",
@@ -349,4 +343,178 @@ it("authenticates contents only on demand and offers repair on failure", async (
   expect(host.textContent).toContain("Damaged copy");
   expect(saveButton().disabled).toBe(true);
   expect(host.textContent).toContain("Choose matching file");
+});
+
+const retireOwner = () => useAuth.setState({ generation: 4 });
+
+it("retries a failed status read before allowing a copy or export", async () => {
+  bridge.invoke
+    .mockRejectedValueOnce(new Error("Volume offline"))
+    .mockResolvedValueOnce("retained");
+  await mount();
+  expect(saveButton().disabled).toBe(true);
+  await press("Retry");
+  expect(reads()).toBe(2);
+  expect(saveButton().disabled).toBe(false);
+  expect(host.textContent).not.toContain("Volume offline");
+});
+
+it("lets the owner retry a failed integrity check and confirms the actual copy", async () => {
+  bridge.invoke.mockResolvedValue("retained");
+  await mount();
+  bridge.invoke.mockRejectedValueOnce(new Error("Read interrupted"));
+  await press("Check integrity");
+  expect(host.textContent).toContain("Read interrupted");
+  await press("Check integrity");
+  expect(host.textContent).toContain("Integrity verified");
+  expect(host.textContent).not.toContain("Read interrupted");
+  expect(saveButton().disabled).toBe(false);
+});
+
+it("discards a late integrity result when the copy disappeared during verification", async () => {
+  const pending = deferred<string>();
+  bridge.invoke
+    .mockResolvedValueOnce("retained")
+    .mockReturnValueOnce(pending.promise);
+  await mount();
+  await press("Check integrity");
+  await act(async () =>
+    notifySyncInvalidation({ owner: "alice", kind: "files" }),
+  );
+  await act(async () => pending.resolve("retained"));
+  expect(saveButton().disabled).toBe(true);
+  expect(host.textContent).not.toContain("Integrity verified");
+  expect(action("Retry").disabled).toBe(false);
+});
+
+it.each(["retained", "card_only"])(
+  "rejects stale %s actions before native admission",
+  async (status) => {
+    bridge.invoke.mockResolvedValue(status);
+    await mount();
+    retireOwner();
+    await press(status === "retained" ? "Check integrity" : "Retry");
+    expect(bridge.invoke).toHaveBeenCalledTimes(1);
+  },
+);
+
+it.each(["retained", "card_only"])(
+  "does not publish a late %s outcome into a replacement session",
+  async (status) => {
+    const pending = deferred<string>();
+    bridge.invoke
+      .mockResolvedValueOnce(status)
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValue(null);
+    await mount();
+    await press(status === "retained" ? "Check integrity" : "Retry");
+    retireOwner();
+    await act(async () => pending.resolve("retained"));
+    expect(host.textContent).not.toContain("Integrity verified");
+    expect(saveButton().disabled).toBe(true);
+    expect(reads()).toBe(status === "retained" ? 2 : 1);
+  },
+);
+
+it.each(["retained", "card_only"])(
+  "hides late %s action errors after logout",
+  async (status) => {
+    bridge.invoke
+      .mockResolvedValueOnce(status)
+      .mockImplementationOnce(async () => {
+        retireOwner();
+        throw new Error("private error");
+      });
+    await mount();
+    await press(status === "retained" ? "Check integrity" : "Retry");
+    expect(host.textContent).not.toContain("private error");
+    expect(saveButton().disabled).toBe(true);
+  },
+);
+
+it("refreshes a sibling after a retained copy outlives its initiating view", async () => {
+  const pending = deferred<string>();
+  let retained = false;
+  bridge.invoke.mockImplementation(async (command) => {
+    if (command === "owner_retain_favorite_file") return pending.promise;
+    if (command === "owner_favorite_file_status")
+      return retained ? "retained" : "card_only";
+    return null;
+  });
+  await copies(["source", "sibling"]);
+  await press("Retry");
+  await copies(["sibling"]);
+  retained = true;
+  await act(async () => pending.resolve("retained"));
+  expect(saveButton().disabled).toBe(false);
+  expect(reads()).toBe(2);
+});
+
+const progressFiles = [
+  { fileConv: "first", size: 1024 },
+  { fileConv: "second", size: 2048 },
+];
+const showProgress = () =>
+  act(async () =>
+    root.render(createElement(CopyProgress, { files: progressFiles })),
+  );
+
+it("reports a failed cancellation, retries the selected file and prevents duplicate cancellation", async () => {
+  bridge.invoke
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce(100)
+    .mockRejectedValueOnce(new Error("Cancel refused"))
+    .mockResolvedValue(null);
+  await showProgress();
+  expect(host.querySelector("progress")?.max).toBe(2048);
+  await press("Cancel");
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+    "Cancel refused",
+  );
+  expect(action("Cancel").disabled).toBe(false);
+  await press("Cancel");
+  expect(bridge.invoke).toHaveBeenLastCalledWith("owner_favorite_progress", {
+    owner: "alice",
+    fileConv: "second",
+    cancel: true,
+  });
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(action("Cancel").disabled).toBe(true);
+});
+
+it("stops a progress batch between files if ownership changes during a read", async () => {
+  bridge.invoke.mockImplementationOnce(async () => {
+    retireOwner();
+    return null;
+  });
+  await showProgress();
+  expect(bridge.invoke).toHaveBeenCalledTimes(1);
+  expect(host.querySelector("progress")).toBeNull();
+});
+
+it("clears a stale progress meter after a read failure and recovers on the next poll", async () => {
+  bridge.invoke
+    .mockResolvedValueOnce(40)
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValue(80);
+  await showProgress();
+  expect(host.querySelector("progress")?.value).toBe(40);
+  await act(async () => vi.advanceTimersByTimeAsync(500));
+  expect(host.querySelector("progress")).toBeNull();
+  await act(async () => vi.advanceTimersByTimeAsync(500));
+  expect(host.querySelector("progress")?.value).toBe(80);
+  retireOwner();
+  await press("Cancel");
+  expect(bridge.invoke).toHaveBeenCalledTimes(3);
+});
+
+it("suppresses progress and cancellation errors from the previous account", async () => {
+  bridge.invoke.mockResolvedValueOnce(80).mockImplementationOnce(async () => {
+    retireOwner();
+    throw new Error("old account");
+  });
+  await showProgress();
+  await press("Cancel");
+  expect(host.textContent).not.toContain("old account");
+  expect(action("Cancel").disabled).toBe(true);
 });

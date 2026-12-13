@@ -13,6 +13,7 @@ vi.mock("@/store/ownership", () => ({
   currentRuntimeAccountId: () => "account",
 }));
 import { FavoriteStoragePanel } from "./FavoriteStoragePanel";
+import { notifySyncInvalidation } from "@/lib/syncInvalidation";
 let host: HTMLDivElement, root: Root;
 const onBack = vi.fn();
 const storage = {
@@ -53,6 +54,7 @@ const mount = () =>
   act(async () => root.render(createElement(FavoriteStoragePanel, { onBack })));
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  onBack.mockClear();
   bridge.current = true;
   bridge.invoke.mockReset().mockImplementation(async (command) => {
     if (command === "owner_favorite_storage") return structuredClone(storage);
@@ -185,3 +187,107 @@ it("keeps backup evidence scoped to one account and visible page", async () => {
   });
   expect(host.querySelectorAll("li")).toHaveLength(1);
 });
+
+const clickButton = (label: string) =>
+  act(async () =>
+    [...host.querySelectorAll("button")]
+      .find((button) => button.textContent === label)!
+      .click(),
+  );
+
+it("allows recovery from a failed storage read and ignores unrelated changes", async () => {
+  bridge.invoke.mockRejectedValueOnce(new Error("Drive not mounted"));
+  await mount();
+  expect(host.textContent).toContain("Drive not mounted");
+  await clickButton("Retry");
+  expect(host.textContent).toContain("/private");
+  expect(host.textContent).not.toContain("Drive not mounted");
+  bridge.invoke.mockClear();
+  await act(async () => {
+    notifySyncInvalidation({ owner: "bob", kind: "files" });
+    notifySyncInvalidation({
+      owner: "alice",
+      kind: "state",
+      scope: "sync_status",
+    });
+  });
+  expect(bridge.invoke).not.toHaveBeenCalled();
+  await act(async () =>
+    notifySyncInvalidation({
+      owner: "alice",
+      kind: "state",
+      scope: "documents",
+    }),
+  );
+  expect(bridge.invoke).toHaveBeenCalledWith("owner_favorite_storage", {
+    owner: "alice",
+    offset: 0,
+  });
+  await clickButton("Back");
+  expect(onBack).toHaveBeenLastCalledWith();
+});
+
+it("restores the first page when paging back and clears the second page evidence", async () => {
+  bridge.invoke.mockResolvedValueOnce({ ...storage, total: 21 });
+  await mount();
+  bridge.invoke.mockResolvedValueOnce({
+    ...storage,
+    total: 21,
+    offset: 20,
+    files: [{ ...storage.files[0], name: "last.zip" }],
+  });
+  await clickButton("Load more");
+  expect(host.textContent).toContain("last.zip");
+  expect(host.textContent).not.toContain("In last backup");
+  bridge.invoke.mockClear();
+  const backButtons = [...host.querySelectorAll("button")].filter(
+    (b) => b.textContent === "Back",
+  );
+  expect(backButtons).toHaveLength(2);
+  await act(async () => backButtons[1].click());
+  expect(bridge.invoke).toHaveBeenCalledWith("owner_favorite_storage", {
+    owner: "alice",
+    offset: 0,
+  });
+  expect(host.textContent).not.toContain("last.zip");
+  expect(host.textContent).toContain("In last backup");
+});
+
+it("does not write an unchanged limit or start a migration for a retired owner", async () => {
+  await mount();
+  bridge.invoke.mockClear();
+  await act(async () => host.querySelector("form")!.requestSubmit());
+  bridge.current = false;
+  await clickButton("Move storage…");
+  expect(bridge.invoke).not.toHaveBeenCalled();
+});
+
+it.each(["success", "failure"])(
+  "does not refresh the replacement account after a late budget %s",
+  async (outcome) => {
+    bridge.invoke.mockResolvedValueOnce({
+      ...storage,
+      budget_bytes: 1024 * 1024,
+    });
+    await mount();
+    const input = host.querySelector("input")!;
+    expect(input.value).toBe("1");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(input, "");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    bridge.invoke.mockClear().mockImplementationOnce(async () => {
+      bridge.current = false;
+      if (outcome === "failure") throw new Error("Private failure");
+    });
+    await act(async () => host.querySelector("form")!.requestSubmit());
+    expect(bridge.invoke).toHaveBeenCalledExactlyOnceWith(
+      "owner_set_favorite_budget",
+      { owner: "alice", budgetBytes: null },
+    );
+    expect(host.textContent).not.toContain("Private failure");
+  },
+);
