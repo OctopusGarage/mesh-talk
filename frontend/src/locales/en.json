@@ -503,6 +503,7 @@
     "attachments": "Attachments",
     "transferMode": "Transfer mode for this attachment",
     "recommendedMode": "Recommended",
+    "plainSpeedDetail": "Single-Mac loopback test vs. encrypted transfer: 3.4× at 16 MiB, 4.9× at 64 MiB. Actual speeds vary.",
     "plainSpeed": "May be faster",
     "encryptedHint": "Only conversation participants can read the contents.",
     "plainHint": "Public data only. Network observers and post offices may see contents and file names inside folders.",

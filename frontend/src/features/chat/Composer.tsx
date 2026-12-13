@@ -1384,7 +1384,12 @@ function AttachmentChoices({
                 <span className="min-w-0 flex-1 text-[13px] font-medium leading-5">
                   <span className="flex flex-wrap items-baseline gap-x-2">
                     {t(isPlain ? "files.plaintextMode" : "files.encryptedMode")}
-                    <span className="inline-flex items-center gap-1 text-xs font-normal text-muted-foreground">
+                    <span
+                      title={
+                        isPlain ? t("composer.plainSpeedDetail") : undefined
+                      }
+                      className="inline-flex items-center gap-1 text-xs font-normal text-muted-foreground"
+                    >
                       {isPlain && (
                         <Zap aria-hidden="true" className="size-3 shrink-0" />
                       )}

@@ -444,6 +444,15 @@ it("keeps original locations separate from exported copies and rechecks the acti
     act(() => root.render(createElement(Observer)));
     expect(host.textContent).toBe("absent");
     rememberOriginal("another", "card", "/bad");
+    invoke
+      .mockReset()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(["card"]);
+    await act(async () => {
+      rememberOriginal(owner, "card", "/cache/pasted");
+    });
+    expect(host.textContent).toBe("absent");
+    invoke.mockClear();
     await act(async () => {
       rememberOriginal(owner, "card", "/work/report");
       rememberOriginal(owner, "card", "/wrong");
@@ -533,6 +542,15 @@ it("refreshes just the committed receipt projection after a missing destination 
     expect(savedDownloadPath("card")).toBeUndefined();
     expect(savedDownloadPath("other")).toBe("/kept");
     expect(manualRecovery("card")).toBe(true);
+    invoke.mockResolvedValueOnce({ card: "/new", other: "/kept" });
+    await rememberSavedDownload("card", "/new");
+    expect(manualRecovery("card")).toBe(false);
+    invoke.mockResolvedValueOnce("retired");
+    const late = checkSavedDestination("card", "/new", true);
+    installDownloadPaths("bob", "another", { card: "/next" });
+    expect(await late).toBe("changed");
+    expect(savedDownloadPath("card")).toBe("/next");
+    clearDownloadPaths("bob", "another");
   } finally {
     clearDownloadPaths("bob", "pc");
     useAuth.setState({ user: previous });

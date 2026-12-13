@@ -503,6 +503,7 @@
     "attachments": "添付ファイル",
     "transferMode": "今回の転送方法",
     "recommendedMode": "推奨",
+    "plainSpeedDetail": "同一 Mac 内のテストでは暗号化時の約 3.4 倍（16 MiB）、4.9 倍（64 MiB）。実際の速度は環境により異なります。",
     "plainSpeed": "高速になる場合あり",
     "encryptedHint": "会話の参加者だけが内容を読めます。",
     "plainHint": "公開データ専用です。通信経路上の第三者や郵便局に内容やフォルダ内のファイル名が見える場合があります。",

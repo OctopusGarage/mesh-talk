@@ -315,6 +315,20 @@ describe("missing exports", () => {
     expect(m.saveFileToDir).toHaveBeenCalledWith("fc", "/new", "alice");
     expect(report).not.toHaveBeenCalled();
   });
+  it("preserves the current export when a newer save wins during refresh", async () => {
+    m.probe.mockResolvedValueOnce("retired");
+    m.savedPath.mockReturnValueOnce("/later");
+    await run();
+    expect(m.save).not.toHaveBeenCalled();
+    expect(m.refresh).toHaveBeenCalledOnce();
+  });
+  it("does not open a superseded path or duplicate a concurrent probe", async () => {
+    m.probe.mockReset().mockResolvedValue("changed");
+    await Promise.all([run(), run()]);
+    expect(m.probe).toHaveBeenCalledOnce();
+    expect(m.reveal).not.toHaveBeenCalled();
+    expect(m.confirm).not.toHaveBeenCalled();
+  });
   it("leaves a cancelled recovery untouched", async () => {
     m.confirm.mockResolvedValueOnce(false);
     await run();

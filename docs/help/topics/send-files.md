@@ -8,6 +8,13 @@ Attach a file in a conversation and control whether incoming transfers require a
 2. Leave **Encrypted transfer** selected for private material. Only conversation participants can read the contents. For public material, **Unencrypted transfer** allows network observers and post offices to read parts of the payload, which can include names inside a folder.
 3. Choose **Attach a file** or **Attach a folder**. Confirming the system picker starts the transfer. The next picker defaults to encryption, even if you cancelled. Retrying the same attachment keeps its original mode.
 
+The lightning icon marks a potential speed benefit for large public files.
+In a direct loopback test on one Apple M2 Mac, a 16 MiB file took 3.21 seconds
+encrypted and 0.95 seconds unencrypted. A 64 MiB file took 12.80 and 2.60
+seconds respectively. These medians cover four transfers per mode and size
+from send through verified save. Devices, network limits and relay paths
+can change the result. Keep encryption on for private material.
+
 Both modes verify integrity and require a compatible recipient with receiving permission.
 A file card can appear in history before the contents are available locally.
 

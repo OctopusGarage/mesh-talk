@@ -503,6 +503,7 @@
     "attachments": "加入附件",
     "transferMode": "今次傳輸方式",
     "recommendedMode": "建議",
+    "plainSpeedDetail": "同一部 Mac 直連實測，明文速度約係加密嘅 3.4 倍（16 MiB）同 4.9 倍（64 MiB）。實際速度視乎裝置同網絡。",
     "plainSpeed": "大檔案可能更快",
     "encryptedHint": "只有對話成員先可以讀取內容。",
     "plainHint": "只適合公開資料。網絡沿途嘅第三方同郵局可能睇到內容同資料夾入面嘅檔名。",

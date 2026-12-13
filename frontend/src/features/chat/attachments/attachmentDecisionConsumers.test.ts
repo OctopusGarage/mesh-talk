@@ -369,6 +369,12 @@ it("separates original path actions from a verified sent copy", async () => {
       expect.anything(),
       { mode: "as" },
     );
+    fixture.refresh.mockImplementationOnce(async () => {
+      fixture.current = false;
+    });
+    await select("files.saveSentCopy");
+    expect(fixture.save).toHaveBeenCalledOnce();
+    fixture.current = true;
     fixture.save.mockRejectedValueOnce(new Error("denied"));
     await select("files.saveSentCopy");
     expect(fixture.setError).toHaveBeenLastCalledWith(

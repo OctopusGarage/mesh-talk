@@ -1619,6 +1619,10 @@ can supersede an explicit reload. Match the account, group, operation and public
 event ID, keep the history position, and never retry based on a missing row.
 The [chat store tests](../frontend/src/store/chat.test.ts) delay the matching
 row until an automatic refresh and include same-name files on either side.
+Observe each published list, including when history precedes the submit reply.
+For a new outgoing file during an unresolved send, reuse the bounded operation
+observer. Match only committed identities before exposing the list. Two sends
+of the same photo retain distinct client IDs through out-of-order refreshes.
 
 **Evidence:** hold IPC unresolved beyond the observation deadline, attempt a
 duplicate action, then settle the original call with success and with refusal in

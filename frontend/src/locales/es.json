@@ -503,6 +503,7 @@
     "attachments": "Adjuntos",
     "transferMode": "Modo de transferencia para este envío",
     "recommendedMode": "Recomendada",
+    "plainSpeedDetail": "En una prueba local en un Mac, la velocidad fue 3,4× la del envío cifrado con 16 MiB y 4,9× con 64 MiB. La velocidad real varía.",
     "plainSpeed": "Puede ser más rápida",
     "encryptedHint": "Solo los participantes pueden leer el contenido.",
     "plainHint": "Solo para datos públicos. Los observadores de la red y las oficinas de correo podrían ver el contenido y los nombres de los archivos de las carpetas.",

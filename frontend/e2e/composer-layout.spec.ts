@@ -79,6 +79,10 @@ test("composer reveals secondary actions on demand", async ({ page }) => {
       await expect(rows.first()).toContainText("Recommended");
       await expect(rows.last()).toContainText("May be faster");
       await expect(rows.last()).toContainText("Public data only");
+      await expect(rows.last().getByText("May be faster")).toHaveAttribute(
+        "title",
+        /loopback.+16 MiB.+64 MiB.+vary/,
+      );
       await expect(rows.last().locator("svg.lucide-zap")).toBeVisible();
       const expectFlatRows = async () => {
         await expect(rows).toHaveCount(2);

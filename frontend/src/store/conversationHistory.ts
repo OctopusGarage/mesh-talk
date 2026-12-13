@@ -47,6 +47,12 @@ export interface ConversationHistoryContext extends ConversationHistoryState {
   identityEpoch: number;
   refreshStatuses: () => Promise<void>;
   onChannelHistoryLoaded?: (group: string) => void;
+  groupOperations?: Record<
+    string,
+    import("./accountGroupOperations").GroupOperationTicket
+  >;
+  refreshGroupOperations?: () => Promise<void>;
+  myAccountId?: string;
 }
 
 type Get = () => ConversationHistoryContext;
@@ -318,14 +324,39 @@ async function reloadConversationSnapshot(
           ).catch(() => null)
         : Promise.resolve(null),
     ]);
-    if (
-      !current() ||
-      get().historyRequests[key] !== request ||
-      (!get().cacheOrder.includes(key) &&
-        get().active &&
-        convKey(get().active!) !== key)
-    )
-      return false;
+    const acceptsSnapshot = () =>
+      current() &&
+      get().historyRequests[key] === request &&
+      (get().cacheOrder.includes(key) ||
+        !get().active ||
+        convKey(get().active!) === key);
+    if (!acceptsSnapshot()) return false;
+    // A push can expose the signed event before the submit reply. Ask the
+    // existing bounded coordinator only for a new outgoing attachment during
+    // an unresolved group send. Its terminal notification may supersede us.
+    if (c.kind === "channel" && get().refreshGroupOperations) {
+      const state = get();
+      const waiting = Object.values(state.intents).some(
+        (intent) =>
+          intent.operationId &&
+          !intent.message.id &&
+          intent.payload.kind === "file" &&
+          convKey(intent.conversation) === key &&
+          !state.groupOperations?.[intent.operationId]?.status?.primary_event,
+      );
+      if (waiting) {
+        const known = new Set(state.messages[key]?.map((row) => row.id));
+        if (
+          items.some(
+            (item) =>
+              item.from_me && item.file && item.id && !known.has(item.id),
+          )
+        ) {
+          await state.refreshGroupOperations?.();
+          if (!acceptsSnapshot()) return false;
+        }
+      }
+    }
     set((s) => {
       const snapshot = snapshotPatch(s, key, items, {
         kind: "presentation",
@@ -333,6 +364,46 @@ async function reloadConversationSnapshot(
         limit: s.historyLimits[key] ?? HISTORY_LIMIT,
       });
       const ledger = snapshot.ledger ?? s.ledger;
+      // Give reconciliation a temporary identity before publishing any rows.
+      // Settlement below still owns the actual intent and acceptance effects.
+      const intents = Object.values(s.intents).filter(
+        (i) => convKey(i.conversation) === key,
+      );
+      const owner = get();
+      const outgoing =
+        c.kind === "channel" && intents.length
+          ? new Set(
+              items.flatMap((row) =>
+                row.from_me && row.file?.file_conv && row.id ? [row.id] : [],
+              ),
+            )
+          : undefined;
+      const projected = !outgoing?.size
+        ? intents
+        : intents.map((intent) => {
+            if (
+              c.kind !== "channel" ||
+              intent.message.id ||
+              !intent.operationId ||
+              intent.payload.kind !== "file"
+            )
+              return intent;
+            const status = owner.groupOperations?.[intent.operationId]?.status;
+            if (
+              status?.phase.kind !== "committed" ||
+              status.account_id !== owner.myAccountId ||
+              status.group !== c.id ||
+              status.kind !== "file" ||
+              status.id !== intent.operationId ||
+              !status.primary_event
+            )
+              return intent;
+            if (!outgoing.has(status.primary_event)) return intent;
+            return {
+              ...intent,
+              message: { ...intent.message, id: status.primary_event },
+            };
+          });
       return {
         ...snapshot,
         ...(exactTarget && s.searchTarget?.request === exactTarget.request
@@ -358,9 +429,7 @@ async function reloadConversationSnapshot(
               arrivalKind: ledger[key]?.[h.id ?? ""]?.arrivalKind,
             })),
             s.messages[key] ?? [],
-            Object.values(s.intents).filter(
-              (i) => convKey(i.conversation) === key,
-            ),
+            projected,
             s.deleted[key] ?? [],
             Math.max(Date.now(), s.expiryNow ?? 0),
           ),
