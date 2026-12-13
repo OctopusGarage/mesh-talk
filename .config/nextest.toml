@@ -18,6 +18,14 @@ slow-timeout = { period = "15s", terminate-after = 4, grace-period = "5s" }
 filter = 'package(=mesh-talk-core) & test(=node::node::tests::linked_device_catches_up_incoming_dm_after_reconnect)'
 slow-timeout = { period = "30s", terminate-after = 10, grace-period = "5s" }
 
+# Run the four-host Noise fixture first on Linux without competing test processes.
+# Keep both the held receipt and post-release recovery deadlines unchanged.
+[[profile.default.overrides]]
+platform = 'cfg(target_os = "linux")'
+filter = 'package(=mesh-talk-core) & test(=node::account_group::tests::selected_source_control_latency::selected_source_receipt_overtakes_another_siblings_held_control_over_noise)'
+priority = 100
+threads-required = 4
+
 # Complete mutation consumers retain the ordinary finite-case backstop.
 # Individual inner assertions stay unchanged; native Nextest owns suite cleanup.
 [profile.mutants]

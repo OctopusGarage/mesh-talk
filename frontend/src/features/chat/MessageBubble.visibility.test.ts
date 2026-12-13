@@ -209,7 +209,11 @@ it("dispatches the ordered menu actions and conceals the original until a tempor
   }
 });
 
-it("refreshes only the expanded receipt page and retries its exact cursor", async () => {
+it.each([true, false])(
+  "refreshes only the expanded receipt page and retries its exact cursor (channel %s)",
+  checkReceiptPage,
+);
+async function checkReceiptPage(isChannel: boolean) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.useFakeTimers();
   const auth = useAuth.getState();
@@ -319,7 +323,7 @@ it("refreshes only the expanded receipt page and retries its exact cursor", asyn
           },
           parent: null,
           showAuthor: false,
-          isChannel: true,
+          isChannel,
           reactions: [],
           selfReactionId: "owner",
           myName: "Owner",
@@ -345,6 +349,9 @@ it("refreshes only the expanded receipt page and retries its exact cursor", asyn
       )!;
     await advance(20_000);
     expect(receiptCalls()).toHaveLength(0);
+    expect(details.textContent).toContain(
+      isChannel ? "Member device receipts" : "Recipient devices",
+    );
     await toggle(true);
     expect(details.querySelector('[role="status"]')).not.toBeNull();
     expect(receiptCalls()).toEqual([
@@ -355,6 +362,7 @@ it("refreshes only the expanded receipt page and retries its exact cursor", asyn
           fileConv: "file-scope",
           manifest: "signed-manifest",
           cursor: null,
+          ...(!isChannel ? { direct: true } : {}),
         },
       ],
     ]);
@@ -362,13 +370,22 @@ it("refreshes only the expanded receipt page and retries its exact cursor", asyn
     await toggle(true);
     expect(receiptCalls()).toHaveLength(1);
     await act(async () =>
-      resolveFirst({ entries: [], next_cursor: "after-reader" }),
+      resolveFirst({
+        entries: isChannel
+          ? []
+          : [{ device_id: "device-named", state: "pending" }],
+        next_cursor: "after-reader",
+      }),
     );
-    expect(details.textContent).toContain("No receipts received yet");
-    await advance(10_000);
+    expect(details.textContent).toContain(
+      isChannel ? "No receipts received yet" : "Awaiting approval",
+    );
+    await advance(isChannel ? 10_000 : 3_000);
     expect(details.querySelector('[role="alert"]')).toBeNull();
-    expect(details.textContent).toContain("No receipts received yet");
-    await advance(10_000);
+    expect(details.textContent).toContain(
+      isChannel ? "No receipts received yet" : "Awaiting approval",
+    );
+    await advance(isChannel ? 10_000 : 3_000);
     expect(details.textContent).toContain("Accepted");
     expect(details.textContent).toContain("Reader (");
     await advance(10_000);
@@ -389,6 +406,7 @@ it("refreshes only the expanded receipt page and retries its exact cursor", asyn
       }),
     );
     expect(details.textContent).toContain("38%");
+    expect(details.textContent).toContain("Last checked");
     await act(async () => button("Next page").click());
     expect(button("Next page").disabled).toBe(true);
     await act(async () => rejectPage(new Error("page unavailable")));
@@ -437,4 +455,4 @@ it("refreshes only the expanded receipt page and retries its exact cursor", asyn
     vi.useRealTimers();
     vi.unstubAllGlobals();
   }
-});
+}

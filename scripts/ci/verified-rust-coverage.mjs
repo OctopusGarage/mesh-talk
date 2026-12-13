@@ -5,14 +5,13 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { candidateEvidence, githubReader, requireJob } from "./verified-main-results.mjs";
+import { candidateEvidence, githubReader, requireFirstExecution } from "./verified-main-results.mjs";
 
 export function coverageArtifacts(platform, evidence, page) {
-  const { run, jobs, candidate } = evidence;
-  assert.equal(run.run_attempt, 1, "retried Rust candidate");
+  const { run, candidate } = evidence;
   assert.equal(page.total_count, page.artifacts.length, "incomplete artifact inventory");
   const prove = (name, ...steps) => {
-    for (const step of steps) assert.equal(requireJob(jobs, name, step).run_attempt, 1);
+    for (const step of steps) requireFirstExecution(evidence, name, step);
   };
   const reports = [];
   function add(name, shard, job) {
@@ -25,10 +24,12 @@ export function coverageArtifacts(platform, evidence, page) {
     prove(job, `Sealed Rust coverage artifact ${a.id}`);
     reports.push({ id: a.id, digest: a.digest.slice(7), size: a.size_in_bytes, platform, shard });
   }
+  prove("Shared workspace frontend", "Build frontend", "Check built JavaScript for macOS 12 WKWebView", "Publish workspace frontend");
   if (platform === "linux") {
     prove("Linux native archive producer", "Verify Foundation registry pins and lock sources",
-      "Verify coverage accumulation with the actual tool", "Check built JavaScript for macOS 12 WKWebView",
-      "Clippy", "Build workspace", "Workspace doctests (Linux)", "Produce sealed Linux workspace archive");
+      "Verify coverage accumulation with the actual tool", "Restore workspace frontend",
+      "Produce sealed Linux workspace archive");
+    prove("Linux static quality checks", "Build headless node for current Linux measurements", "Restore workspace frontend", "Clippy", "Workspace doctests (Linux)");
     prove("checks (ubuntu-latest)", "Collect exact Linux default and ignored execution", "Upload coverage to Codecov", "Require Linux idle measurement and evidence");
     for (const shard of [1, 2]) {
       const job = `Linux default tests (${shard}/2) / execute`;
@@ -41,7 +42,7 @@ export function coverageArtifacts(platform, evidence, page) {
   } else {
     assert.equal(platform, "windows");
     prove("windows / Windows workspace build", "Validate Windows native build dependencies",
-      "Validate archive and coverage contracts", "Build frontend", "Build one instrumented workspace archive",
+      "Validate archive and coverage contracts", "Restore workspace frontend", "Build one instrumented workspace archive",
       "Upload sealed workspace archive");
     for (let shard = 1; shard <= 8; shard++) {
       const job = `windows / Windows workspace tests (${shard}/8)`;

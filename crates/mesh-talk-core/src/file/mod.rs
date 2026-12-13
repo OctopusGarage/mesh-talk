@@ -3,7 +3,11 @@
 //! carries chunks as events and seals the manifest with the conversation crypto.
 
 /// Maximum ordinary attachment, including a directory's encoded tar stream.
-pub(crate) const MAX_TRANSFER_BYTES: u64 = 64 * 1024 * 1024 * 1024;
+// MRF1 advertises the whole availability bitmap in one control frame.
+// Reserve 1 KiB for framing and the extra chunks of a padded snapshot.
+pub(crate) const RANGE_FRAME_BYTES: u64 = 60 * 1024;
+pub(crate) const MAX_TRANSFER_BYTES: u64 =
+    (RANGE_FRAME_BYTES - 1024) * 8 * verified_ranges::MAX_CHUNK_BYTES as u64;
 
 pub mod crypto;
 pub(crate) mod directory;

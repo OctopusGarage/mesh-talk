@@ -24,6 +24,7 @@ import {
   CornerUpLeft,
   Paperclip,
   LockOpen,
+  Zap,
   Lock,
   FolderUp,
   Smile,
@@ -1371,14 +1372,7 @@ function AttachmentChoices({
             return (
               <label
                 key={String(isPlain)}
-                className={cn(
-                  "flex cursor-pointer items-start gap-3 rounded-md px-3 py-2 focus-within:ring-2 focus-within:ring-ring",
-                  selected
-                    ? isPlain
-                      ? "bg-destructive/10"
-                      : "bg-accent"
-                    : "hover:bg-accent/50",
-                )}
+                className="flex cursor-pointer items-start gap-3 rounded-md px-3 py-2 hover:bg-accent/50"
               >
                 <Icon
                   aria-hidden="true"
@@ -1388,7 +1382,24 @@ function AttachmentChoices({
                   )}
                 />
                 <span className="min-w-0 flex-1 text-[13px] font-medium leading-5">
-                  {t(isPlain ? "files.plaintextMode" : "files.encryptedMode")}
+                  <span className="flex flex-wrap items-baseline gap-x-2">
+                    {t(isPlain ? "files.plaintextMode" : "files.encryptedMode")}
+                    <span
+                      title={
+                        isPlain ? t("composer.plainSpeedDetail") : undefined
+                      }
+                      className="inline-flex items-center gap-1 text-xs font-normal text-muted-foreground"
+                    >
+                      {isPlain && (
+                        <Zap aria-hidden="true" className="size-3 shrink-0" />
+                      )}
+                      {t(
+                        isPlain
+                          ? "composer.plainSpeed"
+                          : "composer.recommendedMode",
+                      )}
+                    </span>
+                  </span>
                   <span className="mt-0.5 block text-xs font-normal leading-4 text-muted-foreground">
                     {t(
                       isPlain ? "composer.plainHint" : "composer.encryptedHint",
@@ -1403,7 +1414,7 @@ function AttachmentChoices({
                   data-testid={
                     isPlain ? "composer-mode-plain" : "composer-mode-encrypted"
                   }
-                  className="mt-1 size-3.5 shrink-0 accent-signal"
+                  className="mt-1 size-3.5 shrink-0 accent-signal focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                 />
               </label>
             );

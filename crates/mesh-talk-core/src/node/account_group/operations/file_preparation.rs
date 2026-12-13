@@ -476,7 +476,6 @@ impl Node {
             } else {
                 kind
             };
-            crate::node::files::check_file_size(size, kind)?;
             let name = if directory.is_some() {
                 crate::file::directory::archive_name(&path)?
             } else if protection.is_some() {
@@ -496,6 +495,13 @@ impl Node {
             } else {
                 crate::node::files::mime_from_name(&name)
             };
+            let requested_kind = kind;
+            let kind = if transfer_mode.is_encrypted() && protection.is_none() {
+                crate::node::files::encrypted_send_kind(kind, &mime, size)
+            } else {
+                kind
+            };
+            crate::node::files::check_file_size(size, kind)?;
             let mut reader = std::io::BufReader::new(
                 std::fs::File::open(source_path)
                     .map_err(|_| NodeError::File("file is unavailable".into()))?,
@@ -537,15 +543,32 @@ impl Node {
                 logical,
                 descriptor: None,
             };
-            let logical_operation = logical_payload
-                .logical_operation()
-                .ok_or_else(|| NodeError::InvalidInput("invalid file metadata".into()))?;
-            let logical_digest = journal::operation_digest(group, &logical_operation);
+            let digest_for = |payload: &GroupFilePayload| {
+                payload
+                    .logical_operation()
+                    .map(|op| journal::operation_digest(group, &op))
+                    .ok_or_else(|| NodeError::InvalidInput("invalid file metadata".into()))
+            };
+            let logical_digest = digest_for(&logical_payload)?;
             {
                 let journal = node
                     .group_operations
                     .lock()
                     .expect("group operation journal mutex");
+                // A pre-upgrade operation can already bind the oversized Media
+                // kind. Only replay it if every original input still matches.
+                let mut logical_payload = logical_payload.clone();
+                let mut logical_digest = logical_digest;
+                if requested_kind != kind {
+                    let prior = journal
+                        .file_preparation(id)
+                        .and_then(|p| p.descriptor.as_ref().map(|d| d.logical_digest))
+                        .or_else(|| journal.entries.get(&id).map(|e| e.reference.digest));
+                    if prior.is_some_and(|digest| digest != logical_digest) {
+                        logical_payload.logical.kind = requested_kind;
+                        logical_digest = digest_for(&logical_payload)?;
+                    }
+                }
                 if let Some(original) = journal.file_preparation(id) {
                     let descriptor = original.descriptor.as_ref().expect("validated preparation");
                     if descriptor.group != group || descriptor.logical_digest != logical_digest {
@@ -1811,6 +1834,39 @@ mod tests {
         )
         .unwrap();
         assert!(journal.entries[&entry.reference.id].file_copy.is_none());
+    }
+
+    #[tokio::test]
+    async fn encrypted_media_oversized_group_offer_retries_without_media_copy() {
+        let (dir, node, account, group, _, _, _) = fixture();
+        let path = dir.path().join("large.png");
+        std::fs::File::create(&path)
+            .unwrap()
+            .set_len((16 << 20) + 1)
+            .unwrap();
+        let account = account.account_id();
+        let id = node.new_account_group_operation_id(&account).unwrap();
+        let prepare = || {
+            node.prepare_account_group_file(
+                &account,
+                id,
+                group,
+                &path,
+                FileKind::Media,
+                None,
+                None,
+                |_| {},
+            )
+        };
+        let payload = prepare().await.unwrap();
+        let manifest =
+            crate::node::files::validated_manifest(&payload.descriptor.as_ref().unwrap().manifest)
+                .unwrap();
+        assert_eq!(manifest.kind(), Some(FileKind::File));
+        assert!(!node.has_media(manifest.file_conv()));
+        assert!(prepare().await.unwrap() == payload);
+        std::fs::write(&path, b"changed").unwrap();
+        assert!(prepare().await.is_err());
     }
 
     #[tokio::test]

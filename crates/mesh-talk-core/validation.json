@@ -152,6 +152,10 @@
         "guide": "docs/ARCHITECTURE.md#device-local-attachment-exports",
         "invariants": [
           {
+            "name": "Recovery retires only the missing export receipt and preserves consent. A retained source can supply bytes again after completion.",
+            "reference": "docs/ARCHITECTURE.md#device-local-attachment-exports"
+          },
+          {
             "name": "An interrupted manual export restores a receipt only for its verified publication. Recovery preserves the selected destination and keeps transfer inputs until the receipt commits. Owner and device changes isolate queued work and receipts.",
             "reference": "docs/ARCHITECTURE.md#device-local-attachment-exports"
           },
@@ -3167,6 +3171,8 @@
         "crates/mesh-talk-core/src/node/session/raw_file/parallel.rs",
         "crates/mesh-talk-core/src/transport/plain_file.rs",
         "crates/mesh-talk-core/src/transport/plain_file/windows.rs",
+        "crates/mesh-talk-core/src/storage/space.rs",
+        "crates/mesh-talk-core/src/postoffice/plain_custody.rs",
         "crates/mesh-talk-core/src/node/raw_receive_store.rs",
         "crates/mesh-talk-core/src/node/privacy_sync/network/linear_file.rs",
         "crates/mesh-talk-core/src/node/participant_runtime.rs",
@@ -3189,11 +3195,15 @@
             "node::session::raw_file::deadline_tests::",
             "plaintext_verification_can_finish_after_the_control_idle_deadline",
             "legacy_plaintext_can_finish_after_the_control_idle_deadline",
+            "repeated_plaintext_range_does_not_extend_the_senders_deadline",
             "slow_staged_io_yields_the_worker_to_independent_network_tasks",
             "cancelled_native_send_retires_the_channel_and_returns_capacity",
             "download_priority_snapshot_includes_new_requests_without_rotating_tickets",
             "download_demand_pages_do_not_skip_tickets_in_a_coalesced_burst",
             "successive_small_attachments_advance_and_resume_yielded_bulk",
+            "storage::space::tests::",
+            "postoffice::plain_custody::tests::",
+            "largest_snapshot_partial_offer_fits_one_control_frame",
             "node::raw_receive_store::tests::",
             "node::files::export_publication_tests::",
             "corrupt_plain_export_requeues_download_without_overwriting_destination",
@@ -3215,6 +3225,8 @@
             "indexed_file_payload_tests",
             "node::delivery_runtime_tests::accepted_channel_file_sidecar_failure_recovers_same_identity_and_protection",
             "node::delivery_runtime_tests::channel_file_authorization_rejects_before_staging_or_wal_acceptance",
+            "node::delivery_runtime_tests::private_attachment_receipts_isolate_devices_and_exact_card",
+            "node::delivery_runtime_tests::file_post_office_waits_for_recipient_consent_after_early_card_ack",
             "node::delivery_runtime_tests::consented_file_chunks_fall_back_to_live_relay_before_recipient_reconnects",
             "node::opaque_relay::",
             "retained_relay_file_exchange_rechecks_signed_consent_and_relay_role",
@@ -3305,6 +3317,7 @@
       },
       "consumers": ["desktop-chat"],
       "escalation": [
+        "On Windows verify that pending native sends retain admission after the peer sees bytes. Join the sender through that gate before advancing the plaintext control clock. Preserve real cancellation, legacy confirmation and replay deadline checks.",
         "Run real loopback two-relay federation with unavailable direct client endpoints, pre-approval custody, sender shutdown, recipient approval/save and exact completion; include independent-recipient replay/compaction and revoke/expiry evidence. Installed Mac-to-Mac acceptance and deployed relay capacity/retention remain separate native requirements."
       ]
     },
@@ -3725,6 +3738,12 @@
     {
       "id": "core-large-directory-enqueue",
       "paths": [
+        "crates/mesh-talk-core/src/node/serving/progressive.rs",
+        "crates/mesh-talk-core/src/node/serving.rs",
+        "crates/mesh-talk-core/src/node/session.rs",
+        "crates/mesh-talk-core/src/node/media_store.rs",
+        "crates/mesh-talk-core/src/node/privacy_sync.rs",
+        "crates/mesh-talk-core/src/node/account_group/operations/file_preparation.rs",
         "crates/mesh-talk-core/tests/large_directory_enqueue.rs",
         "crates/mesh-talk-core/src/eventlog/repository/attachment_payload.rs",
         "crates/mesh-talk-core/src/node/session/linear_file.rs",
@@ -3737,6 +3756,10 @@
         {
           "package": "mesh-talk-core",
           "filters": [
+            "node::serving::progressive::tests::",
+            "encrypted_media_",
+            "protected_image_loopback_retains_policy_and_blocks_ordinary_receive_reads",
+            "media_lands_in_durable_store_survives_prune_and_restart",
             "node::delivery_runtime_tests::large_manifest_uses_compact_wire_format_before_staging_chunks",
             "large_file_range_resumes_verified_export_over_loopback",
             "reordered_page_releases_only_contiguous_chunks",
@@ -3762,6 +3785,10 @@
         "summary": "Stage a real 110 MiB directory and persist its exact enqueued compact V4 manifest without exceeding the event frame limit.",
         "guide": "docs/testing-feedback-loop.md#ci-ownership-and-browser-sharding",
         "invariants": [
+          {
+            "name": "Encrypted media resumes from an authorized original prefix, verifies automatic image headers before batching and avoids a second media copy for oversized file cards.",
+            "reference": "docs/attachment-transfer.md#chat-images-and-video"
+          },
           {
             "name": "The returned event ID resolves in the persisted event log after the writer stops; recipient decryption yields V4 with the matching file conversation, directory name/MIME and more than 2,000 chunks.",
             "reference": "docs/testing-feedback-loop.md#ci-ownership-and-browser-sharding"

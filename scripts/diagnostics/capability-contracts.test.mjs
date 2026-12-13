@@ -98,6 +98,14 @@ test("outgoing capability selects acceptance, owner retirement and pixel-budget 
   const source = read(`frontend/${testPath}`);
   const obligations = new Map([
     [
+      "Automatic and explicit history refreshes retire committed group file placeholders by exact event ID without reordering or resubmitting same-name sends.",
+      {
+        path: "src/store/chat.test.ts",
+        title: "retires the %s group file placeholder when automatic history wins the reload race",
+        parameterized: true,
+      },
+    ],
+    [
       "Accepted intents reconcile by exact event identity",
       "reconciles an accepted intent only with its exact event ID",
     ],
@@ -110,7 +118,7 @@ test("outgoing capability selects acceptance, owner retirement and pixel-budget 
       "ignores acceptance completed after its owner generation retires",
     ],
     [
-      "File offer receipt does not stop approval and byte-progress refresh",
+      "File offer receipt does not stop approval and byte-progress refresh. Mixed device decisions remain separate from payload completion.",
       "continues polling file approval and bytes after the file offer is delivered",
     ],
     [
@@ -130,12 +138,15 @@ test("outgoing capability selects acceptance, owner retirement and pixel-budget 
     [...obligations.keys()],
   );
   for (const obligation of obligations.values()) {
-    const { path, title } = typeof obligation === "string"
+    const { path, title, parameterized } = typeof obligation === "string"
       ? { path: testPath, title: obligation }
       : obligation;
     assert.ok(plan.frontend.includes(path), `Unselected outgoing obligation: ${path}`);
+    const body = path === testPath ? source : read(`frontend/${path}`);
     assert.ok(
-      (path === testPath ? source : read(`frontend/${path}`)).includes(`it("${title}",`),
+      parameterized
+        ? body.replace(/\s+/g, " ").includes(`it.each(["plainTcp", "encrypted"] as const)( "${title}",`)
+        : body.includes(`it("${title}",`),
       `Missing executable outgoing obligation: ${title}`,
     );
   }

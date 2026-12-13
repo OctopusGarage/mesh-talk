@@ -329,6 +329,27 @@ impl NodeRawReceiveStore {
         self.anchor.clone()
     }
 
+    /// A resumed native transfer reuses its preallocated body and signed index.
+    /// A stale or truncated file will be reserved again by the writer.
+    pub(super) fn unreserved_bytes(&self, manifest: &AnyManifest) -> u64 {
+        let file = manifest.file_conv();
+        let missing = |path: Option<PathBuf>, size| {
+            if path
+                .and_then(|p| std::fs::symlink_metadata(p).ok())
+                .is_some_and(|m| m.is_file() && m.len() == size)
+            {
+                0
+            } else {
+                size
+            }
+        };
+        let index = crate::file::verified_ranges::Binding::from_manifest(manifest)
+            .filter(|_| manifest.uses_verified_ranges())
+            .map_or(0, |binding| binding.index_bytes());
+        missing(self.part_path(file), manifest.size())
+            .saturating_add(missing(self.index_path(file), index))
+    }
+
     fn bitmap_path(&self, conv: ConversationId) -> Option<PathBuf> {
         let base = self.base_path()?;
         Some(base.with_file_name(format!(".raw-recv-{}.bitmap", hex::encode(conv.as_bytes()))))
@@ -444,7 +465,18 @@ impl NodeRawReceiveStore {
         }
         let body = std::fs::File::open(self.part_path(conv).ok_or(io::ErrorKind::NotFound)?)?;
         let index = std::fs::File::open(self.index_path(conv).ok_or(io::ErrorKind::NotFound)?)?;
-        if body.metadata()?.len() != manifest.size()
+        let length = body.metadata()?.len();
+        let chunk = u64::from(manifest.chunk_size().ok_or(io::ErrorKind::InvalidData)?);
+        // Never advertise an extent past a short relay body, even after
+        // corruption or an interrupted resize.
+        if length > manifest.size()
+            || chunk == 0
+            || (length < manifest.size()
+                && (!length.is_multiple_of(chunk)
+                    || available.iter().enumerate().any(|(i, byte)| {
+                        *byte != 0
+                            && i as u64 * 8 + u64::from(8 - byte.leading_zeros()) > length / chunk
+                    })))
             || index.metadata()?.len() != binding.index_bytes()
         {
             return Err(io::ErrorKind::InvalidData.into());
@@ -638,6 +670,7 @@ pub(crate) struct NodeRawReceiveStoreWithManifest<'a> {
     conv: ConversationId,
     commit: Option<&'a Commit<'a>>,
     publication: Option<RawReceiveClaims>,
+    body_limit: Option<u64>,
 }
 
 impl<'a> NodeRawReceiveStoreWithManifest<'a> {
@@ -649,6 +682,7 @@ impl<'a> NodeRawReceiveStoreWithManifest<'a> {
             conv,
             commit: None,
             publication: None,
+            body_limit: None,
         }
     }
 
@@ -661,7 +695,13 @@ impl<'a> NodeRawReceiveStoreWithManifest<'a> {
             manifest,
             commit: None,
             publication: None,
+            body_limit: None,
         }
+    }
+
+    pub(crate) fn with_body_limit(mut self, limit: u64) -> Self {
+        self.body_limit = Some(limit);
+        self
     }
 
     pub(crate) fn with_commit(mut self, commit: &'a Commit<'a>) -> Self {
@@ -680,6 +720,10 @@ impl<'a> NodeRawReceiveStoreWithManifest<'a> {
 }
 
 impl RawReceiveStore for NodeRawReceiveStoreWithManifest<'_> {
+    fn body_limit(&self) -> Option<u64> {
+        self.body_limit
+    }
+
     fn target_path(&self, conv: ConversationId) -> io::Result<PathBuf> {
         self.inner.target_path(conv)
     }
@@ -689,6 +733,13 @@ impl RawReceiveStore for NodeRawReceiveStoreWithManifest<'_> {
     }
 
     fn save_bitmap(&self, conv: ConversationId, bitmap: &[u8]) -> io::Result<()> {
+        // Check before replacing the durable checkpoint. If another process filled
+        // the volume, no lane can publish a stale bitmap over a newer checkpoint.
+        if !bitmap.is_empty() && self.body_limit.is_none() {
+            let path = self.inner.target_path(conv)?;
+            let directory = path.parent().ok_or(io::ErrorKind::NotFound)?;
+            crate::storage::space::require(directory, (4 << 20) + bitmap.len() as u64)?;
+        }
         self.inner.save_bitmap(conv, bitmap)
     }
 
@@ -857,6 +908,22 @@ mod tests {
         let _turn = RawReceiveTurn::try_acquire(claims, store, other).unwrap();
         assert!(store.completed_cache_available(claims, other));
         probe();
+    }
+
+    #[test]
+    fn native_capacity_counts_new_allocations_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = ConversationId::new([8; 32]);
+        let store = plain_store(dir.path(), file, &RawReceiveClaims::default());
+        let remaining = || store.inner.unreserved_bytes(&store.manifest);
+        assert_eq!(remaining(), 4);
+        let path = store.target_path(file).unwrap();
+        std::fs::write(&path, b"body").unwrap();
+        assert_eq!(remaining(), 0);
+        std::fs::write(path, b"x").unwrap();
+        assert_eq!(remaining(), 4);
+        std::fs::remove_file(store.inner.index_path(file).unwrap()).unwrap();
+        assert_eq!(remaining(), 4 + 32 + 64);
     }
 
     #[test]

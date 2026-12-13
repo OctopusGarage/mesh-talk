@@ -696,11 +696,17 @@ mod tests {
             .unwrap();
         let expected = identity.public();
         let (progress_tx, mut progress_rx) = tokio::sync::mpsc::unbounded_channel();
+        // On Windows the peer can receive bytes before TransmitFile completes.
+        // The channel holds a read permit until the native send returns. Take
+        // and release the write permit before advancing beyond its 10s timeout.
+        let send_gate = Arc::new(tokio::sync::RwLock::new(()));
         let sender = tokio::spawn({
+            let gate = send_gate.clone();
             let manifest = manifest.clone();
             async move {
                 let (stream, _) = listener.accept().await.unwrap();
                 let mut channel = SecureChannel::accept(stream, &identity).await.unwrap();
+                channel.set_io_admission(gate, Arc::new(|| true));
                 let request = channel.recv().await.unwrap();
                 assert_eq!(fetch_conversation(&request), Some((file, feedback)));
                 let source = Source {
@@ -769,6 +775,7 @@ mod tests {
                         .unwrap();
                     assert_eq!(progress_rx.recv().await.unwrap(), 1);
                 }
+                drop(send_gate.write().await);
                 tokio::time::pause();
                 tokio::time::advance(CHUNK_IDLE - Duration::from_secs(1)).await;
                 tokio::time::resume();
@@ -791,15 +798,19 @@ mod tests {
                     )
                     .await
                     .unwrap();
+                    drop(send_gate.write().await);
                     tokio::time::pause();
                     tokio::time::advance(CHUNK_IDLE + Duration::from_secs(3)).await;
                     tokio::time::resume();
+                    let error = tokio::time::timeout(Duration::from_secs(1), sender)
+                        .await
+                        .expect("replay must not renew the original wait")
+                        .unwrap()
+                        .unwrap_err();
                     assert!(
-                        tokio::time::timeout(Duration::from_secs(1), sender)
-                            .await
-                            .expect("replay must not renew the original wait")
-                            .unwrap()
-                            .is_err()
+                        matches!(&error, SessionError::Transport(crate::transport::TransportError::Io(error))
+                            if error.kind() == io::ErrorKind::TimedOut),
+                        "expected a sender timeout, got {error:?}"
                     );
                     return;
                 }
@@ -826,9 +837,8 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(progress_rx.recv().await.unwrap(), 2);
-        } else {
-            tokio::task::yield_now().await;
         }
+        drop(send_gate.write().await);
         tokio::time::pause();
         // Combined with the earlier delay, completing now exceeds the old
         // whole-exchange allowance for this three-chunk file.
@@ -1254,6 +1264,58 @@ mod tests {
             // Opening a new part durably initializes an empty bitmap.
             assert_eq!(store().bitmap(file), Some(Vec::new()));
             assert!(!store().is_complete(file));
+        }
+    }
+
+    #[tokio::test]
+    async fn relay_prefix_is_durable_bounded_and_never_confirms_the_full_body() {
+        let source = tempfile::tempdir().unwrap();
+        let relay = tempfile::tempdir().unwrap();
+        let (manifest, bytes) = parallel_source(source.path(), 7);
+        let file = manifest.file_conv();
+        let prefix = 3 * u64::from(manifest.chunk_size().unwrap());
+        for expected in [3, 0] {
+            let sender = DeviceIdentity::generate();
+            let public = sender.public();
+            let receiver = DeviceIdentity::generate();
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let body = File::open(source.path().join("source.bin")).unwrap();
+            let index = File::open(source.path().join("source.index")).unwrap();
+            let tx = async {
+                let mut channel =
+                    SecureChannel::accept(listener.accept().await.unwrap().0, &sender)
+                        .await
+                        .unwrap();
+                send_from_replica(&mut channel, &manifest, &body, &index, || true)
+                    .await
+                    .unwrap()
+            };
+            let rx = async {
+                let store =
+                    NodeRawReceiveStoreWithManifest::in_directory(relay.path(), manifest.clone())
+                        .with_body_limit(prefix);
+                let mut channel = SecureChannel::connect(
+                    TcpStream::connect(addr).await.unwrap(),
+                    &receiver,
+                    Some(&public),
+                )
+                .await
+                .unwrap();
+                let offer = channel.recv().await.unwrap();
+                receive_preluded(&mut channel, &store, file, &offer, || true, || {})
+                    .await
+                    .unwrap()
+            };
+            let (complete, result) = tokio::join!(tx, rx);
+            assert!(!complete);
+            assert!(matches!(result,ReceiveOutcome::Partial{received} if received==expected));
+            assert!(NodeRawReceiveStore::open_replica_in(relay.path(), &manifest).is_err());
+            let part = NodeRawReceiveStore::open_partial_in(relay.path(), &manifest).unwrap();
+            assert_eq!(part.available, vec![7]);
+            let mut saved = Vec::new();
+            std::io::Read::read_to_end(&mut &part.body, &mut saved).unwrap();
+            assert_eq!(saved, bytes[..prefix as usize]);
         }
     }
 

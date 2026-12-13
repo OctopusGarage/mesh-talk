@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { inspectFailure } from "../ci/main-first-failure.mjs";
+import { dispatchedRun, inspectFailure } from "../ci/main-first-failure.mjs";
 import { archiveProfile } from "../ci/windows-coverage.mjs";
 
 const repository = "example/repo";
@@ -251,4 +251,20 @@ test("reports only bounded, structured failed Rust case identifiers and keeps th
   assert.doesNotMatch(bounded.summary, /restores_state_20/);
   assert.match(bounded.summary, /first 20 distinct/);
   assert.match(bounded.summary, /job\/208#step:8:1/);
+});
+
+test("manual recovery reads the requested run independently of the dispatch payload", t => {
+  const workflow = readFileSync(new URL("../../.github/workflows/main-first-failure.yml", import.meta.url), "utf8");
+  assert.doesNotMatch(workflow, /GITHUB_EVENT_PATH:/);
+  assert.ok(workflow.includes("MESH_FAILED_RUN: ${{ runner.temp }}/run.json"));
+  assert.ok(workflow.includes("MESH_FAILED_RUN_ID: ${{ steps.run.outputs.run_id }}"));
+  const root = mkdtempSync(path.join(tmpdir(), "dispatch-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const env = { GITHUB_EVENT_PATH: path.join(root, "dispatch.json"), MESH_FAILED_RUN: path.join(root, "run.json"), MESH_FAILED_RUN_ID: "25" };
+  writeFileSync(env.GITHUB_EVENT_PATH, JSON.stringify({ inputs: { run_id: "25" } }));
+  writeFileSync(env.MESH_FAILED_RUN, JSON.stringify(run));
+  assert.deepEqual(dispatchedRun(env), run);
+  assert.throws(() => dispatchedRun({ ...env, MESH_FAILED_RUN_ID: "26" }), /mismatch/);
+  writeFileSync(env.MESH_FAILED_RUN, "{}");
+  assert.throws(() => dispatchedRun(env), /mismatch/);
 });

@@ -98,6 +98,29 @@ WAL. Exercise interrupted writes, verified export, cleanup and restoration of
 old inline rows separately. Logical file bytes, WAL high-water marks and
 cumulative physical disk writes are different measurements.
 
+Compare identical synthetic payloads with the ignored paired loopback probes
+`measure_media_transfer_phases` (1, 10, 30 and 50 MiB) and
+`measure_large_media_transfer_phases` (500 and 2048 MiB). Record admission,
+first observed progress, availability and verified export separately.
+Sampling bounds the first progress observation to a polling interval plus
+scheduler and query latency. Verify media copy presence independently.
+These fixtures measure transport. Use real decodable media for preview and
+playback latency. A cached poster must avoid reading the full clip on remount
+until play. No new timer or worker should remain at idle.
+
+For [incomplete media](attachment-transfer.md#preview-an-incomplete-attachment),
+start work on visible, accepted offers only. Allow one thumbnail generator,
+four concurrent desktop reads, at most two per reader, and sixteen window-bound readers. Bound each
+response to 256 KiB and speculative video reads to 2 MiB per reader before
+play. Cap a range request at ten seconds and an early thumbnail at five.
+An unused reader expires after four hours at most. Release the object URL
+or reader on unmount and on leaving the viewport unless playing. Test
+withdrawal, tail seeks and an offline author with
+`progressive_reads_are_ephemeral_bound_and_revocable`,
+`saved_channel_file_remains_downloadable_from_member_after_author_disconnects`
+and `video-player-layout.spec.ts`. The browser fixture checks decoding over
+multiple ranges with mocked IPC. Measure native WebView requests separately.
+
 Keep synchronous plaintext storage operations inside the owning transfer turn
 and outside the range allocation lock. On the multi-thread runtime, isolate
 these waits from unrelated file jobs. Exercise a delayed storage operation

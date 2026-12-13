@@ -305,9 +305,21 @@ export function ConversationView() {
     (s) =>
       s.owner === owner && s.generation === authGeneration && !!s.pending[key],
   );
-  const historyMessages = useChat((s) =>
+  const storedMessages = useChat((s) =>
     active ? (s.messages[key] ?? NO_MESSAGES) : NO_MESSAGES,
   );
+  // History can arrive before its operation status. A local group upload
+  // has no event identity yet, so it cannot occupy a second timeline row.
+  const [historyMessages, uploads] = useMemo(() => {
+    if (!isChannel) return [storedMessages, NO_MESSAGES] as const;
+    const pending = storedMessages.filter(
+      (m) =>
+        m.fromMe && m.file && m.clientId && !m.id && m.pending && !m.failed,
+    );
+    if (!pending.length) return [storedMessages, NO_MESSAGES] as const;
+    const queued = new Set(pending);
+    return [storedMessages.filter((m) => !queued.has(m)), pending] as const;
+  }, [isChannel, storedMessages]);
   const reactions = useChat((s) =>
     active ? (s.reactions[key] ?? NO_REACTIONS) : NO_REACTIONS,
   );
@@ -782,24 +794,27 @@ export function ConversationView() {
             {t("redesign.loadingHistory")}
           </div>
         )}
-        {!loading && !historyError && messages.length === 0 && (
-          <div
-            data-testid="conversation-empty"
-            className="conversation-welcome flex h-full flex-col items-center justify-center gap-3 px-6 text-center text-[13px] text-muted-foreground"
-          >
-            <MessagesSquare
-              aria-hidden="true"
-              className="h-6 w-6 text-signal"
-            />
-            <p>
-              {t(
-                previousAccount
-                  ? "conversation.previousAccountEmpty"
-                  : "redesign.emptyConversation",
-              )}
-            </p>
-          </div>
-        )}
+        {!loading &&
+          !historyError &&
+          !uploads.length &&
+          messages.length === 0 && (
+            <div
+              data-testid="conversation-empty"
+              className="conversation-welcome flex h-full flex-col items-center justify-center gap-3 px-6 text-center text-[13px] text-muted-foreground"
+            >
+              <MessagesSquare
+                aria-hidden="true"
+                className="h-6 w-6 text-signal"
+              />
+              <p>
+                {t(
+                  previousAccount
+                    ? "conversation.previousAccountEmpty"
+                    : "redesign.emptyConversation",
+                )}
+              </p>
+            </div>
+          )}
         {messages.length > 0 && (
           <InlineMediaScrollingContext.Provider value={viewport.isScrolling}>
             <Virtuoso
@@ -1084,6 +1099,28 @@ export function ConversationView() {
 
       {isChannel && (
         <div className="mx-auto max-h-56 w-full max-w-[820px] overflow-y-auto px-5">
+          {uploads.map((upload) => (
+            <div
+              key={upload.clientId}
+              data-testid="group-upload"
+              role="status"
+              className="flex items-center gap-2 py-1 text-xs text-muted-foreground"
+            >
+              <Upload aria-hidden className="h-4 w-4 shrink-0" />
+              <span className="max-w-[45%] truncate">
+                {upload.protection
+                  ? t("protectedMessage.label")
+                  : upload.file?.name}
+              </span>
+              <div className="min-w-0 flex-1">
+                <TransferBar
+                  transferKey={upload.clientId}
+                  variant="compact"
+                  idleLabel={t("message.delivery.metadataPending")}
+                />
+              </div>
+            </div>
+          ))}
           <PendingGroupControls group={active.id} hideMessageOperations />
         </div>
       )}
