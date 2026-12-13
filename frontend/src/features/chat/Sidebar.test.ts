@@ -210,7 +210,7 @@ it("keeps the contact list at its own scroll boundary", () => {
   const html = renderToStaticMarkup(createElement(Sidebar));
   const nav = html.match(/<nav[^>]*data-testid="conversation-nav"[^>]*>/u)?.[0];
 
-  expect(nav).toContain("overscroll-contain");
+  expect(nav).toContain("overscroll-none");
 });
 
 it("keeps previous-account history accessible outside the active group list", () => {

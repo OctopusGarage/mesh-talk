@@ -149,7 +149,7 @@ export function SettingsDialog({
           <nav
             ref={navigation}
             aria-label={t("redesign.settingsNav")}
-            className="flex w-40 shrink-0 flex-col gap-1 overflow-y-auto border-r pr-3 max-[700px]:w-auto max-[700px]:flex-row max-[700px]:overflow-x-auto max-[700px]:border-b max-[700px]:border-r-0 max-[700px]:pb-2 max-[700px]:pr-0"
+            className="flex w-40 shrink-0 flex-col gap-1 overflow-y-auto overscroll-none border-r pr-3 max-[700px]:w-auto max-[700px]:flex-row max-[700px]:overflow-x-auto max-[700px]:border-b max-[700px]:border-r-0 max-[700px]:pb-2 max-[700px]:pr-0"
           >
             {SETTINGS_GROUPS.map((group) => (
               <div
@@ -187,7 +187,7 @@ export function SettingsDialog({
             role="region"
             aria-labelledby={`settings-nav-${category}`}
             tabIndex={0}
-            className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain pr-2 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-none pr-2 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
             <div
               key={`${controller.identity}:${category}`}

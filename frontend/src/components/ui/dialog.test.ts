@@ -94,7 +94,7 @@ async function finishClose() {
 }
 it("restores the original trigger after ordinary dialog close", async () => {
   await open();
-  expect(element("dialog").classList.contains("overscroll-contain")).toBe(true);
+  expect(element("dialog").classList.contains("overscroll-none")).toBe(true);
   await click("dialog-close");
   expect(document.querySelector('[data-testid="dialog"]')).toBeNull();
   expect(document.activeElement).toBe(document.body);

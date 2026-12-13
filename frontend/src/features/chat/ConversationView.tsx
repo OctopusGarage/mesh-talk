@@ -1,3 +1,4 @@
+import { PANE_OVERSCROLL } from "@/lib/desktopScroll";
 import { useSettings } from "@/store/settings";
 import { InlineMediaScrollingContext } from "./inlineMediaScrolling";
 import {
@@ -831,7 +832,7 @@ export function ConversationView() {
               role="log"
               aria-live="off"
               aria-label={t("conversation.messageLog", { name: headerName })}
-              className="h-full py-3"
+              className={`h-full py-3 ${PANE_OVERSCROLL}`}
               // Keep a short conversation anchored to the bottom (just above the composer)
               // instead of floating at the top with a large empty gap below it.
               alignToBottom

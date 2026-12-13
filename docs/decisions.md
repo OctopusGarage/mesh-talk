@@ -3,6 +3,13 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Stop desktop panes at their scroll boundaries
+
+Apply `overscroll-behavior: none` to each independent scroll pane, including
+the virtualized message log and dialog surfaces. The document rule only
+protects the window. Keep native momentum and nested scrolling by leaving
+wheel and touch events to the WebView.
+
 ## Size macOS test partitions by measured work and shared capacity
 
 Use per-case durations and the pinned Nextest partitioner to compare the

@@ -2623,6 +2623,9 @@ Shared audit helpers must make teardown explicit when a later assertion still
 needs the open menu; preserve default cleanup for other callers. The
 [focus owner](module-boundaries.md#dialog-focus-ownership) retains real keyboard
 navigation and activation controls in both themes.
+Verify the computed vertical overscroll policy on the actual scroller, as in
+the [profile and settings checks](../frontend/e2e/ui-audit-dialogs.spec.ts).
+`contain` blocks scroll chaining but still permits local rubber-banding.
 For dialogs with an independently scrolling body, keep the frame outside the scroll
 chain. When a shortcut expands a section, reveal it inside the body after layout.
 Check that its controls and the dialog close button are simultaneously reachable.

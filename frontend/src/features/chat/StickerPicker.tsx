@@ -11,7 +11,7 @@ type View = "grid" | "packs" | "manage";
 
 const action =
   "inline-flex min-h-9 items-center gap-2 rounded-md px-2 text-sm hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring";
-const scrollArea = "min-h-0 flex-1 overflow-y-auto overscroll-contain p-2";
+const scrollArea = "min-h-0 flex-1 overflow-y-auto overscroll-none p-2";
 
 export function StickerPicker({
   selected,

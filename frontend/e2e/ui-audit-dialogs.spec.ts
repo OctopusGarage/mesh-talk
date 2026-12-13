@@ -112,7 +112,7 @@ test("high-frequency dialogs fit the viewport and expose usable close targets", 
         await surface.evaluate(
           (element) => getComputedStyle(element).overscrollBehaviorY,
         ),
-      ).toBe("contain");
+      ).toBe("none");
     }
     await expectDialogFitsViewport(page, item.surface);
     await item.ready?.();
@@ -152,6 +152,7 @@ test("settings page scrolls independently while the header remains visible", asy
   await selectSettingsCategory(page, "privacy");
   await expect(page.locator("#setting-privacy-level")).toBeVisible();
   const panel = page.locator("#settings-category-panel");
+  await expect(panel).toHaveCSS("overscroll-behavior-y", "none");
   await panel.evaluate((element) => {
     element.scrollTop = element.scrollHeight;
   });
