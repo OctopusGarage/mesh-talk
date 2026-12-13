@@ -1426,6 +1426,15 @@
       "verified": "Download verified and ready to install",
       "showDownload": "Show in Downloads",
       "noPackage": "A package for this device is not available in this release. See the release page for options.",
+      "notes": {
+        "before": "Before you update",
+        "new": "What's new",
+        "improved": "Improvements",
+        "fixed": "Fixes",
+        "issues": "Known issues",
+        "more": "Show more changes",
+        "less": "Show fewer changes"
+      },
       "releaseNotes": "View release page",
       "failed": "Update failed: {{error}}. Try again.",
       "install": {

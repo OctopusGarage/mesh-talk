@@ -45,6 +45,9 @@ for (const nightly of [false, true]) {
     const prompt = notes.match(
       /^<summary>Install or update with AI<\/summary>\n\n[^\n]+\n\n```text\n([\s\S]*?)\n```$/m,
     )?.[1];
+    const range = notes.split(/<!-- mesh-talk:changes:(?:start|end) -->/);
+    assert.equal(range.length, 3);
+    assert.equal(range[1].trim(), "- Curated release benefit.");
     assert.ok(prompt, "include a copyable installation prompt");
     assert.ok(prompt.includes(`Install Mesh-Talk ${tag} on this computer`));
     assert.ok(prompt.split("\n").includes(`https://github.com/${source.repository}/releases/tag/${tag}`));
@@ -336,5 +339,8 @@ test("release copy rejects format drift, duplicate categories and template contr
     "### Fixes\nUnstructured prose",
     "### Fixes\n- <details>",
     "### Fixes\n- __TAG__",
+    "### Fixes\n- [Visit](https://example.com)",
+    "### Fixes\n- | Installer |",
+    "### Fixes\n- " + "好".repeat(1200),
   ]) assert.throws(() => checkReleaseCopy(body));
 });

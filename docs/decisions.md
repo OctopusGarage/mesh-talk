@@ -10,6 +10,9 @@ Stable and Nightly. AI may draft the reviewed version section in the
 changelog. The renderer owns channel identity, asset links and verification.
 Check new sections for consistent ordering, preserve historical sections and
 run model reviews offline from publication with simulated build identities.
+[About](updates.md#in-app-release-notes) reads that same bounded copy from
+the release body. Keep the markers outside the changelog and display upgrade
+actions and limitations even when ordinary changes are collapsed.
 
 ## Trust explicit sharing declarations for optional cached files
 

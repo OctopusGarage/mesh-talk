@@ -22,6 +22,14 @@ categories. A fixes-only release can contain just **Fixes**.
 4. `### Fixes` — the symptom that users can recognize and what now happens.
 5. `### Known issues` — remaining impact and a verified workaround if available.
 
+Write for **About → Check for updates** as well as the release page. The first
+three ordinary bullets form the compact preview. Put required steps in
+**Before you update** and remaining limitations in **Known issues** so both
+stay visible. Keep the complete section body within 1,200 Unicode characters,
+including Markdown and whitespace. Use plain text without tables, URLs, HTML
+or commands. Preserve risks and cut secondary detail first. If essential
+instructions cannot fit, flag the conflict for review.
+
 Use short `- ` bullets with two-space continuation lines. Lead with the most
 important outcome in each category. Prefer one sentence per change. Combine
 related points and aim for three to six bullets overall. Keep essential risks

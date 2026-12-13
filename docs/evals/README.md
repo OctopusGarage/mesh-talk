@@ -115,6 +115,23 @@ Inspect the Markdown on narrow and wide layouts before publication. Simulated
 IDs, source review and model scores cannot verify binaries or hosted behavior.
 The [publication guide](../updates.md#release-page-format) owns approval.
 
+### Desktop update summaries
+
+When the release template, changelog rules or About panel changes, run the
+[desktop summary suite](update-notes-ai-eval-suite.json) with the same evaluator.
+
+```sh
+node scripts/ai-eval.mjs --suite docs/evals/update-notes-ai-eval-suite.json --report target/ai-eval/update-notes/review.json
+```
+
+The model checks the host extraction, compatibility, compact reading flow and
+editorial rules. Also run `cargo test -p mesh-talk --lib updates::notes`,
+`node --test scripts/diagnostics/release-notes.test.mjs` and, from `frontend/`,
+`npm test -- src/features/chat/UpdatePanel.test.ts` and
+`npx playwright test e2e/update-flow.spec.ts`. Review the first three changes
+and any required action at a compact window size. Verify the empty Nightly
+path keeps access to the release page. A copy review cannot certify an installer.
+
 ## One-to-one calls
 
 The [personal calls suite](personal-calls-ai-eval-suite.json) reviews bounded

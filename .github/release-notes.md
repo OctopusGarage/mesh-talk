@@ -12,7 +12,11 @@ On Windows or Linux with an Intel or AMD processor, choose **x64**.
 **Updating?** Quit Mesh-Talk first. Replacing the app keeps your local account,
 history and installed packs in `~/.mesh-talk`.
 
+<!-- mesh-talk:changes:start -->
+
 __RELEASE_HIGHLIGHTS__
+
+<!-- mesh-talk:changes:end -->
 
 ### Install and get started
 

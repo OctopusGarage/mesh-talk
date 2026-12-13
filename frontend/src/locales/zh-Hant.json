@@ -1426,6 +1426,15 @@
       "verified": "下載已驗證，可以安裝",
       "showDownload": "在下載資料夾中顯示",
       "noPackage": "此版本沒有適用於這台裝置的安裝包。請查看發布頁面。",
+      "notes": {
+        "before": "升級前須知",
+        "new": "新功能",
+        "improved": "使用體驗改善",
+        "fixed": "問題修正",
+        "issues": "已知問題",
+        "more": "顯示更多更新",
+        "less": "收合更新說明"
+      },
       "releaseNotes": "查看發布頁面",
       "failed": "更新失敗：{{error}}。請重試。",
       "install": {

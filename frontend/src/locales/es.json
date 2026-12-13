@@ -1426,6 +1426,15 @@
       "verified": "Descarga verificada y lista para instalar",
       "showDownload": "Mostrar en Descargas",
       "noPackage": "No hay un paquete para este dispositivo en esta versión. Consulta la página de la versión.",
+      "notes": {
+        "before": "Antes de actualizar",
+        "new": "Novedades",
+        "improved": "Mejoras",
+        "fixed": "Correcciones",
+        "issues": "Problemas conocidos",
+        "more": "Mostrar más cambios",
+        "less": "Mostrar menos cambios"
+      },
       "releaseNotes": "Ver página de la versión",
       "failed": "Error al actualizar: {{error}}. Inténtalo de nuevo.",
       "install": {

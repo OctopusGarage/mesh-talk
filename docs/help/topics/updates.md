@@ -7,7 +7,8 @@ Check for updates on demand. Eligible installations can update and restart; a ma
 1. Open **More → About**.
 2. Choose an **Update channel**: **Stable** is the default; **Nightly** lets you try recent changes that may contain bugs. The choice is saved on this device.
 3. Choose **Check for updates**. Selecting a channel alone does not check or download anything.
-4. Review the release notes and use the action offered for your installation.
+4. Review the changes. Choose **Show more changes** for additional items. Upgrade notices and known issues stay visible.
+5. Open **View release page** or **Download manually** for the complete notes, then choose the update action offered for your installation.
 
 - **Update and restart** downloads and verifies the signed update. If a call or transfer delays installation, finish it and choose **Restart to update** when ready. **Download manually** opens the release page if you prefer a manual installation or need to retry after an installer error.
 - **Download update** downloads the release ZIP and verifies its size and SHA-256 digest. Choose **Show in Downloads**, then follow the manual steps below.

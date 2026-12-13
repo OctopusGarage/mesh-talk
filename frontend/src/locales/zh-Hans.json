@@ -1426,6 +1426,15 @@
       "verified": "下载已校验，可以安装",
       "showDownload": "在下载文件夹中显示",
       "noPackage": "此版本没有适用于当前设备的安装包。请查看发布页面。",
+      "notes": {
+        "before": "升级前须知",
+        "new": "新功能",
+        "improved": "体验改进",
+        "fixed": "问题修复",
+        "issues": "已知问题",
+        "more": "展开更多更新",
+        "less": "收起更新说明"
+      },
       "releaseNotes": "查看发布页面",
       "failed": "更新失败：{{error}}。请重试。",
       "install": {

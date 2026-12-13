@@ -1311,6 +1311,7 @@
       "consumers": ["frontend-updates"],
       "paths": [
         "src-tauri/src/updates.rs",
+        ".github/release-notes.md",
         "src-tauri/src/updates/",
         "docs/updates.md",
         "src-tauri/examples/native-update-eval.rs",

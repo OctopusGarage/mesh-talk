@@ -14,6 +14,16 @@ const sections = [
 ];
 
 export function checkReleaseCopy(body) {
+  // The About panel receives a maximum of 1,200 Unicode scalar values.
+  assert.ok(
+    [...body].length <= 1200,
+    "Keep the reviewed update summary within 1,200 characters",
+  );
+  assert.doesNotMatch(
+    body,
+    /[<>|]|:\/\/|\]\(/,
+    "Keep links and tables in the shared template",
+  );
   let previous = -1;
   let bullets = 0;
   for (const line of body.split("\n")) {
@@ -32,7 +42,7 @@ export function checkReleaseCopy(body) {
     assert.ok(previous >= 0, "Start with a release category");
     assert.doesNotMatch(
       line,
-      /<\/?[a-z!]|__[A-Z_]+__|^\s*(?:```|~~~|#)/i,
+      /__[A-Z_]+__|^\s*(?:```|~~~|#)/i,
       "Use plain Markdown bullets",
     );
     if (/^- \S/.test(line)) bullets++;

@@ -3272,6 +3272,14 @@ readiness separate from the measured held-work progress condition.
 
 ### Bounded diagnostics and reproducible evidence
 
+When projecting a document into a short UI summary, bound the source at
+ingress, select the intended section, then apply the display budget to
+complete items. Test a preamble longer than the entire display budget,
+missing or ambiguous boundaries and a wrapped final item. The
+[update notes owner](../src-tauri/src/updates/notes.rs) exercises these
+cases against the release template. The [About panel tests](../frontend/src/features/chat/UpdatePanel.test.ts)
+check that collapsing ordinary items keeps upgrade notices visible.
+
 A deadlock regression must not hang its own runner: bound coordination, arrange
 fixture release even when assertions fail, and use an isolated process with an
 outer deadline when a synchronous lock cycle cannot be safely unwound. An async
