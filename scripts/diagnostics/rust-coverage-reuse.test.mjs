@@ -81,7 +81,7 @@ test("Linux reuse requires each actual job and rejects missing or skipped steps 
     }
   }
   const quality = evidence.jobs.splice(2, 1)[0];
-  evidence.jobs[1].steps.push(...quality.steps.slice(1));
+  evidence.jobs[1].steps.push(...quality.steps.filter(step => step.name !== "Restore workspace frontend"));
   assert.throws(() => coverageArtifacts("linux", evidence, page), /Linux static quality/);
 });
 
