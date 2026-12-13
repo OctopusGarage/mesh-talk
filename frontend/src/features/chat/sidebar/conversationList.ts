@@ -13,6 +13,11 @@ import type {
 } from "@/lib/types";
 import { isContactPeer, peerAccountKey } from "@/lib/rosterProjection";
 import { displayIdentity } from "@/lib/displayIdentity";
+import {
+  OFFLINE,
+  OFFLINE_FOLD_AGE_SECS,
+  presenceStatus,
+} from "@/store/presence";
 import type { Conversation } from "@/store/chat";
 
 /** The same row contract drives pinned, ordinary and virtualized sections. */
@@ -24,6 +29,8 @@ export interface ConversationListRow {
   subtitle: string;
   prioritizeSubtitle: boolean;
   personal?: boolean;
+  /** Native roster evidence, independent of which conversations were opened. */
+  neverChatted?: boolean;
   deletable?: boolean;
   /** Rename edits the announced name, not the displayed personal alias. */
   renameName: string;
@@ -74,6 +81,7 @@ export function conversationList(
         name: identity.name,
       },
       pinned: favorites[id]?.pinned ?? false,
+      neverChatted: a.contact_expires_at_ms != null,
       subtitle: t("sidebar.devices", { count: a.device_count }),
       prioritizeSubtitle: false,
     };
@@ -140,17 +148,44 @@ export function conversationList(
   };
 }
 
-/** Preserve source order within each presence group and keep the self row first. */
-export function onlineContactsFirst(
+const MAX_VISIBLE_OFFLINE = 5;
+
+/** The roster has already separated pins and applied contact visibility. */
+export function groupContacts(
   rows: readonly ConversationListRow[],
   presence: PresenceMap,
+  expanded = false,
 ) {
-  const priority: ConversationListRow[] = [];
-  const other: ConversationListRow[] = [];
+  const visible: ConversationListRow[] = [];
+  const offline: ConversationListRow[] = [];
   for (const row of rows) {
-    (row.personal || presence[row.id]?.online ? priority : other).push(row);
+    if (
+      row.personal ||
+      presenceStatus(presence[row.id] ?? OFFLINE) !== "offline"
+    )
+      visible.push(row);
+    else offline.push(row);
   }
-  return priority.concat(other);
+  const age = (row: ConversationListRow) =>
+    presence[row.id]?.last_seen_secs ?? Infinity;
+  // Stable ties retain roster order. Unknown ages sort last within each group.
+  offline.sort(
+    (a, b) =>
+      Number(!!a.neverChatted) - Number(!!b.neverChatted) || age(a) - age(b),
+  );
+  const folded: ConversationListRow[] = [];
+  let recentCount = 0;
+  for (const row of offline) {
+    const seconds = presence[row.id]?.last_seen_secs;
+    const fold =
+      row.neverChatted ||
+      (seconds != null && seconds >= OFFLINE_FOLD_AGE_SECS) ||
+      recentCount >= MAX_VISIBLE_OFFLINE;
+    if (fold) folded.push(row);
+    else recentCount++;
+    if (expanded || !fold) visible.push(row);
+  }
+  return { visible, folded };
 }
 
 /** Hidden people still prevent a misleading "stranded" prompt; relays never count. */

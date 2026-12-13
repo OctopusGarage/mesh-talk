@@ -343,10 +343,14 @@ after transaction and checkpoint costs have been measured. See the
 
 ## Show online contacts first in the sidebar
 
-Within ordinary sidebar contacts, show accounts with the same online presence
-used by the row indicator before offline or unknown accounts. Preserve source
-order within each group, the pinned section, and the position of Message
-Yourself. Reorder from the existing presence store without new lookups or timers.
+Keep pinned conversations, Message Yourself, online and reconnecting contacts
+visible. Show up to five other offline contacts by default. Always fold
+never-chatted contacts and those last seen more than ten minutes ago.
+Use the native empty-contact deadline as positive evidence of no history.
+Missing last-seen evidence alone does not establish an elapsed deadline.
+Order offline contacts by chat history first, then most recent observation,
+with unknown times last and stable ties. Summarize only folded rows and their
+unread total. Expansion is local to the signed-in session.
 
 ## Scope the first collaborative whiteboard to a direct call
 

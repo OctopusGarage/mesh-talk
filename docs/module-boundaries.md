@@ -930,6 +930,12 @@ for short and virtualized lists. People counting shares one pass over the roster
 deduplicates accounts, excludes self and relays, and retains the intentional
 distinction between network availability and hidden-contact presentation. Public
 contact rows remain withheld until the visibility policy has loaded.
+Group ordinary contacts only after applying visibility and extracting pins.
+The [offline display rule](decisions.md#show-online-contacts-first-in-the-sidebar)
+uses roster history evidence and the existing presence expiry scheduler.
+Collapsed contacts have no mounted rows or navigation positions. The offline
+toggle summarizes their unread counts without changing read state. Expansion
+uses the same contact virtualizer and resets with the runtime identity.
 
 Periodic network observations use `useSerialPoll.ts`, shared with other live
 views: no overlapping requests in one subscription and no results applied after

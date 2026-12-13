@@ -770,6 +770,12 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
       const attachmentDecisions: Record<string, boolean> = {};
 
       // --- Presence (account DM + channel) ----------------------------------
+      const emptyContactDeadline = Date.now() + 86_400_000;
+      const discoveredWithoutHistory = new Set(
+        accounts
+          .filter((a) => !msgs[`acc:${a.account_id}`]?.length)
+          .map((a) => a.account_id),
+      );
       const presenceMap: Record<string, PresenceInfo> = {
         [BOB.account_id]: {
           online: true,
@@ -1648,6 +1654,12 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
               .filter((account) => !deleted.includes(account.account_id))
               .map((account) => ({
                 ...account,
+                contact_expires_at_ms:
+                  !presenceMap[account.account_id]?.online &&
+                  !msgs[`acc:${account.account_id}`]?.length &&
+                  discoveredWithoutHistory.has(account.account_id)
+                    ? emptyContactDeadline
+                    : null,
                 names: [...account.names],
               }));
           },

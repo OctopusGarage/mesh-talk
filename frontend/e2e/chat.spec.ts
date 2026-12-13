@@ -1,6 +1,9 @@
 import { expectMessageHighlight } from "./helpers/message-highlight";
 import { selectSettingsCategory } from "./helpers/settings";
-import { openSidebarMenuAction } from "./helpers/sidebar-actions";
+import {
+  expandOfflineContacts,
+  openSidebarMenuAction,
+} from "./helpers/sidebar-actions";
 import { seedMarketPacks } from "./helpers/packs";
 import { test, expect } from "./tauri-mock";
 import type { Page } from "@playwright/test";
@@ -61,12 +64,16 @@ test.describe("Mesh-Talk UI flow", () => {
     page,
   }) => {
     await enterChat(page);
-    // Both seeded contacts and the channel are listed.
+    const toggle = page.getByTestId("offline-contacts-toggle");
+    const carol = page.getByTestId(`conversation-row-${CAROL.account}`);
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(carol).toHaveCount(0);
+    await toggle.press("Enter");
+    await expect(carol).toBeVisible();
+    await toggle.press("Space");
+    await expect(carol).toHaveCount(0);
     await expect(
       page.getByTestId(`conversation-row-${BOB.account}`),
-    ).toBeVisible();
-    await expect(
-      page.getByTestId(`conversation-row-${CAROL.account}`),
     ).toBeVisible();
     await expect(
       page.getByTestId(`conversation-row-${CHANNEL.id}`),
@@ -79,6 +86,7 @@ test.describe("Mesh-Talk UI flow", () => {
       page.getByRole("log").getByText("channel kickoff"),
     ).toBeVisible();
     // Back to a DM.
+    await expandOfflineContacts(page);
     await page.getByTestId(`conversation-row-${CAROL.account}`).click();
     await expect(page.getByTestId("conversation-empty")).toBeVisible();
   });
@@ -727,7 +735,7 @@ test.describe("Mesh-Talk UI flow", () => {
     await row.focus();
     await page.keyboard.press("ArrowDown");
     await expect(
-      page.getByTestId(`conversation-row-${CAROL.account}`),
+      page.getByTestId(`conversation-row-${CHANNEL.id}`),
     ).toBeFocused();
     await action.focus();
     await page.keyboard.press("ArrowDown");
@@ -931,10 +939,13 @@ test.describe("Mesh-Talk UI flow", () => {
 
   test("pin a contact moves it to the Pinned section", async ({ page }) => {
     await enterChat(page);
+    await expandOfflineContacts(page);
     const row = page.getByTestId(`conversation-row-${CAROL.account}`);
     await row.hover();
     await page.getByTestId(`conversation-actions-${CAROL.account}`).click();
     await page.getByTestId(`conversation-pin-${CAROL.account}`).click();
+    await expect(row).toBeVisible();
+    await expect(page.getByTestId("offline-contacts-toggle")).toHaveCount(0);
     // The "Pinned" section appears.
     await expect(page.getByText("Pinned")).toBeVisible();
   });
@@ -1023,6 +1034,7 @@ test("a direct conversation renders completed and interrupted call history", asy
       ];
     };
   }, CAROL.account);
+  await expandOfflineContacts(page);
   await page.getByTestId(`conversation-row-${CAROL.account}`).click();
   await expect(
     page.getByRole("log").getByText(/Incoming · Video call · 03:42/),

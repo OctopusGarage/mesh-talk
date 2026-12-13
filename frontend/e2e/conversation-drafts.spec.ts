@@ -1,3 +1,4 @@
+import { expandOfflineContacts } from "./helpers/sidebar-actions";
 import { test, expect } from "./tauri-mock";
 import { BOB, CAROL, CHANNEL, enterChat } from "./helpers/session";
 
@@ -13,6 +14,7 @@ test("draft previews and exact composer text survive switching and reload", asyn
   await bob.click();
   await input.fill(text);
   await expect(bob).not.toContainText("[Draft]");
+  await expandOfflineContacts(page);
   await carol.click();
   await expect(bob).toContainText("[Draft] Unfinished message 中文 👋");
   await expect(input).toHaveValue("");
@@ -42,6 +44,7 @@ test("draft previews and exact composer text survive switching and reload", asyn
   await bob.click();
   await expect(input).toHaveValue(text);
   await input.fill("");
+  await expandOfflineContacts(page);
   await carol.click();
   await expect(bob).not.toContainText("[Draft]");
   await bob.click();
@@ -91,6 +94,7 @@ test("draft previews remain contained in a narrow dark window", async ({
   await enterChat(page);
   await page.getByTestId(`conversation-row-${BOB.account}`).click();
   await page.getByTestId("composer-input").fill("LongUnbrokenDraft".repeat(30));
+  await expandOfflineContacts(page);
   await page.getByTestId(`conversation-row-${CAROL.account}`).click();
   const row = page.getByTestId(`conversation-row-${BOB.account}`);
   await expect(row).toContainText("[Draft]");

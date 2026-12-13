@@ -100,9 +100,8 @@ vi.mock("@/store/presence", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/store/presence")>()),
   usePresence: (selector: (state: typeof presenceState) => unknown) =>
     selector(presenceState),
-  usePresenceFor: () => ({ online: false, last_seen_secs: null }),
-  presenceStatus: () => "offline",
-  presenceLabel: () => "Offline",
+  usePresenceFor: (id: string) =>
+    presenceState.map[id] ?? { online: false, last_seen_secs: null },
   groupPresenceLabel: () => "3 members · 0 known online",
 }));
 vi.mock("@/lib/theme", () => ({
@@ -161,49 +160,87 @@ beforeEach(async () => {
   chatState.myAccountId = "my-account";
   chatState.ready = true;
   chatState.favorites = {};
-  presenceState.map = {};
+  presenceState.map = { alice: { online: true, last_seen_secs: 0 } };
   policyState.contacts = {};
   policyState.loaded = true;
   await i18n.changeLanguage("en");
 });
 
-it("puts online contacts ahead of offline contacts while keeping pins and self first", () => {
-  chatState.accounts = ["away", "pinned", "zara", "unknown", "bob"].map(
-    (id) => ({ account_id: id, names: [id], device_count: 1 }),
+it("folds eligible offline contacts and tracks presence, unread and session changes", async () => {
+  chatState.accounts = ["alice", "pinned", "bob", "unknown", "retry"].map(
+    (id) => ({
+      account_id: id,
+      names: [id],
+      device_count: 1,
+      contact_expires_at_ms:
+        id === "unknown" || id === "pinned" || id === "retry" ? 123456 : null,
+    }),
   );
   chatState.favorites = { pinned: { pinned: true, custom_alias: null } };
   presenceState.map = {
-    away: { online: false, last_seen_secs: 120 },
-    zara: { online: true, last_seen_secs: 0 },
+    alice: { online: false, last_seen_secs: 601 },
     bob: { online: true, last_seen_secs: 0 },
+    retry: { online: false, last_seen_secs: 2, reconnect_expires_in_secs: 5 },
   };
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const render = () =>
+    act(async () => {
+      root.render(createElement(Sidebar));
+    });
   const order = () =>
-    Array.from(
-      renderToStaticMarkup(createElement(Sidebar)).matchAll(
-        /data-testid="conversation-row-([^"]+)"/g,
-      ),
-      (match) => match[1],
+    Array.from(host.querySelectorAll<HTMLElement>("[data-conv-option]"), (el) =>
+      el.dataset.testid?.replace("conversation-row-", ""),
     );
-  expect(order()).toEqual([
-    "pinned",
-    "my-account",
-    "zara",
-    "bob",
-    "away",
-    "unknown",
-  ]);
-  presenceState.map = {
-    ...presenceState.map,
-    zara: { online: false, last_seen_secs: 120 },
-  };
-  expect(order()).toEqual([
-    "pinned",
-    "my-account",
-    "bob",
-    "away",
-    "zara",
-    "unknown",
-  ]);
+  const toggle = () =>
+    host.querySelector<HTMLButtonElement>(
+      '[data-testid="offline-contacts-toggle"]',
+    )!;
+  try {
+    await render();
+    expect(order()).toEqual(["pinned", "my-account", "bob", "retry"]);
+    expect(toggle().getAttribute("aria-expanded")).toBe("false");
+    expect(toggle().textContent).toContain("Offline 2");
+    expect(
+      toggle().querySelector('[aria-label="2 unread messages"]'),
+    ).not.toBeNull();
+    await act(async () => toggle().click());
+    expect(order()).toEqual([
+      "pinned",
+      "my-account",
+      "bob",
+      "retry",
+      "alice",
+      "unknown",
+    ]);
+    expect(toggle().getAttribute("aria-expanded")).toBe("true");
+    expect(
+      toggle().querySelector('[aria-label="2 unread messages"]'),
+    ).toBeNull();
+    presenceState.map = {
+      ...presenceState.map,
+      alice: { online: true, last_seen_secs: 0 },
+    };
+    await render();
+    expect(order()).toEqual([
+      "pinned",
+      "my-account",
+      "alice",
+      "bob",
+      "retry",
+      "unknown",
+    ]);
+    chatState.identityEpoch++;
+    await render();
+    expect(order()).not.toContain("unknown");
+    expect(toggle().textContent).toBe("Offline 1");
+    policyState.contacts = { unknown: true };
+    await render();
+    expect(toggle()).toBeNull();
+  } finally {
+    chatState.identityEpoch = 1;
+    await act(async () => root.unmount());
+  }
 });
 
 it("keeps the contact list at its own scroll boundary", () => {
@@ -345,7 +382,7 @@ it("falls back to presence and member count when conversations have no messages"
   ];
   const html = renderToStaticMarkup(createElement(Sidebar));
 
-  expectConversation(html, "alice", "Alice", "Offline");
+  expectConversation(html, "alice", "Alice", "Online");
   expectConversation(html, "group", "Study", "3 members · 0 known online");
 });
 
@@ -444,6 +481,12 @@ it.each([80, 81])(
       names: [`Person ${index}`],
       device_count: 1,
     }));
+    presenceState.map = Object.fromEntries(
+      chatState.accounts.map((a) => [
+        a.account_id,
+        { online: true, last_seen_secs: 0 },
+      ]),
+    );
     chatState.channels = [
       { channel_id: "group", name: "Study", owner: "me", member_count: 3 },
     ];
@@ -453,7 +496,7 @@ it.each([80, 81])(
     const html = renderToStaticMarkup(createElement(Sidebar));
     expect(html).toContain('data-nav-position="1"');
     expect(html).toContain(`data-nav-position="${count + 2}"`);
-    expectConversation(html, "person-0", "First", "Offline");
+    expectConversation(html, "person-0", "First", "Online");
     expectConversation(html, "group", "Study", "3 members · 0 known online");
     expect(html.includes('data-testid="virtual-section"')).toBe(count === 81);
     expect(html.indexOf('conversation-row-person-1"')).toBeLessThan(

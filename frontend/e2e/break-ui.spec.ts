@@ -1,4 +1,7 @@
-import { openSidebarMenuAction } from "./helpers/sidebar-actions";
+import {
+  expandOfflineContacts,
+  openSidebarMenuAction,
+} from "./helpers/sidebar-actions";
 import type { Page } from "@playwright/test";
 import { expect, test } from "./tauri-mock";
 import { enterChatShell } from "./helpers/session";
@@ -62,6 +65,7 @@ for (const viewport of [
   }) => {
     await page.setViewportSize(viewport);
     await enter(page, "worst");
+    await expandOfflineContacts(page);
     await expectNoHorizontalOverflow(page, "worst-case roster");
     expect(
       await page
@@ -95,6 +99,7 @@ test("worst-case content remains usable at 200% browser zoom", async ({
 }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await enter(page, "worst");
+  await expandOfflineContacts(page);
   await page.evaluate(() => {
     document.body.style.zoom = "2";
   });
@@ -211,6 +216,7 @@ test("a thousand conversations remain scrollable and selectable", async ({
   test.setTimeout(90_000);
   await page.setViewportSize({ width: 760, height: 520 });
   await enter(page, "huge");
+  await expandOfflineContacts(page);
   const nav = page.getByTestId("conversation-nav");
   await expect(nav).toBeVisible();
   expect(
@@ -271,6 +277,7 @@ test("a thousand channels stay bounded and keyboard reachable", async ({
   expect(
     await nav.locator('[data-testid^="conversation-row-"]').count(),
   ).toBeLessThan(80);
+  await expandOfflineContacts(page);
   await page.getByTestId("conversation-row-acc_carol_cccc3333").focus();
   await page.keyboard.press("ArrowDown");
   await expect(
@@ -289,6 +296,7 @@ test("keyboard navigation crosses a virtualized conversation boundary", async ({
 }) => {
   await page.setViewportSize({ width: 760, height: 520 });
   await enter(page, "huge");
+  await expandOfflineContacts(page);
   const nav = page.getByTestId("conversation-nav");
   const lastRendered = nav.locator("[data-virtual-index]").last();
   const index = Number(await lastRendered.getAttribute("data-virtual-index"));
@@ -411,6 +419,7 @@ test("rapid incoming messages and conversation switches stay usable", async ({
   await expect(
     page.getByRole("log").getByText("Rapid update 30 — 家族 👩🏽‍💻"),
   ).toBeVisible();
+  await expandOfflineContacts(page);
   await page.getByTestId("conversation-row-acc_carol_cccc3333").click();
   await expect(page.getByTestId("conversation-empty")).toBeVisible();
   await page.getByTestId(`conversation-row-${BOB}`).click();

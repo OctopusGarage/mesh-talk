@@ -1,3 +1,4 @@
+import { expandOfflineContacts } from "./helpers/sidebar-actions";
 import { test, expect } from "./helpers/portable-evidence";
 import {
   enterChat,
@@ -301,6 +302,7 @@ test("delivery details close on navigation and app lock, including a late status
   const trigger = page.getByTestId("delivery-details-trigger");
   await trigger.click();
   await expect(page.getByTestId("delivery-details")).toBeVisible();
+  await expandOfflineContacts(page);
   await page.getByTestId("conversation-row-acc_carol_cccc3333").click();
   await expect(page.getByTestId("delivery-details")).toBeHidden();
   await openBobDm(page);
@@ -478,6 +480,7 @@ test("a native picker completed after conversation navigation cannot send to the
       ),
     )
     .toBe(true);
+  await expandOfflineContacts(page);
   await page.getByTestId("conversation-row-acc_carol_cccc3333").click();
   // Exact retired-picker completion is covered through ConversationView in conversationIntake.test.ts.
   const enqueues = await page.evaluate(() => {
@@ -591,6 +594,7 @@ for (const accepted of [true, false]) {
       .filter({ hasText: submitted });
     await expect(bubble).toHaveCount(1);
     await input.fill("a separate next draft");
+    await expandOfflineContacts(page);
     await page.getByTestId("conversation-row-acc_carol_cccc3333").click();
     await openBobDm(page);
     await expect(input).toHaveValue("a separate next draft");
@@ -1102,6 +1106,7 @@ test("group history shows one file while both submit and operation status are un
   await page.getByTestId("composer-attach").click();
   const upload = page.getByTestId("group-upload");
   await expect(upload).toBeVisible();
+  await expandOfflineContacts(page);
   await page.getByTestId("conversation-row-acc_carol_cccc3333").click();
   await expect(upload).toHaveCount(0);
   await group.click();

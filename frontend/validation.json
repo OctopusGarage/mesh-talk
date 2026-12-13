@@ -2454,6 +2454,7 @@
         "frontend/src/store/drafts.test.ts",
         "frontend/src/lib/api/contacts.ts",
         "frontend/e2e/delete-contacts.spec.ts",
+        "frontend/e2e/hidden-contacts.spec.ts",
         "frontend/e2e/channel-lifecycle.spec.ts",
         "docs/help/topics/history.md",
         "frontend/src/store/channelRefresh.ts",
