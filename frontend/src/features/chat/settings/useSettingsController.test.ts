@@ -186,7 +186,7 @@ it("keeps acknowledged settings until the write and canonical readback finish", 
     confirm_sensitive_copy: true,
     clipboard_clear_seconds: 30,
   });
-  expect(mocks.setCallsEnabled).toHaveBeenCalledWith(true, "off");
+  expect(mocks.setCallsEnabled).toHaveBeenCalledWith(true, "off", undefined);
   expect(mocks.setRingtone).toHaveBeenCalledWith("digital");
 });
 

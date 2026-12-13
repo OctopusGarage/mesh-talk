@@ -55,7 +55,7 @@ listeners select the same remote office, a single upstream subscription serves
 that site. You can speak and listen without sharing your connection.
 
 To help carry other members' encrypted audio, open **Settings → Notifications & calls**
-and choose **Share my connection**. This choice stays with your account on this device.
+and enable calls. Then open **Network assistance** and choose **Group call assistance**. This choice stays with your account on this device. Turning off **Help other members** also blocks temporary sharing. Compatibility meetings require group call assistance to relay media for others.
 
 - **Off** is the default. You can still allow sharing for one meeting.
 - **Automatic (recommended)** waits for a stable, unrestricted network and

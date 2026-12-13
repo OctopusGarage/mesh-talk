@@ -5,7 +5,7 @@ import {
   watchNotificationPermission,
 } from "@/lib/notify";
 import { NotificationPermissionHelp } from "../NotificationPermissionHelp";
-import { Network, Bell, BellRing, FlaskConical, Play } from "lucide-react";
+import { Bell, BellRing, FlaskConical, Play } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
@@ -127,36 +127,6 @@ export function NotificationSettings({
               </div>
             }
           />
-          {s.calls_enabled && (
-            <SettingsRow
-              id="setting-voice-relay"
-              icon={<Network className="h-4 w-4" />}
-              title={t("groupVoice.shareMedia")}
-              desc={t("groupVoice.relayDescription")}
-              control={
-                <select
-                  id="setting-voice-relay"
-                  aria-label={t("groupVoice.shareMedia")}
-                  value={s.voice_relay ?? "off"}
-                  disabled={c.saving}
-                  className={SELECT_CLASS}
-                  onChange={(event) => {
-                    const voice_relay = event.currentTarget.value;
-                    if (
-                      voice_relay === "off" ||
-                      voice_relay === "auto" ||
-                      voice_relay === "always"
-                    )
-                      void c.update({ voice_relay }, "notifications");
-                  }}
-                >
-                  <option value="off">{t("groupVoice.relayOff")}</option>
-                  <option value="auto">{t("groupVoice.relayAuto")}</option>
-                  <option value="always">{t("groupVoice.relayAlways")}</option>
-                </select>
-              }
-            />
-          )}
           {s.calls_enabled && (
             <SettingsRow
               id="setting-ringtone"

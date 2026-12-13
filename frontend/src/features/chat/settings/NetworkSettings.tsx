@@ -1,5 +1,14 @@
-import { useState } from "react";
-import { LockKeyhole, ShieldCheck } from "lucide-react";
+import { useEffect, useState } from "react";
+import { chat } from "@/lib/api/chat";
+import type { ChannelMemberInfo } from "@/lib/types";
+import {
+  LockKeyhole,
+  ShieldCheck,
+  Network,
+  MessagesSquare,
+  Files,
+  Headphones,
+} from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Switch } from "@/components/ui/switch";
 import { Input } from "@/components/ui/input";
@@ -22,10 +31,275 @@ import {
 import { networkControlState } from "./model";
 import type { SettingsController } from "./useSettingsController";
 
+type Props = { controller: SettingsController };
+export function DiscoverySettings(props: Props) {
+  return <NetworkSettings {...props} section="discovery" />;
+}
+export function DeliverySettings(props: Props) {
+  return <NetworkSettings {...props} section="delivery" />;
+}
+
+const defaults = {
+  enabled: true,
+  messages: true,
+  files: true,
+  metered_files: false,
+  receive_messages: true,
+  receive_files: true,
+  receive_calls: true,
+};
+function Preferences({
+  controller: c,
+  receive = false,
+}: Props & { receive?: boolean }) {
+  const { t } = useTranslation();
+  const s = c.settings;
+  if (!s) return null;
+  const policy = s.assistance ?? defaults;
+  const category = receive ? "delivery" : "assistance";
+  const rows = receive
+    ? (["receive_messages", "receive_files", "receive_calls"] as const)
+    : (["enabled", "messages", "files"] as const);
+  return (
+    <SettingsSection title={receive ? t("settings.assist.sources") : undefined}>
+      {rows.map((key) => {
+        const Icon =
+          key === "enabled"
+            ? Network
+            : key.endsWith("messages")
+              ? MessagesSquare
+              : key.endsWith("files")
+                ? Files
+                : Headphones;
+        const id = "setting-assistance-" + key;
+        const disabled = !receive && key !== "enabled" && !policy.enabled;
+        return (
+          <SettingsRow
+            key={key}
+            id={id}
+            icon={<Icon className="size-4" />}
+            title={t("settings.assist." + key)}
+            desc={
+              key === "enabled"
+                ? t("settings.assist.summary")
+                : key === "files"
+                  ? t("settings.assist.cost")
+                  : null
+            }
+            control={
+              key === "files" ? (
+                <select
+                  id={id}
+                  className={SELECT_CLASS}
+                  disabled={disabled || c.saving}
+                  value={
+                    !policy.files
+                      ? "off"
+                      : policy.metered_files
+                        ? "always"
+                        : "auto"
+                  }
+                  onChange={(event) => {
+                    const value = event.currentTarget.value;
+                    if (
+                      value === "off" ||
+                      value === "auto" ||
+                      value === "always"
+                    )
+                      void c.update(
+                        {
+                          assistance: {
+                            ...policy,
+                            files: value !== "off",
+                            metered_files: value === "always",
+                          },
+                        },
+                        category,
+                      );
+                  }}
+                >
+                  <option value="off">{t("groupVoice.relayOff")}</option>
+                  <option value="auto">{t("groupVoice.relayAuto")}</option>
+                  <option value="always">{t("groupVoice.relayAlways")}</option>
+                </select>
+              ) : (
+                <Switch
+                  id={id}
+                  checked={policy[key]}
+                  disabled={disabled || c.saving}
+                  onCheckedChange={(on) =>
+                    void c.update(
+                      { assistance: { ...policy, [key]: on } },
+                      category,
+                    )
+                  }
+                />
+              )
+            }
+          />
+        );
+      })}
+      {receive ? (
+        <p className="text-xs text-muted-foreground">
+          {t("settings.assist.sourceHint")}
+        </p>
+      ) : (
+        <>
+          {s.calls_enabled && (
+            <SettingsRow
+              id="setting-voice-relay"
+              icon={<Network className="h-4 w-4" />}
+              title={t("settings.assist.calls")}
+              desc={t("groupVoice.relayDescription")}
+              control={
+                <select
+                  id="setting-voice-relay"
+                  aria-label={t("settings.assist.calls")}
+                  value={s.voice_relay ?? "off"}
+                  disabled={c.saving || !policy.enabled}
+                  className={SELECT_CLASS}
+                  onChange={(event) => {
+                    const voice_relay = event.currentTarget.value;
+                    if (
+                      voice_relay === "off" ||
+                      voice_relay === "auto" ||
+                      voice_relay === "always"
+                    )
+                      void c.update({ voice_relay }, "assistance");
+                  }}
+                >
+                  <option value="off">{t("groupVoice.relayOff")}</option>
+                  <option value="auto">{t("groupVoice.relayAuto")}</option>
+                  <option value="always">{t("groupVoice.relayAlways")}</option>
+                </select>
+              }
+            />
+          )}
+          {!policy.enabled && (
+            <p role="status" className="text-xs text-muted-foreground">
+              {t("settings.assist.off")}
+            </p>
+          )}
+        </>
+      )}
+    </SettingsSection>
+  );
+}
+function FileProtection({ owner }: { owner: string }) {
+  const { t } = useTranslation();
+  const [status, setStatus] = useState<ChannelMemberInfo["file_sharing"]>();
+  const [request, refresh] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    let live = true;
+    const read = () => {
+      void chat.groupFileSharingStatus(owner).then(
+        (result) => {
+          if (live) {
+            setStatus(result);
+            setError(false);
+            setBusy(false);
+          }
+        },
+        () => {
+          if (live) {
+            setError(true);
+            setBusy(false);
+          }
+        },
+      );
+    };
+    read();
+    return () => {
+      live = false;
+    };
+  }, [owner, request]);
+  if (error)
+    return (
+      <div role="alert" className="text-sm text-muted-foreground">
+        {t("members.replicaError")}{" "}
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={busy}
+          onClick={() => {
+            setBusy(true);
+            refresh((n) => n + 1);
+          }}
+        >
+          {t("common.retry")}
+        </Button>
+      </div>
+    );
+  if (!status || status.network_cost === "unrestricted") return null;
+  const change = async () => {
+    setBusy(true);
+    try {
+      await chat.setGroupFileSharingOverride(
+        owner,
+        status.network_cost,
+        !status.override_enabled,
+      );
+      refresh((n) => n + 1);
+    } catch {
+      setError(true);
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="space-y-2 rounded-lg bg-muted/50 px-4 py-3 text-[13px]">
+      <p role="status">
+        {t(
+          status.override_enabled
+            ? "members.fileSharingAllowed"
+            : status.network_cost === "unknown"
+              ? "members.fileSharingUnknown"
+              : "members.fileSharingMetered",
+        )}
+      </p>
+      <p className="text-xs text-muted-foreground">
+        {t("members.fileSharingHelp")}
+      </p>
+
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={busy}
+        onClick={() => void change()}
+      >
+        {t(
+          status.override_enabled
+            ? "members.fileSharingProtect"
+            : "members.fileSharingAllow",
+        )}
+      </Button>
+    </div>
+  );
+}
+export function AssistanceSettings(props: Props) {
+  const { owner, settings, identity } = props.controller;
+  const policy = settings?.assistance ?? defaults;
+  return (
+    <>
+      <Preferences {...props} />
+      {owner &&
+        settings &&
+        policy.enabled &&
+        policy.files &&
+        !policy.metered_files && (
+          <FileProtection key={identity} owner={owner} />
+        )}
+    </>
+  );
+}
+
 export function NetworkSettings({
+  section,
   controller: c,
 }: {
   controller: SettingsController;
+  section?: "discovery" | "delivery";
 }) {
   const { t } = useTranslation();
   const [connectOpen, setConnectOpen] = useState(false);
@@ -54,231 +328,252 @@ export function NetworkSettings({
   const icon = <ShieldCheck className="h-4 w-4" />;
   return (
     <>
-      {s && (
-        <SettingsSection title={t("settings.sections.deviceDiscovery")}>
-          <SettingsRow
-            id="setting-discovery-scope"
-            icon={icon}
-            title={t("settings.discoveryScope")}
-            desc={t(
-              s.physical_lan_only
-                ? "settings.discoveryScopeLocalDesc"
-                : "settings.discoveryScopeRoutedDesc",
-            )}
-            control={
-              <select
+      {section !== "delivery" && (
+        <>
+          {s && (
+            <SettingsSection title={t("settings.sections.deviceDiscovery")}>
+              <SettingsRow
                 id="setting-discovery-scope"
-                value={s.physical_lan_only ? "local" : "routed"}
-                disabled={c.saving}
-                onChange={(event) =>
-                  void c.update(
-                    { physical_lan_only: event.target.value === "local" },
-                    "connection",
-                  )
-                }
-                className={`${SELECT_CLASS} w-56`}
-              >
-                <option value="local">
-                  {t("settings.discoveryScopeLocal")}
-                </option>
-                <option value="routed">
-                  {t("settings.discoveryScopeRouted")}
-                </option>
-              </select>
-            }
-          />
-          <DiscoveryPortSetting
-            key={JSON.stringify([c.owner, s.discovery_port])}
-            port={s.discovery_port ?? 47474}
-            saving={c.saving}
-            update={c.update}
-          />
-          <div className="flex justify-end py-2 max-[700px]:justify-start">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => setConnectOpen(true)}
-            >
-              {t("settings.addDeviceAddress")}
-            </Button>
-          </div>
-          <OfflineConnectDialog
-            key={c.owner}
-            open={connectOpen}
-            onOpenChange={setConnectOpen}
-            includeSharedNetwork
-          />
-        </SettingsSection>
-      )}
-      <SettingsSection title={t("settings.sections.crossNetwork")}>
-        <PrivacySettings />
-        {s && (
-          <>
-            <SettingsRow
-              id="setting-bridge-discovery"
-              icon={icon}
-              title={t("settings.bridgeDiscovery")}
-              desc={t("settings.bridgeDiscoveryDesc")}
-              reason={<InactiveHelp reason={availability.directory.reason} />}
-              control={
-                <Switch
-                  id="setting-bridge-discovery"
-                  checked={s.bridge_discovery_enabled}
-                  disabled={availability.directory.disabled}
-                  onCheckedChange={(on) =>
-                    void c.update(
-                      { bridge_discovery_enabled: on },
-                      "connection",
-                    )
-                  }
-                />
-              }
-            />
-            <SettingsRow
-              id="setting-origin-sharing"
-              icon={icon}
-              title={t("settings.originSharing")}
-              desc={t("settings.originSharingDesc")}
-              control={
-                <Switch
-                  id="setting-origin-sharing"
-                  checked={s.origin_sharing_enabled ?? false}
-                  disabled={
-                    c.saving ||
-                    (!s.origin_sharing_enabled &&
-                      (availability.directory.disabled ||
-                        !s.bridge_discovery_enabled))
-                  }
-                  onCheckedChange={(on) =>
-                    void c.update({ origin_sharing_enabled: on }, "connection")
-                  }
-                />
-              }
-            />
-          </>
-        )}
-      </SettingsSection>
-      {s && (
-        <SettingsSection title={t("settings.sections.offlineDelivery")}>
-          <SettingsRow
-            id="setting-post-office"
-            icon={icon}
-            title={t("settings.postOffice")}
-            desc={t("settings.postOfficeDesc")}
-            control={
-              <Switch
-                id="setting-post-office"
-                checked={s.post_office_enabled}
-                disabled={c.saving}
-                onCheckedChange={(on) =>
-                  void c.update({ post_office_enabled: on }, "connection")
+                icon={icon}
+                title={t("settings.discoveryScope")}
+                desc={t(
+                  s.physical_lan_only
+                    ? "settings.discoveryScopeLocalDesc"
+                    : "settings.discoveryScopeRoutedDesc",
+                )}
+                control={
+                  <select
+                    id="setting-discovery-scope"
+                    value={s.physical_lan_only ? "local" : "routed"}
+                    disabled={c.saving}
+                    onChange={(event) =>
+                      void c.update(
+                        { physical_lan_only: event.target.value === "local" },
+                        "connection",
+                      )
+                    }
+                    className={`${SELECT_CLASS} w-56`}
+                  >
+                    <option value="local">
+                      {t("settings.discoveryScopeLocal")}
+                    </option>
+                    <option value="routed">
+                      {t("settings.discoveryScopeRouted")}
+                    </option>
+                  </select>
                 }
               />
-            }
-          />
-          <p
-            role="status"
-            data-testid="post-office-status"
-            className="mb-3 text-xs leading-relaxed text-muted-foreground"
-          >
-            {t(
-              {
-                disabled: "settings.postOfficeStatusDisabled",
-                available: "settings.postOfficeStatusAvailable",
-                unavailable: "settings.postOfficeStatusUnavailable",
-              }[postOfficeAvailability(s.post_office_enabled, peers)],
+              <DiscoveryPortSetting
+                key={JSON.stringify([c.owner, s.discovery_port])}
+                port={s.discovery_port ?? 47474}
+                saving={c.saving}
+                update={c.update}
+              />
+              <div className="flex justify-end py-2 max-[700px]:justify-start">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setConnectOpen(true)}
+                >
+                  {t("settings.addDeviceAddress")}
+                </Button>
+              </div>
+              <OfflineConnectDialog
+                key={c.owner}
+                open={connectOpen}
+                onOpenChange={setConnectOpen}
+                includeSharedNetwork
+              />
+            </SettingsSection>
+          )}
+          <SettingsSection title={t("settings.sections.crossNetwork")}>
+            <PrivacySettings />
+            {s && (
+              <>
+                <SettingsRow
+                  id="setting-bridge-discovery"
+                  icon={icon}
+                  title={t("settings.bridgeDiscovery")}
+                  desc={t("settings.bridgeDiscoveryDesc")}
+                  reason={
+                    <InactiveHelp reason={availability.directory.reason} />
+                  }
+                  control={
+                    <Switch
+                      id="setting-bridge-discovery"
+                      checked={s.bridge_discovery_enabled}
+                      disabled={availability.directory.disabled}
+                      onCheckedChange={(on) =>
+                        void c.update(
+                          { bridge_discovery_enabled: on },
+                          "connection",
+                        )
+                      }
+                    />
+                  }
+                />
+                <SettingsRow
+                  id="setting-origin-sharing"
+                  icon={icon}
+                  title={t("settings.originSharing")}
+                  desc={t("settings.originSharingDesc")}
+                  control={
+                    <Switch
+                      id="setting-origin-sharing"
+                      checked={s.origin_sharing_enabled ?? false}
+                      disabled={
+                        c.saving ||
+                        (!s.origin_sharing_enabled &&
+                          (availability.directory.disabled ||
+                            !s.bridge_discovery_enabled))
+                      }
+                      onCheckedChange={(on) =>
+                        void c.update(
+                          { origin_sharing_enabled: on },
+                          "connection",
+                        )
+                      }
+                    />
+                  }
+                />
+              </>
             )}
-          </p>
-          <div className="ml-2 border-l pl-4">
-            {(
-              [
-                {
-                  id: "post-office-send",
-                  key: "postOfficeSend",
-                  field: "post_office_send_enabled",
-                },
-                {
-                  id: "post-office-receive",
-                  key: "postOfficeReceive",
-                  field: "post_office_receive_enabled",
-                },
-              ] as const
-            ).map((option) => (
+          </SettingsSection>
+        </>
+      )}
+      {section !== "discovery" && (
+        <>
+          {s && (
+            <SettingsSection title={t("settings.sections.offlineDelivery")}>
               <SettingsRow
-                key={option.id}
-                id={`setting-${option.id}`}
-                title={t(`settings.${option.key}`)}
-                desc={t(`settings.${option.key}Desc`)}
-                reason={<InactiveHelp reason={availability.relay.reason} />}
+                id="setting-post-office"
+                icon={icon}
+                title={t("settings.postOffice")}
+                desc={t("settings.postOfficeDesc")}
                 control={
                   <Switch
-                    id={`setting-${option.id}`}
-                    checked={s[option.field]}
-                    disabled={availability.relay.disabled}
+                    id="setting-post-office"
+                    checked={s.post_office_enabled}
+                    disabled={c.saving}
                     onCheckedChange={(on) =>
-                      void c.update({ [option.field]: on }, "connection")
+                      void c.update({ post_office_enabled: on }, "delivery")
                     }
                   />
                 }
               />
-            ))}
-            <SettingsRow
-              id="setting-bridge-hub"
-              title={t("settings.bridgeHub")}
-              desc={
-                <>
-                  {t("settings.bridgeHubDesc")}
-                  <p className="mt-1">{t("settings.relayPreferenceHint")}</p>
-                </>
-              }
-              reason={<InactiveHelp reason={availability.relay.reason} />}
-              control={
-                <select
+              <p
+                role="status"
+                data-testid="post-office-status"
+                className="mb-1 mt-2 pl-7 text-xs leading-relaxed text-muted-foreground"
+              >
+                {t(
+                  {
+                    disabled: "settings.postOfficeStatusDisabled",
+                    available: "settings.postOfficeStatusAvailable",
+                    unavailable: "settings.postOfficeStatusUnavailable",
+                  }[postOfficeAvailability(s.post_office_enabled, peers)],
+                )}
+              </p>
+              <details className="ml-7">
+                <summary className="cursor-pointer py-2 text-[13px] font-medium">
+                  {t("settings.assist.advanced")}
+                </summary>
+                {(
+                  [
+                    {
+                      id: "post-office-send",
+                      key: "postOfficeSend",
+                      field: "post_office_send_enabled",
+                    },
+                    {
+                      id: "post-office-receive",
+                      key: "postOfficeReceive",
+                      field: "post_office_receive_enabled",
+                    },
+                  ] as const
+                ).map((option) => (
+                  <SettingsRow
+                    key={option.id}
+                    id={`setting-${option.id}`}
+                    title={t(`settings.${option.key}`)}
+                    desc={t(`settings.${option.key}Desc`)}
+                    reason={<InactiveHelp reason={availability.relay.reason} />}
+                    control={
+                      <Switch
+                        id={`setting-${option.id}`}
+                        checked={s[option.field]}
+                        disabled={availability.relay.disabled}
+                        onCheckedChange={(on) =>
+                          void c.update({ [option.field]: on }, "delivery")
+                        }
+                      />
+                    }
+                  />
+                ))}
+                <SettingsRow
                   id="setting-bridge-hub"
-                  value={s.bridge_hub_id}
-                  disabled={availability.relay.disabled}
-                  onChange={(e) =>
-                    void c.update(
-                      { bridge_hub_id: e.target.value },
-                      "connection",
-                    )
+                  title={t("settings.bridgeHub")}
+                  desc={
+                    <>
+                      {t("settings.bridgeHubDesc")}
+                      <p className="mt-1">
+                        {t("settings.relayPreferenceHint")}
+                      </p>
+                    </>
                   }
-                  className={`${SELECT_CLASS} w-48`}
-                >
-                  <option value="">{t("settings.bridgeHubAutomatic")}</option>
-                  {s.bridge_hub_id &&
-                    !relays.some(
-                      (peer) => peer.user_id === s.bridge_hub_id,
-                    ) && (
-                      <option value={s.bridge_hub_id} disabled>
-                        {indirect
-                          ? t("settings.bridgeHubRemote", {
-                              name: indirect.name,
-                            })
-                          : t("settings.bridgeHubUnavailable", {
-                              id: s.bridge_hub_id.slice(0, 8),
-                            })}
+                  reason={<InactiveHelp reason={availability.relay.reason} />}
+                  control={
+                    <select
+                      id="setting-bridge-hub"
+                      value={s.bridge_hub_id}
+                      disabled={availability.relay.disabled}
+                      onChange={(e) =>
+                        void c.update(
+                          { bridge_hub_id: e.target.value },
+                          "delivery",
+                        )
+                      }
+                      className={`${SELECT_CLASS} w-48`}
+                    >
+                      <option value="">
+                        {t("settings.bridgeHubAutomatic")}
                       </option>
-                    )}
-                  {relays.map((peer) => (
-                    <option key={peer.user_id} value={peer.user_id}>
-                      {peer.name} · {peer.user_id.slice(0, 8)}
-                    </option>
-                  ))}
-                </select>
-              }
-            />
-          </div>
-          {availability.partialReceive && (
-            <p
-              role="status"
-              className="mt-3 text-xs leading-relaxed text-muted-foreground"
-            >
-              {t("settings.partialReceiveWarning")}
-            </p>
+                      {s.bridge_hub_id &&
+                        !relays.some(
+                          (peer) => peer.user_id === s.bridge_hub_id,
+                        ) && (
+                          <option value={s.bridge_hub_id} disabled>
+                            {indirect
+                              ? t("settings.bridgeHubRemote", {
+                                  name: indirect.name,
+                                })
+                              : t("settings.bridgeHubUnavailable", {
+                                  id: s.bridge_hub_id.slice(0, 8),
+                                })}
+                          </option>
+                        )}
+                      {relays.map((peer) => (
+                        <option key={peer.user_id} value={peer.user_id}>
+                          {peer.name} · {peer.user_id.slice(0, 8)}
+                        </option>
+                      ))}
+                    </select>
+                  }
+                />
+              </details>
+              {availability.partialReceive && (
+                <p
+                  role="status"
+                  className="mt-3 text-xs leading-relaxed text-muted-foreground"
+                >
+                  {t("settings.partialReceiveWarning")}
+                </p>
+              )}
+            </SettingsSection>
           )}
-        </SettingsSection>
+          <Preferences controller={c} receive />
+        </>
       )}
     </>
   );

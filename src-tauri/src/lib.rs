@@ -532,6 +532,7 @@ pub fn run_tauri_configured(
                 crate::chat_commands::dissolve_channel,
                 crate::chat_commands::channel_members,
                 crate::chat_commands::set_channel_replica_enabled,
+                crate::chat_commands::group_file_sharing_status,
                 crate::chat_commands::set_group_file_sharing_override,
                 crate::chat_commands::set_channel_history_policy,
                 crate::chat_commands::channel_metadata,

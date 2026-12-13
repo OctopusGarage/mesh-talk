@@ -2342,6 +2342,8 @@
         "frontend/src/features/chat/SettingsDialog.tsx",
         "frontend/src/features/chat/settings/GeneralSettings.tsx",
         "frontend/src/features/chat/settings/GeneralSettings.test.ts",
+        "frontend/src/features/chat/settings/SettingsSearch.tsx",
+        "frontend/src/features/chat/settings/NetworkSettings.tsx",
         "frontend/src/features/chat/settings/model.ts",
         "frontend/src/features/chat/settings/model.test.ts",
         "frontend/src/lib/settingsTranslations.test.ts",
@@ -2357,6 +2359,7 @@
       ],
       "frontend": [
         "src/features/chat/settings/HistoryStorageSummary.test.ts",
+        "src/features/chat/settings/NetworkSettings.test.ts",
         "src/features/chat/settings/model.test.ts",
         "src/features/chat/settings/useSettingsController.test.ts",
         "src/features/chat/settingsDialogSession.test.ts",
@@ -2370,7 +2373,11 @@
         "guide": "docs/settings.md",
         "invariants": [
           {
-            "name": "One settings model owns grouped navigation, category order and control routes. Language lives in Appearance & language, screenshot edits/save feedback live in Shortcuts, and Agent privacy links reach Agent access.",
+            "name": "Pausing device assistance preserves per-feature choices and incoming help remains independently selectable.",
+            "reference": "docs/settings.md#network-preferences-and-effective-behavior"
+          },
+          {
+            "name": "Search matches localized labels without loading other pages or changing values. One settings model owns grouped navigation, category order and control routes. Language lives in Appearance & language, screenshot edits/save feedback live in Shortcuts, and Agent privacy links reach Agent access.",
             "reference": "docs/settings.md#categories"
           },
           {

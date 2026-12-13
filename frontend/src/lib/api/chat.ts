@@ -632,6 +632,11 @@ export const chat = {
     invoke<void>("set_channel_history_policy", { channelId, policy }),
   setChannelReplicaEnabled: (channelId: string, enabled: boolean) =>
     invoke<void>("set_channel_replica_enabled", { channelId, enabled }),
+  groupFileSharingStatus: (owner: string) =>
+    invoke<NonNullable<import("../types").ChannelMemberInfo["file_sharing"]>>(
+      "group_file_sharing_status",
+      { owner },
+    ),
   setGroupFileSharingOverride: (
     owner: string,
     networkCost: "unknown" | "unrestricted" | "restricted",

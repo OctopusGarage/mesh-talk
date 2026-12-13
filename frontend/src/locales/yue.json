@@ -580,6 +580,8 @@
     }
   },
   "settings": {
+    "search": "搜尋設定",
+    "noMatches": "搵唔到符合嘅設定",
     "originSharing": "分享我嘅來源郵局",
     "originSharingDesc": "容許搵到呢部裝置嘅人睇到佢嘅來源郵局。郵局名可能透露你嘅網絡或位置。參與轉發嘅郵局可以經加密連線讀取呢啲資訊。預設關閉；關閉後唔再新增分享，已有副本會喺短時間內過期。",
     "title": "設定",
@@ -788,6 +790,21 @@
       "privacyData": "私隱同資料",
       "connectionExtensions": "連線同擴充"
     },
+    "assist": {
+      "enabled": "幫其他成員",
+      "messages": "協助同步群組訊息",
+      "files": "協助傳送已有附件",
+      "calls": "協助群組通話",
+      "receive_messages": "還原群組訊息",
+      "receive_files": "取得群組附件",
+      "receive_calls": "透過成員連線通話",
+      "sources": "接受其他群組成員協助",
+      "advanced": "進階投遞設定",
+      "off": "呢部裝置已關閉網絡協助",
+      "summary": "關閉後仍然可以收發自己嘅訊息同附件、同步自己嘅裝置。",
+      "cost": "自動模式會喺按用量收費或費用不明時暫停。一直允許可能會用到收費流量。仍然遵守各群組嘅分享權限。",
+      "sourceHint": "關閉部分來源後，可能無法補齊記錄、完成下載或者接通電話。"
+    },
     "categories": {
       "general": "應用行為",
       "appearance": "外觀同語言",
@@ -796,11 +813,12 @@
       "privacy": "私隱同安全",
       "files": "檔案同下載",
       "history": "歷史同備份",
-      "connection": "網絡同投遞",
+      "connection": "探索與連線",
+      "delivery": "訊息與投遞",
+      "assistance": "網絡協助",
       "integrations": "Agent 存取"
     },
     "applyPreset": "套用預設",
-    "presetPending": "套用預設會更改下面列出嘅五項保護設定。逐項調整後會用「自訂」。",
     "protectionOn": "開啟",
     "protectionOff": "關閉",
     "presetNotApplied": "揀咗嘅預設仲未套用。",

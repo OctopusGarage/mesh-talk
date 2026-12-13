@@ -11,6 +11,7 @@ pub struct RuntimeStartup<'a> {
     pub(super) config: RuntimeConfig<'a>,
     pub(super) events: Option<RuntimeEvents>,
     pub(super) network: RuntimeNetworkOptions,
+    pub(super) assistance: super::NetworkAssistance,
     pub(super) network_cost: super::NetworkCost,
     pub(super) discovery_socket: Option<tokio::net::UdpSocket>,
     pub(super) lease: Option<ProfileStorageLease>,
@@ -34,6 +35,7 @@ impl<'a> RuntimeStartup<'a> {
             config,
             events,
             network: RuntimeNetworkOptions::default(),
+            assistance: Default::default(),
             network_cost: super::NetworkCost::Unknown,
             discovery_socket: None,
             lease: None,
@@ -43,6 +45,10 @@ impl<'a> RuntimeStartup<'a> {
     }
     pub fn with_network(mut self, network: RuntimeNetworkOptions) -> Self {
         self.network = network;
+        self
+    }
+    pub fn with_assistance(mut self, policy: super::NetworkAssistance) -> Self {
+        self.assistance = policy;
         self
     }
     pub fn with_network_cost(mut self, cost: super::NetworkCost) -> Self {

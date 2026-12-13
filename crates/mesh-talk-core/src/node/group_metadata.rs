@@ -596,7 +596,10 @@ impl Node {
                     cache.after_channel = Some(channel);
                 }
             }
-            if state.is_dissolved() || !self.channel_replica_enabled(channel, &self.user_id()) {
+            if state.is_dissolved()
+                || !self.network_assistance().shares_messages()
+                || !self.channel_replica_enabled(channel, &self.user_id())
+            {
                 continue;
             }
             let before_budget = budget;

@@ -204,23 +204,6 @@ it("preserves experimental call and ringtone controls in the notification page",
   );
   expect(mocks.preview).toHaveBeenLastCalledWith("digital");
 });
-it("defaults to off and saves each explicit voice forwarding choice", async () => {
-  controller.settings!.calls_enabled = true;
-  await render();
-  const select = host.querySelector<HTMLSelectElement>("#setting-voice-relay")!;
-  expect(select.value).toBe("off");
-  for (const value of ["auto", "always", "off"]) {
-    await act(async () => {
-      select.value = value;
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    expect(mocks.update).toHaveBeenLastCalledWith(
-      { voice_relay: value },
-      "notifications",
-    );
-  }
-});
-
 it("renders no controls until account settings are known", async () => {
   controller.settings = null;
   await render();

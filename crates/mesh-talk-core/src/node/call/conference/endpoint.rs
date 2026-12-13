@@ -23,7 +23,15 @@ impl Node {
             return Err(unavailable());
         }
         let devices = vec![publisher.to_owned(), ticket.issuer.clone(), self.user_id()];
-        let (reservation, life) = self.reserve_conference(&scope, devices, lock)?;
+        let (reservation, life) = self.reserve_conference(
+            &scope,
+            devices,
+            lock,
+            false,
+            ticket.host.user_id() == ticket.issuer
+                && ticket.issuer != publisher
+                && ticket.issuer != self.user_id(),
+        )?;
         let mut cancelled = Box::pin(life.cancelled());
         let cap = Capability(ticket.cap);
         let open = async {

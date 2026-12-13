@@ -35,6 +35,9 @@
             "node::call::relayed::",
             "node::call::member_media::",
             "member_udp_path_needs_both_ice_grants",
+            "conference_tickets_bind_the_publisher",
+            "network_assistance_revokes_hosted_conference",
+            "network_assistance_revokes_active_member_udp_path",
             "group_voice_member_requires_the_exact_accepted_device",
             "group_voice_relay_call_checks_membership_at_both_sites",
             "directory_only_devices_exchange_ephemeral_calls",
@@ -2762,6 +2765,7 @@
           "package": "mesh-talk-core",
           "filters": [
             "node::network_cost::tests::",
+            "node::group_chain_tests::network_assistance_revokes_replication_but_preserves_incoming_and_signed_intent",
             "node::group_chain_tests::metered_group_file_replica_pauses_both_directions_without_losing_history_or_chunks",
             "node::group_chain_tests::metered_group_file_replica_preserves_explicit_attachment_consent",
             "startup_network_options_precede_discovery_and_delivery_launch",

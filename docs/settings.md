@@ -24,7 +24,9 @@ an accessible horizontal navigation strip.
 | Privacy & data          | Privacy & security    | Privacy preset, lock/sign-in, clipboard protection, hidden contacts and related permission summaries.         |
 | Privacy & data          | Files & downloads     | Attachment receiving defaults and download destination; conversation-specific overrides remain available.     |
 | Privacy & data          | History & backup      | Local retention, encrypted backup, last-backup metadata and restore guidance.                                 |
-| Connection & extensions | Network & delivery    | Visibility/reply permissions, device and cross-network discovery, offline delivery and preferred post office. |
+| Connection & extensions | Discovery & connections | Visibility, reply permissions, device discovery and routed networks. |
+| Connection & extensions | Messaging & delivery | Post offices and help received from other group members. |
+| Connection & extensions | Network assistance | Group history, cached attachments and call forwarding offered by this device. |
 | Connection & extensions | Agent access          | Scoped local agent access, allowed conversations, grant duration, activity and setup instructions.            |
 
 Privacy has separate preset, locking/sign-in and clipboard sections. Notification
@@ -33,8 +35,15 @@ summaries and links from privacy. Network controls distinguish device discovery,
 cross-network discovery and offline delivery; dependencies and saved preferences
 retain their existing behavior.
 
-Internal category IDs and stored preference keys remain stable; `shortcuts` is the
-new category. `settings/model.ts` owns groups, order and control-to-category routes.
+Search matches translated category, control and subitem labels in the current
+language. It reads no saved values and mounts no additional pages. Select a result
+with a click or the arrow keys and Enter. Escape clears a search before closing
+the dialog. Advanced delivery controls expand on navigation. Options that
+require calls first lead to the call switch when calls are disabled.
+Search never changes a permission.
+
+Internal category IDs and stored preference keys remain stable.
+`settings/model.ts` owns groups, order, labels and control-to-category routes.
 Moved control links resolve through that mapping, including language, screenshots
 and agent access. Save/error feedback belongs to the page that contains the editor.
 
@@ -306,6 +315,28 @@ retention, compatibility and file-size limits.
 
 ## Network preferences and effective behavior
 
+**Help other members** controls contributions from this account on this device.
+Turning it off preserves the selected options and group permissions. Your own
+sends and linked-device sync keep their separate permissions. Other devices do
+not inherit this choice through account sync. Existing installations keep
+sharing history where permitted, sharing cached files automatically and using
+their saved voice preference. New voice forwarding permission defaults to off.
+
+- **Share group history** lets members catch up on messages written by others.
+  A group's sharing restriction still takes precedence.
+- **Share cached attachments** offers Off, Automatic and Always. Automatic
+  pauses on restricted or unknown networks. A temporary exception ends on
+  network-cost change or sign-out. Always permits metered use across sessions
+  and never overrides a group restriction. There is no daily quota.
+- **Group call assistance** appears when calls are enabled. Compatibility calls
+  require a standing forwarding preference. A meeting-specific permission in
+  shared-route calls cannot override the device switch.
+- **Help from other members** in Messaging & delivery controls incoming history,
+  attachment sources and member call routes independently. Disabling a source
+  can leave gaps until the original sender or another allowed source returns.
+  A file still requires normal download approval. Post-office delivery has
+  separate controls under **Advanced delivery settings**.
+
 Saved preferences and current permission are separate facts. Disabling post
 offices retains send/receive, discovery and preferred-relay choices. Dependent
 controls are disabled with the reason shown; re-enabling the parent restores the
@@ -335,7 +366,7 @@ reachability remain distinct.
 
 ## Device privacy
 
-Choose a preset in **Privacy & security**, read its effect description, then
+Choose a different preset in **Privacy & security** to reveal its effects and confirmation button, then
 choose **Apply preset**. The backend supplies the resulting canonical values;
 the UI does not implement a second preset normalization policy. The preset
 changes message previews, idle lock, hidden-window lock, sensitive-copy

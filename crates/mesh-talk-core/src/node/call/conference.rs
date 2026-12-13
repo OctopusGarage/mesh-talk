@@ -71,6 +71,8 @@ pub(in crate::node) struct Entry {
     _stop: watch::Sender<()>,
     publisher: Option<Publisher>,
     hosted: Option<voice_fanout::FanoutRelay>,
+    assisting: bool,
+    via_member: bool,
     lock: watch::Receiver<()>,
     network: watch::Receiver<u64>,
 }
@@ -220,11 +222,41 @@ impl Node {
         matches!(timeout(Duration::from_secs(3), probe).await, Ok(Ok(true)))
     }
 
+    pub(in crate::node) fn restrict_call_assistance(&self) {
+        let mut calls = self.relay_calls.lock().expect("relay calls lock");
+        let policy = self.network_assistance();
+        if !policy.enabled
+            || (calls.member_media_auto
+                && self.group_file_sharing_status().network_cost
+                    != crate::node::NetworkCost::Unrestricted)
+        {
+            calls.media.clear();
+        }
+        calls.conference.retain(|_, entry| {
+            (!entry.assisting || policy.enabled) && (!entry.via_member || policy.receive_calls)
+        });
+    }
+
+    pub fn set_member_media_policy(&self, enabled: bool, automatic: bool) {
+        let mut calls = self.relay_calls.lock().expect("relay calls lock");
+        calls.member_media_off = !enabled;
+        calls.member_media_auto = automatic;
+        if !enabled
+            || (automatic
+                && self.group_file_sharing_status().network_cost
+                    != crate::node::NetworkCost::Unrestricted)
+        {
+            calls.media.clear();
+        }
+    }
+
     fn reserve_conference(
         self: &Arc<Self>,
         scope: &ConferenceScope,
         members: Vec<String>,
         lock: watch::Receiver<()>,
+        assisting: bool,
+        via_member: bool,
     ) -> Result<(Reservation, Lifetime), NodeError> {
         let (sender, stop) = watch::channel(());
         let life = Lifetime {
@@ -239,7 +271,10 @@ impl Node {
         };
         self.conference_members(scope.group, &life.members)?;
         let mut calls = self.relay_calls.lock().expect("relay calls lock");
-        if calls.conference.len() >= 96
+        let policy = self.network_assistance();
+        if (assisting && !policy.enabled)
+            || (via_member && !policy.receive_calls)
+            || calls.conference.len() >= 96
             || life.lock.has_changed().unwrap_or(true)
             || life.network.has_changed().unwrap_or(true)
         {
@@ -253,6 +288,8 @@ impl Node {
                 _stop: sender,
                 publisher: None,
                 hosted: None,
+                assisting,
+                via_member,
                 lock: life.lock.clone(),
                 network: life.network.clone(),
             },
@@ -390,7 +427,13 @@ impl Node {
         }
         members.sort_unstable();
         members.dedup();
-        let (reservation, lifetime) = self.reserve_conference(&scope, members, lock)?;
+        let (reservation, lifetime) = self.reserve_conference(
+            &scope,
+            members,
+            lock,
+            host.host == self.user_id() && publisher != self.user_id(),
+            false,
+        )?;
         let mut cancelled = Box::pin(lifetime.cancelled());
         let establish = async {
             let request = office::Request {

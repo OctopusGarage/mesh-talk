@@ -275,6 +275,15 @@ and [event and scheduling owners](event-driven-design.md#schedule-work-by-purpos
 Record platform, binary, topology, load, sampling window and missing evidence
 alongside every result.
 
+### Device assistance settings
+
+Load permissions with the current local account settings before network launch.
+Read the effective attachment cost on opening the automatic assistance panel,
+after a temporary change or on explicit retry. Do not poll while idle. A
+changed policy reuses group reconciliation and the existing file pull wakeup.
+Keep forwarding admission bounded by the existing call limits, and retire
+revoked routes without waiting for the meeting to end.
+
 ### Distributed group audio
 
 Allocate a worker only for an admitted live track. Use one upstream subscription

@@ -456,6 +456,41 @@ impl Chain {
 }
 
 #[tokio::test]
+async fn network_assistance_revokes_replication_but_preserves_incoming_and_signed_intent() {
+    use super::NetworkAssistance;
+    let chain = Chain::new().await;
+    let group = chain.accepted_group().await;
+    let middle = &chain.nodes[1];
+    let last = &chain.nodes[2];
+    middle.set_network_assistance(NetworkAssistance {
+        enabled: false,
+        ..Default::default()
+    });
+    chain.nodes[0]
+        .send_channel_message(group, b"local pause")
+        .await
+        .unwrap();
+    chain.recover_until(1, group, Some(&[b"local pause"])).await;
+    assert!(middle.channel_replica_enabled(group, &middle.user_id()));
+    assert!(middle.group_file_sharing_status().paused);
+    chain.attempt_blocked_recovery(2, group).await;
+    assert!(!chain.has_text(2, group, b"local pause"));
+    middle.set_network_assistance(NetworkAssistance {
+        files: false,
+        ..Default::default()
+    });
+    last.set_network_assistance(NetworkAssistance {
+        receive_messages: false,
+        ..Default::default()
+    });
+    chain.attempt_blocked_recovery(2, group).await;
+    assert!(!chain.has_text(2, group, b"local pause"));
+    last.set_network_assistance(Default::default());
+    chain.recover_until(2, group, Some(&[b"local pause"])).await;
+    assert!(middle.group_file_sharing_status().paused);
+}
+
+#[tokio::test]
 async fn group_chain_crosses_three_lans_without_sender_routes_or_relays() {
     let chain = Chain::new().await;
     chain.enable_recovery_trace();

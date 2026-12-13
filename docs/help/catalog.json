@@ -124,7 +124,7 @@
       "document": "topics/post-offices.md",
       "target": {
         "kind": "settings",
-        "category": "connection",
+        "category": "delivery",
         "controlId": "setting-post-office"
       }
     },

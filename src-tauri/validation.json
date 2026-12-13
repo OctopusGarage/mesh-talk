@@ -112,6 +112,7 @@
           "package": "mesh-talk",
           "filters": [
             "settings::tests::old_settings_json_without_the_new_fields_loads_with_defaults",
+            "settings::tests::network_assistance_is_device_local_and_survives_reopen",
             "settings::tests::voice_relay_consent_is_local_and_must_be_explicit",
             "owner_commands::tests::registered_group_voice_commands_enforce_scope_and_retire_handles"
           ]

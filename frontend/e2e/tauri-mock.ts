@@ -2591,6 +2591,11 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
             });
             return localAgentAccess;
           },
+          group_file_sharing_status: () => ({
+            network_cost: "unrestricted",
+            override_enabled: false,
+            paused: false,
+          }),
           get_app_settings: () => appSettings,
           sync_screenshot_shortcuts: () => ({
             global_active: appSettings.screenshot_shortcuts.global,

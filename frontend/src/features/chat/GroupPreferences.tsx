@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { chat as chatApi } from "@/lib/api";
 import type { ChannelMemberInfo } from "@/lib/types";
+import { useSettings } from "@/store/settings";
 import { useAuth } from "@/store/auth";
 import { captureRuntimeOwner } from "@/store/ownership";
 import { ChannelHistorySettings } from "./ChannelHistorySettings";
@@ -31,6 +32,7 @@ export function GroupPreferences({
   ownMember,
 }: GroupPreferencesProps) {
   const { t } = useTranslation();
+  const assistance = useSettings((s) => s.assistance);
   const localOwner = useAuth((state) => state.user?.id);
   const [replicaOverride, setReplicaOverride] = useState<boolean | null>(null);
   const [fileOverride, setFileOverride] = useState<boolean | null>(null);
@@ -126,6 +128,24 @@ export function GroupPreferences({
           <p className="text-xs text-muted-foreground">
             {t("members.replicaHelp")}
           </p>
+          {replicaEnabled &&
+            assistance &&
+            (!assistance.enabled ||
+              !assistance.messages ||
+              !assistance.files) && (
+              <p role="status" className="text-xs text-muted-foreground">
+                {!assistance.enabled
+                  ? t("settings.assist.off")
+                  : [
+                      !assistance.messages && t("settings.assist.messages"),
+                      !assistance.files && t("settings.assist.files"),
+                    ]
+                      .filter(Boolean)
+                      .join(" · ") +
+                    " · " +
+                    t("groupVoice.relayOff")}
+              </p>
+            )}
           {!replicaEnabled && (
             <p className="text-xs text-muted-foreground">
               {t("members.replicaDisabled")}
@@ -144,6 +164,9 @@ export function GroupPreferences({
             )}
           </Button>
           {replicaEnabled &&
+            assistance?.enabled !== false &&
+            assistance?.files !== false &&
+            !assistance?.metered_files &&
             fileSharing &&
             fileSharing.network_cost !== "unrestricted" && (
               <div className="space-y-1 border-t border-border pt-3 text-xs text-muted-foreground">

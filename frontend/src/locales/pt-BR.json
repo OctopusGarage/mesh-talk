@@ -580,6 +580,8 @@
     }
   },
   "settings": {
+    "search": "Buscar configurações",
+    "noMatches": "Nenhuma configuração encontrada",
     "originSharing": "Compartilhar meu posto de correio de origem",
     "originSharingDesc": "Permitir que quem descobrir este dispositivo veja seu posto de correio de origem. O nome pode revelar sua rede ou localização. Os postos participantes podem ler esses dados pela conexão criptografada. Desativado por padrão; desativar interrompe novos compartilhamentos e as cópias existentes expiram em pouco tempo.",
     "title": "Configurações",
@@ -788,6 +790,21 @@
       "privacyData": "Privacidade e dados",
       "connectionExtensions": "Conexão e extensões"
     },
+    "assist": {
+      "enabled": "Ajudar outros membros",
+      "messages": "Compartilhar histórico do grupo",
+      "files": "Compartilhar anexos salvos",
+      "calls": "Ajudar em chamadas em grupo",
+      "receive_messages": "Recuperar histórico do grupo",
+      "receive_files": "Obter anexos",
+      "receive_calls": "Ligar por meio de membros",
+      "sources": "Ajuda de outros membros",
+      "advanced": "Opções avançadas de entrega",
+      "off": "Assistência desativada neste dispositivo",
+      "summary": "Seus envios, downloads e sincronização continuam quando desativada.",
+      "cost": "O modo automático pausa em redes limitadas ou de custo desconhecido. Permitir sempre pode gerar cobranças. As permissões do grupo são respeitadas.",
+      "sourceHint": "Desativar estas fontes pode impedir a recuperação de mensagens, downloads ou chamadas."
+    },
     "categories": {
       "general": "Comportamento do app",
       "appearance": "Aparência e idioma",
@@ -796,11 +813,12 @@
       "privacy": "Privacidade e segurança",
       "files": "Arquivos e downloads",
       "history": "Histórico e backup",
-      "connection": "Rede e entrega",
+      "connection": "Descoberta e conexões",
+      "delivery": "Mensagens e entrega",
+      "assistance": "Assistência de rede",
       "integrations": "Acesso de agentes"
     },
     "applyPreset": "Aplicar predefinição",
-    "presetPending": "Aplicar uma predefinição altera as cinco proteções listadas abaixo. Alterações individuais usam a opção Personalizada.",
     "protectionOn": "Ativado",
     "protectionOff": "Desativado",
     "presetNotApplied": "A predefinição selecionada ainda não foi aplicada.",

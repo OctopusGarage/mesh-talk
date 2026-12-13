@@ -4,6 +4,22 @@ This roadmap tracks product work still to be developed or evaluated. Current
 features and their operating contracts are documented in the
 [documentation hub](README.md).
 
+## Network assistance and discovery follow-up
+
+Build on the [device controls](settings.md#network-preferences-and-effective-behavior).
+Show active assistance by type, with bytes sent for others separately from
+personal traffic. Offer a time-limited pause from the tray. Preserve saved
+preferences across restart, sleep and account switches, and never resume a
+feature the user disabled during a pause. Consider daily upload limits once
+all transfer paths can charge the same device budget, including retries and
+concurrent file transfers. Evaluate power and background restrictions for
+each supported platform.
+
+Evaluate separate controls for finding peers and announcing this device.
+A strict LAN-only or offline mode needs enforcement across manual addresses,
+existing connections, routed networks, post offices and call transports.
+Test those paths on multiple interfaces before promising isolation.
+
 ## Desktop UI technology and native experience
 
 **Status:** Deferred. Resume with a baseline for the current desktop app.

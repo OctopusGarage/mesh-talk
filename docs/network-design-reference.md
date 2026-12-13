@@ -730,6 +730,15 @@ This uniformity applies to identity and protocol handling across permitted route
 
 ### Client and channel switches
 
+The [network assistance settings](settings.md#network-preferences-and-effective-behavior)
+are local restrictions on top of group permissions. Apply them before startup
+and when settings change. Revalidate group history projections when sharing
+changes. Check cached bodies separately from the message announcing the file.
+A member supplying another author's data is a distinct source from the author,
+a certified sibling or an authorized post office. Removing call assistance
+retires member grants and hosted forwarding while preserving own publication.
+The desktop switch does not configure a headless post office.
+
 Settings apply per client device. Shared account identity does not silently apply one device's visibility or relay choices to another.
 
 | Control                                  | Default                   | Effective contract                                                                                                                                                                                                                                                                                        |

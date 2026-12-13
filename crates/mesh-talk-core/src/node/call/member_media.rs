@@ -116,6 +116,14 @@ impl Node {
         let peers = [direct(&devices[0])?, direct(&devices[1])?];
         let key = (group, grant.meeting, grant.connection);
         let mut state = self.relay_calls.lock().expect("relay calls lock");
+        if !self.network_assistance().enabled
+            || state.member_media_off
+            || (state.member_media_auto
+                && self.group_file_sharing_status().network_cost
+                    != crate::node::NetworkCost::Unrestricted)
+        {
+            return Err(unavailable());
+        }
         if let Some(path) = state.media.get(&key) {
             if path.devices != devices {
                 return Err(unavailable());
@@ -244,6 +252,7 @@ impl ActivePath {
             }
             if self.node.upgrade().is_none_or(|node| {
                 node.privacy.generation.load(Ordering::Acquire) != self.generation
+                    || !node.network_assistance().enabled
                     || !node.relay_calls_enabled.load(Ordering::Acquire)
             }) {
                 return;

@@ -94,6 +94,8 @@ fn open(
 #[derive(Default)]
 pub(in crate::node) struct RelayCallClient {
     pub(super) conference: super::conference::Entries,
+    pub(super) member_media_auto: bool,
+    pub(super) member_media_off: bool,
     pub(super) media: HashMap<super::member_media::PathKey, super::member_media::MediaPath>,
     offices: HashMap<SocketAddr, (PublicIdentity, Instant, u64)>,
     receive_since_ms: u64,

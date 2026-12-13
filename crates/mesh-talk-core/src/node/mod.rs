@@ -99,7 +99,7 @@ pub(crate) mod message;
 mod message_actions;
 pub(crate) mod name_directory;
 mod network_cost;
-pub use network_cost::{GroupFileSharingStatus, NetworkCost};
+pub use network_cost::{GroupFileSharingStatus, NetworkAssistance, NetworkCost};
 mod host_reception;
 pub(crate) mod node;
 mod opaque_receive_cache;

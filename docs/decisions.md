@@ -3,6 +3,14 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Separate offering help from accepting it
+
+Keep group assistance permissions local to each account on each device.
+The contribution switch preserves per-feature and group choices. It must
+never toggle discovery, post-office use, receiving help or device sync.
+Enforce the effective permissions at the node, including revocation for active
+forwarding. See [network preferences](settings.md#network-preferences-and-effective-behavior).
+
 ## Stop desktop panes at their scroll boundaries
 
 Apply `overscroll-behavior: none` to each independent scroll pane, including

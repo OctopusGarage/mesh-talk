@@ -114,6 +114,7 @@ beforeEach(() => {
     callsEnabled: true,
     owner: "owner",
     voiceRelay: "off",
+    assistance: undefined,
   });
 });
 afterEach(() => {
@@ -1461,6 +1462,7 @@ describe("group voice routes and distributed admission", () => {
   });
 
   it("adds only authorized member media mappings and retires the carrier grant on roster removal", async () => {
+    useSettings.setState({ voiceRelay: "always" });
     const credential = { username: "abcd", password: "x".repeat(24) };
     const ice =
       sdp +
@@ -1500,6 +1502,18 @@ describe("group voice routes and distributed admission", () => {
     });
     await vi.advanceTimersByTimeAsync(1500);
     expect(lastPacket("host", "offer")).toMatchObject({ sdp: ice });
+    useSettings.setState({ voiceRelay: "off" });
+    signal("host", "assist", {
+      target: "other",
+      connection: "blocked",
+      ...credential,
+    });
+    await flush();
+    expect(invoke).not.toHaveBeenCalledWith(
+      "group_voice_media_grant",
+      expect.anything(),
+    );
+    useSettings.setState({ voiceRelay: "always" });
     for (const target of ["host", "local", "outsider", "other"])
       signal("host", "assist", {
         target,
@@ -1528,6 +1542,7 @@ describe("group voice routes and distributed admission", () => {
   });
 
   it("opens a relayed invitation only as its addressed recipient and forwards opaque packets while admitted", async () => {
+    useSettings.setState({ voiceRelay: "always" });
     const previous = useAuth.getState().user;
     useAuth.setState({
       user: { id: "owner", username: "local", display_name: "Local" },
@@ -1839,6 +1854,7 @@ it("honors a matching repair for the offerer and rejects stale credentials durin
 });
 
 it("retires a member relay grant that arrives after its requester leaves", async () => {
+  useSettings.setState({ voiceRelay: "always" });
   let finish!: (address: [string, number]) => void;
   const grant = new Promise<[string, number]>((resolve) => {
     finish = resolve;

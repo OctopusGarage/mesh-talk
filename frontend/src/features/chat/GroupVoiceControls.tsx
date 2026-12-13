@@ -178,6 +178,7 @@ function RemoteAudio({ stream }: { stream: MediaStream }) {
 }
 
 export function GroupVoiceControls() {
+  const assistance = useSettings((s) => s.assistance?.enabled !== false);
   const { t } = useTranslation();
   const {
     active,
@@ -234,10 +235,15 @@ export function GroupVoiceControls() {
               </summary>
               <div className="w-full space-y-1 border-y py-2 text-[13px]">
                 <label className="flex cursor-pointer items-center justify-between gap-2 font-medium">
-                  {t("groupVoice.relayMeeting")}
+                  {t(
+                    assistance
+                      ? "groupVoice.relayMeeting"
+                      : "settings.assist.off",
+                  )}
                   <Switch
                     aria-label={t("groupVoice.relayMeeting")}
-                    checked={sharing}
+                    disabled={!assistance}
+                    checked={sharing && assistance}
                     onCheckedChange={shareGroupVoice}
                   />
                 </label>

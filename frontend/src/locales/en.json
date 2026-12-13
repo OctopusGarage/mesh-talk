@@ -580,6 +580,8 @@
     }
   },
   "settings": {
+    "search": "Search settings",
+    "noMatches": "No matching settings",
     "originSharing": "Share my originating post office",
     "originSharingDesc": "Allow people who discover this device to see its originating post office. The office name may reveal your network or location. Participating post offices can read this information through the encrypted connection. Off by default; turning it off stops new sharing, while existing copies expire shortly.",
     "privacyEffectiveState": "The controls below show saved settings currently in effect. Selecting a preset changes nothing until you apply it. Saved login and local agent access are managed separately.",
@@ -791,6 +793,21 @@
       "privacyData": "Privacy & data",
       "connectionExtensions": "Connection & extensions"
     },
+    "assist": {
+      "enabled": "Help other members",
+      "messages": "Share group history",
+      "files": "Share cached attachments",
+      "calls": "Group call assistance",
+      "receive_messages": "Receive group history",
+      "receive_files": "Download attachments",
+      "receive_calls": "Use member call routes",
+      "sources": "Help from other members",
+      "advanced": "Advanced delivery settings",
+      "off": "Assistance is off on this device",
+      "summary": "Your own sends, downloads and device sync continue when off.",
+      "cost": "Automatic pauses on metered or unknown networks. Always may use metered data. Group permissions still apply.",
+      "sourceHint": "Turning off these sources can leave gaps in history, downloads or calls."
+    },
     "categories": {
       "general": "App behavior",
       "appearance": "Appearance & language",
@@ -799,11 +816,12 @@
       "privacy": "Privacy & security",
       "files": "Files & downloads",
       "history": "History & backup",
-      "connection": "Network & delivery",
+      "connection": "Discovery & connections",
+      "delivery": "Messaging & delivery",
+      "assistance": "Network assistance",
       "integrations": "Agent access"
     },
     "applyPreset": "Apply preset",
-    "presetPending": "Applying a preset changes the five protections listed below. Individual changes use Custom.",
     "protectionOn": "On",
     "protectionOff": "Off",
     "presetNotApplied": "Preset selection is not applied yet."

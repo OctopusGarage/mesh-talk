@@ -580,6 +580,8 @@
     }
   },
   "settings": {
+    "search": "搜索设置",
+    "noMatches": "未找到匹配的设置",
     "originSharing": "共享我的来源邮局",
     "originSharingDesc": "允许发现此设备的人查看其来源邮局。邮局名称可能透露你的网络或位置。参与转发的邮局可通过加密连接读取此信息。默认关闭；关闭后停止新增共享，已有副本将在短时间内过期。",
     "privacyEffectiveState": "以下控件显示当前生效的已保存设置。选择预设后，需点击应用才会生效。保持登录和本地代理访问权限单独管理。",
@@ -791,6 +793,21 @@
       "privacyData": "隐私与数据",
       "connectionExtensions": "连接与扩展"
     },
+    "assist": {
+      "enabled": "帮助其他成员",
+      "messages": "协助同步群消息",
+      "files": "协助传输已有附件",
+      "calls": "协助群通话",
+      "receive_messages": "恢复群消息",
+      "receive_files": "获取群附件",
+      "receive_calls": "借助成员连接通话",
+      "sources": "从其他群成员获得帮助",
+      "advanced": "高级投递设置",
+      "off": "本机已关闭网络协助",
+      "summary": "关闭后仍可正常收发自己的消息和附件、同步自己的设备。",
+      "cost": "自动模式在网络按量计费或费用未知时暂停。始终允许可能消耗付费流量。各群共享权限仍然有效。",
+      "sourceHint": "关闭部分来源后，可能无法补齐历史、完成下载或建立通话。"
+    },
     "categories": {
       "general": "应用行为",
       "appearance": "外观与语言",
@@ -799,11 +816,12 @@
       "privacy": "隐私与安全",
       "files": "文件与下载",
       "history": "历史与备份",
-      "connection": "网络与投递",
+      "connection": "发现与连接",
+      "delivery": "消息与投递",
+      "assistance": "网络协助",
       "integrations": "Agent 访问"
     },
     "applyPreset": "应用预设",
-    "presetPending": "应用预设会更改下方列出的五项保护设置。单独调整后将使用“自定义”。",
     "protectionOn": "开启",
     "protectionOff": "关闭",
     "presetNotApplied": "所选预设尚未应用。"

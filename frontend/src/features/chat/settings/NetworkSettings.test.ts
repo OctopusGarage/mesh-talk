@@ -4,7 +4,17 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { SettingsController } from "./useSettingsController";
 
-const mocks = vi.hoisted(() => ({ update: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  update: vi.fn(),
+  status: vi.fn(),
+  override: vi.fn(),
+}));
+vi.mock("@/lib/api/chat", () => ({
+  chat: {
+    groupFileSharingStatus: mocks.status,
+    setGroupFileSharingOverride: mocks.override,
+  },
+}));
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
@@ -26,13 +36,23 @@ vi.mock("../OfflineConnectDialog", () => ({
   OfflineConnectDialog: ({ open }: { open: boolean }) =>
     open ? createElement("div", { "data-testid": "manual-connect" }) : null,
 }));
-import { NetworkSettings } from "./NetworkSettings";
+import {
+  NetworkSettings,
+  AssistanceSettings,
+  DeliverySettings,
+} from "./NetworkSettings";
 let host: HTMLDivElement;
 let root: Root;
 let controller: SettingsController;
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   mocks.update.mockReset();
+  mocks.status.mockReset().mockResolvedValue({
+    network_cost: "unrestricted",
+    paused: false,
+    override_enabled: false,
+  });
+  mocks.override.mockReset();
   host = document.createElement("div");
   root = createRoot(host);
   controller = {
@@ -251,4 +271,85 @@ it("locks the discovery port until editing and submits only a changed valid port
     "connection",
   );
   expect(input.disabled).toBe(true);
+});
+
+it("defaults to off and saves each explicit voice forwarding choice", async () => {
+  controller.settings!.calls_enabled = true;
+  await act(async () =>
+    root.render(createElement(AssistanceSettings, { controller })),
+  );
+  const select = host.querySelector<HTMLSelectElement>("#setting-voice-relay")!;
+  expect(select.value).toBe("off");
+  for (const value of ["auto", "always", "off"]) {
+    await act(async () => {
+      select.value = value;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(mocks.update).toHaveBeenLastCalledWith(
+      { voice_relay: value },
+      "assistance",
+    );
+  }
+});
+
+it("pauses uploads without resetting saved choices or incoming help", async () => {
+  await act(async () =>
+    root.render(createElement(AssistanceSettings, { controller })),
+  );
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>("#setting-assistance-enabled")!
+      .click(),
+  );
+  const [patch, page] = mocks.update.mock.calls[0];
+  expect(page).toBe("assistance");
+  expect(patch.assistance).toEqual({
+    enabled: false,
+    messages: true,
+    files: true,
+    metered_files: false,
+    receive_messages: true,
+    receive_files: true,
+    receive_calls: true,
+  });
+  Object.assign(controller.settings!, patch);
+  await act(async () =>
+    root.render(createElement(AssistanceSettings, { controller })),
+  );
+  expect(
+    host.querySelector<HTMLSelectElement>("#setting-assistance-files")!
+      .disabled,
+  ).toBe(true);
+  await act(async () =>
+    root.render(createElement(DeliverySettings, { controller })),
+  );
+  expect(
+    host.querySelector<HTMLButtonElement>("#setting-assistance-receive_files")!
+      .disabled,
+  ).toBe(false);
+  expect(host.querySelector("#setting-assistance-enabled")).toBeNull();
+  expect(host.querySelector("details")!.open).toBe(false);
+});
+
+it("refreshes cost after a stale temporary exception without granting on another network", async () => {
+  mocks.status.mockResolvedValueOnce({
+    network_cost: "restricted",
+    paused: true,
+    override_enabled: false,
+  });
+  mocks.override.mockRejectedValueOnce(new Error("network changed"));
+  await act(async () =>
+    root.render(createElement(AssistanceSettings, { controller })),
+  );
+  const button = (label: string) =>
+    Array.from(host.querySelectorAll("button")).find(
+      (b) => b.textContent === label,
+    )!;
+  await act(async () => button("members.fileSharingAllow").click());
+  expect(mocks.override).toHaveBeenCalledWith("alice", "restricted", true);
+  await act(async () => button("common.retry").click());
+  expect(mocks.status).toHaveBeenCalledTimes(2);
+  expect(mocks.override).toHaveBeenCalledTimes(1);
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(button("members.fileSharingAllow")).toBeUndefined();
 });

@@ -107,6 +107,7 @@ pub(super) struct Policy {
     privacy_generation: u64,
     pending: [u8; 32],
     pub(super) network_paused: bool,
+    pub(super) share_messages: bool,
     pub(super) sibling: bool,
     device_policy: u64,
 }
@@ -1214,6 +1215,7 @@ impl GuardedSyncStore<'_> {
         Ok(Policy {
             privacy_generation: self.node.privacy.generation.load(Ordering::SeqCst),
             pending: crate::eventlog::sync::fingerprint(self.pending_ids(conversation)),
+            share_messages: self.node.network_assistance().shares_messages(),
             network_paused: self.node.group_file_sharing_status().paused,
             sibling: self.node.certified_sibling(&self.peer),
             device_policy: self.node.device_sync_policy_snapshot().1,
@@ -1224,6 +1226,7 @@ impl GuardedSyncStore<'_> {
             && crate::eventlog::sync::fingerprint(self.pending_ids(conversation)) == policy.pending
             && self.node.device_sync_policy_snapshot().1 == policy.device_policy
             && self.node.certified_sibling(&self.peer) == policy.sibling
+            && self.node.network_assistance().shares_messages() == policy.share_messages
             && self.node.group_file_sharing_status().paused == policy.network_paused
     }
     fn network_observation(&self, conversation: &ConversationId) -> Result<Observation, LogError> {

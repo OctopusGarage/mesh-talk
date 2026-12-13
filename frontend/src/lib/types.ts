@@ -425,6 +425,15 @@ import type { ChatLayout } from "./chatLayout";
 
 export type VoiceRelay = "off" | "auto" | "always";
 
+export interface NetworkAssistance {
+  enabled: boolean;
+  messages: boolean;
+  files: boolean;
+  metered_files: boolean;
+  receive_messages: boolean;
+  receive_files: boolean;
+  receive_calls: boolean;
+}
 export interface AppSettings extends Partial<ChatLayout> {
   /** Account-owned device preferences; never synchronized to linked devices. */
   screenshot_shortcuts?: import("./screenshotShortcuts").ScreenshotShortcuts;
@@ -445,6 +454,7 @@ export interface AppSettings extends Partial<ChatLayout> {
   /** Voice/video calls (experimental, 1:1, LAN-only). Default off; opt-in via Settings. */
   calls_enabled: boolean;
   voice_relay?: VoiceRelay;
+  assistance?: NetworkAssistance;
   /** Use an available LAN post-office relay for offline delivery. */
   post_office_enabled: boolean;
   post_office_send_enabled: boolean;
