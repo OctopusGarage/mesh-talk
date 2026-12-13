@@ -3,6 +3,14 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Size macOS test partitions by measured work and shared capacity
+
+Use per-case durations and the pinned Nextest partitioner to compare the
+slowest partition, including dispatch delays and setup. Leave capacity for
+overlapping native jobs when doing so also improves the balance of the
+complete test inventory. Keep the required collector and verify every
+receipt as described in [CI maintenance](ci-maintenance.md).
+
 ## Measure Linux build capacity before reclaiming SDKs
 
 For workspace, ASan and native UI producers, skip SDK removal when the hosted

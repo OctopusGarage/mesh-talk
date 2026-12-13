@@ -781,6 +781,8 @@ test("macOS archives start independently and retain the complete native Host own
   assert.ok(toolInstall < native.indexOf("scripts/ci/macos-remaining-cli.test.mjs"));
   assert.equal((ci.match(/scripts\/ci\/macos-remaining-cli.test.mjs/gu) ?? []).length, 1);
   assert.match(consumers, /^    needs: \[scope, macos-remaining-build\]$/mu);
+  assert.ok(consumers.includes("macOS remaining tests (${{ matrix.shard }}/" + macShards.length + ")"));
+  assert.doesNotMatch(collector, /MESH_MACOS_SHARD_5_ATTEMPT|macos-remaining-results-5/u);
   const shardList = macShards.join(", ");
   assert.match(consumers, new RegExp(`fail-fast: false[\\s\\S]*shard: \\[${shardList}\\]`, "u"));
   for (const block of [producer, consumers]) {
@@ -792,7 +794,7 @@ test("macOS archives start independently and retain the complete native Host own
     assert.match(block, /CARGO_INCREMENTAL: '0'/u);
     assert.doesNotMatch(block, /CARGO_TARGET_DIR|RUSTFLAGS/u);
   }
-  assert.match(producer, /produce-macos-remaining "\$RUNNER_TEMP\/macos-remaining-archive" --github-output/u);
+  assert.match(producer, /\/usr\/bin\/time -l node scripts\/ci\/windows-coverage\.mjs produce-macos-remaining "\$RUNNER_TEMP\/macos-remaining-archive" --github-output/u);
   for (const output of ["rustVersion", "manifestSha256", "archiveSha256"]) assert.ok(producer.includes(`${output}: \${{ steps.archive.outputs.${output} }}`));
   assert.ok(consumers.includes("toolchain: ${{ needs.macos-remaining-build.outputs.rustVersion }}"));
   assert.match(consumers, /RUST_TEST_THREADS: '4'/u);
@@ -847,7 +849,6 @@ test("macOS partial rerun gate accepts abandoned aggregate only with resolved sh
     MESH_MACOS_SHARD_2_ATTEMPT: "1",
     MESH_MACOS_SHARD_3_ATTEMPT: "2",
     MESH_MACOS_SHARD_4_ATTEMPT: "2",
-    MESH_MACOS_SHARD_5_ATTEMPT: "2",
   };
   assert.equal(spawnSync("bash", ["-e", "-c", command], { env: base }).status, 0);
   for (const status of ["failure", "cancelled", "skipped", "unknown", ""]) {
@@ -858,7 +859,6 @@ test("macOS partial rerun gate accepts abandoned aggregate only with resolved sh
     "MESH_MACOS_SHARD_2_ATTEMPT",
     "MESH_MACOS_SHARD_3_ATTEMPT",
     "MESH_MACOS_SHARD_4_ATTEMPT",
-    "MESH_MACOS_SHARD_5_ATTEMPT",
   ]) {
     assert.notEqual(spawnSync("bash", ["-e", "-c", command], { env: { ...base, [variable]: "0" } }).status, 0, `${variable}=0`);
   }
