@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.4.8
+
+### Files and media
+
+- For files and folders sent in direct messages, you can see which devices
+  accepted or declined the transfer. A post office holding an attachment for
+  an offline recipient is shown separately from confirmed delivery. Older
+  clients may provide less detail.
+- Preview supported images and start playing supported videos while an
+  accepted encrypted transfer is still downloading. You can still save the
+  full file if a preview is unavailable.
+- Encryption stays on by default. You can choose unencrypted transfer for
+  one file or folder at a time. Use it only for public data because network
+  observers and post offices may see contents and names inside folders.
+- Upgrading now preserves access to older queued file cards without
+  rewriting the outbox.
+
+### Calls and chat
+
+- Voice and video calls can connect across separate networks through
+  configured post offices. Call connectivity depends on the available relay
+  paths and device media support. Direct calls now appear in call history.
+- The camera menu groups choosing a photo and taking one. Camera controls
+  distinguish Desk View on supported Macs. Voice messages are next to Send.
+- Improved post-office discovery across routed networks and recovery from
+  stale desktop profile locks.
+
 ## 0.4.7
 
 - During history sync, a channel invitation can now be accepted when its prerequisite
