@@ -79,3 +79,18 @@ it("bounds completed upload records without evicting a live transfer", () => {
   ).toBeLessThanOrEqual(1024);
   expect(useTransfers.getState().transfers.live?.delivered).toBeFalsy();
 });
+
+it("upgrades a legacy card receipt once and never downgrades confirmed content", () => {
+  const apply = useTransfers.getState().applyUploadStatus;
+  const offer = { done: 0, total: 0, delivered: true, offerOnly: true };
+  apply("file", offer);
+  const initial = useTransfers.getState();
+  apply("file", offer);
+  expect(useTransfers.getState()).toBe(initial);
+  apply("file", { done: 9, total: 9, delivered: true });
+  const confirmed = useTransfers.getState();
+  expect(confirmed.transfers.file.offerOnly).toBeUndefined();
+  expect(confirmed.transfers.file.done).toBe(9);
+  apply("file", offer);
+  expect(useTransfers.getState()).toBe(confirmed);
+});

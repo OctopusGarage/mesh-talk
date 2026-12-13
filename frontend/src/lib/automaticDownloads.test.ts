@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/api", () => ({ chat: { saveFileToDir: mocks.save } }));
 vi.mock("@/lib/download", () => ({ effectiveDownloadDir: mocks.dir }));
 vi.mock("@/lib/savedDownloads", () => ({
+  manualRecovery: () => false,
   installDownloadPaths: vi.fn(),
   clearDownloadPaths: vi.fn(),
   rememberSavedDownloadForOwner: mocks.remember,

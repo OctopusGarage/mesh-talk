@@ -167,8 +167,9 @@ it("prefers the built-in camera and opens Continuity Camera only after selection
       ?.getAttribute("aria-pressed"),
   ).toBe("true");
   expect(
-    document.querySelector('[data-testid="camera-device-external"]')
-      ?.textContent,
+    document
+      .querySelector('[data-testid="camera-device-external"]')
+      ?.getAttribute("aria-label"),
   ).toContain("Camera 2");
   expect(
     document.querySelector('[data-testid="camera-device-continuity"]'),
@@ -393,3 +394,50 @@ it("discards a late encoded photo after the dialog closes", async () => {
   expect(stop).toHaveBeenCalledOnce();
   expect(document.querySelector('[data-testid="camera-photo"]')).toBeNull();
 });
+
+it.each(["Labali Desk View Camera", "iPhone Desk View Camera", "桌上视角相机"])(
+  "distinguishes %s from the standard and built-in cameras without shortening names",
+  async (label) => {
+    const longName = "Labali Camera with a very long custom device name";
+    enumerateDevices.mockResolvedValue([
+      cameraDevice("builtin", "FaceTime HD Camera"),
+      cameraDevice("desk", label),
+      cameraDevice("normal", longName),
+    ]);
+    getUserMedia
+      .mockResolvedValueOnce(stream("builtin"))
+      .mockResolvedValueOnce(stream("desk"));
+    await render();
+    const icons = new Set<string | null>();
+    for (const [kind, name, hint] of [
+      ["builtin", "FaceTime HD Camera", "Built-in"],
+      ["desk", label, "Show your desk from above"],
+      ["external", longName, "Standard camera view"],
+    ]) {
+      const button = document.querySelector<HTMLButtonElement>(
+        `[data-testid="camera-device-${kind}"]`,
+      )!;
+      expect(button.textContent).toBe("");
+      expect(button.getAttribute("aria-label")).toBe(name);
+      expect(
+        document.getElementById(button.getAttribute("aria-describedby")!)
+          ?.textContent,
+      ).toContain(hint);
+      expect(button.nextElementSibling?.textContent).toContain(name);
+      icons.add(button.querySelector("svg")!.getAttribute("class"));
+    }
+    expect(icons.size).toBe(3);
+    await click("camera-device-desk");
+    expect(getUserMedia).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        audio: false,
+        video: expect.objectContaining({ deviceId: { exact: "desk" } }),
+      }),
+    );
+    expect(
+      document
+        .querySelector('[data-testid="camera-device-desk"]')
+        ?.getAttribute("aria-pressed"),
+    ).toBe("true");
+  },
+);

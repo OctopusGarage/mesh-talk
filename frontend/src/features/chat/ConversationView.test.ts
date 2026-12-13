@@ -252,6 +252,7 @@ beforeEach(async () => {
     pending: {},
   });
   chatState.active = null;
+  chatState.messages = {};
   chatState.groupOperations = {};
   chatState.accounts = [];
   chatState.channels = [];
@@ -440,3 +441,36 @@ it.each(["file", "reaction", "recall"] as const)(
     expect(html).not.toContain("The account action completed");
   },
 );
+
+it("keeps pending group uploads separate without revealing protected names or counting failures", () => {
+  chatState.active = { kind: "channel", id: "group", name: "Group" };
+  chatState.channels = [
+    { channel_id: "group", owner: "local", name: "Group", member_count: 3 },
+  ];
+  const photo = {
+    id: null,
+    fromMe: true,
+    pending: true,
+    file: { name: "photo.jpg" },
+    wallClock: 1000,
+  };
+  chatState.messages = {
+    "channel:group": [
+      { ...photo, clientId: "first" },
+      { ...photo, clientId: "second" },
+      {
+        ...photo,
+        clientId: "private",
+        protection: {},
+        file: { name: "private.jpg" },
+      },
+      { ...photo, clientId: "failed", failed: true },
+      { ...photo, clientId: "committed", id: "event" },
+    ],
+  };
+  const html = renderToStaticMarkup(createElement(ConversationView));
+  expect(html.match(/data-testid="group-upload"/g)).toHaveLength(3);
+  expect(html.match(/photo.jpg/g)).toHaveLength(2);
+  expect(html).not.toContain("private.jpg");
+  expect(html).toContain(i18n.t("protectedMessage.label"));
+});

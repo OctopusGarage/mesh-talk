@@ -19,6 +19,10 @@ pub struct DiagPeerInfo {
     /// Whole seconds since this peer was last heard from.
     pub last_seen_secs: u64,
     pub routed_latency: Option<DiagRoutedLatency>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relay: Option<mesh_talk_core::node::RelayDiagnostics>,
+    pub via_office: bool,
+    pub origin_hops: Option<u8>,
 }
 
 #[derive(Serialize)]
@@ -65,6 +69,16 @@ pub async fn diag_get_peers(
                     age_secs: age.as_secs(),
                 });
             DiagPeerInfo {
+                relay: rt.relay_diagnostics(&p),
+                via_office: p
+                    .routes
+                    .iter()
+                    .any(|r| r.addr == p.addr && r.source == RouteSource::PostOffice),
+                origin_hops: p
+                    .presence_routes(now)
+                    .filter(|(r, _, _)| r.addr == p.addr && r.source == RouteSource::PostOffice)
+                    .filter_map(|(r, _, _)| r.origin_hops)
+                    .min(),
                 user_id: p.public.user_id(),
                 name: p.name,
                 ip: p.addr.ip().to_string(),
@@ -430,11 +444,13 @@ mod tests {
         .await
         .unwrap();
         let discovered = diag_get_peers(state.clone()).await.unwrap();
-        assert!(
-            discovered
-                .iter()
-                .any(|peer| peer.name == "Remote Diagnostics")
-        );
+        let direct = discovered
+            .iter()
+            .find(|peer| peer.name == "Remote Diagnostics")
+            .unwrap();
+        assert!(!direct.via_office);
+        assert!(direct.origin_hops.is_none());
+        assert!(serde_json::to_value(direct).unwrap().get("relay").is_none());
         assert_eq!(
             serde_json::to_value(
                 super::super::get_presence(state.clone(), None)

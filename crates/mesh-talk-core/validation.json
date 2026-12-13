@@ -152,6 +152,10 @@
         "guide": "docs/ARCHITECTURE.md#device-local-attachment-exports",
         "invariants": [
           {
+            "name": "Recovery retires only the missing export receipt and preserves consent. A retained source can supply bytes again after completion.",
+            "reference": "docs/ARCHITECTURE.md#device-local-attachment-exports"
+          },
+          {
             "name": "An interrupted manual export restores a receipt only for its verified publication. Recovery preserves the selected destination and keeps transfer inputs until the receipt commits. Owner and device changes isolate queued work and receipts.",
             "reference": "docs/ARCHITECTURE.md#device-local-attachment-exports"
           },
@@ -1750,6 +1754,7 @@
         }
       ],
       "escalation": [
+        "On Linux exercise fallback_sweep_leaves_linux_routed_sender_independent and verify that routed discovery remains usable while a sparse subnet sweep encounters send backpressure.",
         "Discovery fixture completion requires this invocation's nonce and exact endpoint plus an actually accepted device/account binding, not a warm cached row alone. Preserve its original deadline and probe cadence/count. Run real warm-cache stopped-target/restart controls and UDP witness acceptance/rejection, bound, instance isolation, disabled formatting and joined listener retirement. Explicit-endpoint fixtures retire three named ambient producers before first poll through their participant owner, retaining real listener/public-policy/certificates/TCP/delivery. Verify normal-startup rejection, zero first polls, all actual joins and cleanup-before-failure reporting; production still launches all four tasks. Test-only traces remain opt-in; fixture isolation does not resolve production socket pressure or establish an unobserved historical cause. See docs/ci-maintenance.md.",
         "Public core API, crypto, wire or persisted storage changes require affected consumer review and focused loopback/restart or compatibility evidence; development library selectors do not certify integration or native acceptance.",
         "Pinned gateway queries must recover when another loopback client consumes the existing per-source UDP reply quota. Preserve the absolute four-second deadline, at most four datagrams, exact endpoint and signed pinned-identity validation, and cancellation ownership. Run the real responder quota regression and existing gateway lifecycle/security tests; repeat bridge_cross_lan and channel_peer_recovery against the production CLI."
@@ -1980,6 +1985,7 @@
         }
       ],
       "escalation": [
+        "Relay capacity changes must exercise full_attachment_budget_recovers_before_another_append and plain_reservations_reduce_space_without_creating_futile_retirements. Verify read-only capacity queries, bounded retirement across restart, and successful recipient export on a previously full relay.",
         "Run the ignored large_encrypted_group_file_recovers_from_short_custody_after_sender_stops loopback test when changing short attachment custody or its federation horizon. The fixture uses a production-sized body and two indexed relays.",
         "Validate the append-tail comparison against full fallback, same-key legacy peers, divergent or retired proofs, paged transfer and a populated 512-mailbox single arrival. Measure SQLite row changes and write commits for both federated and local-only arrivals.",
         "Run postoffice::federation::indexed::reusable::tests:: and node::bridge_client::tests:: for negotiated relay transport. Connection reuse must demonstrate multiple completed rounds on one authenticated TCP connection, bounded idle retention, retirement after failures, and interoperability with one-shot peers. Federation continuation cadence changes require cargo test -p mesh-talk-core --bin mesh-talk-node federation_runtime:: in addition to library metadata, paging and admission regressions. CLI scheduling and test-observer seam changes also require the Unix indexed_relay_cli integration target, including its architecture assertion. That assertion must isolate the explicit test module rather than truncate at an inline cfg(test) attribute. The notification fixture must observe initial empty-round quiescence, disable fallback only for its invocation and require a new dirty turn, full batch, drained continuation and all twenty exact IDs; removing mail-change scheduling must fail. Mixed indexed/legacy TCP fixtures preserve both complete 1501-event inventories and both directions under one shared sixty-second exchange watchdog after durable preparation; retain phase timing, durable Have assertions and joined server cleanup before profile release.",
@@ -3140,6 +3146,9 @@
     {
       "id": "core-group-file-relay",
       "paths": [
+        "crates/mesh-talk-core/src/file/directory.rs",
+        "crates/mesh-talk-core/src/node/account_group/operations/file_preparation.rs",
+        "crates/mesh-talk-core/src/node/account_sync/selection_tests.rs",
         "crates/mesh-talk-core/src/node/group_file_delivery.rs",
         "crates/mesh-talk-core/src/node/group_file_authorization_tests.rs",
         "crates/mesh-talk-core/src/node/group_file_delivery_tests.rs",
@@ -3162,6 +3171,8 @@
         "crates/mesh-talk-core/src/node/session/raw_file/parallel.rs",
         "crates/mesh-talk-core/src/transport/plain_file.rs",
         "crates/mesh-talk-core/src/transport/plain_file/windows.rs",
+        "crates/mesh-talk-core/src/storage/space.rs",
+        "crates/mesh-talk-core/src/postoffice/plain_custody.rs",
         "crates/mesh-talk-core/src/node/raw_receive_store.rs",
         "crates/mesh-talk-core/src/node/privacy_sync/network/linear_file.rs",
         "crates/mesh-talk-core/src/node/participant_runtime.rs",
@@ -3189,9 +3200,14 @@
             "download_priority_snapshot_includes_new_requests_without_rotating_tickets",
             "download_demand_pages_do_not_skip_tickets_in_a_coalesced_burst",
             "successive_small_attachments_advance_and_resume_yielded_bulk",
+            "storage::space::tests::",
+            "postoffice::plain_custody::tests::",
+            "largest_snapshot_partial_offer_fits_one_control_frame",
             "node::raw_receive_store::tests::",
             "node::files::export_publication_tests::",
             "corrupt_plain_export_requeues_download_without_overwriting_destination",
+            "account_plain_",
+            "file::directory::tests::",
             "checkpoint_window_tracks_measured_rate_with_legacy_bounds",
             "large_plain_custody_grants_expire_after_three_days",
             "private_file_restart_reconnects_after_a_partial_chunk_round_timeout",
@@ -3208,6 +3224,8 @@
             "indexed_file_payload_tests",
             "node::delivery_runtime_tests::accepted_channel_file_sidecar_failure_recovers_same_identity_and_protection",
             "node::delivery_runtime_tests::channel_file_authorization_rejects_before_staging_or_wal_acceptance",
+            "node::delivery_runtime_tests::private_attachment_receipts_isolate_devices_and_exact_card",
+            "node::delivery_runtime_tests::file_post_office_waits_for_recipient_consent_after_early_card_ack",
             "node::delivery_runtime_tests::consented_file_chunks_fall_back_to_live_relay_before_recipient_reconnects",
             "node::opaque_relay::",
             "retained_relay_file_exchange_rechecks_signed_consent_and_relay_role",
@@ -3718,6 +3736,12 @@
     {
       "id": "core-large-directory-enqueue",
       "paths": [
+        "crates/mesh-talk-core/src/node/serving/progressive.rs",
+        "crates/mesh-talk-core/src/node/serving.rs",
+        "crates/mesh-talk-core/src/node/session.rs",
+        "crates/mesh-talk-core/src/node/media_store.rs",
+        "crates/mesh-talk-core/src/node/privacy_sync.rs",
+        "crates/mesh-talk-core/src/node/account_group/operations/file_preparation.rs",
         "crates/mesh-talk-core/tests/large_directory_enqueue.rs",
         "crates/mesh-talk-core/src/eventlog/repository/attachment_payload.rs",
         "crates/mesh-talk-core/src/node/session/linear_file.rs",
@@ -3730,6 +3754,10 @@
         {
           "package": "mesh-talk-core",
           "filters": [
+            "node::serving::progressive::tests::",
+            "encrypted_media_",
+            "protected_image_loopback_retains_policy_and_blocks_ordinary_receive_reads",
+            "media_lands_in_durable_store_survives_prune_and_restart",
             "node::delivery_runtime_tests::large_manifest_uses_compact_wire_format_before_staging_chunks",
             "large_file_range_resumes_verified_export_over_loopback",
             "reordered_page_releases_only_contiguous_chunks",
@@ -3755,6 +3783,10 @@
         "summary": "Stage a real 110 MiB directory and persist its exact enqueued compact V4 manifest without exceeding the event frame limit.",
         "guide": "docs/testing-feedback-loop.md#ci-ownership-and-browser-sharding",
         "invariants": [
+          {
+            "name": "Encrypted media resumes from an authorized original prefix, verifies automatic image headers before batching and avoids a second media copy for oversized file cards.",
+            "reference": "docs/attachment-transfer.md#chat-images-and-video"
+          },
           {
             "name": "The returned event ID resolves in the persisted event log after the writer stops; recipient decryption yields V4 with the matching file conversation, directory name/MIME and more than 2,000 chunks.",
             "reference": "docs/testing-feedback-loop.md#ci-ownership-and-browser-sharding"

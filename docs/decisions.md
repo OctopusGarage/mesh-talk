@@ -11,6 +11,65 @@ relay envelope can be opened after compromise of the recipient device key.
 Keep four-device WebRTC meetings available for mixed versions. See the
 [media contract](network-design-reference.md#f-calls-live-signaling-and-separate-media).
 
+## Size macOS test partitions by measured work and shared capacity
+
+Use per-case durations and the pinned Nextest partitioner to compare the
+slowest partition, including dispatch delays and setup. Leave capacity for
+overlapping native jobs when doing so also improves the balance of the
+complete test inventory. Keep the required collector and verify every
+receipt as described in [CI maintenance](ci-maintenance.md).
+
+## Measure Linux build capacity before reclaiming SDKs
+
+For workspace, ASan and native UI producers, skip SDK removal when the hosted
+image already has ample free space. Keep reporting actual capacity before
+cache restoration and retain cleanup on smaller images. Release and mutation
+jobs keep their existing policy. See [CI maintenance](ci-maintenance.md).
+
+## Isolate Linux subnet sweeps from routed discovery
+
+Unresolved neighbours can fill the UDP send queue before a routed query can
+leave the host. The bounded fallback sweep owns a temporary Linux sender.
+Keep routed queries on the listener so nonce replies retain their return path.
+
+## Show attachment outcomes per destination device
+
+Use the outbox and consent records for direct device rows and the existing
+signed member controls for groups. Show a shared decision only when the
+destinations agree. Keep local observation time separate from remote action
+time and post-office custody separate from receipt. See
+[attachment transfer](attachment-transfer.md).
+
+## Keep attachment admission live at the relay soft limit
+
+Use the existing indexed maintenance transaction to detect a full attachment
+budget and restore headroom. Waiting for a rejected event at the hard envelope
+can strand clients that honor an earlier capacity refusal. A capacity query
+never schedules eviction. See [relay storage](ARCHITECTURE.md).
+
+## Diagnose relay paths at the authenticated endpoint
+
+Keep the requested address for retry and protocol negotiation. Use the winning
+socket for directory introductions and gateway provenance, including pooled
+fallbacks. The client can inspect a nested hint without adding a relay to its
+roster. Keep observations in the existing scheduler for the current session.
+See [relay route diagnostics](network-design-reference.md#relay-route-diagnostics).
+
+## Bind a gateway port to the directory connection
+
+Only a direct directory endpoint supplies the host for an advertised proxy
+port. A gateway can forward a directory connection without forwarding the
+responder's other ports. Keep member introductions from such responses and
+ignore the nested proxy hint. See [network design](network-design-reference.md).
+
+## Preserve both delivery file card layouts
+
+The native delivery store reads historical encrypted file cards and cards
+carrying an explicit transfer mode from the same outbox and transaction
+journal. The authenticated frame ends at the card. Require an exact, unique
+layout match and preserve current writes. Future additions need a distinct
+record tag. See [stored data compatibility](ai-coding-reliability.md#stored-data-compatibility-and-recovery).
+
 ## Ring the account and select one answering device
 
 Fan out one call invitation to the account’s known live device routes. The
@@ -70,6 +129,13 @@ workflow and its time to rerun even when the final attempt succeeds. Use the
 [timing report](testing-feedback-loop.md) to evaluate changes against actual
 time to green. The [CI maintenance guide](ci-maintenance.md) owns failure triage.
 
+## Keep first-pass Rust evidence independent across platforms
+
+A retry on another platform may leave successful jobs in the final run under
+new IDs. Preserve those results only after the final candidate gate and the
+[original execution checks](pr-merge-flow.md) establish that the platform and
+its shared inputs never reran. Missing proof selects fresh verification.
+
 ## Reuse Linux workspace archives on partial CI reruns
 
 A Linux test shard can rerun against the successful producer from the same source
@@ -117,6 +183,10 @@ owns selection, provenance and acceptance.
 
 Use the composer’s existing tools control for protected messages and expiry.
 Show active choices beside the draft so they can be reviewed before sending.
+Keep the microphone beside Send and group picture selection and capture under
+Camera. The paperclip selects a file or folder. Explain both [transfer modes](attachment-transfer.md#payload-modes)
+before opening the native picker, which can submit immediately. A less private
+choice must never become the default for the next attachment.
 Expose confirmed member copy counts in the group message’s status details.
 The [channel guide](help/topics/channels.md#understand-message-copy-status)
 describes member and post-office custody.
@@ -653,7 +723,11 @@ The device participating in a direct call checkpoints a private account document
 
 ## Large attachment transfer and retention
 
-Ordinary file and folder transfers accept up to 64 GiB of encoded payload.
+Ordinary file and folder transfers accept up to 118 GiB of encoded payload.
+The bound follows the current 60 KiB MRF1 control frame. With 1 KiB
+reserved for headers and snapshot expansion, 59 KiB of bitmap can describe
+118 GiB at 256 KiB per chunk. A larger envelope needs paged availability
+and bounded index construction. Post-office quotas stay independent.
 Both endpoints check the declaration before accepting chunk work. Above the
 200,000-ID legacy inventory, a compatible original sender can serve signed
 chunks in sequence from the receiver's durable prefix. This avoids building
@@ -666,6 +740,19 @@ Index it only after syncing the extent. This preserves signed chunk identity
 and restartable delivery while keeping attachment-sized BLOBs out of SQLite
 and its WAL. Keep existing inline records readable and reclaim large completed
 downloads in bounded transactions. See [attachment storage](ARCHITECTURE.md#device-local-attachment-exports).
+
+Group uploads without an event ID show progress above the composer. Only
+history events and actionable failures belong in the attachment timeline.
+Keep each send distinct by client ID while awaiting its operation result.
+This also applies to photos and folders regardless of transfer mode.
+
+On the sending device, prefer revealing the original over exporting another
+copy. Original locations belong to the [local attachment projection](ARCHITECTURE.md#device-local-attachment-exports).
+An original may have been edited since sending. Its location and the saved
+destination of the sent snapshot are independent. Never match by filename.
+Recover missing exports only on user request, using retained content or
+existing authorized download sources. Never read a sender’s original path
+as a fallback for a completed transfer.
 
 Post-office custody for attachments above 64 MiB expires three days from the
 signed file offer, capped by any earlier message expiry. Plaintext custody uses
@@ -755,8 +842,17 @@ For ordinary encrypted attachments, amortize storage sync and round trips
 within the existing signed-chunk format. Direct sends prefer the negotiated
 original-author page on eligible transfers and retain the existing reconciliation
 fallback. Push and pull share the [receive-window contract](performance-requirements.md#outgoing-file-preparation)
-with the native attachment repository. Transfers with special visibility or
-media checks retain per-event admission.
+with the native attachment repository. Ordinary encrypted media can share
+ordered pages after the required first-image check. Retain per-event checks
+for special visibility, protected images and sticker aliases. Choose the
+[storage kind](attachment-transfer.md#chat-images-and-video) before signing a
+new offer so over-budget inline previews do not create a second media copy.
+Preserve the original digest on retries of existing group operations.
+
+Keep [partial media reads](attachment-transfer.md#preview-an-incomplete-attachment)
+ephemeral. Only the original author supplies an independent image derivative.
+Video decoders can seek using original-author signed chunks from permitted
+replicas. No preview can establish custody, completion or a verified export.
 
 Group relay dispatch settles the captured request on the first verified custody
 success and cancels alternative exchanges. Deadline ownership stays with the

@@ -26,6 +26,10 @@ test("an incomplete attachment shows progress and cannot be saved from chat or t
         return (args.fileConvs as string[]).map((file_conv) => ({
           file_conv,
           done: win.__transferReady ? 4 : 2,
+          consent: "accepted",
+          receive_space_shortfall: document.body.dataset.lowSpace
+            ? 1048577
+            : undefined,
           total: 4,
           ready: win.__transferReady,
           transfer_mode: "plainTcp",
@@ -82,6 +86,39 @@ test("an incomplete attachment shows progress and cannot be saved from chat or t
   await expect(bubble.getByTestId("file-custody-deadline")).toContainText(
     "still supply the file",
   );
+
+  const setLowSpace = (low: boolean) =>
+    page.evaluate(async (low) => {
+      const host = window as unknown as {
+        __transferReady: boolean;
+        __TAURI_INTERNALS__: {
+          invoke(cmd: string, args: Record<string, unknown>): Promise<unknown>;
+        };
+        __mockEmit(event: string, payload: unknown): void;
+      };
+      if (low) document.body.dataset.lowSpace = "yes";
+      else delete document.body.dataset.lowSpace;
+
+      const identity = await host.__TAURI_INTERNALS__.invoke(
+        "owner_node_identity",
+        { owner: "u_self" },
+      );
+      host.__mockEmit("node-state-changed", {
+        ...(identity as Record<string, unknown>),
+        kind: "files",
+      });
+    }, low);
+  await setLowSpace(true);
+  const warning = bubble.getByTestId("receive-space");
+  await expect(warning).toContainText("50%");
+  await expect(warning).toContainText("2 MiB");
+  await expect(bubble.getByRole("progressbar")).toHaveCount(0);
+  await setLowSpace(false);
+  await expect(bubble.getByRole("progressbar")).toHaveAttribute(
+    "aria-valuenow",
+    "50",
+  );
+  await expect(warning).toHaveCount(0);
 
   await page.getByTestId("conversation-history-trigger").click();
   const history = page.getByTestId("conversation-history-dialog");

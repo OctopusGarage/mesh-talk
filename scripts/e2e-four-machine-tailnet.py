@@ -350,7 +350,8 @@ def run():
 
             _, a_tailnet_ip = TAILNET.tailscale_status()
             b_tailnet_ip = windows(
-                "& 'D:\\Tailscale\\tailscale.exe' ip -4"
+                r"$ts = Get-Command tailscale.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; "
+                r"if ($ts) { & $ts.Source ip -4 } else { & 'D:\Tailscale\tailscale.exe' ip -4 }"
             ).splitlines()[-1].strip()
             if not b_tailnet_ip.startswith("100."):
                 raise AssertionError("Windows has no usable Tailscale IPv4 address")

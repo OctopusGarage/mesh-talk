@@ -193,3 +193,31 @@ it("limits image progress motion to a reduced-motion-aware stroke transition", (
   expect(html).toContain("motion-reduce:transition-none");
   expect(html).not.toContain("animate-");
 });
+
+it("shows one space warning with saved progress, clears it on recovery and avoids false pauses", () => {
+  const status: FileStatus = {
+    ...receiving(3, 4),
+    consent: "accepted",
+    receive_space_shortfall: 16 * 1024 * 1024,
+  };
+  for (const html of [render(status), renderImage(status)]) {
+    expect(html).toContain("Download paused");
+    expect(html).toContain("75%");
+    expect(html).toContain("16 MiB");
+    expect(html).toContain("resume automatically");
+    expect(html).not.toContain('role="progressbar"');
+  }
+  const pending = render({ ...status, consent: "pending" });
+  expect(pending).toContain("then choose Receive");
+  expect(pending).not.toContain("resume automatically");
+  expect(render({ ...status, receive_space_shortfall: undefined })).toContain(
+    'role="progressbar"',
+  );
+  for (const next of [
+    { ...status, ready: true },
+    { ...status, consent: "declined" as const },
+    { ...status, unavailable: true },
+    { ...status, receive_space_shortfall: -1 },
+  ])
+    expect(render(next)).not.toContain("receive-space");
+});

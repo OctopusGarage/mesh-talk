@@ -13,6 +13,7 @@ import {
   clearDownloadPaths,
   rememberSavedDownloadForOwner,
   savedDownloadPath,
+  manualRecovery,
 } from "@/lib/savedDownloads";
 import { captureChatOwnership, useChat, type IncomingFile } from "@/store/chat";
 import {
@@ -136,6 +137,7 @@ export function startAutomaticDownloads() {
       const status = useFileAvailability.getState().statuses[fileConv];
       if (
         completed.has(fileConv) ||
+        manualRecovery(fileConv) ||
         savedDownloadPath(fileConv) ||
         (!resumable.has(fileConv) && status?.unavailable) ||
         (!resumable.has(fileConv) &&
@@ -301,7 +303,12 @@ export function startAutomaticDownloads() {
       .then(() => openDownloadProjection(lease.owner!))
       .then((value) => {
         if (!current()) return;
-        installDownloadPaths(lease.owner!, value.scope, value.paths);
+        installDownloadPaths(
+          lease.owner!,
+          value.scope,
+          value.paths,
+          value.originals,
+        );
         value.resumable.forEach((id) => resumable.add(id));
         for (const [id, origin] of lateReceipts)
           if (origin === value.scope) resumable.add(id);
