@@ -70,6 +70,8 @@ test("does not rerun when independent failures are present", () => {
 test("accepts only matching PR source constraints", () => {
   for (const extra of [
     { event: "push" },
+    { name: "Sanitizers" },
+    { path: ".github/workflows/sanitizers.yml" },
     { path: ".github/workflows/release.yml" },
     { run_attempt: 2 },
     { head_repository: { full_name: "fork/repo" } },
@@ -80,7 +82,7 @@ test("accepts only matching PR source constraints", () => {
 
 test("workflow is PR-scoped and writes only via recovery job", () => {
   const workflow = readFileSync(new URL("../../.github/workflows/pr-first-failure.yml", import.meta.url), "utf8");
-  assert.match(workflow, /workflow_run:\n    workflows: \[CI\]\n    types: \[completed\]\n    branches-ignore: \[main\]/);
+  assert.match(workflow, /workflow_run:\n    workflows: \[CI, Sanitizers\]\n    types: \[completed\]\n    branches-ignore: \[main\]/);
   assert.match(workflow, /github\.event\.workflow_run\.event == 'pull_request'/);
   assert.match(workflow, /github\.event\.workflow_run\.run_attempt == 1/);
   assert.match(workflow, /if: github\.run_attempt == 1 && needs\.inspect\.outputs\.job != ''/);
@@ -104,7 +106,7 @@ test("queued PR recovery requests only the still-open, current first attempt", {
       esac
     }
   `;
-  const source = { status: "completed", run_attempt: 1, pull_requests: [{ number: 445 }] };
+  const source = { status: "completed", event: "pull_request", head_sha: run.head_sha, run_attempt: 1, pull_requests: [{ number: 445 }] };
   const open = { state: "open", head: { sha: run.head_sha } };
   const execute = (result, pr) => {
     const child = spawnSync("bash", ["-eo", "pipefail", "-c", stub + script], {
@@ -116,10 +118,70 @@ test("queued PR recovery requests only the still-open, current first attempt", {
     return child.stdout.trim();
   };
   assert.equal(execute(source, open), "POST repos/example/repo/actions/jobs/60/rerun");
-  for (const change of [{ status: "in_progress" }, { run_attempt: 2 }, { pull_requests: [] },
+  for (const change of [{ event: "push" }, { head_sha: "b".repeat(40) }, { status: "in_progress" }, { run_attempt: 2 }, { pull_requests: [] },
     { pull_requests: [{ number: 445 }, { number: 446 }] }]) {
     assert.equal(execute({ ...source, ...change }, open), "");
   }
   assert.equal(execute(source, { ...open, state: "closed" }), "");
   assert.equal(execute(source, { ...open, head: { sha: "b".repeat(40) } }), "");
+});
+
+const disconnected = {
+  ...allocation,
+  name: "windows / Windows workspace tests (4/8)",
+  conclusion: "failure",
+  runner_id: 123,
+  runner_name: "GitHub Actions 123",
+  labels: ["windows-latest"],
+  steps: [
+    { name: "Set up job", status: "completed", conclusion: "success" },
+    { name: "Run validated serial shard and export partial coverage", status: "in_progress", conclusion: null },
+    { name: "Preserve inventory, execution receipt and coverage", status: "pending", conclusion: null },
+  ],
+};
+const lost = { ...annotation, path: ".github", message: "The hosted runner lost communication with the server. Anything in your workflow that terminates the runner process, starves it for CPU/Memory, or blocks its network access can cause this error." };
+const windowsSiblings = ["windows / Windows workspace build", ...archiveProfile("windows").partitions
+  .filter(i => i !== 4).map(i => `windows / Windows workspace tests (${i}/8)`)]
+  .map((name, index) => ({ ...allocation, name, id: 100 + index, conclusion: "success" }));
+
+test("Windows recovery requires isolated hosted loss during an unfinished shard with a successful archive and peers", () => {
+  const jobs = [disconnected, ...windowsSiblings];
+  assert.equal(inspect(jobs, [lost]).rerunJob, 60);
+  assert.equal(inspect([{ ...allocation, name: disconnected.name }, ...windowsSiblings]).rerunJob, 60);
+  for (const notes of [[], [annotation], [lost, lost], [{ ...lost, path: "test.rs" }], [{ ...lost, message: lost.message + " extra" }], [lost, { ...lost, annotation_level: "warning" }]]) {
+    assert.equal(inspect(jobs, notes).rerunJob, undefined);
+  }
+  for (const change of [
+    { runner_id: 0 }, { labels: ["self-hosted"] }, { conclusion: "cancelled" },
+    { name: "windows / Windows workspace tests (9/8)" },
+    { steps: [] }, { steps: disconnected.steps.slice(0, 1) },
+    { steps: disconnected.steps.map(s => s.status === "in_progress" ? { ...s, name: "Upload coverage" } : s) },
+    { steps: disconnected.steps.map(s => s.status === "completed" ? { ...s, conclusion: "failure" } : s) },
+    { steps: disconnected.steps.map(s => s.status === "in_progress" ? { ...s, status: "completed", conclusion: "failure" } : s) },
+  ]) assert.equal(inspect([{ ...disconnected, ...change }, ...windowsSiblings], [lost]).rerunJob, undefined);
+  assert.equal(inspect(jobs.slice(0, -1), [lost]).rerunJob, undefined);
+  assert.equal(inspect(jobs, [lost], { ...run, conclusion: "cancelled" }).rerunJob, undefined);
+});
+
+test("ASan recovery targets the producer only when no shard ran and the collector rejected missing upstream evidence", () => {
+  const source = { ...run, name: "Sanitizers", path: ".github/workflows/sanitizers.yml" };
+  const build = { ...disconnected, name: "Build ASan test archive", labels: ["ubuntu-latest"], steps: [
+    disconnected.steps[0],
+    { name: "Compile and seal the ASan core archive once", status: "in_progress", conclusion: null },
+    { name: "Preserve ASan build diagnostics", status: "pending", conclusion: null },
+  ] };
+  const scope = { ...allocation, id: 61, name: "scope", conclusion: "success" };
+  const shards = { ...allocation, id: 62, name: "ASan core shard (${{ matrix.shard }}/8)", conclusion: "skipped" };
+  const guard = { ...allocation, id: 63, name: "ASan + LeakSanitizer (core)", conclusion: "failure",
+    steps: [{ name: "Verify every actual shard and complete exact-source union", conclusion: "failure" }] };
+  const jobs = [build, scope, shards, guard];
+  assert.equal(inspect(jobs, [lost], source).rerunJob, 60);
+  assert.equal(inspect([{ ...allocation, name: build.name }, scope, shards, guard], [annotation], source).rerunJob, 60);
+  assert.equal(inspect(jobs, [lost]).rerunJob, undefined);
+  for (const invalid of [
+    [build, scope, guard], [build, scope, shards], [build, scope, { ...shards, conclusion: "success" }, guard],
+    [build, scope, shards, { ...guard, steps: [{ name: "Download evidence", conclusion: "failure" }] }],
+    [build, scope, shards, guard, { ...shards, id: 64, name: "ASan core shard (1/8)", conclusion: "failure" }],
+    [{ ...build, steps: [{ ...build.steps[1], status: "completed", conclusion: "failure" }] }, scope, shards, guard],
+  ]) assert.equal(inspect(invalid, [lost], source).rerunJob, undefined);
 });

@@ -3,7 +3,7 @@ run-name: PR first failure · ${{ github.event.workflow_run.name }} · ${{ githu
 
 on:
   workflow_run:
-    workflows: [CI]
+    workflows: [CI, Sanitizers]
     types: [completed]
     branches-ignore: [main]
 
@@ -57,10 +57,11 @@ jobs:
         run: |
           [[ "$JOB_ID" =~ ^[1-9][0-9]*$ && "$RUN_ID" =~ ^[1-9][0-9]*$ ]]
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
-          pr=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" --jq '
-            select(.status == "completed" and .run_attempt == 1 and (.pull_requests | length) == 1)
-            | .pull_requests[0].number')
-          if [[ ! "$pr" =~ ^[1-9][0-9]*$ ]]; then
+          association=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" --jq '
+            select(.status == "completed" and .run_attempt == 1 and .event == "pull_request" and (.pull_requests | length) == 1)
+            | [.pull_requests[0].number, .head_sha] | @tsv')
+          IFS=$'\t' read -r pr run_sha <<< "$association"
+          if [[ ! "$pr" =~ ^[1-9][0-9]*$ || "$run_sha" != "$SOURCE_SHA" ]]; then
             echo "Source run advanced or PR association is ambiguous. No request sent." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
