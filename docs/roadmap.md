@@ -4,6 +4,15 @@ This roadmap tracks product work still to be developed or evaluated. Current
 features and their operating contracts are documented in the
 [documentation hub](README.md).
 
+## Security and privacy
+
+Use the [security and privacy requirements](security-requirements.md) to
+evaluate address exposure to group members, relay-only delivery across all
+paths, and separate identities for different groups. Start by measuring what
+each observer can learn during discovery, messaging, file recovery and calls.
+Preserve serverless LAN use and define failure behavior before offering
+stricter modes. Anonymity remains a research goal.
+
 ## Network assistance and discovery follow-up
 
 Build on the [device controls](settings.md#network-preferences-and-effective-behavior).

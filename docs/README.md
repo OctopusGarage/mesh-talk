@@ -185,6 +185,7 @@ retains retired records without presenting them as current documentation.
 
 | Doc                                                                                     | What it covers                                                                                                       |
 | --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| [`docs/security-requirements.md`](security-requirements.md)                             | Proposed privacy guarantees, threat model, priorities and acceptance criteria for future work.                       |
 | [`SECURITY.md`](../SECURITY.md)                                                         | Vulnerability-reporting policy and supported versions.                                                               |
 | [`docs/ARCHITECTURE.md` § Security posture](ARCHITECTURE.md#8-security-posture-summary) | Crypto primitives, domain separation, forward secrecy, and known limitations by design.                              |
 | [`docs/evals/prompts/independent-review.md`](evals/prompts/independent-review.md)       | Clone-and-review steps plus a copyable English prompt for an evidence-based AI-assisted security and product review. |
