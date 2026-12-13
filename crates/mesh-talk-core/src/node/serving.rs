@@ -16,6 +16,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Semaphore;
 
 mod mailbox_watch;
+mod progressive;
 
 type ChunkClaims = std::sync::Mutex<std::collections::HashSet<(Author, u32)>>;
 type PendingChunks = std::sync::Mutex<
@@ -1026,6 +1027,15 @@ impl Node {
             _ => return, // peer error or idle past the timeout
         };
         if is_relay && !self.relay_allowed(channel.peer_identity()) {
+            return;
+        }
+        if first.starts_with(progressive::THUMBNAIL) {
+            let _ = tokio::time::timeout(SERVE_IDLE_TIMEOUT, async {
+                if let Some(bytes) = self.thumbnail_response(&store, &first).await {
+                    let _ = channel.send(&bytes).await;
+                }
+            })
+            .await;
             return;
         }
         if first == super::files::IMAGE_FRAME_PROBE {

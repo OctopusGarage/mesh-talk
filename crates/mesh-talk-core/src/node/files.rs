@@ -119,6 +119,31 @@ impl Write for ChecksumWriter<'_> {
     }
 }
 
+/// Only new encrypted sends choose a storage class. Existing signed offers
+/// keep their original kind for recovery, forwarding and export.
+pub(in crate::node) fn encrypted_send_kind(kind: FileKind, mime: &str, size: u64) -> FileKind {
+    if kind == FileKind::Media
+        && ((mime.starts_with("image/") && size > super::media_store::INLINE_IMAGE_LIMIT)
+            || (mime.starts_with("video/") && size > 50 * 1024 * 1024))
+    {
+        FileKind::File
+    } else {
+        kind
+    }
+}
+
+/// Both ends of an ordered page must agree on eligibility. Stickers have
+/// independent alias and content admission. Legacy offers keep reconciliation.
+pub(in crate::node) fn ordered_payload(m: &AnyManifest) -> bool {
+    m.transfer_mode().is_encrypted()
+        && m.protection().is_none()
+        && match m.kind() {
+            Some(FileKind::File) => true,
+            Some(FileKind::Media) => !crate::file::sticker::is_sticker_name(m.name()),
+            None => false,
+        }
+}
+
 pub(in crate::node) fn check_file_size(size: u64, kind: FileKind) -> Result<(), NodeError> {
     let limit = match kind {
         FileKind::File => MAX_FILE_SIZE,
@@ -1822,7 +1847,7 @@ impl Node {
             let plain = &buf[..n];
             if index == 0
                 && kind == FileKind::Media
-                && size <= 16 * 1024 * 1024
+                && size <= super::media_store::INLINE_IMAGE_LIMIT
                 && !crate::file::sticker::is_sticker_name(&name)
             {
                 image_dimensions = image_frame::display_dimensions(plain, &mime);
@@ -1985,7 +2010,6 @@ impl Node {
             .metadata()
             .map_err(|e| NodeError::File(format!("stat file: {e}")))?
             .len();
-        check_file_size(size, kind)?;
         let name = directory.as_ref().map_or_else(
             || {
                 path.file_name()
@@ -1995,6 +2019,9 @@ impl Node {
             |(name, _)| name.clone(),
         );
         let mime = directory.map_or_else(|| mime_from_name(&name), |(_, mime)| mime.to_string());
+
+        let kind = encrypted_send_kind(kind, &mime, size);
+        check_file_size(size, kind)?;
 
         // MFM3 carries one hash per chunk. Its existing positional wire format
         // must fit a sync frame, even when the declared file size is supported.
@@ -2051,7 +2078,7 @@ impl Node {
                     let plain = &buf[..n];
                     if index == 0
                         && kind == FileKind::Media
-                        && size <= 16 * 1024 * 1024
+                        && size <= super::media_store::INLINE_IMAGE_LIMIT
                         && !crate::file::sticker::is_sticker_name(&name)
                     {
                         image_dimensions = image_frame::display_dimensions(plain, &mime);
@@ -2132,10 +2159,7 @@ impl Node {
             delivery.remember_staged_chain(file_conv, staged_chain, &log)?;
         }
 
-        // MEDIA vs ATTACHMENT split (storage side) — now driven by the sender's INTENT, not
-        // the file extension: only a file sent via the media button is copied into the
-        // durable chat-media store (for the inline preview, surviving chunk prune + restart).
-        // An attachment keeps the chunks + manual-save flow even if it's an image/video.
+        // Only inline offers need a second encrypted copy after chunk retirement.
         if kind == FileKind::Media {
             // Best-effort: a media-store write failure must not fail the send (the chunked
             // transfer is the source of truth on the wire); we just lose the durable preview.
@@ -2215,7 +2239,7 @@ impl Node {
                 .expect("files lock")
                 .manifest(file_conv)?
                 .ok_or_else(|| NodeError::File("unknown preview file".into()))?;
-            if manifest.size() > 16 * 1024 * 1024
+            if manifest.size() > super::media_store::INLINE_IMAGE_LIMIT
                 || crate::file::sticker::is_sticker_name(manifest.name())
             {
                 return Err(NodeError::File("preview input budget or type".into()));
@@ -3127,6 +3151,22 @@ pub(in crate::node) fn mime_from_name(name: &str) -> String {
 #[cfg(test)]
 mod mime_tests {
     use super::mime_from_name;
+
+    #[test]
+    fn encrypted_media_storage_boundaries() {
+        use super::{
+            FileKind::{File, Media},
+            check_file_size, encrypted_send_kind,
+        };
+        for (mime, limit) in [("image/jpeg", 16_u64 << 20), ("video/mp4", 50_u64 << 20)] {
+            assert_eq!(encrypted_send_kind(Media, mime, limit), Media);
+            assert_eq!(encrypted_send_kind(Media, mime, limit + 1), File);
+            assert_eq!(encrypted_send_kind(File, mime, limit), File);
+            let large = 20_u64 << 30;
+            assert!(check_file_size(large, encrypted_send_kind(Media, mime, large)).is_ok());
+            assert!(check_file_size(super::MAX_FILE_SIZE + 1, File).is_err());
+        }
+    }
 
     #[test]
     fn maps_known_extensions_and_falls_back() {
@@ -4562,9 +4602,17 @@ fn preview_pixel_budget(width: u32, height: u32) -> Result<(), NodeError> {
 }
 
 fn bounded_static_preview(bytes: &[u8]) -> Result<Vec<u8>, NodeError> {
+    static_preview_at(bytes, 768, 16 * 1024 * 1024)
+}
+
+pub(in crate::node) fn static_preview_at(
+    bytes: &[u8],
+    edge: u32,
+    limit: usize,
+) -> Result<Vec<u8>, NodeError> {
     use image::ImageDecoder;
     let failed = |error: image::ImageError| NodeError::File(format!("preview decode: {error}"));
-    if bytes.len() > 16 * 1024 * 1024 {
+    if bytes.len() > limit {
         return Err(NodeError::File("preview input budget".into()));
     }
     let format = image::guess_format(bytes).map_err(failed)?;
@@ -4601,7 +4649,7 @@ fn bounded_static_preview(bytes: &[u8]) -> Result<Vec<u8>, NodeError> {
     let mut decoded = image::DynamicImage::from_decoder(decoder).map_err(failed)?;
     decoded.apply_orientation(orientation);
     let thumbnail = decoded
-        .thumbnail(decoded.width().min(768), decoded.height().min(768))
+        .thumbnail(decoded.width().min(edge), decoded.height().min(edge))
         .to_rgba8();
     let mut output = std::io::Cursor::new(Vec::new());
     image::DynamicImage::ImageRgba8(thumbnail)

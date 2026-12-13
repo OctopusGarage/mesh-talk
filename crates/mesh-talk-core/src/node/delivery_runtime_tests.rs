@@ -4041,17 +4041,44 @@ fn erased_static_manifest_reopen(adopt: bool) {
 #[ignore = "native file throughput measurement"]
 async fn measure_direct_file_transfer_phases() {
     for mib in [1, 4, 16] {
-        measure_direct_file_transfer(mib).await;
+        measure_direct_file_transfer(mib, crate::file::FileKind::File, "payload.bin").await;
     }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "20 GiB direct send and verified export require dedicated disk space"]
 async fn twenty_gib_file_is_received_and_saved_over_noise() {
-    measure_direct_file_transfer(20 * 1024).await;
+    measure_direct_file_transfer(20 * 1024, crate::file::FileKind::File, "payload.bin").await;
 }
 
-async fn measure_direct_file_transfer(mib: usize) {
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "paired encrypted file and media loopback measurement"]
+async fn measure_media_transfer_phases() {
+    measure_media_pairs(&[1, 10, 30, 50]).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "large paired file and video probe requires dedicated disk space"]
+async fn measure_large_media_transfer_phases() {
+    measure_media_pairs(&[500, 2048]).await;
+}
+
+// Sparse fixtures measure encrypted delivery and verified export, not decode.
+async fn measure_media_pairs(sizes: &[usize]) {
+    use crate::file::FileKind;
+    for &mib in sizes {
+        for kind in [FileKind::File, FileKind::Media] {
+            measure_direct_file_transfer(
+                mib,
+                kind,
+                if mib <= 30 { "photo.png" } else { "movie.mp4" },
+            )
+            .await;
+        }
+    }
+}
+
+async fn measure_direct_file_transfer(mib: usize, kind: crate::file::FileKind, name: &str) {
     use std::io::{Read, Seek, SeekFrom, Write};
     let bytes = mib as u64 * 1024 * 1024;
     let bulk = super::session::file_requires_range(crate::file::chunk_count_for(bytes));
@@ -4087,25 +4114,23 @@ async fn measure_direct_file_transfer(mib: usize) {
         recipient_account,
         &sender_announcement,
     );
-    let path = sender_dir.path().join("payload.bin");
+    let path = sender_dir.path().join(name);
     {
         let mut source = std::fs::File::create(&path).unwrap();
         source.set_len(bytes).unwrap();
+        if name.ends_with(".png") {
+            source.write_all(b"\x89PNG\r\n\x1a\n").unwrap();
+        }
         source.seek(SeekFrom::End(-1)).unwrap();
         source.write_all(&[53]).unwrap();
     }
     let start = std::time::Instant::now();
     let (_, file) = sender
-        .enqueue_file_to_account_progress(
-            &receiver.account_id(),
-            &path,
-            crate::file::FileKind::File,
-            move |p| {
-                if bulk && (p.done.is_multiple_of(16_384) || p.done == p.total) {
-                    eprintln!("staged {}/{} chunks", p.done, p.total);
-                }
-            },
-        )
+        .enqueue_file_to_account_progress(&receiver.account_id(), &path, kind, move |p| {
+            if bulk && (p.done.is_multiple_of(16_384) || p.done == p.total) {
+                eprintln!("staged {}/{} chunks", p.done, p.total);
+            }
+        })
         .await
         .unwrap();
     let admitted = std::time::Instant::now();
@@ -4114,10 +4139,24 @@ async fn measure_direct_file_transfer(mib: usize) {
     }
     let a = tokio::spawn(sender.clone().run_accept_loop(al));
     let b = tokio::spawn(receiver.clone().run_accept_loop(bl));
-    let deadline_seconds = if bulk { 12 * 60 * 60 } else { 180 };
+    let deadline_seconds = if bulk {
+        12 * 60 * 60
+    } else {
+        180 + bytes / (1024 * 1024)
+    };
+    let mut first_progress = None;
     tokio::time::timeout(std::time::Duration::from_secs(deadline_seconds), async {
         let mut last_report = None;
         while !receiver.file_ready_to_save(file).unwrap_or(false) {
+            if !bulk
+                && first_progress.is_none()
+                && receiver
+                    .file_progress(file)
+                    .unwrap()
+                    .is_some_and(|p| p.done > 0)
+            {
+                first_progress = Some(admitted.elapsed());
+            }
             if bulk {
                 if let Some(p) = receiver.file_progress(file).unwrap()
                     && p.done > 0
@@ -4140,6 +4179,12 @@ async fn measure_direct_file_transfer(mib: usize) {
     .await
     .unwrap_or_else(|_| panic!("{mib} MiB transfer exceeded the probe budget"));
     let received = std::time::Instant::now();
+    let inline = kind == crate::file::FileKind::Media
+        && ((name.ends_with(".png") && mib <= 16) || (name.ends_with(".mp4") && mib <= 50));
+    assert_eq!(sender.has_media(file), inline);
+    if !inline {
+        assert!(!receiver.has_media(file));
+    }
     if bulk {
         eprintln!("receiver ready in {:?}", received - admitted);
     }
@@ -4161,7 +4206,7 @@ async fn measure_direct_file_transfer(mib: usize) {
             .sum::<u64>();
         (payload, sql)
     };
-    if mib >= 16 {
+    if mib >= 16 && !inline {
         let (sender_payload, sender_sql) = disk(sender_dir.path());
         let (receiver_payload, receiver_sql) = disk(receiver_dir.path());
         assert!(sender_payload >= bytes && receiver_payload >= bytes);
@@ -4173,7 +4218,7 @@ async fn measure_direct_file_transfer(mib: usize) {
     let destination = receiver_dir.path().join("verified.bin");
     receiver.save_file(file, &destination).unwrap();
     let saved = std::time::Instant::now();
-    if mib >= 16 {
+    if mib >= 16 && !inline {
         let (payload, sql) = disk(receiver_dir.path());
         assert_eq!(payload, 0);
         assert!(
@@ -4185,6 +4230,12 @@ async fn measure_direct_file_transfer(mib: usize) {
     let mut output = std::fs::File::open(destination).unwrap();
     assert_eq!(output.metadata().unwrap().len(), bytes);
     let mut remaining = bytes - 1;
+    if name.ends_with(".png") {
+        let mut header = [0; 8];
+        output.read_exact(&mut header).unwrap();
+        assert_eq!(&header, b"\x89PNG\r\n\x1a\n");
+        remaining -= 8;
+    }
     let mut buffer = vec![0; 1024 * 1024];
     while remaining > 0 {
         let n = remaining.min(buffer.len() as u64) as usize;
@@ -4195,8 +4246,9 @@ async fn measure_direct_file_transfer(mib: usize) {
     output.read_exact(&mut buffer[..1]).unwrap();
     assert_eq!(buffer[0], 53);
     eprintln!(
-        "{mib} MiB direct loopback: admission {:?}, delivery {:?}, verified export {:?}",
+        "{kind:?} {name} {mib} MiB direct loopback: admission {:?}, first progress by {:?}, delivery {:?}, verified export {:?}",
         admitted - start,
+        first_progress.unwrap_or(received - admitted),
         received - admitted,
         saved - received
     );
@@ -7860,6 +7912,69 @@ async fn installed_post_office_delivers_file_bytes_after_both_peers_go_offline(
             .unwrap(),
         "verified save must retain exact-file completion while sender remains stopped"
     );
+}
+
+#[tokio::test]
+async fn encrypted_media_windows_keep_first_image_admission_and_consent() {
+    use crate::eventlog::sync::network::NetworkSyncStore;
+    let ad = tempfile::tempdir().unwrap();
+    let bd = tempfile::tempdir().unwrap();
+    let alice = DeviceIdentity::generate();
+    let bob = DeviceIdentity::generate();
+    let aa = Account::generate();
+    let ba = Account::generate();
+    let ap = Announce::new_with_account(&alice, &aa, "Alice", 1);
+    let bp = Announce::new_with_account(&bob, &ba, "Bob", 1);
+    let (a, _) = node(ad.path(), alice, aa, &bp);
+    let (b, _) = node(bd.path(), bob, ba, &ap);
+    b.set_attachment_global_auto(false).unwrap();
+    let peer = a.identity.public();
+    for name in ["fake.png", "valid.png", "video.mp4"] {
+        let path = ad.path().join(name);
+        let mut bytes = vec![6; crate::file::CHUNK_SIZE * 3];
+        if name == "valid.png" {
+            bytes[..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
+        }
+        std::fs::write(&path, &bytes).unwrap();
+        let (id, file) = a
+            .enqueue_file_to_account(&b.account_id(), &path, crate::file::FileKind::Media)
+            .await
+            .unwrap();
+        let offer = a.delivery.lock().unwrap().message(id).unwrap().destinations[0]
+            .event
+            .clone();
+        b.log.lock().unwrap().append_durable(offer.clone()).unwrap();
+        b.process_file_events(offer.conversation_id);
+        let mut events = a.log.lock().unwrap().events(&file).unwrap();
+        events.sort_by_key(|event| event.seq);
+        assert_eq!(events.len(), 3);
+        let store = b.pull_sync_store(&peer);
+        let mut store = store.lock().unwrap();
+        if name == "video.mp4" {
+            assert!(store.file_prefix(file, false).unwrap().is_none());
+            assert!(store.try_ingest_file_window(&events).is_err());
+            b.decide_attachment(file, true).unwrap();
+            assert!(store.file_prefix(file, false).unwrap().is_some());
+            assert!(store.try_ingest_file_window(&events).unwrap());
+        } else {
+            assert!(!store.try_ingest_file_window(&events[1..]).unwrap());
+            assert!(!store.try_ingest_file_window(&events).unwrap());
+            let result = NetworkSyncStore::ingest(&mut *store, events[0].clone());
+            if name == "fake.png" {
+                assert!(result.is_err());
+                assert_eq!(b.file_progress(file).unwrap().unwrap().done, 0);
+                continue;
+            }
+            result.unwrap();
+            assert_eq!(store.file_prefix(file, false).unwrap().unwrap().next, 1);
+            let commits = b.storage.database().successful_write_commits();
+            assert!(store.try_ingest_file_window(&events[1..]).unwrap());
+            assert_eq!(b.storage.database().successful_write_commits() - commits, 1);
+        }
+        drop(store);
+        assert!(b.persist_media_if_complete(file));
+        assert_eq!(b.read_media(file).unwrap(), bytes);
+    }
 }
 
 #[tokio::test]

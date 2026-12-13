@@ -1,3 +1,4 @@
+import { isImage } from "@/lib/mediaTypes";
 import { forgetContactLastSeen } from "./presence";
 import { isNativeWindowMinimized } from "@/lib/nativeWindowVisibility";
 import {
@@ -2269,11 +2270,12 @@ export const useChat = create<ChatState>((rawSet, get) => ({
     if (!lease.current()) return;
     const c = get().active;
     if (!get().ready || !c) return;
-    const imageDimensions = media
-      ? await chat
-          .localImageDimensions(lease.owner!, path)
-          .catch(() => undefined)
-      : undefined;
+    const imageDimensions =
+      media && isImage(path)
+        ? await chat
+            .localImageDimensions(lease.owner!, path)
+            .catch(() => undefined)
+        : undefined;
     if (!lease.current()) return;
     const sending = beginSendIntent(
       rawSet,

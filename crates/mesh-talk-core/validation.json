@@ -3727,6 +3727,12 @@
     {
       "id": "core-large-directory-enqueue",
       "paths": [
+        "crates/mesh-talk-core/src/node/serving/progressive.rs",
+        "crates/mesh-talk-core/src/node/serving.rs",
+        "crates/mesh-talk-core/src/node/session.rs",
+        "crates/mesh-talk-core/src/node/media_store.rs",
+        "crates/mesh-talk-core/src/node/privacy_sync.rs",
+        "crates/mesh-talk-core/src/node/account_group/operations/file_preparation.rs",
         "crates/mesh-talk-core/tests/large_directory_enqueue.rs",
         "crates/mesh-talk-core/src/eventlog/repository/attachment_payload.rs",
         "crates/mesh-talk-core/src/node/session/linear_file.rs",
@@ -3739,6 +3745,10 @@
         {
           "package": "mesh-talk-core",
           "filters": [
+            "node::serving::progressive::tests::",
+            "encrypted_media_",
+            "protected_image_loopback_retains_policy_and_blocks_ordinary_receive_reads",
+            "media_lands_in_durable_store_survives_prune_and_restart",
             "node::delivery_runtime_tests::large_manifest_uses_compact_wire_format_before_staging_chunks",
             "large_file_range_resumes_verified_export_over_loopback",
             "reordered_page_releases_only_contiguous_chunks",
@@ -3764,6 +3774,10 @@
         "summary": "Stage a real 110 MiB directory and persist its exact enqueued compact V4 manifest without exceeding the event frame limit.",
         "guide": "docs/testing-feedback-loop.md#ci-ownership-and-browser-sharding",
         "invariants": [
+          {
+            "name": "Encrypted media resumes from an authorized original prefix, verifies automatic image headers before batching and avoids a second media copy for oversized file cards.",
+            "reference": "docs/attachment-transfer.md#chat-images-and-video"
+          },
           {
             "name": "The returned event ID resolves in the persisted event log after the writer stops; recipient decryption yields V4 with the matching file conversation, directory name/MIME and more than 2,000 chunks.",
             "reference": "docs/testing-feedback-loop.md#ci-ownership-and-browser-sharding"

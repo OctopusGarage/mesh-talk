@@ -3234,6 +3234,29 @@ describe("send", () => {
     expect(rows.find((m) => m.id === "second")?.delivery).toBe("delivered");
   });
 
+  it("sends a video without waiting for an image header read", async () => {
+    invoke.mockImplementation((cmd: string) =>
+      cmd === "owner_enqueue_file"
+        ? new Promise(() => {})
+        : Promise.resolve([]),
+    );
+    useChat.setState({
+      active: { kind: "account", id: "target", name: "Target" },
+    });
+    void useChat.getState().sendFile("/tmp/clip.MP4", true);
+    await vi.waitFor(() =>
+      expect(
+        invoke.mock.calls.some(([cmd]) => cmd === "owner_enqueue_file"),
+      ).toBe(true),
+    );
+    expect(
+      invoke.mock.calls.some(([cmd]) => cmd === "local_image_dimensions"),
+    ).toBe(false);
+    expect(useChat.getState().messages["account:target"][0].file?.media).toBe(
+      true,
+    );
+  });
+
   it("reads source dimensions before publishing the first optimistic image row", async () => {
     let resolveDimensions!: (value: number[]) => void;
     const observed: unknown[] = [];

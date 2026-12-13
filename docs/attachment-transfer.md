@@ -43,6 +43,57 @@ entry. Older builds used `file sent to` at the same point. Neither line proves
 recipient consent, delivery or export. Check the receiver's saved path and
 digest when validating a transfer.
 
+## Chat images and video
+
+New encrypted sends use the same signed chunks for ordinary files and chat
+media. Images above 16 MiB and videos above 50 MiB use the ordinary file
+card and file retention rules. They can use the full file size budget without
+a second encrypted copy for inline display. The original bytes are unchanged.
+Existing offers keep their signed kind. Explicit file selection stays a file
+even for small images. Protected images keep their own size and reveal rules.
+
+Eligible inline media can resume from the original author's durable prefix
+and share ordered writes with files. An automatic image's first window goes
+through individual admission to verify the decrypted format signature before
+later windows can batch. Protected content and sticker aliases retain their
+own checks. Videos still need receiving permission. A missing prefix or an
+older peer can fall back to reconciliation.
+
+A PNG or JPEG quote can reuse the conversation thumbnail. Once a video poster
+is cached, scrolling the row back into view can display it without loading
+the full video again.
+
+### Preview an incomplete attachment
+
+An accepted, visible encrypted offer can show a preview before completion.
+Protected messages, stickers, raw transfers and snapshots are excluded.
+Neither a preview nor a playable range advances the receipt or save cursor.
+
+- A receiver can ask the original device for a PNG over a fresh authenticated
+  connection. The optional `MT-THUMB-1` request binds the file, exact offer
+  event and transfer fingerprint. The author checks export selection for its
+  first signed chunk and validates the selection again after generating the
+  derivative. It reads at most 32 MiB of JPEG or static PNG input, checks the
+  original checksum, applies orientation and sends at most 48 KiB at 96 pixels
+  per side. The receiver checks the echoed binding, bounds and re-encodes the
+  image, then rechecks the offer. This trusts the authenticated author's
+  depiction. It cannot prove what the completed original will look like.
+- A WebView video reader serves bounded byte ranges for MP4, M4V, MOV and
+  WebM. The decoder can request tail metadata independently of earlier bytes.
+  Locally retained signed chunks take priority. For gaps the reader rotates
+  the existing recovery sources by range, including eligible group replicas,
+  and tries another on failure. The peer serves through normal export policy.
+  Each chunk must match the offer author, file, position, signature, integrity,
+  authenticated decryption and expected length. Playback does not append
+  events. Overlap with ongoing downloads can cost duplicate traffic.
+- The opaque reader token is scoped to the window, node and app-lock revision.
+  Each read checks the live offer and the result is withheld after closure or
+  authority loss. Reader data is never written to a preview cache. A missing
+  route, incompatible peer, unsupported codec or exhausted budget leaves the
+  normal attachment path available. Revocation prevents new access. A frame
+  already delivered to a decoder cannot be recalled.
+See [measurement requirements](performance-requirements.md#outgoing-file-preparation).
+
 ## Payload modes
 
 Ordinary files and folders in private and group conversations share one

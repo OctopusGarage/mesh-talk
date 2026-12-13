@@ -11,6 +11,12 @@ Attach a file in a conversation and control whether incoming transfers require a
 Both modes verify integrity and require a compatible recipient with receiving permission.
 A file card can appear in history before the contents are available locally.
 
+When you send an ordinary encrypted image larger than 16 MiB or a video
+larger than 50 MiB, the conversation shows a file card. After you accept a transfer, a thumbnail or video may appear while the
+download continues. Playback depends on the format and a reachable source.
+Wait for the download to finish before saving the original. If playback
+is unavailable, save the file and open it in another app.
+
 Reachable devices can transfer files directly on a local network. A post office
 is optional and can keep a copy for later pickup. An interrupted download can
 resume when a permitted source still has the missing data.

@@ -1320,6 +1320,10 @@ mod tests {
                     crate::chat_commands::read_file,
                     crate::chat_commands::read_media,
                     crate::chat_commands::read_media_preview,
+                    crate::chat_commands::early_thumbnail,
+                    crate::chat_commands::open_video_reader,
+                    crate::chat_commands::activate_video_reader,
+                    crate::chat_commands::close_video_reader,
                     crate::trust::mark_verified,
                     crate::trust::get_trust,
                     crate::avatars::get_avatars,
@@ -4667,7 +4671,13 @@ mod tests {
                     )
                     .is_err()
             );
-            for read in ["read_media", "read_media_preview", "read_file"] {
+            for read in [
+                "read_media",
+                "read_media_preview",
+                "read_file",
+                "early_thumbnail",
+                "open_video_reader",
+            ] {
                 assert!(
                     fixture
                         .invoke(read, serde_json::json!({"fileConv":accepted["fileConv"]}))

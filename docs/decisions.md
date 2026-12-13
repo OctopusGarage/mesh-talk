@@ -795,8 +795,17 @@ For ordinary encrypted attachments, amortize storage sync and round trips
 within the existing signed-chunk format. Direct sends prefer the negotiated
 original-author page on eligible transfers and retain the existing reconciliation
 fallback. Push and pull share the [receive-window contract](performance-requirements.md#outgoing-file-preparation)
-with the native attachment repository. Transfers with special visibility or
-media checks retain per-event admission.
+with the native attachment repository. Ordinary encrypted media can share
+ordered pages after the required first-image check. Retain per-event checks
+for special visibility, protected images and sticker aliases. Choose the
+[storage kind](attachment-transfer.md#chat-images-and-video) before signing a
+new offer so over-budget inline previews do not create a second media copy.
+Preserve the original digest on retries of existing group operations.
+
+Keep [partial media reads](attachment-transfer.md#preview-an-incomplete-attachment)
+ephemeral. Only the original author supplies an independent image derivative.
+Video decoders can seek using original-author signed chunks from permitted
+replicas. No preview can establish custody, completion or a verified export.
 
 Group relay dispatch settles the captured request on the first verified custody
 success and cancels alternative exchanges. Deadline ownership stays with the

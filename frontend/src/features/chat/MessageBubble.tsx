@@ -88,6 +88,7 @@ import { stickerSummary } from "@/lib/stickerMedia";
 import { messageSticker, messageSummary } from "@/lib/messagePresentation";
 import { MediaSticker } from "./MediaSticker";
 import { ReplyPreview } from "./ReplyPreview";
+import { ProgressiveMedia } from "./ProgressiveMedia";
 import { MediaPreview } from "./MediaPreview";
 import { DeliveryFooter } from "./DeliveryFooter";
 import { fileGlyph, withinInlineCap } from "./mediaFile";
@@ -400,24 +401,56 @@ function FileBubble({
   });
   const decide = (accept: boolean) => decideAttachment(file.fileConv, accept);
 
+  const video = /\.(mp4|m4v|mov|webm)$/i.test(file.name);
+  const inline = file.media && withinInlineCap(file.name, file.size);
+  const [playingFile, setPlayingFile] = useState<string>();
+  const progressive =
+    !mine &&
+    !readOnly &&
+    !metadataPending &&
+    status?.consent === "accepted" &&
+    !status.unavailable &&
+    transferMode === "encrypted" &&
+    (video
+      ? !available || !inline || playingFile === file.fileConv
+      : !available &&
+        file.size <= 32 * 1024 * 1024 &&
+        /\.(png|jpe?g)$/i.test(file.name));
+
   // Media (image/video, sent via the media button) that is small enough to render inline:
   // Keep the filename, size and download in the lightbox. Media that is too large to preview inline falls through to the file card
   // below, so it stays visible and savable instead of rendering an empty bubble.
-  if (!approvalNeeded && file.media && withinInlineCap(file.name, file.size)) {
+  if (!approvalNeeded && inline) {
+    const preview = (
+      <MediaPreview
+        imageDimensions={file.imageDimensions}
+        fileConv={file.fileConv}
+        name={file.name}
+        size={file.size}
+        mime={file.mime}
+        readOnly={readOnly}
+        localPreview={localPreview}
+        preparing={!!metadataPending && mine && !failed}
+        failed={mine && failed}
+        outgoing={mine && !readOnly}
+      />
+    );
     return (
       <div data-inline-media="" className="relative max-w-xs">
-        <MediaPreview
-          imageDimensions={file.imageDimensions}
-          fileConv={file.fileConv}
-          name={file.name}
-          size={file.size}
-          mime={file.mime}
-          readOnly={readOnly}
-          localPreview={localPreview}
-          preparing={!!metadataPending && mine && !failed}
-          failed={mine && failed}
-          outgoing={mine && !readOnly}
-        />
+        {progressive ? (
+          <ProgressiveMedia
+            key={file.fileConv}
+            fileConv={file.fileConv}
+            video={video}
+            onPlaying={(playing) =>
+              setPlayingFile(playing ? file.fileConv : undefined)
+            }
+          >
+            {preview}
+          </ProgressiveMedia>
+        ) : (
+          preview
+        )}
       </div>
     );
   }
@@ -425,6 +458,13 @@ function FileBubble({
   // Attachment (or over-cap media): the file card IS the content — name + size + download.
   return (
     <div className="min-w-[12rem] max-w-xs">
+      {progressive && (
+        <ProgressiveMedia
+          key={file.fileConv}
+          fileConv={file.fileConv}
+          video={video}
+        />
+      )}
       {!readOnly &&
         !metadataPending &&
         !approvalNeeded &&

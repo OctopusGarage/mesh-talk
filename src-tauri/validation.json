@@ -1714,6 +1714,8 @@
     {
       "id": "desktop-inline-media-preview",
       "paths": [
+        "src-tauri/src/chat_commands/playback.rs",
+        "src-tauri/tauri.conf.json",
         "src-tauri/src/chat_commands/files.rs",
         "src-tauri/src/lib.rs",
         "src-tauri/src/image_text.rs"
@@ -1723,6 +1725,7 @@
           "package": "mesh-talk",
           "filters": [
             "chat_commands::files::tests::local_image_dimensions_requires_current_owner_and_reads_selected_source",
+            "chat_commands::playback::tests::",
             "chat_commands::files::tests::preview_decode_wait_times_out_without_releasing_actual_work_capacity",
             "app_lock::tests::locked_commands_allow_only_unlock_and_preferences",
             "commands::tests::attachment_ipc_enforces_bounded_queries_and_persists_receive_policy",

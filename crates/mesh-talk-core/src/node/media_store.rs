@@ -37,6 +37,8 @@ pub(in crate::node) mod prune_observations {
 pub(in crate::node) type ManagedFiles =
     Box<dyn Iterator<Item = std::io::Result<(ConversationId, PathBuf)>>>;
 
+pub(in crate::node) const INLINE_IMAGE_LIMIT: u64 = 16 * 1024 * 1024;
+
 const MAGIC: &[u8; 8] = b"MTMEDIA1";
 const CHUNK: usize = 64 * 1024;
 
@@ -74,7 +76,7 @@ pub fn manifest_is_media(m: &crate::file::AnyManifest) -> bool {
 /// an image; completion verifies the signed hashes before display or export.
 pub fn automatic_inline_image(m: &crate::file::AnyManifest) -> bool {
     manifest_is_media(m)
-        && m.size() <= 16 * 1024 * 1024
+        && m.size() <= INLINE_IMAGE_LIMIT
         && matches!(
             m.mime(),
             "image/png"

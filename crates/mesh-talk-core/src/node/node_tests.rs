@@ -8249,10 +8249,20 @@ enum FileRecovery {
     LegacyPull,
     RangePull,
     RangePush,
+    VideoPull,
+}
+
+#[tokio::test]
+async fn encrypted_media_resumes_verified_export_over_loopback() {
+    Box::pin(verify_direct_file_recovery(
+        FileRecovery::VideoPull,
+        25 * crate::file::CHUNK_SIZE + 999,
+    ))
+    .await;
 }
 
 async fn verify_direct_file_recovery(mode: FileRecovery, byte_count: usize) {
-    let range = mode == FileRecovery::RangePull;
+    let range = matches!(mode, FileRecovery::RangePull | FileRecovery::VideoPull);
     let alice = DeviceIdentity::generate();
     let bob = DeviceIdentity::generate();
     let alice_public = alice.public();
@@ -8300,14 +8310,16 @@ async fn verify_direct_file_recovery(mode: FileRecovery, byte_count: usize) {
     bob_node.set_attachment_global_auto(true).unwrap();
 
     let payload = vec![0xCDu8; byte_count];
-    let src = dir.path().join("doc.bin");
+    let (name, kind) = if mode == FileRecovery::VideoPull {
+        ("clip.mp4", crate::file::FileKind::Media)
+    } else {
+        ("doc.bin", crate::file::FileKind::File)
+    };
+    let src = dir.path().join(name);
     std::fs::write(&src, &payload).unwrap();
     let bob_uid = bob_node.user_id();
     // Alice sends; her push to Bob (dead port) misses, but the file is now in Alice's log.
-    let file_conv = alice_node
-        .send_file_dm(&bob_uid, &src, crate::file::FileKind::File)
-        .await
-        .unwrap();
+    let file_conv = alice_node.send_file_dm(&bob_uid, &src, kind).await.unwrap();
 
     // Reopening discards all in-memory staged chain and authorization hints.
     let alice_node = if range || mode == FileRecovery::RangePush {
@@ -9444,7 +9456,7 @@ async fn saved_channel_file_remains_downloadable_from_member_after_author_discon
         .await
         .unwrap();
     let payload = vec![0xA5; crate::file::CHUNK_SIZE + 17];
-    let source = dir.path().join("source.bin");
+    let source = dir.path().join("source.mp4");
     std::fs::write(&source, &payload).unwrap();
     let file = alice_node
         .send_file_channel(channel, &source, crate::file::FileKind::File)
@@ -9576,12 +9588,21 @@ async fn saved_channel_file_remains_downloadable_from_member_after_author_discon
         .set_channel_replica_enabled(channel, false)
         .await
         .unwrap();
+    let (offer, _, _) = carol_node.video_offer(file).unwrap();
+    assert!(carol_node.video_range(file, offer, 0, 1).await.is_err());
     carol_node.pull_pending_files().await;
     assert_eq!(carol_node.file_progress(file).unwrap().unwrap().done, 0);
     bob_node
         .set_channel_replica_enabled(channel, true)
         .await
         .unwrap();
+    let (offer, size, _) = carol_node.video_offer(file).unwrap();
+    let tail_bytes = carol_node
+        .video_range(file, offer, size - 23, 23)
+        .await
+        .unwrap();
+    assert_eq!(tail_bytes, payload[payload.len() - 23..]);
+    assert_eq!(carol_node.file_progress(file).unwrap().unwrap().done, 0);
     // Check the exact wire path against the replica while the author is offline.
     let mut replica = carol_node
         .privacy_sync_dial(
