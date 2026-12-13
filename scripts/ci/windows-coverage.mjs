@@ -57,6 +57,7 @@ export function archiveProfile(name = "windows") {
       : name === "macos-remaining"
         ? macosRemainingPartitions
         : linuxWorkspacePartitions,
+    partition: name === "linux-workspace" ? "count" : "hash",
     testThreads: name === "windows" ? 1 : 4,
     ...(name === "linux-workspace"
       ? { targetRelative: "target/llvm-cov-target" }
@@ -228,11 +229,16 @@ export function validateMacEnvironment(env, root) {
 }
 const scheduling = (profile) => ({
   partitions: profile.partitions.length,
-  partition: "hash",
+  partition: profile.partition,
   testThreads: profile.testThreads,
   retries: 0,
   ignored: "default",
 });
+// Discovery, archive verification and execution must use identical selectors.
+const partitionArgs = (profile, shard) => [
+  "--partition",
+  `${profile.partition}:${shard}/${profile.partitions.length}`,
+];
 const nextestArgs = ["--profile", "default", "--user-config-file", "none"];
 const canonical = (value) => JSON.stringify(value);
 const digest = (data) => createHash("sha256").update(data).digest("hex");
@@ -874,11 +880,7 @@ export async function produce(
   const listings = [await list(reuse)];
   for (const shard of profile.partitions)
     listings.push(
-      await list([
-        ...reuse,
-        "--partition",
-        `hash:${shard}/${profile.partitions.length}`,
-      ]),
+      await list([...reuse, ...partitionArgs(profile, shard)]),
     );
   verifyTargets(listings[0], metadata, profile.name);
   const inventories = listings.map(inventory);
@@ -1128,7 +1130,7 @@ export async function prepareArchive(
   for (const index of profile.partitions)
     listings.push(
       await list(
-        [...reuse, "--partition", `hash:${index}/${profile.partitions.length}`],
+        [...reuse, ...partitionArgs(profile, index)],
         evidence(`inventory-${index}`),
       ),
     );
@@ -1185,8 +1187,7 @@ export async function consume(
       "run",
       ...nextestArgs,
       ...reuse,
-      "--partition",
-      `hash:${shard}/${profile.partitions.length}`,
+      ...partitionArgs(profile, shard),
       "--test-threads",
       String(profile.testThreads),
       "--retries",

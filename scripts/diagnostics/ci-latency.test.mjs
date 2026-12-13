@@ -598,7 +598,9 @@ test("Windows builds once then requires eight complete serial archive partitions
   assert.match(read("ci.yml"), /uses: \.\/\.github\/workflows\/windows-workspace\.yml/);
   const windows = read("windows-workspace.yml");
   assert.match(windows, /needs: build/);
-  assert.match(windows, /shard: \[1, 2, 3, 4, 5, 6, 7, 8\]/);
+  assert.match(windows, /shard: \[3, 8, 5, 1, 4, 6, 2, 7\]/);
+  assert.doesNotMatch(workflowJob(windows, "tests"), /uses: actions\/setup-node@/u);
+  assert.match(readFileSync(new URL("../../.github/actions/ci-scope/action.yml", import.meta.url), "utf8"), /uses: actions\/setup-node@[\s\S]*node-version: '22'/u);
   assert.match(windows, /name: Windows workspace tests \(\$\{\{ matrix.shard \}\}\/8\)/);
   assert.match(windows, /ref: \$\{\{ github.sha \}\}/);
   assert.match(windows, /toolchain: \$\{\{ needs.build.outputs.rust \}\}/);
