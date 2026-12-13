@@ -15273,20 +15273,24 @@ async fn peer_mailbox_requires_three_consents_and_delivers_after_sender_stops() 
         DeviceIdentity::generate(),
         DeviceIdentity::generate(),
     );
-    let (aa, ba, ca) = (
+    let (alice_account, bob_account, carol_account) = (
         Account::generate(),
         Account::generate(),
         Account::generate(),
     );
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let ap = Announce::new_with_account(&alice, &aa, "Alice", 1);
-    let bp = Announce::new_with_account(&bob, &ba, "Bob", 1);
-    let cp =
-        Announce::new_with_account(&carol, &ca, "Carol", listener.local_addr().unwrap().port());
-    let account = ba.account_id();
-    let (a, _) = node(dirs[0].path(), alice, aa, &bp);
-    let (b, mut inbox) = node(dirs[1].path(), bob, ba, &ap);
-    let (c, _) = node(dirs[2].path(), carol, ca, &ap);
+    let ap = Announce::new_with_account(&alice, &alice_account, "Alice", 1);
+    let bp = Announce::new_with_account(&bob, &bob_account, "Bob", 1);
+    let cp = Announce::new_with_account(
+        &carol,
+        &carol_account,
+        "Carol",
+        listener.local_addr().unwrap().port(),
+    );
+    let account = bob_account.account_id();
+    let (a, _) = node(dirs[0].path(), alice, alice_account, &bp);
+    let (b, mut inbox) = node(dirs[1].path(), bob, bob_account, &ap);
+    let (c, _) = node(dirs[2].path(), carol, carol_account, &ap);
     for client in [&a, &b] {
         client.roster.lock().unwrap().update(
             &cp,
