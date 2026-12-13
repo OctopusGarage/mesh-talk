@@ -209,9 +209,6 @@ jobs:
       contents: read
       actions: read
     outputs:
-      idleCalibration: ${{ steps.idle_calibration.outcome }}
-      idleMeasurement: ${{ steps.idle_resources.outcome }}
-      idleArtifact: ${{ steps.idle_artifact.outcome }}
       manifestSha256: ${{ steps.archive.outputs.manifestSha256 }}
       archiveSha256: ${{ steps.archive.outputs.archiveSha256 }}
       rustVersion: ${{ steps.archive.outputs.rustVersion }}
@@ -288,7 +285,7 @@ jobs:
           components: llvm-tools-preview
 
       - name: Cache Rust build
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -332,57 +329,6 @@ jobs:
           artifact-ids: ${{ needs.frontend.outputs.artifact }}
           merge-multiple: true
           path: frontend/dist
-
-      - name: Build headless node for current Linux measurements
-        if: ${{ steps.scope.outputs.full == 'true' }}
-        run: cargo build -p mesh-talk-core --locked --bin mesh-talk-node
-
-      - name: Look up idle baseline from the comparison commit
-        if: ${{ steps.scope.outputs.full == 'true' && github.event_name == 'pull_request' && github.base_ref == 'main' }}
-        timeout-minutes: 1
-        continue-on-error: true
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          run_id=$(gh run list --workflow ci.yml --event push --branch main --commit "$BASE_SHA" --repo "$GITHUB_REPOSITORY" --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
-          if [[ -n "$run_id" ]]; then
-            attempt=$(gh run view "$run_id" --repo "$GITHUB_REPOSITORY" --json attempt --jq .attempt)
-            gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name "linux-idle-resources-$BASE_SHA-$attempt" --dir "$RUNNER_TEMP/idle-base"
-          fi
-
-      - name: Verify Linux resource counters
-        id: idle_calibration
-        continue-on-error: true
-        if: ${{ steps.scope.outputs.full == 'true' }}
-        timeout-minutes: 3
-        shell: bash
-        run: |
-          if [[ "$GITHUB_EVENT_NAME" == schedule || "$GITHUB_EVENT_NAME" == workflow_dispatch ]] || ! git diff --quiet HEAD^1 HEAD -- scripts/evals/resource_benchmark.py scripts/evals/test_resource_benchmark.py .github/workflows/ci.yml; then
-            export MESH_RESOURCE_CONTROL=1
-          fi
-          python3 -B -m unittest discover -s scripts/evals -p test_resource_benchmark.py
-
-      - name: Measure Linux headless idle resources
-        id: idle_resources
-        continue-on-error: true
-        if: ${{ steps.scope.outputs.full == 'true' }}
-        timeout-minutes: 3
-        shell: bash
-        run: |
-          python3 -B scripts/evals/resource_benchmark.py target/debug/mesh-talk-node "$RUNNER_TEMP/resource-benchmark.json" --build-profile ci-workspace-debug --baseline "$RUNNER_TEMP/idle-base/resource-benchmark.json"
-
-      - name: Preserve Linux resource benchmark
-        id: idle_artifact
-        continue-on-error: true
-        if: ${{ !cancelled() && steps.scope.outputs.full == 'true' && (steps.idle_resources.outcome == 'success' || steps.idle_resources.outcome == 'failure') }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: linux-idle-resources-${{ github.sha }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/resource-benchmark.json
-          retention-days: 14
-          if-no-files-found: error
 
       - name: Produce sealed Linux workspace archive
         id: archive
@@ -495,10 +441,17 @@ jobs:
 
   linux-static-quality:
     name: Linux static quality checks
-    if: ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
+    if: ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.full == 'true' }}
     needs: [scope, verified-workspace, frontend]
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      idleCalibration: ${{ steps.idle_calibration.outcome }}
+      idleMeasurement: ${{ steps.idle_resources.outcome }}
+      idleArtifact: ${{ steps.idle_artifact.outcome }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -509,11 +462,11 @@ jobs:
           full: ${{ needs.scope.outputs.full }}
           upstream_result: ${{ needs.frontend.result == 'success' && needs.scope.result || 'failure' }}
       - name: Prepare Ubuntu archive source
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         shell: bash
         run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS "$(command -v node)" scripts/ci/ubuntu-apt-source.mjs
       - name: Install Tauri system dependencies (Linux)
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         run: |
           sudo apt-get update -o Acquire::Retries=3 --error-on=any
           sudo apt-get install -y -o Acquire::Retries=3 \
@@ -542,25 +495,76 @@ jobs:
           save-if: false
           workspaces: . -> target
           shared-key: workspace-checks-checks
-      - name: Require workspace frontend artifact ID
+      - name: Build headless node for current Linux measurements
         if: ${{ steps.scope.outputs.full == 'true' }}
+        run: cargo build -p mesh-talk-core --locked --bin mesh-talk-node
+
+      - name: Look up idle baseline from the comparison commit
+        if: ${{ steps.scope.outputs.full == 'true' && github.event_name == 'pull_request' && github.base_ref == 'main' }}
+        timeout-minutes: 1
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          run_id=$(gh run list --workflow ci.yml --event push --branch main --commit "$BASE_SHA" --repo "$GITHUB_REPOSITORY" --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          if [[ -n "$run_id" ]]; then
+            attempt=$(gh run view "$run_id" --repo "$GITHUB_REPOSITORY" --json attempt --jq .attempt)
+            gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name "linux-idle-resources-$BASE_SHA-$attempt" --dir "$RUNNER_TEMP/idle-base"
+          fi
+
+      - name: Verify Linux resource counters
+        id: idle_calibration
+        continue-on-error: true
+        if: ${{ steps.scope.outputs.full == 'true' }}
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == schedule || "$GITHUB_EVENT_NAME" == workflow_dispatch ]] || ! git diff --quiet HEAD^1 HEAD -- scripts/evals/resource_benchmark.py scripts/evals/test_resource_benchmark.py .github/workflows/ci.yml; then
+            export MESH_RESOURCE_CONTROL=1
+          fi
+          python3 -B -m unittest discover -s scripts/evals -p test_resource_benchmark.py
+
+      - name: Measure Linux headless idle resources
+        id: idle_resources
+        continue-on-error: true
+        if: ${{ steps.scope.outputs.full == 'true' }}
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          python3 -B scripts/evals/resource_benchmark.py target/debug/mesh-talk-node "$RUNNER_TEMP/resource-benchmark.json" --build-profile ci-workspace-debug --baseline "$RUNNER_TEMP/idle-base/resource-benchmark.json"
+
+      - name: Preserve Linux resource benchmark
+        id: idle_artifact
+        continue-on-error: true
+        if: ${{ !cancelled() && steps.scope.outputs.full == 'true' && (steps.idle_resources.outcome == 'success' || steps.idle_resources.outcome == 'failure') }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: linux-idle-resources-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/resource-benchmark.json
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Require workspace frontend artifact ID
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         shell: bash
         env:
           ARTIFACT: ${{ needs.frontend.outputs.artifact }}
         run: '[[ "$ARTIFACT" =~ ^[1-9][0-9]*$ ]]'
       - name: Restore workspace frontend
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         uses: actions/download-artifact@v8
         with:
           artifact-ids: ${{ needs.frontend.outputs.artifact }}
           merge-multiple: true
           path: frontend/dist
       - name: Clippy
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         working-directory: src-tauri
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Workspace doctests (Linux)
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         run: cargo test --workspace --doc --locked
 
   checks-linux:
@@ -617,7 +621,7 @@ jobs:
           test "$PRODUCER_RESULT" = success
           test "$DEFAULT_RESULT" = skipped
           test "$IGNORED_RESULT" = skipped
-          test "$STATIC_RESULT" = skipped
+          test "$STATIC_RESULT" = success
           printf 'Accepted Linux execution and coverage from %s\n' "$SOURCE" >> "$GITHUB_STEP_SUMMARY"
       - name: Require every actual Linux lane before collection
         if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
@@ -702,9 +706,9 @@ jobs:
       - name: Require Linux idle measurement and evidence
         if: ${{ !cancelled() && steps.scope.outputs.full == 'true' }}
         env:
-          CALIBRATION: ${{ needs.checks.outputs.idleCalibration }}
-          MEASUREMENT: ${{ needs.checks.outputs.idleMeasurement }}
-          ARTIFACT: ${{ needs.checks.outputs.idleArtifact }}
+          CALIBRATION: ${{ needs.linux-static-quality.outputs.idleCalibration }}
+          MEASUREMENT: ${{ needs.linux-static-quality.outputs.idleMeasurement }}
+          ARTIFACT: ${{ needs.linux-static-quality.outputs.idleArtifact }}
         run: |
           test "$CALIBRATION" = success
           test "$MEASUREMENT" = success

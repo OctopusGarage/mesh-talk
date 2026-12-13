@@ -28,8 +28,8 @@ export function coverageArtifacts(platform, evidence, page) {
   if (platform === "linux") {
     prove("Linux native archive producer", "Verify Foundation registry pins and lock sources",
       "Verify coverage accumulation with the actual tool", "Restore workspace frontend",
-      "Build headless node for current Linux measurements", "Produce sealed Linux workspace archive");
-    prove("Linux static quality checks", "Restore workspace frontend", "Clippy", "Workspace doctests (Linux)");
+      "Produce sealed Linux workspace archive");
+    prove("Linux static quality checks", "Build headless node for current Linux measurements", "Restore workspace frontend", "Clippy", "Workspace doctests (Linux)");
     prove("checks (ubuntu-latest)", "Collect exact Linux default and ignored execution", "Upload coverage to Codecov", "Require Linux idle measurement and evidence");
     for (const shard of [1, 2]) {
       const job = `Linux default tests (${shard}/2) / execute`;

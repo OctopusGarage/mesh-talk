@@ -79,13 +79,16 @@ export async function buildNative({ root = process.cwd(), env = process.env, run
     { program: "npm", args: ["run", "build"], cwd: path.join(root, "frontend") },
     { program: "cargo", args: ["build", "--release", "--locked", "--message-format=json", "--target-dir", "target", "-p", "mesh-talk", "--bin", "mesh-talk", "-p", "mesh-talk-core", "--bin", "mesh-talk-node"], cwd: root, executables: { productionApp: "bin", node: "bin" } },
     // Only the example may use dev features. Keep the production invocation
-    // separate and forward codegen flags to the final driver target alone.
+    // separate. The driver rebuilds both local crates with test features.
     {
       program: "cargo", cwd: root, executables: { app: "example" },
       args: [
-        ciDriver ? "rustc" : "build", "--release", "--locked", "--message-format=json",
+        "build", "--release", "--locked", "--message-format=json",
         "--target-dir", "target", "-p", "mesh-talk", "--example", "native-contact-eval",
-        ...(ciDriver ? ["--", "-C", "opt-level=1"] : []),
+        ...(ciDriver ? [
+          "--config", "profile.release.package.mesh-talk-core.opt-level=1",
+          "--config", "profile.release.package.mesh-talk.opt-level=1",
+        ] : []),
       ],
     },
   ];
