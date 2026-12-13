@@ -808,6 +808,8 @@
       "hostHelp": "양쪽 기기를 모두 허용하세요. 최대 16 MB, 최대 72시간 보관합니다. 끄면 보관한 메시지가 삭제됩니다."
     },
     "assist": {
+      "sharersOnly": "공유 의사를 밝힌 멤버에게만 캐시 파일 제공",
+      "sharersOnlyHelp": "그룹 설정에서 밝힌 의사를 신뢰하며 실제 기여는 확인하지 않습니다. 직접 보낸 파일에는 영향이 없습니다.",
       "enabled": "다른 멤버 지원",
       "messages": "그룹 기록 공유",
       "files": "저장된 첨부 파일 공유",
@@ -1302,6 +1304,9 @@
     "noDeviceChanges": "기록된 기기 변경 사항이 없습니다."
   },
   "members": {
+    "declareSharing": "공유 의사 밝히기",
+    "declareHelp": "이 기기로 공유할 의사가 있음을 그룹에 알립니다. 일부 멤버는 이 의사를 밝힌 경우에만 캐시 파일을 제공합니다.",
+    "sharingDeclared": "이 기기는 그룹에 공유 의사를 밝혔습니다.",
     "groupSettings": "그룹 설정",
     "backToMembers": "멤버로 돌아가기",
     "yourPreferences": "내 설정",

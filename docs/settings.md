@@ -380,6 +380,25 @@ See the [network architecture](network-design-reference.md#4-settings-and-deploy
 for the complete protocol boundary. Visibility, content admission and physical
 reachability remain distinct.
 
+### Declared group sharing
+
+In **Network assistance**, turn on **Only share cached files with declared
+sharers** to limit copies of other people's group attachments. The default
+is off. This choice applies to the current account on this device. It does
+not filter original sends, ordinary messages, calls or client mailboxes.
+
+In the group's settings, **Declare sharing** tells members this device is
+willing to share in that group. Merely leaving sharing at its default does
+not make a declaration. **Stop sharing** withdraws the offer. **Resume
+sharing** publishes it again. Other members apply changes when they receive
+the group update. Declaring in one group does not qualify another device or
+another group. Clients without a declaration can still receive the original
+sender's files.
+
+This is an honor system. Local pauses and network cost limits can prevent
+sharing without withdrawing the declaration. No upload history is measured.
+Normal membership, file permissions and download consent still apply.
+
 ## Device privacy
 
 Choose a different preset in **Privacy & security** to reveal its effects and confirmation button, then

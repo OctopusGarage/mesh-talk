@@ -416,6 +416,14 @@ impl ChannelBook {
                 .collect(),
         })
     }
+    /// Default participation is not an explicit offer. Only the latest
+    /// accepted ChannelReplica event for this device in this group counts.
+    pub(super) fn replica_declared(&self, channel: ConversationId, member: &str) -> bool {
+        self.replica_preferences
+            .get(&(channel, member.to_owned()))
+            .is_some_and(|(_, _, enabled)| *enabled)
+    }
+
     /// Missing preference means the member participates by default.
     pub fn replica_enabled(&self, channel: ConversationId, member: &str) -> bool {
         self.replica_preferences

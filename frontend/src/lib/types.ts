@@ -108,6 +108,7 @@ export interface ChannelMemberInfo {
   account_id?: string | null;
   pending?: boolean;
   replica_enabled?: boolean;
+  replica_declared?: boolean;
   /** Local device observation only; remote members do not disclose network cost. */
   file_sharing?: {
     network_cost: "unknown" | "unrestricted" | "restricted";
@@ -430,6 +431,7 @@ export interface NetworkAssistance {
   messages: boolean;
   files: boolean;
   metered_files: boolean;
+  sharers_only?: boolean;
   receive_messages: boolean;
   receive_files: boolean;
   receive_calls: boolean;

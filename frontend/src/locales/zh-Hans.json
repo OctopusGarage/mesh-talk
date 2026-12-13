@@ -811,6 +811,8 @@
       "hostHelp": "需同时允许收发两端。最多暂存 16 MB，最长 72 小时。关闭此项会清空暂存。"
     },
     "assist": {
+      "sharersOnly": "仅向声明共享的成员提供缓存附件",
+      "sharersOnlyHelp": "以成员在群设置中的声明为准，不核验实际贡献。不影响你自己发送的文件。",
       "enabled": "帮助其他成员",
       "messages": "协助同步群消息",
       "files": "协助传输已有附件",
@@ -1302,6 +1304,9 @@
     "noDeviceChanges": "没有已记录的设备变更。"
   },
   "members": {
+    "declareSharing": "声明愿意共享",
+    "declareHelp": "告诉本群成员你愿意用这台设备协助共享。部分成员只向声明者提供缓存附件。",
+    "sharingDeclared": "本设备已在此群声明愿意共享。",
     "groupSettings": "群设置",
     "backToMembers": "返回成员列表",
     "yourPreferences": "我的偏好",

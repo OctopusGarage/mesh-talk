@@ -754,6 +754,14 @@ cross-site routing and federation require separate authorization. See
 
 ### Client and channel switches
 
+The optional [declared sharing filter](settings.md#declared-group-sharing)
+uses the authenticated requester's latest accepted ChannelReplica event in
+the attachment's group. Only an explicit positive value qualifies. Apply the
+filter to cached body export, including verified range fetches. Preserve
+inventory, original-author delivery and linked-device access. A local network
+pause does not publish a group preference. No discovery or wire format changes
+are needed.
+
 The [network assistance settings](settings.md#network-preferences-and-effective-behavior)
 are local restrictions on top of group permissions. Apply them before startup
 and when settings change. Revalidate group history projections when sharing

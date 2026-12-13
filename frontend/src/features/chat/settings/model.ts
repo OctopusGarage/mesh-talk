@@ -86,6 +86,7 @@ export const SETTINGS_CONTROLS: Record<
     "setting-assistance-enabled": "settings.assist.enabled",
     "setting-assistance-messages": "settings.assist.messages",
     "setting-assistance-files": "settings.assist.files",
+    "setting-assistance-sharers-only": "settings.assist.sharersOnly",
     "setting-voice-relay": "settings.assist.calls",
   },
   integrations: {

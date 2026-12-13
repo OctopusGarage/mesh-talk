@@ -519,6 +519,12 @@ impl Node {
             let sharing = || {
                 !is_replica
                     || (!self.group_file_sharing_status().paused
+                        && (!self.network_assistance().sharers_only
+                            || self.certified_sibling(&recipient)
+                            || self.channel_replica_declared(
+                                retained.event.conversation_id,
+                                &recipient.user_id(),
+                            ))
                         && self
                             .plain_group_replica_current(
                                 retained.event.conversation_id,

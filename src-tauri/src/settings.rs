@@ -2890,6 +2890,7 @@ mod tests {
         let mut current = AppSettings::default();
         current.assistance.enabled = false;
         current.assistance.receive_files = false;
+        current.assistance.sharers_only = true;
         let stored = serde_json::to_vec(&AccountSettings::from(&current)).unwrap();
         let saved: AccountSettings = serde_json::from_slice(&stored).unwrap();
         assert_eq!(

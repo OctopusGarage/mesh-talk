@@ -1861,6 +1861,13 @@ impl Node {
             .unwrap_or_default()
     }
 
+    pub fn channel_replica_declared(&self, channel: ConversationId, member: &str) -> bool {
+        self.channels
+            .lock()
+            .expect("channels lock")
+            .replica_declared(channel, member)
+    }
+
     pub fn channel_replica_enabled(&self, channel: ConversationId, member: &str) -> bool {
         self.channels
             .lock()

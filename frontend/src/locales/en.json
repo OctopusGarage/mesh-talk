@@ -811,6 +811,8 @@
       "hostHelp": "Approve both endpoints. Up to 16 MB for 72 hours. Switching off clears stored messages."
     },
     "assist": {
+      "sharersOnly": "Only share cached files with declared sharers",
+      "sharersOnlyHelp": "Trust each member’s declaration in group settings without checking contributions. Your own sends are unaffected.",
       "enabled": "Help other members",
       "messages": "Share group history",
       "files": "Share cached attachments",
@@ -1302,6 +1304,9 @@
     "noDeviceChanges": "No recorded device changes."
   },
   "members": {
+    "declareSharing": "Declare sharing",
+    "declareHelp": "Tell the group you’re willing to share from this device. Some members require this for cached files.",
+    "sharingDeclared": "This device has declared sharing in this group.",
     "groupSettings": "Group settings",
     "backToMembers": "Back to members",
     "yourPreferences": "Your preferences",

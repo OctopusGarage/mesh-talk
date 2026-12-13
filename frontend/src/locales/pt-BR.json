@@ -808,6 +808,8 @@
       "hostHelp": "Autorize as duas pontas. Até 16 MB por 72 horas. Desativar apaga as mensagens armazenadas."
     },
     "assist": {
+      "sharersOnly": "Compartilhar o cache só com quem se oferece para compartilhar",
+      "sharersOnlyHelp": "Vale a declaração nas configurações do grupo, sem verificar contribuições. Seus próprios envios não mudam.",
       "enabled": "Ajudar outros membros",
       "messages": "Compartilhar histórico do grupo",
       "files": "Compartilhar anexos salvos",
@@ -1302,6 +1304,9 @@
     "noDeviceChanges": "Nenhuma alteração de dispositivo registrada."
   },
   "members": {
+    "declareSharing": "Oferecer compartilhamento",
+    "declareHelp": "Avise ao grupo que você quer compartilhar neste dispositivo. Alguns membros exigem isso para fornecer arquivos em cache.",
+    "sharingDeclared": "Este dispositivo já se ofereceu para compartilhar neste grupo.",
     "groupSettings": "Configurações do grupo",
     "backToMembers": "Voltar aos membros",
     "yourPreferences": "Suas preferências",

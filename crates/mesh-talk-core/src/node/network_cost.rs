@@ -34,6 +34,9 @@ pub struct NetworkAssistance {
     pub files: bool,
     #[serde(default)]
     pub metered_files: bool,
+    /// Require an explicit group sharing declaration before serving cached attachments.
+    #[serde(default)]
+    pub sharers_only: bool,
     pub receive_messages: bool,
     pub receive_files: bool,
     pub receive_calls: bool,
@@ -46,6 +49,7 @@ impl Default for NetworkAssistance {
             messages: true,
             files: true,
             metered_files: false,
+            sharers_only: false,
             receive_messages: true,
             receive_files: true,
             receive_calls: true,
@@ -62,6 +66,7 @@ impl NetworkAssistance {
             | (u8::from(!self.receive_files) << 4)
             | (u8::from(!self.receive_calls) << 5)
             | (u8::from(self.metered_files) << 6)
+            | (u8::from(self.sharers_only) << 7)
     }
     fn from_restrictions(bits: u8) -> Self {
         Self {
@@ -69,6 +74,7 @@ impl NetworkAssistance {
             messages: bits & 2 == 0,
             files: bits & 4 == 0,
             metered_files: bits & 64 != 0,
+            sharers_only: bits & 128 != 0,
             receive_messages: bits & 8 == 0,
             receive_files: bits & 16 == 0,
             receive_calls: bits & 32 == 0,
@@ -188,17 +194,18 @@ impl Node {
         file: &ConversationId,
         peer: &PublicIdentity,
     ) -> Result<bool, crate::eventlog::LogError> {
-        if !self.group_file_sharing_status().paused || self.certified_sibling(peer) {
+        let paused = self.group_file_sharing_status().paused;
+        if (!paused && !self.network_assistance().sharers_only) || self.certified_sibling(peer) {
             return Ok(false);
         }
-        for scope in self.manifest_scopes(*file) {
-            if self
-                .channels
-                .lock()
-                .expect("channels lock")
-                .state(&scope?.parent)
-                .is_some()
-            {
+        let member = peer.user_id();
+        for (index, scope) in self.manifest_scopes(*file).enumerate() {
+            if index >= 64 {
+                return Ok(true);
+            }
+            let group = scope?.parent;
+            let book = self.channels.lock().expect("channels lock");
+            if book.state(&group).is_some() && (paused || !book.replica_declared(group, &member)) {
                 return Ok(true);
             }
         }
@@ -212,7 +219,7 @@ mod tests {
 
     #[test]
     fn network_assistance_keeps_source_and_contribution_choices_independent() {
-        for bits in 0..128 {
+        for bits in 0..=u8::MAX {
             let policy = NetworkAssistance::from_restrictions(bits);
             assert_eq!(policy.restrictions(), bits);
             assert_eq!(policy.shares_files(), bits & 5 == 0);

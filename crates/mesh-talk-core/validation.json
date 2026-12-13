@@ -2776,6 +2776,8 @@
     {
       "id": "core-group-file-network-cost",
       "paths": [
+        "crates/mesh-talk-core/src/node/channel.rs",
+        "crates/mesh-talk-core/src/node/group_file_delivery.rs",
         "crates/mesh-talk-core/src/node/network_cost.rs",
         "crates/mesh-talk-core/src/node/files.rs",
         "crates/mesh-talk-core/src/node/files/chunks.rs",
@@ -2798,6 +2800,7 @@
           "filters": [
             "node::network_cost::tests::",
             "node::group_chain_tests::network_assistance_revokes_replication_but_preserves_incoming_and_signed_intent",
+            "node::group_chain_tests::sharers_only_requires_explicit_group_declaration_and_honors_revocation",
             "node::group_chain_tests::metered_group_file_replica_pauses_both_directions_without_losing_history_or_chunks",
             "node::group_chain_tests::metered_group_file_replica_preserves_explicit_attachment_consent",
             "startup_network_options_precede_discovery_and_delivery_launch",

@@ -808,6 +808,8 @@
       "hostHelp": "Autoriza ambos extremos. Hasta 16 MB durante 72 horas. Al desactivar se vacía el buzón."
     },
     "assist": {
+      "sharersOnly": "Compartir la caché solo con quienes ofrecen compartir",
+      "sharersOnlyHelp": "Se acepta la declaración en los ajustes del grupo sin verificar aportaciones. No afecta a tus propios envíos.",
       "enabled": "Ayudar a otros miembros",
       "messages": "Compartir historial del grupo",
       "files": "Compartir adjuntos guardados",
@@ -1302,6 +1304,9 @@
     "noDeviceChanges": "No hay cambios de dispositivo registrados."
   },
   "members": {
+    "declareSharing": "Ofrecer compartir",
+    "declareHelp": "Indica al grupo que quieres compartir desde este dispositivo. Algunos miembros lo exigen para ofrecer archivos en caché.",
+    "sharingDeclared": "Este dispositivo ya se ha ofrecido a compartir en este grupo.",
     "groupSettings": "Configuración del grupo",
     "backToMembers": "Volver a miembros",
     "yourPreferences": "Tus preferencias",

@@ -2437,3 +2437,85 @@ async fn owned_read_failure_retains_untracked_group_chunks_and_existing_media() 
         "successful share-off reclaim removes the same chunks after storage recovers"
     );
 }
+
+#[tokio::test]
+async fn sharers_only_requires_explicit_group_declaration_and_honors_revocation() {
+    use super::NetworkAssistance;
+    let chain = Chain::new().await;
+    let group = chain.accepted_group().await;
+    let author = &chain.nodes[0];
+    let holder = &chain.nodes[1];
+    let requester = &chain.nodes[2];
+    let peer = requester.identity.public();
+    let path = chain._dir.path().join("shared.bin");
+    std::fs::write(&path, b"cached group payload").unwrap();
+    let file = author
+        .send_file_channel(group, &path, crate::file::FileKind::File)
+        .await
+        .unwrap();
+    chain.round(1, 0, group).await;
+    holder.process_file_events(group);
+    holder.decide_attachment(file, true).unwrap();
+    chain.round(1, 0, file).await;
+    {
+        let mut roster = requester.roster.lock().unwrap();
+        roster.update(
+            &Announce::new(&author.identity, "author", 9),
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            &requester.user_id(),
+        );
+        roster.forget(&author.identity.public());
+    }
+    chain.round(2, 1, group).await;
+    chain.settle_retained(2, group).await;
+    requester.decide_attachment(file, true).unwrap();
+    let store = holder.serve_sync_store(&peer);
+    let can_send = || {
+        !store
+            .lock()
+            .unwrap()
+            .authorized_event_ids(&file)
+            .unwrap()
+            .is_empty()
+    };
+    assert!(can_send());
+    assert!(holder.channel_replica_enabled(group, &peer.user_id()));
+    assert!(!holder.channel_replica_declared(group, &peer.user_id()));
+    let strict = NetworkAssistance {
+        sharers_only: true,
+        ..Default::default()
+    };
+    holder.set_network_assistance(strict);
+    assert!(!can_send());
+    chain.round(2, 1, file).await;
+    assert_eq!(requester.file_progress(file).unwrap().unwrap().done, 0);
+    for enabled in [true, false, true] {
+        requester
+            .set_channel_replica_enabled(group, enabled)
+            .await
+            .unwrap();
+        // The setter distributes the signed control itself. Drain that delivery
+        // before attempting a catch-up round with a potentially paused peer.
+        chain.settle_retained(1, group).await;
+        if holder.channel_replica_declared(group, &peer.user_id()) != enabled {
+            chain.round(2, 1, group).await;
+        }
+        assert_eq!(
+            holder.channel_replica_declared(group, &peer.user_id()),
+            enabled
+        );
+        assert_eq!(can_send(), enabled);
+        if !enabled {
+            chain.round(2, 1, file).await;
+            assert_eq!(requester.file_progress(file).unwrap().unwrap().done, 0);
+        }
+    }
+    holder.set_network_assistance(NetworkAssistance {
+        enabled: false,
+        ..strict
+    });
+    assert!(!can_send());
+    holder.set_network_assistance(strict);
+    chain.round(2, 1, file).await;
+    assert!(requester.file_progress(file).unwrap().unwrap().done > 0);
+}

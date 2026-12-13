@@ -277,6 +277,13 @@ alongside every result.
 
 ### Device assistance settings
 
+The optional declared-sharer filter uses existing signed group preferences.
+When disabled it adds no offer lookup. When enabled, capture at most 64
+manifest scopes plus one overflow check per network view. Recheck the current
+declaration in memory before export. Suppress cached bodies on overflow.
+Do not add discovery traffic, contribution counters, polling or idle writes.
+Exercise absent, enabled and withdrawn declarations in the group chain fixture.
+
 Load permissions with the current local account settings before network launch.
 Read the effective attachment cost on opening the automatic assistance panel,
 after a temporary change or on explicit retry. Do not poll while idle. A

@@ -252,6 +252,8 @@ pub async fn channel_members(
                                 .unwrap_or_else(|| user_id.clone())
                         };
                         ChannelMemberInfo {
+                            replica_declared: (reference.is_none() && user_id == node.user_id())
+                                .then(|| node.channel_replica_declared(channel, &user_id)),
                             file_sharing: (reference.is_none() && user_id == node.user_id())
                                 .then(|| node.group_file_sharing_status()),
                             user_id,

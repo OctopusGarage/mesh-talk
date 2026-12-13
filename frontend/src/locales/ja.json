@@ -808,6 +808,8 @@
       "hostHelp": "送受信の両端末を許可します。最大 16 MB、最長 72 時間。オフにすると保管内容を削除します。"
     },
     "assist": {
+      "sharersOnly": "共有を表明したメンバーにのみキャッシュを提供",
+      "sharersOnlyHelp": "グループ設定での自己申告を尊重し、実績は確認しません。自分が送信したファイルには影響しません。",
       "enabled": "他のメンバーを支援",
       "messages": "グループ履歴を共有",
       "files": "保存済みの添付ファイルを共有",
@@ -1302,6 +1304,9 @@
     "noDeviceChanges": "デバイス変更の記録はありません。"
   },
   "members": {
+    "declareSharing": "共有を表明する",
+    "declareHelp": "この端末から共有する意思をグループに伝えます。キャッシュの提供にこの表明を求めるメンバーもいます。",
+    "sharingDeclared": "この端末はグループで共有を表明済みです。",
     "groupSettings": "グループ設定",
     "backToMembers": "メンバーに戻る",
     "yourPreferences": "自分の設定",

@@ -808,6 +808,8 @@
       "hostHelp": "收發兩邊都要批准。最多暫存 16 MB，最長 72 小時。關閉會清空暫存。"
     },
     "assist": {
+      "sharersOnly": "只向聲明共享嘅成員提供快取附件",
+      "sharersOnlyHelp": "以成員喺群組設定嘅聲明為準，唔核實實際貢獻。唔影響你自己傳送嘅檔案。",
       "enabled": "幫其他成員",
       "messages": "協助同步群組訊息",
       "files": "協助傳送已有附件",
@@ -1302,6 +1304,9 @@
     "noDeviceChanges": "冇已記錄嘅裝置變更。"
   },
   "members": {
+    "declareSharing": "聲明願意共享",
+    "declareHelp": "話畀群組成員知你願意用呢部裝置幫手共享。部分成員只向聲明者提供快取附件。",
+    "sharingDeclared": "呢部裝置已喺本群組聲明願意共享。",
     "groupSettings": "群組設定",
     "backToMembers": "返去成員名單",
     "yourPreferences": "我嘅偏好",

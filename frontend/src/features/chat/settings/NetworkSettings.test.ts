@@ -311,6 +311,7 @@ it("pauses uploads without resetting saved choices or incoming help", async () =
     messages: true,
     files: true,
     metered_files: false,
+    sharers_only: false,
     receive_messages: true,
     receive_files: true,
     receive_calls: true,
@@ -452,4 +453,27 @@ it("pins previously chosen devices and offers only live LAN clients for new gran
     { peer_mailbox: { ...policy, correspondents: [] } },
     "delivery",
   );
+});
+
+it("limits cached attachments to declared sharers only when explicitly selected", async () => {
+  const renderAssistance = async () =>
+    act(async () =>
+      root.render(createElement(AssistanceSettings, { controller })),
+    );
+  const toggle = () =>
+    host.querySelector<HTMLButtonElement>("#setting-assistance-sharers-only")!;
+  await renderAssistance();
+  expect(toggle().getAttribute("aria-checked")).toBe("false");
+  await act(async () => toggle().click());
+  const [patch, category] = mocks.update.mock.calls[0];
+  expect(category).toBe("assistance");
+  expect(patch.assistance).toMatchObject({
+    sharers_only: true,
+    files: true,
+    receive_files: true,
+  });
+  controller.settings!.assistance = { ...patch.assistance, files: false };
+  await renderAssistance();
+  expect(toggle().disabled).toBe(true);
+  expect(toggle().getAttribute("aria-checked")).toBe("true");
 });

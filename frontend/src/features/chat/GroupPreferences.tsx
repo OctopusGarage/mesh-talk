@@ -49,7 +49,12 @@ export function GroupPreferences({
   }, [lifetime]);
   useEffect(() => {
     setReplicaOverride(null);
-  }, [ownMember?.replica_enabled]);
+  }, [
+    channelId,
+    myId,
+    ownMember?.replica_enabled,
+    ownMember?.replica_declared,
+  ]);
   useEffect(() => {
     setFileOverride(null);
   }, [
@@ -77,11 +82,10 @@ export function GroupPreferences({
     };
   };
 
-  const setReplica = async () => {
+  const setReplica = async (enabled = !replicaEnabled) => {
     if (!localSharing || busy || ownMember?.pending) return;
     const operation = currentOperation();
     if (!operation.owner || !operation.current()) return;
-    const enabled = !replicaEnabled;
     setBusy(true);
     setError(false);
     try {
@@ -163,6 +167,27 @@ export function GroupPreferences({
                 : "members.enableReplica",
             )}
           </Button>
+          {replicaEnabled &&
+            ownMember.replica_declared !== undefined &&
+            (replicaOverride === true || ownMember.replica_declared ? (
+              <p role="status" className="text-xs text-muted-foreground">
+                {t("members.sharingDeclared")}
+              </p>
+            ) : (
+              <div className="space-y-1">
+                <p className="text-xs text-muted-foreground">
+                  {t("members.declareHelp")}
+                </p>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy || ownMember.pending || !localOwner}
+                  onClick={() => void setReplica(true)}
+                >
+                  {t("members.declareSharing")}
+                </Button>
+              </div>
+            ))}
           {replicaEnabled &&
             assistance?.enabled !== false &&
             assistance?.files !== false &&

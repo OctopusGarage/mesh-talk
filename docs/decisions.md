@@ -3,6 +3,16 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Trust explicit sharing declarations for optional cached files
+
+A device may limit outgoing copies of other members' group attachments to
+members who explicitly enabled sharing in that group. Reuse the latest
+accepted ChannelReplica choice. Default participation without an event does
+not count. Signing identifies the declaring device and does not prove actual
+work. Keep this filter off by default and preserve normal access checks.
+Defer verified contribution history, scheduling and abuse prevention to the
+[roadmap](roadmap.md#contribution-incentives-and-resource-priority).
+
 ## Preserve the contact role when volunteering storage
 
 A trusted LAN device may store opaque private messages without becoming a

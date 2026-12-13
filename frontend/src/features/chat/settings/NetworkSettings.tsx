@@ -45,6 +45,7 @@ const defaults = {
   messages: true,
   files: true,
   metered_files: false,
+  sharers_only: false,
   receive_messages: true,
   receive_files: true,
   receive_calls: true,
@@ -146,6 +147,25 @@ function Preferences({
         </p>
       ) : (
         <>
+          <SettingsRow
+            id="setting-assistance-sharers-only"
+            icon={<LockKeyhole className="size-4" />}
+            title={t("settings.assist.sharersOnly")}
+            desc={t("settings.assist.sharersOnlyHelp")}
+            control={
+              <Switch
+                id="setting-assistance-sharers-only"
+                checked={policy.sharers_only ?? false}
+                disabled={c.saving || !policy.enabled || !policy.files}
+                onCheckedChange={(sharers_only) =>
+                  void c.update(
+                    { assistance: { ...policy, sharers_only } },
+                    "assistance",
+                  )
+                }
+              />
+            }
+          />
           {s.calls_enabled && (
             <SettingsRow
               id="setting-voice-relay"
