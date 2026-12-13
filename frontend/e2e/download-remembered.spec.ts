@@ -147,3 +147,56 @@ for (const action of ["Retry", "Save as…"]) {
     ]);
   });
 }
+
+test("a deleted download offers a new destination without replaying automatic export", async ({
+  page,
+}) => {
+  await login(page);
+  await page.evaluate((file) => {
+    const win = window as unknown as {
+      __mockEmit: (event: string, file: unknown) => void;
+      __TAURI_INTERNALS__: {
+        invoke: (
+          cmd: string,
+          args: Record<string, unknown>,
+        ) => Promise<unknown>;
+      };
+      restores: string[];
+    };
+    const original = win.__TAURI_INTERNALS__.invoke;
+    win.restores = [];
+    win.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+      if (cmd === "download_projection") {
+        const change = args.change as {
+          kind: string;
+          recover?: boolean;
+          scope: string;
+          id: string;
+        };
+        if (change.kind === "check_saved") {
+          if (!change.recover) return "missing";
+          const key = `mock-downloads:${args.owner}:${change.scope}`;
+          const state = JSON.parse(localStorage.getItem(key)!);
+          delete state.paths[change.id];
+          localStorage.setItem(key, JSON.stringify(state));
+          return "retired";
+        }
+      }
+      if (cmd === "plugin:dialog|message") return "Get another copy";
+      if (cmd === "plugin:dialog|save") return "/new/report.pdf";
+      if (cmd === "save_file_to_dir" || cmd === "save_file")
+        win.restores.push(cmd);
+      return original(cmd, args);
+    };
+    win.__mockEmit("file-received", file);
+  }, PDF);
+  await page.getByTestId("sidebar-action-files").click();
+  const tray = page.getByTestId("files-tray");
+  await tray.getByRole("button", { name: "Reveal" }).click();
+  await expect(tray.getByText(/\/new\/report.pdf/)).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => (window as unknown as { restores: string[] }).restores,
+    ),
+  ).toEqual(["save_file_to_dir", "save_file"]);
+});

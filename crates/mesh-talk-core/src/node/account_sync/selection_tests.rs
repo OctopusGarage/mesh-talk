@@ -2261,6 +2261,15 @@ fn known_account_index_skips_unchanged_group_rows_and_invalidates_erased_routes(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn account_plain_attachment_can_resume_from_a_certified_replica() {
+    check_plain_replica(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn account_plain_folder_restores_nested_contents_from_a_certified_replica() {
+    check_plain_replica(true).await;
+}
+
+async fn check_plain_replica(folder: bool) {
     use tokio::net::TcpListener;
     let (dir, replica, receiver) = sibling_nodes();
     let origin = open_sibling(&dir.path().join("origin"), &Account::generate());
@@ -2288,8 +2297,15 @@ async fn account_plain_attachment_can_resume_from_a_certified_replica() {
             .run_accept_loop_without_account_repair(replica_socket),
     );
     let bytes = vec![0xAB; 384 * 1024];
-    let path = dir.path().join("from-origin.bin");
-    std::fs::write(&path, &bytes).unwrap();
+    let path = dir
+        .path()
+        .join(if folder { "reports" } else { "from-origin.bin" });
+    if folder {
+        std::fs::create_dir_all(path.join("nested/empty")).unwrap();
+        std::fs::write(path.join("nested/data.bin"), &bytes).unwrap();
+    } else {
+        std::fs::write(&path, &bytes).unwrap();
+    }
     let (_, file) = origin
         .enqueue_plain_file_to_account_progress_expiring_if(
             &replica.account_id(),
@@ -2354,8 +2370,18 @@ async fn account_plain_attachment_can_resume_from_a_certified_replica() {
         .pull_account_attachment_inner(&peer, file, AccountSyncVersion::V2, true)
         .await
         .unwrap();
-    let exported = dir.path().join("replicated.bin");
-    receiver.save_file(file, &exported).unwrap();
+    let exported = if folder {
+        let downloads = dir.path().join("downloads");
+        std::fs::create_dir(&downloads).unwrap();
+        let saved = receiver.save_file_into_dir(file, &downloads).unwrap();
+        assert_eq!(saved.file_name().unwrap(), "reports");
+        assert!(saved.join("nested/empty").is_dir());
+        saved.join("nested/data.bin")
+    } else {
+        let dest = dir.path().join("replicated.bin");
+        receiver.save_file(file, &dest).unwrap();
+        dest
+    };
     assert_eq!(std::fs::read(&exported).unwrap(), bytes);
     let downloaded = dir
         .path()

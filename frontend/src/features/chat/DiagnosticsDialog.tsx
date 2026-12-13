@@ -36,7 +36,12 @@ import { CONNECTION_LABEL, connectionState } from "./connectionState";
 import { useCopyFeedback } from "./useCopyFeedback";
 import { useDiagnosticsController } from "./diagnostics/useDiagnosticsController";
 import { HostResourceMonitor } from "./diagnostics/HostResourceMonitor";
-import type { DiagNetworkInfo, DiagPeerInfo, PresenceMap } from "@/lib/types";
+import type {
+  DiagNetworkInfo,
+  DiagPeerInfo,
+  PresenceMap,
+  RelayDiagnostics,
+} from "@/lib/types";
 
 /** A peer seen within this window reads as "online" (breathing teal). */
 const ONLINE_SECS = 30;
@@ -693,6 +698,70 @@ function Troubleshoot({ info }: { info: DiagNetworkInfo | null }) {
   );
 }
 
+function RelayDetails({ relay }: { relay: RelayDiagnostics }) {
+  const { t } = useTranslation();
+  const d = relay.directory;
+  return (
+    <details className="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">
+      <summary className="cursor-pointer text-foreground">
+        {t("diagnostics.paths.title")} ({relay.routes.length})
+      </summary>
+      <div className="mt-1.5 space-y-1.5 border-l pl-2">
+        {relay.routes.map((r) => (
+          <div key={r.endpoint + r.gateway} className="flex flex-wrap gap-x-2">
+            <span>
+              {r.gateway
+                ? t("diagnostics.viaGateway")
+                : t("diagnostics.paths.direct")}
+            </span>
+            <bdi className="font-mono">{r.endpoint}</bdi>
+            {r.cost_basis && <span>{t("diagnostics.paths.basis")}</span>}
+            {r.cost_ms != null && (
+              <span>{t("diagnostics.paths.cost", { ms: r.cost_ms })}</span>
+            )}
+            {r.authenticated_secs != null && (
+              <span>
+                {t("diagnostics.paths.auth", {
+                  age: formatAgo(r.authenticated_secs),
+                })}
+              </span>
+            )}
+          </div>
+        ))}
+        {d && (
+          <>
+            <p>
+              {t("diagnostics.paths.query")} · <bdi>{d.requested}</bdi> ·{" "}
+              {formatAgo(d.age_secs)}
+            </p>
+            {d.failure && (
+              <p>
+                {t(`diagnostics.paths.${d.failure}`)} × {d.failures}
+                {d.retry_secs > 0 && (
+                  <> · {t("diagnostics.paths.retry", { secs: d.retry_secs })}</>
+                )}
+              </p>
+            )}
+            {d.reply_endpoint && d.reply_age_secs != null && (
+              <p>
+                {t("diagnostics.paths.reply")} · <bdi>{d.reply_endpoint}</bdi> ·{" "}
+                {formatAgo(d.reply_age_secs)}
+              </p>
+            )}
+            {d.ignored_gateway && (
+              <p>
+                <bdi className="font-semibold">{d.ignored_gateway}</bdi> ·{" "}
+                {t("diagnostics.paths.nested")}
+              </p>
+            )}
+          </>
+        )}
+        {relay.delivery_backoff && <p>{t("diagnostics.paths.backoff")}</p>}
+      </div>
+    </details>
+  );
+}
+
 export function PeerRow({ p }: { p: DiagPeerInfo }) {
   const { t } = useTranslation();
   const status = p.last_seen_secs <= ONLINE_SECS ? "online" : "recent";
@@ -726,7 +795,17 @@ export function PeerRow({ p }: { p: DiagPeerInfo }) {
           <div className="flex flex-wrap items-center gap-x-3 text-xs text-muted-foreground">
             <CopyValue value={p.user_id} label={shortId(p.user_id, 12)} />
             {p.via_gateway && <span>{t("diagnostics.viaGateway")}</span>}
-            <CopyValue value={`${p.ip}:${p.tcp_port}`} />
+            {p.via_office && (
+              <span>
+                {t("diagnostics.paths.introducer")}
+                {p.origin_hops != null && (
+                  <> · {t("diagnostics.paths.hops", { hops: p.origin_hops })}</>
+                )}
+              </span>
+            )}
+            <CopyValue
+              value={`${p.ip.includes(":") ? "[" + p.ip + "]" : p.ip}:${p.tcp_port}`}
+            />
             <span>
               {p.routed_latency
                 ? t("diagnostics.resources.routedLatency", {
@@ -736,6 +815,7 @@ export function PeerRow({ p }: { p: DiagPeerInfo }) {
                 : t("diagnostics.resources.noLatency")}
             </span>
           </div>
+          {p.post_office && p.relay && <RelayDetails relay={p.relay} />}
         </div>
       </div>
       <span className="shrink-0 font-mono text-[11px] text-muted-foreground">

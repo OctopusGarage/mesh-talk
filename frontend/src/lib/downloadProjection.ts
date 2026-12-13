@@ -5,6 +5,7 @@ export const nativeDownloads = () =>
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 interface Projection {
+  originals?: string[];
   scope: string;
   paths: Record<string, string>;
   queue: IncomingFile[];
@@ -64,3 +65,32 @@ export const writeDownloadQueue = (
 ) => run<void>(owner, { kind: "queue", scope, queue });
 export const readDownloadPaths = (owner: string, scope: string) =>
   run<Record<string, string>>(owner, { kind: "receipts", scope });
+
+// Keep slow filesystem checks off the ordered automatic-export queue.
+export const registerOriginal = (
+  owner: string,
+  scope: string,
+  id: string,
+  path: string,
+) =>
+  invoke<string[] | null>("download_projection", {
+    owner,
+    change: { kind: "original", scope, id, path },
+  });
+export const resolveOriginal = (owner: string, scope: string, id: string) =>
+  invoke<string | null>("download_projection", {
+    owner,
+    change: { kind: "original", scope, id },
+  });
+
+export const checkSavedPath = (
+  owner: string,
+  scope: string,
+  id: string,
+  expected: string,
+  recover: boolean,
+) =>
+  invoke<"present" | "missing" | "changed" | "retired">("download_projection", {
+    owner,
+    change: { kind: "check_saved", scope, id, expected, recover },
+  });

@@ -9,6 +9,9 @@ on:
       upstream_result:
         type: string
         default: success
+      frontend_artifact:
+        type: string
+        required: true
       verified_source:
         type: string
         default: ''
@@ -34,6 +37,7 @@ jobs:
     runs-on: ${{ (inputs.full || 'true') == 'true' && inputs.verified_source == '' && 'windows-latest' || 'ubuntu-latest' }}
     timeout-minutes: 60
     outputs:
+      verified: ${{ steps.accept.outputs.verified }}
       rust: ${{ steps.compiler.outputs.rust }}
       producer_attempt: ${{ steps.compiler.outputs.attempt }}
       archive_id: ${{ steps.workspace_archive.outputs.artifact-id }}
@@ -51,12 +55,14 @@ jobs:
           full: ${{ (inputs.full || 'true') }}
           upstream_result: ${{ inputs.upstream_result || 'success' }}
       - name: Accept verified Windows execution and main coverage publication
+        id: accept
         if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source != '' }}
         env:
           SOURCE: ${{ inputs.verified_source }}
         run: |
           test "$GITHUB_EVENT_NAME" = push
           test "$GITHUB_REF" = refs/heads/main
+          echo 'verified=true' >> "$GITHUB_OUTPUT"
           printf 'Accepted Windows workspace evidence from %s\n' "$SOURCE" >> "$GITHUB_STEP_SUMMARY"
       - name: Use runner-owned native temporary storage
         if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
@@ -65,12 +71,6 @@ jobs:
           Write-Host "Native temporary storage: $([IO.Path]::GetTempPath()) -> $env:RUNNER_TEMP"
           "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
           "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
       - name: Validate Windows native build dependencies
         if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
         run: node scripts/ci/windows-native-deps.mjs
@@ -94,10 +94,6 @@ jobs:
           workspaces: . -> target
           shared-key: workspace-checks-checks
           cache-on-failure: true
-      - name: Install frontend dependencies
-        if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
-        run: |
-          npm ci --prefix frontend --no-audit --no-fund --prefer-offline
       - uses: taiki-e/install-action@v2.90.3
         if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
         with:
@@ -108,12 +104,19 @@ jobs:
         # Native environment probes and real Cargo fixtures belong to this
         # serial owner, outside the parallel portable diagnostic suite.
         run: node --test --test-concurrency=1 scripts/ci/windows-native-deps.test.mjs scripts/ci/backend-coverage.test.mjs scripts/ci/rust-profile.test.mjs scripts/ci/windows-coverage-cli.test.mjs scripts/diagnostics/windows-coverage.test.mjs
-      - name: Build frontend
+      - name: Require workspace frontend artifact ID
         if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
-        working-directory: frontend
-        run: |
-          npm run build
-          npm run check:build-syntax
+        shell: bash
+        env:
+          ARTIFACT: ${{ inputs.frontend_artifact }}
+        run: '[[ "$ARTIFACT" =~ ^[1-9][0-9]*$ ]]'
+      - name: Restore workspace frontend
+        if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
+        uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ inputs.frontend_artifact }}
+          merge-multiple: true
+          path: frontend/dist
       # Linux static-quality remains the single owner of clippy/build/doctest
       # assertions. Keep the Windows producer focused on the sealed archive so
       # partitioned Windows tests can start as soon as their artifact is ready.
@@ -141,6 +144,8 @@ jobs:
     timeout-minutes: 90
     strategy:
       fail-fast: false
+      # Preserve all eight check names without reserving eight runners for receipts.
+      max-parallel: ${{ inputs.verified_source != '' && 4 || 8 }}
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8]
     defaults:
@@ -148,19 +153,23 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: ${{ inputs.verified_source == '' }}
         with:
           fetch-depth: 2
           ref: ${{ github.sha }}
       - id: scope
+        if: ${{ inputs.verified_source == '' }}
         uses: ./.github/actions/ci-scope
         with:
           full: ${{ (inputs.full || 'true') }}
           upstream_result: ${{ inputs.upstream_result || 'success' }}
       - name: Accept verified Windows execution and main coverage publication
-        if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source != '' }}
+        if: ${{ inputs.verified_source != '' }}
         env:
+          VERIFIED: ${{ needs.build.outputs.verified }}
           SOURCE: ${{ inputs.verified_source }}
         run: |
+          test "$VERIFIED" = true
           test "$GITHUB_EVENT_NAME" = push
           test "$GITHUB_REF" = refs/heads/main
           printf 'Accepted Windows workspace evidence from %s\n' "$SOURCE" >> "$GITHUB_STEP_SUMMARY"

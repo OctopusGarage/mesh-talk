@@ -284,6 +284,35 @@ it("polls an accepted fallback without recursively polling through reload", asyn
   expect(store.getState().statusBusy).toBe(false);
 });
 
+it("ends legacy offer polling without claiming receipt of the bytes", async () => {
+  const store = session();
+  store.setState({
+    messages: {
+      [key]: [
+        {
+          ...row("legacy"),
+          delivery: "awaiting",
+          file: {
+            fileConv: "file",
+            name: "test.txt",
+            size: 10,
+            mime: "text/plain",
+            media: false,
+          },
+        },
+      ],
+    },
+  });
+  invoke.mockResolvedValueOnce([{ id: "legacy", status: "delivered" }]);
+  await refreshDeliveryStatuses(store.setState, store.getState);
+  expect(useTransfers.getState().transfers.legacy).toMatchObject({
+    delivered: true,
+    offerOnly: true,
+  });
+  await refreshDeliveryStatuses(store.setState, store.getState);
+  expect(invoke).toHaveBeenCalledTimes(1);
+});
+
 it("continues polling file approval and bytes after the file offer is delivered", async () => {
   const store = session();
   store.setState({

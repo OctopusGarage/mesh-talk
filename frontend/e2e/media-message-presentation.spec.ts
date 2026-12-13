@@ -6,7 +6,7 @@ import {
   BOB,
   enterChat,
   openBobDm,
-  revealComposerAttachments,
+  revealComposerCamera,
   seedThemeBeforeLoad,
 } from "./helpers/session";
 
@@ -58,7 +58,7 @@ test("recognizes a chat image QR code and opens its link only on request", async
       return invoke(cmd, args);
     };
   }, svg);
-  await revealComposerAttachments(page);
+  await revealComposerCamera(page);
   await page.getByTestId("composer-image").click();
   await page.getByRole("button", { name: "View full size" }).last().click();
   const preview = page.getByTestId("file-image-lightbox");
@@ -208,7 +208,7 @@ for (const scene of [
         return invoke(cmd, args);
       };
     }, scene);
-    await revealComposerAttachments(page);
+    await revealComposerCamera(page);
     await page.getByTestId("composer-image").click();
     const bubble = page.getByTestId("message-bubble").last();
     const pending = bubble.locator("[data-media-placeholder]");

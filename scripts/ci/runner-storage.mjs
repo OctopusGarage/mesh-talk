@@ -76,9 +76,23 @@ export async function prepareRunnerStorage({
   root = "/",
   env = process.env,
   platform = process.platform,
+  onlyIfNeeded = false,
+  measure = availableBytes,
 } = {}) {
   await assertHostedUbuntu({ root, env, platform });
-  const availableBytesBefore = await availableBytes(root);
+  const availableBytesBefore = await measure(root);
+  // Only opted-in CI producers have been measured with this much headroom.
+  if (onlyIfNeeded && availableBytesBefore >= 80 * 1024 ** 3) {
+    return {
+      availableBytesBefore,
+      availableBytesAfter: await measure(root),
+      removed: [],
+      skipped: unusedImageDirectories.map((path) => ({
+        path,
+        reason: "sufficient free space",
+      })),
+    };
+  }
   // Validate the complete allowlist before any deletion. Never traverse an
   // image path whose parent has been redirected outside the runner image.
   const candidates = await Promise.all(
@@ -101,7 +115,7 @@ export async function prepareRunnerStorage({
   }
   return {
     availableBytesBefore,
-    availableBytesAfter: await availableBytes(root),
+    availableBytesAfter: await measure(root),
     removed,
     skipped,
   };
@@ -113,19 +127,21 @@ if (
 ) {
   if (
     process.argv.length !== 3 ||
-    !["--prepare", "--measure"].includes(process.argv[2])
+    !["--prepare", "--prepare-if-needed", "--measure"].includes(process.argv[2])
   ) {
     throw new Error(
-      "Usage: sudo node scripts/ci/runner-storage.mjs --prepare | node scripts/ci/runner-storage.mjs --measure",
+      "Usage: sudo node scripts/ci/runner-storage.mjs --prepare|--prepare-if-needed | node scripts/ci/runner-storage.mjs --measure",
     );
   }
-  if (process.argv[2] === "--prepare" && process.getuid?.() !== 0)
+  if (process.argv[2] !== "--measure" && process.getuid?.() !== 0)
     throw new Error("Runner storage preparation requires sudo");
   console.log(
     JSON.stringify(
-      await (process.argv[2] === "--prepare"
-        ? prepareRunnerStorage()
-        : measureRunnerStorage()),
+      await (process.argv[2] === "--measure"
+        ? measureRunnerStorage()
+        : prepareRunnerStorage({
+            onlyIfNeeded: process.argv[2] === "--prepare-if-needed",
+          })),
       null,
       2,
     ),

@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { useSavedDownloadPath } from "@/lib/savedDownloads";
 import { useFileStatus } from "@/store/fileAvailability";
-import { blobMime, useFileObjectUrl, withinInlineCap } from "./mediaFile";
+import { isVideo } from "@/lib/mediaTypes";
+import {
+  cachedVideoPoster,
+  blobMime,
+  useFileObjectUrl,
+  withinInlineCap,
+} from "./mediaFile";
 
 /** Own read admission, fallback and activation retry for one attachment. */
 export function useMediaPreviewSource(
@@ -23,9 +29,13 @@ export function useMediaPreviewSource(
   );
   const [previewRetry, setPreviewRetry] = useState(0);
   const [previewFailure, setPreviewFailure] = useState<string | null>(null);
+  const cachedPoster =
+    available && withinCap && isVideo(name)
+      ? cachedVideoPoster(fileConv)
+      : undefined;
   const previewUrl = useFileObjectUrl(
     fileConv,
-    available && withinCap,
+    available && withinCap && (!cachedPoster || lightbox),
     blobMime(name, mime),
     {
       reuse: true,
@@ -66,6 +76,7 @@ export function useMediaPreviewSource(
   }, []);
 
   return {
+    cachedPoster,
     savedPath,
     status,
     available,

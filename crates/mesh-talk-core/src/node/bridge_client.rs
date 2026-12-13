@@ -10,12 +10,17 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, atomic::Ordering};
 use std::time::{Duration, Instant};
 
-type BridgeResponse = (
-    Vec<Announce>,
-    Option<(String, u16)>,
-    HashMap<String, bridge_directory::PresenceDeadline>,
-    bool,
-);
+mod diagnostics;
+use diagnostics::DirectoryObservation;
+pub use diagnostics::RelayDiagnostics;
+
+struct BridgeResponse {
+    endpoint: std::net::SocketAddr,
+    proofs: Vec<Announce>,
+    gateway: Option<bridge_directory::GatewayRoute>,
+    expiries: HashMap<String, bridge_directory::PresenceDeadline>,
+    calls_pending: bool,
+}
 
 const DIRECTORY_REFRESH_INTERVAL: Duration = Duration::from_secs(5);
 #[cfg(test)]
@@ -28,6 +33,13 @@ pub(in crate::node) struct BridgeRefreshState {
     generation: Option<(u64, u64, bool)>,
     relays: HashMap<([u8; 32], [u8; 32]), RelayQueryState>,
     active: Arc<Mutex<HashSet<DirectoryQueryKey>>>,
+}
+
+impl BridgeRefreshState {
+    fn invalidate(&mut self) {
+        self.generation = None;
+        self.relays.clear();
+    }
 }
 
 type DirectoryQueryKey = ([u8; 32], [u8; 32], std::net::SocketAddr);
@@ -68,6 +80,7 @@ struct RelayQueryState {
     retry_at: Instant,
     version: usize,
     upgrade_at: Instant,
+    observation: DirectoryObservation,
 }
 
 impl RelayQueryState {
@@ -75,6 +88,7 @@ impl RelayQueryState {
         endpoint: std::net::SocketAddr,
         previous: Option<&Self>,
         now: Instant,
+        failure: QueryFailure,
     ) -> Self {
         let failures = previous.map_or(1, |old| old.failures.saturating_add(1));
         let ceiling_ms = (1u64 << failures.min(6)).min(60) * 1000;
@@ -87,11 +101,13 @@ impl RelayQueryState {
             retry_at,
             version: known.map_or(0, |old| old.version),
             upgrade_at: known.map_or(now, |old| old.upgrade_at),
+            observation: DirectoryObservation::failed(now, failure, previous),
         }
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 enum QueryFailure {
     Unavailable,
     Unsupported,
@@ -272,7 +288,7 @@ impl Node {
                 _ = self.bridge_notify.notified() => {},
                 _ = network.changed() => {
                     waves.shutdown().await;
-                    self.bridge_refresh.lock().await.generation = None;
+                    self.bridge_refresh.lock().await.invalidate();
                 }
                 completed = waves.join_next(), if !waves.is_empty() => {
                     if let Some(Err(error)) = completed { log::debug!("directory refresh task ended: {error}"); }
@@ -282,7 +298,7 @@ impl Node {
             let current_policy = BridgePolicyStamp::capture(&self);
             if current_policy != policy {
                 waves.shutdown().await;
-                self.bridge_refresh.lock().await.generation = None;
+                self.bridge_refresh.lock().await.invalidate();
                 policy = current_policy;
             }
             let previously_allowed = allowed;
@@ -380,7 +396,7 @@ impl Node {
                 _ = drains.next(), if !drains.is_empty() => continue,
                 item = responses.next() => match item { Some(item) => item, None => break },
             };
-            let Some((relay, response, received, query)) = response else {
+            let Some((mut relay, response, received, query)) = response else {
                 continue;
             };
             if !policy.current(self) {
@@ -404,10 +420,17 @@ impl Node {
                                 && old.upgrade_at > received
                         })
                         .map_or(received + Duration::from_secs(60), |old| old.upgrade_at);
+                    // Backoff and negotiation belong to the scheduled input. Directory
+                    // proofs and proxy ports belong to the actual authenticated socket.
+                    let requested = relay.addr;
+                    relay.addr = response.endpoint;
                     refresh.relays.insert(
                         key,
                         RelayQueryState {
-                            endpoint: relay.addr,
+                            endpoint: requested,
+                            observation: DirectoryObservation::received(
+                                received, &relay, &response,
+                            ),
                             failures: 0,
                             retry_at: received,
                             version,
@@ -416,18 +439,28 @@ impl Node {
                     );
                     Some((response, version))
                 }
-                Err(_) => {
+                Err(failure) => {
                     let previous = refresh
                         .relays
                         .get(&key)
                         .filter(|old| old.endpoint == relay.addr);
-                    let next = RelayQueryState::after_failure(relay.addr, previous, received);
+                    let next =
+                        RelayQueryState::after_failure(relay.addr, previous, received, failure);
                     refresh.relays.insert(key, next);
                     None
                 }
             };
             drop(refresh);
-            if let Some(((proofs, gateway, expiries, calls_pending), version)) = response
+            if let Some((
+                BridgeResponse {
+                    proofs,
+                    gateway,
+                    expiries,
+                    calls_pending,
+                    ..
+                },
+                version,
+            )) = response
                 && let Some(ids) = self
                     .publish_bridge_response_with_expiry(
                         &relay, proofs, gateway, received, &policy, expiries,
@@ -495,7 +528,9 @@ impl Node {
         let snapshot = {
             let mut roster = self.roster.lock().expect("roster lock not poisoned");
             let mut gateway_peer = None;
-            if let Some((id, port)) = gateway {
+            // A forwarded directory query authenticates the remote office, but
+            // its gateway port belongs to that office, not our first hop.
+            if let Some((id, port)) = gateway.filter(|_| relay.selected_route_is_direct()) {
                 for proof in proofs.iter().filter(|p| p.post_office && p.user_id == id) {
                     let addr = std::net::SocketAddr::new(relay.addr.ip(), port);
                     let known = roster.get(&id).is_some_and(|peer| {
@@ -730,13 +765,23 @@ impl Node {
                     {
                         return Err(QueryFailure::Unsupported);
                     }
+                    let mut actual = channel
+                        .tcp_peer_addr()
+                        .map_err(|_| QueryFailure::Unavailable)?;
+                    actual.set_ip(crate::transport::net::canonical_peer_ip(actual.ip()));
                     self.observe_control_exchange(&channel, started);
                     if reusable_request && response.negotiated_reuse() && policy.current(self) {
                         self.recycle_channel(protocol, channel);
                     }
                     let calls_pending = request.starts_with(bridge_directory::REQUEST_V8)
                         && response.calls_pending();
-                    return Ok((snapshot.0, snapshot.1, response.expiries, calls_pending));
+                    return Ok(BridgeResponse {
+                        endpoint: actual,
+                        proofs: snapshot.0,
+                        gateway: snapshot.1,
+                        expiries: response.expiries,
+                        calls_pending,
+                    });
                 }
             }
         }
@@ -1178,7 +1223,11 @@ mod tests {
             1,
             "malformed replies are failures, not version negotiation"
         );
-        node.refresh_bridge_directory().await;
+        assert_eq!(node.refresh_bridge_directory().await, 0);
+        let diag = serde_json::to_value(node.relay_diagnostics(&peer)).unwrap();
+        assert_eq!(diag["directory"]["failure"], "invalid");
+        assert_eq!(diag["directory"]["failures"], 1);
+        assert!(diag["directory"]["reply_endpoint"].is_null());
         assert_eq!(count.load(Ordering::SeqCst), 2);
         node.refresh_bridge_directory().await;
         assert_eq!(
@@ -1622,9 +1671,15 @@ mod tests {
             retry_at: now,
             version: 2,
             upgrade_at: now + Duration::from_secs(60),
+            observation: DirectoryObservation::failed(now, QueryFailure::Unavailable, None),
         };
         for ceiling in [2, 4, 8, 16, 32, 60, 60] {
-            state = RelayQueryState::after_failure(endpoint, Some(&state), now);
+            state = RelayQueryState::after_failure(
+                endpoint,
+                Some(&state),
+                now,
+                QueryFailure::Unavailable,
+            );
             assert_eq!(state.version, 2);
             let delay = state.retry_at.duration_since(now);
             assert!(
@@ -1634,11 +1689,18 @@ mod tests {
         }
         let later = now + Duration::from_secs(61);
         assert_eq!(
-            RelayQueryState::after_failure(endpoint, Some(&state), later).version,
+            RelayQueryState::after_failure(
+                endpoint,
+                Some(&state),
+                later,
+                QueryFailure::Unavailable
+            )
+            .version,
             0
         );
         assert_eq!(
-            RelayQueryState::after_failure(endpoint, None, later).failures,
+            RelayQueryState::after_failure(endpoint, None, later, QueryFailure::Unavailable)
+                .failures,
             1
         );
     }
@@ -2129,6 +2191,138 @@ mod tests {
             published.is_ok(),
             "a stalled relay must not delay a healthy introduction's publication"
         );
+    }
+
+    #[tokio::test]
+    async fn gateway_port_belongs_only_to_the_direct_directory_endpoint() {
+        use crate::postoffice::{federation::FederationDirectory, gateway::GatewayProof};
+        for (direct, fallback) in [(false, false), (true, false), (false, true)] {
+            let temp = tempfile::tempdir().unwrap();
+            let node = directory_client(temp.path());
+            let relay = DeviceIdentity::generate();
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let account = Account::generate();
+            let proof =
+                Announce::new_post_office_with_account(&relay, &account, "relay", addr.port());
+            {
+                let mut roster = node.roster.lock().unwrap();
+                if direct {
+                    roster.update(&proof, addr.ip(), &node.user_id());
+                } else {
+                    roster.update_gateway(&proof, addr.ip(), addr.port(), &node.user_id());
+                    if fallback {
+                        // Simulate a newer direct announcement while the authenticated
+                        // gateway still wins the dial for this same pinned identity.
+                        roster.update(&proof, "127.0.0.2".parse().unwrap(), &node.user_id());
+                        node.preferred_routes
+                            .lock()
+                            .unwrap()
+                            .insert(relay.user_id(), addr);
+                    }
+                }
+            }
+            let requested = node
+                .roster
+                .lock()
+                .unwrap()
+                .get(&relay.user_id())
+                .unwrap()
+                .clone();
+            assert_eq!(requested.addr != addr, fallback);
+            assert_eq!(node.relay_cost_endpoint(&requested), requested.addr);
+            let remote = DeviceIdentity::generate();
+            let directory =
+                FederationDirectory::with_gateway(Arc::new(Mutex::new(Some(GatewayProof {
+                    announce: Announce::new_post_office_with_account(
+                        &remote,
+                        &Account::generate(),
+                        "hub",
+                        47479,
+                    ),
+                    proxy_port: 47477,
+                }))));
+            let member = DeviceIdentity::generate();
+            let member_proof =
+                Announce::new_with_account(&member, &Account::generate(), "member", 1);
+            directory
+                .shared()
+                .lock()
+                .unwrap()
+                .register(&member.public(), Some(&member_proof), true, Instant::now())
+                .unwrap();
+            let (ed, x) = relay.secret_bytes();
+            let office = Arc::new(Mutex::new(
+                crate::postoffice::PostOffice::open(&temp.path().join("office"), "pw", relay)
+                    .unwrap(),
+            ));
+            let server = tokio::spawn(
+                super::super::postbox::run_federated_relay_accept_loop_with_directory(
+                    DeviceIdentity::from_secret_bytes(ed, x),
+                    listener,
+                    office,
+                    Arc::new(std::collections::HashSet::new()),
+                    directory,
+                ),
+            );
+            assert_eq!(node.refresh_bridge_directory().await, 1);
+            server.abort();
+            let _ = server.await;
+            let diag = serde_json::to_value(node.relay_diagnostics(&requested)).unwrap();
+            assert_eq!(diag["directory"]["requested"], requested.addr.to_string());
+            assert_eq!(diag["directory"]["reply_endpoint"], addr.to_string());
+            assert_eq!(
+                diag["directory"]["ignored_gateway"].as_str(),
+                (!direct).then_some("hub")
+            );
+            assert_eq!(node.relay_cost_endpoint(&requested), addr);
+            if !direct {
+                let state = node.bridge_refresh.lock().await;
+                let entry = &state.relays[&(proof.ed25519_pub, proof.x25519_pub)];
+                let expired = serde_json::to_value(
+                    entry.snapshot(&requested, Instant::now() + DIRECTORY_MEMBERSHIP_TTL),
+                )
+                .unwrap();
+                assert!(expired["ignored_gateway"].is_null());
+                let failed = RelayQueryState::after_failure(
+                    requested.addr,
+                    Some(entry),
+                    Instant::now(),
+                    QueryFailure::Unavailable,
+                );
+                let history =
+                    serde_json::to_value(failed.snapshot(&requested, Instant::now())).unwrap();
+                assert_eq!(history["reply_endpoint"], addr.to_string());
+                assert!(history["ignored_gateway"].is_null());
+            }
+            {
+                let roster = node.roster.lock().unwrap();
+                assert!(
+                    roster
+                        .get(&member.user_id())
+                        .unwrap()
+                        .routes
+                        .iter()
+                        .any(|route| route.source == RouteSource::PostOffice && route.addr == addr)
+                );
+                let hub = roster.get(&remote.user_id());
+                assert_eq!(
+                    hub.is_some(),
+                    direct,
+                    "a proxy only forwards its configured port"
+                );
+                if let Some(hub) = hub {
+                    assert_eq!(hub.addr, std::net::SocketAddr::new(addr.ip(), 47477));
+                    assert!(!hub.has_direct_route());
+                }
+            }
+            node.set_bridge_discovery_enabled(false);
+            node.set_bridge_discovery_enabled(true);
+            assert!(
+                serde_json::to_value(node.relay_diagnostics(&requested)).unwrap()["directory"]
+                    .is_null()
+            );
+        }
     }
 
     #[test]

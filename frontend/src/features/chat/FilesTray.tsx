@@ -27,7 +27,7 @@ import {
 } from "@/lib/automaticDownloads";
 import { revealSavedAttachment, saveAttachment } from "@/lib/attachmentSave";
 import { attachmentLabel } from "@/lib/directoryAttachment";
-import { useSavedDownloads } from "@/lib/savedDownloads";
+import { useSavedDownloads, manualRecovery } from "@/lib/savedDownloads";
 import { errorMessage } from "@/lib/error";
 import { humanSize } from "@/lib/format";
 import { useChat, captureChatOwnership } from "@/store/chat";
@@ -114,6 +114,7 @@ export function FilesTray({
     captureOwnership: captureChatOwnership,
     decideAttachment: chat.decideAttachment,
     refreshAvailability: refreshFileAvailability,
+    getStatus: (id) => useFileAvailability.getState().statuses[id],
     reportError: (error) =>
       setError(t("files.approvalFailed", { error: errorMessage(error) })),
   });
@@ -238,8 +239,8 @@ export function FilesTray({
     );
   };
 
-  const reveal = (fileConv: string) =>
-    revealSavedAttachment(fileConv, captureChatOwnership(), (error) =>
+  const reveal = (file: Parameters<typeof revealSavedAttachment>[0]) =>
+    revealSavedAttachment(file, captureChatOwnership(), (error) =>
       setError(t("files.couldntOpen", { error: errorMessage(error) })),
     );
 
@@ -409,10 +410,23 @@ export function FilesTray({
                       title={t("files.savedTo", {
                         path: savedPaths[f.fileConv],
                       })}
-                      onClick={() => void reveal(f.fileConv)}
+                      onClick={() => void reveal(f)}
                     >
                       <FolderOpen className="h-3.5 w-3.5" />
                       {t("files.reveal")}
+                    </Button>
+                  ) : manualRecovery(f.fileConv) ? (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={
+                        savingFile !== null || !statuses[f.fileConv]?.ready
+                      }
+                      onClick={() =>
+                        void saveAs(f.fileConv, f.name, f.mime, f.size, f.media)
+                      }
+                    >
+                      {t("common.save")}
                     </Button>
                   ) : (
                     <Button

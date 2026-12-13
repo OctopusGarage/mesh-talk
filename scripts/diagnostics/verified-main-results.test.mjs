@@ -204,7 +204,7 @@ test("native reuse requires the OS-specific execution and a live report for each
   const linux = "ubuntu-24.04", windows = "windows-2022", mac = "macos-latest";
   const names = new Map([[linux, "native-core / Native UI checks (native-a)"], [windows, "native-core / Native UI checks (native-b)"], [mac, "native-core / Native UI checks (native-c)"]]);
   const jobs = [linux, windows, mac].map(os => job(names.get(os),
-    "Verify fail-closed evidence validator", "Build source-pinned frontend, production app, CLI and native driver",
+    "Verify fail-closed evidence validator", os === linux ? "Verify source-pinned Linux native build" : "Build source-pinned frontend, production app, CLI and native driver",
     os === linux ? "Run native evaluation (Linux desktop session)" : "Run native evaluation (Windows and macOS desktop)",
     "Upload native evidence even on failure", upload));
   const evidence = { url, run: { id: 42, run_attempt: 1, head_sha: head }, jobs };
@@ -212,10 +212,16 @@ test("native reuse requires the OS-specific execution and a live report for each
     const name = path.split("?name=")[1];
     return { total_count: 1, artifacts: [platformReport(name, name.includes(mac))] };
   };
+  jobs.push(job("native-core / Linux native build", "Build source-pinned frontend, production app, CLI and native driver", "Bind native build manifest", "Upload Linux native build"));
   jobs[1].steps[2].conclusion = "skipped";
   const reasons = [];
   assert.deepEqual(await platformSources("native", evidence, read, message => reasons.push(message)), { [linux]: url });
   assert.equal(reasons.length, 2);
+  for (const step of [...jobs[3].steps, jobs[0].steps[1]]) {
+    step.conclusion = "skipped";
+    assert.deepEqual(await platformSources("native", evidence, read, () => {}), {});
+    step.conclusion = "success";
+  }
   evidence.run.run_attempt = 2;
   await assert.rejects(platformSources("native", evidence, read, () => {}), /retry/);
 });
@@ -226,4 +232,30 @@ test("portable health reuse leaves Linux coverage and current supply-chain check
   const read = path => ({ total_count: 1, artifacts: [platformReport(path.split("?name=")[1])] });
   const resolve = () => platformSources("health", evidence, read, () => {});
   assert.deepEqual(await resolve(), {});
+});
+
+test("a successful unrelated partial retry preserves only unchanged macOS first executions", async () => {
+  function retry() {
+    const f = fixture("ci");
+    f.run.run_attempt = f.gate.run_attempt = 2;
+    for (const lane of f.lanes) Object.assign(lane, { run_id: f.run.id, head_sha: head, status: "completed",
+      started_at: "2026-01-01T10:00:00Z", completed_at: "2026-01-01T10:05:00Z" });
+    const jobs = [...structuredClone(f.lanes), { name: "windows / Windows workspace build", conclusion: "failure" }];
+    const first = { jobs, total_count: jobs.length };
+    f.responses.set("actions/runs/42/attempts/1/jobs?per_page=100", first);
+    for (const lane of f.lanes) lane.run_attempt = 2;
+    return { f, first };
+  }
+  assert.equal(await retry().f.resolve(), url.replace("attempts/1", "attempts/2"));
+  for (const invalidate of [
+    ({ first }) => { first.total_count++; },
+    ({ first }) => { first.jobs[0].conclusion = "failure"; },
+    ({ first }) => { first.jobs[1].steps[0].conclusion = "skipped"; },
+    ({ f }) => { f.lanes[0].started_at = "2026-01-01T10:01:00Z"; },
+    ({ f }) => { f.gate.conclusion = "skipped"; },
+  ]) {
+    const sample = retry();
+    invalidate(sample);
+    await assert.rejects(sample.f.resolve());
+  }
 });

@@ -2,7 +2,7 @@
 /** Bind native evaluation executables and bundled frontend bytes to clean source. */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstat, mkdir, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, cp, lstat, mkdir, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runCommand, requireCommandStdout } from "../pr-platform/guest.mjs";
@@ -67,7 +67,7 @@ async function requireCargoExecutables(output, required, paths, root) {
   }
 }
 
-export async function buildNative({ root = process.cwd(), env = process.env, run = runCommand, log = console.log } = {}) {
+export async function buildNative({ root = process.cwd(), env = process.env, run = runCommand, log = console.log, ciDriver = false } = {}) {
   root = path.resolve(root);
   const manifestFile = nativeBuildManifest(root);
   // Failed attempts supersede earlier proof, even when source stayed at the same SHA.
@@ -78,7 +78,19 @@ export async function buildNative({ root = process.cwd(), env = process.env, run
   const commands = [
     { program: "npm", args: ["run", "build"], cwd: path.join(root, "frontend") },
     { program: "cargo", args: ["build", "--release", "--locked", "--message-format=json", "--target-dir", "target", "-p", "mesh-talk", "--bin", "mesh-talk", "-p", "mesh-talk-core", "--bin", "mesh-talk-node"], cwd: root, executables: { productionApp: "bin", node: "bin" } },
-    { program: "cargo", args: ["build", "--release", "--locked", "--message-format=json", "--target-dir", "target", "-p", "mesh-talk", "--example", "native-contact-eval"], cwd: root, executables: { app: "example" } },
+    // Only the example may use dev features. Keep the production invocation
+    // separate. The driver rebuilds both local crates with test features.
+    {
+      program: "cargo", cwd: root, executables: { app: "example" },
+      args: [
+        "build", "--release", "--locked", "--message-format=json",
+        "--target-dir", "target", "-p", "mesh-talk", "--example", "native-contact-eval",
+        ...(ciDriver ? [
+          "--config", "profile.release.package.mesh-talk-core.opt-level=1",
+          "--config", "profile.release.package.mesh-talk.opt-level=1",
+        ] : []),
+      ],
+    },
   ];
   for (const command of commands) {
     log(`[native-build] ${command.program} ${command.args.join(" ")}`);
@@ -127,7 +139,34 @@ export async function verifyNativeBuild({ root = process.cwd(), sourceSha, appBi
   }
 }
 
+// GitHub artifact downloads lose executable permissions. Restore only the
+// known outputs and grant execution after checking the producer's proof.
+export async function restoreNativeBuild({ root = process.cwd(), stage, sourceSha, expectedManifestDigest }) {
+  if (!/^[a-f0-9]{40}$/u.test(sourceSha) || !/^[a-f0-9]{64}$/u.test(expectedManifestDigest)) throw Error("Missing native producer identity");
+  requireSource(root, sourceSha);
+  const manifest = nativeBuildManifest(stage);
+  if (!(await lstat(manifest)).isFile() || await nativeArtifactDigest(manifest) !== expectedManifestDigest) throw Error("Invalid native producer manifest");
+  const paths = artifactPaths(root);
+  const staged = artifactPaths(stage);
+  const proof = JSON.parse(await readFile(manifest, "utf8"));
+  for (const [kind, file] of Object.entries(staged)) {
+    const info = await lstat(file);
+    if (!(kind === "frontend" ? info.isDirectory() : info.isFile()) ||
+        await nativeArtifactDigest(file) !== proof.artifacts?.[kind]?.sha256) throw Error(`Invalid staged native ${kind}`);
+  }
+  for (const [kind, dest] of Object.entries({ ...paths, manifest: nativeBuildManifest(root) })) {
+    await mkdir(path.dirname(dest), { recursive: true });
+    await cp(kind === "manifest" ? manifest : staged[kind], dest, { recursive: true, force: false, errorOnExist: true });
+  }
+  const result = await verifyNativeBuild({ root, sourceSha, expectedManifestDigest });
+  if (!result.buildVerified) throw Error(result.error);
+  for (const file of [paths.app, paths.node, paths.productionApp]) await chmod(file, 0o755);
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  if (process.argv.length !== 2) throw Error("Usage: node scripts/validation/native-build.mjs");
-  buildNative().catch(error => { console.error(error.message); process.exitCode = 1; });
+  if (process.argv.length === 2) await buildNative();
+  else if (process.argv.length === 3 && process.argv[2] === "--ci-driver") await buildNative({ ciDriver: true });
+  else if (process.argv.length === 4 && process.argv[2] === "--restore") {
+    await restoreNativeBuild({ stage: process.argv[3], sourceSha: process.env.EVAL_SOURCE_SHA, expectedManifestDigest: process.env.NATIVE_MANIFEST_SHA256 });
+  } else throw Error("Usage: node scripts/validation/native-build.mjs [--ci-driver | --restore DIR]");
 }

@@ -70,7 +70,7 @@ export async function attachmentFailureContext(c, { senderDevice, fileName, outp
   })));
   const output = c.peer.output.slice(Math.max(outputOffset, c.peer.output.length - 8192));
   return { ...snapshot, expected: { senderDevice, recipientDevice: c.userId, senderAccount: c.account, fileName },
-    send: { accepted: output.split(/\r?\n/u).includes(`file sent to ${c.userId}`), failed: /(?:^|\n)file send failed:/u.test(output) } };
+    send: { accepted: output.split(/\r?\n/u).some((line) => line === `file queued for ${c.userId}` || line === `file sent to ${c.userId}`), failed: /(?:^|\n)file send failed:/u.test(output) } };
 }
 
 /** A successful automatic export is durable evidence even after transient chunks retire. */
