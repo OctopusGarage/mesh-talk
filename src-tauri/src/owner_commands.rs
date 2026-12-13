@@ -720,11 +720,15 @@ pub async fn owner_delivery_statuses(
                             done: progress.done,
                             total: progress.total,
                             delivered: progress.delivered,
-                            consent: progress.consent.map(|decision| match decision {
-                                mesh_talk_core::node::ReceiveDecision::Pending => "pending",
-                                mesh_talk_core::node::ReceiveDecision::Declined => "declined",
-                                mesh_talk_core::node::ReceiveDecision::Accepted => "accepted",
-                            }),
+                            consent: if progress.mixed_devices {
+                                Some("mixed")
+                            } else {
+                                progress.consent.map(|decision| match decision {
+                                    mesh_talk_core::node::ReceiveDecision::Pending => "pending",
+                                    mesh_talk_core::node::ReceiveDecision::Declined => "declined",
+                                    mesh_talk_core::node::ReceiveDecision::Accepted => "accepted",
+                                })
+                            },
                         }
                     }),
                 })
@@ -2957,6 +2961,21 @@ mod tests {
         assert_eq!(
             empty,
             serde_json::json!({"entries": [], "next_cursor": null})
+        );
+        let mut direct = valid.clone();
+        direct["direct"] = serde_json::json!(true);
+        assert_eq!(
+            fixture
+                .invoke("group_attachment_receipts", direct.clone())
+                .unwrap(),
+            empty
+        );
+        direct["owner"] = serde_json::json!("replacement");
+        assert_eq!(
+            fixture
+                .invoke("group_attachment_receipts", direct)
+                .unwrap_err()["kind"],
+            "authorization"
         );
         let mut wrong_owner = valid.clone();
         wrong_owner["owner"] = serde_json::json!("replacement");

@@ -252,6 +252,7 @@ export async function refreshDeliveryStatuses(
               done: 0,
               total: 0,
               delivered: true,
+              offerOnly: true,
             });
         }
       }

@@ -2910,6 +2910,12 @@ expression preview/fallback/decode geometry consistent and preserve incoming
 consent, unavailable, retry and protected/read-only access through the existing
 [inline-media owner](module-boundaries.md#inline-media-presentation).
 
+When projecting device decisions to an account, require agreement across
+external destinations. Keep mixed outcomes visible by device. An early offer
+acknowledgment or a complete progress counter cannot settle the payload.
+The [direct delivery regressions](../crates/mesh-talk-core/src/node/delivery_runtime_tests.rs)
+exercise split decisions and an early card acknowledgment.
+
 Attachment save status follows the last successful local outcome. A verified saved path takes precedence over an earlier automatic-write error, including recovery through Save as. Both the conversation card and received-files view use that precedence. The [download recovery browser fixture](../frontend/e2e/download-remembered.spec.ts) covers explicit retry and saving to a different destination.
 
 Browser diagnostics fixtures must check the native command arguments. For manual discovery, the React adapter separates a user-entered endpoint into the host and optional discovery port expected by IPC. A bare IPv6 address stays intact. The [connection recovery browser scenario](../frontend/e2e/connection-recovery.spec.ts) checks the IPC payload and the query-sent state. The native diagnostics test observes the UDP query at a bound endpoint. Both boundaries are needed to validate manual discovery.

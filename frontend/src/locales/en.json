@@ -849,6 +849,9 @@
       "shortCustodyUnsupported": "A post office did not advertise support for short attachment custody.",
       "plainCustodyUnavailable": "A post office declined plaintext custody without specifying a reason."
     },
+    "mixedDevices": "Device statuses differ",
+    "recipientDevices": "Recipient devices",
+    "receiptsChecked": "Last checked {{time}}",
     "groupReceipts": "Member device receipts",
     "groupReceiptsFailed": "Could not load receipts.",
     "groupReceiptsEmpty": "No receipts received yet.",

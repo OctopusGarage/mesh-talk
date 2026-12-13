@@ -3215,6 +3215,8 @@
             "indexed_file_payload_tests",
             "node::delivery_runtime_tests::accepted_channel_file_sidecar_failure_recovers_same_identity_and_protection",
             "node::delivery_runtime_tests::channel_file_authorization_rejects_before_staging_or_wal_acceptance",
+            "node::delivery_runtime_tests::private_attachment_receipts_isolate_devices_and_exact_card",
+            "node::delivery_runtime_tests::file_post_office_waits_for_recipient_consent_after_early_card_ack",
             "node::delivery_runtime_tests::consented_file_chunks_fall_back_to_live_relay_before_recipient_reconnects",
             "node::opaque_relay::",
             "retained_relay_file_exchange_rechecks_signed_consent_and_relay_role",

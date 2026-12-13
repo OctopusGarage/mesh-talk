@@ -101,6 +101,15 @@ partition lease.
 Direct LAN delivery works without a post office. If no authorized source is
 reachable, the transfer waits and can resume when one returns.
 
+The direct sender opens **Recipient devices** for a local page of up to 16
+external device bindings from the exact retained outbox card and file pair.
+Exclude linked copies, incoming cards, erased offers and recalls. The approval
+lookup uses each destination's manifest. A mixed result directs the user to
+individual rows. Only final payload confirmation settles a visible destination.
+A card receipt, relay acknowledgment or full chunk counter alone cannot do so.
+The page uses existing visible receipt refresh and reads no attachment bytes.
+No new durable projection is written. Last checked is the local observation time.
+
 The originating group sender can open a bounded page of signed recipient-device
 receipts for the exact retained offer. Opening a page reads retained controls
 and asks reachable group member devices over authenticated connections, up to

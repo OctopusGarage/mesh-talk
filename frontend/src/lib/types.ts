@@ -642,7 +642,7 @@ export interface OutgoingFileStatus {
   done: number;
   total: number;
   delivered: boolean;
-  consent?: "pending" | "accepted" | "declined";
+  consent?: "pending" | "accepted" | "declined" | "mixed";
 }
 
 export interface GroupAttachmentReceiptPage {

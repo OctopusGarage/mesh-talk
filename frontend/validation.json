@@ -957,7 +957,7 @@
             "reference": "docs/ARCHITECTURE.md"
           },
           {
-            "name": "File offer receipt does not stop approval and byte-progress refresh",
+            "name": "File offer receipt does not stop approval and byte-progress refresh. Mixed device decisions remain separate from payload completion.",
             "reference": "docs/module-boundaries.md#coordinated-state-owners"
           },
           {

@@ -849,6 +849,9 @@
       "shortCustodyUnsupported": "Una oficina de correo no anunció compatibilidad con la custodia breve de archivos.",
       "plainCustodyUnavailable": "Una oficina de correo rechazó la custodia sin cifrar y no especificó el motivo."
     },
+    "mixedDevices": "Los estados varían según el dispositivo",
+    "recipientDevices": "Dispositivos del destinatario",
+    "receiptsChecked": "Última consulta {{time}}",
     "groupReceipts": "Confirmaciones de los dispositivos",
     "groupReceiptsFailed": "No se pudieron cargar las confirmaciones.",
     "groupReceiptsEmpty": "Aún no hay confirmaciones.",

@@ -849,6 +849,9 @@
       "shortCustodyUnsupported": "有邮局未声明支持短期附件托管。",
       "plainCustodyUnavailable": "有邮局拒绝明文托管，但未提供原因。"
     },
+    "mixedDevices": "各设备接收状态不同",
+    "recipientDevices": "收件设备回执",
+    "receiptsChecked": "最近检查 {{time}}",
     "groupReceipts": "成员设备回执",
     "groupReceiptsFailed": "无法加载回执。",
     "groupReceiptsEmpty": "尚未收到回执。",

@@ -9,6 +9,14 @@ Unresolved neighbours can fill the UDP send queue before a routed query can
 leave the host. The bounded fallback sweep owns a temporary Linux sender.
 Keep routed queries on the listener so nonce replies retain their return path.
 
+## Show attachment outcomes per destination device
+
+Use the outbox and consent records for direct device rows and the existing
+signed member controls for groups. Show a shared decision only when the
+destinations agree. Keep local observation time separate from remote action
+time and post-office custody separate from receipt. See
+[attachment transfer](attachment-transfer.md).
+
 ## Keep attachment admission live at the relay soft limit
 
 Use the existing indexed maintenance transaction to detect a full attachment

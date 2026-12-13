@@ -27,6 +27,13 @@ A recent relay reply can report insufficient space, missing short-custody
 support, or an unspecified plaintext rejection. An alternate source may
 remain available while this notice is visible.
 
+On a sent direct file or folder, expand **Recipient devices** to see the
+latest results known to this sender. If one device declines and another
+accepts, check the individual rows. **Accepted** allows the download.
+**Received** confirms the complete payload on that device. It does not show
+whether someone opened it or saved a separate copy. **Last checked** is when
+this client read the status. An offline device may have changed since then.
+
 On a sent group attachment, expand **Member device receipts** to check
 reachable group devices and see their latest signed receipts. Compatible
 devices show download progress while they report it. **Received** means the

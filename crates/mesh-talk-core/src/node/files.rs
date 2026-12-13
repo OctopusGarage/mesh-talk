@@ -530,6 +530,7 @@ pub struct OutgoingFileProgress {
     pub total: u32,
     pub delivered: bool,
     pub consent: Option<crate::node::ReceiveDecision>,
+    pub mixed_devices: bool,
 }
 
 impl Node {

@@ -849,6 +849,9 @@
       "shortCustodyUnsupported": "短期添付ファイル保管への対応を通知していない郵便局があります。",
       "plainCustodyUnavailable": "郵便局が暗号化なしの保管を拒否しました。理由は通知されていません。"
     },
+    "mixedDevices": "端末ごとに受信状況が異なります",
+    "recipientDevices": "受信端末の状況",
+    "receiptsChecked": "最終確認 {{time}}",
     "groupReceipts": "メンバー端末の受信確認",
     "groupReceiptsFailed": "受信確認を読み込めませんでした。",
     "groupReceiptsEmpty": "受信確認はまだありません。",

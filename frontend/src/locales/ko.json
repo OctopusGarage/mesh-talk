@@ -849,6 +849,9 @@
       "shortCustodyUnsupported": "일부 우체국에서 단기 첨부 파일 보관을 지원한다고 알리지 않았습니다.",
       "plainCustodyUnavailable": "일부 우체국에서 암호화하지 않은 보관을 거부했으며 이유를 제공하지 않았습니다."
     },
+    "mixedDevices": "기기별 수신 상태가 다름",
+    "recipientDevices": "수신 기기별 상태",
+    "receiptsChecked": "마지막 확인 {{time}}",
     "groupReceipts": "구성원 기기의 수신 확인",
     "groupReceiptsFailed": "수신 확인을 불러오지 못했습니다.",
     "groupReceiptsEmpty": "아직 수신 확인이 없습니다.",

@@ -7084,6 +7084,92 @@ async fn real_post_office_acceptance_keeps_certified_account_delivery_awaiting()
 }
 
 #[tokio::test]
+async fn private_attachment_receipts_isolate_devices_and_exact_card() {
+    use crate::eventlog::sync::FileConsentStatus;
+    let dir = tempfile::tempdir().unwrap();
+    let remote = Account::generate();
+    let bob = DeviceIdentity::generate();
+    let other = DeviceIdentity::generate();
+    let first = Announce::new_with_account(&bob, &remote, "Bob", 1);
+    let second = Announce::new_with_account(&other, &remote, "Other", 2);
+    let (a, _) = node(
+        dir.path(),
+        DeviceIdentity::generate(),
+        Account::generate(),
+        &first,
+    );
+    a.roster
+        .lock()
+        .unwrap()
+        .update(&second, IpAddr::V4(Ipv4Addr::LOCALHOST), &a.user_id());
+    let path = dir.path().join("devices.bin");
+    std::fs::write(&path, b"receipt").unwrap();
+    let (id, file) = a
+        .enqueue_file_to_account(&remote.account_id(), &path, crate::file::FileKind::File)
+        .await
+        .unwrap();
+    let read = || {
+        a.private_attachment_receipts(file, id, None)
+            .unwrap()
+            .entries
+    };
+    assert!(
+        a.private_attachment_receipts(ConversationId::new([0; 32]), id, None)
+            .unwrap()
+            .entries
+            .is_empty()
+    );
+    assert!(
+        a.private_attachment_receipts(file, EventId::new([0; 32]), None)
+            .unwrap()
+            .entries
+            .is_empty()
+    );
+    let mut bindings = a
+        .delivery
+        .lock()
+        .unwrap()
+        .file_card(id)
+        .unwrap()
+        .destinations
+        .clone();
+    bindings.retain(|d| d.binding.account.as_deref() == Some(remote.account_id().as_str()));
+    bindings.sort_by_key(|d| d.binding.device.ed25519_pub);
+    assert_eq!(bindings.len(), 2);
+    assert_eq!(read().len(), 2);
+    let left = bindings[0].binding.event_id;
+    let right = bindings[1].binding.event_id;
+    let tail = a
+        .private_attachment_receipts(file, id, Some(bindings[0].binding.device.ed25519_pub))
+        .unwrap();
+    assert_eq!(tail.entries.len(), 1);
+    assert_eq!(
+        tail.entries[0].device_id,
+        bindings[1].binding.device.user_id()
+    );
+    a.record_outgoing_file_consent(id, left, FileConsentStatus::Declined)
+        .unwrap();
+    a.record_outgoing_file_consent(id, right, FileConsentStatus::Accepted)
+        .unwrap();
+    a.outgoing_file_acks.lock().unwrap().insert((id, right), 1);
+    let rows = read();
+    assert_eq!(rows[0].decision, ReceiveDecision::Declined);
+    assert!(rows[0].progress.is_none());
+    assert_eq!(rows[1].decision, ReceiveDecision::Accepted);
+    assert_eq!(rows[1].progress.unwrap().done, 1);
+    assert!(!rows[1].completed);
+    assert_eq!(a.outgoing_file_progress(id).unwrap().consent, None);
+    assert!(a.outgoing_file_progress(id).unwrap().mixed_devices);
+    a.record_outgoing_file_consent(id, right, FileConsentStatus::Declined)
+        .unwrap();
+    assert_eq!(
+        a.outgoing_file_progress(id).unwrap().consent,
+        Some(ReceiveDecision::Declined)
+    );
+    assert!(read()[1].progress.is_none());
+}
+
+#[tokio::test]
 async fn file_post_office_waits_for_recipient_consent_after_early_card_ack() {
     let ad = tempfile::tempdir().unwrap();
     let bd = tempfile::tempdir().unwrap();
@@ -7124,6 +7210,9 @@ async fn file_post_office_waits_for_recipient_consent_after_early_card_ack() {
     a.log.lock().unwrap().append_durable(ack).unwrap();
     a.emit_new_messages(control_conv);
     assert_eq!(a.delivery_status(id), Some(DeliveryStatus::Delivered));
+    let before = a.private_attachment_receipts(file, id, None).unwrap();
+    assert_eq!(before.entries.len(), 1);
+    assert!(!before.entries[0].completed);
     let upload = a.outgoing_file_progress(id).unwrap();
     assert_eq!((upload.done, upload.total, upload.delivered), (0, 2, false));
     assert!(b.read_file(file).is_err());
@@ -7197,8 +7286,15 @@ async fn file_post_office_waits_for_recipient_consent_after_early_card_ack() {
             done: 2,
             total: 2,
             delivered: true,
+            mixed_devices: false,
             consent: None,
         }
+    );
+    assert!(
+        a.private_attachment_receipts(file, id, None)
+            .unwrap()
+            .entries[0]
+            .completed
     );
     assert_eq!(b.read_file(file).unwrap(), bytes);
 }

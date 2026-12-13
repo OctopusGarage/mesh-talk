@@ -178,6 +178,7 @@ pub async fn group_attachment_receipts(
     file_conv: String,
     manifest: String,
     cursor: Option<String>,
+    direct: Option<bool>,
 ) -> Result<GroupAttachmentReceiptPage, CommandError> {
     use mesh_talk_core::node::ReceiveDecision;
     let admission = RuntimeAdmission::capture(&app, &state, &owner)?;
@@ -200,7 +201,9 @@ pub async fn group_attachment_receipts(
         .detached(move |runtime, admission| {
             Box::pin(async move {
                 let node = runtime.handle();
-                let page = if let Ok(_permit) = QUERIES.try_acquire() {
+                let page = if direct.unwrap_or(false) {
+                    node.private_attachment_receipts(file, manifest, after)?
+                } else if let Ok(_permit) = QUERIES.try_acquire() {
                     node.refresh_group_attachment_receipts(file, manifest, after, || {
                         admission.checked(runtime, || Ok(())).is_ok()
                     })

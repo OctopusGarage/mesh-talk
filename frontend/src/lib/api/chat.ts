@@ -732,10 +732,17 @@ export const chat = {
     fileConv: string,
     manifest: string,
     cursor: string | null,
+    direct = false,
   ) =>
     invoke<import("../types").GroupAttachmentReceiptPage>(
       "group_attachment_receipts",
-      { owner, fileConv, manifest, cursor },
+      {
+        owner,
+        fileConv,
+        manifest,
+        cursor,
+        ...(direct ? { direct: true } : {}),
+      },
     ),
   mediaMigrationWarning: () => invoke<boolean>("media_migration_warning"),
   attachmentReceivePolicy: (account?: string) =>

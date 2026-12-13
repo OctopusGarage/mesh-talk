@@ -102,34 +102,39 @@ import {
   type OutgoingMediaPreview,
 } from "@/store/outgoingMediaPreviews";
 
-function OwnedGroupAttachmentReceipts(props: {
+function OwnedAttachmentReceipts(props: {
   fileConv: string;
   manifest: string;
+  direct: boolean;
 }) {
   const generation = useAuth((state) => state.generation);
   const runEpoch = useChat((state) => state.runEpoch);
   return (
-    <GroupAttachmentReceipts
+    <AttachmentReceipts
       key={JSON.stringify([
         generation,
         runEpoch,
         props.fileConv,
         props.manifest,
+        props.direct,
       ])}
       {...props}
     />
   );
 }
 
-function GroupAttachmentReceipts({
+function AttachmentReceipts({
+  direct,
   fileConv,
   manifest,
 }: {
   fileConv: string;
   manifest: string;
+  direct: boolean;
 }) {
   const { t, i18n } = useTranslation();
   const [page, setPage] = useState<GroupAttachmentReceiptPage>();
+  const [checkedAt, setCheckedAt] = useState<Date>();
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -152,13 +157,14 @@ function GroupAttachmentReceipts({
         setFailed(false);
       }
       const { result, settled } = startTrackedRead(() =>
-        chat.groupAttachmentReceipts(owner, fileConv, manifest, cursor),
+        chat.groupAttachmentReceipts(owner, fileConv, manifest, cursor, direct),
       );
       try {
         const receipts = await result;
         if (lease.current()) {
           visibleCursor.current = cursor;
           setPage(receipts);
+          setCheckedAt(new Date());
         }
       } catch {
         if (!background && lease.current()) setFailed(true);
@@ -171,12 +177,12 @@ function GroupAttachmentReceipts({
         }
       }
     },
-    [fileConv, manifest],
+    [fileConv, manifest, direct],
   );
 
   let refreshInterval: number | undefined;
   if (open && page && !failed) {
-    if (!page.entries.length) refreshInterval = 10_000;
+    if (!direct && !page.entries.length) refreshInterval = 10_000;
     for (const receipt of page.entries) {
       if (
         receipt.state === "pending" ||
@@ -213,7 +219,9 @@ function GroupAttachmentReceipts({
         if (event.currentTarget.open) void load(null);
       }}
     >
-      <summary className="cursor-pointer">{t("files.groupReceipts")}</summary>
+      <summary className="cursor-pointer rounded-sm py-1 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+        {t(direct ? "files.recipientDevices" : "files.groupReceipts")}
+      </summary>
       {loading && !failed && <p role="status">{t("common.loading")}</p>}
       {failed && (
         <p role="alert">
@@ -231,7 +239,7 @@ function GroupAttachmentReceipts({
       {page && !failed && (
         <>
           {page.entries.length ? (
-            <ul className="space-y-1 py-1">
+            <ul className="divide-y divide-current/10 border-y border-current/10">
               {page.entries.map((receipt) => {
                 const name = useChat
                   .getState()
@@ -241,29 +249,50 @@ function GroupAttachmentReceipts({
                 return (
                   <li
                     key={receipt.device_id}
-                    className="flex justify-between gap-2"
+                    className="flex items-center justify-between gap-2 py-1.5"
                   >
                     <span className="truncate" title={receipt.device_id}>
                       {name && name !== receipt.device_id
                         ? `${name} (${shortId(receipt.device_id, 8)})`
                         : shortId(receipt.device_id, 12)}
                     </span>
-                    <span className="shrink-0">{t(labels[receipt.state])}</span>
-                    {receipt.progress && receipt.progress.total > 0 && (
-                      <span className="shrink-0 tabular-nums">
-                        {new Intl.NumberFormat(i18n.language, {
-                          style: "percent",
-                        }).format(
-                          receipt.progress.done / receipt.progress.total,
-                        )}
-                      </span>
-                    )}
+                    <span
+                      className={cn(
+                        "shrink-0 font-medium",
+                        receipt.state === "completed" && "text-signal",
+                        receipt.state === "declined" && "text-foreground",
+                      )}
+                    >
+                      {t(labels[receipt.state])}
+                    </span>
+                    {receipt.state === "accepted" &&
+                      receipt.progress &&
+                      receipt.progress.total > 0 && (
+                        <span className="shrink-0 tabular-nums">
+                          {new Intl.NumberFormat(i18n.language, {
+                            style: "percent",
+                          }).format(
+                            receipt.progress.done / receipt.progress.total,
+                          )}
+                        </span>
+                      )}
                   </li>
                 );
               })}
             </ul>
           ) : (
             !loading && <p>{t("files.groupReceiptsEmpty")}</p>
+          )}
+          {checkedAt && page.entries.length > 0 && (
+            <p className="mt-1 text-[11px] tabular-nums">
+              {t("files.receiptsChecked", {
+                time: checkedAt.toLocaleTimeString(i18n.language, {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                  second: "2-digit",
+                }),
+              })}
+            </p>
           )}
           {page.next_cursor && (
             <button
@@ -1235,7 +1264,7 @@ export function MessageBubble({
         )}
 
         {mine &&
-          isChannel &&
+          (isChannel || !m.file?.media) &&
           !isPersonal &&
           !readOnly &&
           !masked &&
@@ -1246,7 +1275,8 @@ export function MessageBubble({
           !m.protection &&
           m.id &&
           m.file && (
-            <OwnedGroupAttachmentReceipts
+            <OwnedAttachmentReceipts
+              direct={!isChannel}
               fileConv={m.file.fileConv}
               manifest={m.id}
             />

@@ -849,6 +849,9 @@
       "shortCustodyUnsupported": "有郵局未聲明支援短期附件託管。",
       "plainCustodyUnavailable": "有郵局拒絕明文託管，但冇提供原因。"
     },
+    "mixedDevices": "各裝置接收狀態唔同",
+    "recipientDevices": "收件裝置回執",
+    "receiptsChecked": "上次檢查 {{time}}",
     "groupReceipts": "成員裝置回執",
     "groupReceiptsFailed": "載入唔到回執。",
     "groupReceiptsEmpty": "未收到回執。",
