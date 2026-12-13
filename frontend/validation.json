@@ -920,6 +920,8 @@
     {
       "id": "frontend-outgoing",
       "paths": [
+        "frontend/src/store/conversationHistory.ts",
+        "frontend/src/store/conversationState.ts",
         "frontend/src/store/outgoingIntent.ts",
         "frontend/src/store/outgoingIntent.test.ts",
         "frontend/src/store/outgoingMediaPreviews.ts",
@@ -930,6 +932,7 @@
         "frontend/src/lib/pack.ts"
       ],
       "frontend": [
+        "src/store/chat.test.ts",
         "src/store/outgoingIntent.test.ts",
         "src/store/outgoingMediaPreviews.test.ts",
         "src/lib/imageDimensions.test.ts",
@@ -944,6 +947,10 @@
         "summary": "Own optimistic outgoing intents and project backend acceptance within the current frontend owner lifetime.",
         "guide": "docs/module-boundaries.md#coordinated-state-owners",
         "invariants": [
+          {
+            "name": "Automatic and explicit history refreshes retire committed group file placeholders by exact event ID without reordering or resubmitting same-name sends.",
+            "reference": "docs/ai-coding-reliability.md#r07-observation-is-not-mutation-ownership"
+          },
           {
             "name": "Accepted intents reconcile by exact event identity",
             "reference": "docs/ARCHITECTURE.md"

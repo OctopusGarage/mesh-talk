@@ -458,6 +458,7 @@ const isChannelConv = (c: Conversation) => c.kind === "channel";
 
 export interface ChatState
   extends ConversationHistoryState, OutgoingIntentContext, ChannelActions {
+  onChannelHistoryLoaded: (group: string) => void;
   bootBusy: boolean;
   bootRequest: number;
   /** Native startup ticket; distinct from the frontend run and account identity. */
@@ -2121,26 +2122,24 @@ export const useChat = create<ChatState>((rawSet, get) => ({
 
   revealUnread: (key, id) => revealConversationIdentity(rawSet, get, key, id),
 
-  reload: async () => {
+  reload: () => reloadConversation(rawSet, get),
+  onChannelHistoryLoaded: (group) => {
     const lease = captureChat(get);
-    const accountId = get().myAccountId;
-    const loaded = await reloadConversation(rawSet, get);
-    if (!loaded || !lease.current() || get().myAccountId !== accountId)
-      return loaded;
-    const active = get().active;
-    // A terminal receipt may precede canonical history or conversation reopening.
-    // Reuse its exact public identity after history supplies the source metadata.
-    if (active?.kind === "channel")
-      for (const ticket of Object.values(get().groupOperations ?? {})) {
-        if (!lease.current()) break;
-        if (
-          ticket.account_id === accountId &&
-          ticket.group === active.id &&
-          ticket.status?.phase.kind === "committed"
-        )
-          settleGroupSendIntents(rawSet, get, ticket.status);
-      }
-    return loaded;
+    // A committed operation may precede the first snapshot containing its file.
+    // Only revisit unresolved sends, never resubmit or infer identity by name.
+    for (const intent of Object.values(get().intents)) {
+      if (!lease.current()) return;
+      if (
+        intent.message.id ||
+        !intent.operationId ||
+        intent.conversation.kind !== "channel" ||
+        intent.conversation.id !== group
+      )
+        continue;
+      const status = get().groupOperations?.[intent.operationId]?.status;
+      if (status?.phase.kind === "committed" && status.group === group)
+        settleGroupSendIntents(rawSet, get, status);
+    }
   },
   refreshStatuses: (conversation, invalidate) =>
     refreshDeliveryStatuses(rawSet, get, conversation, invalidate),

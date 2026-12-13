@@ -1613,6 +1613,13 @@ slice as an empty collection. The [reaction-summary contract](ARCHITECTURE.md),
 and [inspector flows](../frontend/e2e/reaction-summaries.spec.ts) exercise these
 boundaries with incomplete inline rows and read-only contexts.
 
+When a committed group file still needs history metadata, reconcile the
+pending send at the shared history publication point. An automatic invalidation
+can supersede an explicit reload. Match the account, group, operation and public
+event ID, keep the history position, and never retry based on a missing row.
+The [chat store tests](../frontend/src/store/chat.test.ts) delay the matching
+row until an automatic refresh and include same-name files on either side.
+
 **Evidence:** hold IPC unresolved beyond the observation deadline, attempt a
 duplicate action, then settle the original call with success and with refusal in
 separate cases. Switch sessions during the wait. Assert bounded UI observation,

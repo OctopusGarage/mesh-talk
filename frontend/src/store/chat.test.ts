@@ -30,6 +30,7 @@ vi.mock("@/lib/events", () => ({
 }));
 
 import { useChat, convKey, reactionFromMe } from "./chat";
+import { requestConversationReload } from "./conversationHistory";
 import { emptyReception } from "./reception";
 import { subscribeSyncInvalidation } from "@/lib/syncInvalidation";
 import type { AccountGroupOperationStatus, PeerInfo } from "@/lib/types";
@@ -3306,6 +3307,65 @@ describe("send", () => {
       invoke.mock.calls.some(([cmd]) => cmd === "owner_enqueue_file"),
     ).toBe(false);
   });
+
+  it.each(["plainTcp", "encrypted"] as const)(
+    "retires the %s group file placeholder when automatic history wins the reload race",
+    async (mode) => {
+      const active = { kind: "channel", id: "group", name: "Group" } as const;
+      useChat.setState({ active });
+      const history: unknown[] = [];
+      invoke.mockImplementation(async (cmd: string) => {
+        if (cmd === "owner_new_account_group_operation_id") return "upload";
+        if (cmd === "owner_submit_account_group_file")
+          return committedGroupMessage("upload", active.id, "sent", "file");
+        if (cmd === "channel_history") return history.slice();
+        return [];
+      });
+      await useChat
+        .getState()
+        .sendFile("/tmp/example.mov", false, undefined, undefined, mode);
+      const key = convKey(active);
+      const clientId = useChat.getState().messages[key][0].clientId;
+      expect(clientId).toBeTruthy();
+      const card = (id: string) => ({
+        id,
+        from_me: true,
+        who: "me",
+        text: "",
+        wall_clock: 1,
+        file: {
+          name: "example.mov",
+          size: 123,
+          mime: "video/quicktime",
+          file_conv: id,
+          transfer_mode: mode,
+          media: false,
+        },
+      });
+      const refresh = () =>
+        requestConversationReload(useChat.setState, useChat.getState);
+      history.push(card("different"));
+      await refresh();
+      expect(useChat.getState().messages[key]).toHaveLength(2);
+      history.push(card("sent"), card("later"));
+      await refresh();
+      const rows = useChat.getState().messages[key];
+      expect(rows.map((row) => row.id)).toEqual(["different", "sent", "later"]);
+      expect(rows[1]).toMatchObject({
+        id: "sent",
+        clientId,
+        pending: false,
+        metadataPending: false,
+        file: { fileConv: "sent" },
+      });
+      expect(useChat.getState().intents[clientId!].message.id).toBe("sent");
+      expect(
+        invoke.mock.calls.filter(
+          ([cmd]) => cmd === "owner_submit_account_group_file",
+        ),
+      ).toHaveLength(1);
+    },
+  );
 
   it("accepted file metadata is unknown until exact-ID history, and accepted sends cannot retry", async () => {
     let history: unknown[] = [];

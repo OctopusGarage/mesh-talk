@@ -46,6 +46,7 @@ export interface ConversationHistoryContext extends ConversationHistoryState {
   runEpoch: number;
   identityEpoch: number;
   refreshStatuses: () => Promise<void>;
+  onChannelHistoryLoaded?: (group: string) => void;
 }
 
 type Get = () => ConversationHistoryContext;
@@ -378,6 +379,13 @@ async function reloadConversationSnapshot(
           : {}),
       };
     });
+    // Automatic invalidations and explicit reloads share this commit point.
+    if (
+      c.kind === "channel" &&
+      current() &&
+      get().historyRequests[key] === request
+    )
+      get().onChannelHistoryLoaded?.(c.id);
     if (current() && get().active && convKey(get().active!) === key) {
       requestConversationReactions(
         rawSet,
