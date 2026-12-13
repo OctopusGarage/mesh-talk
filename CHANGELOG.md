@@ -11,9 +11,10 @@
 - Preview supported images and start playing supported videos while an
   accepted encrypted transfer is still downloading. You can still save the
   full file if a preview is unavailable.
-- Encryption stays on by default. You can choose unencrypted transfer for
-  one file or folder at a time. Use it only for public data because network
-  observers and post offices may see contents and names inside folders.
+- In direct and group chats, encryption stays on by default. You can choose
+  unencrypted transfer for a single send. Use it only for public data because
+  network observers and post offices may see contents and names inside folders.
+  Message Yourself always uses encrypted transfer for files and folders.
 - Upgrading now preserves access to older queued file cards without
   rewriting the outbox.
 
