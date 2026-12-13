@@ -15,6 +15,10 @@ import {
   type AccountDocumentMeta,
 } from "./api/accountDocuments";
 
+vi.mock("@tauri-apps/api/core", async (original) => ({
+  ...(await original<typeof import("@tauri-apps/api/core")>()),
+  invoke: vi.fn(),
+}));
 vi.mock("@/store/ownership", () => ({
   captureRuntimeOwner: () => ({ current: () => true }),
 }));
@@ -192,4 +196,255 @@ it("round trips private tags independently of the outgoing description and rejec
   await other.add(cat);
   await publishPersonal(other, () => true, true);
   expect(put).toHaveBeenCalledTimes(2);
+});
+
+it("retries a native load, reuses installed artwork and reloads after a conflicting edit", async () => {
+  const { invoke } = await import("@tauri-apps/api/core");
+  const request = vi.mocked(invoke);
+  vi.stubGlobal("window", { isTauri: true });
+  const lib = fresh();
+  vi.unstubAllGlobals();
+  request
+    .mockRejectedValueOnce(new Error("locked"))
+    .mockResolvedValueOnce({
+      revision: 7,
+      catalog: { selected: null, rows: [] },
+    })
+    .mockResolvedValueOnce(true);
+  await expect(lib.load()).rejects.toThrow("locked");
+  await lib.add(cat);
+  expect(request).toHaveBeenLastCalledWith(
+    "local_pack_storage",
+    expect.objectContaining({
+      owner: "local",
+      account: "account",
+      request: expect.objectContaining({
+        kind: "save_personal",
+        expected: 7,
+        body: "AQID",
+      }),
+    }),
+  );
+  const [row] = lib.snapshot().catalog.rows;
+  request.mockResolvedValueOnce({ body: null, pack: "cats", member: "wave" });
+  const read = vi.spyOn(usePacks.getState(), "readPack").mockResolvedValue({
+    kind: "sticker",
+    id: "cats",
+    name: "Cats",
+    version: "1.0.0",
+    format: 1,
+    stickers: [
+      { id: "wave", label: "Wave", fallback: cat.emoji, url: cat.url },
+    ],
+  });
+  expect(await lib.read(row)).toEqual(cat);
+  expect(read).toHaveBeenCalledOnce();
+  request
+    .mockResolvedValueOnce({ body: "BAUG" })
+    .mockResolvedValueOnce({ body: null });
+  await expect(lib.read(row)).rejects.toThrow("Sticker changed");
+  await expect(lib.read(row)).rejects.toThrow("Sticker missing");
+  request.mockResolvedValueOnce(false);
+  await expect(lib.select(":mine")).rejects.toThrow("library changed");
+  expect(request).toHaveBeenLastCalledWith(
+    "local_pack_storage",
+    expect.objectContaining({
+      request: expect.objectContaining({ expected: 8, body: undefined }),
+    }),
+  );
+  expect(lib.snapshot().catalog.selected).toBeNull();
+  request.mockResolvedValueOnce({
+    revision: 10,
+    catalog: { selected: ":mine", rows: [row] },
+  });
+  expect(await lib.select(":mine")).toBe(false);
+  expect(lib.snapshot().revision).toBe(10);
+});
+it("rejects damaged records, unsupported images and over-budget edits without changing the collection", async () => {
+  const lib = fresh();
+  await expect(imageSticker(new Uint8Array(), "image/png")).rejects.toThrow(
+    "Invalid sticker image",
+  );
+  await expect(decodeItem(Uint8Array.of(1))).rejects.toThrow(
+    "Invalid sticker record",
+  );
+  await expect(
+    decodeItem(new TextEncoder().encode('{"tag":2}\n')),
+  ).rejects.toThrow("Invalid sticker");
+  for (const blob of [
+    new Blob(["MTS0"]),
+    new Blob(["MTS1", Uint8Array.of(0, 0, 0, 4, 1)]),
+  ])
+    await expect(importLibrary(lib, blob)).rejects.toThrow("Invalid sticker");
+  await lib.add(cat);
+  const before = lib.snapshot();
+  expect(() => identity({ ...before.catalog.rows[0], name: "bad" })).toThrow(
+    "Invalid sticker metadata",
+  );
+  await expect(
+    lib.edit(({ rows }) => {
+      rows[0].size = 256 * 1024 * 1024 + 1;
+      return true;
+    }),
+  ).rejects.toThrow("library full");
+  expect(lib.snapshot()).toBe(before);
+});
+it("renumbers exhausted ranks and ignores missing drag targets", async () => {
+  const lib = fresh();
+  await lib.add(cat);
+  await lib.add(newCat);
+  const [first, last] = ordered(lib.snapshot().catalog.rows);
+  await lib.edit(({ rows }) => {
+    rows.find((r) => r.hash === first.hash)!.rank = Number.MAX_SAFE_INTEGER;
+    return true;
+  });
+  expect(await lib.move(last.hash, "missing")).toBe(false);
+  expect(await lib.move(last.hash)).toBe(true);
+  const after = ordered(lib.snapshot().catalog.rows);
+  expect(after.map((r) => r.hash)).toEqual([last.hash, first.hash]);
+  expect(after.every((r) => Number.isSafeInteger(r.rank))).toBe(true);
+});
+it("publishes deletions first and never acknowledges a newer tag with an earlier upload", async () => {
+  const lib = fresh();
+  await lib.add(cat);
+  const old = lib.snapshot().catalog.rows[0];
+  await lib.remove(new Set([old.hash]));
+  await lib.add(newCat);
+  const [row] = ordered(lib.snapshot().catalog.rows);
+  const meta: AccountDocumentMeta = {
+    key: { kind: "customization_pack", pack_id: prefix + row.hash },
+    revision: 1,
+    writer_device: "a".repeat(32),
+    content_hash: [1],
+    content_len: 3,
+    tombstone: false,
+  };
+  const read = vi.spyOn(accountDocuments, "meta").mockResolvedValue(null);
+  const remove = vi.spyOn(accountDocuments, "remove").mockResolvedValue({
+    ...meta,
+    tombstone: true,
+    key: { kind: "customization_pack", pack_id: prefix + old.hash },
+  });
+  const put = vi
+    .spyOn(accountDocuments, "put")
+    .mockImplementationOnce(async () => {
+      await lib.setTag(row.hash, "new");
+      return meta;
+    })
+    .mockResolvedValue(meta);
+  await publishPersonal(lib, () => true, true);
+  expect(remove).toHaveBeenCalledBefore(put);
+  expect(lib.snapshot().catalog.rows[0]).toMatchObject({
+    pending: true,
+    tag: "new",
+  });
+  read.mockImplementationOnce(async () => {
+    await lib.setTag(row.hash, "newer");
+    return null;
+  });
+  await publishPersonal(lib, () => true, true);
+  expect(put).toHaveBeenCalledOnce();
+  read.mockRejectedValueOnce(new Error("offline"));
+  await expect(publishPersonal(lib, () => true, true)).rejects.toThrow(
+    "offline",
+  );
+  await publishPersonal(lib, () => true, true);
+  expect(lib.snapshot().catalog.rows[0]).toMatchObject({
+    pending: false,
+    tag: "newer",
+  });
+});
+
+it("preserves pending changes if account ownership ends during lookup, encoding or publication", async () => {
+  const lib = fresh();
+  await lib.add(cat);
+  const row = lib.snapshot().catalog.rows[0];
+  let active = false;
+  const current = () => active;
+  const lookup = vi.spyOn(accountDocuments, "meta").mockResolvedValue(null);
+  const put = vi.spyOn(accountDocuments, "put").mockImplementation(async () => {
+    active = false;
+    return {
+      key: { kind: "customization_pack", pack_id: prefix + row.hash },
+      revision: 1,
+      writer_device: "a".repeat(32),
+      content_hash: [1],
+      content_len: 3,
+      tombstone: false,
+    };
+  });
+  await publishPersonal(lib, current, true);
+  expect(lookup).not.toHaveBeenCalled();
+  active = true;
+  lookup.mockImplementationOnce(async () => {
+    active = false;
+    return null;
+  });
+  await publishPersonal(lib, current, true);
+  expect(put).not.toHaveBeenCalled();
+  active = true;
+  const read = lib.read.bind(lib);
+  vi.spyOn(lib, "read").mockImplementationOnce(async (r) => {
+    const result = await read(r);
+    active = false;
+    return result;
+  });
+  await publishPersonal(lib, current, true);
+  expect(put).not.toHaveBeenCalled();
+  active = true;
+  await publishPersonal(lib, current, true);
+  expect(put).toHaveBeenCalledOnce();
+  expect(lib.snapshot().catalog.rows[0]).toMatchObject({
+    pending: true,
+    version: null,
+  });
+});
+it("checks linked document identity, preserves device recency and ignores late reads after a local edit", async () => {
+  const lib = fresh();
+  await lib.add(cat, false, "remote");
+  const row = lib.snapshot().catalog.rows[0];
+  const bytes = await encodeItem(lib, row);
+  const meta: AccountDocumentMeta = {
+    key: { kind: "customization_pack", pack_id: prefix + row.hash },
+    revision: 1,
+    writer_device: "a".repeat(32),
+    content_hash: [2],
+    content_len: bytes.length,
+    tombstone: false,
+  };
+  const other = fresh();
+  await other.add(cat, true);
+  const recent = other.snapshot().catalog.rows[0].recent;
+  const read = vi
+    .spyOn(accountDocuments, "read")
+    .mockResolvedValue(bytes.buffer);
+  const receive = (id: string) =>
+    receivePersonal(
+      other,
+      { ...meta, key: { kind: "customization_pack", pack_id: prefix + id } },
+      () => true,
+    );
+  await receive("short");
+  expect(read).not.toHaveBeenCalled();
+  await receive("0".repeat(64));
+  expect(ordered(other.snapshot().catalog.rows)).toHaveLength(0);
+  await receive(row.hash);
+  expect(other.snapshot().catalog.rows).toHaveLength(1);
+  expect(other.snapshot().catalog.rows[0]).toMatchObject({
+    recent,
+    tag: "remote",
+    pending: false,
+  });
+  read.mockImplementationOnce(async () => {
+    await other.setTag(row.hash, "local");
+    return bytes.buffer;
+  });
+  await receivePersonal(other, { ...meta, revision: 2 }, () => true);
+  expect(other.snapshot().catalog.rows[0]).toMatchObject({
+    tag: "local",
+    pending: true,
+  });
+  expect(await other.setTag(row.hash, "local")).toBe(false);
+  expect(await other.setTag(row.hash, "")).toBe(true);
+  expect(await other.move(row.hash, row.hash)).toBe(false);
 });

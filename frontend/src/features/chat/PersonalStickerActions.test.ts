@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { useStickerActions, signal } from "./useStickerActions";
 import { act, createElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -103,3 +104,48 @@ it.each([true, false])(
     expect(usePacks.getState().packs).toEqual([]);
   },
 );
+it("disables saving when the received image length differs from the message", async () => {
+  vi.mocked(chat.readMedia).mockResolvedValueOnce(new ArrayBuffer(2));
+  await render(message);
+  expect(host.textContent).toBe("files.unavailable");
+  expect(host.querySelector("button")!.disabled).toBe(true);
+});
+it("opens an uninstalled source, reports save failure and discards expired or stale notices", async () => {
+  const lib = personal()!;
+  const open = vi.fn();
+  function Menu() {
+    const notice = useStickerActions(open);
+    return createElement(
+      "div",
+      null,
+      notice,
+      createElement(MessageStickerActions, {
+        message: { ...message, file: undefined },
+        legacy: {
+          id: "pack:cats:wave",
+          emoji: "👋",
+          url: "data:image/png;base64,AQID",
+        },
+      }),
+    );
+  }
+  vi.spyOn(lib, "add").mockRejectedValueOnce(new Error("storage full"));
+  await act(async () => root.render(createElement(Menu)));
+  const [save, source] = host.querySelectorAll("button");
+  await act(async () => source.click());
+  expect(open).toHaveBeenCalledWith(":source:cats");
+  vi.useFakeTimers();
+  try {
+    await act(async () => save.click());
+    expect(host.textContent).toContain("personalStickers.failed");
+    await act(async () => vi.advanceTimersByTimeAsync(2500));
+    expect(host.textContent).not.toContain("personalStickers.failed");
+    await act(async () => {
+      usePacks.setState({ scope: null });
+      signal({ lib, pack: "stale" });
+    });
+    expect(open).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
+});

@@ -243,3 +243,26 @@ it("opens saved artwork without packs and sends its immutable content selector",
   expect(onSend).toHaveBeenCalledExactlyOnceWith("pack:cats:wave", "👋", row);
   expect(readPack).not.toHaveBeenCalled();
 });
+
+it.each([true, false])(
+  "returns from the source to an available pack or personal collection (installed=%s)",
+  async (installed) => {
+    const onSelect = vi.fn();
+    usePacks.setState({ packs: installed ? [packMetadata(pack("cats"))] : [] });
+    await act(async () =>
+      root.render(
+        createElement(StickerPicker, {
+          selected: ":source:cats",
+          onSelect,
+          disabled: false,
+          onSend,
+        }),
+      ),
+    );
+    expect(host.querySelector("section")?.getAttribute("aria-label")).toBe(
+      "sticker",
+    );
+    await click("sticker-pack-back");
+    expect(onSelect).toHaveBeenCalledWith(installed ? "cats" : ":mine");
+  },
+);
