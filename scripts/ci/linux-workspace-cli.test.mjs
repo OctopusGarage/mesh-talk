@@ -11,6 +11,8 @@ test("Linux profile preserves the full instrumented default cohort and old targe
     "--config", "profile.test.package.mesh-talk-core.opt-level=0",
   ]);
   assert.deepEqual(profile.partitions, [1, 2]);
+  assert.equal(profile.partition, "count");
+  for (const name of ["windows", "macos-remaining"]) assert.equal(archive.archiveProfile(name).partition, "hash");
   assert.equal(profile.testThreads, 4);
   assert.equal(profile.targetRelative, "target/llvm-cov-target");
   assert.equal(archive.archiveProfile("windows").testThreads, 1);
@@ -90,14 +92,14 @@ test("Linux package setup preserves strict failures and bounds transient downloa
     if (filename === "ci.yml") {
       const staticSteps = aptSteps(filename, "linux-static-quality");
       assert.deepEqual(staticSteps.map(step => step.split("\n")[0].slice("name: ".length)), ["Install Tauri system dependencies (Linux)"]);
-      assert.ok(staticSteps[0].includes("steps.scope.outputs.full == 'true' }}"));
+      assert.ok(staticSteps[0].includes("steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}"));
       const native = steps.find(step => step.startsWith(`name: ${names[0]}\n`));
       const debuggerOnly = steps.find(step => step.startsWith(`name: ${names[1]}\n`));
       assert.ok(native.includes("steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}"));
       assert.ok(debuggerOnly.includes("steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source != '' }}"));
       assert.match(debuggerOnly, /^\s*sudo apt-get install -y -o Acquire::Retries=3 gdb$/mu);
-      const checksBlock = workflowJobBlock(filename, "checks");
-      const linuxIdleBuild = checksBlock.match(
+      const quality = workflowJobBlock(filename, "linux-static-quality");
+      const linuxIdleBuild = quality.match(
         /name: Build headless node for current Linux measurements[\s\S]*?if:\s*\$\{\{\s*([^}]+)\}\}/u,
       );
       assert.ok(linuxIdleBuild);
@@ -363,6 +365,7 @@ try { if(mode==='produce') writeFileSync(output,JSON.stringify(await produce(art
       manifestFile = path.join(artifact, "manifest.json"),
       original = readFileSync(manifestFile, "utf8"),
       manifest = JSON.parse(original);
+    assert.equal(manifest.scheduling.partition, "count");
     assert.equal(manifest.identity.targetDirectory, target);
     assert.equal(
       manifest.identity.runtime.kind,

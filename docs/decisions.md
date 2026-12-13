@@ -36,6 +36,28 @@ the virtualized message log and dialog surfaces. The document rule only
 protects the window. Keep native momentum and nested scrolling by leaving
 wheel and touch events to the WebView.
 
+## Recover isolated hosted runner loss on PRs
+
+Allow one provider-confirmed retry of an interrupted Windows workspace shard
+or ASan archive producer. Require a current open PR and preserve the complete
+evidence chain and original failure. Keep main recovery manual and investigate
+test failures directly. See [CI maintenance](ci-maintenance.md).
+
+## Balance instrumented test shards by platform
+
+Replay full per-case timings before changing the partitioner. Use per-binary
+round robin on Linux and keep the shorter measured Windows tail with hashing.
+Offer longer Windows shards first without a new dependency. Keep ASan outliers
+in two exact cohorts and include the receiving hash shards in the comparison.
+See [CI maintenance](ci-maintenance.md).
+
+## Keep independent resource checks off the Linux archive path
+
+Run the current Linux idle measurement alongside archive production. Require
+its outcomes even when workspace test results are reused. Restrict Windows
+codegen overrides to the separate evaluation build and reduce concurrency
+only for verified main receipts. See [CI maintenance](ci-maintenance.md).
+
 ## Size macOS test partitions by measured work and shared capacity
 
 Use per-case durations and the pinned Nextest partitioner to compare the

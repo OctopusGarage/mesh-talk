@@ -63,7 +63,7 @@ test("CI driver codegen stays isolated from production binaries and source verif
   await f.build({ ciDriver: true });
   assert.deepEqual(f.calls.slice(3), [
     frontend, production,
-    { ...driver, args: ["rustc", ...driver.args.slice(1), "--", "-C", "opt-level=1"] },
+    { ...driver, args: [...driver.args, "--config", "profile.release.package.mesh-talk-core.opt-level=1", "--config", "profile.release.package.mesh-talk.opt-level=1"] },
   ]);
   assert.equal((await f.verify()).buildVerified, true);
   await assert.rejects(f.build({

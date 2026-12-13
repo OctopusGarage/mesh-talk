@@ -82,6 +82,13 @@ test("documentation scope retains every required matrix identity and guards expe
       assert.match(steps[1], /upstream_result:/u);
       assert.doesNotMatch(steps[1], /continue-on-error/u);
       for (const work of steps.slice(2)) {
+        if (file === "windows-workspace.yml" && id === "tests" && work.startsWith("name: Accept verified Windows execution")) {
+          for (const setup of steps.slice(0, 2)) assert.ok(setup.includes("if: ${{ inputs.verified_source == '' }}"));
+          assert.ok(work.includes("if: ${{ inputs.verified_source != '' }}"));
+          assert.ok(work.includes("VERIFIED: ${{ needs.build.outputs.verified }}"));
+          assert.doesNotMatch(work, /continue-on-error/u);
+          continue;
+        }
         const commonSource = file === "check-health.yml" && id === "source" && [
           "Install Rust", "Rust formatting", "Install source scanners",
           "Install pinned prebuilt workflow scanner", "Source and supply-chain policy",
@@ -300,7 +307,7 @@ test("only auxiliary diagnostic transport is optional; acceptance artifacts stay
   const idle = step(read("ci.yml"), "Measure Linux headless idle resources");
   assert.match(idle, /python3 -B scripts\/evals\/resource_benchmark.py target\/debug\/mesh-talk-node/);
   assert.match(idle, /continue-on-error: true/);
-  const producer = workflowJob(read("ci.yml"), "checks");
+  const producer = workflowJob(read("ci.yml"), "linux-static-quality");
   const collector = workflowJob(read("ci.yml"), "checks-linux");
   const resourceGate = step(collector, "Require Linux idle measurement and evidence");
   assert.ok(collector.indexOf("Collect exact Linux default and ignored execution") < collector.indexOf("Require Linux idle measurement and evidence"));
@@ -310,7 +317,7 @@ test("only auxiliary diagnostic transport is optional; acceptance artifacts stay
     ["ARTIFACT", "idleArtifact", "idle_artifact"],
   ]) {
     assert.ok(producer.includes(`${output}: \${{ steps.${id}.outcome }}`));
-    assert.ok(resourceGate.includes(`${metric}: \${{ needs.checks.outputs.${output} }}`));
+    assert.ok(resourceGate.includes(`${metric}: \${{ needs.linux-static-quality.outputs.${output} }}`));
     const values = { CALIBRATION: "success", MEASUREMENT: "success", ARTIFACT: "success" };
     for (const value of ["success", "failure", "cancelled", "skipped", ""]) {
       assert.equal(runGate("ci.yml", "Require Linux idle measurement and evidence", { ...values, [metric]: value }).status === 0, value === "success");
@@ -438,8 +445,8 @@ test("one complete Linux frontend unit cohort owns coverage without duplicate OS
 test("CI caches the workspace output and retains native lint and build coverage", () => {
   const ci = read("ci.yml");
   assert.match(ci, /workspaces: ['"]?\. -> target/);
-  assert.match(workflowJob(ci, "linux-static-quality"), /if: \$\{\{ !cancelled\(\) && needs\.scope\.result == 'success' && needs\.scope\.outputs\.full == 'true' && needs\.verified-workspace\.outputs\.linux_source == '' \}\}/u);
-  assert.match(step(ci, "Clippy"), /if: \$\{\{ steps\.scope\.outputs\.full == 'true' \}\}/u);
+  assert.match(workflowJob(ci, "linux-static-quality"), /if: \$\{\{ !cancelled\(\) && needs\.scope\.result == 'success' && needs\.scope\.outputs\.full == 'true' \}\}/u);
+  assert.match(step(ci, "Clippy"), /if: \$\{\{ steps\.scope\.outputs\.full == 'true' && needs\.verified-workspace\.outputs\.linux_source == '' \}\}/u);
 });
 
 test("health owns fast checks without repeating Rust or browser suites", () => {
@@ -489,9 +496,32 @@ test("the stable UI gate requires coverage merged from all Linux shards", () => 
 function runGate(file, name, env) {
   const gate = step(read(file), name);
   assert.ok(gate, `Missing gate: ${name}`);
+  return runStep(gate, env);
+}
+
+function runStep(gate, env) {
   const script = gate.split("        run: |\n")[1].split(/\n(?=\S| {1,9}\S)/u)[0].replace(/^          /gm, "");
   return spawnSync("bash", ["-e", "-c", script], { encoding: "utf8", env: { ...process.env, ...env } });
 }
+
+test("Windows receipts require approved main evidence and leave room for other workflows", () => {
+  const workflow = read("windows-workspace.yml");
+  const build = workflowJob(workflow, "build");
+  const tests = workflowJob(workflow, "tests");
+  const name = "Accept verified Windows execution and main coverage publication";
+  assert.ok(tests.includes("max-parallel: ${{ inputs.verified_source != '' && 4 || 8 }}"));
+  assert.ok(build.includes("verified: ${{ steps.accept.outputs.verified }}"));
+  assert.ok(step(build, name).includes("steps.scope.outputs.full == 'true' && inputs.verified_source != ''"));
+  const env = { VERIFIED: "true", GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/main", GITHUB_STEP_SUMMARY: "/dev/null", GITHUB_OUTPUT: "/dev/null" };
+  for (const job of [build, tests]) {
+    const gate = step(job, name);
+    assert.equal(runStep(gate, env).status, 0);
+    for (const invalid of [{ GITHUB_EVENT_NAME: "pull_request" }, { GITHUB_REF: "refs/heads/dev" }]) {
+      assert.notEqual(runStep(gate, { ...env, ...invalid }).status, 0);
+    }
+  }
+  for (const VERIFIED of ["", "false"]) assert.notEqual(runStep(step(tests, name), { ...env, VERIFIED }).status, 0);
+});
 
 test("direct checks replace redundant runner-backed summary gates", () => {
   assert.match(workflowJob(read("ci.yml"), "verify"), /github\.base_ref == 'dev'/u);
@@ -568,7 +598,9 @@ test("Windows builds once then requires eight complete serial archive partitions
   assert.match(read("ci.yml"), /uses: \.\/\.github\/workflows\/windows-workspace\.yml/);
   const windows = read("windows-workspace.yml");
   assert.match(windows, /needs: build/);
-  assert.match(windows, /shard: \[1, 2, 3, 4, 5, 6, 7, 8\]/);
+  assert.match(windows, /shard: \[3, 8, 5, 1, 4, 6, 2, 7\]/);
+  assert.doesNotMatch(workflowJob(windows, "tests"), /uses: actions\/setup-node@/u);
+  assert.match(readFileSync(new URL("../../.github/actions/ci-scope/action.yml", import.meta.url), "utf8"), /uses: actions\/setup-node@[\s\S]*node-version: '22'/u);
   assert.match(windows, /name: Windows workspace tests \(\$\{\{ matrix.shard \}\}\/8\)/);
   assert.match(windows, /ref: \$\{\{ github.sha \}\}/);
   assert.match(windows, /toolchain: \$\{\{ needs.build.outputs.rust \}\}/);
@@ -1203,7 +1235,7 @@ test("main Rust coverage reuse is platform-specific and requires successful publ
     for (const shard of shards) assert.ok(upload.includes(`/${platform}-${shard}.lcov`));
   }
   const gate = "Accept verified Linux execution with the current resource build";
-  const values = { PRODUCER_RESULT: "success", DEFAULT_RESULT: "skipped", IGNORED_RESULT: "skipped", STATIC_RESULT: "skipped", GITHUB_STEP_SUMMARY: "/dev/null" };
+  const values = { PRODUCER_RESULT: "success", DEFAULT_RESULT: "skipped", IGNORED_RESULT: "skipped", STATIC_RESULT: "success", GITHUB_STEP_SUMMARY: "/dev/null" };
   assert.equal(runGate("ci.yml", gate, values).status, 0);
   for (const key of Object.keys(values).filter(key => key.endsWith("_RESULT"))) {
     for (const result of ["success", "skipped", "cancelled", "failure", ""]) {
@@ -1214,12 +1246,13 @@ test("main Rust coverage reuse is platform-specific and requires successful publ
   for (const name of ["Restore workspace frontend", "Install Tauri system dependencies (Linux)"]) {
     assert.ok(step(linuxProducer, name).includes("needs.verified-workspace.outputs.linux_source == ''"), name);
   }
-  const headless = step(linuxProducer, "Build headless node for current Linux measurements");
+  assert.doesNotMatch(linuxProducer, /Build headless node/u);
+  const headless = step(workflowJob(ci, "linux-static-quality"), "Build headless node for current Linux measurements");
   assert.ok(headless.includes("steps.scope.outputs.full == 'true'"));
   assert.doesNotMatch(headless, /linux_source/u);
   assert.match(headless, /run: cargo build -p mesh-talk-core --locked --bin mesh-talk-node$/mu);
   for (const name of ["Measure Linux headless idle resources", "Preserve Linux resource benchmark", "Prepare and verify Linux native crash evidence", "Collect Linux native crash evidence and retire its storage"]) {
-    assert.doesNotMatch(step(workflowJob(ci, "checks"), name), /linux_source/u);
+    assert.doesNotMatch(step(workflowJob(ci, name.includes("crash") ? "checks" : "linux-static-quality"), name), /linux_source/u);
   }
   assert.doesNotMatch(step(workflowJob(ci, "checks-linux"), "Require Linux idle measurement and evidence"), /linux_source/u);
   assert.ok(workflowJob(ci, "windows").includes("verified_source: ${{ needs.verified-workspace.outputs.windows_source }}"));

@@ -29,6 +29,21 @@ the unchanged source, run, compiler/configuration and content bindings. Reject
 missing, ambiguous, future or mismatched evidence; a newer failed producer must
 not be hidden by silently falling back to older successful output. Full inventory
 and upstream-success requirements still apply after a partial rerun.
+The PR first-failure workflow inspects completed first attempts of CI and
+Sanitizers from this repository. Existing Linux and macOS recovery is limited
+to failures to acquire a runner. Windows workspace shards and the ASan archive
+producer also qualify for one targeted retry after a hosted runner disconnect.
+Require the exact provider annotation, the expected unfinished step, and no
+independent failure. A disconnect does not rule out resource exhaustion.
+Keep the first attempt for diagnosis and escalate recurrence.
+
+For Windows require the successful producer and all seven other shards. For
+ASan require skipped shards and only the expected upstream rejection in the
+collector. Rerun the producer and all its dependents together. Never retry a
+sanitizer finding, completed test failure or UI timeout through this path.
+The read-only inspector uses trusted default-branch code. The write job only
+receives a numeric job ID and never executes candidate code or artifacts.
+
 Before automatic PR recovery requests a retry, the write job must recheck
 the completed first attempt and its unique PR association. Read the open PR
 again and match its current head to the failed source. A delayed recovery must
@@ -235,8 +250,9 @@ builds independently. Never reuse a Linux session as macOS evidence.
 
 Windows CI passes `--ci-driver` only for the native evaluation build. Keep the
 production app and CLI on the original locked release command. The separate
-example uses `cargo rustc` with final-target optimization level 1 and retains
-Thin LTO. Combining the commands would enable test-only KDF features on
+example build uses optimization level 1 for `mesh-talk` and `mesh-talk-core`,
+which Cargo recompiles with dev features. Keep Thin LTO and the release
+settings for third-party dependencies. Combining the commands would enable test-only KDF features on
 production targets. Compare both compile intervals and all native scenarios
 on equivalent cold runners before attributing a change in total duration.
 
@@ -749,7 +765,10 @@ is an observed resource risk, not proof of an earlier runner-disconnection cause
 ASan compiles its core library once into an official Nextest archive, then runs
 eight serial partitions. Runners 1–6 use Nextest `hash:ID/6`, excluding the
 twelve exact reserved test names owned by `scripts/ci/asan.mjs`. Runners 7 and 8
-execute the two fixed cohorts. Use per-case execution records from complete
+execute the two fixed cohorts. Returning a case to its hash partition can
+free space for an outlier from a slower partition. Replay the entire inventory,
+including those returning cases, with the pinned Nextest hash before moving
+names. Use per-case execution records from complete
 runs to move slow cases off the longest hash partitions. Compare the slowest
 partition across all eight runners, including the receiving cohorts, before
 accepting a rebalance. List and run use identical selectors;
@@ -897,12 +916,25 @@ The historical roughly 46-minute Linux lane is the archive comparison baseline;
 The macOS collector runs on Ubuntu.
 
 Linux keeps the existing `checks` job ID and `workspace-checks-checks` cache
-cohort as its sole main-only native/instrumented cache writer. The producer runs
-all native lint, production workspace/frontend builds, syntax checks, doctests
-and real compiler/crash contracts. Native Linux default-archive and ignored
+cohort as its sole main-only native/instrumented cache writer. The producer owns the
+instrumented archive and crash diagnostics. The parallel Linux static job
+owns the current headless build, calibration, idle measurement and artifact,
+including on main with verified workspace evidence. Its Clippy and doctest
+steps require fresh execution only when workspace evidence is unavailable.
+The collector requires all three resource outcomes on both paths. Native Linux default-archive and ignored
 adapter fixtures gate the product archive. One full instrumented workspace
 archive then admits two four-worker default partitions and one serial ignored
-consumer. Windows remains eight serial consumers; macOS remains two
+consumer. Linux uses Nextest `count` to alternate runnable cases within each
+binary. Seal the partition method with the schedule and use the same selector
+for both inventories and execution. Windows and macOS retain `hash`.
+
+Windows runs eight parallel shards with serial tests. Order the matrix by
+descending mean case time summed per shard across comparable full runs.
+This is a scheduling hint. Runner start order is not guaranteed. Keep all
+eight eligible immediately and use the Node installation from scope validation.
+Only verified main receipts use four concurrent slots and rely on the
+producer's explicit scope approval instead of repeating checkout eight times.
+Keep all eight check names. macOS retains two
 uninstrumented remaining-workspace consumers plus native Host coverage.
 
 The Linux consumers restore no Rust cache, install no frontend dependencies and
