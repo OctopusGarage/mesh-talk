@@ -1623,6 +1623,10 @@ Observe each published list, including when history precedes the submit reply.
 For a new outgoing file during an unresolved send, reuse the bounded operation
 observer. Match only committed identities before exposing the list. Two sends
 of the same photo retain distinct client IDs through out-of-order refreshes.
+When neither the submit response nor operation status is available, keep
+pending group uploads outside the timeline. Exercise a conversation switch
+during this gap and verify that only the real event renders as a message.
+Use measured progress only while active and never infer transfer from missing metadata.
 
 **Evidence:** hold IPC unresolved beyond the observation deadline, attempt a
 duplicate action, then settle the original call with success and with refusal in

@@ -934,6 +934,9 @@
     {
       "id": "frontend-outgoing",
       "paths": [
+        "frontend/src/features/chat/ConversationView.tsx",
+        "frontend/src/features/chat/ConversationView.test.ts",
+        "frontend/e2e/automatic-delivery.spec.ts",
         "frontend/src/store/conversationHistory.ts",
         "frontend/src/store/conversationState.ts",
         "frontend/src/store/outgoingIntent.ts",
@@ -946,6 +949,7 @@
         "frontend/src/lib/pack.ts"
       ],
       "frontend": [
+        "src/features/chat/ConversationView.test.ts",
         "src/store/chat.test.ts",
         "src/store/outgoingIntent.test.ts",
         "src/store/outgoingMediaPreviews.test.ts",
@@ -953,6 +957,7 @@
         "src/lib/pack.test.ts"
       ],
       "escalation": [
+        "Run e2e/automatic-delivery.spec.ts with delayed group file submission and unavailable operation status. Assert a single historical message throughout reconciliation.",
         "File approval/progress changes require e2e/file-send-progress.spec.ts, including file-offer receipt before approval and byte completion.",
         "Run e2e/stickers.spec.ts for delayed admission with exact selected artwork, canonical decode continuity, narrow layout and reduced motion. Local previews never establish file availability or custody."
       ],
