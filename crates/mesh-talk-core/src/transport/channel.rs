@@ -1068,6 +1068,8 @@ mod windows_file_tests {
         let file = tempfile::tempfile().unwrap();
         let size = 16 * 1024 * 1024;
         file.set_len(size as u64).unwrap();
+        let gate = Arc::new(tokio::sync::RwLock::new(()));
+        sender.set_io_admission(gate.clone(), Arc::new(|| true));
 
         {
             let send = sender.send_plain_file_chunk(&file, 0, size);
@@ -1078,7 +1080,12 @@ mod windows_file_tests {
                     result.unwrap().unwrap();
                 }
             }
+            assert!(
+                gate.try_write().is_err(),
+                "readable bytes must not release admission during a pending native send"
+            );
         }
+        drop(gate.try_write().expect("cancelled send releases admission"));
 
         assert!(!sender.idle_tcp_alive());
         assert!(
