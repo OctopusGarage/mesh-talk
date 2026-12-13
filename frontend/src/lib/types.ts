@@ -655,6 +655,7 @@ export interface GroupAttachmentReceiptPage {
 }
 
 export interface FileStatus {
+  receive_space_shortfall?: number;
   transfer_mode?: AttachmentPayloadMode;
   short_custody_deadline_ms?: number;
   short_custody_elapsed?: boolean;

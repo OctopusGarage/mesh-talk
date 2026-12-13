@@ -707,7 +707,11 @@ The device participating in a direct call checkpoints a private account document
 
 ## Large attachment transfer and retention
 
-Ordinary file and folder transfers accept up to 64 GiB of encoded payload.
+Ordinary file and folder transfers accept up to 118 GiB of encoded payload.
+The bound follows the current 60 KiB MRF1 control frame. With 1 KiB
+reserved for headers and snapshot expansion, 59 KiB of bitmap can describe
+118 GiB at 256 KiB per chunk. A larger envelope needs paged availability
+and bounded index construction. Post-office quotas stay independent.
 Both endpoints check the declaration before accepting chunk work. Above the
 200,000-ID legacy inventory, a compatible original sender can serve signed
 chunks in sequence from the receiver's durable prefix. This avoids building

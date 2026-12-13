@@ -78,9 +78,15 @@ detached drive before retrying if the original download is still on it.
 
 Choose **Attach a folder** from the composer tools. Encrypted transfer is the default. Where available, unencrypted transfer can be faster for large folders. Use it only for public data because network observers and post offices may see contents and file names. The receiving policy applies to the specific offer. Seeing the folder card in a conversation does not establish that its contents have finished downloading.
 
-Ordinary files and packed folders can be up to 64 GiB each. Use **Attach a
+Ordinary files and packed folders can be up to 118 GiB each. Use **Attach a
 file** or **Attach a folder** for large items. Transfers above the legacy
 inventory size in encrypted mode (about 9.16 GiB) need compatible endpoints.
+For items above 64 GiB, update both endpoints first. If disk space runs low
+during reception, the attachment shows the saved percentage and how much
+space to free on this device. An accepted download retries automatically
+when space and a source are available. For a pending offer, free space and
+choose **Receive**. If saving the completed item fails, free space on the
+destination or choose another location.
 Allow space for retained transfer data as well as the download. Saving a folder temporarily
 requires space for both its archive and extracted contents. A post office uses its
 own custody quota. Use a reachable compatible peer for files beyond that quota.

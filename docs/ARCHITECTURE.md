@@ -980,7 +980,7 @@ per chunk and a whole-file SHA-256 checksum without the frame-sized hash list.
 The receiver validates the declared chunk geometry and verifies the whole file
 before exposing a save. Older clients continue receiving MFM3-sized files but
 must upgrade to receive MFM4 offers. Empty files retain their one-empty-chunk encoding.
-Ordinary files and directory archives admit up to 64 GiB. Above the legacy
+Ordinary files and directory archives admit up to 118 GiB. Above the legacy
 200,000-ID inventory, compatible peers can request consecutive signed chunks from
 the original sender using the accepted offer and the receiver's last durable
 chunk. Each page checks the predecessor and the final chunk must match the

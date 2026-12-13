@@ -114,6 +114,7 @@ export function FilesTray({
     captureOwnership: captureChatOwnership,
     decideAttachment: chat.decideAttachment,
     refreshAvailability: refreshFileAvailability,
+    getStatus: (id) => useFileAvailability.getState().statuses[id],
     reportError: (error) =>
       setError(t("files.approvalFailed", { error: errorMessage(error) })),
   });

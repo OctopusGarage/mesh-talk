@@ -30,6 +30,13 @@ destination. Verify that failure removes only the operation's own temporary.
 The attachment export owner exercises both plaintext and encrypted inputs in
 the `plain_tcp_and_encrypted_16mib_loopback` regression.
 
+Treat free-space admission as a snapshot. Check the volume that will own
+each write before accepting an offer and again at publication. Preserve the
+last durable checkpoint on write failure and surface the shortfall in the
+existing attachment card. Test recovery without another consent record or
+duplicate export. A partial relay reservation can advertise only verified
+ranges and must never produce a complete custody receipt.
+
 A separately stored attachment extent must reach disk before its durable
 database reference. Test rollback tails, duplicate delivery, altered
 ciphertext, process restart and last-reference deletion. Test peak database

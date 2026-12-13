@@ -5691,7 +5691,7 @@ fn large_manifest_uses_compact_wire_format_before_staging_chunks() {
     let mut wire = crate::file::FileManifestV4 {
         v3: prospective.clone(),
     };
-    assert_eq!(size, 64_u64 << 30);
+    assert!(size > 64_u64 << 30);
     assert!(super::session::file_requires_range(wire.v3.v2.chunk_count));
     assert!(super::files::validated_manifest(&wire.encode()).is_some());
     wire.v3.kind = crate::file::FileKind::Media;

@@ -1,3 +1,5 @@
+import i18n from "i18next";
+
 // Backend IPC commands reject with a tagged CommandError ({ kind, message }) — see
 // src-tauri/src/commands.rs. These helpers read it safely, falling back for plain
 // string / Error rejections.
@@ -22,6 +24,7 @@ export type CommandErrorKind =
   | "crypto"
   | "auth"
   | "authorization"
+  | "storage-full"
   | "io"
   | "not-started"
   | "invalid-input"
@@ -49,7 +52,10 @@ export function isCommandError(e: unknown): e is CommandError {
 
 /** A human-readable message for any rejection (CommandError, Error, string, or unknown). */
 export function errorMessage(e: unknown): string {
-  if (isCommandError(e)) return e.message;
+  if (isCommandError(e))
+    return e.kind === "storage-full"
+      ? i18n.t("files.storageFull", { defaultValue: e.message })
+      : e.message;
   if (typeof e === "string") return e;
   if (e instanceof Error) return e.message;
   return "Something went wrong";

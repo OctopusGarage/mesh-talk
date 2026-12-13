@@ -13,13 +13,24 @@ own regression budgets and measurement requirements.
 1. **Stage and offer.** The sender prepares a profile-owned source and sends a
    signed manifest bound to the conversation and exact file revision. The manifest
    binds the transfer mode, byte length, chunk layout and whole-file checksum.
-   Ordinary files and encoded folder payloads have a 64 GiB limit.
+   Ordinary files and encoded folder payloads have a 118 GiB limit.
 2. **Authorize and check capacity.** The recipient's persisted decision is scoped
    to the offer and revision. A retry rechecks current entitlement. A capacity
    preview can influence route selection, while the storage owner makes the final
    admission decision. Plaintext receivers and post offices reserve space for native
    payloads. Signed transfers estimate remaining payload and record overhead, then
    check admission as records arrive. Both modes charge the post office's shared budget.
+   Check the participant volume before committing manual acceptance. Reuse
+   preallocated native files and account for missing signed records, the bitmap
+   and a 4 MiB writer margin. The existing status batch samples free space once
+   for visible incoming work. A shortfall pauses further admission and keeps
+   durable checkpoints. Publication checks the destination independently,
+   including simultaneous archive and extracted bytes for folders.
+   A plaintext relay can reserve the signed index and a whole-chunk prefix
+   limited to one eighth of the shared budget when full admission fails.
+   Recipient grants share one charge and expire independently. Only a
+   verified complete copy warrants full custody. Identical prefixes from
+   multiple relays cannot replace a source for the remaining ranges.
 3. **Transfer and recover.** The same durable receive queue admits bounded work and
    selects the reader for the manifest mode. It observes retained progress through a
    shared interface. Each reader persists the evidence it can validate after restart.

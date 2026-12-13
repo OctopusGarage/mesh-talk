@@ -1395,6 +1395,13 @@ impl Node {
         authorized: impl Fn() -> bool + Send,
     ) -> Result<Served, super::session::SessionError> {
         use super::session::raw_file::{self, ReceiveOutcome};
+        if let Err(error) = self.check_attachment_space(&manifest) {
+            if matches!(&error, crate::eventlog::LogError::Io(e) if e.kind() == std::io::ErrorKind::StorageFull)
+            {
+                let _ = raw_file::reject_capacity(channel).await;
+            }
+            return Err(error.into());
+        }
         let conv = manifest.file_conv();
         let mode = manifest.transfer_mode();
         let chunks = manifest.chunk_count();
@@ -2237,10 +2244,14 @@ impl Node {
                 notify: false,
             });
         }
+        self.check_attachment_space(manifest)?;
         let complete = if manifest.uses_verified_ranges() {
             match self.pull_direct_file(manifest, cursor).await {
                 Ok(complete) => complete,
                 Err(failure) => {
+                    if failure == super::session::raw_file::NativePullFailure::LocalStorage {
+                        self.note_file_progress_change();
+                    }
                     self.observe_native_pull_failure(failure);
                     false
                 }
