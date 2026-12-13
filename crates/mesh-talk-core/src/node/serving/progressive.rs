@@ -288,13 +288,13 @@ mod tests {
         let alice = DeviceIdentity::generate();
         let bob = DeviceIdentity::generate();
         let aa = Account::generate();
-        let ba = Account::generate();
+        let bob_account = Account::generate();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let ap = Announce::new_with_account(&alice, &aa, "Alice", address.port());
-        let bp = Announce::new_with_account(&bob, &ba, "Bob", 9);
+        let bp = Announce::new_with_account(&bob, &bob_account, "Bob", 9);
         let (a, _, _) = node_with_files(source.path(), alice, aa, &bp);
-        let (b, _, _) = node_with_files(target.path(), bob, ba, &ap);
+        let (b, _, _) = node_with_files(target.path(), bob, bob_account, &ap);
         let server = tokio::spawn(a.clone().run_accept_loop(listener));
         b.set_attachment_global_auto(false).unwrap();
         let bytes: Vec<_> = (0..CHUNK_SIZE * 4 + 37).map(|i| (i % 251) as u8).collect();

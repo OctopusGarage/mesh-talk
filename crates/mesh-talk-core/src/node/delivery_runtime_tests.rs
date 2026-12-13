@@ -7922,11 +7922,11 @@ async fn encrypted_media_windows_keep_first_image_admission_and_consent() {
     let alice = DeviceIdentity::generate();
     let bob = DeviceIdentity::generate();
     let aa = Account::generate();
-    let ba = Account::generate();
+    let bob_account = Account::generate();
     let ap = Announce::new_with_account(&alice, &aa, "Alice", 1);
-    let bp = Announce::new_with_account(&bob, &ba, "Bob", 1);
+    let bp = Announce::new_with_account(&bob, &bob_account, "Bob", 1);
     let (a, _) = node(ad.path(), alice, aa, &bp);
-    let (b, _) = node(bd.path(), bob, ba, &ap);
+    let (b, _) = node(bd.path(), bob, bob_account, &ap);
     b.set_attachment_global_auto(false).unwrap();
     let peer = a.identity.public();
     for name in ["fake.png", "valid.png", "video.mp4"] {
