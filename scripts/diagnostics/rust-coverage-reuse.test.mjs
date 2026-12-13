@@ -55,8 +55,8 @@ function linuxEvidence() {
   const jobs = [frontend(),
     job("Linux native archive producer", "Verify Foundation registry pins and lock sources",
       "Verify coverage accumulation with the actual tool", "Restore workspace frontend",
-      "Build headless node for current Linux measurements", "Produce sealed Linux workspace archive"),
-    job("Linux static quality checks", "Restore workspace frontend", "Clippy", "Workspace doctests (Linux)"),
+      "Produce sealed Linux workspace archive"),
+    job("Linux static quality checks", "Build headless node for current Linux measurements", "Restore workspace frontend", "Clippy", "Workspace doctests (Linux)"),
     job("checks (ubuntu-latest)", "Collect exact Linux default and ignored execution", "Upload coverage to Codecov", "Require Linux idle measurement and evidence"),
   ];
   const artifacts = [1, 2, 0].map(shard => {
@@ -81,7 +81,7 @@ test("Linux reuse requires each actual job and rejects missing or skipped steps 
     }
   }
   const quality = evidence.jobs.splice(2, 1)[0];
-  evidence.jobs[1].steps.push(...quality.steps.slice(1));
+  evidence.jobs[1].steps.push(...quality.steps.filter(step => step.name !== "Restore workspace frontend"));
   assert.throws(() => coverageArtifacts("linux", evidence, page), /Linux static quality/);
 });
 

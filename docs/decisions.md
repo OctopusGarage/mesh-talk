@@ -13,6 +13,13 @@ tags out of chat metadata. Share encoded ZIP payloads only when the original
 archive can be reconstructed byte for byte. See
 [personal stickers](CUSTOMIZATION_PACKS.md#personal-stickers).
 
+## Keep independent resource checks off the Linux archive path
+
+Run the current Linux idle measurement alongside archive production. Require
+its outcomes even when workspace test results are reused. Restrict Windows
+codegen overrides to the separate evaluation build and reduce concurrency
+only for verified main receipts. See [CI maintenance](ci-maintenance.md).
+
 ## Size macOS test partitions by measured work and shared capacity
 
 Use per-case durations and the pinned Nextest partitioner to compare the
