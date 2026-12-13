@@ -141,8 +141,10 @@ impl Node {
             .ok_or_else(unavailable)?;
         let dimensions = png.get(16..24).ok_or_else(unavailable)?;
         if !dimensions
-            .chunks_exact(4)
-            .all(|n| (1..=EDGE).contains(&u32::from_be_bytes(n.try_into().unwrap())))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|&n| (1..=EDGE).contains(&u32::from_be_bytes(n)))
         {
             return Err(unavailable());
         }

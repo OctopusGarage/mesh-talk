@@ -283,6 +283,18 @@ pub(crate) fn video_protocol<R: tauri::Runtime>(
 }
 
 #[cfg(test)]
+pub(crate) async fn test_video_response(
+    app: &AppState,
+    node: &NodeState,
+    token: &str,
+    window: &str,
+    request: Request<Vec<u8>>,
+) -> Result<Response<Vec<u8>>, CommandError> {
+    let admission = RuntimeAdmission::capture_current(app, node)?;
+    serve(admission, app, token.into(), window.into(), request).await
+}
+
+#[cfg(test)]
 mod tests {
     use super::interval;
     #[test]

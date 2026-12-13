@@ -2952,6 +2952,101 @@ mod tests {
     }
 
     #[test]
+    fn registered_video_reader_serves_only_accepted_ranges_in_the_owning_window() {
+        use mesh_talk_core::file::FileKind;
+        use tauri::{Manager, http::Request};
+        let sender = Fixture::new();
+        let receiver = Fixture::new();
+        let link = |f: &Fixture| {
+            let state = f.node.0.blocking_read();
+            let runtime = state.as_ref().unwrap();
+            let handle = runtime.handle();
+            let announcement = handle.signed_announce("fixture", runtime.listen_tcp_port());
+            (handle, announcement)
+        };
+        let (source, source_ad) = link(&sender);
+        let (target, target_ad) = link(&receiver);
+        receiver.announce_peer(source_ad);
+        sender.announce_peer(target_ad);
+        target.set_attachment_global_auto(false).unwrap();
+        let path = sender.root.path().join("sample.mp4");
+        let bytes: Vec<u8> = (0..65536).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&path, &bytes).unwrap();
+        let file = tauri::async_runtime::block_on(async {
+            let (_, file) = source
+                .enqueue_file_to_account(&target.account_id(), &path, FileKind::File)
+                .await
+                .unwrap();
+            tokio::time::timeout(std::time::Duration::from_secs(20), async {
+                while target.attachment_consent_status(file).unwrap().is_none() {
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .expect("incoming video offer");
+            file
+        });
+        let args = serde_json::json!({"fileConv":hex::encode(file.as_bytes())});
+        assert!(receiver.invoke("open_video_reader", args.clone()).is_err());
+        target.decide_attachment(file, true).unwrap();
+        assert!(receiver.invoke("early_thumbnail", args.clone()).is_err());
+        let token = receiver
+            .invoke("open_video_reader", args)
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let request = |window: &str, method: &str, range: &str| {
+            let req = Request::builder()
+                .method(method)
+                .header("Range", range)
+                .body(Vec::new())
+                .unwrap();
+            tauri::async_runtime::block_on(crate::chat_commands::test_video_response(
+                &receiver.app_state,
+                &receiver.node,
+                &token,
+                window,
+                req,
+            ))
+        };
+        assert!(request("other", "GET", "bytes=0-3").is_err());
+        assert!(request("main", "POST", "bytes=0-3").is_err());
+        let invalid = request("main", "GET", "bytes=65536-").unwrap();
+        assert_eq!(invalid.status(), 416);
+        assert_eq!(invalid.headers()["content-range"], "bytes */65536");
+        let head = request("main", "HEAD", "bytes=0-").unwrap();
+        assert!(head.body().is_empty());
+        assert_eq!(head.headers()["content-length"], "65536");
+        assert_eq!(head.headers()["content-type"], "video/mp4");
+        let read = request("main", "GET", "bytes=11-33").unwrap();
+        assert_eq!(read.status(), 206);
+        assert_eq!(read.headers()["content-range"], "bytes 11-33/65536");
+        assert_eq!(read.headers()["cache-control"], "no-store");
+        assert_eq!(read.body().as_slice(), &bytes[11..34]);
+        let args = serde_json::json!({"token":token});
+        receiver
+            .invoke("activate_video_reader", args.clone())
+            .unwrap();
+        assert_eq!(
+            request("main", "GET", "bytes=-8")
+                .unwrap()
+                .body()
+                .as_slice(),
+            &bytes[65528..]
+        );
+        receiver.invoke("close_video_reader", args.clone()).unwrap();
+        assert!(request("main", "GET", "bytes=0-3").is_err());
+        assert!(receiver.invoke("activate_video_reader", args).is_err());
+        crate::app_lock::lock_app(
+            receiver.webview.state::<AppState>(),
+            receiver.webview.state::<crate::app_lock::AppLock>(),
+        )
+        .unwrap();
+        assert!(request("main", "HEAD", "bytes=0-").is_err());
+    }
+
+    #[test]
     fn registered_group_attachment_receipts_require_current_owner_and_valid_selection() {
         use tauri::Manager;
         let fixture = Fixture::new();

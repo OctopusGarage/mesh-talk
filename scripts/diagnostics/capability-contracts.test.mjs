@@ -110,7 +110,7 @@ test("outgoing capability selects acceptance, owner retirement and pixel-budget 
       "ignores acceptance completed after its owner generation retires",
     ],
     [
-      "File offer receipt does not stop approval and byte-progress refresh",
+      "File offer receipt does not stop approval and byte-progress refresh. Mixed device decisions remain separate from payload completion.",
       "continues polling file approval and bytes after the file offer is delivered",
     ],
     [
