@@ -30,6 +30,7 @@ import {
   Smile,
   Sticker as StickerIcon,
   Camera,
+  Video,
   Mic,
   ImagePlus,
   Plus,
@@ -159,6 +160,8 @@ export function Composer({
   onScreenshot,
   screenshotAvailable = true,
   stagedScreenshot,
+  captureActive = !!stagedScreenshot,
+  onCaptureConsumed,
   placeholder,
   replyTo,
   replyAuthorName,
@@ -198,6 +201,8 @@ export function Composer({
   screenshotAvailable?: boolean;
   /** A confirmed screenshot joins copied files and waits for explicit Send. */
   stagedScreenshot?: File | null;
+  captureActive?: boolean;
+  onCaptureConsumed?: (file: File) => void;
   placeholder: string;
   replyTo?: ChatMessage | null;
   replyAuthorName?: string;
@@ -284,26 +289,28 @@ export function Composer({
     // Explicit edits invalidate captured policy; transferred-prefix retirement does not.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingFiles]);
-  const lastScreenshot = useRef<File | null>(null);
+  const hasCaptures = useRef(false);
   const screenshotFiles = useRef(new WeakSet<File>());
   useEffect(() => {
-    if (!stagedScreenshot) {
-      if (lastScreenshot.current) {
+    if (!captureActive) {
+      if (hasCaptures.current) {
         const stale = screenshotFiles.current;
         attachmentEditRevision.current++;
         setPendingFiles((files) => files.filter((file) => !stale.has(file)));
         screenshotFiles.current = new WeakSet();
-        lastScreenshot.current = null;
+        hasCaptures.current = false;
       }
       return;
     }
-    if (lastScreenshot.current === stagedScreenshot) return;
-    lastScreenshot.current = stagedScreenshot;
+    if (!stagedScreenshot || screenshotFiles.current.has(stagedScreenshot))
+      return;
+    hasCaptures.current = true;
     screenshotFiles.current.add(stagedScreenshot);
     attachmentEditRevision.current++;
     setPendingFiles((files) => [...files, stagedScreenshot]);
+    onCaptureConsumed?.(stagedScreenshot);
     ref.current?.focus();
-  }, [stagedScreenshot]);
+  }, [captureActive, stagedScreenshot, onCaptureConsumed]);
   const ref = useRef<HTMLTextAreaElement>(null);
   const [expressionTab, setExpressionTab] = useState<
     "emoji" | "stickers" | null
@@ -682,6 +689,12 @@ export function Composer({
             >
               {file.type.startsWith("image/") ? (
                 <ComposerImagePreview file={file} />
+              ) : file.type.startsWith("video/") ? (
+                <Video
+                  className="size-4 shrink-0"
+                  aria-hidden="true"
+                  data-testid="composer-pending-video"
+                />
               ) : (
                 <Paperclip className="h-3.5 w-3.5 shrink-0" />
               )}
@@ -982,7 +995,7 @@ export function Composer({
                     }}
                   >
                     <Camera />
-                    {t("cameraCapture.title")}
+                    {t("cameraCapture.open")}
                   </Button>
                 )}
               </PopoverContent>

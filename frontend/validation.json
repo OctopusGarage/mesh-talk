@@ -2998,6 +2998,7 @@
         "frontend/src/features/chat/VoiceCaptureDialog.tsx",
         "frontend/src/features/chat/VoiceCaptureDialog.test.ts",
         "frontend/src/features/chat/attachments/voiceRecording.ts",
+        "frontend/src/features/chat/attachments/mediaRecording.ts",
         "frontend/src/features/chat/attachments/voiceRecording.test.ts",
         "frontend/e2e/voice-message.spec.ts"
       ],
@@ -3025,6 +3026,8 @@
       "id": "frontend-camera-capture",
       "paths": [
         "frontend/src/features/chat/CameraCaptureDialog.tsx",
+        "frontend/src/features/chat/attachments/mediaRecording.ts",
+        "frontend/src/features/chat/attachments/mediaRecording.test.ts",
         "frontend/src/features/chat/CameraCaptureDialog.test.ts",
         "frontend/src/features/chat/Composer.tsx",
         "frontend/src/features/chat/ConversationView.tsx",
@@ -3034,14 +3037,19 @@
       ],
       "frontend": [
         "src/features/chat/CameraCaptureDialog.test.ts",
+        "src/features/chat/attachments/mediaRecording.test.ts",
         "src/features/chat/ComposerScreenshot.test.ts",
         "src/features/chat/attachments/conversationIntake.test.ts",
         "src/lib/localeParity.test.ts"
       ],
       "capability": {
-        "summary": "Capture a local photo, review or retake it, and stage it for explicit conversation-owned submission.",
+        "summary": "Capture a local photo or video, review or retake it, and stage it for explicit conversation-owned submission.",
         "guide": "docs/help/topics/send-files.md#take-a-photo",
         "invariants": [
+          {
+            "name": "Only Record requests audio. Clips stop at 60 seconds, reject more than 48 MiB and remain unavailable for protected messages.",
+            "reference": "docs/help/topics/send-files.md#record-a-video"
+          },
           {
             "name": "Camera source icons distinguish Desk View from standard inputs. Hover and keyboard focus expose the purpose and full device name without changing the selected stream.",
             "reference": "docs/help/topics/send-files.md#take-a-photo"
@@ -3051,13 +3059,13 @@
             "reference": "docs/help/topics/send-files.md#take-a-photo"
           },
           {
-            "name": "Confirmed photos join the existing attachment queue and cannot cross conversation or auth lifetimes.",
+            "name": "Confirmed photos and videos join the existing attachment queue and cannot cross conversation or auth lifetimes.",
             "reference": "docs/module-boundaries.md"
           }
         ]
       },
       "escalation": [
-        "Run e2e/camera-capture.spec.ts and inspect wide and compact dialog captures. Verify real camera permission, device switching, track release and lock/logout in packaged desktop apps; browser mocks cannot certify OS permission behavior."
+        "Run e2e/camera-capture.spec.ts and inspect wide and compact dialog captures. Verify microphone permission, recorded video playback, camera permission, device switching, track release and lock/logout in packaged desktop apps; browser mocks cannot certify OS permission behavior."
       ]
     },
     {
@@ -4086,6 +4094,8 @@
       "id": "frontend-camera-capture-acceptance",
       "paths": [
         "frontend/src/features/chat/CameraCaptureDialog.tsx",
+        "frontend/src/features/chat/attachments/mediaRecording.ts",
+        "frontend/src/features/chat/attachments/mediaRecording.test.ts",
         "frontend/src/features/chat/CameraCaptureDialog.test.ts",
         "frontend/src/features/chat/Composer.tsx",
         "frontend/src/features/chat/ConversationView.tsx",

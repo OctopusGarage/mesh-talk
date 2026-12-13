@@ -1975,6 +1975,18 @@
     "send": "Enviar mensaje de voz"
   },
   "cameraCapture": {
+    "open": "Abrir cámara",
+    "photo": "Foto",
+    "video": "Vídeo",
+    "record": "Grabar",
+    "stop": "Detener",
+    "preparing": "Iniciando…",
+    "useVideo": "Usar vídeo",
+    "videoHint": "Graba hasta 60 segundos con sonido. Revisa el vídeo antes de enviarlo.",
+    "micDenied": "Permite el acceso al micrófono en los ajustes del sistema y vuelve a intentarlo.",
+    "videoUnsupported": "No se puede grabar vídeo aquí. Puedes hacer fotos.",
+    "recordFailed": "No se pudo grabar o reproducir el vídeo. Inténtalo de nuevo.",
+    "tooLarge": "El vídeo supera los 48 MiB. Graba uno más corto.",
     "title": "Tomar foto",
     "review": "Revisa la foto. Esperará en el editor hasta que la envíes.",
     "hint": "Toma una foto, revísala y añádela al mensaje.",

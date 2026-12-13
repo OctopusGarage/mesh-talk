@@ -1038,9 +1038,12 @@ call negotiation and termination. See [device checks](settings.md#microphone-and
   adding another independent save coordinator.
 - `CameraCaptureDialog.tsx` owns camera stream acquisition, still capture and preview
   cleanup. `useAttachmentIntake.ts` owns its conversation/runtime lease and stages
-  confirmed photos through the existing composer queue; only Send submits them.
-  Late camera permission and encoding results cannot outlive their dialog. See
-  [taking a photo](help/topics/send-files.md#take-a-photo).
+  confirmed photos and videos through the existing composer queue. Only Send
+  submits them. The shared voice and video recorder in `attachments/mediaRecording.ts`
+  owns the microphone, deadlines and chunks. It borrows the dialog's camera track.
+  Late permission and encoding results cannot outlive the dialog. The desktop
+  `write_camera_video` command checks the binary container and name before using
+  the existing session temporary file writer. See [recording a video](help/topics/send-files.md#record-a-video).
 - `ConversationView.tsx` delegates picker, drop, paste and screenshot intake to
   `attachments/useAttachmentIntake.ts`. Acquisition owns conversation/runtime
   leases, staging cleanup and source-specific media intent; store intents retain

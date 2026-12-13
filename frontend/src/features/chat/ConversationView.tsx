@@ -1228,6 +1228,8 @@ export function ConversationView() {
           onExpiryDurationChange={isPersonal ? undefined : setExpiryDurationMs}
           screenshotAvailable={attachments.screenshotAvailable}
           stagedScreenshot={attachments.stagedScreenshot}
+          captureActive={attachments.captureActive}
+          onCaptureConsumed={attachments.consumeCapture}
           key={`${owner}:${authGeneration}:${key}`}
           protectionReset={
             protectionReset?.key === draftKey ? protectionReset : undefined
@@ -1337,6 +1339,7 @@ export function ConversationView() {
       )}
       {attachments.cameraOpen && (
         <CameraCaptureDialog
+          allowVideo={attachments.cameraVideoAllowed}
           onCancel={attachments.cancelCamera}
           onConfirm={attachments.confirmCamera}
           onPickImage={() => {

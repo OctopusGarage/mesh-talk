@@ -598,6 +598,7 @@ pub fn run_tauri_configured(
                 crate::chat_commands::probe_peer_endpoint,
                 crate::chat_commands::register_sticker_source,
                 crate::chat_commands::pending_sticker_sources,
+                crate::chat_commands::write_camera_video,
                 crate::chat_commands::write_temp_file,
                 crate::chat_commands::save_whiteboard_snapshot,
                 crate::chat_commands::delete_temp_file,

@@ -1975,6 +1975,18 @@
     "send": "Send voice message"
   },
   "cameraCapture": {
+    "open": "Open camera",
+    "photo": "Photo",
+    "video": "Video",
+    "record": "Record",
+    "stop": "Stop",
+    "preparing": "Starting…",
+    "useVideo": "Use video",
+    "videoHint": "Record with sound for up to 60 seconds. Review before sending.",
+    "micDenied": "Allow microphone access in system settings, then retry.",
+    "videoUnsupported": "Video recording is unavailable here. You can still take a photo.",
+    "recordFailed": "Unable to record or play the video. Try again.",
+    "tooLarge": "The recording exceeded 48 MiB. Try a shorter video.",
     "title": "Take photo",
     "review": "Review your photo. It will wait in the composer until you send it.",
     "hint": "Take a photo, review it, then add it to your message.",

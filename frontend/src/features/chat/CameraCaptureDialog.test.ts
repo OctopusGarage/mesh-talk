@@ -441,3 +441,59 @@ it.each(["Labali Desk View Camera", "iPhone Desk View Camera", "桌上视角相�
     ).toBe("true");
   },
 );
+
+it("omits the video switch for photo-only messages", async () => {
+  await act(async () =>
+    root.render(
+      createElement(CameraCaptureDialog, {
+        allowVideo: false,
+        onCancel: vi.fn(),
+        onConfirm: confirm,
+        onPickImage: vi.fn(),
+      }),
+    ),
+  );
+  expect(
+    document.querySelector('[data-testid="camera-mode-video"]'),
+  ).toBeNull();
+  expect(getUserMedia.mock.calls[0][0].audio).toBe(false);
+});
+
+it("requests sound only on Record, and keeps photo capture available after denial", async () => {
+  vi.stubGlobal(
+    "MediaRecorder",
+    class {
+      static isTypeSupported() {
+        return true;
+      }
+    },
+  );
+  await render();
+  await click("camera-mode-video");
+  expect(
+    getUserMedia.mock.calls[getUserMedia.mock.calls.length - 1][0],
+  ).toMatchObject({
+    audio: false,
+    video: {
+      width: { ideal: 1280 },
+      height: { ideal: 720 },
+      frameRate: { ideal: 30, max: 30 },
+    },
+  });
+  await act(async () =>
+    document.querySelector("video")!.dispatchEvent(new Event("loadeddata")),
+  );
+  getUserMedia.mockRejectedValueOnce(
+    new DOMException("denied", "NotAllowedError"),
+  );
+  await click("camera-record");
+  expect(getUserMedia).toHaveBeenLastCalledWith({ audio: true });
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+    "microphone",
+  );
+  await click("camera-mode-photo");
+  expect(
+    document.querySelector('[data-testid="camera-shutter"]'),
+  ).not.toBeNull();
+  expect(confirm).not.toHaveBeenCalled();
+});

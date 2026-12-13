@@ -1732,6 +1732,8 @@
           "filters": [
             "chat_commands::files::tests::local_image_dimensions_requires_current_owner_and_reads_selected_source",
             "chat_commands::playback::tests::",
+            "owner_commands::tests::registered_camera_video_stages_binary_under_the_recorded_name",
+            "chat_commands::files::tests::camera_video_accepts_only_known_containers",
             "owner_commands::tests::registered_video_reader_serves_only_accepted_ranges_in_the_owning_window",
             "chat_commands::files::tests::preview_decode_wait_times_out_without_releasing_actual_work_capacity",
             "app_lock::tests::locked_commands_allow_only_unlock_and_preferences",

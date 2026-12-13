@@ -821,6 +821,10 @@ export const chat = {
     bytes: number[],
   ) => invoke<void>("register_sticker_source", { owner, account, name, bytes }),
 
+  writeCameraVideo: (bytes: Uint8Array, name: string) =>
+    invoke<string>("write_camera_video", bytes, {
+      headers: { "x-video-name": name },
+    }),
   /** Write picked/pasted bytes to a temp file for the file-send pipeline.
    * Preserve a supplied filename; otherwise synthesize one for clipboard bytes. */
   writeTempFile: (bytes: number[], ext: string, name?: string) =>

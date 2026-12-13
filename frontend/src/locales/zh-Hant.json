@@ -525,7 +525,7 @@
     "cancelReply": "取消回覆",
     "tools": "訊息工具",
     "queuing": "正在儲存訊息…",
-    "cameraMenu": "拍照"
+    "cameraMenu": "相機"
   },
   "screenshot": {
     "trigger": "截圖",
@@ -1975,6 +1975,18 @@
     "send": "傳送語音"
   },
   "cameraCapture": {
+    "open": "開啟相機",
+    "photo": "照片",
+    "video": "影片",
+    "record": "開始錄製",
+    "stop": "停止錄製",
+    "preparing": "準備中…",
+    "useVideo": "使用影片",
+    "videoHint": "可錄製最長 60 秒的有聲影片，傳送前可預覽。",
+    "micDenied": "請在系統設定中允許使用麥克風後重試。",
+    "videoUnsupported": "目前無法錄影，仍可拍照。",
+    "recordFailed": "影片錄製或播放失敗，請重試。",
+    "tooLarge": "影片超過 48 MiB，請錄製較短的影片。",
     "title": "拍照",
     "review": "檢查照片，確認後加入輸入框，點擊傳送才會傳送。",
     "hint": "拍攝照片，預覽確認後加入訊息。",

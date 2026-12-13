@@ -1402,6 +1402,8 @@ mod tests {
                     crate::chat_commands::save_file,
                     crate::chat_commands::save_file_to_dir,
                     crate::chat_commands::downloads::download_projection,
+                    crate::chat_commands::write_camera_video,
+                    crate::chat_commands::delete_temp_file,
                     crate::chat_commands::write_temp_file,
                     super::owner_create_channel,
                     super::owner_new_account_group_operation_id,
@@ -5254,6 +5256,44 @@ mod tests {
             },
         )
         .map(|body| body.deserialize::<serde_json::Value>().unwrap())
+    }
+
+    #[test]
+    fn registered_camera_video_stages_binary_under_the_recorded_name() {
+        let fixture = Fixture::new();
+        let write = |name: &'static str| {
+            let mut request = tauri::webview::InvokeRequest {
+                cmd: "write_camera_video".into(),
+                callback: tauri::ipc::CallbackFn(0),
+                error: tauri::ipc::CallbackFn(1),
+                url: if cfg!(windows) {
+                    "http://tauri.localhost"
+                } else {
+                    "tauri://localhost"
+                }
+                .parse()
+                .unwrap(),
+                body: tauri::ipc::InvokeBody::Raw(b"....ftypisom".to_vec()),
+                headers: Default::default(),
+                invoke_key: tauri::test::INVOKE_KEY.into(),
+            };
+            request
+                .headers
+                .insert("x-video-name", name.parse().unwrap());
+            tauri::test::get_ipc_response(&fixture.webview, request)
+        };
+        assert!(write("../video-1.mp4").is_err());
+        assert!(write("video-1.webm").is_err());
+        let path = write("video-1.mp4")
+            .unwrap()
+            .deserialize::<String>()
+            .unwrap();
+        assert!(std::path::Path::new(&path).ends_with("video-1.mp4"));
+        assert_eq!(std::fs::read(&path).unwrap(), b"....ftypisom");
+        fixture
+            .invoke("delete_temp_file", serde_json::json!({"path":path}))
+            .unwrap();
+        assert!(!std::path::Path::new(&path).exists());
     }
 
     #[test]

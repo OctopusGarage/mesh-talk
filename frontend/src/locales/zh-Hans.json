@@ -525,7 +525,7 @@
     "cancelReply": "取消回复",
     "tools": "消息工具",
     "queuing": "正在保存消息…",
-    "cameraMenu": "拍照"
+    "cameraMenu": "相机"
   },
   "screenshot": {
     "trigger": "截图",
@@ -1975,6 +1975,18 @@
     "send": "发送语音"
   },
   "cameraCapture": {
+    "open": "打开相机",
+    "photo": "照片",
+    "video": "视频",
+    "record": "开始录制",
+    "stop": "停止录制",
+    "preparing": "准备中…",
+    "useVideo": "使用视频",
+    "videoHint": "可录制最长 60 秒的有声视频，发送前可预览。",
+    "micDenied": "请在系统设置中允许使用麦克风，然后重试。",
+    "videoUnsupported": "当前设备不支持录像，仍可拍照。",
+    "recordFailed": "视频录制或播放失败，请重试。",
+    "tooLarge": "视频超过 48 MiB，请录制更短的视频。",
     "title": "拍照",
     "review": "检查照片，确认后加入输入框，点击发送才会发送。",
     "hint": "拍摄照片，预览确认后添加到消息。",

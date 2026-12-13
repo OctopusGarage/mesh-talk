@@ -183,7 +183,10 @@ owns selection, provenance and acceptance.
 Use the composer’s existing tools control for protected messages and expiry.
 Show active choices beside the draft so they can be reviewed before sending.
 Keep the microphone beside Send and group picture selection and capture under
-Camera. The paperclip selects a file or folder. Explain both [transfer modes](attachment-transfer.md#payload-modes)
+Camera. Open in photo mode and request audio only when recording starts.
+[Video capture](help/topics/send-files.md#record-a-video) requires review and
+explicit attachment submission. Keep protected capture image-only.
+The paperclip selects a file or folder. Explain both [transfer modes](attachment-transfer.md#payload-modes)
 before opening the native picker, which can submit immediately. A less private
 choice must never become the default for the next attachment.
 Expose confirmed member copy counts in the group message’s status details.

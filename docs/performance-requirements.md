@@ -38,6 +38,16 @@ I/O; OS disk events also do not measure physical NAND write amplification. CPU a
 network and actual energy where supported. Keep metrics collected in different
 windows separate. Store measurements in PR/CI artifacts, not this guide.
 
+### Camera recording
+
+Open the camera only from the composer. Request 720p at up to 30 fps for
+video and target 2.5 Mbps video and 96 kbps audio. Start the microphone and
+clock only on Record. Stop at 60 seconds and reject clips above 48 MiB.
+Pass binary data to the desktop on submission to avoid JSON byte arrays.
+Release tracks and timers on stop or dismissal, revoke discarded preview URLs
+and drop captured bytes when the draft is removed or handed off. Check peak
+memory and return to idle on packaged desktops with repeated retakes.
+
 ### Outgoing file preparation
 
 File and folder choices create no idle work. Only a confirmed folder selection
