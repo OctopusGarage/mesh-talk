@@ -728,6 +728,30 @@ This uniformity applies to identity and protocol handling across permitted route
 
 ## 4. Settings and deployment configuration
 
+### Client mailboxes
+
+An ordinary participant can accept a versioned mailbox frame as the first
+request on an authenticated session. Its discovery announcement stays unchanged.
+Require a live LAN route and physical subnet admission (or loopback) and pin
+the helper identity. A directory entry alone grants no access. Reject unknown
+frames, unsuitable routes and ineligible identities without a cleartext fallback.
+
+The recipient registers an Ed25519 grant binding sender, recipient, helper,
+pairwise mailbox and expiration. A sender checks this grant before offering a
+relay-specific opaque envelope. Approved volunteers can see device IDs, mailbox
+identifiers, sizes and timing. Their profile database holds isolated grants and
+ciphertext, outside replicated history. They have no permission to rebroadcast.
+The sender retains ordinary delivery work. Successful office custody takes
+priority over fallback to the selected volunteer. A recipient can only fetch
+and acknowledge its own queue. Verify the inner signature, scope, author and
+current policy before normal admission. An acknowledgement deletes the body
+and retains a bounded duplicate marker. It cannot stand in for a signed receipt.
+
+Limit this path to direct message and receipt events. Linked-device sync,
+attachment manifests and chunks, group distribution, real-time forwarding,
+cross-site routing and federation require separate authorization. See
+[resource limits](performance-requirements.md#device-assistance-settings).
+
 ### Client and channel switches
 
 The [network assistance settings](settings.md#network-preferences-and-effective-behavior)

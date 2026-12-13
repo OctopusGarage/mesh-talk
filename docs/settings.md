@@ -315,6 +315,22 @@ retention, compatibility and file-size limits.
 
 ## Network preferences and effective behavior
 
+**Local mailbox** is optional and off by default. Under Delivery, choose
+whether to send or receive private messages, select a trusted device, and
+add the other person's device. Both people must choose the same helper. In
+Network assistance on the helper, enable temporary storage and approve both
+devices. Select devices while they are visible on the LAN. Compare the device
+ID with the owner before granting access. A dedicated post office is optional.
+
+The recipient must connect once to authorize deposits before going offline.
+Keep the helper running and unlocked during deposit and collection. The
+sender and recipient need not overlap. The helper can see device identifiers
+and traffic timing. The authorization expires within 72 hours and may renew
+while connected. Removing a contact stops local use immediately and requests
+revocation if reachable. An unreachable helper can keep the previous grant
+until expiry. Disabling hosting clears its queue. Pausing assistance blocks
+access while keeping unexpired items. A stored copy does not mean delivered.
+
 **Help other members** controls contributions from this account on this device.
 Turning it off preserves the selected options and group permissions. Your own
 sends and linked-device sync keep their separate permissions. Other devices do

@@ -20,6 +20,18 @@ A strict LAN-only or offline mode needs enforcement across manual addresses,
 existing connections, routed networks, post offices and call transports.
 Test those paths on multiple interfaces before promising isolation.
 
+### Extend client mailboxes
+
+Build on [LAN private delivery](network-design-reference.md#client-mailboxes).
+Show the last successful grant and actual custody separately from delivery.
+Evaluate encrypted attachments with explicit size and metering controls,
+resumable transfers and independent recipient consent. Keep live forwarding
+and scoped announcements separate from durable storage. Before enabling
+cross-network or multi-hop carriage, define loop suppression, hop and byte
+budgets, revocation and traffic disclosure. Require separate linked-device
+authorization for asynchronous account sync. Never infer these grants from
+volunteering local storage.
+
 ## Desktop UI technology and native experience
 
 **Status:** Deferred. Resume with a baseline for the current desktop app.

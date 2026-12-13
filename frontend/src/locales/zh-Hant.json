@@ -793,6 +793,23 @@
       "privacyData": "隱私與資料",
       "connectionExtensions": "連線與擴充"
     },
+    "mailbox": {
+      "unavailable": "目前區域網路內找不到所選裝置，仍可直接傳送。",
+      "title": "區域網路信箱",
+      "volunteer": "協助離線投遞",
+      "send": "透過信任的裝置傳送私訊",
+      "receive": "透過信任的裝置接收私訊",
+      "host": "為他人暫存加密私訊",
+      "helper": "信任的裝置",
+      "correspondents": "聯絡人裝置",
+      "clients": "允許使用的裝置",
+      "choose": "選擇裝置",
+      "add": "新增裝置",
+      "remove": "移除 {{device}}",
+      "limit": "從目前區域網路選擇，最多 16 台。",
+      "help": "雙方需選擇同一台裝置。代存方可見裝置識別碼與通訊時間。若裝置離線，授權最多延續 72 小時。",
+      "hostHelp": "需同時允許收發兩端。最多暫存 16 MB，最長 72 小時。關閉此功能會清空暫存。"
+    },
     "assist": {
       "enabled": "協助其他成員",
       "messages": "協助同步群組訊息",

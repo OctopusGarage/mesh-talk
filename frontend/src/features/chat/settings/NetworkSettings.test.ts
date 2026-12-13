@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { SettingsController } from "./useSettingsController";
 
 const mocks = vi.hoisted(() => ({
+  peers: [] as object[],
   update: vi.fn(),
   status: vi.fn(),
   override: vi.fn(),
@@ -19,7 +20,8 @@ vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 vi.mock("@/store/chat", () => ({
-  useChat: (select: (s: { peers: [] }) => unknown) => select({ peers: [] }),
+  useChat: (select: (s: { peers: object[] }) => unknown) =>
+    select({ peers: mocks.peers }),
 }));
 vi.mock("@/store/privacy", () => ({
   usePrivacy: (select: (s: object) => unknown) =>
@@ -46,6 +48,7 @@ let root: Root;
 let controller: SettingsController;
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  mocks.peers = [];
   mocks.update.mockReset();
   mocks.status.mockReset().mockResolvedValue({
     network_cost: "unrestricted",
@@ -352,4 +355,101 @@ it("refreshes cost after a stale temporary exception without granting on another
   expect(mocks.override).toHaveBeenCalledTimes(1);
   expect(host.querySelector('[role="alert"]')).toBeNull();
   expect(button("members.fileSharingAllow")).toBeUndefined();
+});
+
+it("keeps mailbox send, receive and hosting independent and unselected by default", async () => {
+  await act(async () =>
+    root.render(createElement(DeliverySettings, { controller })),
+  );
+  const toggle = (key: string) =>
+    host.querySelector<HTMLButtonElement>("#setting-mailbox-" + key)!;
+  expect(toggle("send").getAttribute("aria-checked")).toBe("false");
+  expect(toggle("receive").getAttribute("aria-checked")).toBe("false");
+  expect(toggle("host")).toBeNull();
+  await act(async () => toggle("receive").click());
+  expect(mocks.update).toHaveBeenCalledWith(
+    {
+      peer_mailbox: {
+        send: false,
+        receive: true,
+        host: false,
+        helper: "",
+        clients: [],
+        correspondents: [],
+      },
+    },
+    "delivery",
+  );
+  await act(async () =>
+    root.render(createElement(AssistanceSettings, { controller })),
+  );
+  expect(toggle("host").getAttribute("aria-checked")).toBe("false");
+  await act(async () => toggle("host").click());
+  expect(mocks.update).toHaveBeenCalledWith(
+    {
+      peer_mailbox: expect.objectContaining({
+        host: true,
+        send: false,
+        receive: false,
+      }),
+    },
+    "assistance",
+  );
+});
+
+it("pins previously chosen devices and offers only live LAN clients for new grants", async () => {
+  const id = "a".repeat(32),
+    other = "b".repeat(32);
+  const peer = {
+    name: "Desk",
+    user_id: id,
+    discovered_on_lan: true,
+    online: true,
+    post_office: false,
+  };
+  mocks.peers = [
+    peer,
+    { ...peer, user_id: "c".repeat(32), post_office: true },
+    { ...peer, user_id: "d".repeat(32), online: false },
+    { ...peer, user_id: "e".repeat(32), discovered_on_lan: false },
+  ];
+  const policy = {
+    send: true,
+    receive: false,
+    helper: "f".repeat(32),
+    host: false,
+    clients: [],
+    correspondents: [other],
+  };
+  controller.settings!.peer_mailbox = policy;
+  await act(async () =>
+    root.render(createElement(DeliverySettings, { controller })),
+  );
+  const helper = host.querySelector<HTMLSelectElement>(
+    "#setting-mailbox-helper",
+  )!;
+  expect(Array.from(helper.options, (o) => o.value)).toEqual([
+    "",
+    policy.helper,
+    id,
+  ]);
+  expect(helper.value).toBe(policy.helper);
+  expect(host.textContent).toContain("settings.mailbox.unavailable");
+  await act(async () => {
+    helper.value = id;
+    helper.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(mocks.update).toHaveBeenCalledWith(
+    { peer_mailbox: { ...policy, helper: id } },
+    "delivery",
+  );
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('button[title="' + other + '"]')!
+      .click(),
+  );
+  expect(mocks.update).toHaveBeenCalledWith(
+    { peer_mailbox: { ...policy, correspondents: [] } },
+    "delivery",
+  );
 });

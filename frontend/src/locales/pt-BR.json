@@ -790,6 +790,23 @@
       "privacyData": "Privacidade e dados",
       "connectionExtensions": "Conexão e extensões"
     },
+    "mailbox": {
+      "unavailable": "O dispositivo selecionado está indisponível nesta rede local. O envio direto continua funcionando.",
+      "title": "Caixa postal local",
+      "volunteer": "Ajudar na entrega offline",
+      "send": "Enviar por um dispositivo confiável",
+      "receive": "Receber por um dispositivo confiável",
+      "host": "Guardar mensagens criptografadas de outras pessoas",
+      "helper": "Dispositivo confiável",
+      "correspondents": "Dispositivos de contatos",
+      "clients": "Dispositivos autorizados",
+      "choose": "Escolher dispositivo",
+      "add": "Adicionar dispositivo",
+      "remove": "Remover {{device}}",
+      "limit": "Selecione até 16 dispositivos desta rede local.",
+      "help": "Ambos devem escolher o mesmo dispositivo. Ele verá os identificadores e horários de comunicação. Offline, a permissão pode durar 72 horas.",
+      "hostHelp": "Autorize as duas pontas. Até 16 MB por 72 horas. Desativar apaga as mensagens armazenadas."
+    },
     "assist": {
       "enabled": "Ajudar outros membros",
       "messages": "Compartilhar histórico do grupo",

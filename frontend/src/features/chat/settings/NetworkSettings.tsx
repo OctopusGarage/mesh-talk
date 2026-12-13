@@ -13,6 +13,7 @@ import { useTranslation } from "react-i18next";
 import { Switch } from "@/components/ui/switch";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { PeerMailboxSettings } from "./PeerMailboxSettings";
 import { useChat } from "@/store/chat";
 import { usePrivacy } from "@/store/privacy";
 import {
@@ -283,6 +284,7 @@ export function AssistanceSettings(props: Props) {
   return (
     <>
       <Preferences {...props} />
+      <PeerMailboxSettings {...props} host />
       {owner &&
         settings &&
         policy.enabled &&
@@ -573,6 +575,7 @@ export function NetworkSettings({
             </SettingsSection>
           )}
           <Preferences controller={c} receive />
+          <PeerMailboxSettings controller={c} />
         </>
       )}
     </>

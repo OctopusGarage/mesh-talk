@@ -11,6 +11,7 @@ pub struct RuntimeStartup<'a> {
     pub(super) config: RuntimeConfig<'a>,
     pub(super) events: Option<RuntimeEvents>,
     pub(super) network: RuntimeNetworkOptions,
+    pub(super) peer_mailbox: super::PeerMailboxPolicy,
     pub(super) assistance: super::NetworkAssistance,
     pub(super) network_cost: super::NetworkCost,
     pub(super) discovery_socket: Option<tokio::net::UdpSocket>,
@@ -35,6 +36,7 @@ impl<'a> RuntimeStartup<'a> {
             config,
             events,
             network: RuntimeNetworkOptions::default(),
+            peer_mailbox: Default::default(),
             assistance: Default::default(),
             network_cost: super::NetworkCost::Unknown,
             discovery_socket: None,
@@ -47,6 +49,11 @@ impl<'a> RuntimeStartup<'a> {
         self.network = network;
         self
     }
+    pub fn with_peer_mailbox(mut self, policy: super::PeerMailboxPolicy) -> Self {
+        self.peer_mailbox = policy;
+        self
+    }
+
     pub fn with_assistance(mut self, policy: super::NetworkAssistance) -> Self {
         self.assistance = policy;
         self

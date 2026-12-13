@@ -120,6 +120,7 @@ pub(crate) fn spawn_node_runtime<R: tauri::Runtime>(
                 physical_lan_only: relay_settings.physical_lan_only,
             })
             .with_assistance(relay_settings.assistance)
+            .with_peer_mailbox(relay_settings.peer_mailbox.clone())
             .with_network_cost(mesh_talk_core::node::NetworkCost::Unknown);
         let startup = match discovery_socket {
             Some(socket) => startup.with_discovery_socket(socket),

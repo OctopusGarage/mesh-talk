@@ -284,6 +284,17 @@ changed policy reuses group reconciliation and the existing file pull wakeup.
 Keep forwarding admission bounded by the existing call limits, and retire
 revoked routes without waiting for the meeting to end.
 
+A client mailbox worker parks on settings while disabled. With no helper
+route, wait for roster changes. With a route, allow one sequential receive
+round per minute after the last round, up to 16 contacts, five seconds per
+contact and 16 responses per contact. Reuse delivery retries for uploads.
+Renew a 72-hour grant in its last day. Expire at access and sweep hourly
+while hosting. Bound storage to 32 grants per recipient, 128 live envelopes
+per recipient, 1,024 live envelopes and 16 MiB of encoded bodies per profile,
+plus 1,024 short-lived duplicate markers. The byte budget excludes database
+overhead. Exercise expiry, duplicate collection, quota refusal, restart and
+three-party loopback. Track physical LAN wakeups and battery cost separately.
+
 ### Distributed group audio
 
 Allocate a worker only for an admitted live track. Use one upstream subscription

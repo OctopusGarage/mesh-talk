@@ -793,6 +793,23 @@
       "privacyData": "Privacy & data",
       "connectionExtensions": "Connection & extensions"
     },
+    "mailbox": {
+      "unavailable": "The selected device is unavailable on this LAN. Direct delivery still works.",
+      "title": "Local mailbox",
+      "volunteer": "Help with offline delivery",
+      "send": "Send via a trusted device",
+      "receive": "Receive via a trusted device",
+      "host": "Store encrypted messages for others",
+      "helper": "Trusted device",
+      "correspondents": "Contacts",
+      "clients": "Approved devices",
+      "choose": "Choose a device",
+      "add": "Add a device",
+      "remove": "Remove {{device}}",
+      "limit": "Choose up to 16 devices on this LAN.",
+      "help": "Both contacts must choose the same helper. It sees device IDs and timing. Approval can last 72 hours if the helper is offline.",
+      "hostHelp": "Approve both endpoints. Up to 16 MB for 72 hours. Switching off clears stored messages."
+    },
     "assist": {
       "enabled": "Help other members",
       "messages": "Share group history",

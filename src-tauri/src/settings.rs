@@ -109,6 +109,8 @@ pub struct AppSettings {
     pub voice_relay: VoiceRelay,
     #[serde(default)]
     pub assistance: mesh_talk_core::node::NetworkAssistance,
+    #[serde(default)]
+    pub peer_mailbox: mesh_talk_core::node::PeerMailboxPolicy,
     /// Whether this account uses discovered post-office relays. Defaults on for existing users.
     #[serde(default = "default_true")]
     pub post_office_enabled: bool,
@@ -182,6 +184,7 @@ impl Default for AppSettings {
             calls_enabled: false,
             voice_relay: VoiceRelay::Off,
             assistance: Default::default(),
+            peer_mailbox: Default::default(),
             post_office_enabled: true,
             post_office_send_enabled: true,
             post_office_receive_enabled: true,
@@ -255,6 +258,7 @@ struct AccountSettings {
     calls_enabled: bool,
     voice_relay: VoiceRelay,
     assistance: mesh_talk_core::node::NetworkAssistance,
+    peer_mailbox: mesh_talk_core::node::PeerMailboxPolicy,
     post_office_enabled: bool,
     post_office_send_enabled: bool,
     post_office_receive_enabled: bool,
@@ -292,6 +296,7 @@ impl From<&AppSettings> for AccountSettings {
             calls_enabled: value.calls_enabled,
             voice_relay: value.voice_relay,
             assistance: value.assistance,
+            peer_mailbox: value.peer_mailbox.clone(),
             post_office_enabled: value.post_office_enabled,
             post_office_send_enabled: value.post_office_send_enabled,
             post_office_receive_enabled: value.post_office_receive_enabled,
@@ -328,6 +333,7 @@ impl AccountSettings {
             calls_enabled: self.calls_enabled,
             voice_relay: self.voice_relay,
             assistance: self.assistance,
+            peer_mailbox: self.peer_mailbox.clone(),
             post_office_enabled: self.post_office_enabled,
             post_office_send_enabled: self.post_office_send_enabled,
             post_office_receive_enabled: self.post_office_receive_enabled,
@@ -863,6 +869,7 @@ async fn apply_relay_settings(
             )
             .map_err(|error| CommandError::InvalidInput(error.into()))?;
             node.set_network_assistance(settings.assistance);
+            node.set_peer_mailbox(settings.peer_mailbox.clone());
             node.set_member_media_policy(
                 settings.voice_relay != VoiceRelay::Off,
                 settings.voice_relay == VoiceRelay::Auto,
@@ -1117,6 +1124,7 @@ fn require_settings_account(
 }
 
 fn normalize_settings(mut settings: AppSettings) -> Result<AppSettings, CommandError> {
+    settings.peer_mailbox.normalize();
     settings.screenshot_shortcuts.validate()?;
     if settings.muted_groups.len() > 4096
         || settings
@@ -1148,6 +1156,7 @@ fn protect_imported_settings(previous: &AppSettings, mut next: AppSettings) -> A
     next.discovery_port = previous.discovery_port;
     next.voice_relay = previous.voice_relay;
     next.assistance = previous.assistance;
+    next.peer_mailbox = previous.peer_mailbox.clone();
     let level = next.privacy_level;
     next = next.with_privacy_level(level);
     let longer_or_disabled = |old: u32, new: u32| old > 0 && (new == 0 || new > old);
@@ -2851,6 +2860,26 @@ mod tests {
             !saved
                 .with_global(&GlobalSettings::default())
                 .post_office_enabled
+        );
+    }
+
+    #[test]
+    fn peer_mailbox_consent_is_local_and_off_for_legacy_profiles() {
+        let old: AccountSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(old.peer_mailbox, Default::default());
+        let mut current = AppSettings::default();
+        current.peer_mailbox.host = true;
+        current.peer_mailbox.clients = vec!["a".repeat(32)];
+        let stored = serde_json::to_vec(&AccountSettings::from(&current)).unwrap();
+        let saved: AccountSettings = serde_json::from_slice(&stored).unwrap();
+        assert_eq!(
+            saved.with_global(&GlobalSettings::default()).peer_mailbox,
+            current.peer_mailbox
+        );
+        assert!(!shared::values(&current).contains_key("settings.peer_mailbox"));
+        assert_eq!(
+            protect_imported_settings(&AppSettings::default(), current).peer_mailbox,
+            Default::default()
         );
     }
 

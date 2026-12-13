@@ -2260,6 +2260,7 @@
     {
       "id": "frontend-discovery-port-verification",
       "paths": [
+        "frontend/src/features/chat/settings/PeerMailboxSettings.tsx",
         "frontend/src/features/chat/settings/NetworkSettings.tsx",
         "frontend/src/features/chat/settings/NetworkSettings.test.ts"
       ],
@@ -2281,6 +2282,7 @@
         "frontend/src/features/chat/memberProfileDetails.ts",
         "frontend/src/features/chat/MemberProfileDialog.tsx",
         "frontend/src/store/presence.ts",
+        "frontend/src/features/chat/settings/PeerMailboxSettings.tsx",
         "frontend/src/features/chat/settings/NetworkSettings.tsx",
         "frontend/e2e/person-presence.spec.ts",
         "frontend/e2e/settings-recovery.spec.ts"
@@ -2343,6 +2345,7 @@
         "frontend/src/features/chat/settings/GeneralSettings.tsx",
         "frontend/src/features/chat/settings/GeneralSettings.test.ts",
         "frontend/src/features/chat/settings/SettingsSearch.tsx",
+        "frontend/src/features/chat/settings/PeerMailboxSettings.tsx",
         "frontend/src/features/chat/settings/NetworkSettings.tsx",
         "frontend/src/features/chat/settings/model.ts",
         "frontend/src/features/chat/settings/model.test.ts",

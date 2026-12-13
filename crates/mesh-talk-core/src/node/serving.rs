@@ -1029,6 +1029,14 @@ impl Node {
         if is_relay && !self.relay_allowed(channel.peer_identity()) {
             return;
         }
+        if first.starts_with(mesh_talk_protocol::mailbox::peer::PREFIX) {
+            let _ = tokio::time::timeout(
+                SERVE_IDLE_TIMEOUT,
+                self.serve_peer_mailbox(&mut channel, &first),
+            )
+            .await;
+            return;
+        }
         if first.starts_with(progressive::THUMBNAIL) {
             let _ = tokio::time::timeout(SERVE_IDLE_TIMEOUT, async {
                 if let Some(bytes) = self.thumbnail_response(&store, &first).await {

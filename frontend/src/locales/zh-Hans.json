@@ -793,6 +793,23 @@
       "privacyData": "隐私与数据",
       "connectionExtensions": "连接与扩展"
     },
+    "mailbox": {
+      "unavailable": "当前局域网内找不到所选设备，仍可直接发送。",
+      "title": "局域网信箱",
+      "volunteer": "协助离线投递",
+      "send": "通过信任的设备发送私信",
+      "receive": "通过信任的设备接收私信",
+      "host": "为他人暂存加密私信",
+      "helper": "信任的设备",
+      "correspondents": "联系人设备",
+      "clients": "允许使用的设备",
+      "choose": "选择设备",
+      "add": "添加设备",
+      "remove": "移除 {{device}}",
+      "limit": "从当前局域网选择，最多 16 台。",
+      "help": "双方需选择同一台设备。代存方可见设备标识和通信时间。若设备离线，授权最多延续 72 小时。",
+      "hostHelp": "需同时允许收发两端。最多暂存 16 MB，最长 72 小时。关闭此项会清空暂存。"
+    },
     "assist": {
       "enabled": "帮助其他成员",
       "messages": "协助同步群消息",

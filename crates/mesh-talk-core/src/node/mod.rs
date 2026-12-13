@@ -6,6 +6,8 @@
 //! `pub(crate)` (rather than `pub`) means an external consumer's semver contract is the
 //! re-exports, not every internal type.
 
+mod peer_mailbox;
+pub use peer_mailbox::PeerMailboxPolicy;
 mod enrollment;
 pub use enrollment::{DeviceEnrollment, EnrolledDevice, EnrollmentSource};
 mod account_access;

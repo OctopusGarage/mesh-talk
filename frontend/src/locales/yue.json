@@ -790,6 +790,23 @@
       "privacyData": "私隱同資料",
       "connectionExtensions": "連線同擴充"
     },
+    "mailbox": {
+      "unavailable": "而家喺區域網絡搵唔到所選裝置，仍可直接傳送。",
+      "title": "區域網絡信箱",
+      "volunteer": "協助離線派送",
+      "send": "經信任嘅裝置傳送私訊",
+      "receive": "經信任嘅裝置接收私訊",
+      "host": "幫人暫存加密私訊",
+      "helper": "信任嘅裝置",
+      "correspondents": "聯絡人裝置",
+      "clients": "獲准使用嘅裝置",
+      "choose": "選擇裝置",
+      "add": "加入裝置",
+      "remove": "移除 {{device}}",
+      "limit": "喺目前區域網絡揀，最多 16 部。",
+      "help": "雙方要揀同一部裝置。代存方睇到裝置識別碼同通訊時間。如果裝置離線，授權最多維持 72 小時。",
+      "hostHelp": "收發兩邊都要批准。最多暫存 16 MB，最長 72 小時。關閉會清空暫存。"
+    },
     "assist": {
       "enabled": "幫其他成員",
       "messages": "協助同步群組訊息",

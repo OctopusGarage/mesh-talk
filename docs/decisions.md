@@ -3,6 +3,14 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Preserve the contact role when volunteering storage
+
+A trusted LAN device may store opaque private messages without becoming a
+directory, federation member or public post office. Require independent local
+sender, recipient and volunteer choices. Bind recipient permission to the
+exact endpoints and helper before uploading. Only authenticated recipient
+evidence advances delivery. See [client mailboxes](network-design-reference.md#client-mailboxes).
+
 ## Separate offering help from accepting it
 
 Keep group assistance permissions local to each account on each device.

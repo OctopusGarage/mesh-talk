@@ -455,6 +455,14 @@ export interface AppSettings extends Partial<ChatLayout> {
   calls_enabled: boolean;
   voice_relay?: VoiceRelay;
   assistance?: NetworkAssistance;
+  peer_mailbox?: {
+    helper: string;
+    send: boolean;
+    receive: boolean;
+    correspondents: string[];
+    host: boolean;
+    clients: string[];
+  };
   /** Use an available LAN post-office relay for offline delivery. */
   post_office_enabled: boolean;
   post_office_send_enabled: boolean;

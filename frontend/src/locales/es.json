@@ -790,6 +790,23 @@
       "privacyData": "Privacidad y datos",
       "connectionExtensions": "Conexión y extensiones"
     },
+    "mailbox": {
+      "unavailable": "El dispositivo elegido no está disponible en esta red local. El envío directo sigue funcionando.",
+      "title": "Buzón local",
+      "volunteer": "Ayudar con entregas sin conexión",
+      "send": "Enviar mediante un dispositivo de confianza",
+      "receive": "Recibir mediante un dispositivo de confianza",
+      "host": "Guardar mensajes cifrados de otros",
+      "helper": "Dispositivo de confianza",
+      "correspondents": "Dispositivos de contactos",
+      "clients": "Dispositivos autorizados",
+      "choose": "Elegir dispositivo",
+      "add": "Añadir dispositivo",
+      "remove": "Quitar {{device}}",
+      "limit": "Elige hasta 16 dispositivos de esta red local.",
+      "help": "Ambos deben elegir el mismo dispositivo. Verá los identificadores y las horas de conexión. Sin conexión, el permiso puede durar 72 horas.",
+      "hostHelp": "Autoriza ambos extremos. Hasta 16 MB durante 72 horas. Al desactivar se vacía el buzón."
+    },
     "assist": {
       "enabled": "Ayudar a otros miembros",
       "messages": "Compartir historial del grupo",

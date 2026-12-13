@@ -2,6 +2,31 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "desktop-peer-mailbox",
+      "paths": [
+        "src-tauri/src/settings.rs",
+        "src-tauri/src/runtime_bootstrap.rs"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk",
+          "filters": [
+            "peer_mailbox"
+          ]
+        }
+      ],
+      "capability": {
+        "summary": "Deliver private messages through an explicitly approved LAN device.",
+        "guide": "docs/network-design-reference.md#client-mailboxes",
+        "invariants": [
+          {
+            "name": "Require a signed recipient grant and separate local consent for each role. Volunteer storage cannot confirm recipient delivery.",
+            "reference": "docs/network-design-reference.md#client-mailboxes"
+          }
+        ]
+      }
+    },
+    {
       "id": "linux-media-permissions",
       "paths": ["src-tauri/src/linux_media_permissions.rs"],
       "rust": [{"package": "mesh-talk", "filters": ["linux_media_permissions::tests::"]}],
