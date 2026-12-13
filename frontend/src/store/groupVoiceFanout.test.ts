@@ -485,14 +485,30 @@ describe("shared group voice receive and relay lifecycle", () => {
   });
 
   it("keeps a working office track when a fallback member becomes available", async () => {
-    const { call } = await room();
+    const { call, packet, send } = await room();
     call.sync(["a"]);
     await call.control("a", want(["office"]));
     await tick();
     expect(calls("open")).toHaveLength(1);
+    const first = packet("a", "receive")!;
     await call.control("a", want(["office", "a"]));
     await tick();
     expect(calls("open")).toHaveLength(1);
+    expect(packet("a", "receive")).toEqual(first);
+    expect(f.wrap).toHaveBeenCalledOnce();
+
+    // A new listener key takes precedence even when only the fallback changes.
+    send.mockClear();
+    await call.control("a", { ...want(["office"]), receiverKey: "rejoined" });
+    expect(packet("a", "receive")).toBeUndefined();
+    await tick();
+    expect(f.wrap).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.any(String),
+      "a",
+      "rejoined",
+    );
+    expect(packet("a", "receive")!.stream).not.toBe(first.stream);
   });
 
   it("limits automatic upload reservations while allowing a speaker to replace its track", async () => {
