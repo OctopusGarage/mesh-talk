@@ -235,8 +235,9 @@ builds independently. Never reuse a Linux session as macOS evidence.
 
 Windows CI passes `--ci-driver` only for the native evaluation build. Keep the
 production app and CLI on the original locked release command. The separate
-example uses `cargo rustc` with final-target optimization level 1 and retains
-Thin LTO. Combining the commands would enable test-only KDF features on
+example build uses optimization level 1 for `mesh-talk` and `mesh-talk-core`,
+which Cargo recompiles with dev features. Keep Thin LTO and the release
+settings for third-party dependencies. Combining the commands would enable test-only KDF features on
 production targets. Compare both compile intervals and all native scenarios
 on equivalent cold runners before attributing a change in total duration.
 
@@ -897,12 +898,18 @@ The historical roughly 46-minute Linux lane is the archive comparison baseline;
 The macOS collector runs on Ubuntu.
 
 Linux keeps the existing `checks` job ID and `workspace-checks-checks` cache
-cohort as its sole main-only native/instrumented cache writer. The producer runs
-all native lint, production workspace/frontend builds, syntax checks, doctests
-and real compiler/crash contracts. Native Linux default-archive and ignored
+cohort as its sole main-only native/instrumented cache writer. The producer owns the
+instrumented archive and crash diagnostics. The parallel Linux static job
+owns the current headless build, calibration, idle measurement and artifact,
+including on main with verified workspace evidence. Its Clippy and doctest
+steps require fresh execution only when workspace evidence is unavailable.
+The collector requires all three resource outcomes on both paths. Native Linux default-archive and ignored
 adapter fixtures gate the product archive. One full instrumented workspace
 archive then admits two four-worker default partitions and one serial ignored
-consumer. Windows remains eight serial consumers; macOS remains two
+consumer. Windows runs eight parallel shards with serial tests.
+Only verified main receipts use four concurrent slots and rely on the
+producer's explicit scope approval instead of repeating checkout eight times.
+Keep all eight check names. macOS retains two
 uninstrumented remaining-workspace consumers plus native Host coverage.
 
 The Linux consumers restore no Rust cache, install no frontend dependencies and
