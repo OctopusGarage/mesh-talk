@@ -399,6 +399,7 @@ pub struct Node {
     pub(in crate::node) account_suppression:
         Mutex<super::account_suppression::IndexedAccountSuppression>,
     pub(in crate::node) favorites: Mutex<super::favorites::FavoriteStore>,
+    pub(in crate::node) favorite_jobs: super::favorites::retention::Jobs,
     pub(in crate::node) favorite_media: super::media_store::MediaStore,
     pub(in crate::node) account_sync_policy:
         Mutex<super::account_sync_policy::DeviceSyncPolicyStore>,
@@ -1167,6 +1168,7 @@ impl Node {
         let favorite_media = favorite_media
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
             .map_err(LogError::Io)?;
+        favorite_media.load_location().map_err(LogError::Io)?;
         let account_documents = match documents {
             Some(result) => result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))?,
             None => open_documents()?,
@@ -1429,6 +1431,7 @@ impl Node {
             account_suppression: Mutex::new(account_suppression),
             favorites: Mutex::new(favorites),
             favorite_media,
+            favorite_jobs: Default::default(),
             account_sync_policy: Mutex::new(account_sync_policy),
             account_preferences: Mutex::new(account_preferences),
             account_access: Mutex::new(account_access),

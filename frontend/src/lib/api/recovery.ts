@@ -29,6 +29,7 @@ export interface BackupSetup {
 }
 
 export interface BackupStatus {
+  covered_favorite_files?: string[];
   destination: string;
   preview: BackupPreview;
   archive_bytes: number;
@@ -47,7 +48,10 @@ export const recovery = {
     invoke<void>("confirm_backup_key", { recoveryKey }),
   setDestination: (destination: BackupDestination) =>
     invoke<void>("set_backup_destination", { destination }),
-  status: () => invoke<BackupStatus | null>("backup_status"),
+  status: (favoriteFiles?: string[]) =>
+    favoriteFiles
+      ? invoke<BackupStatus | null>("backup_status", { favoriteFiles })
+      : invoke<BackupStatus | null>("backup_status"),
   create: (destination: string, recoveryKey?: string) =>
     invokeSensitive<BackupCreated>("create_backup", {
       destination,

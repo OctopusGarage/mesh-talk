@@ -1168,6 +1168,37 @@ fn backup_status_is_private_durable_and_reports_corruption_without_changing_the_
         .root
         .path()
         .join("users/fixture-user/meta/backup_status.enc");
+    let storage = FileManager::new(fixture.root.path().to_path_buf());
+    let mut legacy: BackupStatus = storage
+        .read_encrypted_file("fixture-user", "meta/backup_status.enc", PASSWORD)
+        .unwrap();
+    let selection = json!({"favoriteFiles": ["01".repeat(32), "02".repeat(32)]});
+    legacy.preview.favorite_files = 1;
+    legacy.preview.covered_favorite_files = vec![[1; 32]];
+    storage
+        .write_encrypted_file(
+            "fixture-user",
+            "meta/backup_status.enc",
+            &legacy.clone().into_stored(),
+            PASSWORD,
+        )
+        .unwrap();
+    let queried = fixture.invoke("backup_status", selection.clone()).unwrap();
+    assert_eq!(queried["covered_favorite_files"], json!(["01".repeat(32)]));
+    assert!(queried["preview"].get("covered_favorite_files").is_none());
+    assert!(
+        fixture
+            .invoke("backup_status", json!({}))
+            .unwrap()
+            .get("covered_favorite_files")
+            .is_none()
+    );
+    storage
+        .write_encrypted_file("fixture-user", "meta/backup_status.enc", &legacy, PASSWORD)
+        .unwrap();
+    let previous = fixture.invoke("backup_status", selection).unwrap();
+    assert!(previous.get("covered_favorite_files").is_none());
+    assert_eq!(previous["archive_bytes"], created["archive_bytes"]);
     std::fs::write(&status_path, b"damaged status metadata").unwrap();
     assert_eq!(
         fixture.invoke("backup_status", json!({})).unwrap_err()["kind"],

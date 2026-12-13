@@ -1527,7 +1527,8 @@
       "paths": [
         "crates/mesh-talk-core/src/node/favorites.rs",
         "crates/mesh-talk-core/src/node/favorites/",
-        "crates/mesh-talk-core/src/node/account_sync/favorites.rs"
+        "crates/mesh-talk-core/src/node/account_sync/favorites.rs",
+        "crates/mesh-talk-core/src/node/account_sync/favorite_attachment.rs"
       ],
       "rust": [
         {
@@ -1555,6 +1556,10 @@
           {
             "name": "Protected text and images are excluded atomically from capture; retained canonical protection also blocks snapshot presentation, file reads/exports, certified-sibling exchange and portable Favorites export without changing the Favorites wire layout",
             "reference": "docs/privacy-controls.md#protected-messages"
+          },
+          {
+            "name": "File cards do not assert retained bytes. Authorized copies stream and verify before publication, honor the selected volume and logical budget, and survive transcript cleanup",
+            "reference": "docs/favorites.md#lifetime-and-files"
           },
           {
             "name": "Canonical source resolution and atomic grouped capture never accept caller-claimed source plaintext; ordinary retention does not erase favorites",

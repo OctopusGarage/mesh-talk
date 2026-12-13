@@ -1731,8 +1731,31 @@
     "messageCount": "{{count}} 則訊息",
     "loadMore": "載入更多",
     "preview": "預覽",
-    "attachmentBackupHint": "收藏會備份已取得的附件，每個最多 64 MiB。較大的檔案只保留卡片和備註。",
-    "fileUnavailable": "已儲存檔案卡片，但收藏夾未保留檔案內容。"
+    "attachmentBackupHint": "請逐一查看檔案狀態。本機已保留不代表已備份或其他裝置有副本。整份備份上限為 8 GiB。",
+    "verifyFile": "驗證檔案",
+    "verified": "檔案驗證成功",
+    "cardsSaved": "訊息已收藏，請檢查附件",
+    "chooseFile": "選擇相符的本機檔案",
+    "storage": "收藏儲存空間",
+    "usage": "已用 {{used}} · 已保留 {{retained}} / {{total}} 個檔案",
+    "move": "移轉儲存位置…",
+    "offline": "儲存位置離線，請重新連接磁碟。",
+    "lowDisk": "磁碟空間不足",
+    "free": "可用 {{free}}",
+    "budget": "容量上限（MiB，留空不限）",
+    "largest": "從最大檔案開始",
+    "covered": "已包含在上次備份中",
+    "unconfirmed": "備份未確認",
+    "replicas": "本次工作階段發現的其他副本：{{count}}",
+    "status": {
+      "retained": "已在本機保留",
+      "pending": "等待複製",
+      "unavailable": "檔案內容無法使用",
+      "corrupted": "副本已損毀",
+      "card_only": "僅保留檔案卡片",
+      "expired": "已過期",
+      "failed": "複製失敗"
+    }
   },
   "drafts": {
     "label": "[草稿]",

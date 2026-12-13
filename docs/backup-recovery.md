@@ -18,8 +18,8 @@ reminder, see [Keep access to your account](help/topics/first-run.md#keep-access
    You will need this key if you lose this installation; Google sign-in cannot
    decrypt your history.
 3. Choose **Back up now**. For a local file, choose a new `.mtbackup` destination.
-   Messaging pauses briefly for a consistent snapshot, then restarts. Wait for
-   the success message before closing the app.
+   Messaging pauses for a consistent snapshot, then restarts. Large retained
+   files can extend the pause. Wait for the success message before closing the app.
 
 Later backups reuse the saved recovery key. Mesh-Talk remembers your destination
 and protects the key in this local user's encrypted storage, unlocked by your local
@@ -30,6 +30,15 @@ the locally saved key cannot help if the device or local profile is lost.
 Older backups made with separate per-export keys still need their original keys;
 setting up a reusable key does not reencrypt existing archives. The last successful
 backup's location, time, size and counts are also stored encrypted on this device.
+
+The encrypted status records which Favorite file IDs passed archive verification.
+It updates after local publication or successful Drive upload. A status write
+failure leaves the previous record in place. Coverage describes that recorded
+backup only. Deleting or moving an archive later does not update the record.
+Older status records provide counts alone, so individual coverage is unknown.
+The desktop can query up to 4,096 IDs per request. The private receipt adds
+32 bytes per distinct included file plus an eight-byte count, bounded by the
+4,096 Favorites and 100 messages per Favorite.
 
 Creating either a local or Google Drive backup also requires
 [fresh identity verification](privacy-controls.md#verify-sensitive-operations)
@@ -118,12 +127,16 @@ the selected Favorite source channels through existing bounded canonical and
 recall turns, outside the Favorite journal lock. A source change or protection
 read/storage failure aborts the export instead of silently omitting a Favorite.
 This preparation belongs to the requested export, not application startup.
-The snapshot reader accepts up to 2 GiB per ordinary media file and 64 MiB per
-Favorite attachment. Both count toward the 8 GiB aggregate media limit. The
-outer archive also caps total plaintext at 8 GiB, including non-media records
-and snapshot framing. Size, chunk order and SHA-256 are checked before
-publication. Staged attachment files open only while writing or installing, so
-large collections do not require one handle per retained file.
+The snapshot reader accepts up to 2 GiB per legacy ordinary media file. Favorite
+attachments can exceed 64 MiB and share the 8 GiB aggregate media limit.
+The outer archive also caps total plaintext at 8 GiB, including non-media
+records and snapshot framing. Exceeding either limit fails the backup.
+Older readers with a 64 MiB cap cannot restore archives containing larger
+Favorites. Export counts chunks from retained sizes before streaming each file
+for SHA-256 and then for 64 KiB snapshot chunks. Restore checks size, order and
+digest and rechecks the exact staged bytes while encrypting the managed copy.
+Staged files open only while writing or installing, so large collections do
+not require one handle per retained file.
 
 Restore stages consecutive sent messages in pages of up to 128 records and
 1 MiB of plaintext. Each page writes the message bodies and their original

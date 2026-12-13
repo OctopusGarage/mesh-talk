@@ -245,7 +245,7 @@ mod current_profile_page;
 
 pub use favorites::{
     FavoriteFile, FavoriteInspection, FavoriteMessage, FavoriteMetadata, FavoriteSource,
-    LanReviewText, MessageFavorite, MessageFavoriteList,
+    FavoriteStorage, LanReviewText, MessageFavorite, MessageFavoriteList,
 };
 
 mod remote_history;

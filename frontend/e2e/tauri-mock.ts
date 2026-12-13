@@ -2291,6 +2291,45 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
               ].filter((id) => source.message_ids.includes(id)),
             };
           },
+          owner_favorite_storage: (a) => {
+            const files = Object.values(
+              messageCollections[String(a.owner)] ?? {},
+            ).flatMap((item) =>
+              item.messages.flatMap((message) =>
+                message.file
+                  ? [
+                      {
+                        ...message.file,
+                        retained: retainedFileAuthorized({
+                          ...a,
+                          fileConv: message.file.file_conv,
+                        }),
+                        expires_at_ms: message.expires_at_ms,
+                        observed_replicas: 0,
+                      },
+                    ]
+                  : [],
+              ),
+            );
+            return {
+              online: true,
+              path: "/private/favorites",
+              available_bytes: 2 ** 32,
+              budget_bytes: null,
+              bytes: files.reduce(
+                (sum, file) => sum + (file.retained ? file.size : 0),
+                0,
+              ),
+              total: files.length,
+              retained: files.filter((file) => file.retained).length,
+              offset: Number(a.offset ?? 0),
+              files: files
+                .sort((a, b) => b.size - a.size)
+                .slice(Number(a.offset ?? 0), Number(a.offset ?? 0) + 20),
+            };
+          },
+          owner_favorite_file_status: (a) =>
+            retainedFileAuthorized(a) ? "retained" : "unavailable",
           owner_favorite_file_available: (a) => retainedFileAuthorized(a),
           owner_read_favorite_file: async (a) => {
             if (!retainedFileAuthorized(a))

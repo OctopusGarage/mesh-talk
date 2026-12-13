@@ -966,3 +966,12 @@ withdrawal, and the attachment worker retries known relays after route recovery 
 profile reopen. A relay preserves the withdrawal through the grant lifetime to
 prevent replay, denies further ranges, and reclaims the bytes when no grant remains.
 See [communication channels](communication-channels.md).
+
+## Retain Favorite attachments independently of downloads
+
+The local account owns encrypted Favorite files and may relocate their payloads
+without moving the profile key or changing the chat download directory. A message
+receipt reports attachment retention separately. Use the transfer size limit for
+streaming, the inline limit for preview and the archive limit for backup. Keep
+the logical capacity budget optional and never evict live files automatically.
+See [Favorite lifetime and storage](favorites.md#lifetime-and-files).

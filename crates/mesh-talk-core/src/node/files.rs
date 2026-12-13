@@ -10,7 +10,7 @@ pub(in crate::node) use channel_receive::ChannelFileTurn;
 pub(in crate::node) use image_frame::{
     IMAGE_FRAME_PROBE, IMAGE_FRAME_SUPPORTED, ImageFrameCapabilities,
 };
-mod chunks;
+pub(in crate::node) mod chunks;
 mod export;
 mod receipts;
 mod reception;

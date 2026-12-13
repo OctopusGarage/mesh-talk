@@ -664,7 +664,7 @@
       ],
       "consumers": ["frontend-message-favorites"],
       "capability": {
-        "summary": "Adapt independent Favorites queries and durable mutations with exact session/runtime authority and explicit retained-file access.",
+        "summary": "Adapt Favorites queries, verified imports, storage moves and budget changes under exact session authority. Expose attachment status independently from message capture.",
         "guide": "docs/favorites.md",
         "invariants": [
           {

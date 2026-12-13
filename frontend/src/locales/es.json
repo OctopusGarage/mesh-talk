@@ -1731,8 +1731,31 @@
     "messageCount": "{{count}} mensajes",
     "loadMore": "Cargar más",
     "preview": "Vista previa",
-    "attachmentBackupHint": "Favoritos incluye en la copia de seguridad los archivos disponibles de hasta 64 MiB cada uno. De los más grandes solo se guardan la tarjeta y las notas.",
-    "fileUnavailable": "Tarjeta guardada; el contenido no está retenido en Favoritos."
+    "attachmentBackupHint": "Comprueba cada archivo. Una copia local no garantiza una copia de seguridad ni una copia en otro dispositivo. El límite total del respaldo es de 8 GiB.",
+    "verifyFile": "Comprobar integridad",
+    "verified": "Integridad verificada",
+    "cardsSaved": "Mensajes guardados. Revisa los adjuntos",
+    "chooseFile": "Elegir archivo coincidente",
+    "storage": "Espacio de Favoritos",
+    "usage": "{{used}} usados · {{retained}} de {{total}} archivos conservados",
+    "move": "Mover almacenamiento…",
+    "offline": "Almacenamiento sin conexión. Vuelve a conectar la unidad.",
+    "lowDisk": "Poco espacio en disco",
+    "free": "{{free}} libres",
+    "budget": "Límite en MiB (en blanco sin límite)",
+    "largest": "Archivos más grandes primero",
+    "covered": "En el último respaldo",
+    "unconfirmed": "Respaldo sin confirmar",
+    "replicas": "Otras copias vistas en esta sesión: {{count}}",
+    "status": {
+      "retained": "Guardado en este dispositivo",
+      "pending": "Copia pendiente",
+      "unavailable": "Contenido no disponible",
+      "corrupted": "Copia dañada",
+      "card_only": "Solo tarjeta",
+      "expired": "Caducado",
+      "failed": "Error al copiar"
+    }
   },
   "drafts": {
     "label": "[Borrador]",

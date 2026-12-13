@@ -120,9 +120,10 @@ until play. No new timer or worker should remain at idle.
 
 For [incomplete media](attachment-transfer.md#preview-an-incomplete-attachment),
 start work on visible, accepted offers only. Allow one thumbnail generator,
-four concurrent desktop reads, at most two per reader, and sixteen window-bound readers. Bound each
-response to 256 KiB and speculative video reads to 2 MiB per reader before
-play. Cap a range request at ten seconds and an early thumbnail at five.
+four concurrent desktop reads, at most two per reader, and sixteen window-bound
+readers. Bound each response to 256 KiB and speculative video reads to 2 MiB
+per reader before play. Cap a range request at ten seconds and an early
+thumbnail at five.
 An unused reader expires after four hours at most. Release the object URL
 or reader on unmount and on leaving the viewport unless playing. Test
 withdrawal, tail seeks and an offline author with
@@ -146,6 +147,40 @@ alongside elapsed time, CPU, heap, RSS and I/O. Record the revision, build, OS,
 file size, topology and sample count. Exercise a relay-free direct path before
 testing optional custody. Test fast and slow sources together, concurrent small
 and bulk downloads, and high group fanout separately.
+
+**Encrypted CLI transfer over one LAN**
+
+On 2026-12-13 an Apple M2 running macOS 15.4.1 sent files to an Intel
+i5-5257U running macOS 12.7.6. The release builds of `mesh-talk-node` had
+SHA-256 prefixes `a42b870b6f01` (sender) and `929633456f6d` (receiver).
+The source revision was not recorded with these measurements.
+
+The test ran three passes in one session, from smallest to largest file.
+Each file repeated a fresh random 1 MiB block. Timing started at
+`/sendfile`. The receiver issued `/receive` on the first offer and stopped
+the timer when the CLI reported a successful save. All 15 saved files
+matched the source SHA-256 in a separate check after timing ended.
+
+| Size | Median time to offer | Median accept to save | Median total | Total range |
+| --- | ---: | ---: | ---: | ---: |
+| 1 MiB | 0.47 s | 1.16 s | 1.63 s | 1.39–2.80 s |
+| 10 MiB | 0.76 s | 5.10 s | 5.93 s | 3.97–6.21 s |
+| 30 MiB | 1.66 s | 14.91 s | 16.57 s | 11.66–19.75 s |
+| 50 MiB | 2.69 s | 21.08 s | 23.14 s | 22.17–23.77 s |
+| 500 MiB | 30.37 s | 214.28 s | 243.59 s | 242.02–287.46 s |
+
+A separate 2 GiB transfer on the same pair passed the SHA-256 check.
+The offer took 138.63 s and acceptance through save took 2794.94 s
+(2933.57 s total). Treat this as one sample. An earlier run exceeded a
+30-minute receive deadline. Include export time in the large-file budget
+and inspect the sustained slowdown separately from time to first frame.
+
+The phase medians need not add up to the median total. The range shows
+the fastest and slowest total for each size. Both hosts were shared,
+and the test issued control commands over SSH. These observations cover
+the full encrypted file path.
+They cannot establish an inline-media speedup, playback latency, a minimum
+throughput or performance across sites.
 
 The batch-receive revision `de6fbf9e` was measured on Apple M2, macOS 15.4.1,
 with two optimized backend processes on loopback. These are medians of three
@@ -1101,3 +1136,16 @@ validate signature, scope and causal parents. Missing ancestry or unsupported pe
 leave work pending. Its storage answer never settles another group effect or
 proves effective canonical preference. An unsupported reverse range export finishes
 the forward MRF/MRA exchange and reports Limited rather than cycling through More.
+
+### Retained Favorite attachments
+
+Open the encrypted volume setting with the existing profile. Do not hash the
+library at startup or on an idle timer. Only an active copy displays progress,
+sampling up to four selected file IDs per 500 ms visible turn. At most four
+local preparation jobs run on a node. A push decoder buffers two 64 KiB blocks
+between the decoder and media encryption. Sibling transfer queues hold four
+16 KiB frames. Preview retains its separate memory limit. Size summaries are
+requested by the storage view. The UI displays 20 rows per page. A configured
+budget uses logical file bytes and must never trigger automatic eviction.
+Exercise cancellation, offline storage, recovery and the large-file loopback
+in the [Favorites contract](favorites.md#ownership-and-acceptance).

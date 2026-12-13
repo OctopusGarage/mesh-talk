@@ -288,3 +288,102 @@ fn recovery_many_retained_files_uses_bounded_file_handles() {
         assert_eq!(reopened.read_favorite_file(file_conv).unwrap(), bytes);
     }
 }
+
+#[test]
+fn recovery_streams_large_favorite_and_reports_only_verified_coverage() {
+    use std::io::{Read, Seek, Write};
+    const SIZE: u64 = 64 * 1024 * 1024 + 1;
+    let dir = tempfile::tempdir().unwrap();
+    let account = crate::identity::account::Account::generate();
+    let node = super::capture_tests::open(&dir.path().join("source"), &account);
+    let mut favorite = node
+        .save_message_favorite_guarded(
+            super::capture_tests::source(&node),
+            Default::default(),
+            |c| c(),
+        )
+        .unwrap();
+    for (index, message) in favorite.messages.iter_mut().enumerate() {
+        message.file = Some(FavoriteFile {
+            file_conv: hex::encode([61 + index as u8; 32]),
+            name: "large.bin".into(),
+            size: SIZE,
+            mime: "application/octet-stream".into(),
+            media: false,
+        });
+    }
+    favorite.revision += 1;
+    node.favorites
+        .lock()
+        .unwrap()
+        .merge(FavoriteRecord {
+            generation: 1,
+            favorite,
+            removed: false,
+        })
+        .unwrap();
+    let id = ConversationId::new([61; 32]);
+    let mut input = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+    input.as_file_mut().set_len(SIZE - 1).unwrap();
+    input.seek(std::io::SeekFrom::End(0)).unwrap();
+    input.write_all(&[0xab]).unwrap();
+    node.favorite_media
+        .store_from_path(id, "large.bin", input.path())
+        .unwrap();
+    let key = RecoveryKey::generate();
+    let mut encrypted = tempfile::tempfile_in(dir.path()).unwrap();
+    node.write_encrypted_recovery_archive(&mut encrypted, &key, now_millis())
+        .unwrap();
+    drop(node);
+    encrypted.rewind().unwrap();
+    let (restored, preview) = Node::install_encrypted_recovery_archive(
+        encrypted,
+        &key,
+        dir.path(),
+        &dir.path().join("restored"),
+        "new password",
+    )
+    .unwrap();
+    assert_eq!(
+        (preview.favorite_files, preview.missing_favorite_files),
+        (1, 1)
+    );
+    assert_eq!(preview.covered_favorite_files, vec![[61; 32]]);
+    let destination = dir.path().join("exported.bin");
+    restored.save_favorite_file(id, &destination).unwrap();
+    let mut file = std::fs::File::open(destination).unwrap();
+    assert_eq!(file.metadata().unwrap().len(), SIZE);
+    file.seek(std::io::SeekFrom::End(-1)).unwrap();
+    let mut tail = [0];
+    file.read_exact(&mut tail).unwrap();
+    assert_eq!(tail, [0xab]);
+}
+
+#[test]
+fn recovery_large_favorites_share_the_aggregate_archive_budget() {
+    use crate::recovery::snapshot::{
+        SNAPSHOT_SCHEMA_VERSION, SnapshotError, SnapshotHeaderV1, SnapshotValidator,
+    };
+    let account = crate::identity::account::Account::generate();
+    let mut validator = SnapshotValidator::new(SnapshotHeaderV1 {
+        schema_version: SNAPSHOT_SCHEMA_VERSION,
+        account_secret: account.secret_bytes(),
+        account_id: account.account_id(),
+        source_device_ed25519_pubs: vec![[42; 32]],
+        record_count: 2,
+        created_at_ms: now_millis(),
+    })
+    .unwrap();
+    let descriptor = |id, size| SnapshotRecordV1::FavoriteMediaDescriptor {
+        file_conv: [id; 32],
+        size,
+        sha256: [0; 32],
+    };
+    validator
+        .accept(&descriptor(1, 8 * 1024 * 1024 * 1024))
+        .unwrap();
+    assert!(matches!(
+        validator.accept(&descriptor(2, 1)),
+        Err(SnapshotError::SizeLimit)
+    ));
+}

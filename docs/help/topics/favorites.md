@@ -24,9 +24,27 @@ source when that source is still available.
 
 Clearing ordinary chat history does not clear Favorites. An explicit per-message
 expiry still applies to saved content; your notes and other saved messages remain.
-A saved file card may have unavailable contents. Already available authorized files
-up to 64 MiB can be retained independently; saving a card does not approve a
-transfer. For larger files, Favorites retains the card and notes only. Keep the downloaded file if you need its contents.
+After saving, check each attachment in the receipt. **Retained on this device**
+means Favorites has its own encrypted copy. You can delete a separate download
+without losing that copy. A file card alone keeps the name and notes. Receive
+the attachment first, then retry, or select a local file matching the original
+size and checksum. Keep the original until the copy succeeds. Large files can
+be saved even when inline preview is unavailable. Use **Check integrity** to
+authenticate the entire retained file before deleting your original.
+
+## Manage storage
+
+Open **Favorites** and choose **Storage** to review files by size, check free
+space and set an optional budget in MiB. Clear the field to remove the limit.
+Lowering the limit keeps existing files. **Manage** searches for matching names.
+Check the conversation and notes before removing any favorite.
+
+Use **Move storage** to select a folder. Keep both drives connected until the
+move finishes. Reconnect the same drive if storage appears offline. The files
+need the original account profile to open. Moving them does not create a backup.
+Keep a separate copy of important files, especially when the complete encrypted
+backup would exceed 8 GiB. A previous backup or a device seen during this
+session may no longer be available.
 
 ## Use Favorites on linked devices
 

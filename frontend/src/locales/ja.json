@@ -1731,8 +1731,31 @@
     "messageCount": "{{count}} 件のメッセージ",
     "loadMore": "さらに読み込む",
     "preview": "プレビュー",
-    "attachmentBackupHint": "お気に入りでは、取得済みの添付ファイルを 1 件あたり 64 MiB までバックアップします。それより大きいファイルはカードとメモだけを保存します。",
-    "fileUnavailable": "ファイルカードは保存済みですが、内容はお気に入りに保持されていません。"
+    "attachmentBackupHint": "各ファイルを確認してください。端末に保存してもバックアップや他の端末のコピーは保証されません。バックアップ全体の上限は 8 GiB です。",
+    "verifyFile": "整合性を確認",
+    "verified": "整合性を確認しました",
+    "cardsSaved": "メッセージを保存しました。添付ファイルを確認してください",
+    "chooseFile": "一致するファイルを選択",
+    "storage": "お気に入りのストレージ",
+    "usage": "{{used}} 使用中 · {{total}} 件中 {{retained}} 件保存済み",
+    "move": "保存先を移動…",
+    "offline": "保存先がオフラインです。ドライブを再接続してください。",
+    "lowDisk": "ディスクの空き容量が少なくなっています",
+    "free": "空き {{free}}",
+    "budget": "上限（MiB、空欄で無制限）",
+    "largest": "サイズの大きい順",
+    "covered": "前回のバックアップに含まれています",
+    "unconfirmed": "バックアップ未確認",
+    "replicas": "このセッションで確認した他のコピー数：{{count}}",
+    "status": {
+      "retained": "この端末に保存済み",
+      "pending": "コピー待ち",
+      "unavailable": "内容を利用できません",
+      "corrupted": "コピーが破損しています",
+      "card_only": "ファイルカードのみ",
+      "expired": "期限切れ",
+      "failed": "コピーに失敗しました"
+    }
   },
   "drafts": {
     "label": "[下書き]",

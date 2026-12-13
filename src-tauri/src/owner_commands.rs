@@ -1430,6 +1430,12 @@ mod tests {
                     crate::lan_review::owner_revoke_lan_review,
                     crate::message_favorites::owner_inspect_message_favorites,
                     crate::message_favorites::owner_favorite_file_available,
+                    crate::message_favorites::owner_favorite_storage,
+                    crate::message_favorites::owner_favorite_file_status,
+                    crate::message_favorites::owner_retain_favorite_file,
+                    crate::message_favorites::owner_favorite_progress,
+                    crate::message_favorites::owner_set_favorite_budget,
+                    crate::message_favorites::owner_move_favorite_storage,
                     crate::message_favorites::owner_read_favorite_file,
                     crate::message_favorites::owner_save_favorite_file,
                     super::owner_node_identity,
@@ -4262,6 +4268,43 @@ mod tests {
                 .invoke("owner_favorite_file_available", available.clone())
                 .unwrap(),
             true
+        );
+        assert_eq!(
+            fixture
+                .invoke("owner_favorite_file_status", available.clone())
+                .unwrap(),
+            "retained"
+        );
+        let summary = fixture
+            .invoke(
+                "owner_favorite_storage",
+                serde_json::json!({"owner":"alice"}),
+            )
+            .unwrap();
+        assert_eq!(summary["bytes"], bytes.len());
+        assert_eq!(summary["files"][0]["file_conv"], *file_conv);
+        assert!(
+            fixture
+                .invoke(
+                    "owner_set_favorite_budget",
+                    serde_json::json!({"owner":"bob","budgetBytes":1})
+                )
+                .is_err()
+        );
+        fixture
+            .invoke(
+                "owner_set_favorite_budget",
+                serde_json::json!({"owner":"alice","budgetBytes":1}),
+            )
+            .unwrap();
+        assert_eq!(
+            fixture
+                .invoke(
+                    "owner_favorite_storage",
+                    serde_json::json!({"owner":"alice"})
+                )
+                .unwrap()["budget_bytes"],
+            1
         );
         // The registered command's raw response is decoded as an array by invoke.
         assert_eq!(

@@ -708,7 +708,7 @@ fn favorite_media_validation_covers_namespace_refs_size_order_hash_and_completen
     for bad in [
         SnapshotRecordV1::FavoriteMediaDescriptor {
             file_conv: [27; 32],
-            size: 64 * 1024 * 1024 + 1,
+            size: 8 * 1024 * 1024 * 1024 + 1,
             sha256: [0; 32],
         },
         SnapshotRecordV1::FavoriteMediaChunk {

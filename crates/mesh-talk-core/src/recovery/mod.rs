@@ -43,7 +43,7 @@ impl From<std::io::Error> for BackupError {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct BackupPreview {
     pub account_id: String,
     pub created_at_ms: u64,
@@ -58,4 +58,24 @@ pub struct BackupPreview {
     pub favorite_files: u64,
     #[serde(default)]
     pub missing_favorite_files: u64,
+    /// Authenticated file identities for the host's encrypted publication receipt.
+    /// Preserve the legacy preview encoding and never expose the inventory via IPC.
+    #[serde(skip)]
+    pub covered_favorite_files: Vec<[u8; 32]>,
+}
+
+impl std::fmt::Debug for BackupPreview {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BackupPreview")
+            .field("created_at_ms", &self.created_at_ms)
+            .field("messages", &self.messages)
+            .field("channels", &self.channels)
+            .field("file_cards", &self.file_cards)
+            .field("media_files", &self.media_files)
+            .field("missing_media", &self.missing_media)
+            .field("favorites", &self.favorites)
+            .field("favorite_files", &self.favorite_files)
+            .field("missing_favorite_files", &self.missing_favorite_files)
+            .finish_non_exhaustive()
+    }
 }

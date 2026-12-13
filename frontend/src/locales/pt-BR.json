@@ -1731,8 +1731,31 @@
     "messageCount": "{{count}} mensagens",
     "loadMore": "Carregar mais",
     "preview": "Prévia",
-    "attachmentBackupHint": "Os Favoritos incluem no backup os anexos disponíveis de até 64 MiB cada. Para arquivos maiores, apenas o cartão e as notas são salvos.",
-    "fileUnavailable": "Cartão do arquivo salvo; o conteúdo não está preservado nos Favoritos."
+    "attachmentBackupHint": "Verifique cada arquivo. Uma cópia local não garante um backup nem uma cópia em outro dispositivo. O limite total do backup é de 8 GiB.",
+    "verifyFile": "Verificar integridade",
+    "verified": "Integridade verificada",
+    "cardsSaved": "Mensagens salvas. Confira os anexos",
+    "chooseFile": "Escolher arquivo correspondente",
+    "storage": "Espaço dos Favoritos",
+    "usage": "{{used}} usados · {{retained}} de {{total}} arquivos mantidos",
+    "move": "Mover armazenamento…",
+    "offline": "Armazenamento offline. Reconecte a unidade.",
+    "lowDisk": "Pouco espaço em disco",
+    "free": "{{free}} livres",
+    "budget": "Limite em MiB (vazio para ilimitado)",
+    "largest": "Maiores arquivos primeiro",
+    "covered": "No último backup",
+    "unconfirmed": "Backup não confirmado",
+    "replicas": "Outras cópias vistas nesta sessão: {{count}}",
+    "status": {
+      "retained": "Mantido neste dispositivo",
+      "pending": "Cópia pendente",
+      "unavailable": "Conteúdo indisponível",
+      "corrupted": "Cópia danificada",
+      "card_only": "Somente cartão",
+      "expired": "Expirado",
+      "failed": "Falha ao copiar"
+    }
   },
   "drafts": {
     "label": "[Rascunho]",
