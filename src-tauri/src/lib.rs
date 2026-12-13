@@ -490,6 +490,7 @@ pub fn run_tauri_configured(
                 crate::chat_commands::send_call_signal,
                 crate::chat_commands::group_voice_member,
                 crate::chat_commands::group_voice_envelope,
+                crate::chat_commands::group_voice_fanout_status,
                 crate::chat_commands::group_voice_fanout_candidates,
                 crate::chat_commands::group_voice_fanout_open,
                 crate::chat_commands::group_voice_fanout_connect,

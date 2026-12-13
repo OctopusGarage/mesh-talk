@@ -275,7 +275,9 @@ override for larger groups or older clients without changing future calls.
 
 Distributed meetings use a separate signaling version and per-speaker encrypted
 audio. A site delegate can subscribe once and distribute that track to local
-listeners. Member forwarding requires per-meeting consent. Legacy WebRTC rooms
+listeners. Member forwarding starts off. An account may opt in on this installation
+for future meetings or grant access once. A meeting override ends on leave.
+An offer alone never lights the forwarding indicator. Legacy WebRTC rooms
 retain their four-device contract. See [conference audio](post-office-federation.md#distribute-conference-audio-at-a-site).
 
 ## Recover an accepted account DM when its mailbox becomes available

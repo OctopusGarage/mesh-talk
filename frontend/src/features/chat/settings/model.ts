@@ -23,6 +23,7 @@ const CONTROL_CATEGORIES: Record<string, SettingsCategory> = {
   "setting-notifications": "notifications",
   "setting-notification-preview": "notifications",
   "setting-calls": "notifications",
+  "setting-voice-relay": "notifications",
   "setting-ringtone": "notifications",
   "setting-media-device-check": "notifications",
   "setting-privacy-level": "privacy",

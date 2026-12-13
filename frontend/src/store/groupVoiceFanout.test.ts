@@ -36,6 +36,12 @@ vi.mock("./groupVoiceDistribution", async (original) => ({
 const scope = { owner: "owner", group: "group", meeting: "meeting" };
 const self = "self";
 let hosts: string[];
+let status: {
+  unrestricted: boolean;
+  power_ok: boolean;
+  forwarding: boolean;
+  congested: boolean;
+};
 let capture: (frame: Uint8Array) => void;
 let receive: (event: { payload: Media }) => void;
 const unlisten = vi.fn();
@@ -63,6 +69,12 @@ beforeEach(() => {
     ],
   });
   hosts = ["office", self];
+  status = {
+    unrestricted: true,
+    power_ok: true,
+    forwarding: false,
+    congested: false,
+  };
   f.audio.mockImplementation(async (_mic, callback) => {
     capture = callback;
     return codec;
@@ -81,6 +93,8 @@ beforeEach(() => {
   f.open.mockResolvedValue(frame);
   f.invoke.mockImplementation(async (command, args) => {
     switch (command) {
+      case "group_voice_fanout_status":
+        return status;
       case "group_voice_fanout_candidates":
         return [...hosts];
       case "group_voice_fanout_open":
@@ -106,12 +120,14 @@ async function room() {
     .fn<(id: string, packet: TrackControl) => Promise<void>>()
     .mockResolvedValue(undefined);
   const connected = vi.fn();
+  const relay = vi.fn();
   const call = await openVoiceFanout(
     scope,
     self,
     {} as MediaStream,
     send,
     connected,
+    relay,
   );
   active.push(call);
   function packet<Op extends TrackControl["op"]>(id: string, op: Op) {
@@ -121,7 +137,7 @@ async function room() {
       .find(([device, m]) => device === id && m.op === op)?.[1] as
       Message<Op> | undefined;
   }
-  return { call, send, connected, packet };
+  return { call, send, connected, packet, relay };
 }
 
 function offer(from: string, generation = 1): Message<"receive"> {
@@ -412,6 +428,111 @@ describe("shared group voice receive and relay lifecycle", () => {
     expect(calls("disconnect")).toContainEqual({ ...scope, handle: "late" });
   });
 
+  it("samples only with peers, gates automatic offers and reports only recent local sends", async () => {
+    const { call, packet, relay } = await room();
+    call.setSharing("auto");
+    await tick(5000);
+    expect(calls("status")).toHaveLength(0);
+    status.unrestricted = false;
+    call.sync(["a", "b"]);
+    await tick(7500);
+    expect(packet("a", "want")?.hosts).toEqual(["office"]);
+    status.unrestricted = true;
+    await tick(5000);
+    expect(packet("a", "want")?.hosts).toEqual(["office"]);
+    await tick(2500);
+    expect(packet("a", "want")?.hosts).toEqual(["office", self]);
+    expect(relay).toHaveBeenLastCalledWith(true, false);
+    await call.control("a", {
+      op: "allocate",
+      stream: "a.local",
+      host: self,
+      devices: ["b"],
+    });
+    await call.control("a", {
+      op: "allocate",
+      stream: "a.remote",
+      host: "office",
+      devices: ["b"],
+    });
+    status.forwarding = true;
+    await tick(2500);
+    expect(relay).toHaveBeenLastCalledWith(true, true);
+    status.power_ok = false;
+    await tick(2500);
+    expect(relay).toHaveBeenLastCalledWith(false, false);
+    expect(calls("close").map((c) => c.stream)).toEqual(["a.local"]);
+    expect(packet("b", "want")?.hosts).toEqual(["office"]);
+    call.sync([]);
+    const count = calls("status").length;
+    await tick(10000);
+    expect(calls("status")).toHaveLength(count);
+  });
+
+  it("keeps a working office track when a fallback member becomes available", async () => {
+    const { call } = await room();
+    call.sync(["a"]);
+    await call.control("a", { op: "want", hosts: ["office"] });
+    await tick();
+    expect(calls("open")).toHaveLength(1);
+    await call.control("a", { op: "want", hosts: ["office", "a"] });
+    await tick();
+    expect(calls("open")).toHaveLength(1);
+  });
+
+  it("limits automatic upload reservations while allowing a speaker to replace its track", async () => {
+    const { call, packet } = await room();
+    call.sync(["a", "b", "c", "d", "e", "f", "g"]);
+    call.setSharing("auto");
+    await tick(5000);
+    const allocate = (source: string, stream: string, devices: string[]) =>
+      call.control(source, { op: "allocate", host: self, devices, stream });
+    await allocate("a", "a.first", ["b", "c", "d", "e", "f", "g"]);
+    await allocate("a", "a.replacement", ["b", "c", "d", "e", "f", "g"]);
+    expect(calls("open")).toHaveLength(2);
+    await allocate("b", "b.over", ["c", "d", "e"]);
+    expect(packet("b", "unavailable")).toMatchObject({ stream: "b.over" });
+    await allocate("b", "b.within", ["c", "d", self]);
+    expect(calls("open")).toHaveLength(3);
+  });
+
+  it("backs off on congestion, recovers slowly and fails closed on IPC errors", async () => {
+    const { call, packet } = await room();
+    call.sync(["a"]);
+    call.setSharing("auto");
+    await tick(5000);
+    expect(packet("a", "want")?.hosts).toContain(self);
+    status.congested = true;
+    await tick(2500);
+    status.congested = false;
+    await tick(22500);
+    expect(packet("a", "want")?.hosts).not.toContain(self);
+    await tick(2500);
+    expect(packet("a", "want")?.hosts).toContain(self);
+    f.invoke.mockRejectedValueOnce(Error("retired"));
+    await tick(2500);
+    expect(packet("a", "want")?.hosts).not.toContain(self);
+  });
+
+  it("ignores pending observations after withdrawal and does not stack requests", async () => {
+    const { call, packet } = await room();
+    call.sync(["a"]);
+    let finish!: (v: typeof status) => void;
+    f.invoke.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    call.setSharing("auto");
+    await tick(10000);
+    expect(calls("status")).toHaveLength(1);
+    call.setSharing("off");
+    finish(status);
+    await tick(10000);
+    expect(calls("status")).toHaveLength(1);
+    expect(packet("a", "want")?.hosts).not.toContain(self);
+  });
+
   it("requires consent for a member relay and releases pending grants across withdrawal", async () => {
     const { call, packet } = await room();
     call.sync(["a", "b"]);
@@ -426,7 +547,7 @@ describe("shared group voice receive and relay lifecycle", () => {
       op: "unavailable",
       stream: allocation.stream,
     });
-    call.setSharing(true);
+    call.setSharing("always");
     expect(packet("a", "want")).toEqual({
       op: "want",
       hosts: ["office", self],
@@ -452,7 +573,7 @@ describe("shared group voice receive and relay lifecycle", () => {
       }),
     );
     const late = call.control("a", { ...allocation, stream: "a.late" });
-    call.setSharing(false);
+    call.setSharing("off");
     complete({ publisher: "late", subscribers: {} });
     await late;
     expect(calls("close").map((e) => e.stream)).toEqual([
@@ -535,8 +656,8 @@ it("retires temporary bindings when a queued frame finishes after its source lea
 it("answers failed remote grants and releases open streams when the publisher leaves", async () => {
   const { call, packet } = await room();
   call.sync(["a", "b"]);
-  call.setSharing(true);
-  call.setSharing(true);
+  call.setSharing("always");
+  call.setSharing("always");
   const allocation: Message<"allocate"> = {
     op: "allocate",
     stream: "a.stream",

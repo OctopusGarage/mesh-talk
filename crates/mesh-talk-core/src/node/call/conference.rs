@@ -266,6 +266,20 @@ impl Node {
         ))
     }
 
+    /// Local UDP send evidence for other speakers and remote listeners only.
+    pub fn conference_forwarding(&self, group: ConversationId, meeting: &str) -> (bool, bool) {
+        let calls = self.relay_calls.lock().expect("relay calls lock");
+        calls
+            .conference
+            .values()
+            .filter(|entry| entry.scope.group == group && entry.scope.meeting == meeting)
+            .filter_map(|entry| entry.hosted.as_ref())
+            .map(voice_fanout::FanoutRelay::forwarding_health)
+            .fold((false, false), |(sent, busy), (s, b)| {
+                (sent || s, busy || b)
+            })
+    }
+
     pub fn disconnect_conference(&self, handle: &str) {
         self.relay_calls
             .lock()
@@ -450,6 +464,15 @@ impl Node {
                 cap,
             })
         };
+        if let Some(local) = &relay
+            && publisher != self.user_id()
+        {
+            for (listener, cap) in host.listeners.iter().zip(&allocation.listeners) {
+                if *listener != self.user_id() {
+                    local.observe_forwarding_to(&Capability(*cap));
+                }
+            }
+        }
         let grants = ConferenceGrants {
             publisher: ticket(publisher, ConferenceMode::Publish, allocation.publisher),
             subscribers: host

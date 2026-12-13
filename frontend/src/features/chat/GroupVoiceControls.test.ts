@@ -11,6 +11,8 @@ const f = vi.hoisted(() => ({
     muted: false,
     extended: false,
     sharing: false,
+    forwardingAudio: false,
+    relayEligible: false,
     error: null as null | string,
   },
   enabled: true,
@@ -57,6 +59,8 @@ afterEach(async () => {
     muted: false,
     extended: false,
     sharing: false,
+    forwardingAudio: false,
+    relayEligible: false,
     error: null,
   };
   f.enabled = true;
@@ -265,15 +269,28 @@ it("asks for explicit consent before sharing a member's connection", async () =>
   expect(host.textContent).not.toContain("groupVoice.shareMedia");
   f.state.extended = true;
   await render();
-  const button = [...host.querySelectorAll("button")].find(
-    (item) => item.textContent === "groupVoice.shareMedia",
-  )!;
-  expect(button.getAttribute("aria-pressed")).toBe("false");
-  await click("groupVoice.shareMedia");
-  expect(f.share).toHaveBeenLastCalledWith(true);
+  const details = host.querySelector("details")!;
+  expect(details.open).toBe(false);
+  await act(async () => details.querySelector("summary")!.click());
+  expect(details.open).toBe(true);
+  const toggle = host.querySelector<HTMLButtonElement>('[role="switch"]')!;
+  expect(toggle.getAttribute("aria-label")).toBe("groupVoice.relayMeeting");
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
+  expect(f.share).not.toHaveBeenCalled();
+  await click("groupVoice.relayMeeting");
+  expect(f.share).toHaveBeenCalledExactlyOnceWith(true);
   f.state.sharing = true;
   await render();
-  expect(button.getAttribute("aria-pressed")).toBe("true");
-  await click("groupVoice.shareMedia");
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+  expect(details.textContent).toContain("groupVoice.relayPaused");
+  f.state.relayEligible = true;
+  await render();
+  expect(details.textContent).toContain("groupVoice.relayReady");
+  f.state.forwardingAudio = true;
+  await render();
+  expect(details.querySelector("summary")!.getAttribute("aria-label")).toBe(
+    "groupVoice.relayActive",
+  );
+  await click("groupVoice.relayMeeting");
   expect(f.share).toHaveBeenLastCalledWith(false);
 });

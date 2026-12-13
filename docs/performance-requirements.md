@@ -274,6 +274,21 @@ monitor route health while peers participate. After leave, measure closed UDP
 allocations and released capture. During an eight-device call verify all 56
 receive directions and count cross-site packets independently of listener count.
 
+Use the existing 2.5-second meeting health check for local forwarding. Allow
+one outstanding status request per room. With no peers or consent, issue none.
+Always-allow participants query activity only while hosting local tracks.
+Automatic participation reserves at most eight remote listener copies across
+speakers, counting each speaker's larger generation during replacement. The
+existing two-generation bound limits transient overlap to sixteen copies.
+Automatic participation requires five seconds of healthy observations. A
+restricted or unknown network, failed observation or low power withdraws the
+offer. After a slow authenticated bind (over 300 ms), UDP send failure, repeated
+capture queue saturation, stalled playback or more than 12% loss in a qualified
+three-second window, wait 20 seconds before qualifying again. Keep only recent
+monotonic timestamps on each bounded track. Test withdrawal during setup and
+verify that leaving stops sampling. Measure real uplink and power use separately
+on each target system before claiming improvements.
+
 ## Apply to every feature
 
 Before implementation, identify the owning producer, its meaningful trigger,

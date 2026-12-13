@@ -52,10 +52,24 @@ The next call uses automatic selection again.
 In the eight-device mode, each speaker publishes one encrypted audio track.
 An enrolled site post office can distribute it to listeners. When several
 listeners select the same remote office, a single upstream subscription serves
-that site. **Share my connection** allows this device to carry other members'
-tracks for this meeting. A device can send its own voice directly without this
-permission. New listeners must be accepted group members. Leaving, disabling
-calls, or locking the session releases its audio resources. See
+that site. You can speak and listen without sharing your connection.
+
+To help carry other members' encrypted audio, open **Settings → Notifications & calls**
+and choose **Share my connection**. This choice stays with your account on this device.
+
+- **Off** is the default. You can still allow sharing for one meeting.
+- **Automatic (recommended)** waits for a stable, unrestricted network and
+  sufficient power. It pauses on poor call quality and retries after recovery.
+- **Always allow** makes this device available even on metered networks or low
+  battery. Sharing can increase upload traffic and power use.
+
+During a meeting, open **…** beside the call status to change sharing for this
+meeting only. The network icon replaces **…** while this device is forwarding
+audio. Open it to stop sharing without leaving. An available device may never
+need to forward anything, especially when a site office is available.
+
+New listeners must be accepted group members. Leaving, disabling calls, or
+locking the session releases audio resources. See
 [site configuration](https://github.com/OctopusGarage/mesh-talk/blob/7320bfd01e55d8faddd62fa1929ea7094fc441a2/docs/post-office-federation.md#distribute-conference-audio-at-a-site).
 
 In the four-device mode, devices use WebRTC. Each device

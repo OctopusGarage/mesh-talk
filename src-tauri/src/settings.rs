@@ -15,6 +15,16 @@ use crate::{commands::CommandError, runtime_admission::RuntimeAdmission};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
 
+/// Account-local permission on this installation. Excluded from portable preferences.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VoiceRelay {
+    #[default]
+    Off,
+    Auto,
+    Always,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PrivacyLevel {
@@ -95,6 +105,8 @@ pub struct AppSettings {
     /// is exactly the off-by-default we want, and keeps older `settings.json` forward-compat.
     #[serde(default)]
     pub calls_enabled: bool,
+    #[serde(default)]
+    pub voice_relay: VoiceRelay,
     /// Whether this account uses discovered post-office relays. Defaults on for existing users.
     #[serde(default = "default_true")]
     pub post_office_enabled: bool,
@@ -166,6 +178,7 @@ impl Default for AppSettings {
             last_user: None,
             retention_days: 0,
             calls_enabled: false,
+            voice_relay: VoiceRelay::Off,
             post_office_enabled: true,
             post_office_send_enabled: true,
             post_office_receive_enabled: true,
@@ -237,6 +250,7 @@ struct AccountSettings {
     download_dir: String,
     retention_days: u32,
     calls_enabled: bool,
+    voice_relay: VoiceRelay,
     post_office_enabled: bool,
     post_office_send_enabled: bool,
     post_office_receive_enabled: bool,
@@ -272,6 +286,7 @@ impl From<&AppSettings> for AccountSettings {
             download_dir: value.download_dir.clone(),
             retention_days: value.retention_days,
             calls_enabled: value.calls_enabled,
+            voice_relay: value.voice_relay,
             post_office_enabled: value.post_office_enabled,
             post_office_send_enabled: value.post_office_send_enabled,
             post_office_receive_enabled: value.post_office_receive_enabled,
@@ -306,6 +321,7 @@ impl AccountSettings {
             last_user: global.last_user.clone(),
             retention_days: self.retention_days,
             calls_enabled: self.calls_enabled,
+            voice_relay: self.voice_relay,
             post_office_enabled: self.post_office_enabled,
             post_office_send_enabled: self.post_office_send_enabled,
             post_office_receive_enabled: self.post_office_receive_enabled,
@@ -1119,6 +1135,7 @@ fn normalize_settings(mut settings: AppSettings) -> Result<AppSettings, CommandE
 /// Keep each existing protection while still importing stronger and routine values.
 fn protect_imported_settings(previous: &AppSettings, mut next: AppSettings) -> AppSettings {
     next.discovery_port = previous.discovery_port;
+    next.voice_relay = previous.voice_relay;
     let level = next.privacy_level;
     next = next.with_privacy_level(level);
     let longer_or_disabled = |old: u32, new: u32| old > 0 && (new == 0 || new > old);
@@ -2823,6 +2840,21 @@ mod tests {
                 .with_global(&GlobalSettings::default())
                 .post_office_enabled
         );
+    }
+
+    #[test]
+    fn voice_relay_consent_is_local_and_must_be_explicit() {
+        let legacy: AccountSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(legacy.voice_relay, VoiceRelay::Off);
+        let current = AppSettings::default();
+        let next = shared::patch(&current, &serde_json::json!({"voice_relay":"auto"})).unwrap();
+        assert_eq!(AccountSettings::from(&next).voice_relay, VoiceRelay::Auto);
+        assert!(!shared::values(&next).contains_key("settings.voice_relay"));
+        assert_eq!(
+            protect_imported_settings(&current, next).voice_relay,
+            VoiceRelay::Off
+        );
+        assert!(shared::patch(&current, &serde_json::json!({"voice_relay":"yes"})).is_err());
     }
 
     #[test]

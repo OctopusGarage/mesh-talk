@@ -19,6 +19,28 @@ unsafe extern "C" {
     fn dispatch_get_global_queue(identifier: isize, flags: usize) -> *mut c_void;
 }
 
+pub(super) fn relay_power_ok() -> bool {
+    use objc2::{class, msg_send, rc::Retained, runtime::AnyObject, sel};
+    #[link(name = "IOKit", kind = "framework")]
+    unsafe extern "C" {
+        fn IOPSGetBatteryWarningLevel() -> i32;
+        fn IOPSGetTimeRemainingEstimate() -> f64;
+    }
+    // SAFETY: IOKit returns scalar snapshots. NSProcessInfo is a thread-safe
+    // singleton. Guard the macOS 12 low power selector on older systems.
+    unsafe {
+        let info: Retained<AnyObject> = msg_send![class!(NSProcessInfo), processInfo];
+        let supported: bool = msg_send![&info, respondsToSelector: sel!(isLowPowerModeEnabled)];
+        let saving: bool = supported && msg_send![&info, isLowPowerModeEnabled];
+        let thermal: isize = msg_send![&info, thermalState];
+        let seconds = IOPSGetTimeRemainingEstimate();
+        !saving
+            && thermal < 2
+            && IOPSGetBatteryWarningLevel() == 1
+            && (seconds == -2.0 || seconds >= 1800.0)
+    }
+}
+
 struct Monitor(NonNull<c_void>);
 // SAFETY: Network.framework monitor objects support cross-thread use. This owner
 // only cancels/releases its +1 reference; callbacks own only a watch sender.

@@ -244,3 +244,43 @@ test("a publisher accepts a downstream grant across two office refresh windows",
     )
     .toBe(2);
 });
+
+test("sharing consent is visible and reversible while the host waits alone", async ({
+  page,
+}) => {
+  await page.goto("/e2e/helpers/group-fanout-room.html");
+  const host = page.frameLocator('iframe[name="' + devices[0] + '"]');
+  await page
+    .locator("iframe")
+    .first()
+    .evaluate((el) => (el.style.height = "400px"));
+  await expect
+    .poll(() => page.evaluate(() => window.fanoutFixture?.endpoints.size ?? 0))
+    .toBe(8);
+  await host
+    .getByRole("button", { name: /groupVoice.start|Start group voice/i })
+    .click();
+  const status = host.getByRole("status");
+  await expect(status).toHaveText(/groupVoice.waiting|Waiting for others/i);
+  await expect(host.getByRole("switch")).toBeHidden();
+  await host.locator("summary").click();
+  const share = host.getByRole("switch", {
+    name: /groupVoice.relayMeeting|Share for this meeting/i,
+  });
+  const thumbOffset = () =>
+    share.evaluate((el) => {
+      const thumb = el.querySelector("span > span")!;
+      return (
+        thumb.getBoundingClientRect().left - el.getBoundingClientRect().left
+      );
+    });
+  await expect(share).not.toBeChecked();
+  const off = await thumbOffset();
+  await host.getByText("Share for this meeting", { exact: true }).click();
+  await expect(share).toBeChecked();
+  await expect.poll(thumbOffset).toBeGreaterThan(off + 10);
+  await expect(status).toHaveText(/groupVoice.waiting|Waiting for others/i);
+  await share.press("Space");
+  await expect(share).not.toBeChecked();
+  await expect.poll(thumbOffset).toBeCloseTo(off, 0);
+});

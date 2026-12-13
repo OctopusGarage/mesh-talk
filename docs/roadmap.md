@@ -206,6 +206,34 @@ message with a recipient receipt without a separately installed VPN client.
   WebRTC call media and large-file throughput separately if either motivates
   the requirement.
 
+## Group voice quality, automatic selection and capacity
+
+**Proposed work.** Keep [group voice](help/topics/calls.md#group-voice-meetings)
+one click away. Retain WebRTC for small calls and older clients, and develop
+distributed audio for larger groups. Keep the one-call override available.
+
+1. **Evaluate Opus for distributed audio first.** Compare Opus with the
+   current 8 kHz G.711 PCMU codec using the same speech, devices and network
+   conditions. Include blind listening tests, constrained uplinks, packet loss
+   and jitter. Measure speech clarity, audio gaps, end-to-end delay, bandwidth
+   and CPU per device. Define acceptance thresholds from repeated baseline
+   runs. Verify codec negotiation and fallback with existing clients before
+   changing the default.
+2. **Improve automatic selection.** At call start, consider client capabilities,
+   expected attendance, available relays and recent network quality. Test large
+   groups with few callers, mixed versions and unreachable relays. Compare
+   expected and actual attendance, join success and time to first audio against
+   today's reachable-device rule. Keep the selected mode fixed after invitations
+   go out. Explain how to retry when a participant cannot join.
+3. **Validate larger calls in stages.** Establish an eight-device baseline on
+   real hardware, then evaluate 16 devices and, if successful, 32. Verify every
+   speaker reaches every other participant on LAN and across sites. Measure
+   endpoint and relay CPU, memory, bandwidth and playback gaps during joins,
+   departures and relay failure. Preserve encryption, forwarding consent and
+   the [distributed audio resource limits](performance-requirements.md#distributed-group-audio).
+   Confirm capture and relay resources return to idle. Raise each limit only
+   after that size meets the agreed quality and resource thresholds.
+
 ## Calls and file transfers on shared networks
 
 **Status:** Long-term evaluation. Start by measuring whether a large transfer

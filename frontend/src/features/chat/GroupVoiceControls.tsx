@@ -1,5 +1,7 @@
 import {
   Users,
+  Ellipsis,
+  Network,
   Headphones,
   Mic,
   MicOff,
@@ -14,6 +16,7 @@ import {
   ContextMenuContent,
   ContextMenuItem,
 } from "@/components/ui/context-menu";
+import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import {
   joinGroupVoice,
@@ -176,8 +179,17 @@ function RemoteAudio({ stream }: { stream: MediaStream }) {
 
 export function GroupVoiceControls() {
   const { t } = useTranslation();
-  const { active, audio, connected, muted, error, extended, sharing } =
-    useGroupVoice();
+  const {
+    active,
+    audio,
+    connected,
+    muted,
+    error,
+    extended,
+    sharing,
+    forwardingAudio,
+    relayEligible,
+  } = useGroupVoice();
   if (!active && !error) return null;
   const muteAction = t(muted ? "groupVoice.unmute" : "groupVoice.mute");
   const MicIcon = muted ? MicOff : Mic;
@@ -188,7 +200,7 @@ export function GroupVoiceControls() {
     >
       {active && (
         <div className="flex flex-wrap items-center gap-2">
-          <span role="status" className="w-full text-sm font-semibold">
+          <span role="status" className="min-w-0 flex-1 text-sm font-semibold">
             {active.joining
               ? t(active.host ? "groupVoice.starting" : "groupVoice.joining")
               : connected
@@ -199,36 +211,73 @@ export function GroupVoiceControls() {
                       : "call.connecting",
                   )}
           </span>
-          <Button
-            variant="secondary"
-            size="icon"
-            aria-pressed={muted}
-            onClick={muteGroupVoice}
-            aria-label={muteAction}
-            title={muteAction}
-          >
-            <MicIcon aria-hidden="true" />
-          </Button>
           {extended && (
+            <details className="group/relay contents" key={active.group}>
+              <summary
+                aria-label={t(
+                  forwardingAudio
+                    ? "groupVoice.relayActive"
+                    : "groupVoice.shareMedia",
+                )}
+                title={t(
+                  forwardingAudio
+                    ? "groupVoice.relayActive"
+                    : "groupVoice.shareMedia",
+                )}
+                className="flex size-8 cursor-pointer list-none items-center justify-center rounded-md hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden"
+              >
+                {forwardingAudio ? (
+                  <Network aria-hidden="true" className="size-4 text-signal" />
+                ) : (
+                  <Ellipsis aria-hidden="true" className="size-4" />
+                )}
+              </summary>
+              <div className="w-full space-y-1 border-y py-2 text-[13px]">
+                <label className="flex cursor-pointer items-center justify-between gap-2 font-medium">
+                  {t("groupVoice.relayMeeting")}
+                  <Switch
+                    aria-label={t("groupVoice.relayMeeting")}
+                    checked={sharing}
+                    onCheckedChange={shareGroupVoice}
+                  />
+                </label>
+                <p className="text-xs text-muted-foreground" aria-live="polite">
+                  {t(
+                    forwardingAudio
+                      ? "groupVoice.relayActive"
+                      : !sharing
+                        ? "groupVoice.relayHint"
+                        : relayEligible
+                          ? "groupVoice.relayReady"
+                          : "groupVoice.relayPaused",
+                  )}
+                </p>
+              </div>
+            </details>
+          )}
+          <div className="flex w-full flex-wrap items-center gap-2">
             <Button
               variant="secondary"
-              aria-pressed={sharing}
-              onClick={() => shareGroupVoice(!sharing)}
+              size="icon"
+              aria-pressed={muted}
+              onClick={muteGroupVoice}
+              aria-label={muteAction}
+              title={muteAction}
             >
-              {t("groupVoice.shareMedia")}
+              <MicIcon aria-hidden="true" />
             </Button>
-          )}
-          <Button variant="secondary" onClick={() => stopGroupVoice(true)}>
-            {t("groupVoice.leave")}
-          </Button>
-          {active.host && (
-            <Button
-              variant="destructive"
-              onClick={() => stopGroupVoice(true, true)}
-            >
-              {t("groupVoice.end")}
+            <Button variant="secondary" onClick={() => stopGroupVoice(true)}>
+              {t("groupVoice.leave")}
             </Button>
-          )}
+            {active.host && (
+              <Button
+                variant="destructive"
+                onClick={() => stopGroupVoice(true, true)}
+              >
+                {t("groupVoice.end")}
+              </Button>
+            )}
+          </div>
         </div>
       )}
       {error && (

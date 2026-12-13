@@ -1371,6 +1371,7 @@ mod tests {
                     crate::chat_commands::send_dm,
                     crate::chat_commands::call_ice_servers,
                     crate::chat_commands::send_call_signal,
+                    crate::chat_commands::group_voice_fanout_status,
                     crate::chat_commands::group_voice_fanout_candidates,
                     crate::chat_commands::group_voice_fanout_open,
                     crate::chat_commands::group_voice_fanout_connect,
@@ -1986,6 +1987,14 @@ mod tests {
                 .unwrap(),
             json!([device])
         );
+        let mut status = scope.clone();
+        status["automatic"] = json!(true);
+        let observed = fixture
+            .invoke("group_voice_fanout_status", status.clone())
+            .unwrap();
+        assert_eq!(observed["forwarding"], false);
+        status["owner"] = json!("bob");
+        assert!(fixture.invoke("group_voice_fanout_status", status).is_err());
         scope["meeting"] = json!("");
         assert_eq!(
             fixture

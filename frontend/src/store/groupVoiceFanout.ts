@@ -1,3 +1,4 @@
+import type { VoiceRelay } from "@/lib/types";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { openGroupAudio } from "./groupAudioCodec";
@@ -8,7 +9,10 @@ import {
   openVoiceFrame,
   sealVoiceFrame,
 } from "./groupVoiceDistribution";
-import type { TrackControl } from "./groupVoiceTrackPacket";
+import {
+  DISTRIBUTED_CAPACITY,
+  type TrackControl,
+} from "./groupVoiceTrackPacket";
 
 type Scope = { owner: string; group: string; meeting: string };
 type Grant = { publisher: string; subscribers: Record<string, string> };
@@ -54,6 +58,7 @@ export async function openVoiceFanout(
   mic: MediaStream,
   send: Send,
   connected: (value: boolean) => void,
+  relayChanged: (eligible: boolean, forwarding: boolean) => void = () => {},
 ) {
   let closed = false,
     share = false,
@@ -72,6 +77,101 @@ export async function openVoiceFanout(
   const demand = new Map<string, string[]>();
   const pending = new Map<string, (g: Grant | null) => void>();
   const hosted = new Map<string, string>();
+  // Budget possible outgoing copies, including dormant grants. A speaker
+  // may briefly have two generations during make-before-break repair.
+  const localTracks = new Map<string, number>();
+  function withinUploadBudget(speaker: string, copies: number) {
+    const peaks = new Map<string, number>([[speaker, copies]]);
+    for (const [stream, count] of localTracks) {
+      const owner = hosted.get(stream)!;
+      peaks.set(owner, Math.max(peaks.get(owner) ?? 0, count));
+    }
+    return (
+      [...peaks.values()].reduce((a, b) => a + b, 0) <= DISTRIBUTED_CAPACITY
+    );
+  }
+  let policy: VoiceRelay = "off";
+  let policyEpoch = 0;
+  let sampling = false;
+  let lastSample = -Infinity;
+  let recoverAfter = 0;
+  let eligibleSince: number | undefined;
+  let pressure = 0;
+  function congestion() {
+    eligibleSince = undefined;
+    recoverAfter = now() + 20000;
+    if (policy === "auto" && share) offerLocal(false);
+  }
+  function offerLocal(enabled: boolean) {
+    if (share === enabled) return;
+    share = enabled;
+    if (!enabled) {
+      for (const stream of localTracks.keys()) {
+        hosted.delete(stream);
+        void release(stream);
+      }
+      localTracks.clear();
+    }
+    relayChanged(share, false);
+    for (const device of roster) want(device);
+  }
+  // Use the room's existing health clock. Only the native relay knows whether
+  // a datagram actually left for a different listener.
+  function sampleRelay() {
+    if (closed || !roster.size || policy === "off") return;
+    const automatic = policy === "auto";
+    if (sampling) {
+      if (now() - lastSample > 5000) {
+        if (automatic) offerLocal(false);
+        relayChanged(share, false);
+      }
+      return;
+    }
+    if (!automatic && !localTracks.size) {
+      relayChanged(share, false);
+      return;
+    }
+    const epoch = policyEpoch;
+    sampling = true;
+    lastSample = now();
+    void native<{
+      unrestricted: boolean;
+      power_ok: boolean;
+      forwarding: boolean;
+      congested: boolean;
+    }>("status", { automatic })
+      .then((status) => {
+        if (closed || epoch !== policyEpoch || !roster.size) return;
+        const fresh = now() - lastSample < 5000;
+        if (automatic) {
+          if (status?.congested) congestion();
+          const ok =
+            fresh &&
+            status?.unrestricted === true &&
+            status.power_ok === true &&
+            hosts.includes(self) &&
+            now() >= recoverAfter;
+          if (!ok) eligibleSince = undefined;
+          else eligibleSince ??= now();
+          offerLocal(
+            eligibleSince !== undefined && now() - eligibleSince >= 5000,
+          );
+        }
+        relayChanged(
+          share,
+          fresh && share && localTracks.size > 0 && status?.forwarding === true,
+        );
+      })
+      .catch(() => {
+        if (closed || epoch !== policyEpoch) return;
+        eligibleSince = undefined;
+        if (automatic) offerLocal(false);
+        relayChanged(share, false);
+      })
+      .finally(() => {
+        sampling = false;
+      });
+  }
   const allocating = new Set<string>();
   const subscriptions = new Map<string, Subscription>();
   const trials = new Map<string, Subscription>();
@@ -105,7 +205,10 @@ export async function openVoiceFanout(
       schedule();
       return;
     }
-    if (inFlight >= 6) return;
+    if (inFlight >= 6) {
+      if (++pressure >= 3) congestion();
+      return;
+    }
     inFlight++;
     void sealVoiceFrame(p.key.key, scopeOf(p.stream), n, frame)
       .then((bytes) => {
@@ -193,9 +296,10 @@ export async function openVoiceFanout(
             sub.frames++;
             if (now() - sub.window >= 3000) {
               const expected = sub.highSequence - sub.firstSequence + 1;
+              const lossy = expected > 60 && sub.frames / expected < 0.88;
+              if (lossy) congestion();
               if (
-                expected > 60 &&
-                sub.frames / expected < 0.88 &&
+                lossy &&
                 now() - (lastRepair.get(source) ?? -Infinity) > 15000
               ) {
                 lastRepair.set(source, now());
@@ -487,10 +591,30 @@ export async function openVoiceFanout(
             until: now() + 12000,
           });
       }
+      // Don't rebuild a working office publication when only an unused
+      // fallback member changes availability.
+      const previous = demand.get(from);
       if (
         !m.retry &&
         cached &&
-        JSON.stringify(demand.get(from)) === JSON.stringify(m.hosts)
+        previous &&
+        publication &&
+        !building &&
+        !publication.grants.has(from) &&
+        [...publication.grants.keys()].some(
+          (h) => h !== self && !roster.has(h),
+        ) &&
+        JSON.stringify(previous.filter((h) => h !== from)) ===
+          JSON.stringify(m.hosts.filter((h) => h !== from))
+      ) {
+        demand.set(from, m.hosts);
+        await send(from, cached);
+        return;
+      }
+      if (
+        !m.retry &&
+        cached &&
+        JSON.stringify(previous) === JSON.stringify(m.hosts)
       ) {
         await send(from, cached);
         return;
@@ -513,12 +637,17 @@ export async function openVoiceFanout(
     if (m.op === "release") {
       if (hosted.get(m.stream) === from) {
         hosted.delete(m.stream);
+        localTracks.delete(m.stream);
         await release(m.stream);
       }
       return;
     }
     if (m.op === "allocate") {
+      const copies = m.devices.filter((d) => d !== self).length;
       if (
+        (m.host === self &&
+          policy === "auto" &&
+          !withinUploadBudget(from, copies)) ||
         !offered().includes(m.host) ||
         !m.devices.every((d) => d === self || roster.has(d)) ||
         allocating.has(from) ||
@@ -530,6 +659,7 @@ export async function openVoiceFanout(
       }
       allocating.add(from);
       hosted.set(m.stream, from);
+      if (m.host === self) localTracks.set(m.stream, copies);
       try {
         const g = await native<Grant>("open", {
           stream: m.stream,
@@ -545,6 +675,7 @@ export async function openVoiceFanout(
         await send(from, { op: "allocated", stream: m.stream, ...g });
       } catch {
         hosted.delete(m.stream);
+        localTracks.delete(m.stream);
         await release(m.stream);
         await send(from, { op: "unavailable", stream: m.stream }).catch(
           () => {},
@@ -602,6 +733,7 @@ export async function openVoiceFanout(
         for (const [s, owner] of hosted)
           if (owner === d) {
             hosted.delete(s);
+            localTracks.delete(s);
             void release(s);
           }
       }
@@ -612,8 +744,15 @@ export async function openVoiceFanout(
     }
     const added = [...next].filter((d) => !roster.has(d));
     roster = next;
-    if (next.size && !monitor) monitor = setInterval(checkHealth, 2500);
+    if (next.size && !monitor) {
+      monitor = setInterval(checkHealth, 2500);
+      sampleRelay();
+    }
     if (!next.size) {
+      policyEpoch++;
+      eligibleSince = undefined;
+      if (policy === "auto") offerLocal(false);
+      relayChanged(share, false);
       clearInterval(monitor);
       monitor = undefined;
     }
@@ -622,6 +761,14 @@ export async function openVoiceFanout(
   let monitor: ReturnType<typeof setInterval> | undefined;
   function checkHealth() {
     if (!roster.size) return;
+    pressure = 0;
+    if (
+      [...subscriptions.values()].some(
+        (s) => s.last > 0 && now() - s.last > expire,
+      )
+    )
+      congestion();
+    sampleRelay();
     if (
       !probing &&
       now() - probed > 20000 &&
@@ -669,19 +816,13 @@ export async function openVoiceFanout(
   return {
     sync,
     control,
-    setSharing(enabled: boolean) {
-      if (share === enabled) return;
-      share = enabled;
-      if (!share) {
-        version++;
-        for (const [s] of hosted) {
-          hosted.delete(s);
-          void release(s);
-        }
-        dropPublication();
-      }
-      for (const d of roster) want(d);
-      schedule();
+    setSharing(next: VoiceRelay) {
+      if (policy === next || closed) return;
+      policyEpoch++;
+      policy = next;
+      eligibleSince = undefined;
+      offerLocal(policy === "always");
+      sampleRelay();
     },
     close() {
       if (closed) return;

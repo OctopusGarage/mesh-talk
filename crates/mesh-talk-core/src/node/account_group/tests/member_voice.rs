@@ -300,6 +300,7 @@ async fn conference_tickets_bind_the_publisher_recipient_epoch_and_retire_on_loc
         .await
         .unwrap();
     }
+    assert!(!host.conference_forwarding(group, "test-conference").0);
     source.send_conference(&output, 1, b"sealed once").unwrap();
     let mut handles = std::collections::HashSet::new();
     for _ in 0..2 {
@@ -310,6 +311,9 @@ async fn conference_tickets_bind_the_publisher_recipient_epoch_and_retire_on_loc
         assert!(handles.insert(handle));
         assert_eq!((seq, bytes.as_slice()), (1, b"sealed once".as_slice()));
     }
+    assert!(host.conference_forwarding(group, "test-conference").0);
+    assert!(!host.conference_forwarding(group, "other").0);
+    assert!(!source.conference_forwarding(group, "test-conference").0);
     // One copy of each unseen frame survives reordering at both the relay
     // and receiving endpoint. A repeated datagram cannot reach playback twice.
     for sequence in [3, 2, 2, 4] {

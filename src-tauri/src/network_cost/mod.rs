@@ -1,4 +1,4 @@
-//! Native observations feed the runtime's file-serving policy, never group authority.
+//! Native observations feed the runtime's file-serving and voice relay policies, never group authority.
 use mesh_talk_core::node::{NetworkCost, Node};
 use std::sync::Arc;
 
@@ -8,6 +8,26 @@ mod linux;
 mod macos;
 #[cfg(target_os = "windows")]
 mod windows;
+
+/// Sample only for an opted-in distributed meeting with other participants.
+pub(crate) fn relay_power_ok() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        macos::relay_power_ok()
+    }
+    #[cfg(target_os = "windows")]
+    {
+        windows::relay_power_ok()
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux::relay_power_ok()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    {
+        false
+    }
+}
 
 /// Owned by NodeRuntime: aborting the task drops its native observer/connection.
 pub(crate) async fn observe(node: Arc<Node>) {

@@ -110,7 +110,11 @@ beforeEach(() => {
         : `account:${fields(args).deviceId}`
       : undefined,
   );
-  useSettings.setState({ callsEnabled: true });
+  useSettings.setState({
+    callsEnabled: true,
+    owner: "owner",
+    voiceRelay: "off",
+  });
 });
 afterEach(() => {
   stopGroupVoice();
@@ -1369,6 +1373,7 @@ describe("group voice routes and distributed admission", () => {
       setSharing: vi.fn(),
       control: vi.fn().mockResolvedValue(undefined),
     };
+    useSettings.setState({ voiceRelay: "auto" });
     let onConnected!: (value: boolean) => void;
     let sendTrack!: Parameters<typeof openVoiceFanout>[3];
     vi.mocked(openVoiceFanout).mockImplementation(
@@ -1394,8 +1399,17 @@ describe("group voice routes and distributed admission", () => {
       "b",
     ]);
     expect(Peer.all).toHaveLength(0);
+    expect(shared.setSharing).toHaveBeenNthCalledWith(1, "auto");
+    shareGroupVoice(false);
+    expect(shared.setSharing).toHaveBeenLastCalledWith("off");
     shareGroupVoice(true);
-    expect(shared.setSharing).toHaveBeenCalledWith(true);
+    expect(shared.setSharing).toHaveBeenLastCalledWith("auto");
+    expect(useSettings.getState().voiceRelay).toBe("auto");
+    useSettings.getState().setCallsEnabled(true, "off");
+    expect(shared.setSharing).toHaveBeenLastCalledWith("off");
+    expect(useGroupVoice.getState().sharing).toBe(false);
+    shareGroupVoice(true);
+    expect(shared.setSharing).toHaveBeenLastCalledWith("always");
     expect(useGroupVoice.getState().sharing).toBe(true);
     const control = { op: "want", hosts: [] } as const;
     await sendTrack("b", { op: "want", hosts: [] });

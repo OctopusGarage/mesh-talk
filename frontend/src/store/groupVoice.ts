@@ -9,7 +9,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { create } from "zustand";
 import { calls } from "@/lib/api/calls";
 import { subscribeDocumentInvalidation } from "@/lib/syncInvalidation";
-import type { CallSignalEvent } from "@/lib/types";
+import type { CallSignalEvent, VoiceRelay } from "@/lib/types";
 import { gatherComplete, hasSiteRelay, useCalls } from "./calls";
 import {
   addMemberMediaCandidate,
@@ -103,6 +103,8 @@ type State = {
   muted: boolean;
   extended: boolean;
   sharing: boolean;
+  forwardingAudio: boolean;
+  relayEligible: boolean;
   error: string | null;
 };
 export const useGroupVoice = create<State>(() => ({
@@ -112,6 +114,8 @@ export const useGroupVoice = create<State>(() => ({
   connected: false,
   extended: false,
   sharing: false,
+  forwardingAudio: false,
+  relayEligible: false,
   muted: false,
   error: null,
 }));
@@ -455,6 +459,8 @@ export function stopGroupVoice(notify: boolean = false, end: boolean = false) {
     connected: false,
     extended: false,
     sharing: false,
+    forwardingAudio: false,
+    relayEligible: false,
     muted: false,
     invites: {},
     error: null,
@@ -467,10 +473,16 @@ function fail(room: Session, message: string) {
   useGroupVoice.setState({ error: message });
 }
 
-export function shareGroupVoice(enabled: boolean) {
+function applyRelayMode(mode: VoiceRelay) {
   if (!session?.fanout) return;
-  session.fanout.setSharing(enabled);
-  useGroupVoice.setState({ sharing: enabled });
+  session.fanout.setSharing(mode);
+  useGroupVoice.setState({ sharing: mode !== "off" });
+}
+
+export function shareGroupVoice(enabled: boolean) {
+  const resume =
+    useSettings.getState().voiceRelay === "auto" ? "auto" : "always";
+  applyRelayMode(enabled ? resume : "off");
 }
 
 export function muteGroupVoice() {
@@ -515,6 +527,8 @@ async function openRoom(invite: Invite, self: string, owner: string) {
     error: null,
     extended: false,
     sharing: false,
+    forwardingAudio: false,
+    relayEligible: false,
     muted: false,
   });
   try {
@@ -551,12 +565,24 @@ async function openRoom(invite: Invite, self: string, owner: string) {
           )
             useGroupVoice.setState({ connected });
         },
+        (relayEligible, forwardingAudio) => {
+          const current = useGroupVoice.getState();
+          if (
+            session === room &&
+            (current.relayEligible !== relayEligible ||
+              current.forwardingAudio !== forwardingAudio)
+          )
+            useGroupVoice.setState({ relayEligible, forwardingAudio });
+        },
       );
       if (session !== room) {
         fanout.close();
         return null;
       }
       room.fanout = fanout;
+      const prefs = useSettings.getState();
+      if (prefs.owner === owner && prefs.voiceRelay !== "off")
+        applyRelayMode(prefs.voiceRelay);
       useGroupVoice.setState({ extended: true });
     }
     let checking = false;
@@ -1536,4 +1562,8 @@ export function handleGroupVoiceSignal(event: CallSignalEvent, self: string) {
 
 useSettings.subscribe((state, previous) => {
   if (previous.callsEnabled && !state.callsEnabled) stopGroupVoice();
+  else if (session?.fanout && state.owner !== session.owner)
+    shareGroupVoice(false);
+  else if (state.voiceRelay !== previous.voiceRelay)
+    applyRelayMode(state.voiceRelay);
 });
