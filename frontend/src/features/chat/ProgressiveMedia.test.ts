@@ -5,6 +5,7 @@ import { expect, it, vi, afterEach } from "vitest";
 import { ProgressiveMedia } from "./ProgressiveMedia";
 const mocks = vi.hoisted(() => ({
   openVideoReader: vi.fn(),
+  activateVideoReader: vi.fn(async () => {}),
   closeVideoReader: vi.fn(async () => {}),
   earlyThumbnail: vi.fn(),
   current: vi.fn(() => true),
@@ -23,12 +24,16 @@ afterEach(() => {
   vi.clearAllMocks();
   vi.unstubAllGlobals();
 });
-async function mount(video: boolean) {
+async function mount(video: boolean, onPlaying?: (playing: boolean) => void) {
   const host = document.createElement("div");
   const root = createRoot(host);
   await act(async () =>
     root.render(
-      createElement(ProgressiveMedia, { fileConv: "file", video }, "download"),
+      createElement(
+        ProgressiveMedia,
+        { fileConv: "file", video, onPlaying },
+        "download",
+      ),
     ),
   );
   return { host, close: () => act(async () => root.unmount()) };
@@ -76,4 +81,76 @@ it("revokes the thumbnail without publishing stale owners or requiring peer supp
   const old = await mount(false);
   expect(old.host.textContent).toBe("download");
   await old.close();
+});
+
+it("opens only visible clips, keeps playing offscreen and releases after pause", async () => {
+  let notify!: (visible: boolean) => void;
+  const disconnect = vi.fn();
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(callback: (entries: { isIntersecting: boolean }[]) => void) {
+        notify = (visible) => callback([{ isIntersecting: visible }]);
+      }
+      observe = vi.fn();
+      disconnect = disconnect;
+    },
+  );
+  mocks.openVideoReader.mockResolvedValueOnce("visible");
+  const playing = vi.fn();
+  const { host, close } = await mount(true, playing);
+  expect(mocks.openVideoReader).not.toHaveBeenCalled();
+  await act(async () => notify(true));
+  const clip = host.querySelector("video")!;
+  Object.defineProperty(clip, "duration", { value: 0.04 });
+  await act(async () => {
+    clip.dispatchEvent(new Event("loadedmetadata"));
+  });
+  expect(clip.currentTime).toBe(0.02);
+  await act(async () => {
+    clip.dispatchEvent(new Event("play"));
+  });
+  expect(playing).toHaveBeenLastCalledWith(true);
+  expect(mocks.activateVideoReader).toHaveBeenCalledExactlyOnceWith("visible");
+  await act(async () => notify(false));
+  expect(host.querySelector("video")).toBe(clip);
+  expect(mocks.closeVideoReader).not.toHaveBeenCalled();
+  await act(async () => {
+    clip.dispatchEvent(new Event("pause"));
+  });
+  expect(playing).toHaveBeenLastCalledWith(false);
+  expect(mocks.closeVideoReader).toHaveBeenCalledExactlyOnceWith("visible");
+  expect(host.textContent).toBe("download");
+  await close();
+  expect(disconnect).toHaveBeenCalledOnce();
+});
+
+it("releases an unavailable video reader after activation fails", async () => {
+  mocks.openVideoReader.mockResolvedValueOnce("revoked");
+  mocks.activateVideoReader.mockRejectedValueOnce(new Error("revoked"));
+  const { host, close } = await mount(true);
+  await act(async () => {
+    host.querySelector("video")!.dispatchEvent(new Event("play"));
+  });
+  expect(host.textContent).toBe("download");
+  expect(mocks.closeVideoReader).toHaveBeenCalledExactlyOnceWith("revoked");
+  await close();
+});
+
+it("revokes unreadable thumbnails and restores the file controls", async () => {
+  const revoke = vi.fn();
+  vi.stubGlobal("URL", {
+    createObjectURL: () => "blob:bad",
+    revokeObjectURL: revoke,
+  });
+  mocks.earlyThumbnail.mockResolvedValueOnce(new ArrayBuffer(2));
+  const playing = vi.fn();
+  const { host, close } = await mount(false, playing);
+  await act(async () => {
+    host.querySelector("img")!.dispatchEvent(new Event("error"));
+  });
+  expect(host.textContent).toBe("download");
+  expect(playing).toHaveBeenCalledWith(false);
+  expect(revoke).toHaveBeenCalledExactlyOnceWith("blob:bad");
+  await close();
 });
