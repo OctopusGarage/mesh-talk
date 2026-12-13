@@ -28,7 +28,8 @@ env:
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
   CARGO_PROFILE_TEST_DEBUG: line-tables-only
 
-# Linux backend evidence is produced once by the instrumented CI workspace job.
+# The CI workspace owns instrumented Linux coverage. Backend E2E also
+# exercises the standalone CLI on Ubuntu and Windows without instrumentation.
 jobs:
   scope:
     uses: ./.github/workflows/ci-scope.yml
@@ -131,7 +132,7 @@ jobs:
       # channels and byte-for-byte file transfer; never pass on zero selected tests.
       - name: Run multi-process E2E
         if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' }}
-        run: node scripts/evals/backend-runner.mjs
+        run: node scripts/evals/backend-runner.mjs --ci-profile
         env:
           EVAL_SOURCE_SHA: ${{ github.sha }}
           EVAL_OUTPUT_DIR: ${{ runner.temp }}/backend-eval-results
@@ -144,7 +145,7 @@ jobs:
         run: |
           set -o pipefail
           large_folder_status=0
-          cargo test --locked -p mesh-talk-core --test large_directory_enqueue large_directory_enqueue_uses_compact_manifest_instead_of_frame_error -- --exact --ignored --test-threads=1 2> "$RUNNER_TEMP/backend-eval-results/large-folder.stderr.log" | tee "$RUNNER_TEMP/backend-eval-results/large-folder.log" || large_folder_status=$?
+          cargo test --locked --config profile.test.package.mesh-talk-core.opt-level=0 -p mesh-talk-core --test large_directory_enqueue large_directory_enqueue_uses_compact_manifest_instead_of_frame_error -- --exact --ignored --test-threads=1 2> "$RUNNER_TEMP/backend-eval-results/large-folder.stderr.log" | tee "$RUNNER_TEMP/backend-eval-results/large-folder.log" || large_folder_status=$?
           cat "$RUNNER_TEMP/backend-eval-results/large-folder.stderr.log" >&2
           if (( large_folder_status != 0 )); then exit "$large_folder_status"; fi
           node scripts/evals/backend-runner.mjs --validate-large-folder "$RUNNER_TEMP/backend-eval-results/large-folder.log"

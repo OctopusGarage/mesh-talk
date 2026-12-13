@@ -27,10 +27,16 @@ test("the real coverage CLI accumulates workspace and ignored backend execution"
     return args;
   };
   const nativeFolderArgs = folderCommand("e2e-backend.yml");
-  const folderArgs = ["llvm-cov", "test", "--no-report", ...nativeFolderArgs.slice(1)];
-  assert.deepEqual(folderArgs.slice(0, 3), ["llvm-cov", "test", "--no-report"]);
-  assert.equal(nativeFolderArgs[0], "test");
-  assert.deepEqual(folderArgs.slice(3), nativeFolderArgs.slice(1));
+  const profile = ["--config", "profile.test.package.mesh-talk-core.opt-level=0"];
+  assert.deepEqual(nativeFolderArgs.slice(2, 4), profile);
+  for (const target of Object.keys(BACKEND_SUITES)) {
+    const ordinary = backendCargoArgs(target);
+    const hosted = backendCargoArgs(target, false, true);
+    assert.deepEqual(hosted, [...ordinary.slice(0, 2), ...profile, ...ordinary.slice(2)]);
+  }
+  // Only direct Cargo accepts --config. Exercise both CLIs with identical selectors.
+  assert.deepEqual(nativeFolderArgs.slice(0, 2), ["test", "--locked"]);
+  const folderArgs = ["llvm-cov", "test", "--no-report", "--locked", ...nativeFolderArgs.slice(4)];
   writeFileSync(join(root, "Cargo.toml"), '[package]\nname="mesh-talk-core"\nversion="0.1.0"\nedition="2024"\n');
   writeFileSync(join(root, "src/lib.rs"), "pub fn normal_truth() -> u64 { 1 }\npub fn ignored_truth() -> u64 { 2 }\npub fn large_folder_truth() -> u64 { 3 }\n#[test] fn normal() { assert_eq!(normal_truth(), 1); }\n");
   // A second prefix-matching case proves --exact is honored by the actual CLI.
@@ -44,9 +50,10 @@ test("the real coverage CLI accumulates workspace and ignored backend execution"
     return result.stdout;
   };
   run(["generate-lockfile", "--offline"]);
+  validateBackendOutput(run(backendCargoArgs("two_node_cli", false, true)), BACKEND_SUITES.two_node_cli);
   assert.match(run(["llvm-cov", "--lib", "--locked", "--no-report"]), /1 passed; 0 failed/);
   assert.equal(existsSync(join(root, "lcov.info")), false, "unit execution must defer the only completed report");
-  const output = run(backendCargoArgs("two_node_cli", true));
+  const output = run(backendCargoArgs("two_node_cli", true, true));
   validateBackendOutput(output, BACKEND_SUITES.two_node_cli);
   const folderOutput = run(folderArgs);
   assert.ok(folderOutput.split(/\r?\n/u).includes(`test ${LARGE_FOLDER_SCENARIO} ... ok`), "filtered ignored scenario did not execute");
@@ -337,6 +344,7 @@ test("backend main reuse keeps both release checks and the full native workflow"
   assert.match(matrix, /- os: macos-26-intel\n\s+lane: backend-b\n\s+runner: ubuntu-latest/);
   assert.match(matrix, /runs-on: .*needs.verified-backend.outputs.source == '' && needs.scope.outputs.full == 'true' && matrix.runner/);
   const steps = matrix.split(/^      - /m).slice(1);
+  assert.match(matrix, /run: node scripts\/evals\/backend-runner\.mjs --ci-profile$/mu);
   const report = steps.find(value => value.startsWith("name: Record verified PR backend results"));
   assert.match(report, /env.VERIFIED_SOURCE != ''/);
   assert.match(report, /\$VERIFIED_SOURCE.*GITHUB_STEP_SUMMARY/);
