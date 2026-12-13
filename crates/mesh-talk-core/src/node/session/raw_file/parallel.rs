@@ -696,11 +696,17 @@ mod tests {
             .unwrap();
         let expected = identity.public();
         let (progress_tx, mut progress_rx) = tokio::sync::mpsc::unbounded_channel();
+        // On Windows the peer can receive bytes before TransmitFile completes.
+        // The channel holds a read permit until the native send returns. Take
+        // and release the write permit before advancing beyond its 10s timeout.
+        let send_gate = Arc::new(tokio::sync::RwLock::new(()));
         let sender = tokio::spawn({
+            let gate = send_gate.clone();
             let manifest = manifest.clone();
             async move {
                 let (stream, _) = listener.accept().await.unwrap();
                 let mut channel = SecureChannel::accept(stream, &identity).await.unwrap();
+                channel.set_io_admission(gate, Arc::new(|| true));
                 let request = channel.recv().await.unwrap();
                 assert_eq!(fetch_conversation(&request), Some((file, feedback)));
                 let source = Source {
@@ -769,6 +775,7 @@ mod tests {
                         .unwrap();
                     assert_eq!(progress_rx.recv().await.unwrap(), 1);
                 }
+                drop(send_gate.write().await);
                 tokio::time::pause();
                 tokio::time::advance(CHUNK_IDLE - Duration::from_secs(1)).await;
                 tokio::time::resume();
@@ -791,15 +798,19 @@ mod tests {
                     )
                     .await
                     .unwrap();
+                    drop(send_gate.write().await);
                     tokio::time::pause();
                     tokio::time::advance(CHUNK_IDLE + Duration::from_secs(3)).await;
                     tokio::time::resume();
+                    let error = tokio::time::timeout(Duration::from_secs(1), sender)
+                        .await
+                        .expect("replay must not renew the original wait")
+                        .unwrap()
+                        .unwrap_err();
                     assert!(
-                        tokio::time::timeout(Duration::from_secs(1), sender)
-                            .await
-                            .expect("replay must not renew the original wait")
-                            .unwrap()
-                            .is_err()
+                        matches!(&error, SessionError::Transport(crate::transport::TransportError::Io(error))
+                            if error.kind() == io::ErrorKind::TimedOut),
+                        "expected a sender timeout, got {error:?}"
                     );
                     return;
                 }
@@ -826,9 +837,8 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(progress_rx.recv().await.unwrap(), 2);
-        } else {
-            tokio::task::yield_now().await;
         }
+        drop(send_gate.write().await);
         tokio::time::pause();
         // Combined with the earlier delay, completing now exceeds the old
         // whole-exchange allowance for this three-chunk file.

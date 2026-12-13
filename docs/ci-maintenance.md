@@ -29,6 +29,21 @@ the unchanged source, run, compiler/configuration and content bindings. Reject
 missing, ambiguous, future or mismatched evidence; a newer failed producer must
 not be hidden by silently falling back to older successful output. Full inventory
 and upstream-success requirements still apply after a partial rerun.
+The PR first-failure workflow inspects completed first attempts of CI and
+Sanitizers from this repository. Existing Linux and macOS recovery is limited
+to failures to acquire a runner. Windows workspace shards and the ASan archive
+producer also qualify for one targeted retry after a hosted runner disconnect.
+Require the exact provider annotation, the expected unfinished step, and no
+independent failure. A disconnect does not rule out resource exhaustion.
+Keep the first attempt for diagnosis and escalate recurrence.
+
+For Windows require the successful producer and all seven other shards. For
+ASan require skipped shards and only the expected upstream rejection in the
+collector. Rerun the producer and all its dependents together. Never retry a
+sanitizer finding, completed test failure or UI timeout through this path.
+The read-only inspector uses trusted default-branch code. The write job only
+receives a numeric job ID and never executes candidate code or artifacts.
+
 Before automatic PR recovery requests a retry, the write job must recheck
 the completed first attempt and its unique PR association. Read the open PR
 again and match its current head to the failed source. A delayed recovery must

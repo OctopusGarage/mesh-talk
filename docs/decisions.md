@@ -3,6 +3,13 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Recover isolated hosted runner loss on PRs
+
+Allow one provider-confirmed retry of an interrupted Windows workspace shard
+or ASan archive producer. Require a current open PR and preserve the complete
+evidence chain and original failure. Keep main recovery manual and investigate
+test failures directly. See [CI maintenance](ci-maintenance.md).
+
 ## Balance instrumented test shards by platform
 
 Replay full per-case timings before changing the partitioner. Use per-binary
