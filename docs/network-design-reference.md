@@ -1829,6 +1829,27 @@ the source's previous key before further transmission. An eight-device room
 retains all seven remote voices. The native endpoints keep no packet history.
 See [site configuration](post-office-federation.md#distribute-conference-audio-at-a-site).
 
+Shared-route meetings require `group-voice-3` at both endpoints. Version 2
+carried the audio key inside the signaling envelope. Its static recipient key
+cannot protect archived envelopes against later device-key compromise.
+In version 3 each listener creates a non-extractable P-256 ECDH private key
+on joining and advertises its public point in authenticated demand. For each
+publication and listener the speaker generates a one-use P-256 ECDH pair.
+WebCrypto derives an AES-256-KW key with HKDF-SHA-256 using the UTF-8 salt
+`mesh-talk/group-voice-3/track-key` and UTF-8 JSON of the ordered track scope,
+listener device ID, sender and receiver exchange points and signing point.
+The scope is the existing JSON string of group, meeting and publisher-prefixed
+stream ID. A grant carries the sender point, wrapped AES key and signing point.
+Route repair may reuse this grant with a different ticket. No raw-key fallback
+is allowed. Compatible WebRTC meetings retain `group-voice-1`.
+
+One publication prepares at most seven wraps outside the frame loop. Dropping
+a listener invalidates outstanding work before another publication can start.
+Closing releases the listener key reference. This protects recorded media
+against later disclosure of a long-term identity key alone. It cannot revoke
+an already received key, protect an actively compromised endpoint, or provide
+automatic recovery while an attacker controls the authenticated identity.
+
 The call store owns non-trickle SDP preparation. Direct calls normally wait
 for native ICE completion and a usable local candidate. With a configured TURN
 service, an offer or answer can also use a gathered relay candidate after four

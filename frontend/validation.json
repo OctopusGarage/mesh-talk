@@ -2541,6 +2541,8 @@
         "frontend/src/store/groupAudioCodecSamples.ts",
         "frontend/src/store/groupAudioCodecWorklet.js",
         "frontend/src/store/groupVoiceDistribution.test.ts",
+        "frontend/src/store/groupVoiceFanout.test.ts",
+        "frontend/src/store/groupVoiceTrackPacket.test.ts",
         "frontend/src/store/groupVoiceDistribution.ts",
         "frontend/src/store/groupVoiceFanout.ts",
         "frontend/src/store/groupVoiceFanout.test.ts",
@@ -2584,6 +2586,7 @@
         "src/store/groupAudioCodec.test.ts",
         "src/store/groupVoiceDistribution.test.ts",
         "src/store/groupVoiceFanout.test.ts",
+        "src/store/groupVoiceTrackPacket.test.ts",
         "src/store/groupVoice.test.ts",
         "src/store/groupVoice.lifecycle.test.ts",
         "src/features/chat/GroupVoiceControls.test.ts",
@@ -2602,6 +2605,10 @@
         "guide": "docs/help/topics/calls.md#media-playback-and-cleanup",
         "invariants": [
           {"name":"Member audio forwarding requires local consent. Automatic offers withdraw on resource pressure. Only recent native sends to another listener light the activity indicator.","reference":"docs/help/topics/calls.md#group-voice-meetings"},
+          {
+            "name": "Each shared-route audio grant carries a listener-bound wrapped key. Reject legacy raw keys, altered context and stale grants after roster removal.",
+            "reference": "docs/network-design-reference.md#f-calls-live-signaling-and-separate-media"
+          },
           {"name":"Eight enrolled devices can play all remote tracks; multiple listeners behind a common site relay consume one cross-site source stream. A receiver retry applies to its reported route and generation. A listener can use its reserved grant at another offered office. A loss report with no alternate preserves the active publication. A downstream grant can arrive after a directory refresh on both signaling legs. A retired generation cannot send new audio after roster withdrawal.","reference":"docs/network-design-reference.md#f-calls-live-signaling-and-separate-media"},
           {
             "name": "Account calls display the authenticated account’s avatar across device selection and select one authenticated answering device. A lost pickup confirmation can be retried by the winner without reopening selection. Unreachable or declined branches retire independently, and sibling pickup releases losing devices' capture.",

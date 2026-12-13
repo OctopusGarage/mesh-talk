@@ -43,6 +43,8 @@ this before opening the microphone.
 Select the phone button to start group voice. The app automatically chooses
 a call for up to four devices, or up to eight when at least four other devices
 are available. These limits include your device.
+The eight-device mode requires every participant to support the updated
+audio key exchange. The mode stays fixed after the invitation is sent.
 
 To choose for one call, right-click the phone button. Choose **Start a group
 call** for up to eight devices, or **Call with older clients** for up to four

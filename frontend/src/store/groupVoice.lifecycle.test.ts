@@ -1387,7 +1387,7 @@ describe("group voice routes and distributed admission", () => {
     await startGroupVoice("g", "local", "owner", ["a", "b"], "distributed");
     const meeting = lastPacket("a", "announce")!.meeting;
     const distributed = (from: string, kind: string, payload = {}) =>
-      signal(from, kind, { protocol: "group-voice-2", ...payload }, meeting);
+      signal(from, kind, { protocol: "group-voice-3", ...payload }, meeting);
     distributed("a", "join");
     await flush();
     distributed("b", "join");
@@ -1412,8 +1412,16 @@ describe("group voice routes and distributed admission", () => {
     shareGroupVoice(true);
     expect(shared.setSharing).toHaveBeenLastCalledWith("always");
     expect(useGroupVoice.getState().sharing).toBe(true);
-    const control = { op: "want", hosts: [] } as const;
-    await sendTrack("b", { op: "want", hosts: [] });
+    const control = {
+      op: "want",
+      receiverKey: "04" + "c".repeat(128),
+      hosts: [],
+    } as const;
+    await sendTrack("b", {
+      op: "want",
+      receiverKey: "04" + "c".repeat(128),
+      hosts: [],
+    });
     expect(lastPacket("b", "track")).toMatchObject({ control });
     distributed("a", "track", { control });
     distributed("outsider", "track", { control });

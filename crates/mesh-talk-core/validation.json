@@ -86,7 +86,7 @@
             "reference": "docs/post-office-federation.md#distribute-conference-audio-at-a-site"
           },
           {
-            "name": "Relayed group meeting signals require current accepted membership at both endpoints, including when the recipient has only a federated directory route. Unknown group operations and missing membership at either site fail admission.",
+            "name": "Only group-voice-3 admits distributed track controls over either relay path. Relayed group meeting signals require current accepted membership at both endpoints, including when the recipient has only a federated directory route. Unknown group operations and missing membership at either site fail admission.",
             "reference": "docs/help/topics/calls.md#group-voice-meetings"
           },
           {

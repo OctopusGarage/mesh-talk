@@ -12,7 +12,7 @@ async fn group_voice_relay_call_checks_membership_at_both_sites() {
         let absent_at_guest = host.install_voice_group_for_test(&guest, false);
         let packet = |group: ConversationId, kind: &str| {
             serde_json::json!({
-                "protocol": "group-voice-1", "group": hex::encode(group.as_bytes()),
+                "protocol": if kind == "track" { "group-voice-3" } else { "group-voice-1" }, "group": hex::encode(group.as_bytes()),
                 "meeting": "live-test", "kind": kind,
             })
             .to_string()
@@ -36,7 +36,7 @@ async fn group_voice_relay_call_checks_membership_at_both_sites() {
             .unwrap();
         guest.refresh_bridge_directory().await;
         assert!(guest_inbox.try_recv().is_err());
-        for kind in ["announce", "leave"] {
+        for kind in ["announce", "track", "leave"] {
             let payload = packet(group, kind);
             host.send_call_signal(&target, &payload).await.unwrap();
             guest.refresh_bridge_directory().await;

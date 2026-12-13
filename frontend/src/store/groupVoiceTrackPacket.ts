@@ -3,6 +3,7 @@ export const DISTRIBUTED_CAPACITY = 8;
 export type TrackControl =
   | {
       op: "want";
+      receiverKey: string;
       hosts: string[];
       retry?: true;
       degraded?: true;
@@ -27,9 +28,12 @@ export type TrackControl =
       stream: string;
       generation: number;
       ticket: string;
-      secret: string;
+      senderKey: string;
+      wrappedKey: string;
       publicKey: string;
     };
+const point = (value: unknown): value is string =>
+  typeof value === "string" && /^04[0-9a-f]{128}$/.test(value);
 const device = (x: unknown): x is string =>
   typeof x === "string" && /^[0-9a-f]{32}$/.test(x);
 const list = (x: unknown): x is string[] =>
@@ -43,10 +47,11 @@ export function parseTrackControl(x: unknown): TrackControl | null {
   if (!x || typeof x !== "object") return null;
   const v = x as Record<string, unknown>;
   if (v.op === "want")
-    return list(v.hosts)
+    return list(v.hosts) && point(v.receiverKey)
       ? {
           op: "want",
           hosts: v.hosts,
+          receiverKey: v.receiverKey,
           ...(v.retry === true ? { retry: true } : {}),
           ...(v.retry === true && v.degraded === true
             ? { degraded: true }
@@ -106,16 +111,18 @@ export function parseTrackControl(x: unknown): TrackControl | null {
       return Number.isSafeInteger(v.generation) &&
         Number(v.generation) > 0 &&
         ticket(v.ticket) &&
-        typeof v.secret === "string" &&
-        /^[0-9a-f]{64}$/.test(v.secret) &&
-        typeof v.publicKey === "string" &&
-        /^04[0-9a-f]{128}$/.test(v.publicKey)
+        !("secret" in v) &&
+        typeof v.wrappedKey === "string" &&
+        /^[0-9a-f]{80}$/.test(v.wrappedKey) &&
+        point(v.senderKey) &&
+        point(v.publicKey)
         ? {
             op: v.op,
             stream,
             generation: Number(v.generation),
             ticket: v.ticket,
-            secret: v.secret,
+            senderKey: v.senderKey,
+            wrappedKey: v.wrappedKey,
             publicKey: v.publicKey,
           }
         : null;
