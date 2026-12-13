@@ -107,6 +107,11 @@ it("opens only visible clips, keeps playing offscreen and releases after pause",
     clip.dispatchEvent(new Event("loadedmetadata"));
   });
   expect(clip.currentTime).toBe(0.02);
+  clip.currentTime = 0.03;
+  await act(async () => {
+    clip.dispatchEvent(new Event("loadedmetadata"));
+  });
+  expect(clip.currentTime).toBe(0.03);
   await act(async () => {
     clip.dispatchEvent(new Event("play"));
   });
@@ -153,4 +158,19 @@ it("revokes unreadable thumbnails and restores the file controls", async () => {
   expect(playing).toHaveBeenCalledWith(false);
   expect(revoke).toHaveBeenCalledExactlyOnceWith("blob:bad");
   await close();
+});
+
+it("ignores reader failures after the file has left the conversation", async () => {
+  let rejectReader!: (reason: Error) => void;
+  mocks.openVideoReader.mockReturnValueOnce(
+    new Promise<string>((_, reject) => {
+      rejectReader = reject;
+    }),
+  );
+  const { host, close } = await mount(true);
+  await close();
+  await act(async () => rejectReader(new Error("owner withdrawn")));
+  expect(host.childElementCount).toBe(0);
+  expect(mocks.activateVideoReader).not.toHaveBeenCalled();
+  expect(mocks.closeVideoReader).not.toHaveBeenCalled();
 });
