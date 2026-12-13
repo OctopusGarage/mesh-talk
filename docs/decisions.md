@@ -11,6 +11,13 @@ relay envelope can be opened after compromise of the recipient device key.
 Keep four-device WebRTC meetings available for mixed versions. See the
 [media contract](network-design-reference.md#f-calls-live-signaling-and-separate-media).
 
+## Keep independent resource checks off the Linux archive path
+
+Run the current Linux idle measurement alongside archive production. Require
+its outcomes even when workspace test results are reused. Restrict Windows
+codegen overrides to the separate evaluation build and reduce concurrency
+only for verified main receipts. See [CI maintenance](ci-maintenance.md).
+
 ## Size macOS test partitions by measured work and shared capacity
 
 Use per-case durations and the pinned Nextest partitioner to compare the

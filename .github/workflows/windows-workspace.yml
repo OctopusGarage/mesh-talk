@@ -37,6 +37,7 @@ jobs:
     runs-on: ${{ (inputs.full || 'true') == 'true' && inputs.verified_source == '' && 'windows-latest' || 'ubuntu-latest' }}
     timeout-minutes: 60
     outputs:
+      verified: ${{ steps.accept.outputs.verified }}
       rust: ${{ steps.compiler.outputs.rust }}
       producer_attempt: ${{ steps.compiler.outputs.attempt }}
       archive_id: ${{ steps.workspace_archive.outputs.artifact-id }}
@@ -54,12 +55,14 @@ jobs:
           full: ${{ (inputs.full || 'true') }}
           upstream_result: ${{ inputs.upstream_result || 'success' }}
       - name: Accept verified Windows execution and main coverage publication
+        id: accept
         if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source != '' }}
         env:
           SOURCE: ${{ inputs.verified_source }}
         run: |
           test "$GITHUB_EVENT_NAME" = push
           test "$GITHUB_REF" = refs/heads/main
+          echo 'verified=true' >> "$GITHUB_OUTPUT"
           printf 'Accepted Windows workspace evidence from %s\n' "$SOURCE" >> "$GITHUB_STEP_SUMMARY"
       - name: Use runner-owned native temporary storage
         if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
@@ -141,6 +144,8 @@ jobs:
     timeout-minutes: 90
     strategy:
       fail-fast: false
+      # Preserve all eight check names without reserving eight runners for receipts.
+      max-parallel: ${{ inputs.verified_source != '' && 4 || 8 }}
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8]
     defaults:
@@ -148,19 +153,23 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: ${{ inputs.verified_source == '' }}
         with:
           fetch-depth: 2
           ref: ${{ github.sha }}
       - id: scope
+        if: ${{ inputs.verified_source == '' }}
         uses: ./.github/actions/ci-scope
         with:
           full: ${{ (inputs.full || 'true') }}
           upstream_result: ${{ inputs.upstream_result || 'success' }}
       - name: Accept verified Windows execution and main coverage publication
-        if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source != '' }}
+        if: ${{ inputs.verified_source != '' }}
         env:
+          VERIFIED: ${{ needs.build.outputs.verified }}
           SOURCE: ${{ inputs.verified_source }}
         run: |
+          test "$VERIFIED" = true
           test "$GITHUB_EVENT_NAME" = push
           test "$GITHUB_REF" = refs/heads/main
           printf 'Accepted Windows workspace evidence from %s\n' "$SOURCE" >> "$GITHUB_STEP_SUMMARY"
