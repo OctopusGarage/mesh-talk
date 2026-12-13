@@ -85,14 +85,19 @@ export function useMediaPreviewSource(
     lightbox,
     url,
     fullUrl,
+    originalUnavailable: !fullUrl && originalReadFailure === fileConv,
     qrUrl: fullUrl ?? (originalReadFailure === fileConv ? previewUrl : null),
     previewFailed: previewFailure === fileConv,
     retryPreview: () => {
       setPreviewFailure(null);
       setPreviewRetry((value) => value + 1);
     },
-    open: () => setLightbox(true),
+    open: () => {
+      if (!lightbox) setOriginalReadFailure(null);
+      setLightbox(true);
+    },
     openOriginal: () => {
+      setOriginalReadFailure(null);
       setExplicitOriginal(fileConv);
       setLightbox(true);
     },

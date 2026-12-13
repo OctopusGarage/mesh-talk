@@ -11,6 +11,7 @@ const state = vi.hoisted(() => ({
   scrolling: false,
   confirm: false,
   url: "blob:ordinary-image" as string | null,
+  originalUrl: undefined as string | null | undefined,
   status: {
     file_conv: "ordinary-image",
     done: 4,
@@ -123,6 +124,8 @@ vi.mock("./mediaFile", () => ({
       state.previewError = () =>
         options.onReadError?.(new Error("Preview failed"));
     else state.originalError = enabled ? (options?.onReadError ?? null) : null;
+    if (enabled && !options?.preview && state.originalUrl !== undefined)
+      return state.originalUrl;
     return enabled && !(options?.preview && state.failPreview)
       ? state.url
       : null;
@@ -156,6 +159,7 @@ beforeEach(() => {
   ancestorMenu.mockClear();
   document.body.addEventListener("contextmenu", ancestorMenu);
   state.failPreview = false;
+  state.originalUrl = undefined;
   state.cachedPoster = false;
   state.videoPoster = null;
   state.videoFailed = false;
@@ -326,6 +330,33 @@ it("keeps the preparing state until the received image can actually display", as
   expect(trigger.disabled).toBe(false);
   expect(image.style.opacity).toBe("1");
   expect(host.textContent).not.toContain("transfer.imagePreparing");
+});
+
+it("keeps a thumbnail through original read and decode failures and recovery", async () => {
+  state.originalUrl = null;
+  await openImage();
+  const preview = () =>
+    host.querySelector('[data-testid="image-preview-backdrop"]');
+  const dialog = host.querySelector('[data-testid="file-image-lightbox"]')!;
+  expect(preview()).not.toBeNull();
+  expect(dialog.querySelector("img")).toBeNull();
+  await act(async () => state.originalError?.(new Error("offline")));
+  expect(dialog.textContent).toContain("files.originalUnavailable");
+  state.originalUrl = "blob:broken";
+  await renderImage();
+  await act(async () =>
+    dialog.querySelector("img")!.dispatchEvent(new Event("error")),
+  );
+  expect(dialog.textContent).toContain("files.imageUnsupported");
+  expect(preview()).not.toBeNull();
+  state.originalUrl = "blob:replacement";
+  await renderImage();
+  const original = dialog.querySelector("img")!;
+  expect(original.style.visibility).toBe("hidden");
+  await loadImage(original);
+  expect(original.style.visibility).toBe("visible");
+  expect(preview()).toBeNull();
+  expect(dialog.querySelector('[role="status"]')).toBeNull();
 });
 
 it("shows preparation for a saved photo without waiting for network bytes", async () => {

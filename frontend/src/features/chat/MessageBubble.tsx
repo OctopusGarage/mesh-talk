@@ -484,6 +484,7 @@ function FileBubble({
   if (!approvalNeeded && inline) {
     const preview = (
       <MediaPreview
+        requestThumbnail={!video && progressive}
         imageDimensions={file.imageDimensions}
         fileConv={file.fileConv}
         name={file.name}
@@ -499,7 +500,7 @@ function FileBubble({
     return (
       <>
         <div data-inline-media="" className="relative max-w-xs">
-          {progressive ? (
+          {progressive && video ? (
             <ProgressiveMedia
               key={file.fileConv}
               fileConv={file.fileConv}

@@ -2594,6 +2594,10 @@ can exhaust its budget before any decode or geometry observation. The
 preparation before releasing media and checks an absent row through a snapshot-only
 observer; retain its exact geometry and cache assertions. Keep independent
 negative controls outside the journey's active retention window.
+For staged media, matching final frame sizes can hide a discarded loading
+surface or a blank frame. The [image receipt fixture](../frontend/e2e/image-receiving.spec.ts)
+holds the read and decode separately. Check continuity across both boundaries,
+then compare the first and cached opens and the number of original reads.
 DOMRect measurements are floating-point values. Preserve required dimensions and
 row stability with explicit subpixel comparison precision rather than exact
 numeric equality; do not widen the visible layout allowance or readiness deadline.

@@ -235,6 +235,15 @@ preview failure belongs to its Blob URL so a replacement can recover. No receive
 speed, stall cause, cancel action or thumbnail is inferred from chunk counts.
 Ordinary file progress and attachment consent retain their existing presentation.
 
+Keep one preparation surface mounted between local read and thumbnail load.
+The default glyph fades in after 160 ms and pulses twice. A visible early
+thumbnail stays inside the same frame until the local preview loads, fails
+or leaves view. Completion must not request another early thumbnail.
+The lightbox fades its backdrop on every open. While the original loads, it
+can display the owned thumbnail as a background and delays the animated wait
+mark by 160 ms. Only the original image supplies pixels for full-size actions.
+Reduced motion keeps the wait mark static.
+
 The ordinary-image lightbox owns pointer-anchored wheel zoom (1–8 times the
 window-fit size), double-click zoom, bounded pointer dragging, fit reset and
 keyboard zoom (+/−/0). Resize clamps the current position; reopening resets it.

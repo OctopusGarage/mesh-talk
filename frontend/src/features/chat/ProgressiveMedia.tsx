@@ -10,11 +10,13 @@ export function ProgressiveMedia({
   video,
   children,
   onPlaying,
+  inlineThumbnail,
 }: {
   fileConv: string;
   video: boolean;
   children?: ReactNode;
   onPlaying?: (value: boolean) => void;
+  inlineThumbnail?: { request: boolean; onDisplay: () => void };
 }) {
   const { t } = useTranslation();
   const reader = useRef<string | undefined>(undefined);
@@ -33,7 +35,15 @@ export function ProgressiveMedia({
     observer.observe(host.current);
     return () => observer.disconnect();
   }, []);
-  const active = (visible || playing) && !failed;
+  // After completion, keep a displayed preview only until the local image loads.
+  // Leaving view releases it and must not start another request on return.
+  const [displayed, setDisplayed] = useState<string>();
+  const active =
+    (visible || playing) &&
+    !failed &&
+    (!inlineThumbnail ||
+      inlineThumbnail.request ||
+      (!!source && source === displayed));
   useEffect(() => {
     if (!active) return;
     let disposed = false;
@@ -71,7 +81,7 @@ export function ProgressiveMedia({
     };
   }, [active, fileConv, video]);
   return (
-    <div ref={host} className="w-full">
+    <div ref={host} className={inlineThumbnail ? "absolute inset-0" : "w-full"}>
       {source && active ? (
         video ? (
           <video
@@ -111,7 +121,25 @@ export function ProgressiveMedia({
           />
         ) : (
           <img
-            className="max-h-48 w-full rounded-md object-contain"
+            key={source}
+            className={
+              inlineThumbnail
+                ? "size-full bg-card object-contain"
+                : "max-h-48 w-full rounded-md object-contain"
+            }
+            style={
+              inlineThumbnail && displayed !== source
+                ? { visibility: "hidden" }
+                : undefined
+            }
+            onLoad={
+              inlineThumbnail
+                ? () => {
+                    setDisplayed(source);
+                    inlineThumbnail.onDisplay();
+                  }
+                : undefined
+            }
             src={source}
             alt=""
             onError={() => {
