@@ -158,7 +158,12 @@ fn cache_keeps_last_verified_body_until_withdrawal_and_never_serves_it() {
     assert!(store.cache(&peer, &issuer, &tampered, None).is_err());
     assert!(
         store
-            .cache(&peer, &issuer, &sign(2, Some("conflict")), None)
+            .cache(
+                &peer,
+                &issuer,
+                &signing::sign(&author, &cert, first.post_id, 2, 99, Some("conflict")).unwrap(),
+                None
+            )
             .is_err()
     );
     assert!(store.cache(&peer, &issuer, &second, Some("bad")).is_err());
@@ -283,7 +288,10 @@ fn summary_batch_commits_once_and_rolls_back_conflicts() {
         .cache_summaries(&peer, &cert.account_ed25519_pub, &batch)
         .unwrap();
     assert_eq!(db.successful_write_commits(), before + 1);
-    let conflict = [sign(1, 2, "edit"), sign(2, 1, "different")];
+    let conflict = [
+        sign(1, 2, "edit"),
+        signing::sign(&author, &cert, [2; 16], 1, 99, Some("different")).unwrap(),
+    ];
     assert!(
         store
             .cache_summaries(&peer, &cert.account_ed25519_pub, &conflict)

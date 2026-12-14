@@ -191,7 +191,7 @@ impl ForumStore {
         Ok(())
     }
 
-    pub(crate) fn reader_cache_bytes(&self) -> Result<u64> {
+    pub(crate) fn reader_cache_bytes(&self) -> Result<i64> {
         self.read(|db| {
             Ok(db.query_row(
                 "SELECT coalesce(sum(charge),0) FROM nearby_forum_reader WHERE account=?1",

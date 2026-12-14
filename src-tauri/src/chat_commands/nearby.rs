@@ -366,7 +366,7 @@ pub async fn nearby_cache_bytes(
     app: tauri::State<'_, AppState>,
     state: tauri::State<'_, NodeState>,
     owner: String,
-) -> Result<u64, CommandError> {
+) -> Result<i64, CommandError> {
     RuntimeAdmission::capture(&app, &state, &owner)?
         .blocking(move |runtime, _| Ok(runtime.handle().nearby_cache_bytes()?))
         .await

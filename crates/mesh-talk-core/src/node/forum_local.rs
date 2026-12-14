@@ -331,7 +331,7 @@ impl Node {
         Ok(())
     }
 
-    pub fn nearby_cache_bytes(&self) -> Result<u64, NodeError> {
+    pub fn nearby_cache_bytes(&self) -> Result<i64, NodeError> {
         Ok(self.forum_store.reader_cache_bytes()?)
     }
 
