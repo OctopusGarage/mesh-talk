@@ -26,7 +26,11 @@ pwa-dev-deploy:
 	url=https://mesh-talk-pwa-uat-ebf2db82.kingson4wu.workers.dev/mesh-talk/pwa/; \
 	for file in "$$stage/assets/mesh-talk/pwa/"*; do \
 		name=$${file##*/}; [ "$$name" != index.html ] || name=''; \
-		curl --retry 3 --max-time 30 -fsSL "$$url$$name" -o "$$stage/download"; \
+		for delay in 0 2 4 8; do \
+			if [ "$$delay" -gt 0 ]; then sleep "$$delay"; fi; \
+			curl --retry 3 --max-time 30 -fsSL "$$url$$name" -o "$$stage/download"; \
+			if cmp -s "$$file" "$$stage/download"; then break; fi; \
+		done; \
 		cmp "$$file" "$$stage/download"; \
 	done; \
 	echo "Verified deployed PWA assets at $$url"

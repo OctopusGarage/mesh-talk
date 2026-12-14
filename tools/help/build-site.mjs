@@ -63,12 +63,23 @@ export async function buildPublicSite({
     await writeFile(manifest, JSON.stringify(data, null, 2) + "\n");
   }
   const hash = createHash("sha256");
+  const integrity = {};
   for (const name of (await readdir(join(source, "pwa"))).sort()) {
-    hash.update(name).update(await readFile(join(pwa, name)));
+    const bytes = await readFile(join(pwa, name));
+    hash.update(name).update(bytes);
+    if (name !== "sw.js") {
+      integrity[name === "index.html" ? "./" : name] =
+        createHash("sha256").update(bytes).digest("hex");
+    }
   }
   const workerPath = join(pwa, "sw.js");
   const worker = await readFile(workerPath, "utf8");
-  await writeFile(workerPath, worker.replace("__SHELL_REVISION__", hash.digest("hex")));
+  await writeFile(
+    workerPath,
+    worker
+      .replace("__SHELL_REVISION__", hash.digest("hex"))
+      .replace('"__SHELL_FILES__"', JSON.stringify(integrity)),
+  );
 
   await publishDiagrams(diagramSource, join(destination, "architecture"));
   const galleryPath = join(destination, "architecture/index.html");

@@ -131,6 +131,7 @@ try {
         ],
       });
 
+  let staleStyle = true;
   const origin = await listen(
     createServer(tls, async (req, res) => {
       const match = /^\/mesh-talk\/pwa\/([a-z0-9.-]*)$/i.exec(req.url);
@@ -147,7 +148,10 @@ try {
         webmanifest: "application/manifest+json",
       };
       try {
-        const body = await readFile(join(dir, "site", "pwa", name));
+        const body =
+          staleStyle && name === "chat.css"
+            ? "/* previous deployment */"
+            : await readFile(join(dir, "site", "pwa", name));
         res
           .writeHead(200, { "Content-Type": types[name.split(".").pop()] })
           .end(body);
@@ -156,6 +160,23 @@ try {
       }
     }),
   );
+  const rollout = await browser.newContext(contextOptions);
+  try {
+    const page = await rollout.newPage();
+    await page.goto(origin + "/mesh-talk/pwa/");
+    await page.waitForFunction(() =>
+      document.querySelector("#offline-status").textContent.includes("failed"),
+    );
+    assert.deepEqual(await page.evaluate(() => caches.keys()), []);
+    staleStyle = false;
+    await page.reload();
+    await page.waitForFunction(() =>
+      document.querySelector("#offline-status").textContent.includes("Ready"),
+    );
+    assert.equal((await page.evaluate(() => caches.keys())).length, 1);
+  } finally {
+    await rollout.close();
+  }
   for (const blocked of ["IndexedDB", "Web Locks"]) {
     const restricted = await browser.newContext(contextOptions);
     try {

@@ -1,37 +1,40 @@
-// The Pages build replaces the revision with a digest of the shell files.
+// The site build replaces the revision with a digest of the shell files.
 const scope = self.registration.scope;
 const prefix = "mesh-talk-pwa:" + scope + ":";
 const cacheName = prefix + "__SHELL_REVISION__";
-const files = [
-  "./",
-  "app.js",
-  "chat.css",
-  "device.js",
-  "enroll.js",
-  "recipient.js",
-  "message.js",
-  "mailbox.js",
-  "office.js",
-  "receipt.js",
-  "ratchet.js",
-  "outbox.js",
-  "wire.js",
-  "envelope.js",
-  "manifest.webmanifest",
-  "icon-192.png",
-  "icon-512.png",
-];
-const urls = files.map((file) => new URL(file, scope).href);
+const files = "__SHELL_FILES__";
+const home = new URL("./", scope).href;
+const urls = new Set(
+  Object.keys(files).map((file) => new URL(file, scope).href),
+);
 
-self.addEventListener("install", (event) => {
-  event.waitUntil(
-    caches
-      .open(cacheName)
-      .then((cache) =>
-        cache.addAll(urls.map((url) => new Request(url, { cache: "reload" }))),
-      ),
-  );
-});
+async function installShell() {
+  if (typeof files === "string") throw Error("Build the PWA before installing");
+  const cache = await caches.open(cacheName);
+  try {
+    await cache.addAll(
+      Array.from(urls, (url) => new Request(url, { cache: "reload" })),
+    );
+    // An edge may still serve the previous release with HTTP 200. Never
+    // activate a mixed shell or remove the last working cache in that case.
+    for (const [path, expected] of Object.entries(files)) {
+      const response = await cache.match(new URL(path, scope).href);
+      const hash = await crypto.subtle.digest(
+        "SHA-256",
+        await response.arrayBuffer(),
+      );
+      const actual = Array.from(new Uint8Array(hash), (v) =>
+        v.toString(16).padStart(2, "0"),
+      ).join("");
+      if (actual !== expected) throw Error("Inconsistent PWA deployment");
+    }
+  } catch (error) {
+    await caches.delete(cacheName);
+    throw error;
+  }
+}
+
+self.addEventListener("install", (event) => event.waitUntil(installShell()));
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
@@ -51,9 +54,9 @@ self.addEventListener("fetch", (event) => {
   const url =
     request.mode === "navigate" &&
     request.url === new URL("index.html", scope).href
-      ? urls[0]
+      ? home
       : request.url;
-  if (!urls.includes(url)) return;
+  if (!urls.has(url)) return;
   event.respondWith(
     caches
       .open(cacheName)
