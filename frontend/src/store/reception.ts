@@ -1,6 +1,8 @@
 import type { ArrivalKind, ReceptionMetadata } from "@/lib/types";
 
+import { visibleUntil, type HistoryPolicy } from "./chatExpiry";
 export interface ReceptionEntry {
+  wallClock?: number;
   /** Core-authenticated recipient event identities for this logical file message. */
   messageAliases?: string[];
   /** Content-free evidence that this external message mentioned the local user. */
@@ -242,6 +244,7 @@ export function mergeReception(
                       ...old,
                       seen: old.seen || incoming.seen,
                       suppressed: old.suppressed || incoming.suppressed,
+                      wallClock: old.wallClock ?? incoming.wallClock,
                       expiresAtMs: old.expiresAtMs ?? incoming.expiresAtMs,
                       late: old.late || incoming.late,
                       mentioned: old.mentioned || incoming.mentioned,
@@ -381,6 +384,7 @@ export function receiveIdentity(
   if (old) {
     let next = state;
     if (
+      (old.wallClock === undefined && event.authored_at !== undefined) ||
       (old.receivedAt === undefined && event.received_at !== undefined) ||
       (old.receivedVia === undefined && event.received_via !== undefined) ||
       (old.expiresAtMs === undefined && event.expires_at_ms != null) ||
@@ -394,6 +398,7 @@ export function receiveIdentity(
             ...state.ledger[key],
             [id]: {
               ...old,
+              wallClock: old.wallClock ?? event.authored_at,
               expiresAtMs: old.expiresAtMs ?? event.expires_at_ms ?? undefined,
               mentioned: !event.own_device && (old.mentioned || mentioned),
               receivedAt: old.receivedAt ?? event.received_at,
@@ -423,6 +428,7 @@ export function receiveIdentity(
       seen:
         event.own_device === true ||
         state.accountSeen?.[key]?.includes(id) === true,
+      wallClock: event.authored_at,
       ...(Number.isFinite(event.expires_at_ms)
         ? { expiresAtMs: event.expires_at_ms! }
         : {}),
@@ -504,6 +510,7 @@ export function reconcileHistory(
     mentioned?: boolean;
     fileMessageAliases?: string[];
     receivedVia?: import("@/lib/types").ReceivedVia;
+    wallClock?: number;
     expiresAtMs?: number | null;
     suppressed?: boolean;
   }[],
@@ -542,6 +549,7 @@ export function reconcileHistory(
         ...(row.suppressed || related.some((entry) => entry.suppressed)
           ? { suppressed: true }
           : {}),
+        wallClock: row.wallClock ?? related[0]?.wallClock,
         ...(Number.isFinite(row.expiresAtMs)
           ? { expiresAtMs: row.expiresAtMs! }
           : related.some((entry) => entry.expiresAtMs !== undefined)
@@ -703,15 +711,14 @@ export function suppressIdentities(
 export function expireReception(
   state: ReceptionState,
   now: number,
+  policy?: HistoryPolicy,
 ): ReceptionState {
   let changed = false;
   const ledger = Object.fromEntries(
     Object.entries(state.ledger).map(([key, entries]) => {
       const expired = Object.keys(entries).filter(
         (id) =>
-          !entries[id].suppressed &&
-          entries[id].expiresAtMs !== undefined &&
-          entries[id].expiresAtMs! <= now,
+          !entries[id].suppressed && visibleUntil(entries[id], policy) <= now,
       );
       if (!expired.length) return [key, entries];
       changed = true;

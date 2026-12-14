@@ -271,6 +271,15 @@ in all chat surfaces and continue using native fonts on other platforms.
 The [presentation contract](module-boundaries.md#windows-country-flag-presentation)
 owns selection, provenance and acceptance.
 
+## Separate message timers from local retention
+
+The composer remembers a send duration per conversation in this device's
+account settings. Only the resulting message deadline travels with the send.
+Local retention controls reads and presentation at second precision while
+the existing periodic job reclaims storage. Preserve the previous cutoff when
+extending retention to avoid restoring hidden data. See
+[retention and backup](settings.md#retention-and-backup).
+
 ## Keep ordinary chat composition compact
 
 Use the composer’s existing tools control for protected messages and expiry.

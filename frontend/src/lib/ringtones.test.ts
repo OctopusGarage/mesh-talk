@@ -1,5 +1,8 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import {
+  createMessageAlert,
+  MESSAGE_TONES,
+  importMessageTone,
   asRingtoneId,
   DEFAULT_RINGTONE,
   RINGTONE_IDS,
@@ -50,14 +53,22 @@ describe("ringtone lifetime", () => {
     }));
     const oscillator = vi.fn(() => ({
       type: "sine",
-      frequency: { value: 0 },
+      frequency: {
+        value: 0,
+        setValueAtTime: vi.fn(),
+        exponentialRampToValueAtTime: vi.fn(),
+      },
       connect: vi.fn(),
       start: vi.fn(),
       stop: vi.fn(),
     }));
     const filter = vi.fn(() => ({
       type: "",
-      frequency: { value: 0 },
+      frequency: {
+        value: 0,
+        setValueAtTime: vi.fn(),
+        exponentialRampToValueAtTime: vi.fn(),
+      },
       connect: vi.fn(),
     }));
     const resume = vi.fn().mockResolvedValue(undefined);
@@ -75,6 +86,40 @@ describe("ringtone lifetime", () => {
     });
     return { oscillator, filter, gain, resume, close };
   }
+
+  it.each(MESSAGE_TONES)(
+    "plays preset %s once and releases its audio context",
+    (tone) => {
+      const { oscillator, close, resume } = audioContext();
+      const player = createMessageAlert();
+      player.play(tone);
+      const count = oscillator.mock.calls.length;
+      expect(count).toBeGreaterThan(0);
+      expect(count).toBeLessThanOrEqual(6);
+      expect(resume).toHaveBeenCalledOnce();
+      vi.advanceTimersByTime(1200);
+      expect(oscillator).toHaveBeenCalledTimes(count);
+      expect(close).toHaveBeenCalledOnce();
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
+
+  it("coalesces message bursts, releases audio, and rejects oversized imports before decoding", async () => {
+    const { resume, close } = audioContext();
+    const alert = createMessageAlert();
+    alert.play("");
+    alert.play("");
+    expect(resume).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1200);
+    expect(close).toHaveBeenCalledTimes(1);
+    alert.play("");
+    alert.stop();
+    expect(close).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
+    await expect(
+      importMessageTone({ name: "bad.wav", size: 524289 } as File),
+    ).rejects.toThrow();
+  });
 
   it.each([
     {
@@ -209,4 +254,48 @@ describe("ringtone lifetime", () => {
     expect(oscillator).toHaveBeenCalledTimes(4);
     expect(close).toHaveBeenCalledOnce();
   });
+});
+
+describe("custom message alerts", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+  it.each(["mp3", "wav"])(
+    "imports %s, plays a bounded preview and reuses one decoded buffer",
+    async (extension) => {
+      vi.useFakeTimers();
+      const start = vi.fn(),
+        close = vi.fn().mockResolvedValue(undefined);
+      const decodeAudioData = vi.fn().mockResolvedValue({ duration: 4 });
+      class Context {
+        decodeAudioData = decodeAudioData;
+        close = close;
+        resume = async () => {};
+        createGain = () => ({ gain: { value: 0 }, connect: vi.fn() });
+        createBufferSource = () => ({ connect: vi.fn(), start });
+      }
+      vi.stubGlobal("AudioContext", Context);
+      vi.stubGlobal("window", { AudioContext: Context });
+      const data = await importMessageTone({
+        name: "tone." + extension,
+        size: 3,
+        arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer,
+      } as File);
+      expect(data).toBe(
+        "data:audio/" + (extension === "wav" ? "wav" : "mpeg") + ";base64,AQID",
+      );
+      const alert = createMessageAlert();
+      alert.play(data);
+      await vi.advanceTimersByTimeAsync(3500);
+      expect(start).toHaveBeenCalledWith(0, 0, 3);
+      alert.play(data);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(start).toHaveBeenCalledTimes(2);
+      expect(decodeAudioData).toHaveBeenCalledTimes(2);
+      alert.stop();
+      expect(close).toHaveBeenCalledTimes(3);
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
 });

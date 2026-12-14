@@ -112,6 +112,22 @@ impl Node {
         &self,
         file_conv: crate::eventlog::event::ConversationId,
     ) -> Result<bool, crate::eventlog::LogError> {
+        self.file_deadline_elapsed(file_conv, None)
+    }
+
+    // Local history limits apply to presentation and export, never to delivery or replication.
+    pub(in crate::node) fn hidden_received_file(
+        &self,
+        file_conv: crate::eventlog::event::ConversationId,
+    ) -> Result<bool, crate::eventlog::LogError> {
+        self.file_deadline_elapsed(file_conv, self.history_hidden_through())
+    }
+
+    fn file_deadline_elapsed(
+        &self,
+        file_conv: crate::eventlog::event::ConversationId,
+        cutoff: Option<u64>,
+    ) -> Result<bool, crate::eventlog::LogError> {
         let files = self.received_files.lock().expect("files mutex");
         let mut after = None;
         loop {
@@ -125,6 +141,9 @@ impl Node {
             }
             for h in page.rows {
                 after = Some(h.ordinal);
+                if cutoff.is_some_and(|through| h.wall_clock <= through) {
+                    return Ok(true);
+                }
                 let Some(deadline) = h.deadline else {
                     continue;
                 };

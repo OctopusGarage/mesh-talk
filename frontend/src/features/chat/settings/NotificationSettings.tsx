@@ -1,5 +1,5 @@
 import { MediaDeviceCheck } from "./MediaDeviceCheck";
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useState, useEffect, useLayoutEffect, useRef } from "react";
 import {
   useNotificationPermission,
   watchNotificationPermission,
@@ -11,6 +11,10 @@ import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
+  createMessageAlert,
+  importMessageTone,
+  MESSAGE_TONES,
+  isMessageTone,
   asRingtoneId,
   previewRingtone,
   RINGTONE_IDS,
@@ -33,6 +37,13 @@ export function NotificationSettings({
       lifetime.active = false;
     };
   }, [c.identity]);
+  const [toneError, setToneError] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [preview] = useState(createMessageAlert);
+  useLayoutEffect(
+    () => () => preview.stop(),
+    [preview, c.identity, s?.notifications, s?.message_sound, s?.message_tone],
+  );
   const ringtoneView = useRef<{ stop?: () => void } | null>(null);
   useLayoutEffect(() => {
     if (!s?.calls_enabled) return;
@@ -53,6 +64,8 @@ export function NotificationSettings({
     if (s?.notifications) return watchNotificationPermission();
   }, [s?.notifications]);
   if (!s) return null;
+  const tone = s.message_tone ?? "";
+  const builtIn = isMessageTone(tone);
   return (
     <>
       <SettingsRow
@@ -79,6 +92,108 @@ export function NotificationSettings({
                   void useNotificationPermission.getState().enable(current);
               }
             }}
+          />
+        }
+      />
+      <SettingsRow
+        id="setting-message-sound"
+        icon={<BellRing className="h-4 w-4" />}
+        title={t("settings.messageSound")}
+        desc={
+          <div className="space-y-2">
+            <p>{t("settings.messageSoundDesc")}</p>
+            {s.notifications && s.message_sound !== false && (
+              <div className="flex flex-wrap gap-2 items-center">
+                <select
+                  id="setting-message-tone"
+                  aria-label={t("settings.messageSound")}
+                  className={SELECT_CLASS}
+                  disabled={importing || c.saving}
+                  value={builtIn ? tone : "custom"}
+                  onChange={(event) => {
+                    const id = event.target.value;
+                    if (!isMessageTone(id)) return;
+                    setToneError(false);
+                    void c.update({ message_tone: id }, "notifications");
+                  }}
+                >
+                  {MESSAGE_TONES.map((id) => (
+                    <option key={id} value={id}>
+                      {t(`settings.messageTones.${id || "chime"}`)}
+                    </option>
+                  ))}
+                  {!builtIn && (
+                    <option value="custom">
+                      {t("settings.messageTones.custom")}
+                    </option>
+                  )}
+                </select>
+                <label className="cursor-pointer underline focus-within:ring-2">
+                  {t("settings.chooseTone")}
+                  <input
+                    className="sr-only"
+                    type="file"
+                    accept=".mp3,.wav,audio/mpeg,audio/wav"
+                    disabled={c.saving || importing}
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = "";
+                      if (!file) return;
+                      const lifetime = view.current;
+                      setImporting(true);
+                      setToneError(false);
+                      try {
+                        const tone = await importMessageTone(file);
+                        if (lifetime.active)
+                          await c.update(
+                            { message_tone: tone },
+                            "notifications",
+                          );
+                      } catch {
+                        if (lifetime.active) setToneError(true);
+                      } finally {
+                        if (lifetime.active) setImporting(false);
+                      }
+                    }}
+                  />
+                </label>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={importing || c.saving}
+                  onClick={() => preview.play(tone)}
+                >
+                  {t("settings.ringtonePreview")}
+                </Button>
+                {!builtIn && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={importing || c.saving}
+                    onClick={() =>
+                      void c.update({ message_tone: "" }, "notifications")
+                    }
+                  >
+                    {t("settings.resetTone")}
+                  </Button>
+                )}
+                {toneError && (
+                  <span role="alert" className="text-destructive">
+                    {t("settings.invalidTone")}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        }
+        control={
+          <Switch
+            id="setting-message-sound"
+            checked={s.message_sound !== false}
+            disabled={c.saving || importing || !s.notifications}
+            onCheckedChange={(on) =>
+              void c.update({ message_sound: on }, "notifications")
+            }
           />
         }
       />

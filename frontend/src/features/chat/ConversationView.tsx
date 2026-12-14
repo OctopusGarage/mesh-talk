@@ -188,7 +188,33 @@ export function ConversationView() {
   const admitText = useChat((s) => s.admitText);
   const admitProtectedText = useChat((s) => s.admitTextAndWait);
   const retry = useChat((s) => s.retry);
-  const [expiryDurationMs, setExpiryDurationMs] = useState<number | null>(null);
+  const key = active ? convKey(active) : "";
+  const conversationScope = `${owner}:${authGeneration}:${receptionScope}:${key}`;
+  const savedExpiry = useSettings((state) =>
+    state.owner === owner ? (state.expiryByChat[key] ?? null) : null,
+  );
+  const preferenceState = useSettings((state) => state.preferenceState);
+  const [selection, selectExpiry] = useState<{
+    scope: string;
+    value: number | null;
+  } | null>(null);
+  const expiryDurationMs =
+    selection?.scope === conversationScope ? selection.value : savedExpiry;
+  const setExpiryDurationMs = (value: number | null) => {
+    const choice = { scope: conversationScope, value };
+    selectExpiry(choice);
+    void useSettings
+      .getState()
+      .setChatExpiry(key, value)
+      .catch(() => {
+        const auth = useAuth.getState();
+        if (auth.user?.id === owner && auth.generation === authGeneration)
+          useChat.getState().setError(t("settings.expirySaveFailed"));
+      })
+      .finally(() =>
+        selectExpiry((current) => (current === choice ? null : current)),
+      );
+  };
   const expiresAtSend = () =>
     isPersonal || expiryDurationMs === null
       ? null
@@ -212,7 +238,6 @@ export function ConversationView() {
   useEffect(() => setMemberProfile(null), [active?.id]);
   const attachments = useAttachmentIntake(t, {
     expiresAtSend,
-    onHandoff: () => setExpiryDurationMs(null),
     captureProtection: () => {
       const snapshot = useDrafts.getState().captureProtection(...draftScope);
       return {
@@ -245,8 +270,6 @@ export function ConversationView() {
     for (const m of members) map.set(m.user_id, m);
     return map;
   }, [members]);
-  const key = active ? convKey(active) : "";
-  const conversationScope = `${owner}:${authGeneration}:${receptionScope}:${key}`;
   const [forwardingState, setForwardingState] = useState<{
     scope: string;
     source: ForwardSource | null;
@@ -1215,7 +1238,14 @@ export function ConversationView() {
             </Button>
           )}
         </div>
-      ) : !draftsLoaded ? (
+      ) : preferenceState === "failed" ? (
+        <Button
+          variant="outline"
+          onClick={() => void useSettings.getState().load()}
+        >
+          {t("common.retry")}
+        </Button>
+      ) : !draftsLoaded || preferenceState === "loading" ? (
         <div
           className="border-t bg-card px-5 py-4 text-sm text-muted-foreground"
           role="status"
@@ -1262,7 +1292,6 @@ export function ConversationView() {
           prefill={prefill?.key === draftKey ? prefill : null}
           onSendSticker={(id, fallback, saved) => {
             void sendSticker(id, fallback, expiresAtSend(), saved);
-            setExpiryDurationMs(null);
           }}
           onCancelReply={() => setReply(null)}
           onAttach={attachments.attachFile}
@@ -1317,7 +1346,6 @@ export function ConversationView() {
                 if (useChat.getState().searchTarget?.key === key)
                   closeSearchContext();
                 else viewport.jumpToLatest();
-                setExpiryDurationMs(null);
                 setReply(null);
                 setPrefill(null);
               }

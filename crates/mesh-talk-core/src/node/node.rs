@@ -84,6 +84,8 @@ pub struct ReceivedProfile {
 /// A received direct message, surfaced to the application.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReceivedDm {
+    /// Same message clock as the local transcript, for presentation retention.
+    pub authored_at: u64,
     /// Local first-ingress observation; absent for unknown or imported history.
     pub received_via: Option<super::ReceivedVia>,
     /// Account-envelope logical ID matching account conversation history.
@@ -293,6 +295,8 @@ pub struct Node {
     pub(in crate::node) forwarding_gate: tokio::sync::Mutex<()>,
     pub(in crate::node) outgoing_requests_gate: tokio::sync::Mutex<()>,
     pub(in crate::node) sessions: super::session_pool::SessionPool,
+    /// Device-local read policy (window, irreversible cutoff). Never enters signed messages.
+    pub(in crate::node) local_history_policy: std::sync::RwLock<(u64, u64)>,
     pub(in crate::node) expiry_clock_start: (std::time::Instant, u64),
     pub(in crate::node) expiry_first_seen: Mutex<HashMap<EventId, std::time::Instant>>,
     pub(in crate::node) received_expiry_schedule:
@@ -1357,6 +1361,7 @@ impl Node {
         ));
         let mut node = Self {
             storage,
+            local_history_policy: Default::default(),
             expiry_clock_start: (std::time::Instant::now(), now_millis()),
             expiry_first_seen: Mutex::new(HashMap::new()),
             received_expiry_schedule: Mutex::new(None),

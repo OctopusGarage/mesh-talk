@@ -658,6 +658,7 @@ function receptionRows(key: string, rows: HistoryItem[]) {
   return rows.map((row) => ({
     id: row.id,
     fileMessageAliases: row.file_message_aliases,
+    wallClock: row.wall_clock,
     expiresAtMs: row.expires_at_ms,
     suppressed: row.recalled,
     fromMe: row.from_me,

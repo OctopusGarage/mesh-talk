@@ -152,6 +152,7 @@ pub(crate) fn spawn_node_runtime<R: tauri::Runtime>(
         .await
         {
             Ok(runtime) => {
+                relay_settings.install_history(&runtime.handle());
                 // The conservative default remains effective if startup loses
                 // its session, settings revision, or unlocked authority.
                 let _ = crate::settings::prepare_origin_for_publication(

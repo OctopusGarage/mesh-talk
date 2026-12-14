@@ -4402,6 +4402,11 @@ async fn delete_clear_and_prune_erase_local_history() {
             bob_msg_id,
         )
         .unwrap();
+    // Hide before pruning, including search, then preserve that cutoff when turning off the timer.
+    node.set_local_history_policy(node.expiry_now() - 1500, 0);
+    assert!(node.search("old from bob").unwrap().is_empty());
+    node.set_local_history_policy(0, 1500);
+    assert_eq!(node.dm_history(&bob.public(), 10).unwrap().len(), 1);
     assert_eq!(node.prune_older_than(1500).unwrap(), 1); // only the t=1000 one
     let hist = node.dm_history(&bob.public(), 10).unwrap();
     assert_eq!(hist.len(), 1);

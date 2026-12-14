@@ -74,6 +74,7 @@ function valid(value: unknown): value is ReceptionSnapshot {
         return false;
       if (
         (row.suppressed !== undefined && typeof row.suppressed !== "boolean") ||
+        (row.wallClock !== undefined && !Number.isFinite(row.wallClock)) ||
         (row.expiresAtMs !== undefined && !Number.isFinite(row.expiresAtMs)) ||
         (row.receivedVia !== undefined &&
           (typeof row.receivedVia !== "string" ||

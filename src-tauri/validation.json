@@ -1113,6 +1113,10 @@
         "guide": "docs/settings.md",
         "invariants": [
           {
+            "name": "Send duration and the selected built-in or imported message sound stay local to this account. A longer retention window preserves the previously hidden boundary across restart.",
+            "reference": "docs/settings.md#retention-and-backup"
+          },
+          {
             "name": "Chat reading preferences retain legacy defaults and survive restart for their local account without publishing linked-device preferences or restarting runtime policies.",
             "reference": "docs/settings.md"
           }

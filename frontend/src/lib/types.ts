@@ -453,6 +453,11 @@ export interface AppSettings extends Partial<ChatLayout> {
   last_user: string | null;
   /** Keep chat history for at most this many days (0 = forever); older messages are erased. */
   retention_days: number;
+  retention_seconds?: number;
+  hidden_through_ms?: number;
+  conversation_expiry?: Record<string, number>;
+  message_sound?: boolean;
+  message_tone?: string;
   /** Voice/video calls (experimental, 1:1, LAN-only). Default off; opt-in via Settings. */
   calls_enabled: boolean;
   voice_relay?: VoiceRelay;
@@ -571,6 +576,7 @@ export interface FavoriteInfo {
 // --- Tauri events (src-tauri/src/events.rs) ---
 
 export interface DmReceivedEvent {
+  authored_at?: number;
   received_via?: ReceivedVia;
   protection?: MessageProtection | null;
   /** Logical account message ID, matching history; legacy hosts may omit it. */

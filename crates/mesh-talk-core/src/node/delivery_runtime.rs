@@ -2109,6 +2109,7 @@ impl Node {
                         .map_or_else(|| sender.user_id(), |proof| proof.name);
                     if !self.certified_sibling(&sender) {
                         let _ = self.incoming.send(ReceivedDm {
+                            authored_at: entry.wall_clock,
                             received_via: self.reception_effects.received_via(
                                 entry.conversation,
                                 envelope
