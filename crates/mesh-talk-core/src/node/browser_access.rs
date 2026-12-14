@@ -15,6 +15,7 @@ struct Grants {
 pub struct BrowserAccess {
     grants: tokio::sync::RwLock<Grants>,
     node: Arc<Node>,
+    last_warning: Mutex<Option<Instant>>,
     challenges: Mutex<HashMap<[u8; 32], Instant>>,
 }
 
@@ -35,6 +36,7 @@ impl BrowserAccess {
         Ok(Self {
             node,
             grants: tokio::sync::RwLock::new(Grants { file, devices }),
+            last_warning: Mutex::default(),
             challenges: Mutex::default(),
         })
     }
@@ -317,16 +319,37 @@ impl BrowserAccess {
                 .ok_or(NodeError::UnknownPeer(target_id))
         }
     }
+
+    pub(crate) fn submission_busy(error: &super::NodeError) -> bool {
+        matches!(error, super::NodeError::Session(super::session::SessionError::Transport(e))
+            if super::session_pool::local_capacity_busy(e))
+    }
+
+    pub(crate) fn warn_submission(&self, reason: &'static str, status: u16) {
+        let mut last = self.last_warning.lock().expect("phone warning");
+        if last.is_none_or(|at| at.elapsed() >= Duration::from_secs(10)) {
+            *last = Some(Instant::now());
+            drop(last);
+            log::warn!(target: "mesh_talk::delivery", "phone submission failed reason={reason} status={status}");
+        }
+    }
+
     async fn exchange(
         &self,
         peer: crate::discovery::PeerRecord,
         method: &[u8],
         request: &impl serde::Serialize,
     ) -> Result<Vec<u8>, super::NodeError> {
+        use super::session_pool::AuthenticationAdmission;
         use super::{NodeError, session::SessionError};
+        let admission = if method == SUBMIT {
+            AuthenticationAdmission::PhoneSubmit
+        } else {
+            AuthenticationAdmission::Backpressure
+        };
         let mut channel = self
             .node
-            .privacy_dial(peer.addr, &peer.public)
+            .privacy_dial_with_admission(peer.addr, &peer.public, admission)
             .await
             .map_err(|e| NodeError::Session(SessionError::Transport(e)))?;
         // Discovery and account authority may change while the handshake is pending.

@@ -3069,7 +3069,10 @@ At startup the logger attempts to remove its own volumes older than seven days.
 Failed file logger initialization emits a fixed stderr diagnostic. A renderer
 boundary failure and a synchronous sync-refresh listener exception each emit one
 fixed category per desktop process. Refresh exceptions carry no event payload,
-owner or stack. Other subscribers still receive the event.
+owner or stack. Other subscribers still receive the event. Each phone gateway
+limits failed submission warnings to one per ten seconds. Only the HTTP status
+and a fixed failure category are recorded. No addresses, identities, payloads
+or error strings are included.
 
 Diagnostics reads up to 64 KiB across the newest volumes on a blocking worker.
 Show and Copy expose raw process-wide text, potentially including earlier sessions.

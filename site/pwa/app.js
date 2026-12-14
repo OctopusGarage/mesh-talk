@@ -164,6 +164,13 @@ function gatewayProblem({ path, status }) {
       ) + suffix
     );
   if (sending || path === "/v1/pull") {
+    if (status === 503)
+      return (
+        t(
+          "Your computer is busy. Retry in a moment.",
+          "电脑正忙，请稍后重试。",
+        ) + suffix
+      );
     if (status === 502)
       return (
         t(

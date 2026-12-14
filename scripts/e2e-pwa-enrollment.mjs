@@ -932,6 +932,7 @@ try {
   await page.getByText(/No response from contact.*502/).waitFor();
   assert.deepEqual(await pending(), second);
   for (const [code, message] of [
+    [503, /computer is busy.*503/],
     [504, /timed out waiting.*504/],
     [403, /contact permissions.*403/],
   ]) {

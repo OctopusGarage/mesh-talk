@@ -143,7 +143,10 @@ The personal feed helps people share updates with selected contacts. The [forum]
 
 ## Mobile PWA and paired communication nodes
 
-**Status:** Available for development testing on Cloudflare. The first milestone
+**Status:** Development preview on Cloudflare. Compatibility with unmodified
+desktop recipients remains open. The current direct path requires a browser
+exchange on the recipient and cannot complete this exchange with 0.4.8.
+The first milestone
 covers phone enrollment through a same-account node, two-way text DMs, offline
 queueing and optional post-office custody. See the [pairing steps](help/topics/link-devices.md#pair-a-phone-with-the-browser-gateway-preview)
 and [public office setup](post-office-federation.md). The development PWA and
@@ -175,6 +178,26 @@ choose whether failover may send traffic through the public service.
 | Same-account desktop | Connect by LAN DNS without UDP discovery. Forward to reachable mesh peers while the desktop is online. |
 | Reachable post office | Enable browser access explicitly. Accept opaque mail under the existing custody policy while the user's desktop is offline. |
 | Cloudflare public post office | Provide a stable public HTTPS endpoint, an independent node identity and a durable mailbox. Accept custody while the user's devices and native peers are offline, then exchange mail when a permitted route returns. |
+
+### Compatibility with ordinary desktop recipients
+
+The phone chooses an account from its paired account's contacts. Live device
+announcements can help the native node choose a route. Losing an announcement
+must not remove a conversation or make a recipient upgrade a prerequisite.
+Keep browser authentication and HTTP at the chosen entry node.
+
+For the same-account desktop, reuse native account DM enqueue, delivery,
+receipts and authorized conversation history. Bind a stable phone request ID
+to the logical message across retries and lost responses. The trusted paired
+desktop is an endpoint of its own account. Never grant this role to an office.
+Both LAN and public offices retain opaque mail. An office must support custody
+without the sender's desktop. Test delivery through an existing native mailbox
+with that desktop still off, separately from delayed forwarding on its return.
+
+Require an unmodified 0.4.8 recipient for the compatibility check. Verify
+one phone message in the ordinary account conversation, a reply from the
+standard composer, retry without duplicates, and no recipient-side pairing,
+phone protocol or configuration changes. Distinguish custody from delivery.
 
 ### Public service and custody
 

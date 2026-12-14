@@ -3925,10 +3925,13 @@ outbound sockets use `TCP_NODELAY` and best-effort TCP keepalive; application
 deadlines remain authoritative for liveness.
 
 Outbound TCP admission queues incoming mailbox drains and encrypted downloads
-that fit one storage batch separately from other dials. Only the head of each
-FIFO waits on the shared socket permits. The two-second capacity deadline
-includes queueing. The turn ends on admission, cancellation or timeout, while
-the socket retains both permits for its full lifetime. Neither queue reserves
+that fit one storage batch separately from other dials. Authenticated phone
+submissions have a third FIFO. Background phone polls stay in the ordinary
+queue. Only each head waits on shared socket permits. Capacity deadlines
+include queueing and allow two seconds normally or six seconds for phone
+submission within its existing twelve-second gateway deadline. The turn
+ends on admission, cancellation or timeout, while the socket retains both
+permits for its full lifetime. No queue reserves
 capacity while idle. The throttled timeout total includes a receive subtotal.
 Local capacity failures leave relay health unchanged and the operation's
 existing retry schedule remains responsible for progress.

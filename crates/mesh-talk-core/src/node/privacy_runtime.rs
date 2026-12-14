@@ -1749,7 +1749,7 @@ impl Node {
                     });
                     let authentication_key = self.peer_endpoint_key(candidate, expected);
                     let _authentication = match (admission, priority) {
-                        (super::session_pool::AuthenticationAdmission::RouteProgress | super::session_pool::AuthenticationAdmission::RecipientDelivery, _) => {
+                        (super::session_pool::AuthenticationAdmission::PhoneSubmit | super::session_pool::AuthenticationAdmission::RouteProgress | super::session_pool::AuthenticationAdmission::RecipientDelivery, _) => {
                             self.sessions.authentication_admission_with_policy(
                                 authentication_key.clone(), priority, admission,
                             ).await?
@@ -1794,6 +1794,8 @@ impl Node {
                         self.sessions.watch_outbound().await?
                     } else if matches!(admission, super::session_pool::AuthenticationAdmission::Receive) {
                         self.sessions.receive_outbound().await?
+                    } else if matches!(admission, super::session_pool::AuthenticationAdmission::PhoneSubmit) {
+                        self.sessions.phone_outbound().await?
                     } else {
                         self.sessions.outbound().await?
                     };

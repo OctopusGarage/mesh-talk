@@ -134,6 +134,8 @@ pub(in crate::node) enum AuthenticationAdmission {
     RouteProgress,
     /// Direct DM and receipt delivery only uses endpoints with current evidence.
     RecipientDelivery,
+    /// Bounded authenticated phone DM submissions, never background polls.
+    PhoneSubmit,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -177,6 +179,7 @@ impl Drop for ExpiryTask {
 enum TcpQueue {
     Inbound,
     Ordinary,
+    PhoneSubmit,
     Receive,
 }
 
@@ -343,6 +346,7 @@ pub(in crate::node) struct SessionPool {
     total: Arc<Semaphore>,
     outbound: Arc<Semaphore>,
     ordinary_turn: tokio::sync::Mutex<()>,
+    phone_turn: tokio::sync::Mutex<()>,
     receive_turn: tokio::sync::Mutex<()>,
     watches: Arc<Semaphore>,
     conference_controls: Arc<Semaphore>,
@@ -372,6 +376,7 @@ impl Default for SessionPool {
             total: Arc::new(Semaphore::new(MAX_TCP_CONNECTIONS)),
             outbound: Arc::new(Semaphore::new(MAX_DIRECTION_CONNECTIONS)),
             ordinary_turn: Default::default(),
+            phone_turn: Default::default(),
             receive_turn: Default::default(),
             watches: Arc::new(Semaphore::new(MAX_WATCH_CONNECTIONS)),
             conference_controls: Arc::new(Semaphore::new(MAX_CONFERENCE_CONTROLS)),
@@ -507,7 +512,9 @@ impl SessionPool {
             AuthenticationAdmission::Backpressure | AuthenticationAdmission::Receive => {
                 CAPACITY_WAIT
             }
-            AuthenticationAdmission::RouteProgress | AuthenticationAdmission::RecipientDelivery => {
+            AuthenticationAdmission::PhoneSubmit
+            | AuthenticationAdmission::RouteProgress
+            | AuthenticationAdmission::RecipientDelivery => {
                 CAPACITY_WAIT + self.authentication_timeout(&key.identity, key.address)
             }
         };
@@ -763,11 +770,18 @@ impl SessionPool {
 
     async fn acquire(&self, queue: TcpQueue) -> Result<Vec<OwnedSemaphorePermit>, TransportError> {
         let waiting_since = Instant::now();
-        tokio::time::timeout(CAPACITY_WAIT, async {
+        // Phone submissions also have a 12s end-to-end gateway deadline.
+        let wait = if matches!(queue, TcpQueue::PhoneSubmit) {
+            Duration::from_secs(6)
+        } else {
+            CAPACITY_WAIT
+        };
+        tokio::time::timeout(wait, async {
             // Only each FIFO's head joins the physical permit queues. A burst
-            // cannot bury the other class, and neither class reserves an idle
+            // cannot bury another class, and no class reserves an idle
             // socket. Drop the turn before dialing, including on cancellation.
             let (direction, _turn) = match queue {
+                TcpQueue::PhoneSubmit => (&self.outbound, Some(self.phone_turn.lock().await)),
                 TcpQueue::Receive => (&self.outbound, Some(self.receive_turn.lock().await)),
                 TcpQueue::Ordinary => (&self.outbound, Some(self.ordinary_turn.lock().await)),
                 TcpQueue::Inbound => (&self.inbound, None),
@@ -817,6 +831,12 @@ impl SessionPool {
         &self,
     ) -> Result<Vec<OwnedSemaphorePermit>, TransportError> {
         self.acquire(TcpQueue::Ordinary).await
+    }
+
+    pub(in crate::node) async fn phone_outbound(
+        &self,
+    ) -> Result<Vec<OwnedSemaphorePermit>, TransportError> {
+        self.acquire(TcpQueue::PhoneSubmit).await
     }
 
     pub(in crate::node) async fn receive_outbound(
@@ -1875,6 +1895,46 @@ mod tests {
         );
         let mut independent_pool = CapacityDiagnostics::default();
         assert_eq!(independent_pool.timed_out(now, false), Some((1, 0)));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn phone_submit_shares_capacity_without_waiting_behind_the_ordinary_backlog() {
+        let pool = SessionPool::default();
+        let mut active = (0..MAX_DIRECTION_CONNECTIONS)
+            .map(|_| pool.try_outbound().unwrap())
+            .collect::<Vec<_>>();
+        let mut first = Box::pin(pool.outbound());
+        let mut backlog = Box::pin(pool.outbound());
+        let mut receive = Box::pin(pool.receive_outbound());
+        let mut send = Box::pin(pool.phone_outbound());
+        for request in [&mut first, &mut backlog] {
+            assert!(futures_util::poll!(request).is_pending());
+        }
+        assert!(futures_util::poll!(&mut receive).is_pending());
+        assert!(futures_util::poll!(&mut send).is_pending());
+        drop(active.pop().unwrap());
+        let permit = first.await.unwrap();
+        assert!(futures_util::poll!(&mut backlog).is_pending());
+        drop(permit);
+        let permit = receive.await.unwrap();
+        assert!(futures_util::poll!(&mut send).is_pending());
+        drop(permit);
+        let permit = send.await.unwrap();
+        assert!(futures_util::poll!(&mut backlog).is_pending());
+        drop(permit);
+        active.push(backlog.await.unwrap());
+        let mut cancelled = Box::pin(pool.phone_outbound());
+        assert!(futures_util::poll!(&mut cancelled).is_pending());
+        drop(cancelled);
+        let busy = pool.phone_outbound().await.unwrap_err();
+        assert!(local_capacity_busy(&busy));
+        assert!(crate::node::BrowserAccess::submission_busy(
+            &crate::node::NodeError::Session(super::super::session::SessionError::Transport(busy))
+        ));
+        drop(active);
+        drop(pool.phone_outbound().await.unwrap());
+        assert_eq!(pool.total.available_permits(), MAX_TCP_CONNECTIONS);
+        assert_eq!(pool.outbound.available_permits(), MAX_DIRECTION_CONNECTIONS);
     }
 
     #[tokio::test(start_paused = true)]

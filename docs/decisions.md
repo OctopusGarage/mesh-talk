@@ -910,9 +910,16 @@ unknown or malformed body gets a placeholder only after the browser verifies
 the event, opens the ratchet and checks the account route. This lets later
 replies arrive without exposing restricted content or fetching artwork.
 
+The following preview exchange requires a browser-aware recipient. It does
+not meet [ordinary desktop compatibility](roadmap.md#compatibility-with-ordinary-desktop-recipients).
+Keep phone-specific operations at the access node for that milestone.
+
 A linked browser signs and encrypts device-addressed events before HTTPS
 submission. Its same-account node verifies enrollment and forwards the signed
-event over the recipient's pinned native connection. A signed phone identity
+event over the recipient's pinned native connection. Give authenticated
+submissions a separate [TCP admission turn](network-design-reference.md#8-resource-budgets-compatibility-and-performance)
+so background work cannot fill the queue ahead of a phone send. Local capacity
+exhaustion returns 503 and preserves the original signed event for retry. A signed phone identity
 with port zero records an account destination without advertising a dialable
 endpoint. Account replies encrypt a separate copy for that phone. The phone
 pulls replies in author-sequence order and commits its cursor with its ratchet

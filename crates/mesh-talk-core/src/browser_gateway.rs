@@ -108,6 +108,20 @@ struct Submission {
     event: String,
     signature: String,
 }
+fn submission_status(error: Option<&crate::node::NodeError>) -> (StatusCode, &'static str) {
+    use crate::node::NodeError;
+    match error {
+        None => (StatusCode::GATEWAY_TIMEOUT, "deadline"),
+        Some(NodeError::Authorization(_)) => (StatusCode::FORBIDDEN, "authorization"),
+        Some(NodeError::UnknownPeer(_)) => (StatusCode::NOT_FOUND, "no_route"),
+        Some(e) if BrowserAccess::submission_busy(e) => {
+            (StatusCode::SERVICE_UNAVAILABLE, "local_capacity")
+        }
+        Some(NodeError::Session(_)) => (StatusCode::BAD_GATEWAY, "transport"),
+        _ => (StatusCode::BAD_GATEWAY, "exchange"),
+    }
+}
+
 async fn submit(
     State(access): State<Arc<BrowserAccess>>,
     Json(req): Json<Submission>,
@@ -117,16 +131,18 @@ async fn submit(
     hex::decode_to_slice(req.target, &mut target).map_err(|_| StatusCode::BAD_REQUEST)?;
     hex::decode_to_slice(req.signature, &mut signature).map_err(|_| StatusCode::BAD_REQUEST)?;
     let event = hex::decode(req.event).map_err(|_| StatusCode::BAD_REQUEST)?;
+    let failed = |error: Option<&crate::node::NodeError>| {
+        let (status, reason) = submission_status(error);
+        access.warn_submission(reason, status.as_u16());
+        status
+    };
     let receipt = tokio::time::timeout(
         std::time::Duration::from_secs(12),
         access.submit(req.author, req.nonce, target, &event, signature),
     )
     .await
-    .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
-    .map_err(|error| match error {
-        crate::node::NodeError::Authorization(_) => StatusCode::FORBIDDEN,
-        _ => StatusCode::BAD_GATEWAY,
-    })?;
+    .map_err(|_| failed(None))?
+    .map_err(|error| failed(Some(&error)))?;
     Ok(Json(hex::encode(receipt)))
 }
 
@@ -322,6 +338,20 @@ impl NodeRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn submission_failure_keeps_authorization_route_and_timeout_distinct() {
+        use crate::node::NodeError;
+        assert_eq!(submission_status(None).0, StatusCode::GATEWAY_TIMEOUT);
+        assert_eq!(
+            submission_status(Some(&NodeError::Authorization("denied".into()))).0,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            submission_status(Some(&NodeError::UnknownPeer("offline".into()))).0,
+            StatusCode::NOT_FOUND
+        );
+    }
 
     #[tokio::test]
     async fn phone_gateway_follows_desktop_installation_and_shutdown() {
