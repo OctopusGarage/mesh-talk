@@ -224,7 +224,9 @@ workflow and its time to rerun even when the final attempt succeeds. Use the
 time to green. The [CI maintenance guide](ci-maintenance.md) owns failure triage.
 
 Allow one targeted PR retry when GitHub confirms a lost runner during Linux
-archive production and the dependent tests never started. Keep main and
+archive production and the dependent tests never started. Also allow a confirmed
+macOS Host allocation failure when all archive lanes passed and only their
+collector rejected the missing Host. Keep main and
 completed test failures outside this recovery path.
 
 ## Separate macOS dependency caches by compilation profile

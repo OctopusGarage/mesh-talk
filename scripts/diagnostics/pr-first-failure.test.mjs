@@ -214,3 +214,24 @@ test("Linux archive loss requires skipped consumers and only their upstream guar
       ? { ...s, name: "Prepare and verify Linux native crash evidence" } : s) }, ...jobs.slice(1)],
   ]) assert.equal(inspect(invalid, [lost]).rerunJob, undefined);
 });
+
+test("macOS Host allocation loss requires all archive peers and only the upstream guard failure", () => {
+  const host = { ...allocation, name: "macOS native Host", labels: ["macos-latest"] };
+  const peers = ["scope", "macOS remaining archive",
+    ...macShards.map(i => `macOS remaining tests (${i}/${macShards.length})`)]
+    .map((name, i) => ({ ...allocation, id: 70 + i, name, conclusion: "success" }));
+  const guard = { ...allocation, id: 61, name: "checks (macos-latest)", conclusion: "failure",
+    steps: [{ name: "Require every actual macOS lane before collection", conclusion: "failure" }] };
+  const notes = [annotation, { annotation_level: "notice", message: "macOS arm64 capacity constraints" }];
+  const jobs = [host, ...peers, guard];
+  assert.equal(inspect(jobs, notes).rerunJob, host.id);
+  assert.equal(inspect(jobs, notes.slice(1)).rerunJob, undefined);
+  for (const invalid of [
+    [host, ...peers],
+    [host, ...peers.slice(0, -1), guard],
+    [host, ...peers, { ...guard, steps: [{ name: "Upload coverage", conclusion: "failure" }] }],
+    [{ ...host, runner_id: 1 }, ...peers, guard],
+    [{ ...host, steps: [{ name: "Test + coverage (macOS)", conclusion: "failure" }] }, ...peers, guard],
+    [...jobs, { ...guard, id: 90, name: "Linux static quality checks" }],
+  ]) assert.equal(inspect(invalid, notes).rerunJob, undefined);
+});

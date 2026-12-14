@@ -31,7 +31,10 @@ not be hidden by silently falling back to older successful output. Full inventor
 and upstream-success requirements still apply after a partial rerun.
 The PR first-failure workflow inspects completed first attempts of CI and
 Sanitizers from this repository. Runner allocation failures remain eligible under
-the existing platform rules. Windows workspace shards, the Linux native archive
+the existing platform rules. For an unallocated macOS native Host require
+successful scope, archive and all four shards, with only the macOS collector
+failing at its upstream guard. A capacity notice alone is insufficient.
+Windows workspace shards, the Linux native archive
 producer and the ASan archive producer also qualify for one targeted retry
 after a hosted runner disconnect.
 Require the exact provider annotation, the expected unfinished step, and no

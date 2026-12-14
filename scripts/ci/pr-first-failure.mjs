@@ -61,6 +61,11 @@ function recoveryEvidence(run, job, jobs, other) {
     if (interrupted(job, "ubuntu-latest", "Compile and seal the ASan core archive once")) return disconnectMessage;
     return;
   }
+  if (job.name === "macOS native Host") {
+    if (unallocated && unique("scope", "success") && other.length === 1 &&
+        isDependentGuard(job, other[0], jobs)) return allocationMessage;
+    return;
+  }
   if (job.name === "Linux native archive producer") {
     // Before archive publication GitHub reports the unexpanded matrix as one
     // skipped job. Any actual consumer execution excludes producer recovery.
@@ -87,7 +92,7 @@ function recoveryEvidence(run, job, jobs, other) {
 }
 
 function isDependentGuard(lost, collector, jobs) {
-  const mac = lost.name.startsWith("macOS remaining");
+  const mac = lost.name.startsWith("macOS ");
   const expectedCollector = mac ? "checks (macos-latest)" : "checks (ubuntu-latest)";
   const guard = `Require every actual ${mac ? "macOS" : "Linux"} lane before collection`;
   if (collector.name !== expectedCollector || !failedOnlyAt(collector, guard)) return false;
