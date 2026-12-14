@@ -14,7 +14,12 @@ import {
 import { checkOffice } from "./office.js";
 import { federatedMailbox } from "./mailbox.js";
 import { hex, unhex } from "./wire.js";
-import { findRecipient, listContacts, gatewayChallenge } from "./recipient.js";
+import {
+  GatewayError,
+  findRecipient,
+  listContacts,
+  gatewayChallenge,
+} from "./recipient.js";
 import { enroll } from "./enroll.js";
 import { deviceId, loadDevice, savedBinding } from "./device.js";
 
@@ -148,7 +153,40 @@ function connection() {
       : t("End-to-end encrypted", "端到端加密")
     : t("Offline · messages stay here", "离线 · 消息保存在本机");
 }
+function gatewayProblem({ path, status }) {
+  const sending = path === "/v1/submit";
+  const suffix = " (" + status + ")";
+  if (status === 403)
+    return (
+      t(
+        "Check phone and contact permissions on your computer.",
+        "请在电脑上检查手机授权和联系人权限。",
+      ) + suffix
+    );
+  if (sending || path === "/v1/pull") {
+    if (status === 502)
+      return (
+        t(
+          "No response from contact. Check they’re online and using a phone-compatible version.",
+          "未收到对方响应，请确认对方在线且版本支持手机消息。",
+        ) + suffix
+      );
+    if (status === 504)
+      return (
+        t(
+          "Your computer timed out waiting for a response. Try again shortly.",
+          "电脑等待响应超时，请稍后重试。",
+        ) + suffix
+      );
+  }
+  return (
+    t("Your computer couldn’t process this request.", "电脑未能处理请求。") +
+    suffix
+  );
+}
+
 function describe(error, office = false) {
+  if (error instanceof GatewayError) return gatewayProblem(error);
   const reason = error.message;
   if (office && (error instanceof TypeError || error.name === "TimeoutError"))
     return t(
@@ -183,7 +221,6 @@ function describe(error, office = false) {
         "请更新电脑上的 Mesh Talk 以加载联系人。",
       "Device unavailable through this gateway":
         "暂时找不到对方。请确认对方在线，然后刷新联系人。",
-      "Gateway declined the request": "电脑拒绝了请求，请检查授权或重新连接。",
       "Invalid recipient delivery receipt":
         "无法验证送达回执，消息仍保存在本机。",
       "Invalid reply signature": "回复签名无效，未显示该消息。",

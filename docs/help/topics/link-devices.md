@@ -254,6 +254,12 @@ need a device ID or another invitation to switch chats. The phone checks the
 signed device and account again when you select a name. Check the name and
 account in **Connection details**.
 
+Linking connects the phone to your computer. A visible contact may still
+use a version that cannot receive phone messages. For direct delivery, keep
+both computers online with builds that support phone messages. If the phone
+shows 502 or 504, check the recipient’s version and connection, then tap
+**Retry** on the saved message. For 403, check phone and contact permissions.
+
 Type a message and tap **Send**. The phone saves the encrypted event and
 session together before forwarding. Up to 256 pending messages survive a
 reload. **Retry** reuses the same signed event. **Delivered** requires a

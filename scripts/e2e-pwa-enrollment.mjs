@@ -268,6 +268,7 @@ try {
     await damaged.close();
   }
   let upstreamPort;
+  let submitStatus = 0;
   let httpUnavailable = false;
   let challengeStatus = 0;
   let enrollRequests = 0;
@@ -293,6 +294,12 @@ try {
         req.method === "POST"
       ) {
         res.writeHead(404, { "Access-Control-Allow-Origin": origin }).end();
+        return;
+      }
+      if (submitStatus && req.url === "/v1/submit" && req.method === "POST") {
+        res
+          .writeHead(submitStatus, { "Access-Control-Allow-Origin": origin })
+          .end();
         return;
       }
       if (httpUnavailable) {
@@ -920,8 +927,22 @@ try {
   await page.reload();
   await page.locator("#deliver:visible").waitFor();
   assert.deepEqual(await pending(), second);
-  alteredReplies.set("/v1/submit", () => "00".repeat(64));
+  submitStatus = 502;
   await context.setOffline(false);
+  await page.getByText(/No response from contact.*502/).waitFor();
+  assert.deepEqual(await pending(), second);
+  for (const [code, message] of [
+    [504, /timed out waiting.*504/],
+    [403, /contact permissions.*403/],
+  ]) {
+    submitStatus = code;
+    await page.locator("#deliver").click();
+    await page.getByText(message).waitFor();
+    assert.deepEqual(await pending(), second);
+  }
+  submitStatus = 0;
+  alteredReplies.set("/v1/submit", () => "00".repeat(64));
+  await page.locator("#deliver").click();
   await page.getByText(/Invalid recipient delivery receipt/).waitFor();
   assert.deepEqual(await pending(), second);
   alteredReplies.delete("/v1/submit");
@@ -1077,9 +1098,7 @@ try {
   if (await page.locator("#chat").isVisible())
     await page.locator("#return").click();
   else await page.locator("#reload-contacts").click();
-  await page
-    .getByText("Gateway declined the request", { exact: true })
-    .waitFor();
+  await page.getByText(/contact permissions.*403/).waitFor();
   assert.deepEqual(errors, []);
   console.log(
     "Passed durable message queue, cross-origin HTTPS enrollment, denied proof, lost response recovery, single use, signed native recipient discovery, two-way native DM delivery, retry after a forged receipt, and offline reload.",

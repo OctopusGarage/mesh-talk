@@ -94,6 +94,14 @@ export async function verifyRecipient(record, expected) {
   };
 }
 
+export class GatewayError extends Error {
+  constructor(path, status) {
+    super("Gateway HTTP " + status);
+    this.path = path;
+    this.status = status;
+  }
+}
+
 async function post(gateway, path, body) {
   const response = await contact(new URL(path, gateway), {
     method: "POST",
@@ -110,7 +118,7 @@ async function post(gateway, path, body) {
     throw Error("Update Mesh Talk on your computer to load contacts.");
   if (response.status === 404)
     throw new Error("Device unavailable through this gateway");
-  if (!response.ok) throw new Error("Gateway declined the request");
+  if (!response.ok) throw new GatewayError(path, response.status);
   return response.json();
 }
 
