@@ -165,3 +165,40 @@ it.each(["camera", "microphone"] as const)(
     expect(f.start).not.toHaveBeenCalled();
   },
 );
+
+it("selects the audio input paired with the active camera", async () => {
+  const f = setup();
+  Object.assign(f.camera, {
+    label: "Phone iPhone",
+    getSettings: () => ({ groupId: "phone" }),
+  });
+  Object.assign(navigator.mediaDevices, {
+    enumerateDevices: async () => [
+      { kind: "audioinput", label: "Mac", deviceId: "mac" },
+      {
+        kind: "audioinput",
+        label: "iPhone",
+        groupId: "phone",
+        deviceId: "phone-mic",
+      },
+    ],
+  });
+  const result = f.record();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(f.request).toHaveBeenCalledWith({
+    audio: { deviceId: { exact: "phone-mic" } },
+  });
+  f.controller.abort();
+  expect(await result).toBeNull();
+});
+it("refuses to record a distant default mic when the phone mic cannot be identified", async () => {
+  const f = setup();
+  Object.assign(f.camera, { label: "iPhone Camera" });
+  Object.assign(navigator.mediaDevices, {
+    enumerateDevices: async () => [
+      { kind: "audioinput", label: "Mac", deviceId: "mac" },
+    ],
+  });
+  await expect(f.record()).rejects.toMatchObject({ name: "NotFoundError" });
+  expect(f.request).not.toHaveBeenCalled();
+});

@@ -584,3 +584,29 @@ it.each(["success", "error"])(
     ).toBeNull();
   },
 );
+
+it("cancels the three second shutter and waits the full ten seconds on retry", async () => {
+  await render();
+  const video = document.querySelector("video")!;
+  Object.defineProperties(video, {
+    videoWidth: { value: 1280 },
+    videoHeight: { value: 720 },
+  });
+  await act(async () => video.dispatchEvent(new Event("loadeddata")));
+  vi.useFakeTimers();
+  try {
+    await click("camera-delay");
+    await click("camera-shutter");
+    await act(async () => vi.advanceTimersByTime(2000));
+    await click("camera-countdown");
+    await click("camera-delay");
+    await click("camera-shutter");
+    await act(async () => vi.advanceTimersByTime(9800));
+    expect(stop).not.toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTime(200));
+    expect(stop).toHaveBeenCalledOnce();
+    expect(confirm).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});

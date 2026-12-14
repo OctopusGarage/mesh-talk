@@ -127,6 +127,13 @@ fn validate_batch(
     Ok(paths)
 }
 
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+pub(crate) enum MediaChoice {
+    Files(Option<Vec<String>>),
+    Phone(&'static str),
+}
+
 #[tauri::command]
 pub(crate) async fn pick_mac_media(
     window: tauri::WebviewWindow,
@@ -136,14 +143,14 @@ pub(crate) async fn pick_mac_media(
     id: String,
     images_only: bool,
     labels: HashMap<String, String>,
-) -> Result<Option<Vec<String>>, CommandError> {
+) -> Result<MediaChoice, CommandError> {
     let mut lock = session.app_lock().subscribe_authorization()?;
     let mut account = session.session().subscribe_changes();
     let admission = RuntimeAdmission::capture(&session, &state, &owner)?;
     let revision = session.app_lock().authorization_revision()?;
     if id.len() != 36
         || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
-        || labels.len() > 24
+        || labels.len() > 26
         || labels.values().any(|s| s.len() > 512)
     {
         return Err(invalid());
@@ -196,6 +203,11 @@ pub(crate) async fn pick_mac_media(
     };
     admission
         .blocking_at_commit(move |runtime, admission, _| {
+            if result == "phone" {
+                return admission.checked_at_lock_revision(runtime, revision, || {
+                    Ok(MediaChoice::Phone("phone"))
+                });
+            }
             let names: Option<Vec<String>> =
                 serde_json::from_str(&result).map_err(|_| invalid())?;
             let paths = names
@@ -205,7 +217,7 @@ pub(crate) async fn pick_mac_media(
                 if paths.as_ref().is_some_and(|p| !p.is_empty()) {
                     let _ = dir.keep();
                 }
-                Ok(paths)
+                Ok(MediaChoice::Files(paths))
             })
         })
         .await

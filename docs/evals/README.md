@@ -169,6 +169,19 @@ xcrun clang -fobjc-arc -fblocks -Wno-deprecated-declarations src-tauri/macos/Med
 tmp/picker-tests
 ```
 
+For phone library selection, use `--case MT-ATTACH-010`. Check the library
+batch screenshots and the unselected Mac picker (`tmp/phone-picker-*.png`)
+with the UI rubric. Verify phone permission prompts and mixed HEIC/MOV
+selection on devices separately.
+
+For phone capture, use `--case MT-ATTACH-009` with the attachment suite.
+Run `cd frontend && npx playwright test e2e/phone-capture.spec.ts` first.
+Use the photo, review, recording and landscape screenshots from the retake
+case with the [UI rubric](prompts/ui-ux-review.md). Do not submit real pairing
+codes, personal media or credentials. The two-page test exercises real WebRTC
+with synthetic sources and mocked IPC. Separately check Safari pairing over
+Wi-Fi, microphone location, interruption, lock and native recipient playback.
+
 ## Group reception
 
 The [group reception suite](group-reception-ai-eval-suite.json) reviews causal

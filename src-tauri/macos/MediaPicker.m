@@ -82,6 +82,43 @@ static NSColor *themeColor(NSString *value, NSColor *fallback) {
                     brightness:brightness
                          alpha:1];
 }
+// AppKit routes Continuity Camera service results back to this exact sheet.
+@interface MTPhotoServiceButton : NSButton <NSServicesMenuRequestor>
+@property(nonatomic, copy) BOOL (^receive)(NSData *);
+@end
+@implementation MTPhotoServiceButton
+- (BOOL)acceptsFirstResponder {
+  return YES;
+}
+- (id)validRequestorForSendType:(NSPasteboardType)sendType
+                     returnType:(NSPasteboardType)returnType {
+  if (!sendType && returnType && self.receive && !self.hidden &&
+      [NSImage.imageTypes containsObject:returnType])
+    return self;
+  return [super validRequestorForSendType:sendType returnType:returnType];
+}
+- (BOOL)readSelectionFromPasteboard:(NSPasteboard *)board {
+  if (!self.receive || self.hidden)
+    return NO;
+  NSPasteboardType type = [board availableTypeFromArray:@[
+    @"public.jpeg", NSPasteboardTypePNG, @"public.heic", NSPasteboardTypeTIFF
+  ]];
+  NSData *data = type ? [board dataForType:type] : nil;
+  return data.length && data.length <= 64ULL * 1024 * 1024 &&
+         self.receive(data);
+}
+- (void)showService:(id)sender {
+  if (!self.window || !NSApp.currentEvent)
+    return;
+  [self.window makeFirstResponder:self];
+  NSMenu *menu = [NSMenu new];
+  NSMenuItem *item = [menu addItemWithTitle:self.toolTip
+                                     action:nil
+                              keyEquivalent:@""];
+  item.identifier = NSMenuItemImportFromDeviceIdentifier;
+  [NSMenu popUpContextMenu:menu withEvent:NSApp.currentEvent forView:self];
+}
+@end
 @interface MTPickerSurface : NSView
 @property(nonatomic) NSColor *fill;
 @end
@@ -256,7 +293,9 @@ API_AVAILABLE(macos(10.15))
 @property(nonatomic) BOOL imagesOnly;
 @property(nonatomic) NSMenuItem *compatible, *motion;
 @property(nonatomic) NSButton *send, *cancelButton, *localButton,
-    *libraryButton;
+    *libraryButton, *phoneButton;
+@property(nonatomic) MTPhotoServiceButton *service;
+@property(nonatomic) NSData *devicePhoto;
 @property(nonatomic) NSTextField *status;
 @property(nonatomic) NSSegmentedControl *filter;
 @property(nonatomic) NSScrollView *scroll, *strip;
@@ -278,6 +317,8 @@ API_AVAILABLE(macos(10.15))
 static MTMediaPicker *active API_AVAILABLE(macos(10.15));
 @implementation MTMediaPicker
 - (void)retireGrid {
+  self.service.receive = nil;
+  self.service = nil;
   self.generation++;
   [self.loader cancelAllOperations];
   self.assets = nil;
@@ -319,6 +360,10 @@ static MTMediaPicker *active API_AVAILABLE(macos(10.15));
 - (BOOL)windowShouldClose:(NSWindow *)sender {
   [self cancel:nil];
   return NO;
+}
+- (void)phone:(id)sender {
+  if (self.scroll && !self.selection.count)
+    [self finish:@"phone"];
 }
 - (void)local:(id)sender {
   [self finish:@"null"];
@@ -419,7 +464,7 @@ static MTMediaPicker *active API_AVAILABLE(macos(10.15));
           pullsDown:YES];
   NSString *options = self.labels[@"options"];
   menu.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
-  [(NSPopUpButtonCell *)menu.cell setArrowPosition:NSPopUpNoArrow];
+  [(NSPopUpButtonCell *)menu.cell setArrowPosition:NSPopUpArrowAtBottom];
   CGFloat headerEnd = NSMaxX(self.filter.frame);
   if (self.imagesOnly) {
     NSTextField *hint = [NSTextField labelWithString:self.labels[@"single"]];
@@ -436,7 +481,7 @@ static MTMediaPicker *active API_AVAILABLE(macos(10.15));
   CGFloat labelWidth =
       ceil([options sizeWithAttributes:@{NSFontAttributeName : menu.font}]
                .width) +
-      42;
+      55;
   BOOL compact = labelWidth > available;
   [menu addItemWithTitle:compact ? @"" : options];
   if (@available(macOS 11, *)) {
@@ -444,7 +489,7 @@ static MTMediaPicker *active API_AVAILABLE(macos(10.15));
         [NSImage imageWithSystemSymbolName:@"slider.horizontal.3"
                   accessibilityDescription:options];
   }
-  CGFloat menuWidth = compact ? 36 : labelWidth;
+  CGFloat menuWidth = compact ? 48 : labelWidth;
   menu.frame = NSMakeRect(width - 14 - menuWidth, height - 44, menuWidth, 30);
   [menu setAccessibilityLabel:self.labels[@"options"]];
   menu.toolTip = self.labels[@"options"];
@@ -482,8 +527,83 @@ static MTMediaPicker *active API_AVAILABLE(macos(10.15));
     [self.libraryButton
         setFrameOrigin:NSMakePoint(NSMaxX(self.localButton.frame) + 14, 17)];
   }
+  if (@available(macOS 11, *)) {
+    NSButton *phone = [self button:@"phone" action:@selector(phone:)];
+    self.phoneButton = phone;
+    phone.bordered = NO;
+    phone.contentTintColor =
+        themeColor(self.labels[@"accent"], NSColor.controlAccentColor);
+    phone.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
+    phone.toolTip = self.labels[@"phone"];
+    phone.image =
+        [NSImage imageWithSystemSymbolName:@"iphone.radiowaves.left.and.right"
+                  accessibilityDescription:self.labels[@"phone"]] ?:
+        [NSImage imageWithSystemSymbolName:@"iphone"
+                  accessibilityDescription:self.labels[@"phone"]];
+    phone.imagePosition = NSImageLeading;
+    [phone sizeToFit];
+    [phone setFrameOrigin:NSMakePoint(
+        NSMaxX((self.libraryButton ?: self.localButton).frame) + 12, 17)];
+    if (NSMaxX(phone.frame) + 130 > width) {
+      phone.imagePosition = NSImageOnly;
+      [phone setFrameSize:NSMakeSize(32, 24)];
+    }
+    MTPhotoServiceButton *button = [[MTPhotoServiceButton alloc]
+        initWithFrame:NSMakeRect(NSMaxX(phone.frame) + 8, 13, 32, 32)];
+    button.image = [NSImage imageWithSystemSymbolName:@"camera"
+                             accessibilityDescription:self.labels[@"camera"]];
+    button.imagePosition = NSImageOnly;
+    button.bordered = NO;
+    button.toolTip = self.labels[@"camera"];
+    button.target = button;
+    button.action = @selector(showService:);
+    self.service = button;
+    __weak MTMediaPicker *weak = self;
+    button.receive = ^BOOL(NSData *data) {
+      MTMediaPicker *owner = weak;
+      if (!owner.reply || !owner.scroll || owner.selection.count)
+        return NO;
+      NSImage *image = [[NSImage alloc] initWithData:data];
+      if (!image)
+        return NO;
+      owner.devicePhoto = data;
+      [owner retireGrid];
+      [owner page:440 height:360];
+      NSImageView *preview =
+          [[NSImageView alloc] initWithFrame:NSMakeRect(18, 62, 404, 280)];
+      preview.imageScaling = NSImageScaleProportionallyDown;
+      preview.image = image;
+      [owner.sheet.contentView addSubview:preview];
+      owner.send = [owner button:@"send" action:@selector(confirmDevicePhoto:)];
+      [owner.send
+          setFrameOrigin:NSMakePoint(422 - owner.send.frame.size.width, 12)];
+      owner.send.bezelColor =
+          themeColor(owner.labels[@"accent"], NSColor.controlAccentColor);
+      return YES;
+    };
+    [self.sheet.contentView addSubview:button];
+  }
   [self updateSelection];
   [self reload:nil];
+}
+- (void)confirmDevicePhoto:(id)sender {
+  if (!self.reply || !self.devicePhoto)
+    return;
+  NSData *data = self.devicePhoto;
+  self.devicePhoto = nil;
+  NSURL *url = [self destination:@"capture"];
+  [self page:420 height:126];
+  self.status.stringValue = self.labels[@"importing"];
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    NSURL *converted = [data writeToURL:url
+                                options:NSDataWritingWithoutOverwriting
+                                  error:nil]
+                           ? jpeg(url)
+                           : nil;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [self accept:converted original:url];
+    });
+  });
 }
 - (NSUInteger)limit {
   return self.imagesOnly ? 1 : (self.motion.state ? 12 : 24);
@@ -508,6 +628,9 @@ static MTMediaPicker *active API_AVAILABLE(macos(10.15));
                                  12)];
   self.send.enabled = count > 0;
   self.localButton.hidden = self.libraryButton.hidden = count > 0;
+  self.phoneButton.hidden = count > 0;
+  self.service.hidden =
+      count > 0 || NSMaxX(self.service.frame) + 4 > NSMinX(self.send.frame);
   self.strip.hidden = !count;
   if (count) {
     CGFloat left = NSMaxX(self.cancelButton.frame) + 10;
@@ -1076,10 +1199,11 @@ void mesh_pick_media(void *window, const char *options, void *context,
     active = [MTMediaPicker new];
     NSDictionary *labels = config[@"labels"];
     for (NSString *key in @[
-           @"clearHint", @"single",  @"remove",  @"title",   @"compatible",
-           @"motion",    @"recent",  @"options", @"loading", @"restricted",
-           @"empty",     @"cloud",   @"all",     @"photos",  @"videos",
-           @"importing", @"library", @"local",   @"cancel",  @"send"
+           @"phone",      @"camera",     @"clearHint", @"single",  @"remove",  @"title",
+           @"compatible", @"motion",    @"recent",  @"options", @"loading",
+           @"restricted", @"empty",     @"cloud",   @"all",     @"photos",
+           @"videos",     @"importing", @"library", @"local",   @"cancel",
+           @"send"
          ])
       if (!labels[key]) {
         active = nil;

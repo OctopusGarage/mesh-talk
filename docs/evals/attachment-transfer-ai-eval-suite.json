@@ -198,6 +198,75 @@
         "Check consent, fallback to system and local selection, explicit confirmation for the Photos batch, protected media restrictions, temporary path validation and cleanup of late results.",
         "Check that the fixture tests actual production sorting and selection with no foreground window or library permission request. Identify limits of mock evidence and avoid inferring visual quality, iCloud latency or actual device acceptance from source."
       ]
+    },
+    {
+      "id": "MT-ATTACH-009",
+      "name": "Phone capture, return code and conversation-owned submission",
+      "subject_file": "frontend/src/features/chat/phone/PhoneCaptureDialog.tsx",
+      "context_files": [
+        "frontend/src/features/chat/phone/pairing.ts",
+        "frontend/src/features/chat/phone/transfer.ts",
+        "frontend/src/features/chat/phone/mobile.tsx",
+        "frontend/src/features/chat/phone/library.ts",
+        "frontend/src/features/chat/phone/AlbumReview.tsx",
+        "frontend/src/lib/imageDimensions.ts",
+        "frontend/src/features/chat/phone/mobile.css",
+        "frontend/src/features/chat/phone/transfer.test.ts",
+        "frontend/src/store/outgoingIntent.ts",
+        "frontend/src/store/ownership.ts",
+        "frontend/src/store/appLock.ts",
+        "frontend/src/features/chat/attachments/conversationIntake.test.ts",
+        "frontend/src/features/chat/attachments/mediaRecording.ts",
+        "frontend/src/features/chat/attachments/useAttachmentIntake.ts",
+        "frontend/src/store/chat.ts",
+        "frontend/e2e/phone-capture.spec.ts",
+        "frontend/phone/index.html",
+        "docs/help/topics/send-files.md"
+      ],
+      "min_score": 0.9,
+      "scenario": "Pair on a trusted computer. Walk away with the phone, retake, record with sound, stop and send without returning. Inspect cancellation, oversized data, chat changes, lock, lost acknowledgements and protected chats.",
+      "rubric": [
+        "Check two-way pairing, scoped expiry, direct transport, review before transmission, bounded in-flight bytes and duplicate rejection.",
+        "Confirm that the initiating chat and current session still authorize handoff. Distinguish local queue ownership from recipient delivery and avoid silent replay.",
+        "Evaluate mobile controls, recording feedback and retake discoverability. Distinguish headless browser evidence from physical Safari, network reachability, actual audio and native playback."
+      ]
+    },
+    {
+      "id": "MT-ATTACH-010",
+      "name": "Phone library consent and ordered desktop selection",
+      "subject_file": "frontend/src/features/chat/phone/mobile.tsx",
+      "context_files": [
+        "frontend/src/features/chat/phone/pairing.ts",
+        "frontend/src/features/chat/phone/transfer.ts",
+        "frontend/src/features/chat/phone/PhoneCaptureDialog.tsx",
+        "frontend/src/features/chat/phone/library.ts",
+        "frontend/src/features/chat/phone/AlbumReview.tsx",
+        "frontend/src/lib/imageDimensions.ts",
+        "frontend/src/features/chat/phone/mobile.css",
+        "frontend/src/features/chat/phone/transfer.test.ts",
+        "frontend/src/store/outgoingIntent.ts",
+        "frontend/src/store/ownership.ts",
+        "frontend/src/store/appLock.ts",
+        "frontend/src/features/chat/attachments/conversationIntake.test.ts",
+        "frontend/src/features/chat/attachments/mediaRecording.ts",
+        "frontend/src/features/chat/attachments/useAttachmentIntake.ts",
+        "frontend/src/store/chat.ts",
+        "frontend/e2e/phone-capture.spec.ts",
+        "frontend/phone/index.html",
+        "docs/help/topics/send-files.md",
+        "src-tauri/src/chat_commands/files.rs",
+        "src-tauri/src/owner_commands.rs",
+        "src-tauri/src/owner_commands/group_operations.rs",
+        "crates/mesh-talk-core/src/node/files.rs",
+        "crates/mesh-talk-core/src/node/account_group/operations/file_preparation.rs"
+      ],
+      "min_score": 0.9,
+      "scenario": "Choose From phone with no phone camera authorization. Select a photo and video, share previews, return to the phone, remove and reorder on desktop, then send. Check cancellation during transfer, malformed requests, partial failure, original metadata and lock or conversation change.",
+      "rubric": [
+        "Trace what actually leaves the phone before and after each decision. Inspect camera permission, bounded previews, duplicate and out-of-range indexes, protected mode and explicit submission.",
+        "Follow the original and compatible media paths, ordered window credit, session retirement, staging cleanup and local handoff. Do not equate local admission with delivery. Check for unintended replay or silent format changes.",
+        "Check browser and fixture coverage against actual behavior. Separate physical Safari, OS export, HEVC and network reachability from source or synthetic evidence."
+      ]
     }
   ]
 }

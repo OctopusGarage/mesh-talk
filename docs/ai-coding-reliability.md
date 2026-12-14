@@ -36,6 +36,12 @@ destination. Verify that failure removes only the operation's own temporary.
 The attachment export owner exercises both plaintext and encrypted inputs in
 the `plain_tcp_and_encrypted_16mib_loopback` regression.
 
+Before an IPC staging call returns a path, the native writer owns cleanup.
+Keep the isolated directory guarded through file creation and the entire write.
+The desktop `failed_media_staging_reclaims_only_its_own_partial_write`
+regression injects both open and partial write errors alongside a successful
+same-name staging operation.
+
 Treat free-space admission as a snapshot. Check the volume that will own
 each write before accepting an offer and again at publication. Preserve the
 last durable checkpoint on write failure and surface the shortfall in the
