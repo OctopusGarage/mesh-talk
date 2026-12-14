@@ -187,12 +187,49 @@ impl NodeRuntime {
         gateway: &str,
         app: &str,
         port: u16,
-        mut installed: tokio::sync::watch::Receiver<bool>,
+        installed: tokio::sync::watch::Receiver<bool>,
     ) -> Result<(), String> {
+        if port == 0 {
+            return Err("Invalid phone listener".into());
+        }
+        self.attach_phone_service(
+            base,
+            gateway,
+            app,
+            installed,
+            move |router, stopped| async move {
+                let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port))
+                    .await
+                    .ok()?;
+                Some(async move {
+                    let _ = axum::serve(listener, router)
+                        .with_graceful_shutdown(async {
+                            let _ = stopped.await;
+                        })
+                        .await;
+                })
+            },
+        )
+    }
+
+    /// The host prepares its listener after installation. Publish an invitation
+    /// only when both the account grant store and listener are ready.
+    pub fn attach_phone_service<Prepare, Serve>(
+        &mut self,
+        base: &std::path::Path,
+        gateway: &str,
+        app: &str,
+        mut installed: tokio::sync::watch::Receiver<bool>,
+        prepare: impl FnOnce(Router, tokio::sync::oneshot::Receiver<()>) -> Prepare + Send + 'static,
+    ) -> Result<(), String>
+    where
+        Prepare: Future<Output = Option<Serve>> + Send,
+        Serve: Future<Output = ()> + Send,
+    {
         let gateway = https_origin(gateway)?.origin().ascii_serialization();
         let app = https_origin(app)?.origin().ascii_serialization();
         let origin = app.parse().map_err(|_| "Invalid PWA origin")?;
-        if port == 0 || self.phone_link.is_some() {
+        if self.phone_link.is_some() {
             return Err("Invalid phone listener".into());
         }
         let directory = base
@@ -210,11 +247,6 @@ impl NodeRuntime {
                     _ = &mut stopped => return,
                     result = installed.wait_for(|v| *v) => if result.is_err() {return},
                 }
-                let Ok(listener) =
-                    tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await
-                else {
-                    return;
-                };
                 let Ok(Ok(access)) = tokio::task::spawn_blocking(move || {
                     BrowserAccess::open(node, &directory, &password)
                 })
@@ -223,12 +255,10 @@ impl NodeRuntime {
                     return;
                 };
                 let router = router(Arc::new(access), origin);
-                ready.send_replace(Some((app, gateway)));
-                let _ = axum::serve(listener, router)
-                    .with_graceful_shutdown(async {
-                        let _ = stopped.await;
-                    })
-                    .await;
+                if let Some(serve) = prepare(router, stopped).await {
+                    ready.send_replace(Some((app, gateway)));
+                    serve.await;
+                }
             }),
         );
         Ok(())

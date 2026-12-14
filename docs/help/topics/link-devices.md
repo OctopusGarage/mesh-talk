@@ -174,11 +174,29 @@ section.
 
 ### Configure a desktop gateway for the preview
 
-Use a stable HTTPS app origin with the PWA at `/mesh-talk/pwa/`. Forward a separate HTTPS gateway origin with a phone-trusted certificate to the computer's loopback port. Set the following environment variables for the desktop app before launching it.
+Use a stable HTTPS app origin with the PWA at `/mesh-talk/pwa/`. Choose a separate HTTPS gateway origin. Use either the built-in LAN listener below or an HTTPS reverse proxy forwarding to the loopback port. Set the following environment variables for the desktop app before launching it.
 
 - `MESH_TALK_PWA_URL` is the gateway origin, for example `https://desktop.local`.
 - `MESH_TALK_PWA_ORIGIN` is the exact trusted PWA origin, without a path.
 - `MESH_TALK_PWA_PORT` is the loopback port, default `8877`.
+
+For built-in LAN HTTPS on macOS or Linux, set `MESH_TALK_PWA_LAN_IP` to the
+computer’s private IPv4 address and use its resolvable local name with an
+explicit port, such as `https://desktop.local:8877`, for `MESH_TALK_PWA_URL`.
+The URL selects the port (1024 or higher). No loopback proxy is needed.
+If DHCP changes the address, update the bind address and restart. Leave
+the variable unset for the existing reverse proxy mode.
+
+The app provisions one identity per local hostname under
+`phone-tls/<hostname>/` in the native data directory. Transfer only
+`Mesh-Talk-Phone-CA.cer` from your own computer over a trusted channel.
+Never transfer the directory or server key. Verify the root fingerprint
+independently before enabling trust. The server fingerprint in the QR
+identifies a different certificate. Remove the profile when testing ends.
+The signing key is discarded at issuance. Before the one-year expiry,
+stop the app, retire the old trust profile and move the hostname directory
+aside to provision a fresh identity on the next start. A partial identity
+requires the same explicit recovery.
 
 The listener starts after sign-in and stops with the desktop session. A missing configuration, an occupied port or an unavailable grant store prevents QR issuance. Use a dedicated trusted PWA origin. Anyone able to deploy scripts there can act as the enrolled device.
 

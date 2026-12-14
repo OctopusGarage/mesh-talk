@@ -857,8 +857,13 @@ accepted membership in the named group at each endpoint. See [call deployment](p
 ## Mobile browser text through a same-account node
 
 Only a signed-in desktop or interactive account node issues a phone
-invitation. Use the shared loopback gateway, with a trusted HTTPS proxy and
-one explicitly configured app origin. Keep the certificate-only code separate
+invitation. Use one explicitly configured app origin with the shared browser
+router behind a trusted loopback proxy or opt-in native LAN TLS. The native installation owns one identity
+per local hostname across account sessions. Keep the server key private, discard
+the CA key after signing, and never silently replace a broken identity. Only the
+installed account serves the shared browser router. Limit native HTTPS to 16
+connections, four seconds for TLS and 30 seconds for one request per connection.
+Keep the certificate-only code separate
 from native account export. Put it in the URL fragment, remove it on load and
 require confirmation before contacting the displayed gateway. The portable
 mailbox API accepts separately authorized LAN and hosted offices. Selecting
