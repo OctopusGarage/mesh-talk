@@ -117,3 +117,74 @@ async fn save(
         })
         .await
 }
+
+/// Account and group changes are authorized at admission and again at durable commit.
+#[tauri::command]
+pub async fn recall_policy(
+    app: tauri::State<'_, AppState>,
+    state: tauri::State<'_, NodeState>,
+    owner: String,
+    expected_account: String,
+    conv_id: String,
+    is_channel: bool,
+) -> Result<mesh_talk_core::node::RecallPolicy, CommandError> {
+    let admission = RuntimeAdmission::capture(&app, &state, &owner)?;
+    admission
+        .blocking(move |runtime, _| {
+            check_account(runtime, &expected_account)?;
+            let node = runtime.handle();
+            Ok(if is_channel {
+                node.group_recall_policy(parse_channel_id(&conv_id)?)?
+            } else {
+                node.dm_recall_policy(&conv_id)?
+            })
+        })
+        .await
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)] // Session guards and the displayed revision are separate IPC fields.
+pub async fn change_recall_policy(
+    app: tauri::State<'_, AppState>,
+    state: tauri::State<'_, NodeState>,
+    owner: String,
+    expected_account: String,
+    conv_id: String,
+    is_channel: bool,
+    decision: mesh_talk_core::node::RecallDecision,
+    revision: Option<String>,
+) -> Result<(), CommandError> {
+    use mesh_talk_core::node::RecallDecision;
+    let admission = RuntimeAdmission::capture(&app, &state, &owner)?;
+    admission
+        .detached(move |runtime, admission| {
+            Box::pin(async move {
+                check_account(runtime, &expected_account)?;
+                let node = runtime.handle();
+                if is_channel {
+                    if !matches!(decision, RecallDecision::Enable | RecallDecision::Stop) {
+                        return Err(CommandError::InvalidInput(
+                            "invalid group recall decision".into(),
+                        ));
+                    }
+                    node.set_group_recall_mode_if(
+                        parse_channel_id(&conv_id)?,
+                        decision == RecallDecision::Enable,
+                        revision.as_deref(),
+                        |commit| admission.authorize_accept(runtime, commit),
+                    )
+                    .await?;
+                } else {
+                    node.set_dm_recall_policy_if(
+                        &conv_id,
+                        decision,
+                        revision.as_deref(),
+                        |commit| admission.authorize_accept(runtime, commit),
+                    )
+                    .await?;
+                }
+                Ok(())
+            })
+        })
+        .await
+}

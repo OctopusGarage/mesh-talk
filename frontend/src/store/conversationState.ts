@@ -102,6 +102,7 @@ export function fromHistoryItem(h: HistoryItem): ChatMessage {
     wallClock: h.wall_clock,
     expiresAtMs: h.expires_at_ms,
     replyTo: h.reply_to,
+    ...(h.unlimited_recall && { unlimitedRecall: true }),
     recalled: h.recalled,
     recalledText: h.protection ? null : h.recalled_text,
     sticker: h.sticker,

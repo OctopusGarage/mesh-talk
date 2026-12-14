@@ -984,7 +984,7 @@ export function MessageBubble({
     status ? ` · ${status}` : ""
   }`;
 
-  // Recall is only offered for my own, still-sendable messages within the 2-minute window
+  // The original message retains its grant when the conversation mode stops
   // (matches the core's check; the command re-validates authoritatively). `menuNow` is
   // refreshed when the context menu opens, so the item disappears once the window has
   // elapsed instead of lingering from a stale render-time snapshot and erroring on click.
@@ -995,7 +995,7 @@ export function MessageBubble({
     mine &&
     !!m.id &&
     !m.pending &&
-    menuNow - m.wallClock < RECALL_WINDOW_MS;
+    (m.unlimitedRecall === true || menuNow - m.wallClock <= RECALL_WINDOW_MS);
 
   // A recalled message is a centered system line ("X recalled a message") — no bubble,
   // actions or reactions. Deleting it locally is still offered via the context menu.
@@ -1133,6 +1133,16 @@ export function MessageBubble({
             </span>
           ))}
 
+        {m.unlimitedRecall && (
+          <span
+            className="px-1 text-xs text-amber-800 dark:text-amber-300"
+            title={t("recallMode.mark")}
+            aria-label={t("recallMode.mark")}
+            role="img"
+          >
+            ∞
+          </span>
+        )}
         {mentioned && !mine && (
           <span className="mb-1 rounded-full bg-signal/10 px-2 py-0.5 text-[11px] font-medium text-signal">
             {t("message.mentionedYou")}

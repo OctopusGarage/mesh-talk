@@ -169,7 +169,17 @@ pub(super) fn validate_parent_view(
         .copied()
         .filter(|id| !parent_ids.contains(id))
         .collect();
+    if let MessageActionInput::ExtendedRecall { target, rule } = input {
+        if !ancestors
+            .get(rule)
+            .is_some_and(crate::node::group_metadata::is_recall_grant)
+        {
+            return Err(invalid("missing saved group recall grant"));
+        }
+        heads.push(*target);
+    }
     heads.sort();
+    heads.dedup();
     if heads != witness.parents
         || max_clock.checked_add(1) != Some(event.lamport)
         || max_seq.checked_add(1) != Some(event.seq)

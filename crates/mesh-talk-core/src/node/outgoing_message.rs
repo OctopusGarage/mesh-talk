@@ -353,6 +353,12 @@ impl Node {
                 .ok_or(NodeError::Log(crate::eventlog::LogError::SequenceExhausted))?;
             events.push(event);
         }
+        // A signed parent binds this send to the exact owner-approved rule.
+        if let Some(rule) = self.group_recall_parent(channel)?
+            && !parents.contains(&rule)
+        {
+            parents.push(rule);
+        }
         let event = Event::new(
             &self.identity,
             channel,

@@ -329,6 +329,7 @@
       "id": "core-publication-admission",
       "paths": [
         "crates/mesh-talk-core/src/node/channels.rs",
+        "crates/mesh-talk-core/src/node/recall/policy.rs",
         "crates/mesh-talk-core/src/node/group_metadata.rs",
         "crates/mesh-talk-core/src/node/group_metadata_tests.rs",
         "crates/mesh-talk-core/src/node/profile_io.rs",
@@ -339,6 +340,8 @@
         {
           "package": "mesh-talk-core",
           "filters": [
+            "node::recall::policy::tests::",
+            "recall_mode_binds_only_messages_between_signed_owner_changes",
             "profile_publication_requires_host_commit",
             "skipped_group_commit_rejects_creation_and_rename",
             "signed_channel_replica_preference_survives_restart_and_ignores_outsiders",
@@ -3227,6 +3230,10 @@
         "summary": "Publish owner-authorized encrypted shared group photos and current announcements while preserving private photo overrides and independent field revisions.",
         "guide": "docs/help/topics/channels.md",
         "invariants": [
+          {
+            "name": "Only the owner changes group recall. A matching signed grant on the original message survives a later stop without upgrading earlier messages.",
+            "reference": "docs/help/topics/delivery.md#unlimited-recall"
+          },
           {
             "name": "Only the current accepted owner account publishes; former-owner forks cannot replace transferred metadata. Current field keys reach accepted new members through retained holders independently of pre-join message history, without sharing sender chains.",
             "reference": "docs/help/topics/channels.md"

@@ -95,6 +95,11 @@ _Avoid_: channel membership, device certificate, session token.
 
 ## Conversations and history
 
+**Unlimited recall**:
+A conversation policy that lets authors recall their own marked messages beyond
+two minutes. Both accounts must agree in a private chat. The group owner decides
+in a group. Stopping the policy affects future sends. Message expiry still applies.
+
 **Personal conversation removal**:
 An account-private decision to remove a chat, optionally erasing its history on
 certified linked devices. Durable deletion floors prevent stale private replay;

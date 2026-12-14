@@ -875,7 +875,9 @@ impl Node {
             && let Some(input) = action_input
         {
             let now = self.expiry_now();
-            if action_preparation::action_target_expired(action_target.as_ref(), now) {
+            let rule = self.action_recall_rule(action_target.as_ref())?;
+            let input = input.with_rule(rule);
+            if action_preparation::action_target_expired(action_target.as_ref(), now, rule) {
                 phase = AccountGroupOperationPhase::Rejected {
                     reason: AccountGroupOperationRejection::Expired,
                 };
@@ -1102,11 +1104,15 @@ impl Node {
                 .map_err(NodeError::Log)?;
             return Ok(None);
         }
+        let rule = self.action_recall_rule(action_target.as_ref().ok().and_then(Option::as_ref))?;
         let (action_target, rejection) = match action_target {
             Ok(target) => {
-                let reason =
-                    action_preparation::action_target_expired(target.as_ref(), self.expiry_now())
-                        .then_some(AccountGroupOperationRejection::Expired);
+                let reason = action_preparation::action_target_expired(
+                    target.as_ref(),
+                    self.expiry_now(),
+                    rule,
+                )
+                .then_some(AccountGroupOperationRejection::Expired);
                 (target, reason)
             }
             Err(NodeError::InvalidInput(_)) => {
@@ -1382,7 +1388,8 @@ impl Node {
             _ if body.message_action_input().is_some() => {
                 let input = body
                     .message_action_input()
-                    .expect("selected message action");
+                    .expect("selected message action")
+                    .with_rule(rule);
                 let prepared = self.prepare_channel_message_action_locked(
                     entry.reference.group,
                     &log,

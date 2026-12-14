@@ -504,6 +504,30 @@
     "sourceAge": "{{source}} · observed by this client {{seconds}}s ago",
     "source_unscoped": "Signed discovery (network scope unspecified)"
   },
+  "recallMode": {
+    "history": "Recent changes",
+    "started": "Unlimited recall enabled",
+    "stopped": "Unlimited recall stopped",
+    "title": "Unlimited recall",
+    "standard": "Standard recall lasts two minutes.",
+    "private": "Both people must agree to start. Either person can stop it.",
+    "group": "Only the group owner can start or stop this mode. Each member can recall only their own messages.",
+    "details": "Only messages sent in this mode can be recalled at any time, even after it stops. Look for ∞. Screenshots and saved copies may remain. Use updated clients on all devices.",
+    "privateWarning": "Unlimited recall is on. Either person can recall their own marked messages at any time.",
+    "groupWarning": "Unlimited recall is on. Members can recall their own marked messages at any time.",
+    "mark": "The sender can recall this message at any time",
+    "pending": "Waiting for the other person to agree",
+    "incoming": "The other person wants to enable unlimited recall",
+    "syncing": "Checking recall rules…",
+    "failed": "Couldn’t verify recall rules. Tap to retry.",
+    "error": "The change failed or the rules changed. Check the current status and try again.",
+    "request": "Request unlimited recall",
+    "accept": "Agree and enable",
+    "decline": "Decline",
+    "cancel": "Cancel request",
+    "stop": "Stop unlimited recall",
+    "enable": "Enable for group"
+  },
   "message": {
     "source": {
       "sender": "Received from the sender",

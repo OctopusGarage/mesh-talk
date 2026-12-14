@@ -23,7 +23,16 @@ CREATE INDEX group_metadata_release_author ON group_metadata_releases(job,public
 CREATE TABLE group_metadata_key_search(job BLOB NOT NULL,publication BLOB NOT NULL,after_rank INTEGER NOT NULL,selected BLOB,PRIMARY KEY(job,publication)) WITHOUT ROWID;
 ";
 
+const RULES: &str = "CREATE TABLE group_recall_rules(job BLOB NOT NULL,event BLOB NOT NULL CHECK(length(event)=32),rank INTEGER NOT NULL,enabled INTEGER NOT NULL CHECK(enabled IN(0,1)),PRIMARY KEY(job,event),UNIQUE(job,rank)) WITHOUT ROWID;";
 pub(in crate::node) fn initialize(c: &Connection) -> Result<(), LogError> {
+    if !c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='group_recall_rules')",
+        [],
+        |r| r.get::<_, bool>(0),
+    )? {
+        c.execute_batch(RULES)?;
+    }
+    crate::storage::profile::manifest::validate_ddl(c, RULES)?;
     let present: bool = c.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='group_metadata_index')",
         [],
@@ -37,6 +46,7 @@ pub(in crate::node) fn initialize(c: &Connection) -> Result<(), LogError> {
 fn retire_rows_on(c: &Connection, job: &[u8], limit: usize) -> Result<usize, LogError> {
     let mut remaining = limit;
     for (table, key) in [
+        ("group_recall_rules", "event"),
         ("group_metadata_key_search", "publication"),
         ("group_metadata_releases", "event"),
         ("group_metadata_publications", "event"),
@@ -382,6 +392,19 @@ impl<'a> Index<'a> {
             |r| r.get(0),
         ).optional().map_err(Into::into))?;
         Ok(latest.as_deref() == Some(publication.as_bytes().as_slice()))
+    }
+    pub fn recall_changes(&self) -> Result<Vec<(u64, bool)>, LogError> {
+        self.read(|c|{
+            let mut stmt=c.prepare_cached("SELECT e.wall_clock,r.enabled FROM group_recall_rules r JOIN retained_events e ON e.domain=?1 AND e.id=r.event WHERE r.job=?2 ORDER BY r.rank DESC LIMIT 20")?;
+            let rows=stmt.query_map(params![b"MeshPartEventsV1".as_slice(),self.job.as_slice()],|row|Ok((u64::from_be_bytes(row.get(0)?),row.get(1)?)))?;
+            Ok(rows.collect::<Result<Vec<_>,_>>()?)
+        })
+    }
+    pub fn recall_rule(&self) -> Result<Option<(EventId, bool)>, LogError> {
+        self.read(|c| {
+            let row = c.query_row("SELECT event,enabled FROM group_recall_rules WHERE job=?1 ORDER BY rank DESC LIMIT 1",[self.job.as_slice()],|r|Ok((r.get::<_,Vec<u8>>(0)?,r.get::<_,bool>(1)?))).optional()?;
+            row.map(|(id,on)|Ok((event_id(id)?,on))).transpose()
+        })
     }
     pub fn publications(&self, field: Field, limit: usize) -> Result<Vec<EventId>, LogError> {
         if limit > MAX_HISTORY {

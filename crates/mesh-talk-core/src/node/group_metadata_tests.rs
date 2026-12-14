@@ -748,6 +748,12 @@ async fn nonowner_controls_are_ignored_and_publication_payload_is_encrypted() {
         .await
         .unwrap();
     copy(&owner, &member, group);
+    assert!(
+        member
+            .set_group_recall_mode_if(group, true, None, |commit| commit())
+            .await
+            .is_err()
+    );
     let events = owner.metadata_events(group).unwrap();
     assert!(!events.iter().any(|event| {
         event
@@ -1315,5 +1321,65 @@ async fn metadata_source_retirement_uses_remaining_query_budget() {
             .content
             .as_deref(),
         Some("kept")
+    );
+}
+
+#[tokio::test]
+async fn recall_mode_binds_only_messages_between_signed_owner_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut node = node(dir.path());
+    Arc::get_mut(&mut node).unwrap().expiry_clock_start = (
+        std::time::Instant::now(),
+        crate::node::node::now_millis() + 180_000,
+    );
+    let channel = node.create_channel("recall", vec![]).await.unwrap();
+    node.send_channel_message(channel, b"before").await.unwrap();
+    assert!(!metadata(&node, channel).unlimited_recall);
+    node.set_group_recall_mode_if(channel, true, None, |commit| commit())
+        .await
+        .unwrap();
+    let active = metadata(&node, channel);
+    assert!(active.unlimited_recall);
+    assert!(
+        node.set_group_recall_mode_if(channel, false, None, |commit| commit())
+            .await
+            .is_err()
+    );
+    node.send_channel_message(channel, b"first").await.unwrap();
+    node.send_channel_message(channel, b"second").await.unwrap();
+    node.set_group_recall_mode_if(
+        channel,
+        false,
+        active.recall_revision.as_deref(),
+        |commit| commit(),
+    )
+    .await
+    .unwrap();
+    assert!(!metadata(&node, channel).unlimited_recall);
+    node.send_channel_message(channel, b"after").await.unwrap();
+    metadata(&node, channel);
+    let rows = node.channel_history(channel, 20).unwrap();
+    assert_eq!(
+        rows.iter().map(|m| m.unlimited_recall).collect::<Vec<_>>(),
+        [false, true, true, false]
+    );
+
+    let account = node.account_id();
+
+    let id = node.new_account_group_operation_id(&account).unwrap();
+    node.submit_account_group_operation(
+        &account,
+        id,
+        channel,
+        AccountGroupOperation::Recall { target: rows[1].id },
+    )
+    .unwrap();
+    node.maintain_account_group_operation_effects();
+    assert_eq!(
+        node.account_group_operation_status(&account, id)
+            .unwrap()
+            .unwrap()
+            .phase,
+        AccountGroupOperationPhase::Committed
     );
 }

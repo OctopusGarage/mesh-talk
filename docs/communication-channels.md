@@ -5,6 +5,19 @@ Start with the audience and the evidence the caller needs to return success.
 Mesh Talk's public Node operations express these choices today. In Rust and on
 the wire, `channel` also names a group conversation. Preserve that existing meaning.
 
+## Recall agreements
+
+Private recall requests and decisions use signed per-device encrypted control
+events with the bounded MTRP1 envelope and the existing control delivery owner.
+The encrypted profile retains consent rounds. A message ID binds its random
+suffix to a grant derived from the proposal and acceptance. File offers use
+the signed acceptance parent. Group controls use the owner-authorized metadata
+index and a signed parent on sends. The enabled flag is public group policy
+metadata. On-demand reads use exact grant lookups and the active conversation
+uses existing desktop invalidations. No policy heartbeat or history rewrite
+is needed. Local durable acceptance cannot prove remote application. See
+[Unlimited recall](help/topics/delivery.md#unlimited-recall).
+
 ## Choose by delivery requirements
 
 A recorded voice message and a live call can carry the same voice. The

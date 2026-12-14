@@ -58,6 +58,7 @@ impl IndexedRecallLog {
             if !withdrawals {
                 c.execute_batch(WITHDRAWALS)?;
             }
+            super::policy::initialize(c)?;
             manifest::validate_ddl(c, SCHEMA)?;
             manifest::validate_ddl(c, WITHDRAWALS)
         })?;

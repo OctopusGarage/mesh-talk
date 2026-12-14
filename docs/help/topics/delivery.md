@@ -75,6 +75,25 @@ device** means the item is still pending.
 
 In the conversation composer, choose **Code block**, optionally set **Code language**, and paste or type the snippet. Enter inserts a line break. Choose **Send** when ready. Indentation and line breaks are preserved in the message. Recipients can expand a long block or choose **Copy code** on an ordinary message to copy just the snippet. Copying follows the device’s clipboard privacy settings. Code is displayed as text and never executed by the code block viewer.
 
+## Unlimited recall
+
+Use **∞** in the conversation header to review the recall rules. Standard
+messages have a two-minute recall window. In a private chat, choose **Request
+unlimited recall**. The other person can agree or decline. The requester can
+cancel a pending request. Either person can stop an active agreement. In a
+group, only the current owner can enable or stop the mode.
+
+The amber strip above the conversation remains visible while this mode is on.
+Select it to review recent changes and their times. Only the original sender
+can recall a message. The
+**∞** on a message means the sender can still recall it after the mode stops.
+Turning it on never changes earlier messages. Expiry and membership limits
+still apply. Recalled messages leave a placeholder.
+
+Use updated clients on all devices. Changes can reach offline devices later.
+A local recall does not confirm removal on every device. Saved files, forwarded
+copies, screenshots and backups can remain.
+
 ## Expiring messages
 
 Choose **Expire after send** in the composer. This device remembers the duration

@@ -76,6 +76,7 @@ export interface HistoryItem {
   wall_clock: number;
   reply_to: string | null;
   file: HistoryFileInfo | null; // present when this line is a file/media message
+  unlimited_recall?: boolean;
   recalled: boolean; // true when recalled → render a placeholder, no content
   recalled_text: string | null; // our own recalled text, for "re-edit" (null otherwise)
   sticker: string | null; // animated-sticker id when this message is a sticker

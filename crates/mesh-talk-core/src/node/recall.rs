@@ -11,6 +11,7 @@
 //! honoured only when the `Delete` event's author equals the target event's author.
 
 mod indexed;
+pub(in crate::node) mod policy;
 use super::node::{Node, now_millis};
 #[cfg(test)]
 use crate::eventlog::LogError;
@@ -175,6 +176,7 @@ mod recovery_snapshot_tests {
 
 pub(in crate::node) enum ChannelRecallPreparation {
     Retry(Option<EventId>),
+    Preparing,
     Ignored,
     Mark(RecallMark),
 }
@@ -214,8 +216,19 @@ impl Node {
         else {
             return Ok(ChannelRecallPreparation::Retry(Some(payload.target)));
         };
-        if target.author != event.author || target.conversation != event.conversation_id {
+        if target.author != event.author
+            || target.conversation != event.conversation_id
+            || !matches!(target.kind, EventKind::Message | EventKind::FileManifest)
+        {
             return Ok(ChannelRecallPreparation::Ignored);
+        }
+        if event.wall_clock.saturating_sub(target.wall_clock) > RECALL_WINDOW_MS {
+            if !self.recall_index_ready(event.conversation_id)? {
+                return Ok(ChannelRecallPreparation::Preparing);
+            }
+            if !self.unlimited_recall(event.conversation_id, payload.target, false, false)? {
+                return Ok(ChannelRecallPreparation::Ignored);
+            }
         }
         Ok(ChannelRecallPreparation::Mark(RecallMark {
             conversation: event.conversation_id,
@@ -255,6 +268,7 @@ impl Node {
                 sender == &my_account && recipient == target_account_id
             })
             .map(|(_, _, wall)| wall);
+        let file = wall.is_none();
         let wall = match wall {
             Some(wall) => Some(wall),
             None => self
@@ -278,7 +292,11 @@ impl Node {
             .lock()
             .expect("recalls mutex")
             .contains(acct_conv, target)?;
-        if !already_accepted && now_millis().saturating_sub(wall) > RECALL_WINDOW_MS {
+        if !already_accepted
+            && self.expiry_now().saturating_sub(wall) > RECALL_WINDOW_MS
+            && !self.unlimited_recall(acct_conv, target, true, file)?
+            && (file || !self.unlimited_recall(acct_conv, target, true, true)?)
+        {
             return Err(NodeError::Channel(
                 "the 2-minute recall window has passed".into(),
             ));
@@ -368,7 +386,9 @@ impl Node {
             }
             event.wall_clock
         };
-        if now_millis().saturating_sub(wall) > RECALL_WINDOW_MS {
+        if self.expiry_now().saturating_sub(wall) > RECALL_WINDOW_MS
+            && !self.unlimited_recall(channel, target, false, false)?
+        {
             return Err(NodeError::Channel(
                 "the 2-minute recall window has passed".into(),
             ));
@@ -559,6 +579,7 @@ impl Node {
         for (target, actor) in self.private_dm_recall_claims(peer) {
             if let Some((author, _, wall)) = self.private_dm_target_route(peer, target)?
                 && actor == author
+                && self.private_dm_recall_selected(peer, target, &actor)?
             {
                 self.recalls
                     .lock()

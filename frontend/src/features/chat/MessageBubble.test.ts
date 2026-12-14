@@ -362,3 +362,17 @@ it.each([true, false])(
     expect(html).toContain(fromMe ? "rounded-bl-sm" : "rounded-br-sm");
   },
 );
+
+it("keeps the recall marker on eligible history and clears it on tombstones", () => {
+  const marker = 'aria-label="The sender can recall this message at any time"';
+  const render = (content: Partial<ChatMessage>) =>
+    renderReactions([], false, undefined, "history", {
+      wallClock: 1,
+      ...content,
+    });
+  expect(render({})).not.toContain(marker);
+  expect(render({ unlimitedRecall: true })).toContain(marker);
+  expect(render({ unlimitedRecall: true, recalled: true })).not.toContain(
+    marker,
+  );
+});

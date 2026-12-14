@@ -1,3 +1,5 @@
+import { RecallMode } from "./RecallMode";
+import { Infinity as RecallIcon } from "lucide-react";
 import { PANE_OVERSCROLL } from "@/lib/desktopScroll";
 import { useSettings } from "@/store/settings";
 import { InlineMediaScrollingContext } from "./inlineMediaScrolling";
@@ -194,6 +196,7 @@ export function ConversationView() {
     state.owner === owner ? (state.expiryByChat[key] ?? null) : null,
   );
   const preferenceState = useSettings((state) => state.preferenceState);
+  const [recallDialog, setRecallDialog] = useState<string | null>(null);
   const [selection, selectExpiry] = useState<{
     scope: string;
     value: number | null;
@@ -654,6 +657,18 @@ export function ConversationView() {
         ) : (
           <div className="flex-1" />
         )}
+        {!isPersonal && owner && myAccountId && !readOnly && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            title={t("recallMode.title")}
+            aria-label={t("recallMode.title")}
+            onClick={() => setRecallDialog(conversationScope)}
+          >
+            <RecallIcon className="size-4" />
+          </Button>
+        )}
         <ConversationHistoryDialog
           conversation={{ ...active, name: headerName }}
         />
@@ -680,6 +695,19 @@ export function ConversationView() {
           )
         )}
       </header>
+      {!isPersonal && owner && myAccountId && (!readOnly || pendingInvite) && (
+        <RecallMode
+          key={conversationScope}
+          owner={owner}
+          expectedAccount={myAccountId}
+          convId={active.id}
+          isChannel={isChannel}
+          open={recallDialog === conversationScope}
+          onOpenChange={(open) =>
+            setRecallDialog(open ? conversationScope : null)
+          }
+        />
+      )}
       {isChannel && !sharedReference && (
         <ChannelAnnouncementStrip
           key={`${owner}:${authGeneration}:${receptionScope}:${active.id}`}

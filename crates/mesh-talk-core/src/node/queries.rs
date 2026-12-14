@@ -936,6 +936,7 @@ impl Node {
         drop(sent);
         drop(log);
         drop(delivery);
+        self.mark_recall_policy(conversation, account.is_some(), &mut messages)?;
         let mut recalled = HashSet::new();
         for (entry, author) in messages.iter().zip(&authors) {
             if self.message_recalled_selected(conversation, entry.id, account, author.as_deref())? {
@@ -1034,6 +1035,7 @@ impl HistoryRow<'_> {
             reply_to: body.reply_to,
             expires_at_ms: self.expires_at_ms,
             file,
+            unlimited_recall: false,
             recalled: false,
             recalled_text: None,
             sticker: body.sticker,
