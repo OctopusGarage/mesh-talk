@@ -16,6 +16,7 @@
         "frontend/src/store/chat.ts"
       ],
       "frontend": [
+        "src/store/chat.test.ts",
         "src/features/chat/TemporaryChat.test.ts",
         "src/features/chat/CreateChannelDialog.test.ts",
         "src/features/chat/MembersDialog.test.ts",

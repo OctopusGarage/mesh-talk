@@ -9093,3 +9093,85 @@ it("plays message alerts only for the current owner with notifications and sound
     useSettings.setState(previous);
   }
 });
+
+it.each(["deadline", "owner closure"] as const)(
+  "retires only the active temporary room on %s",
+  async (reason) => {
+    vi.useFakeTimers();
+    const stop = useChat.getState().start();
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      const now = Date.now();
+      const ordinary = {
+        channel_id: "keep",
+        name: "Keep",
+        owner: "me",
+        member_count: 1,
+      };
+      const room = {
+        ...ordinary,
+        channel_id: "temporary",
+        name: "Temporary",
+        temporary: {
+          created_at_ms: now,
+          expires_at_ms: now + 1000,
+          idle_ms: null,
+          hard_deadline_ms: now + 1000,
+        },
+      };
+      const key = "channel:temporary";
+      const message = {
+        id: "msg",
+        fromMe: true,
+        who: "me",
+        text: "note",
+        wallClock: now,
+        replyTo: null,
+      };
+      const file = {
+        fromName: "Friend",
+        name: "note.txt",
+        size: 1,
+        mime: "text/plain",
+        fileConv: "file",
+        media: false,
+      };
+      useChat.setState({
+        channels: [ordinary, room],
+        active: { kind: "channel", id: room.channel_id, name: room.name },
+        messages: { [key]: [message], "channel:keep": [message] },
+        incomingFiles: [
+          { ...file, conversationKey: key },
+          { ...file, fileConv: "keep-file", conversationKey: "channel:keep" },
+        ],
+        searchTarget: {
+          key,
+          request: 1,
+          reference: {
+            kind: "channel",
+            target: room.channel_id,
+            message_id: "msg",
+          },
+          context: [message],
+        },
+      });
+      await vi.advanceTimersByTimeAsync(999);
+      expect(useChat.getState().active?.id).toBe(room.channel_id);
+      if (reason === "deadline") await vi.advanceTimersByTimeAsync(1);
+      else
+        useChat.setState({
+          channels: [ordinary, { ...room, dissolved: true }],
+        });
+      const state = useChat.getState();
+      expect(state.active).toBeNull();
+      expect(state.searchTarget).toBeNull();
+      expect(state.messages[key] ?? []).toEqual([]);
+      expect(state.messages["channel:keep"]).toEqual([message]);
+      expect(state.channels.map((c) => c.channel_id)).toEqual(["keep"]);
+      expect(state.incomingFiles.map((f) => f.fileConv)).toEqual(["keep-file"]);
+    } finally {
+      stop();
+      vi.useRealTimers();
+    }
+  },
+);
