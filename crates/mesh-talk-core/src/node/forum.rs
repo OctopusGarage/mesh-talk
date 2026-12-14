@@ -80,7 +80,7 @@ impl ForumLink {
             remote,
             local: channel.tcp_local_addr().map_err(|_| unavailable())?,
             generation: *node.network_changes.borrow(),
-            v2: false,
+            v2: true,
             sharing_epoch: node.forum_catalog.sharing_epoch(),
         })
     }
@@ -102,7 +102,10 @@ impl ForumLink {
         }
         let mut listener = self.remote;
         listener.set_port(self.announce.tcp_port);
-        let scope = node.forum_effective_scope(serving);
+        let scope = match node.forum_effective_scope(serving) {
+            ForumSharingScope::AllEligible if !self.v2 => ForumSharingScope::Lan,
+            scope => scope,
+        };
         node.forum_socket_eligible(
             self.local,
             listener,
@@ -287,15 +290,19 @@ impl Node {
             (forum::PROBE, forum::SUPPORTED, false),
         ] {
             let (mut link, mut channel) = self.forum_open(device, false).await?;
+            link.v2 = v2;
+            if !v2 && !link.authorized(self, false) {
+                return Ok(None);
+            }
             link.send(self, &mut channel, probe, false).await?;
             let capability = tokio::time::timeout(Duration::from_secs(3), channel.recv()).await;
             if matches!(capability, Ok(Ok(ref bytes)) if bytes == supported) {
-                link.v2 = v2;
                 return Ok(Some((link, channel)));
             }
             // Legacy servers accept only LAN reads. A routed peer need never
             // receive another probe when the current protocol is unavailable.
-            if !self.forum_physical_link(link.local, link.remote) {
+            link.v2 = false;
+            if !link.authorized(self, false) {
                 break;
             }
         }
@@ -342,7 +349,8 @@ impl Node {
 
     pub(super) async fn serve_forum(&self, channel: &mut Channel, v2: bool) {
         let _ = tokio::time::timeout(EXCHANGE_TIMEOUT, async {
-            let link = ForumLink::new(self, channel, false)?;
+            let mut link = ForumLink::new(self, channel, false)?;
+            link.v2 = v2;
             let supported = if v2 {
                 forum::SUPPORTED_V2
             } else {

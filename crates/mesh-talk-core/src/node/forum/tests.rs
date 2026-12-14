@@ -78,6 +78,12 @@ async fn routed_scope_edits_notify_one_registered_reader_and_revoke_live_reads()
         .nearby_set_sharing_scope_if(ForumSharingScope::AllEligible, |f| f())
         .await
         .unwrap();
+    let (_, mut legacy) = reader.forum_open(&device, false).await.unwrap();
+    legacy.send(forum::PROBE).await.unwrap();
+    assert!(
+        legacy.recv().await.is_err(),
+        "v1 retains its physical LAN admission"
+    );
     let mut hints = reader.subscribe_forum_catalog_changes();
     let id = [31; 16];
     author
