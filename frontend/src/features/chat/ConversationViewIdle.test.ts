@@ -898,7 +898,25 @@ it("drops the old account's recall warning when switching accounts in the same c
   try {
     await act(async () => root.render(createElement(ConversationView)));
     expect(host.textContent).toContain("Either person");
+    const headerAction = host.querySelector<HTMLButtonElement>(
+      'button[aria-label="Unlimited recall"]',
+    )!;
+    await act(async () => headerAction.click());
+    const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
+    expect(dialog()?.textContent).toContain("Either person");
+    const close = Array.from(dialog()!.querySelectorAll("button")).find(
+      (button) => button.textContent === "Close",
+    )!;
+    await act(async () => close.click());
+    expect(dialog()).toBeNull();
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>('[data-testid="recall-mode-banner"]')!
+        .click(),
+    );
+    expect(dialog()?.textContent).toContain("Either person");
     await act(async () => useChat.setState({ myAccountId: "second" }));
+    expect(dialog()).toBeNull();
     expect(read).toHaveBeenLastCalledWith(
       expect.objectContaining({ expectedAccount: "second", convId: "other" }),
     );

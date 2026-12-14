@@ -243,29 +243,38 @@ it("keeps an enabled warning when a stale read resolves during invalidation", as
   expect(select("banner")?.textContent).toContain("Either person");
 });
 
-it("never closes a replacement dialog when an old mutation completes", async () => {
-  let finish!: () => void;
-  vi.mocked(chat.changeRecallPolicy).mockReturnValueOnce(
-    new Promise((r) => (finish = r)),
-  );
-  await render();
-  await act(async () => select("request")!.click());
-  await act(async () =>
-    root.render(
-      createElement(RecallMode, {
-        ...scope,
-        key: "new",
-        convId: "new",
-        open: true,
-        onOpenChange: close,
+it.each(["accepted", "rejected"] as const)(
+  "ignores an old mutation %s after the dialog is replaced",
+  async (outcome) => {
+    let finish!: () => void;
+    vi.mocked(chat.changeRecallPolicy).mockReturnValueOnce(
+      new Promise<void>((resolve, reject) => {
+        finish =
+          outcome === "accepted"
+            ? resolve
+            : () => reject(new Error("stale mutation"));
       }),
-    ),
-  );
-  await act(async () => finish());
-  expect(close).not.toHaveBeenCalled();
-  expect(select("request")!.disabled).toBe(false);
-  expect(chat.recallPolicy).toHaveBeenCalledTimes(2);
-});
+    );
+    await render();
+    await act(async () => select("request")!.click());
+    await act(async () =>
+      root.render(
+        createElement(RecallMode, {
+          ...scope,
+          key: "new",
+          convId: "new",
+          open: true,
+          onOpenChange: close,
+        }),
+      ),
+    );
+    await act(async () => finish());
+    expect(close).not.toHaveBeenCalled();
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(select("request")!.disabled).toBe(false);
+    expect(chat.recallPolicy).toHaveBeenCalledTimes(2);
+  },
+);
 
 it("keeps invitation acceptance blocked until a retry verifies the rules", async () => {
   const ready = vi.fn();
@@ -291,4 +300,34 @@ it("keeps invitation acceptance blocked until a retry verifies the rules", async
   expect(ready).toHaveBeenLastCalledWith(true);
   expect(select("banner")?.textContent).toContain("Members");
   expect(chat.recallPolicy).toHaveBeenCalledTimes(2);
+});
+
+it("retries a superseded read failure and uses only the peer's latest offer", async () => {
+  let fail!: () => void;
+  vi.mocked(chat.recallPolicy)
+    .mockReturnValueOnce(
+      new Promise<RecallPolicy>((_, reject) => {
+        fail = () => reject(new Error("stale read"));
+      }),
+    )
+    .mockResolvedValue({
+      ...policy,
+      pending: true,
+      incoming: true,
+      revision: "peer-offer",
+    });
+  await render();
+  await act(async () =>
+    notifySyncInvalidation({ kind: "state", owner: scope.owner }),
+  );
+  expect(chat.recallPolicy).toHaveBeenCalledTimes(1);
+  await act(async () => fail());
+  expect(chat.recallPolicy).toHaveBeenCalledTimes(2);
+  expect(select("accept")!.disabled).toBe(false);
+  await act(async () => select("accept")!.click());
+  expect(chat.changeRecallPolicy).toHaveBeenCalledWith(
+    scope,
+    "accept",
+    "peer-offer",
+  );
 });
