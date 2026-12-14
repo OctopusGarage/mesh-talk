@@ -574,6 +574,45 @@ test.describe("Mesh-Talk UI flow", () => {
     );
   });
 
+  test("Find preserves the composer selection and belongs to the top dialog", async ({
+    page,
+  }) => {
+    await enterChat(page);
+    await page.getByTestId(`conversation-row-${BOB.account}`).click();
+    const composer = page.getByTestId("composer-input");
+    await composer.fill("continue this draft");
+    await composer.evaluate((el) =>
+      (el as HTMLTextAreaElement).setSelectionRange(3, 8),
+    );
+    const find = (await page.evaluate(() =>
+      /Mac OS X|Macintosh/i.test(navigator.userAgent),
+    ))
+      ? "Meta+f"
+      : "Control+f";
+    await composer.press(find);
+    const query = page.getByTestId("search-input");
+    await expect(query).toBeFocused();
+    await query.fill("welcome");
+    await query.press(find);
+    await expect(page.getByRole("dialog")).toHaveCount(1);
+    expect(
+      await query.evaluate((el) => (el as HTMLInputElement).selectionEnd),
+    ).toBe(7);
+    await query.press("Escape");
+    await expect(composer).toBeFocused();
+    await expect(composer).toHaveValue("continue this draft");
+    expect(
+      await composer.evaluate((el) => [
+        (el as HTMLTextAreaElement).selectionStart,
+        (el as HTMLTextAreaElement).selectionEnd,
+      ]),
+    ).toEqual([3, 8]);
+    await page.getByTestId("open-profile").click();
+    await page.keyboard.press(find);
+    await expect(page.getByTestId("profile-dialog")).toBeVisible();
+    await expect(page.getByTestId("search-dialog")).toHaveCount(0);
+  });
+
   test("search opens, queries, shows results, and navigates", async ({
     page,
   }) => {

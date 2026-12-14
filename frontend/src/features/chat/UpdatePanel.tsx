@@ -216,7 +216,7 @@ export function UpdatePanel() {
                   </p>
                   {phase === "downloading" && progress && (
                     <div role="status" aria-live="polite">
-                      <div className="mb-1 flex justify-between text-xs text-muted-foreground">
+                      <div className="mb-1 flex flex-wrap justify-between gap-x-2 text-xs tabular-nums text-muted-foreground">
                         <span>{progressLabel}</span>
                         <span>
                           {percent !== null

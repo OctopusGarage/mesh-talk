@@ -1,6 +1,6 @@
 import { AccountProfilePanel } from "./AccountProfilePanel";
 import { useEffect, useState } from "react";
-import { Check, Pencil, X } from "lucide-react";
+import { Check, Loader2, Pencil, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
   Dialog,
@@ -45,6 +45,7 @@ export function ProfileDialog({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(displayName);
   const [busy, setBusy] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
 
   // Seed the draft when (re)opening, and drop back to read-only when the stored name changes.
   useEffect(() => {
@@ -55,20 +56,30 @@ export function ProfileDialog({
   }, [open, displayName]);
 
   const save = async () => {
+    if (busy) return;
     const next = draft.trim();
-    if (!next || next === displayName) {
+    if (!next) return;
+    if (next === displayName) {
       setEditing(false);
       return;
     }
+    setSaveFailed(false);
     setBusy(true);
     const ok = await rename(next);
     setBusy(false);
     if (ok) setEditing(false);
+    else setSaveFailed(true);
   };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
+        onEscapeKeyDown={(event) => {
+          if (editing) {
+            event.preventDefault();
+            if (!busy) setEditing(false);
+          }
+        }}
         className="max-h-[85dvh] max-w-sm overflow-y-auto"
         data-testid="profile-dialog"
       >
@@ -94,11 +105,23 @@ export function ProfileDialog({
                 autoFocus
                 data-testid="profile-name-input"
                 value={draft}
+                readOnly={busy}
                 maxLength={50}
-                onChange={(e) => setDraft(e.target.value)}
+                autoComplete="off"
+                spellCheck={false}
+                aria-describedby={saveFailed ? "profile-name-error" : undefined}
+                onChange={(e) => {
+                  setDraft(e.target.value);
+                  setSaveFailed(false);
+                }}
                 onKeyDown={(e) => {
+                  if (
+                    e.nativeEvent.isComposing ||
+                    e.nativeEvent.keyCode === 229 ||
+                    e.repeat
+                  )
+                    return;
                   if (e.key === "Enter") void save();
-                  if (e.key === "Escape") setEditing(false);
                 }}
                 className="h-9 text-center"
                 aria-label={t("profile.displayName")}
@@ -106,16 +129,22 @@ export function ProfileDialog({
               <Button
                 size="icon"
                 variant="ghost"
-                disabled={busy}
+                disabled={busy || !draft.trim()}
+                aria-busy={busy}
                 onClick={() => void save()}
                 data-testid="profile-name-save"
                 aria-label={t("common.save")}
               >
-                <Check className="h-4 w-4" />
+                {busy ? (
+                  <Loader2 className="size-4 animate-spin" />
+                ) : (
+                  <Check className="h-4 w-4" />
+                )}
               </Button>
               <Button
                 size="icon"
                 variant="ghost"
+                disabled={busy}
                 onClick={() => setEditing(false)}
                 aria-label={t("common.cancel")}
               >
@@ -126,7 +155,11 @@ export function ProfileDialog({
             <button
               type="button"
               data-testid="profile-name"
-              onClick={() => setEditing(true)}
+              onClick={() => {
+                setSaveFailed(false);
+                setDraft(displayName);
+                setEditing(true);
+              }}
               className="group inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-md px-2 py-1 hover:bg-accent"
               title={t("profile.editName")}
             >
@@ -144,6 +177,15 @@ export function ProfileDialog({
             </button>
           )}
 
+          {editing && saveFailed && (
+            <p
+              id="profile-name-error"
+              role="alert"
+              className="text-sm text-destructive"
+            >
+              {t("profile.saveNameFailed")}
+            </p>
+          )}
           {/* Read-only identity — the stable handle + account fingerprint. The username is
               the LOGIN credential (the nickname above is not), so it's labelled and hinted
               explicitly: users must not think they sign in with their display name. */}
@@ -152,7 +194,7 @@ export function ProfileDialog({
               <dt className="text-muted-foreground">{t("profile.username")}</dt>
               <dd
                 data-testid="profile-username"
-                className="truncate font-mono text-xs font-semibold"
+                className="select-text truncate font-mono text-xs font-semibold"
                 title={username}
               >
                 {username}

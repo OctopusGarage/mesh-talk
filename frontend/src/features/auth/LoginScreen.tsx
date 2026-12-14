@@ -259,6 +259,8 @@ export function LoginScreen() {
                         data-testid="login-username"
                         autoFocus
                         autoComplete="username"
+                        autoCapitalize="none"
+                        spellCheck={false}
                         value={username}
                         disabled={loading}
                         onChange={(e) => {
@@ -266,7 +268,6 @@ export function LoginScreen() {
                           setTotp("");
                           clearError();
                         }}
-                        className="placeholder:italic"
                         placeholder={t(
                           tab === "register"
                             ? "login.newUsernamePlaceholder"
@@ -281,7 +282,9 @@ export function LoginScreen() {
                           id="password"
                           data-testid="login-password"
                           type={showPassword ? "text" : "password"}
-                          className="pr-12 text-foreground placeholder:italic"
+                          className="pr-12 text-foreground"
+                          spellCheck={false}
+                          autoCapitalize="none"
                           aria-describedby="password-guidance"
                           disabled={loading}
                           autoComplete={

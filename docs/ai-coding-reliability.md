@@ -2640,6 +2640,13 @@ send timeout or qualify production behavior under network pressure.
 
 ### Test selection and browser observations
 
+For preloaded views, distinguish speculative failure from a failed user action.
+A single aborted request may already have recovered before the click. In the
+[settings recovery regression](../frontend/e2e/settings-recovery.spec.ts),
+observe a failed hover while the current page remains visible, then verify
+activation. For the retry path hold the dependency unavailable through the
+visible error, restore it and verify one additional request from Retry.
+
 Bind executable probes to the owning package, target kind and complete test
 identity, and require exactly one runnable match. A matching binary basename is
 not authority: Cargo can emit library and binary targets with the same name,

@@ -3,6 +3,15 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Keep find and navigation inside the active desktop surface
+
+Use the [desktop interaction rules](../frontend/DESIGN.md) for shared dialogs.
+Find opens message search in chat and focuses the visible search field within
+the active dialog. Canceling search preserves the draft selection. Category navigation moves focus
+before activation. Roster filtering narrows presentation only, preserving
+selection, visibility rules and group authority. Maintain the
+[task inventory](evals/README.md#desktop-interaction-review) alongside views.
+
 ## Warm chat views without starting feature work
 
 Keep conversation input and call controls available immediately. Use the

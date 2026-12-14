@@ -43,7 +43,12 @@ export function DriveAudience({
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter") e.preventDefault();
+            if (
+              e.key === "Enter" &&
+              !e.nativeEvent.isComposing &&
+              e.nativeEvent.keyCode !== 229
+            )
+              e.preventDefault();
           }}
         />
       </div>

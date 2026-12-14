@@ -107,7 +107,12 @@ export function SettingsSearch({
           onChange={(event) => change(event.target.value)}
           onBlur={() => change("")}
           onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing || !open) return;
+            if (
+              event.nativeEvent.isComposing ||
+              event.nativeEvent.keyCode === 229 ||
+              !open
+            )
+              return;
             if (event.key === "Escape") {
               event.preventDefault();
               change("");
@@ -146,7 +151,7 @@ export function SettingsSearch({
               role="option"
               aria-selected={i === index}
               onClick={() => select(item)}
-              className="flex cursor-pointer flex-wrap items-center justify-between gap-x-3 rounded-md px-3 py-2 text-[13px] hover:bg-muted aria-selected:bg-accent aria-selected:text-accent-foreground"
+              className="flex cursor-default flex-wrap items-center justify-between gap-x-3 rounded-md px-3 py-2 text-[13px] hover:bg-muted aria-selected:bg-accent aria-selected:text-accent-foreground"
             >
               <span>
                 {item.destination && item.destination !== item.title

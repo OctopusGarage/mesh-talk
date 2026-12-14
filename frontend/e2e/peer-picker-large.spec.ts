@@ -15,6 +15,12 @@ test("large peer pickers keep a bounded DOM and reach distant rows by keyboard",
   await expect(last).toBeFocused();
   await last.click();
   await expect(last).toHaveAttribute("aria-pressed", "true");
+  const filter = create.getByRole("searchbox");
+  await filter.fill("no-such-colleague");
+  await expect(create.getByText("No matching contacts.")).toBeVisible();
+  await filter.fill("  Colleague １０００ ");
+  await expect(last).toHaveAttribute("aria-pressed", "true");
+  await expect(create.getByRole("button", { pressed: true })).toHaveCount(1);
   await create.getByRole("button", { name: "Cancel" }).click();
 
   await page.getByTestId(`conversation-row-${CHANNEL.id}`).click();

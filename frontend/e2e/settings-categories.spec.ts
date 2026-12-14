@@ -45,6 +45,24 @@ for (const viewport of [
     await openSidebarMenuAction(page, "sidebar-nav-settings");
     const dialog = page.getByTestId("settings-dialog");
     await expect(page.getByTestId("settings-page-general")).toBeVisible();
+    const general = page.getByTestId("settings-nav-general");
+    await general.focus();
+    await general.press("ArrowDown");
+    await expect(page.getByTestId("settings-nav-appearance")).toBeFocused();
+    await expect(general).toHaveAttribute("aria-current", "page");
+    await page.keyboard.press("End");
+    await expect(page.getByTestId("settings-nav-integrations")).toBeFocused();
+    await page.keyboard.press(
+      (await page.evaluate(() =>
+        /Mac OS X|Macintosh/i.test(navigator.userAgent),
+      ))
+        ? "Meta+f"
+        : "Control+f",
+    );
+    await expect(
+      dialog.getByRole("combobox", { name: "Search settings" }),
+    ).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
     for (const category of Object.keys(
       settingsCategories,
     ) as (keyof typeof settingsCategories)[]) {

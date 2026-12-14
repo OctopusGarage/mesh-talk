@@ -48,6 +48,46 @@ const icons = {
   integrations: Plug,
 };
 
+// Focus can explore the list and warm a category without mounting its editors.
+function moveCategoryFocus(event: React.KeyboardEvent<HTMLElement>) {
+  if (
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.shiftKey ||
+    event.nativeEvent.isComposing ||
+    event.nativeEvent.keyCode === 229
+  )
+    return;
+  if (!(event.target instanceof HTMLButtonElement)) return;
+  const nav = event.currentTarget;
+  const items = Array.from(
+    nav.querySelectorAll<HTMLButtonElement>("button[aria-controls]"),
+  );
+  const index = items.indexOf(event.target);
+  if (index < 0) return;
+  const horizontal = getComputedStyle(nav).flexDirection === "row";
+  let next = index;
+  switch (event.key) {
+    case "Home":
+      next = 0;
+      break;
+    case "End":
+      next = items.length - 1;
+      break;
+    case horizontal ? "ArrowRight" : "ArrowDown":
+      next++;
+      break;
+    case horizontal ? "ArrowLeft" : "ArrowUp":
+      next--;
+      break;
+    default:
+      return;
+  }
+  event.preventDefault();
+  items[next]?.focus();
+}
+
 /** Composition only: category navigation never derives selection from scroll position. */
 export function SettingsDialog({
   open: controlledOpen,
@@ -209,6 +249,7 @@ export function SettingsDialog({
         <div className="flex min-h-0 min-w-0 gap-5 max-[700px]:flex-col max-[700px]:gap-3">
           <nav
             ref={navigation}
+            onKeyDown={moveCategoryFocus}
             aria-label={t("redesign.settingsNav")}
             className="flex w-56 shrink-0 flex-col gap-1 overflow-y-auto overscroll-none border-r pr-3 max-[700px]:w-auto max-[700px]:flex-row max-[700px]:overflow-x-auto max-[700px]:border-b max-[700px]:border-r-0 max-[700px]:pb-2 max-[700px]:pr-0"
           >
@@ -240,7 +281,7 @@ export function SettingsDialog({
                         focusTarget.current = null;
                         setCategory(id);
                       }}
-                      className={`flex shrink-0 items-center gap-2 rounded-md px-2.5 py-2 text-left text-[13px] font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring ${category === id ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground"}`}
+                      className={`flex shrink-0 items-center gap-2 rounded-md px-2.5 py-2 text-left text-[13px] font-medium outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${category === id ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground"}`}
                     >
                       <Icon aria-hidden className="size-4 shrink-0" />
                       {t(`settings.categories.${id}`)}

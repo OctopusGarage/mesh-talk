@@ -1714,6 +1714,7 @@
     "description": "其他人看到的頭像、暱稱和個性簽名。",
     "open": "開啟個人資料",
     "displayName": "暱稱",
+    "saveNameFailed": "暱稱儲存失敗，請再試一次。",
     "editName": "修改名字",
     "username": "登入使用者名稱",
     "accountId": "帳號 ID",

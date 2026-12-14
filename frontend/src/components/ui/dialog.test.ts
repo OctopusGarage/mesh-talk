@@ -169,3 +169,23 @@ it("restores a nested dialog's opener without closing its parent", async () => {
   await finishClose();
   expect(document.activeElement).toBe(element("parent-trigger"));
 });
+
+it("keeps the dialog open when Escape dismisses an IME candidate", async () => {
+  await open();
+  const escape = async (isComposing: boolean) => {
+    await act(async () => {
+      element("dialog-input").dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          isComposing,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+  };
+  await escape(true);
+  expect(element("dialog").dataset.state).toBe("open");
+  await escape(false);
+  expect(document.querySelector('[data-testid="dialog"]')).toBeNull();
+});

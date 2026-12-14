@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import { copyFileSync, readdirSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -289,4 +289,24 @@ test("federation source context stays within the model input budget", () => {
   const sources = [entry.subject_file, ...entry.context_files];
   const bytes = sources.reduce((total, path) => total + readFileSync(new URL(path, ROOT)).byteLength, 0);
   assert.ok(bytes < 1024 * 1024, `MT-AI-010 supplied sources exceed 1 MiB: ${bytes} bytes`);
+});
+
+test("desktop UX scenarios include every production view and resolve their evidence", () => {
+  const suite = JSON.parse(readFileSync(new URL("docs/evals/desktop-ux-ai-eval-suite.json", ROOT), "utf8"));
+  const ids = new Set();
+  const reviewed = new Set();
+  assert.ok(readFileSync(new URL(suite.evaluator_prompt, ROOT), "utf8").trim());
+  for (const entry of suite.cases) {
+    assert.ok(!ids.has(entry.id), entry.id);
+    ids.add(entry.id);
+    assert.ok(entry.scenario.trim() && entry.rubric.some((rule) => rule.trim()), entry.id);
+    for (const file of [entry.subject_file, ...(entry.context_files ?? [])]) {
+      assert.ok(readFileSync(new URL(file, ROOT), "utf8").trim(), file);
+      reviewed.add(file);
+    }
+  }
+  const views = readdirSync(new URL("frontend/src/", ROOT), { recursive: true })
+    .filter((file) => file.endsWith(".tsx") && !/\.(test|spec|stories)\.tsx$/.test(file))
+    .map((file) => "frontend/src/" + file.replaceAll("\\", "/"));
+  assert.deepEqual(views.filter((file) => !reviewed.has(file)), []);
 });

@@ -1714,6 +1714,7 @@
     "description": "相手に表示される写真、名前、自己紹介。",
     "open": "プロフィールを開く",
     "displayName": "表示名",
+    "saveNameFailed": "表示名を保存できませんでした。もう一度お試しください。",
     "editName": "名前を編集",
     "username": "ログインユーザー名",
     "accountId": "アカウントID",

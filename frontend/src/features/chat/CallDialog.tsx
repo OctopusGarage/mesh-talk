@@ -361,6 +361,8 @@ export function CallDialog() {
       {(phase !== "idle" || boardVisible) && (
         <motion.div
           key="call-surface"
+          role="dialog"
+          aria-label={`${kindLabel} · ${who}`}
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           transition={{ duration: motionOK ? 0.16 : 0.08, ease }}

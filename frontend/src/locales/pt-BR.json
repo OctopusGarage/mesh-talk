@@ -1714,6 +1714,7 @@
     "description": "Sua foto, nome e texto de apresentação, como aparecem para outras pessoas.",
     "open": "Abrir seu perfil",
     "displayName": "Nome de exibição",
+    "saveNameFailed": "Não foi possível salvar o nome de exibição. Tente novamente.",
     "editName": "Editar nome",
     "username": "Nome de usuário para entrar",
     "accountId": "ID da conta",

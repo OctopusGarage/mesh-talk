@@ -1714,6 +1714,7 @@
     "description": "다른 사람에게 표시되는 내 사진, 이름 및 소개입니다.",
     "open": "내 프로필 열기",
     "displayName": "표시 이름",
+    "saveNameFailed": "표시 이름을 저장하지 못했습니다. 다시 시도해 주세요.",
     "editName": "이름 편집",
     "username": "로그인 사용자 이름",
     "accountId": "계정 ID",

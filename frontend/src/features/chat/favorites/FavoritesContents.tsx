@@ -310,7 +310,7 @@ export default function FavoritesContents({
               </Button>
             </div>
             <div
-              className="min-h-0 space-y-4 overflow-y-auto px-1"
+              className="min-h-0 space-y-4 overflow-y-auto overscroll-contain px-1"
               key={offset}
               data-expiry-clock={clock}
             >
@@ -321,7 +321,7 @@ export default function FavoritesContents({
               )}
               {selected.metadata.description && (
                 <p
-                  className="whitespace-pre-wrap break-words rounded-md bg-accent/50 p-3 text-sm"
+                  className="select-text whitespace-pre-wrap [overflow-wrap:anywhere] rounded-md bg-accent/50 p-3 text-sm"
                   data-testid="favorite-detail-description"
                 >
                   {selected.metadata.description}
@@ -437,6 +437,9 @@ export default function FavoritesContents({
                 <Input
                   data-testid="favorites-search"
                   className="pl-9"
+                  type="search"
+                  autoComplete="off"
+                  spellCheck={false}
                   value={query}
                   maxLength={200}
                   onChange={(event) => setQuery(event.target.value)}

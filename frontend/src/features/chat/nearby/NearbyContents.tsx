@@ -326,7 +326,7 @@ export default function NearbyContents({ onRetry }: { onRetry: () => void }) {
         ref={panel}
         tabIndex={-1}
         key={screen}
-        className="grid min-h-0 gap-4 overflow-y-auto overscroll-contain p-4 outline-none sm:p-5"
+        className="grid min-h-0 grid-cols-[minmax(0,1fr)] content-start gap-4 overflow-y-auto overscroll-contain p-4 outline-none sm:p-5"
       >
         {notice && !error && (
           <p

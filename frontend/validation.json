@@ -372,6 +372,7 @@
         "frontend/src/components/ui/dialog.tsx",
         "frontend/src/components/ui/dialog.test.ts",
         "frontend/src/lib/desktopScroll.ts",
+        "frontend/src/components/ui/popover.tsx",
         "frontend/src/components/ui/context-menu.tsx",
         "frontend/src/components/ui/context-menu.test.ts",
         "frontend/src/components/ui/focus-restoration.ts",
@@ -458,6 +459,7 @@
         "frontend/src/features/chat/ConversationView.test.ts",
         "frontend/e2e/member-account-projection.spec.ts",
         "frontend/e2e/member-list-large.spec.ts",
+        "frontend/src/features/chat/VirtualRosterList.tsx",
         "frontend/e2e/peer-picker-large.spec.ts",
         "frontend/src/lib/api/chat.ts",
         "frontend/src/lib/api.test.ts",
@@ -1263,6 +1265,7 @@
       "id": "frontend-auth-screens",
       "paths": [
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/login-dark-1280x800.png",
+        "frontend/e2e/ui-visual-regression.spec.ts-snapshots/register-dark-760x520.png",
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/register-dark-760x520-win32-yahei.png",
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/register-light-760x520-win32-yahei.png",
         "frontend/src/features/chat/sidebar/SidebarUtilities.tsx",
@@ -2035,6 +2038,8 @@
       "paths": [
         "frontend/src/locales/en.json",
         "frontend/e2e/ui-audit-dialogs.spec.ts-snapshots/profile-dialog-dark-820x620.png",
+        "frontend/e2e/rename-display-name.spec.ts",
+        "frontend/src/features/chat/ProfileDialog.tsx",
         "frontend/src/features/chat/AccountProfilePanel.tsx",
         "frontend/src/features/chat/AccountProfilePanel.test.ts",
         "frontend/src/lib/api/accountProfile.ts",
@@ -3133,6 +3138,7 @@
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-dark-1280x800.png",
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-dark-760x620.png",
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-light-760x620.png",
+        "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-oled-760x620.png",
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-oled-760x620-win32.png",
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-light-760x620-win32-yahei.png",
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-dark-760x620-win32-yahei.png",
@@ -4105,6 +4111,7 @@
     {
       "id": "frontend-account-profile-acceptance",
       "paths": [
+        "frontend/e2e/rename-display-name.spec.ts",
         "frontend/src/features/chat/ProfileDialog.tsx",
         "frontend/src/features/chat/VerifyContactDialog.tsx",
         "frontend/e2e/ui-audit-dialogs.spec.ts-snapshots/profile-dialog-dark-820x620.png",
@@ -4120,6 +4127,7 @@
         "frontend/src/features/chat/MemberProfileDialog.tsx"
       ],
       "browser": [
+        "e2e/rename-display-name.spec.ts",
         "e2e/account-profiles.spec.ts",
         "e2e/ui-audit-dialogs.spec.ts",
         "e2e/ui-visual-regression.spec.ts"

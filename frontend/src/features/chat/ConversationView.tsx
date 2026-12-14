@@ -770,7 +770,7 @@ export function ConversationView() {
       {forwarding && (
         <ForwardDialog
           cancelLoad={() => setForwarding(null)}
-          key={conversationScope}
+          key={`forward:${conversationScope}`}
           source={forwarding}
           onClose={() => setForwarding(null)}
           onAccepted={(result) => {

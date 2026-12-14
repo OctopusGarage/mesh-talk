@@ -112,6 +112,23 @@ it("keeps keyboard selection inside results after contact visibility changes", a
       '[data-testid="search-result"]',
     );
     expect(rows).toHaveLength(3);
+    const field = container.querySelector('[role="combobox"]')!;
+    await act(async () => {
+      field.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "ArrowDown",
+          bubbles: true,
+          isComposing: true,
+        }),
+      );
+    });
+    expect(field.getAttribute("aria-activedescendant")).toBe("search-result-0");
+    await act(async () => {
+      field.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
+      );
+    });
+    expect(field.getAttribute("aria-activedescendant")).toBe("search-result-1");
     await act(async () =>
       rows[2].dispatchEvent(new MouseEvent("mouseover", { bubbles: true })),
     );

@@ -1714,6 +1714,7 @@
     "description": "Your photo, name, and About text as others see them.",
     "open": "Open your profile",
     "displayName": "Display name",
+    "saveNameFailed": "Couldn’t save your display name. Try again.",
     "editName": "Edit name",
     "username": "Login username",
     "accountId": "Account ID",

@@ -1714,6 +1714,7 @@
     "description": "其他人看到的头像、昵称和个性签名。",
     "open": "打开个人资料",
     "displayName": "昵称",
+    "saveNameFailed": "昵称保存失败，请重试。",
     "editName": "修改名字",
     "username": "登录用户名",
     "accountId": "账号 ID",

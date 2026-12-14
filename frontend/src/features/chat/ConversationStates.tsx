@@ -66,13 +66,15 @@ export function EmptyState() {
         )}
       </div>
       {policyUnavailable && policyError && owner && (
-        <button
+        <Button
           type="button"
           onClick={() => void useContactPolicy.getState().load(owner)}
-          className="rounded-md px-3 py-2 text-sm font-medium text-signal hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          variant="ghost"
+          size="sm"
+          className="h-auto min-h-8 whitespace-normal text-signal"
         >
           {t("contactVisibility.retry")}
-        </button>
+        </Button>
       )}
       {hiddenOnly && <HiddenContactsDialog />}
       {!hasConversations && !hiddenOnly && !policyUnavailable && (
@@ -84,14 +86,16 @@ export function EmptyState() {
           >
             {t("redesign.connectToSomeone")}
           </Button>
-          <button
+          <Button
             type="button"
             {...DiagnosticsDialog.intent}
             onClick={() => setGuideOpen(true)}
-            className="rounded-md px-2 py-1 text-sm font-medium text-signal underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            variant="ghost"
+            size="sm"
+            className="h-auto min-h-8 whitespace-normal text-signal"
           >
             {t("redesign.connectionHelp")}
-          </button>
+          </Button>
           {guideOpen && (
             <DiagnosticsDialog
               open
@@ -145,14 +149,16 @@ export function UnlockingState() {
       </div>
       {slow && (
         <>
-          <button
+          <Button
             type="button"
             {...DiagnosticsDialog.intent}
             onClick={() => setGuideOpen(true)}
-            className="rounded-md px-3 py-2 text-sm font-medium text-signal hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            variant="ghost"
+            size="sm"
+            className="h-auto min-h-8 whitespace-normal text-signal"
           >
             {t("redesign.openConnection")}
-          </button>
+          </Button>
           {guideOpen && (
             <DiagnosticsDialog
               open
@@ -197,21 +203,23 @@ export function StartupFailureState() {
         </p>
       </div>
       <div className="flex flex-wrap items-center justify-center gap-2">
-        <button
+        <Button
           type="button"
           {...DiagnosticsDialog.intent}
           onClick={() => setGuideOpen(true)}
-          className="rounded-md bg-signal px-3 py-2 text-sm font-medium text-primary-foreground hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="h-auto min-h-9 whitespace-normal"
         >
           {t("redesign.openConnection")}
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
           onClick={() => void revealLogs()}
-          className="rounded-md px-3 py-2 text-sm font-medium text-signal hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          variant="ghost"
+          size="sm"
+          className="h-auto min-h-8 whitespace-normal text-signal"
         >
           {t("diagnostics.revealLogs")}
-        </button>
+        </Button>
       </div>
       {guideOpen && (
         <DiagnosticsDialog
