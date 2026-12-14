@@ -376,3 +376,15 @@ it("keeps the recall marker on eligible history and clears it on tombstones", ()
     marker,
   );
 });
+
+it("reports a recall request without claiming remote removal or exposing the original", () => {
+  const html = renderReactions([], false, undefined, "private original", {
+    fromMe: true,
+    recalled: true,
+    recalledText: "private original",
+  });
+  const notice = "Recall requested. Others may still see the message.";
+  expect(html).toContain(`aria-label="${notice}"`);
+  expect(html).toContain(`>${notice}</span>`);
+  expect(html).not.toContain("private original");
+});

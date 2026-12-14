@@ -249,6 +249,12 @@ impl<'a> View<'a> {
             .collect();
         Self { events, by_id }
     }
+    pub(super) fn membership(
+        &self,
+        channel: ConversationId,
+    ) -> super::channel::ChannelMembershipProjection {
+        ChannelBook::membership_projection(channel, &self.events, None, &self.by_id)
+    }
     pub(super) fn canonical_prefix(&self, target: EventId) -> Option<&[&'a Event]> {
         let end = self.events.iter().position(|event| event.id == target)?;
         Some(&self.events[..end])

@@ -593,7 +593,7 @@
     "deleteLocalTitle": "이 메시지를 삭제할까요?",
     "deleteLocalDescription": "이 기기에서만 메시지를 삭제합니다. 다른 참여자의 사본은 유지되며 이 작업은 취소할 수 없습니다.",
     "recall": "보내기 취소",
-    "recalledByYou": "메시지 보내기를 취소했습니다",
+    "recalledByYou": "보내기 취소를 요청했습니다. 다른 사람에게는 메시지가 계속 보일 수 있습니다.",
     "recalledBy": "{{name}} 님이 메시지 보내기를 취소했습니다",
     "reEdit": "다시 편집",
     "mentionedYou": "나를 언급함",

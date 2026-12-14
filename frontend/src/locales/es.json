@@ -593,7 +593,7 @@
     "deleteLocalTitle": "¿Eliminar este mensaje?",
     "deleteLocalDescription": "Esto elimina el mensaje solo de este dispositivo. Los demás conservan sus copias y no puedes deshacer esta acción.",
     "recall": "Retirar",
-    "recalledByYou": "Retiraste un mensaje",
+    "recalledByYou": "Solicitaste retirar el mensaje. Otras personas aún podrían verlo.",
     "recalledBy": "{{name}} retiró un mensaje",
     "reEdit": "Reeditar",
     "mentionedYou": "Te mencionó",

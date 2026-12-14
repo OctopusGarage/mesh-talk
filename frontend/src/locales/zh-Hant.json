@@ -593,7 +593,7 @@
     "deleteLocalTitle": "刪除這則訊息？",
     "deleteLocalDescription": "訊息只會從此裝置刪除。其他參與者仍保留各自的副本，而且無法復原。",
     "recall": "收回",
-    "recalledByYou": "你收回了一則訊息",
+    "recalledByYou": "已要求收回，其他人仍可能看到原訊息",
     "recalledBy": "{{name}} 收回了一則訊息",
     "reEdit": "重新編輯",
     "mentionedYou": "提及了你",

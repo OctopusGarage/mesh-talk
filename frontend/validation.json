@@ -2751,7 +2751,7 @@
         "guide": "docs/help/topics/channels.md#group-announcements",
         "invariants": [
           {
-            "name": "Private unlimited recall requires mutual consent. Only a group owner can change group policy. A persistent warning and original send grants survive ordinary view refresh.",
+            "name": "Private unlimited recall requires mutual consent. Only a group owner can change group policy. A persistent warning and original send grants survive ordinary view refresh. Account changes invalidate prior consent views. A local recall does not prove remote removal.",
             "reference": "docs/help/topics/delivery.md#unlimited-recall"
           },
           {
@@ -2769,6 +2769,8 @@
       ],
       "frontend": [
         "src/features/chat/RecallMode.test.ts",
+        "src/features/chat/ConversationViewIdle.test.ts",
+        "src/features/chat/MessageBubble.test.ts",
         "src/features/chat/ChannelMetadataSettings.test.ts",
         "src/lib/groupAnnouncements.test.ts",
         "src/components/GroupAvatar.test.ts",

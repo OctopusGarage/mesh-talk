@@ -593,7 +593,7 @@
     "deleteLocalTitle": "このメッセージを削除しますか？",
     "deleteLocalDescription": "この端末からのみ削除されます。相手の端末には残り、元に戻せません。",
     "recall": "送信取消",
-    "recalledByYou": "メッセージを取り消しました",
+    "recalledByYou": "取り消しをリクエストしました。相手にはまだメッセージが表示される場合があります。",
     "recalledBy": "{{name}} がメッセージを取り消しました",
     "reEdit": "再編集",
     "mentionedYou": "あなたへのメンション",

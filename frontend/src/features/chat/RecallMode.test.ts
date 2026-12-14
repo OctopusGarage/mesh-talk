@@ -266,3 +266,29 @@ it("never closes a replacement dialog when an old mutation completes", async () 
   expect(select("request")!.disabled).toBe(false);
   expect(chat.recallPolicy).toHaveBeenCalledTimes(2);
 });
+
+it("keeps invitation acceptance blocked until a retry verifies the rules", async () => {
+  const ready = vi.fn();
+  vi.mocked(chat.recallPolicy)
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce({ ...policy, enabled: true, can_manage: false });
+  await act(async () =>
+    root.render(
+      createElement(RecallMode, {
+        ...scope,
+        isChannel: true,
+        open: true,
+        onOpenChange: close,
+        onReadyChange: ready,
+      }),
+    ),
+  );
+  expect(ready).not.toHaveBeenCalledWith(true);
+  const retry = Array.from(document.querySelectorAll("button")).find(
+    (button) => button.textContent === i18n.t("common.retry"),
+  );
+  await act(async () => retry!.click());
+  expect(ready).toHaveBeenLastCalledWith(true);
+  expect(select("banner")?.textContent).toContain("Members");
+  expect(chat.recallPolicy).toHaveBeenCalledTimes(2);
+});

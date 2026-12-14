@@ -185,6 +185,11 @@ impl Node {
                 .hits
                 .sort_by_key(|hit| std::cmp::Reverse(hit.hit.wall_clock));
         }
+        // Earlier conversations can expire while later ones are being read.
+        let now = self.expiry_now();
+        response
+            .hits
+            .retain(|hit| hit.expires_at_ms.is_none_or(|deadline| deadline > now));
         Ok(response)
     }
 

@@ -100,8 +100,10 @@ fn encode(control: &Control) -> Result<Vec<u8>, NodeError> {
 }
 /// Replay the saved parent view only. A current index may already include
 /// rule changes or ownership transfers outside this committed action.
-pub(in crate::node) fn saved_recall_grant(events: &[&Event], target: EventId) -> Option<EventId> {
-    let view = super::join_history::View::new(events);
+pub(in crate::node) fn saved_recall_grant(
+    view: &super::join_history::View<'_>,
+    target: EventId,
+) -> Option<EventId> {
     for event in view.canonical_prefix(target)?.iter().rev() {
         if let Some(Control::RecallMode { enabled }) = decode(event)
             && view.owner_authorized(event)

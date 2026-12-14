@@ -384,11 +384,7 @@ impl Node {
                 || eligible(c, host, target, true, kind == 3, sent)?)
         })
     }
-    pub(in crate::node) fn import_recall_fact(
-        &self,
-        bytes: &[u8],
-        live: bool,
-    ) -> Result<(), NodeError> {
+    pub(in crate::node) fn import_recall_fact(&self, bytes: &[u8]) -> Result<(), NodeError> {
         let Some(fact) = Fact::decode(bytes, &self.account_id()) else {
             return Err(NodeError::RequestConflict);
         };
@@ -399,13 +395,6 @@ impl Node {
             .transaction(|c| apply(c, &fact.control))?
         {
             self.note_ui_change();
-            if live && fact.control.proposer == self.account_id() {
-                let last = self
-                    .storage
-                    .database()
-                    .read(|c| current(c, fact.control.host()))?;
-                self.confirm_if_ready(&fact.control, last)?;
-            }
         }
         Ok(())
     }
@@ -527,7 +516,7 @@ impl Node {
                 let page = self.account_documents(domain, after.as_ref(), 64)?;
                 for meta in page.items {
                     if let Some(doc) = self.account_document(&meta.key)? {
-                        self.import_recall_fact(doc.payload(), false)?;
+                        self.import_recall_fact(doc.payload())?;
                     }
                 }
                 after = page.next;
@@ -569,9 +558,9 @@ impl Node {
         self.resume_recall_confirmations()?;
         self.refresh_recall_pending()
     }
-    // Startup only. Replay all decisions before signing anything, including
-    // a cancellation received after the acceptance that interrupted startup.
-    fn resume_recall_confirmations(&self) -> Result<(), NodeError> {
+    // Startup and sibling sync must apply the entire set before signing.
+    // A cancellation can follow acceptance on a later page.
+    pub(in crate::node) fn resume_recall_confirmations(&self) -> Result<(), NodeError> {
         let own = self.account_id();
         let mut after = (Vec::<u8>::new(), Vec::<u8>::new());
         loop {
@@ -603,6 +592,7 @@ impl Node {
                 if let Some(doc) = self.account_document(&key)?
                     && let Some(request) = Fact::decode(doc.payload(), &own)
                 {
+                    let _guard = self.recall_policy_commit.lock().expect("recall policy");
                     let last = self
                         .storage
                         .database()

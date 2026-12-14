@@ -463,7 +463,7 @@ async fn route_less_cancellation_is_retried_only_for_the_certified_peer() {
 
 #[tokio::test]
 async fn recovery_confirms_only_still_open_accepted_requests() {
-    for cancelled in [false, true] {
+    for (live, cancelled) in [(false, false), (false, true), (true, false), (true, true)] {
         let (_dir, a, b, _, _, _) = pair().await;
         let own = a.account_id();
         let peer = b.account_id();
@@ -498,10 +498,18 @@ async fn recovery_confirms_only_still_open_accepted_requests() {
         .into_iter()
         .take(if cancelled { 3 } else { 2 })
         {
-            a.save_fact(&fact, &serde_json::to_vec(&fact).unwrap())
-                .unwrap();
+            let bytes = serde_json::to_vec(&fact).unwrap();
+            a.save_fact(&fact, &bytes).unwrap();
+            if live {
+                a.import_recall_fact(&bytes).unwrap();
+            }
+            assert!(!a.dm_recall_policy(&peer).unwrap().enabled);
         }
-        a.recover_recall_facts().unwrap();
+        if live {
+            a.resume_recall_confirmations().unwrap();
+        } else {
+            a.recover_recall_facts().unwrap();
+        }
         let recovered = a.dm_recall_policy(&peer).unwrap();
         assert_eq!(recovered.enabled, !cancelled);
         assert!(!recovered.pending);

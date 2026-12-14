@@ -593,7 +593,7 @@
     "deleteLocalTitle": "Excluir esta mensagem?",
     "deleteLocalDescription": "Remove a mensagem apenas deste dispositivo. Os outros participantes mantêm suas cópias, e você não pode desfazer esta ação.",
     "recall": "Apagar para todos",
-    "recalledByYou": "Você apagou uma mensagem para todos",
+    "recalledByYou": "Você solicitou a remoção da mensagem. Outras pessoas ainda podem vê-la.",
     "recalledBy": "{{name}} apagou uma mensagem para todos",
     "reEdit": "Editar novamente",
     "mentionedYou": "Mencionou você",

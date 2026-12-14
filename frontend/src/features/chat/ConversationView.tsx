@@ -192,7 +192,7 @@ export function ConversationView() {
   const admitProtectedText = useChat((s) => s.admitTextAndWait);
   const retry = useChat((s) => s.retry);
   const key = active ? convKey(active) : "";
-  const conversationScope = `${owner}:${authGeneration}:${receptionScope}:${key}`;
+  const conversationScope = `${owner}:${myAccountId}:${authGeneration}:${receptionScope}:${key}`;
   const savedExpiry = useSettings((state) =>
     state.owner === owner ? (state.expiryByChat[key] ?? null) : null,
   );

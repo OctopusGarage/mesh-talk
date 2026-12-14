@@ -593,7 +593,7 @@
     "deleteLocalTitle": "Delete this message?",
     "deleteLocalDescription": "This removes the message from this device only. Other participants keep their copies, and you can't undo this action.",
     "recall": "Recall",
-    "recalledByYou": "You recalled a message",
+    "recalledByYou": "Recall requested. Others may still see the message.",
     "recalledBy": "{{name}} recalled a message",
     "reEdit": "Re-edit",
     "mentionedYou": "Mentioned you",

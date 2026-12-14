@@ -1366,7 +1366,7 @@ async fn recall_mode_binds_only_messages_between_signed_owner_changes() {
     // The recovery path sees the saved causal cut, including the stop.
     // Only the middle two sends have a valid owner grant in that view.
     let events = node.log.lock().unwrap().events(&channel).unwrap();
-    let saved = events.iter().collect::<Vec<_>>();
+    let saved = crate::node::join_history::View::new(&events.iter().collect::<Vec<_>>());
     for row in &rows {
         assert_eq!(
             super::saved_recall_grant(&saved, row.id).is_some(),
@@ -1413,9 +1413,27 @@ async fn direct_group_recall_must_respect_expiry_even_with_owner_grant() {
     .unwrap();
     let row = node.channel_history(channel, 1).unwrap().pop().unwrap();
     assert!(row.unlimited_recall);
+    assert_eq!(node.search_recent("expires").unwrap().hits.len(), 1);
+    node.send_channel_message_reply_expiring(channel, b"hidden", None, row.expires_at_ms)
+        .await
+        .unwrap();
+    let hidden = node.channel_history(channel, 1).unwrap().pop().unwrap();
+    node.recall_channel(channel, hidden.id).await.unwrap();
+    assert!(node.channel_history(channel, 1).unwrap()[0].recalled);
+    assert!(node.search_recent("hidden").unwrap().hits.is_empty());
     Arc::get_mut(&mut node).unwrap().expiry_clock_start = (
         std::time::Instant::now(),
         crate::node::node::now_millis() + 180_000,
     );
     assert!(node.recall_channel(channel, row.id).await.is_err());
+    assert!(node.channel_history(channel, 10).unwrap().is_empty());
+    assert!(node.search_recent("expires").unwrap().hits.is_empty());
+    assert!(
+        node.search_context(&crate::node::search::SearchReference::Channel {
+            channel_id: channel,
+            message_id: Some(row.id),
+        })
+        .unwrap()
+        .is_none()
+    );
 }

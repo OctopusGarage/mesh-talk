@@ -593,7 +593,7 @@
     "deleteLocalTitle": "删除这条消息？",
     "deleteLocalDescription": "消息只会从此设备删除。其他参与者仍保留各自的副本，且此操作无法撤销。",
     "recall": "撤回",
-    "recalledByYou": "你撤回了一条消息",
+    "recalledByYou": "已发起撤回，其他人仍可能看到原消息",
     "recalledBy": "{{name}} 撤回了一条消息",
     "reEdit": "重新编辑",
     "mentionedYou": "提及了你",

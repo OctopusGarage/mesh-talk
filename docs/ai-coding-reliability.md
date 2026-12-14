@@ -1433,7 +1433,9 @@ on each demand and retain the normal committed-source discovery recovery.
 
 Keep the authority of a negotiated account decision independent of the device
 that delivered it. Bind the decision to the exact proposal, make cancellation
-terminal across reordered imports and check the original grant at use. The
+terminal across reordered imports and check the original grant at use. Defer
+automatic confirmation until the last page of a sibling exchange, so a
+later cancellation in that exchange takes precedence. The
 [recall policy tests](../crates/mesh-talk-core/src/node/recall/policy/tests.rs)
 exercise offline cancellation, stop and linked devices with history disabled.
 

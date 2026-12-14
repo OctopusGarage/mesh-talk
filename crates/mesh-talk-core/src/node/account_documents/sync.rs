@@ -1582,6 +1582,16 @@ impl Node {
                             .await?;
                         }
                     }
+                    if domain == AccountDocumentDomain::RecallAgreement
+                        && complete.enabled
+                        && complete.next.is_none()
+                        && (records > 0
+                            || cursor.after.is_some()
+                            || request.known_digest != complete.digest)
+                    {
+                        self.account_blocking(|node| node.resume_recall_confirmations())
+                            .await?;
+                    }
                     let local = self
                         .account_documents
                         .lock()
@@ -1821,7 +1831,7 @@ impl Node {
             // admission before a possible transport append takes delivery.
             drop(_commit);
             if domain == AccountDocumentDomain::RecallAgreement {
-                node.import_recall_fact(&payload, true)?;
+                node.import_recall_fact(&payload)?;
             }
             Ok(())
         })

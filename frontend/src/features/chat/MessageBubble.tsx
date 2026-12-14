@@ -1000,15 +1000,14 @@ export function MessageBubble({
   // A recalled message is a centered system line ("X recalled a message") — no bubble,
   // actions or reactions. Deleting it locally is still offered via the context menu.
   if (m.recalled) {
+    const notice = mine
+      ? t("message.recalledByYou")
+      : t("message.recalledBy", { name: authorLabel });
     return (
       <motion.div
         role="article"
         data-testid="message-recalled"
-        aria-label={
-          mine
-            ? t("message.recalledByYou")
-            : t("message.recalledBy", { name: authorLabel })
-        }
+        aria-label={notice}
         initial={motionOK && fresh ? "hidden" : false}
         animate={arrivalAnimation}
         variants={fadeSlideUp}
@@ -1020,9 +1019,7 @@ export function MessageBubble({
               data-context-menu=""
               className="rounded-full bg-muted/60 px-3 py-1 text-xs italic text-muted-foreground"
             >
-              {mine
-                ? t("message.recalledByYou")
-                : t("message.recalledBy", { name: authorLabel })}
+              {notice}
             </span>
           </ContextMenuTrigger>
           <ContextMenuContent data-testid="message-context-menu">
