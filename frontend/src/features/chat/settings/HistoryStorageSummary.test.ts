@@ -115,3 +115,64 @@ it("confirms a custom seconds window and keeps the one-day preset", async () => 
     "history",
   );
 });
+
+it("cancels custom edits, rejects out-of-range durations, and saves a longer window without confirmation", async () => {
+  const { HistorySettings } = await import("./HistorySettings");
+  const update = vi.fn().mockResolvedValue(true);
+  mocks.usage.mockResolvedValue({ bytes: 0, complete: true });
+  const controller = {
+    settings: { retention_seconds: 30 },
+    identity: "alice",
+    update,
+    errors: {},
+    saving: false,
+  } as unknown as import("./useSettingsController").SettingsController;
+  await act(async () =>
+    root.render(createElement(HistorySettings, { controller })),
+  );
+  const select = host.querySelector<HTMLSelectElement>("#setting-retention")!;
+  const choose = async (input: HTMLSelectElement, value: string) => {
+    await act(async () => {
+      input.value = value;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  };
+  const button = (label: string) =>
+    [...host.querySelectorAll("button")].find((b) => b.textContent === label)!;
+  expect(select.value).toBe("saved");
+  await choose(select, "custom");
+  await act(async () => button("Cancel").click());
+  expect(select.value).toBe("saved");
+  expect(update).not.toHaveBeenCalled();
+  await choose(select, "custom");
+  const amount = host.querySelector<HTMLInputElement>('input[type="number"]')!;
+  const changeAmount = async (value: string) => {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(amount, value);
+      amount.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+  await choose(
+    host.querySelector<HTMLSelectElement>("select[aria-label]")!,
+    "60",
+  );
+  for (const invalid of ["0", "1.5", "4294967295"]) {
+    await changeAmount(invalid);
+    expect(button("Save").disabled).toBe(true);
+  }
+  await changeAmount("3");
+  await act(async () => button("Save").click());
+  expect(update).toHaveBeenCalledWith(
+    { retention_days: 0, retention_seconds: 180 },
+    "history",
+  );
+  await choose(select, "1");
+  expect(update).toHaveBeenLastCalledWith(
+    { retention_days: 1, retention_seconds: 0 },
+    "history",
+  );
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+});

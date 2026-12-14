@@ -78,17 +78,28 @@ it("recovers a bounded portrait poster from the player without failing playback 
   const drawImage = vi.fn();
   const context = vi
     .spyOn(HTMLCanvasElement.prototype, "getContext")
+    .mockReturnValueOnce(null)
     .mockReturnValue({ drawImage } as unknown as CanvasRenderingContext2D);
   const url = vi
     .spyOn(HTMLCanvasElement.prototype, "toDataURL")
     .mockImplementationOnce(() => {
       throw new Error("busy");
     })
+    .mockReturnValueOnce("data:,")
     .mockReturnValue("data:image/jpeg;base64,YQ==");
   try {
-    expect(captureVideoPoster(video, id)).toBeNull();
+    // A missing 2D context, a busy canvas and an empty export all permit a retry.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      expect(captureVideoPoster(video, id)).toBeNull();
+      expect(cachedVideoPoster(id)).toBeUndefined();
+    }
+    const uncached = captureVideoPoster(video);
+    expect(uncached?.height).toBe(1920);
     expect(cachedVideoPoster(id)).toBeUndefined();
-    captureVideoPoster(video, id);
+    const saved = captureVideoPoster(video, id);
+    url.mockClear();
+    expect(captureVideoPoster(video, id)).toBe(saved);
+    expect(url).not.toHaveBeenCalled();
     expect(drawImage).toHaveBeenCalledWith(video, 0, 0, 720, 1280);
     expect(cachedVideoPoster(id)).toEqual({
       width: 1080,

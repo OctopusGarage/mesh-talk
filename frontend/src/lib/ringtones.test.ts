@@ -87,6 +87,36 @@ describe("ringtone lifetime", () => {
     return { oscillator, filter, gain, resume, close };
   }
 
+  it.each(["unknown", "unavailable", "undecodable"])(
+    "falls back to a single chime for %s audio",
+    async (reason) => {
+      const { oscillator, close } = audioContext();
+      const release = vi.fn().mockResolvedValue(undefined);
+      vi.stubGlobal(
+        "AudioContext",
+        class {
+          constructor() {
+            if (reason === "unavailable") throw new Error("unavailable");
+          }
+          resume = async () => {};
+          decodeAudioData = async () => {
+            throw new Error("bad audio");
+          };
+          close = release;
+        },
+      );
+      const alert = createMessageAlert();
+      alert.play(
+        reason === "unknown" ? "old-tone" : "data:audio/wav;base64,AQID",
+      );
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(oscillator).toHaveBeenCalled();
+      expect(close).toHaveBeenCalledOnce();
+      expect(release).toHaveBeenCalledTimes(reason === "undecodable" ? 1 : 0);
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
+
   it.each(MESSAGE_TONES)(
     "plays preset %s once and releases its audio context",
     (tone) => {
@@ -295,6 +325,70 @@ describe("custom message alerts", () => {
       expect(decodeAudioData).toHaveBeenCalledTimes(2);
       alert.stop();
       expect(close).toHaveBeenCalledTimes(3);
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
+});
+
+describe("message alert recovery", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it.each([0, 11])(
+    "rejects a decoded duration of %i seconds and closes the context",
+    async (duration) => {
+      const close = vi.fn().mockResolvedValue(undefined);
+      vi.stubGlobal(
+        "AudioContext",
+        class {
+          decodeAudioData = async () => ({ duration });
+          close = close;
+        },
+      );
+      await expect(
+        importMessageTone({
+          name: "short.wav",
+          size: 1,
+          arrayBuffer: async () => new ArrayBuffer(1),
+        } as File),
+      ).rejects.toThrow("Invalid duration");
+      expect(close).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each(["resume", "decode", "decode rejection"] as const)(
+    "never plays a retired import after delayed %s",
+    async (stage) => {
+      vi.useFakeTimers();
+      let finish!: () => void;
+      const pending = new Promise<void>((resolve, reject) => {
+        finish =
+          stage === "decode rejection"
+            ? () => reject(new Error("bad audio"))
+            : resolve;
+      });
+      const close = vi.fn().mockResolvedValue(undefined);
+      const createBufferSource = vi.fn();
+      const decodeAudioData = vi.fn(() => pending);
+      class Context {
+        resume = () => (stage === "resume" ? pending : Promise.resolve());
+        decodeAudioData = decodeAudioData;
+        createBufferSource = createBufferSource;
+        close = close;
+      }
+      vi.stubGlobal("window", { AudioContext: Context });
+      vi.stubGlobal("AudioContext", Context);
+      const alert = createMessageAlert();
+      alert.play("data:audio/wav;base64,AQID");
+      await Promise.resolve();
+      alert.stop();
+      finish();
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(decodeAudioData).toHaveBeenCalledTimes(stage === "resume" ? 0 : 1);
+      expect(createBufferSource).not.toHaveBeenCalled();
+      expect(close).toHaveBeenCalledOnce();
       expect(vi.getTimerCount()).toBe(0);
     },
   );

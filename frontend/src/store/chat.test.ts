@@ -8392,6 +8392,12 @@ it("hides retained history and unread entries on the local deadline without a wi
     };
     useChat.setState({
       messages: { "account:a": [row] },
+      searchTarget: {
+        key: "account:a",
+        request: 1,
+        reference: { kind: "account", target: "a", message_id: "short" },
+        context: [row, { ...row, id: "later", wallClock: wallClock + 10000 }],
+      },
       ledger: {
         "account:a": { short: { wallClock, seen: false, late: false } },
       },
@@ -8402,6 +8408,9 @@ it("hides retained history and unread entries on the local deadline without a wi
     await vi.advanceTimersByTimeAsync(1);
     expect(useChat.getState().messages["account:a"]).toEqual([]);
     expect(useChat.getState().ledger["account:a"].short.suppressed).toBe(true);
+    expect(useChat.getState().searchTarget).toMatchObject({
+      context: [{ id: "later" }],
+    });
     useSettings.getState().installLocal({ hidden_through_ms: wallClock });
     useChat.setState({ messages: { "account:a": [row] } });
     await Promise.resolve();
@@ -9045,5 +9054,42 @@ it("resends saved bytes after pack removal and records recents only on acceptanc
     expect(recent).toHaveBeenCalledExactlyOnceWith(asset, true);
   } finally {
     usePacks.setState(previous, true);
+  }
+});
+
+it("plays message alerts only for the current owner with notifications and sound enabled", async () => {
+  const { useSettings } = await import("./settings");
+  const ringtones = await import("@/lib/ringtones");
+  const play = vi.fn();
+  const stopAlert = vi.fn();
+  const factory = vi
+    .spyOn(ringtones, "createMessageAlert")
+    .mockReturnValue({ play, stop: stopAlert });
+  const previous = useSettings.getState();
+  const stop = useChat.getState().start();
+  try {
+    useSettings.setState({ owner: "host", notificationsEnabled: true });
+    useSettings
+      .getState()
+      .installLocal({ message_sound: true, message_tone: "wood" });
+    const notify = () => captured.current!.onMessageAlert(null);
+    notify();
+    expect(play).toHaveBeenCalledWith("wood");
+    useSettings.getState().installLocal({ message_sound: false });
+    notify();
+    useSettings.getState().installLocal({ message_sound: true });
+    useSettings.setState({ notificationsEnabled: false });
+    notify();
+    useSettings.setState({ owner: "other", notificationsEnabled: true });
+    notify();
+    useSettings.setState({ owner: "host" });
+    useAuth.setState({ generation: useAuth.getState().generation + 1 });
+    notify();
+    expect(play).toHaveBeenCalledTimes(1);
+    expect(stopAlert).toHaveBeenCalled();
+  } finally {
+    stop();
+    factory.mockRestore();
+    useSettings.setState(previous);
   }
 });
