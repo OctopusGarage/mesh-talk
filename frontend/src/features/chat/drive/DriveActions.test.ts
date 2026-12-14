@@ -647,3 +647,36 @@ it.each(["access", "versions"])(
     );
   },
 );
+
+it("explains denied clipboard access and copies the same restricted link on retry", async () => {
+  const writeText = vi
+    .fn()
+    .mockRejectedValueOnce(Error("denied"))
+    .mockResolvedValue(undefined);
+  vi.stubGlobal(
+    "navigator",
+    Object.create(navigator, { clipboard: { value: { writeText } } }),
+  );
+  await pick();
+  await click("createLink");
+  await choose("account/bob");
+  await choose("bearer/*");
+  await choose("account/bob");
+  await click("createLink");
+  local("createLink", { ...ref, recipient: "bob" });
+  const copyButton = () =>
+    [...document.querySelectorAll("button")].find(
+      (b) => b.textContent === i18n.t("lanReview.copy"),
+    )!;
+  await act(async () => copyButton().click());
+  expect(document.querySelector("[role=alert]")?.textContent).toContain(
+    i18n.t("lanReview.copyFailed"),
+  );
+  await act(async () => copyButton().click());
+  expect(writeText.mock.calls).toEqual([
+    ["meshdrive://secret"],
+    ["meshdrive://secret"],
+  ]);
+  expect(document.body.textContent).toContain(i18n.t("lanReview.copied"));
+  expect(document.querySelector("[role=alert]")).toBeNull();
+});

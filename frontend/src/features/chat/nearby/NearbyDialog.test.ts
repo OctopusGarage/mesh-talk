@@ -11,7 +11,12 @@ import { usePrivacy } from "@/store/privacy";
 import { NearbyDialog } from "./NearbyDialog";
 
 const session = vi.hoisted(() => ({ current: true }));
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(),
+  Channel: class {
+    onmessage?: (device: string | null) => void;
+  },
+}));
 vi.mock(import("@/store/ownership"), async (importOriginal) => ({
   ...(await importOriginal()),
   captureRuntimeOwner: () => ({
@@ -465,4 +470,201 @@ it("explains an unavailable author and lets the reader dismiss the notice", asyn
   expect(alert.textContent).not.toContain("authorization:");
   await act(async () => alert.querySelector("button")!.click());
   expect(document.querySelector('[role="alert"]')).toBeNull();
+});
+
+async function setText(
+  field: HTMLTextAreaElement | HTMLInputElement,
+  value: string,
+) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(
+      Object.getPrototypeOf(field),
+      "value",
+    )!.set!.call(field, value);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+it("resolves the displayed conflicting heads with the reviewed body and permits retry on rejection", async () => {
+  board.posts = [{ ...post, owned: true }];
+  const image = "b".repeat(64);
+  const body =
+    "\u001emesh-forum-markdown/1\n" +
+    image +
+    " 3\n\n![art](mesh-image:" +
+    image +
+    ")";
+  const heads = [
+    { head: "first", body: "first body", markdown: false },
+    { head: "second", body, markdown: true },
+  ];
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((cmd, args, opt) => {
+    if (cmd === "nearby_conflicts") return Promise.resolve(heads);
+    if (cmd === "nearby_conflict_images") return Promise.resolve(["YWJj"]);
+    return base(cmd, args, opt);
+  });
+  await click("Nearby posts");
+  await click(post.preview);
+  await click("Review concurrent edits");
+  const select = document.querySelector("select")!;
+  await act(async () => {
+    select.value = "1";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(document.querySelector('img[alt="art"]')?.getAttribute("src")).toBe(
+    "data:image/jpeg;base64,YWJj",
+  );
+  await click("Use this version");
+  const field = document.querySelector("textarea")!;
+  expect(field.value).toContain(image);
+  await setText(field, "");
+  expect(button("Save merged version").disabled).toBe(true);
+  await setText(field, "Merged text");
+  await act(async () =>
+    document.querySelector<HTMLInputElement>("input[type=checkbox]")!.click(),
+  );
+  vi.mocked(invoke).mockRejectedValueOnce(Error("heads changed"));
+  await click("Save merged version");
+  expect(document.body.textContent).toContain("heads changed");
+  await click("Save merged version");
+  expect(invoke).toHaveBeenCalledWith("nearby_resolve", {
+    owner: "owner",
+    id: post.id,
+    heads: ["first", "second"],
+    body: "Merged text",
+    markdown: false,
+  });
+  expect(document.querySelector("textarea")).toBeNull();
+});
+
+it("keeps a private note editable after a failed save and returns to the previous saved page when the last item is removed", async () => {
+  board.posts = [{ ...post, cached: false }];
+  let removed = false;
+  const item = {
+    post,
+    withdrawn: false,
+    saved_revision: 2,
+    body: "Offline body",
+    note: "draft",
+  };
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((cmd, args, opt) => {
+    if (cmd === "nearby_favorites") {
+      const { offset } = args as { offset: number };
+      return Promise.resolve(
+        offset
+          ? [removed ? [] : [item], false]
+          : [[{ ...item, saved_revision: null }], true],
+      );
+    }
+    if (cmd === "nearby_favorite") return Promise.resolve(item);
+    if (cmd === "nearby_remove_bookmark") removed = true;
+    return base(cmd, args, opt);
+  });
+  await click("Nearby posts");
+  await click("Save post");
+  expect(invoke).toHaveBeenCalledWith("nearby_bookmark", {
+    owner: "owner",
+    device: post.device,
+    id: post.id,
+  });
+  await click("Saved posts");
+  expect(document.body.textContent).toContain("Waiting for offline content");
+  await click("Next page");
+  await click("Latest preview");
+  await setText(document.querySelector("textarea")!, "private update");
+  vi.mocked(invoke).mockRejectedValueOnce(Error("storage busy"));
+  const save = () =>
+    act(async () =>
+      [...document.querySelectorAll("button")]
+        .find((b) => b.textContent === "Save")!
+        .click(),
+    );
+  await save();
+  expect(document.body.textContent).toContain("storage busy");
+  await save();
+  expect(invoke).toHaveBeenCalledWith("nearby_set_saved_note", {
+    owner: "owner",
+    author: post.author,
+    id: post.id,
+    note: "private update",
+  });
+  await click("Remove from saved posts");
+  expect(document.body.textContent).toContain("Waiting for offline content");
+  expect(document.body.textContent).not.toContain("Previous page");
+  await click("Back to posts");
+  await click(post.preview);
+  await click("Save post");
+  expect(document.body.textContent).toContain("Post added to saved posts");
+});
+
+it("rechecks conflicting versions after failure and reports when another device has already resolved them", async () => {
+  board.posts = [{ ...post, owned: true }];
+  await click("Nearby posts");
+  await click(post.preview);
+  vi.mocked(invoke).mockRejectedValueOnce(Error("conflicts unavailable"));
+  await click("Review concurrent edits");
+  expect(document.body.textContent).toContain("conflicts unavailable");
+  vi.mocked(invoke).mockResolvedValueOnce([]);
+  await click("Review concurrent edits");
+  expect(document.body.textContent).toContain("No conflicting versions");
+  expect(document.querySelector("textarea")).toBeNull();
+});
+
+it("recovers from a saved listing failure and keeps the list available on a rejected detail read", async () => {
+  await click("Nearby posts");
+  vi.mocked(invoke).mockRejectedValueOnce(Error("unavailable catalog"));
+  await click("Saved posts");
+  expect(document.body.textContent).toContain("unavailable catalog");
+  await click("Back to posts");
+  const stale = {
+    post,
+    withdrawn: false,
+    saved_revision: 1,
+    body: "offline",
+    current: false,
+  };
+  vi.mocked(invoke).mockResolvedValueOnce([[stale], false]);
+  await click("Saved posts");
+  expect(document.body.textContent).toContain("previously saved revision");
+  vi.mocked(invoke).mockRejectedValueOnce(Error("read failed"));
+  await click(post.preview);
+  expect(document.body.textContent).toContain("read failed");
+  vi.mocked(invoke).mockResolvedValueOnce(stale);
+  await click(post.preview);
+  expect(document.body.textContent).toContain("offline");
+  await click("Saved posts");
+  expect(button(post.preview)).toBeDefined();
+});
+
+it("refreshes only an invalidated device, refreshes all on a global change and ignores retired subscriptions", async () => {
+  const peers = ["device-a", "device-b"];
+  board = { ...board, peers, scope: "all_eligible" };
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((cmd, args, opt) =>
+    cmd === "nearby_refresh"
+      ? Promise.resolve({ next: null })
+      : base(cmd, args, opt),
+  );
+  await click("Nearby posts");
+  const watch = vi
+    .mocked(invoke)
+    .mock.calls.find(([cmd]) => cmd === "nearby_watch")!;
+  const { updates } = watch[1] as {
+    updates: { onmessage: (device: string | null) => void };
+  };
+  const refreshed = () =>
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([cmd]) => cmd === "nearby_refresh")
+      .map(([, args]) => (args as { device: string }).device);
+  expect(refreshed()).toEqual(peers);
+  await act(async () => updates.onmessage(peers[0]));
+  expect(refreshed()).toEqual([...peers, peers[0]]);
+  await act(async () => updates.onmessage(null));
+  expect(refreshed()).toEqual([...peers, peers[0], ...peers]);
+  await act(async () => root.render(null));
+  const count = vi.mocked(invoke).mock.calls.length;
+  updates.onmessage(peers[0]);
+  expect(invoke).toHaveBeenCalledTimes(count);
 });

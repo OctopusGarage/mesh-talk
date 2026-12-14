@@ -14,6 +14,8 @@
         "src/features/chat/nearby/nearbyReader.test.ts",
         "src/features/chat/Sidebar.test.ts",
         "src/lib/localeParity.test.ts",
+        "src/features/chat/nearby/ForumEditor.test.ts",
+        "src/features/chat/nearby/forumImage.test.ts",
         "src/features/chat/nearby/ForumBody.test.ts"
       ],
       "capability": {
