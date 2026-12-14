@@ -887,6 +887,16 @@ and verifies the recipient through the signed lookup. The untrusted fragment gra
 does not pin a rotating certificate and never enters enrollment or storage.
 The phone still requires browser TLS and the signed gateway challenge.
 
+Restore the IndexedDB binding before showing onboarding. A phone that links
+in another tab can resume on foreground return. A separate Home Screen app
+scans in its own storage context and keeps its device keys there. An expired
+invitation never invalidates a saved binding. A linked phone opens its last
+chat or a signed contact picker. The authenticated contacts request has its
+own signature domain and consumes a fresh challenge. Return at most one
+current native announcement per other eligible account, newest first, up to
+64, without IP addresses, saved aliases or history. A tap rechecks the exact
+device and account via the existing recipient lookup before opening a chat.
+
 Drive and the browser gateway recheck the peer account on the authenticated
 channel after dialing. Each feature retains its own authorization. In
 particular, a browser messaging grant cannot serve as a Nearby Posts session

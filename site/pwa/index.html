@@ -50,7 +50,7 @@
           <svg><use href="#dots" /></svg>
         </button>
       </header>
-      <section class="setup" id="link">
+      <section class="setup" id="link" hidden>
         <div id="pair-intro">
           <svg class="art" viewBox="0 0 300 142" aria-hidden="true">
             <path
@@ -90,6 +90,21 @@
           </svg>
           <h1 data-zh="连接电脑，开始聊天">Link your phone</h1>
           <div id="scan-guide">
+            <p
+              id="install-tip"
+              data-zh="要从主屏幕使用？请先添加到主屏幕，从图标打开后再扫码。"
+            >
+              For a Home Screen app, add it first. Open its icon before
+              scanning.
+            </p>
+            <p
+              id="standalone-tip"
+              hidden
+              data-zh="已在浏览器配对？主屏幕应用单独保存连接，只需在这里再扫一次。"
+            >
+              Already linked in a browser? This app saves its own connection.
+              Scan here once.
+            </p>
             <ol>
               <li
                 data-zh="电脑登录 Mesh Talk，打开「更多 → 关联设备 → 连接手机」。"
@@ -98,18 +113,19 @@
                 phone.
               </li>
               <li
-                data-zh="在二维码上方选联系人。使用局域网时，两台设备连同一 Wi-Fi。"
+                data-zh="局域网连接请使用同一 Wi-Fi。在这里扫码，核对电脑后点「连接此设备」。"
               >
-                Pick a contact above the code. For a local connection, use the
-                same Wi-Fi.
-              </li>
-              <li
-                data-zh="用相机扫码，点「连接此设备」。二维码仅用一次，两分钟有效，请勿分享。"
-              >
-                Scan with your camera and tap Link this phone. Keep the one-use
-                code private. It expires in two minutes.
+                For a local connection, use the same Wi-Fi. Scan here, check the
+                computer and tap Link this phone.
               </li>
             </ol>
+            <button id="scan" class="primary" data-zh="扫描电脑二维码">
+              Scan computer code
+            </button>
+            <small data-zh="二维码仅用一次，两分钟有效。配对后会记住这台电脑。"
+              >The code works once for two minutes. Your connection stays
+              saved.</small
+            >
           </div>
         </div>
         <form id="pair">
@@ -140,48 +156,12 @@
         <p id="pair-status" role="status"></p>
         <aside class="connection-guide" hidden id="root-setup"></aside>
         <aside class="connection-guide" hidden id="pair-guide"></aside>
-        <details class="help">
-          <summary data-zh="想在主屏幕使用？请先安装再连接">
-            Add to Home Screen before linking
-          </summary>
-          <p
-            data-zh="请在配对前安装。在 Safari 点分享，选择“添加到主屏幕”，再从图标打开并配对。浏览器和主屏幕应用可能有不同的设备 ID。"
-          >
-            Install before linking. In Safari, tap Share, then Add to Home
-            Screen. Open the icon to link there. The browser and Home Screen app
-            may have different device IDs.
-          </p>
-        </details>
       </section>
       <section class="setup" id="choose" hidden>
-        <p id="connected" data-zh="✓ 已连接电脑">✓ Phone linked</p>
-        <h1 data-zh="新对话">New chat</h1>
-        <p
-          data-zh="在电脑「更多 → 关联设备 → 连接手机」里选联系人，用相机扫描新码，点「打开对话」。没有联系人时，先在电脑添加对方。"
-        >
-          On your computer, open More → Link a device → Link a phone. Pick a
-          contact, scan the new code and tap Open chat. If the list is empty,
-          add a contact on your computer first.
-        </p>
-        <details class="help" id="manual-recipient">
-          <summary data-zh="改用设备 ID">Use a device ID instead</summary>
-          <form id="recipient">
-            <label for="recipient-id" data-zh="对方的设备 ID"
-              >Recipient device ID</label
-            >
-            <input
-              id="recipient-id"
-              required
-              maxlength="512"
-              autocomplete="off"
-              autocapitalize="off"
-              spellcheck="false"
-              placeholder="Paste device ID or peer line"
-            />
-            <button class="primary" data-zh="打开对话">Open chat</button>
-          </form>
-        </details>
-        <p id="recipient-status" role="status"></p>
+        <div class="bar">
+          <h1 data-zh="聊天">Chats</h1>
+          <button id="reload-contacts" data-zh="刷新">Refresh</button>
+        </div>
         <button id="recent" hidden>
           <span class="avatar"></span
           ><span
@@ -189,6 +169,11 @@
             ><strong></strong></span
           ><svg><use href="#back" /></svg>
         </button>
+        <p id="contact-hint" data-zh="选择联系人开始聊天">
+          Choose a contact to start chatting
+        </p>
+        <div id="contacts"></div>
+        <p id="recipient-status" role="status"></p>
       </section>
       <section id="chat" hidden>
         <div id="history" tabindex="0">
@@ -220,6 +205,13 @@
         </form>
       </section>
     </main>
+    <dialog id="camera">
+      <strong data-zh="将电脑二维码放入取景框"
+        >Center the computer code in the frame</strong
+      >
+      <video muted playsinline></video>
+      <button id="stop-scan" data-zh="取消">Cancel</button>
+    </dialog>
     <dialog id="details" aria-labelledby="details-title">
       <div class="bar">
         <strong id="details-title" data-zh="连接详情">Connection details</strong

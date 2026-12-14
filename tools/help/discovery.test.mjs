@@ -201,6 +201,10 @@ test("the PWA development label follows the build and changes its offline revisi
   const asset = (file) => readFile(join(out, "pwa", file), "utf8");
   await buildPublicSite({ out });
   const worker = await asset("sw.js");
+  for (const file of ["scan-worker.js", "jsqr.js", "jsqr-license.txt"]) {
+    assert.ok(worker.includes(JSON.stringify(file)));
+    assert.ok((await asset(file)).length);
+  }
   const original = JSON.parse(await asset("manifest.webmanifest"));
   assert.doesNotMatch(await asset("index.html"), /id="dev-badge"/);
   assert.equal(original.name, "Mesh Talk");

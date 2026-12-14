@@ -1,3 +1,4 @@
+import { scanCode } from "./scanner.js";
 import { readRoot, rootSetup } from "./root-setup.js";
 import {
   certificateHint,
@@ -13,7 +14,7 @@ import {
 import { checkOffice } from "./office.js";
 import { federatedMailbox } from "./mailbox.js";
 import { hex, unhex } from "./wire.js";
-import { findRecipient, gatewayChallenge } from "./recipient.js";
+import { findRecipient, listContacts, gatewayChallenge } from "./recipient.js";
 import { enroll } from "./enroll.js";
 import { deviceId, loadDevice, savedBinding } from "./device.js";
 
@@ -70,14 +71,12 @@ if (zh) {
   }))
     $(id).setAttribute("aria-label", label);
   $("invitation").placeholder = "粘贴完整邀请";
-  $("recipient-id").placeholder = "粘贴设备 ID 或整行设备信息";
   $("message-text").placeholder = "输入消息";
 }
 const dialog = $("details"),
   field = $("message-text"),
   status = $("send-status");
-const chooser = $("recipient-id"),
-  retry = $("deliver"),
+const retry = $("deliver"),
   refresh = $("refresh");
 let recipient,
   linked,
@@ -109,7 +108,8 @@ function show(next) {
   $("brand").hidden = chatting;
   $("avatar").hidden = $("subtitle").hidden = refresh.hidden = !chatting;
   $("title").textContent = chatting ? recipient.name : "Mesh Talk";
-  $("connected").hidden = !!recipient;
+  contactView++;
+  $("contacts").replaceChildren();
   $("recent").hidden = !recipient;
   if (recipient) {
     const initial = Array.from(recipient.name.trim())[0]?.toUpperCase() || "?";
@@ -179,8 +179,10 @@ function describe(error, office = false) {
       "HTTPS required":
         "此邀请使用 HTTP，请先在电脑端配置 HTTPS，再生成二维码。",
       "Gateway identity changed": "电脑身份已变化，请核实后重新配对。",
+      "Update Mesh Talk on your computer to load contacts.":
+        "请更新电脑上的 Mesh Talk 以加载联系人。",
       "Device unavailable through this gateway":
-        "电脑暂时找不到对方。请确认对方在线，再从电脑选择联系人重新扫码。",
+        "暂时找不到对方。请确认对方在线，然后刷新联系人。",
       "Gateway declined the request": "电脑拒绝了请求，请检查授权或重新连接。",
       "Invalid recipient delivery receipt":
         "无法验证送达回执，消息仍保存在本机。",
@@ -244,6 +246,7 @@ try {
       : "Device keys unavailable. Check browser storage and reload.";
 }
 if (!deviceReady) {
+  $("link").hidden = false;
   if (zh)
     message.textContent = t(
       "",
@@ -254,10 +257,10 @@ if (!deviceReady) {
   document.getElementById("pair-intro").hidden = true;
 }
 prepareOfflineLaunch(deviceReady);
-function bind(binding, choosing = false) {
+function bind(binding) {
   linked = binding;
   $("linked").textContent = t("Linked via ", "已连接 ") + binding.gateway;
-  show(recipient && !choosing ? "chat" : "choose");
+  show("choose");
 }
 $("settings").onclick = () => {
   clearTimeout(timer);
@@ -270,8 +273,11 @@ $("relink").onclick = () => {
   message.textContent = "";
   show("link");
 };
-$("return").onclick = () =>
-  show(screen === "link" && recipient ? "chat" : "choose");
+$("return").onclick = () => {
+  if (screen === "link" && recipient) return show("chat");
+  show("choose");
+  loadContacts();
+};
 $("recent").onclick = () => {
   show("chat");
   if (retry.hidden) check();
@@ -318,8 +324,8 @@ function displayScan() {
         "确认后打开所选对话。二维码仅用一次，两分钟有效。",
       )
     : t(
-        "Want to go straight to chat? Pick a contact above the code on your computer and scan again within two minutes.",
-        "想直接聊天？在电脑二维码上方选好联系人，两分钟内重新扫码。",
+        "Your chats will open after linking. Keep this one-use code private.",
+        "连接后进入聊天。请勿分享一次性二维码。",
       );
   $("scan-guide").hidden = manual.hidden = !!scanned;
   linkButton.hidden = !scanned && !manual.open;
@@ -330,6 +336,28 @@ function displayScan() {
     : "";
 }
 manual.ontoggle = displayScan;
+const standalone =
+  navigator.standalone || matchMedia("(display-mode: standalone)").matches;
+$("install-tip").hidden = !!standalone;
+$("standalone-tip").hidden = !standalone;
+$("scan").onclick = async () => {
+  message.textContent = "";
+  try {
+    const text = await scanCode($("camera"), t);
+    if (!text || screen !== "link") return;
+    if (
+      text.length > 2304 ||
+      !text.startsWith(location.origin + location.pathname + "#link=")
+    )
+      throw Error("Invalid desktop invitation");
+    scanned = await scannedInvitation(new URL(text).hash);
+    displayScan();
+    $("link").scrollTop = 0;
+  } catch (error) {
+    message.textContent = describe(error);
+    message.scrollIntoView({ block: "nearest" });
+  }
+};
 pair.addEventListener("submit", async (event) => {
   event.preventDefault();
   const button = pair.querySelector("button");
@@ -380,10 +408,9 @@ pair.addEventListener("submit", async (event) => {
     });
     displayScan();
     message.textContent = "";
-    bind(await savedBinding(), !!target);
-    if (target) {
-      await selectRecipient(target);
-    }
+    bind(await savedBinding());
+    if (target) await selectRecipient(target);
+    else await loadContacts();
   } catch (error) {
     if (error instanceof ConnectionProblem) {
       scanned = pending;
@@ -430,40 +457,87 @@ pair.addEventListener("submit", async (event) => {
   }
 });
 pair.querySelector("button").disabled = !deviceReady;
-$("recipient").onsubmit = async (event) => {
-  event.preventDefault();
-  await selectRecipient(chooser.value);
-};
-async function selectRecipient(value) {
-  const button = $("recipient").querySelector("button");
-  if (button.disabled) return;
-  const info = $("recipient-status");
-  const id = value
-    .trim()
-    .match(/^(?:peer\s+([a-f0-9]{32})(?:\s+.*)?|([a-f0-9]{32}))$/i);
-  if (!id) {
-    info.textContent = t(
-      "Paste the full 32-character device ID or one line from /peers.",
-      "请粘贴完整的 32 位设备 ID 或 /peers 里的一行。",
+let contactView = 0;
+const contactList = $("contacts"),
+  reloadContacts = $("reload-contacts");
+reloadContacts.onclick = loadContacts;
+async function loadContacts() {
+  const view = ++contactView;
+  contactList.replaceChildren();
+  reloadContacts.disabled = true;
+  $("recipient-status").textContent = "";
+  const hint = $("contact-hint");
+  hint.textContent = t("Loading contacts…", "正在加载联系人…");
+  try {
+    const peers = (await listContacts()).filter(
+      (peer) => peer.device !== recipient?.device,
     );
-    return;
+    if (view !== contactView) return;
+    hint.textContent = peers.length
+      ? t("Choose a contact to start chatting", "选择联系人开始聊天")
+      : recipient
+        ? t("No other contacts available.", "暂无其他可用联系人。")
+        : t(
+            "No contacts available. Keep your computer and a contact online, then refresh.",
+            "暂无可用联系人。请保持电脑和对方在线，然后点刷新。",
+          );
+
+    for (const peer of peers) {
+      const row = document.createElement("button");
+      const initial = document.createElement("span");
+      initial.className = "avatar";
+      initial.setAttribute("aria-hidden", "true");
+      initial.textContent =
+        Array.from(peer.name.trim())[0]?.toUpperCase() || "?";
+      const name = document.createElement("strong");
+      name.dir = "auto";
+      name.textContent =
+        peer.name.trim() || t("Unnamed contact", "未命名联系人");
+      row.append(initial, name);
+      if (
+        peers.some(
+          (other) => other !== peer && other.name.trim() === peer.name.trim(),
+        )
+      ) {
+        const suffix = document.createElement("small");
+        suffix.textContent = peer.account.slice(-6);
+        row.append(suffix);
+      }
+      row.onclick = () => selectRecipient(peer.device, peer);
+      contactList.append(row);
+    }
+  } catch (error) {
+    if (view !== contactView) return;
+    hint.textContent = t(
+      "Your phone is linked. Check your computer and refresh.",
+      "手机已连接。请检查电脑是否在线，然后刷新。",
+    );
+    $("recipient-status").textContent = describe(error);
+  } finally {
+    if (view === contactView) reloadContacts.disabled = false;
   }
-  info.textContent = t("Verifying device…", "正在验证设备…");
-  chooser.readOnly =
-    button.disabled =
+}
+async function selectRecipient(id, expected) {
+  const info = $("recipient-status");
+  info.textContent = t("Opening chat…", "正在打开对话…");
+  contactList.inert = true;
+  reloadContacts.disabled =
     $("recent").disabled =
     $("settings").disabled =
       true;
   try {
-    const peer = await findRecipient((id[1] || id[2]).toLowerCase());
+    const peer = await findRecipient(id);
+    if (
+      expected &&
+      (expected.account !== peer.account || expected.name !== peer.name)
+    )
+      throw Error("Recipient identity mismatch");
     await openChat(peer);
-    chooser.value = "";
-    $("manual-recipient").open = false;
   } catch (error) {
     info.textContent = describe(error);
   } finally {
-    chooser.readOnly =
-      button.disabled =
+    contactList.inert = false;
+    reloadContacts.disabled =
       $("recent").disabled =
       $("settings").disabled =
         false;
@@ -576,6 +650,7 @@ async function check() {
 }
 refresh.onclick = () => check();
 document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) resumeLink();
   clearTimeout(timer);
   if (active()) check();
 });
@@ -781,15 +856,36 @@ for (const action of ["grant-info", "deposit", "pull-mail"]) {
   });
 }
 
-if (deviceReady)
+// A different tab can complete enrollment while this page is in the background.
+let restoring = false;
+function resumeLink() {
+  if (
+    deviceReady &&
+    !linked &&
+    screen === "link" &&
+    !scanned &&
+    !linkButton.disabled &&
+    !$("camera").open &&
+    !restoring
+  )
+    restore();
+}
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted) resumeLink();
+});
+async function restore() {
+  restoring = true;
   try {
     const binding = await savedBinding();
+    if (linked || scanned || linkButton.disabled || $("camera").open) return;
     const pending = scan;
     scan = "";
-    if (!binding && pending) {
+    if (!binding) {
       show("link");
-      scanned = await scannedInvitation(pending);
-      displayScan();
+      if (pending) {
+        scanned = await scannedInvitation(pending);
+        displayScan();
+      }
     } else if (binding) {
       bind(binding);
       const office = await localPreference("post-office");
@@ -815,9 +911,15 @@ if (deviceReady)
       } else {
         const peer = await localPreference("last-recipient");
         if (peer) await openChat(peer, true);
+        else await loadContacts();
       }
     }
   } catch (error) {
+    if (!linked) $("link").hidden = false;
     $(linked ? "recipient-status" : "pair-status").textContent =
       describe(error);
+  } finally {
+    restoring = false;
   }
+}
+if (deviceReady) await restore();

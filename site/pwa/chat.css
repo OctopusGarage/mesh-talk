@@ -442,12 +442,6 @@ dialog button:not(.icon) {
 main {
   position: relative;
 }
-#connected {
-  color: var(--accent);
-  font-weight: 600;
-  font-size: 0.9rem;
-  margin: 0 0 12px;
-}
 li:not(.own) small {
   text-align: left;
 }
@@ -552,4 +546,56 @@ li:not(.own) small {
 #scan-note {
   color: var(--muted);
   font-size: 0.9rem;
+}
+
+#scan-guide small {
+  text-align: center;
+  margin-top: 10px;
+}
+#camera video {
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  display: block;
+  background: #142b29;
+  border-radius: 16px;
+  margin: 14px 0;
+}
+#reload-contacts {
+  margin-left: auto;
+}
+#contact-hint {
+  font-size: 0.94rem;
+  margin-bottom: 18px;
+}
+#contacts {
+  background: var(--paper);
+  border-radius: 16px;
+  overflow: hidden;
+}
+#contacts button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px;
+  width: 100%;
+  text-align: left;
+  color: inherit;
+}
+#contacts button + button {
+  border-top: 1px solid var(--line);
+}
+#contacts strong {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#contacts button::after {
+  content: "";
+  margin: 0 6px 0 auto;
+  width: 8px;
+  height: 8px;
+  border: solid var(--muted);
+  border-width: 2px 2px 0 0;
+  transform: rotate(45deg);
 }

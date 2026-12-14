@@ -56,6 +56,27 @@ async fn challenge(
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct ContactLookup {
+    device: PublicIdentity,
+    nonce: [u8; 32],
+    signature: String,
+}
+
+async fn contacts(
+    State(access): State<Arc<BrowserAccess>>,
+    Json(lookup): Json<ContactLookup>,
+) -> Result<Json<Vec<crate::discovery::Announce>>, StatusCode> {
+    let mut signature = [0; 64];
+    hex::decode_to_slice(lookup.signature, &mut signature).map_err(|_| StatusCode::BAD_REQUEST)?;
+    access
+        .contacts(&lookup.device, lookup.nonce, signature)
+        .await
+        .map(Json)
+        .map_err(|_| StatusCode::FORBIDDEN)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RecipientLookup {
     device: PublicIdentity,
     nonce: [u8; 32],
@@ -145,6 +166,7 @@ pub fn router(access: Arc<BrowserAccess>, origin: HeaderValue) -> Router {
         .route("/v1/enroll", post(enroll))
         .route("/v1/pull", post(pull))
         .route("/v1/challenge", post(challenge))
+        .route("/v1/contacts", post(contacts))
         .route("/v1/recipient", post(recipient))
         .layer(DefaultBodyLimit::max(2048))
         .route(

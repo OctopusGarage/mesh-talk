@@ -149,8 +149,12 @@ impl BrowserAccess {
             signature,
         )?;
         let _grant = self.granted(device).await?;
-        let denied = || super::NodeError::Authorization("browser lookup denied".into());
         let _transition = self.node.privacy.gate.read().await;
+        self.require_certified(device)?;
+        Ok(self.recipient_proof(&hex::encode(target)))
+    }
+
+    fn require_certified(&self, device: &PublicIdentity) -> Result<(), super::NodeError> {
         if !self
             .node
             .account_devices
@@ -158,18 +162,65 @@ impl BrowserAccess {
             .expect("account devices")
             .is_certified_device(device, &self.node.account_id())
         {
-            return Err(denied());
+            return Err(super::NodeError::Authorization(
+                "browser lookup denied".into(),
+            ));
         }
-        Ok(self
+        Ok(())
+    }
+
+    fn recipient_proof(&self, id: &str) -> Option<Announce> {
+        self.node.historical_identity_proof(id).filter(|p| {
+            !p.post_office
+                && p.account_cert.is_some()
+                && p.verify()
+                && self.node.known_account_allowed(&p.public())
+                && self.node.personal_peer_allowed(&p.public(), Some(p))
+        })
+    }
+
+    /// Only current native DM peers. Never export the roster's routes or
+    /// addresses. Release its mutex before looking up privacy proofs.
+    pub async fn contacts(
+        &self,
+        device: &PublicIdentity,
+        nonce: [u8; 32],
+        signature: [u8; 64],
+    ) -> Result<Vec<Announce>, super::NodeError> {
+        self.authenticate(
+            device,
+            nonce,
+            b"mesh-talk-browser-contacts-v1",
+            &[],
+            signature,
+        )?;
+        let _grant = self.granted(device).await?;
+        let _transition = self.node.privacy.gate.read().await;
+        self.require_certified(device)?;
+        let own = self.node.account_id();
+        let mut peers: Vec<_> = self
             .node
-            .historical_identity_proof(&hex::encode(target))
-            .filter(|p| {
-                !p.post_office
-                    && p.account_cert.is_some()
-                    && p.verify()
-                    && self.node.known_account_allowed(&p.public())
-                    && self.node.personal_peer_allowed(&p.public(), Some(p))
-            }))
+            .roster
+            .lock()
+            .expect("roster")
+            .peer_records()
+            .filter(|p| !p.post_office && p.account_id.as_ref().is_some_and(|id| id != &own))
+            .map(|p| (p.last_seen, p.public.clone(), p.account_id.clone()))
+            .collect();
+        peers.sort_unstable_by_key(|p| std::cmp::Reverse(p.0));
+        let mut accounts = std::collections::HashSet::new();
+        Ok(peers
+            .into_iter()
+            .filter_map(|(_, public, account)| {
+                let proof = self.recipient_proof(&public.user_id())?;
+                (proof.tcp_port != 0
+                    && proof.public() == public
+                    && proof.account_id() == account
+                    && accounts.insert(account))
+                .then_some(proof)
+            })
+            .take(64)
+            .collect())
     }
 
     pub async fn submit(

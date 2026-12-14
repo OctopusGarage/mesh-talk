@@ -180,6 +180,12 @@ defer file and document checks until presentation resumes.
 
 ## Mobile conversation replies
 
+Phone linking opens the camera only on an explicit scan. Keep one 720 × 720
+frame in flight in a local worker and wait at least 180 ms between attempts.
+Stop capture on recognition, cancellation, backgrounding, error or timeout.
+The contact picker reads once on entry or manual refresh and discards late
+results on exit. It owns no presence timer or persistent roster.
+
 The open PWA conversation owns one reply timer. Start after a message exists,
 check up to eight replies per pass, and back off from 5 to 10, 20 and 30 seconds
 when unchanged. A failure waits 30 seconds. Pause while sending, waiting for a

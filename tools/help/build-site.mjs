@@ -1,6 +1,7 @@
 import { cp, readdir, readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { basename, resolve, join, sep } from "node:path";
+import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { escapeHtml } from "./render.mjs";
 import { buildHelp } from "./build.mjs";
@@ -62,9 +63,19 @@ export async function buildPublicSite({
     data.name = data.short_name = "Mesh Talk Dev";
     await writeFile(manifest, JSON.stringify(data, null, 2) + "\n");
   }
+  // Self-host the decoder and its license. No runtime CDN or frame uploads.
+  // Pages installs tools/help. The native E2E cohort installs frontend.
+  // Both lockfiles pin the same decoder already used by desktop QR reading.
+  const decoder = pathToFileURL(createRequire(import.meta.url).resolve("jsqr", {
+    paths: [import.meta.dirname, join(root, "frontend")],
+  }));
+  await cp(decoder, join(pwa, "jsqr.js"));
+  await cp(new URL("../LICENSE", decoder), join(pwa, "jsqr-license.txt"));
   const hash = createHash("sha256");
   const integrity = {};
-  for (const name of (await readdir(join(source, "pwa"))).sort()) {
+  const files = await readdir(join(source, "pwa"));
+  files.push("jsqr.js", "jsqr-license.txt");
+  for (const name of files.sort()) {
     const bytes = await readFile(join(pwa, name));
     hash.update(name).update(bytes);
     if (name !== "sw.js") {

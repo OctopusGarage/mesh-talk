@@ -106,6 +106,8 @@ async function post(gateway, path, body) {
     body: JSON.stringify(body),
   });
   if (path === "/v1/challenge") return identityReply(response);
+  if (path === "/v1/contacts" && response.status === 404)
+    throw Error("Update Mesh Talk on your computer to load contacts.");
   if (response.status === 404)
     throw new Error("Device unavailable through this gateway");
   if (!response.ok) throw new Error("Gateway declined the request");
@@ -148,12 +150,31 @@ async function authorized(domain, payload) {
 }
 
 export async function findRecipient(target) {
-  const targetBytes = unhex(target, 16);
+  const record = await lookup(target);
+  return verifyRecipient(record, target);
+}
+
+export async function listContacts() {
+  const records = await lookup();
+  if (!Array.isArray(records) || records.length > 64)
+    throw Error("Recipient identity mismatch");
+  const peers = [];
+  for (const record of records) {
+    const peer = await verifyRecipient(record, record.user_id);
+    peers.push(peer);
+  }
+  return peers.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+async function lookup(target) {
+  const listing = target === undefined;
   const { binding, device, nonce, signature } = await authorized(
-    "mesh-talk-browser-recipient-v1",
-    targetBytes,
+    listing
+      ? "mesh-talk-browser-contacts-v1"
+      : "mesh-talk-browser-recipient-v1",
+    listing ? new Uint8Array() : unhex(target, 16),
   );
-  const record = await post(binding.gateway, "/v1/recipient", {
+  return post(binding.gateway, listing ? "/v1/contacts" : "/v1/recipient", {
     device: {
       ed25519_pub: [
         ...new Uint8Array(
@@ -166,11 +187,10 @@ export async function findRecipient(target) {
         ),
       ],
     },
-    nonce: [...nonce],
+    nonce,
     target,
     signature,
   });
-  return verifyRecipient(record, hex(targetBytes));
 }
 
 export async function submitEvent(row, peer, control = false) {

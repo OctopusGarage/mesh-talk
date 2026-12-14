@@ -19,7 +19,7 @@ import { buildPublicSite } from "../tools/help/build-site.mjs";
 
 // Render the desktop QR at its actual CSS size and decode its pixels in
 // an isolated blank page. No camera permission or third-party QR service.
-async function readPhoneCode(page, link) {
+function phoneCode(link) {
   const require = createRequire(
     new URL("../frontend/package.json", import.meta.url),
   );
@@ -34,7 +34,12 @@ async function readPhoneCode(page, link) {
       marginSize: 4,
     }),
   );
-  await page.addScriptTag({ path: require.resolve("jsqr") });
+  return { markup: svg, size, decoder: require.resolve("jsqr") };
+}
+
+async function readPhoneCode(page, link) {
+  const { markup: svg, size, decoder } = phoneCode(link);
+  await page.addScriptTag({ path: decoder });
   const result = await page.evaluate(
     async ({ markup, size }) => {
       const image = new Image();
@@ -150,6 +155,7 @@ try {
       const name = match[1] || "index.html";
       const types = {
         js: "application/javascript",
+        txt: "text/plain",
         css: "text/css",
         html: "text/html",
         png: "image/png",
@@ -265,6 +271,7 @@ try {
   let httpUnavailable = false;
   let challengeStatus = 0;
   let enrollRequests = 0;
+  let missingRecipient = false;
   const alteredReplies = new Map();
   let loseNextConfirmation = true;
   const gateway = await listen(
@@ -278,6 +285,14 @@ try {
         res
           .writeHead(challengeStatus, { "Access-Control-Allow-Origin": origin })
           .end();
+        return;
+      }
+      if (
+        missingRecipient &&
+        req.url === "/v1/recipient" &&
+        req.method === "POST"
+      ) {
+        res.writeHead(404, { "Access-Control-Allow-Origin": origin }).end();
         return;
       }
       if (httpUnavailable) {
@@ -528,7 +543,45 @@ try {
     .waitFor();
   assert.ok(await setup.isHidden());
   await page.goto("about:blank");
-  await page.goto(await readPhoneCode(page, lanQR));
+  await page.goto(origin + "/mesh-talk/pwa/");
+  // Feed real QR pixels to the app worker. Only the camera hardware is stubbed.
+  await page.evaluate(async (markup) => {
+    const frame = new Image();
+    frame.src =
+      "data:image/svg+xml;charset=utf-8," + encodeURIComponent(markup);
+    await frame.decode();
+    const video = document.querySelector("#camera video");
+    let stopped = 0;
+    Object.defineProperty(navigator, "mediaDevices", {
+      value: {
+        getUserMedia: async () => ({
+          getTracks: () => [
+            {
+              stop: () => {
+                stopped++;
+              },
+            },
+          ],
+        }),
+      },
+    });
+    Object.defineProperties(video, {
+      srcObject: { value: null, writable: true },
+      videoWidth: { value: frame.width },
+      videoHeight: { value: frame.height },
+      play: { value: async () => {} },
+    });
+    const draw = CanvasRenderingContext2D.prototype.drawImage;
+    CanvasRenderingContext2D.prototype.drawImage = function (source, ...args) {
+      return draw.call(this, source === video ? frame : source, ...args);
+    };
+    window.stoppedTracks = () => stopped;
+  }, phoneCode(lanQR).markup);
+  await page.locator("#scan").click();
+  await page.locator("#scan-host:visible").waitFor();
+  assert.equal(await page.evaluate(() => window.stoppedTracks()), 1);
+  assert.ok(await page.locator("#camera").isHidden());
+
   await setup.waitFor();
   assert.equal(page.url(), origin + "/mesh-talk/pwa/");
   assert.equal(lanRequests.length, 0);
@@ -613,10 +666,7 @@ try {
   assert.ok(await hint.isHidden());
   await page.goto("about:blank");
   await page.goto(
-    await readPhoneCode(
-      page,
-      qr + `&tls=1.u.${start}.${end}.${hash}&to=` + recipientId,
-    ),
+    await readPhoneCode(page, qr + `&tls=1.u.${start}.${end}.${hash}`),
   );
   await hint.getByText(/could not verify HTTPS/).waitFor();
   await hint.locator("summary").click();
@@ -659,13 +709,118 @@ try {
   assert.equal(await guide.locator("select").count(), 0);
   assert.equal(enrollRequests, before);
   challengeStatus = 0;
+  const waiting = await context.newPage();
+  await waiting.goto(origin + "/mesh-talk/pwa/");
+  await waiting.locator("#scan").waitFor();
+  await page.bringToFront();
+  const directory = page.waitForRequest(
+    (r) => r.url() === gateway + "/v1/contacts" && r.method() === "POST",
+  );
   await page.locator("#pair button").click();
   const linked = page.getByText("Linked via " + gateway, { exact: true });
-  await page.locator("#compose:visible").waitFor();
-  await page.getByText("Recipient", { exact: true }).first().waitFor();
-  await page.locator("#return").click();
+  const contact = page
+    .locator("#contacts button")
+    .filter({ hasText: "Recipient" });
+  await contact.waitFor();
+  assert.equal(await page.locator("#choose input").count(), 0);
   await capture("choose");
-  assert.ok(await page.locator("#recipient-id").isHidden());
+  const contactsRequest = await directory;
+  assert.equal(
+    await page.evaluate(
+      async ({ url, body }) =>
+        (
+          await fetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body,
+          })
+        ).status,
+      { url: contactsRequest.url(), body: contactsRequest.postData() },
+    ),
+    403,
+  );
+  const identity = await page.locator("#device-id").textContent();
+  await waiting.bringToFront();
+  await waiting.evaluate(() =>
+    window.dispatchEvent(
+      new PageTransitionEvent("pageshow", { persisted: true }),
+    ),
+  );
+  await waiting.locator("#contacts button").first().waitFor();
+  await waiting.close();
+  await page.bringToFront();
+  await page.reload();
+  await contact.waitFor();
+  assert.equal(await page.locator("#device-id").textContent(), identity);
+  assert.ok(await page.locator("#link").isHidden());
+  alteredReplies.set("/v1/contacts", () => []);
+  await page.locator("#reload-contacts").click();
+  await page.getByText(/No contacts available/).waitFor();
+  alteredReplies.set("/v1/contacts", (records) => {
+    records[0].name += " forged";
+    return records;
+  });
+  await page.locator("#reload-contacts").click();
+  await page
+    .locator("#recipient-status")
+    .getByText("Recipient signature verification failed")
+    .waitFor();
+  assert.equal(await page.locator("#contacts button").count(), 0);
+  alteredReplies.delete("/v1/contacts");
+  await page.locator("#reload-contacts").click();
+  const recipientUrl = gateway + "/v1/recipient";
+  await contact.waitFor();
+  alteredReplies.set("/v1/challenge", (result) => ({
+    ...result,
+    signature: "00".repeat(64),
+  }));
+  let recipientRequests = 0;
+  page.on("request", (request) => {
+    if (request.url() === recipientUrl) recipientRequests++;
+  });
+  await contact.click();
+  await page.getByText("Gateway identity changed", { exact: true }).waitFor();
+  assert.equal(recipientRequests, 0);
+  alteredReplies.delete("/v1/challenge");
+  missingRecipient = true;
+  await contact.click();
+  await page
+    .getByText("Device unavailable through this gateway", { exact: true })
+    .waitFor();
+  missingRecipient = false;
+  alteredReplies.set("/v1/recipient", (result) => {
+    result.x25519_pub[0] ^= 1;
+    return result;
+  });
+  await contact.click();
+  await page
+    .getByText("Recipient signature verification failed", { exact: true })
+    .waitFor();
+  alteredReplies.delete("/v1/recipient");
+  const proof = page.waitForRequest(
+    (r) => r.url() === recipientUrl && r.method() === "POST",
+  );
+  await contact.click();
+  await page.locator("#compose:visible").waitFor();
+  await page.locator("#settings").click();
+  await page.getByText(/Recipient · Account [a-f0-9]{32}/).waitFor();
+  await page.locator("#close").click();
+  await capture("empty");
+  const replay = await page.evaluate(
+    async ({ url, body }) =>
+      (
+        await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body,
+        })
+      ).status,
+    { url: recipientUrl, body: (await proof).postData() },
+  );
+  assert.equal(replay, 403);
+  console.log(
+    "Passed no-target linking, signed contacts, replay denial, empty and forged lists, restored tab and reload.",
+  );
   const enrolled = enrollRequests;
   await page.goto("about:blank");
   await page.goto(
@@ -690,7 +845,7 @@ try {
   await page.locator("#compose:visible").waitFor();
   assert.equal(enrollRequests, enrolled + 2);
   await page.locator("#return").click();
-  assert.ok(await page.locator("#recipient-id").isHidden());
+  assert.equal(await page.locator("#choose input").count(), 0);
   console.log(
     "Passed paired phone contact QR, replay rejection and verified chat without device ID entry.",
   );
@@ -709,61 +864,7 @@ try {
   await submit(replacement);
   await page.getByText(/Pairing failed.*declined/).waitFor();
   await page.locator("#return").click();
-  const recipientUrl = gateway + "/v1/recipient";
-  async function lookup(id) {
-    if (await page.locator("#chat").isVisible())
-      await page.locator("#return").click();
-    if (await page.locator("#recipient-id").isHidden())
-      await page.locator("#manual-recipient summary").click();
-    await page.locator("#recipient-id").fill(id);
-    await page.getByRole("button", { name: "Open chat" }).click();
-  }
-  alteredReplies.set("/v1/challenge", (result) => ({
-    ...result,
-    signature: "00".repeat(64),
-  }));
-  let recipientRequests = 0;
-  page.on("request", (request) => {
-    if (request.url() === recipientUrl) recipientRequests++;
-  });
-  await lookup(recipientId);
-  await page.getByText("Gateway identity changed", { exact: true }).waitFor();
-  assert.equal(recipientRequests, 0);
-  alteredReplies.delete("/v1/challenge");
-  await lookup("0".repeat(32));
-  await page
-    .getByText("Device unavailable through this gateway", { exact: true })
-    .waitFor();
-  alteredReplies.set("/v1/recipient", (result) => {
-    result.x25519_pub[0] ^= 1;
-    return result;
-  });
-  await lookup(recipientId);
-  await page
-    .getByText("Recipient signature verification failed", { exact: true })
-    .waitFor();
-  alteredReplies.delete("/v1/recipient");
-  const proof = page.waitForRequest(
-    (r) => r.url() === recipientUrl && r.method() === "POST",
-  );
-  await lookup("peer " + recipientId + " Recipient 127.0.0.1");
   await page.locator("#compose:visible").waitFor();
-  await page.locator("#settings").click();
-  await page.getByText(/Recipient · Account [a-f0-9]{32}/).waitFor();
-  await page.locator("#close").click();
-  await capture("empty");
-  const replay = await page.evaluate(
-    async ({ url, body }) =>
-      (
-        await fetch(url, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body,
-        })
-      ).status,
-    { url: recipientUrl, body: (await proof).postData() },
-  );
-  assert.equal(replay, 403);
   async function queue(text, tab = page) {
     await tab.locator("#message-text").fill(text);
     await tab.getByRole("button", { name: "Send", exact: true }).click();
@@ -973,7 +1074,9 @@ try {
   const revoked = await page.locator("#device-id").innerText();
   child.stdin.write("/pwa-revoke " + revoked.trim() + "\n");
   await nextMatch(/(browser gateway access revoked)/);
-  await lookup(recipientId);
+  if (await page.locator("#chat").isVisible())
+    await page.locator("#return").click();
+  else await page.locator("#reload-contacts").click();
   await page
     .getByText("Gateway declined the request", { exact: true })
     .waitFor();

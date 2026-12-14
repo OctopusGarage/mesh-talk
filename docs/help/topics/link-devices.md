@@ -140,9 +140,10 @@ specific to the browser and site where you linked them.
 
 ### Connect a phone
 
-1. In the configured desktop app, open **Link a device → Link a phone**. Verify your identity. Pick a contact above the code to open that chat without typing an ID. If there are no contacts, add one on your computer first. Keep the QR code private.
-2. Scan it with the phone camera. Check that the site and computer address are yours. Tap **Link this phone** within two minutes. For another chat on an already linked phone, pick a contact on the same computer, scan a fresh code and tap **Open chat**. Each code can be used once. If the invitation expires or confirmation is lost, go back on the computer and generate another code.
-3. Reopen Mesh Talk in the same browser. For a separate Home Screen installation, install first and open the icon. Choose **Use an invitation instead** and paste the full scanned link there. Clearing site storage removes this phone's local keys.
+1. Open Mesh Talk where you plan to chat. For a Home Screen app, add it first and open its icon. Browser tabs and Home Screen apps can have independent device keys.
+2. On your computer, choose **Link a device → Link a phone** and verify your identity. Keep the code private. Choosing a contact here is optional.
+3. On the phone, tap **Scan computer code**, allow camera access and point it at your computer. Confirm the address, then tap **Link this phone**. The code works once within two minutes. A lost confirmation or expired code needs a fresh invitation.
+4. **Chats** opens after pairing. Tap a name to chat. Reopen the same app or browser to resume the last conversation. Expiring the code does not expire the binding. If you paired in Safari and open a separate Home Screen app, scan once inside that app. Clearing site storage removes its keys.
 
 ### First connection to a built-in LAN gateway
 
@@ -156,7 +157,7 @@ a certificate problem.
 3. On iPhone or iPad, open the downloaded file if necessary, then [install the profile](https://support.apple.com/en-us/102400) and [enable trust](https://support.apple.com/en-us/102390) for this root. On Android, search Settings for **Install a certificate**, select **CA certificate** and choose the download. Menu names and browser support vary. You can change the platform shown in the guide.
 4. Return to the same page and tap **Connect after setup**. This verifies the computer and links the phone if the code is still valid. After two minutes, the computer retains the root fingerprint and hides the code. Choose **Link a phone** again and scan a fresh code. You do not need to reinstall an unchanged certificate.
 
-Remove the test root from the device when testing ends. If the browser
+After installation, you may delete the downloaded certificate file. This leaves the installed profile intact. Remove the test root from the device when testing ends. If the browser
 cannot save or open the file, use a trusted transfer from the computer
 and verify the root fingerprint again.
 
@@ -246,11 +247,12 @@ The account signing key and desktop login credentials stay on the native node.
 
 ### Send and receive text
 
-Choose a contact on the computer before scanning to open the chat directly.
-For a CLI peer, expand **Use a device ID instead**, paste its 32-character
-device ID or a line from `/peers`, then tap **Open chat**. The computer checks
-its peer records and visibility policy. The phone verifies the signed device
-and account binding. Check the name and account in **Connection details**.
+Select a name in **Chats**. Your computer supplies up to 64 recently seen
+eligible accounts with a current native device. If the list is empty, check that
+your computer and the other person are online, then tap **Refresh**. You do not
+need a device ID or another invitation to switch chats. The phone checks the
+signed device and account again when you select a name. Check the name and
+account in **Connection details**.
 
 Type a message and tap **Send**. The phone saves the encrypted event and
 session together before forwarding. Up to 256 pending messages survive a
