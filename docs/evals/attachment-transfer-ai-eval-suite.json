@@ -198,6 +198,35 @@
         "Check consent, fallback to system and local selection, explicit confirmation for the Photos batch, protected media restrictions, temporary path validation and cleanup of late results.",
         "Check that the fixture tests actual production sorting and selection with no foreground window or library permission request. Identify limits of mock evidence and avoid inferring visual quality, iCloud latency or actual device acceptance from source."
       ]
+    },
+    {
+      "id": "MT-ATTACH-009",
+      "name": "Phone capture, return code and conversation-owned submission",
+      "subject_file": "frontend/src/features/chat/phone/PhoneCaptureDialog.tsx",
+      "context_files": [
+        "frontend/src/features/chat/phone/pairing.ts",
+        "frontend/src/features/chat/phone/transfer.ts",
+        "frontend/src/features/chat/phone/mobile.tsx",
+        "frontend/src/features/chat/phone/mobile.css",
+        "frontend/src/features/chat/phone/transfer.test.ts",
+        "frontend/src/store/outgoingIntent.ts",
+        "frontend/src/store/ownership.ts",
+        "frontend/src/store/appLock.ts",
+        "frontend/src/features/chat/attachments/conversationIntake.test.ts",
+        "frontend/src/features/chat/attachments/mediaRecording.ts",
+        "frontend/src/features/chat/attachments/useAttachmentIntake.ts",
+        "frontend/src/store/chat.ts",
+        "frontend/e2e/phone-capture.spec.ts",
+        "frontend/phone/index.html",
+        "docs/help/topics/send-files.md"
+      ],
+      "min_score": 0.9,
+      "scenario": "Pair on a trusted computer. Walk away with the phone, retake, record with sound, stop and send without returning. Inspect cancellation, oversized data, chat changes, lock, lost acknowledgements and protected chats.",
+      "rubric": [
+        "Check two-way pairing, scoped expiry, direct transport, review before transmission, bounded in-flight bytes and duplicate rejection.",
+        "Confirm that the initiating chat and current session still authorize handoff. Distinguish local queue ownership from recipient delivery and avoid silent replay.",
+        "Evaluate mobile controls, recording feedback and retake discoverability. Distinguish headless browser evidence from physical Safari, network reachability, actual audio and native playback."
+      ]
     }
   ]
 }

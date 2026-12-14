@@ -2088,6 +2088,20 @@
     "send": "Enviar mensagem de voz"
   },
   "cameraCapture": {
+    "phone": {
+      "open": "Usar celular",
+      "to": "Enviar para {{name}}",
+      "starting": "Abrindo a câmera…",
+      "scan": "Na mesma rede Wi-Fi, leia o código com o celular e mostre o segundo código à câmera do computador. Use apenas seu celular.",
+      "connecting": "Conectando…",
+      "connected": "Conectado. Mantenha a conversa aberta e envie pelo celular.",
+      "expired": "O código expirou. Recomece.",
+      "failed": "Verifique a câmera e o Wi-Fi.",
+      "closed": "Celular desconectado.",
+      "disconnect": "Desconectar",
+      "timer": "Temporizador",
+      "mic": "Microfone do iPhone indisponível. Use o celular ou outra câmera."
+    },
     "open": "Abrir câmera",
     "photo": "Foto",
     "video": "Vídeo",

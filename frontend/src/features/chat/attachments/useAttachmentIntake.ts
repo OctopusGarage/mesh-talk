@@ -1,3 +1,4 @@
+import type { AcceptCapture } from "../phone/transfer";
 import { canPreviewStaticImage } from "@/lib/imageDimensions";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
@@ -78,6 +79,15 @@ export function useAttachmentIntake(
     current: Current;
   } | null>(null);
 
+  const [phone, setPhone] = useState<{
+    current: Current;
+    policy: AttachmentSendOptions;
+  } | null>(null);
+  const phoneSession = useRef<symbol | null>(null);
+  function cancelPhone() {
+    phoneSession.current = null;
+    setPhone(null);
+  }
   const [camera, setCamera] = useState<{
     current: Current;
     policy: AttachmentSendOptions;
@@ -124,6 +134,7 @@ export function useAttachmentIntake(
     current: Current,
     policy: AttachmentSendOptions,
     localPreview?: Blob,
+    remote = false,
   ) {
     if (!current()) return;
     if (policy.protection) {
@@ -137,10 +148,30 @@ export function useAttachmentIntake(
       if (outcome === "refused")
         throw new Error(t("protectedMessage.imageNotAccepted"));
       if (current()) policy.onHandoff?.();
-      return outcome === "accepted";
+      return remote || outcome === "accepted";
     }
     const sendFile = useChat.getState().sendFile;
     let sending: Promise<void>;
+    if (remote) {
+      let admitted = false;
+      sending = sendFile(
+        path,
+        media,
+        policy.expiresAtSend?.(),
+        localPreview,
+        policy.transferMode,
+        {
+          current,
+          admitted: () => {
+            admitted = true;
+          },
+        },
+      );
+      await sending;
+      if (!admitted) throw Error("Not queued");
+      if (current()) policy.onHandoff?.();
+      return true;
+    }
     if (policy.transferMode) {
       sending = sendFile(
         path,
@@ -170,6 +201,7 @@ export function useAttachmentIntake(
     policy: AttachmentSendOptions,
     mime?: string,
     cameraVideo = false,
+    remote = false,
   ) {
     if (!current()) return;
     if (policy.protection && bytes.byteLength > IMAGE_INLINE_CAP)
@@ -201,7 +233,14 @@ export function useAttachmentIntake(
         canPreviewStaticImage(bytes, previewMime)
           ? new Blob([new Uint8Array(bytes)], { type: previewMime })
           : undefined;
-      const sending = handoff(path, media, current, policy, localPreview);
+      const sending = handoff(
+        path,
+        media,
+        current,
+        policy,
+        localPreview,
+        remote,
+      );
       localPreview = undefined;
       return await sending;
     } catch (error) {
@@ -228,6 +267,7 @@ export function useAttachmentIntake(
           const root = document.documentElement;
           const theme = getComputedStyle(root);
           paths = await chat.pickMacMedia(owner, id, !!policy.protection, {
+            camera: t("cameraCapture.open"),
             appearance: root.classList.contains("dark") ? "dark" : "light",
             surface: theme.getPropertyValue("--popover").trim(),
             accent: theme.getPropertyValue("--primary").trim(),
@@ -401,7 +441,7 @@ export function useAttachmentIntake(
   }
   useScreenshotShortcuts({
     available: screenshotAvailable,
-    blocked: !!screenshot || !!camera || capturing.current,
+    blocked: !!screenshot || !!camera || !!phone || capturing.current,
     writable: writable(),
     capture: captureScreenshot,
   });
@@ -436,6 +476,7 @@ export function useAttachmentIntake(
         cancelPicker();
         conversationEpoch.current++;
         setScreenshot(null);
+        cancelPhone();
         setCamera(null);
         setVoice(null);
         setStagedScreenshot(null);
@@ -450,6 +491,7 @@ export function useAttachmentIntake(
         cancelPicker();
         conversationEpoch.current++;
         setScreenshot(null);
+        cancelPhone();
         setCamera(null);
         setVoice(null);
         setStagedScreenshot(null);
@@ -561,6 +603,45 @@ export function useAttachmentIntake(
         return false;
       }
     },
+    phoneOpen: !!phone?.current(),
+    phoneVideoAllowed: !!phone && !phone.policy.protection,
+    openPhone: () => {
+      const lease = capture();
+      if (!lease()) return;
+      const id = Symbol();
+      phoneSession.current = id;
+      setPhone({
+        current: () => id === phoneSession.current && lease(),
+        policy: snapshot(),
+      });
+    },
+    cancelPhone,
+    acceptPhone: (async (bytes, format, live) => {
+      if (
+        !phone?.current() ||
+        !live() ||
+        (phone.policy.protection && format !== "jpg")
+      )
+        return false;
+      const current = () => phone.current() && live();
+      const video = format !== "jpg";
+      try {
+        return !!(await stage(
+          bytes,
+          format,
+          (video ? "video-" : "photo-") + Date.now() + "." + format,
+          true,
+          current,
+          phone.policy,
+          video ? "video/" + format : "image/jpeg",
+          video,
+          true,
+        ));
+      } catch (error) {
+        report(error, current);
+        return false;
+      }
+    }) satisfies AcceptCapture,
     cameraOpen: !!camera?.current(),
     cameraVideoAllowed: !!camera && !camera.policy.protection,
     openCamera: () => {

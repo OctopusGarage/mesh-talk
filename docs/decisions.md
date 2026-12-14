@@ -3,6 +3,16 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Keep phone capture scoped to one conversation
+
+[Phone capture](help/topics/send-files.md#use-phone-camera) uses two optical
+codes and a single WebRTC data channel. The static project site is a trusted
+code origin. The offer and a fresh key travel in the URL fragment. The desktop
+authenticates the return code before accepting an answer. No pairing service,
+chat credentials, persistent pairing, relay or new message format is involved.
+Only an explicit phone submission can enter the existing media intent queue.
+An acknowledgement means local handoff. Inspect the chat after a lost reply.
+
 ## Acquire Mac chat media only on demand
 
 The [Mac media picker](help/topics/send-files.md#choose-photos-and-videos-on-mac)

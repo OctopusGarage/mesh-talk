@@ -22,18 +22,58 @@ interface ClipOptions {
   duration: number;
   audioBitsPerSecond: number;
   camera?: MediaStreamTrack;
+  phone?: boolean;
 }
 
+// Resolve at Record time, after camera permission. Never silently record a
+// distant computer microphone for an iPhone video source.
+async function matchingAudio(camera: MediaStreamTrack, signal: AbortSignal) {
+  const group = camera.getSettings?.().groupId;
+  const iphone = /iphone|continuity/i.test(camera.label);
+  if (!group && !iphone) return;
+  const devices = () => navigator.mediaDevices.enumerateDevices();
+  let list = await devices();
+  if (
+    iphone &&
+    !signal.aborted &&
+    !list.some((d) => d.kind === "audioinput" && d.label)
+  ) {
+    const permission = await navigator.mediaDevices.getUserMedia({
+      audio: true,
+    });
+    try {
+      list = await devices();
+    } finally {
+      permission.getTracks().forEach((t) => t.stop());
+    }
+  }
+  const inputs = list.filter(
+    (d) => d.kind === "audioinput" && d.deviceId && d.deviceId !== "default",
+  );
+  const matches = inputs.filter((d) => group && group === d.groupId);
+  const phones = inputs.filter((d) => /iphone|continuity/i.test(d.label));
+  const mic =
+    matches.length === 1
+      ? matches[0]
+      : iphone && phones.length === 1
+        ? phones[0]
+        : undefined;
+  if (mic) return { deviceId: { exact: mic.deviceId } };
+  if (iphone)
+    throw new DOMException("Select the iPhone microphone", "NotFoundError");
+}
 export function recordCameraClip(
   camera: MediaStreamTrack,
   signal: AbortSignal,
   onRecording: (stop: () => void) => void,
+  phone = false,
 ) {
   const format = videoFormat();
   if (!format)
     throw new DOMException("No recording format", "NotSupportedError");
   return recordClip(signal, onRecording, {
     camera,
+    phone,
     mime: format.mime,
     name: "video-" + Date.now() + "." + format.extension,
     maxBytes: VIDEO_BYTES,
@@ -50,7 +90,17 @@ export async function recordClip(
   options: ClipOptions,
 ): Promise<File | null> {
   if (signal.aborted) return null;
-  const microphone = await navigator.mediaDevices.getUserMedia({ audio: true });
+  const camera = options.camera;
+  const audio =
+    camera &&
+    !options.phone &&
+    (camera.getSettings?.().groupId || /iphone|continuity/i.test(camera.label))
+      ? await matchingAudio(camera, signal)
+      : undefined;
+  if (signal.aborted) return null;
+  const microphone = await navigator.mediaDevices.getUserMedia({
+    audio: audio ?? true,
+  });
   const tracks = microphone.getTracks();
   const release = () => tracks.forEach((track) => track.stop());
   if (signal.aborted) {

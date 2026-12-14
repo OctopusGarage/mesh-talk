@@ -51,6 +51,17 @@ The hidden native fixture checks 24 locale/layout combinations using mock
 assets. Measure actual library latency, peak memory, cloud retrieval and
 return to idle separately on a signed Mac build.
 
+### Phone capture
+
+Start only from the camera menu. Scan one frame at a time at most every
+240 ms for two minutes. Release the scanner on answer, cancellation or
+expiry. Use one reliable data channel with 16 KiB chunks and 256 KiB
+windows. Assemble at most one 16 MiB photo or 48 MiB video. Close after
+ten minutes idle. Release tracks and review URLs on retirement. No polling
+or persistent phone state at startup or idle. The headless loopback case
+uses synthetic sources. Measure camera startup, full-size photo IPC memory,
+real Wi-Fi recovery, acoustic source and return to idle on devices separately.
+
 ### Camera recording
 
 Open the camera only from the composer. Request 720p at up to 30 fps for

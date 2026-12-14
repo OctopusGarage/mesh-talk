@@ -2088,6 +2088,20 @@
     "send": "Enviar mensaje de voz"
   },
   "cameraCapture": {
+    "phone": {
+      "open": "Usar el móvil",
+      "to": "Enviar a {{name}}",
+      "starting": "Abriendo la cámara…",
+      "scan": "En la misma red wifi, escanea el código con tu móvil. Muestra el segundo código a la cámara del ordenador. Vincula solo tu móvil.",
+      "connecting": "Conectando…",
+      "connected": "Conectado. Mantén el chat abierto y envía desde tu móvil.",
+      "expired": "El enlace caducó. Vuelve a empezar.",
+      "failed": "Comprueba la cámara y el wifi.",
+      "closed": "Móvil desconectado.",
+      "disconnect": "Desconectar",
+      "timer": "Temporizador",
+      "mic": "No se encontró el micrófono del iPhone. Usa el móvil u otra cámara."
+    },
     "open": "Abrir cámara",
     "photo": "Foto",
     "video": "Vídeo",

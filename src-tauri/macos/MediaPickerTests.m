@@ -15,6 +15,9 @@
 }
 @end
 
+static void unexpectedSubmit(void *context, const char *value) {
+  NSCAssert(NO, @"device result must await Send");
+}
 static void check(NSString *language, BOOL narrow, BOOL dark, BOOL protected) {
   NSData *json =
       [NSData dataWithContentsOfFile:
@@ -25,6 +28,7 @@ static void check(NSString *language, BOOL narrow, BOOL dark, BOOL protected) {
                                                            error:nil];
   NSMutableDictionary *labels =
       [locale[@"cameraCapture"][@"picker"] mutableCopy];
+  labels[@"camera"] = locale[@"cameraCapture"][@"open"];
   labels[@"cancel"] = locale[@"common"][@"cancel"];
   labels[@"send"] = locale[@"composer"][@"send"];
   MTFixturePicker *picker = [MTFixturePicker new];
@@ -49,6 +53,16 @@ static void check(NSString *language, BOOL narrow, BOOL dark, BOOL protected) {
   NSCAssert(!picker.send.enabled && picker.localButton.enabled &&
                 (protected == (picker.filter == nil)),
             @"wrong initial state");
+  NSCAssert(picker.service &&
+                [picker.service
+                    validRequestorForSendType:nil
+                                   returnType:NSPasteboardTypePNG] ==
+                    picker.service,
+            @"image service");
+  NSPasteboard *empty = [NSPasteboard pasteboardWithUniqueName];
+  NSCAssert(![picker.service readSelectionFromPasteboard:empty],
+            @"reject empty service result");
+  [empty releaseGlobally];
   // A nil operation queue prevents any system thumbnail request.
   NSMutableArray *assets = [NSMutableArray array];
   for (int i = 0; i < 48; ++i) {
@@ -182,7 +196,7 @@ static void check(NSString *language, BOOL narrow, BOOL dark, BOOL protected) {
         }
         NSView *row = picker.strip.documentView;
         NSCAssert(row.subviews.count == limit &&
-                      batch[limit - 1].ordinal == limit,
+                      batch[limit - 1].ordinal == (NSInteger)limit,
                   @"full strip");
         NSCAssert(
             NSMinX(row.visibleRect) > 0 &&
@@ -194,7 +208,7 @@ static void check(NSString *language, BOOL narrow, BOOL dark, BOOL protected) {
             @"first reachable");
         [picker removeSelected:row.subviews.firstObject];
         NSCAssert(batch[1].ordinal == 1 &&
-                      batch[limit - 1].ordinal == limit - 1,
+                      batch[limit - 1].ordinal == (NSInteger)limit - 1,
                   @"batch renumbering");
         while (picker.selection.count)
           [picker removeSelected:picker.strip.documentView.subviews.lastObject];
@@ -206,6 +220,16 @@ static void check(NSString *language, BOOL narrow, BOOL dark, BOOL protected) {
   NSCAssert(!picker.send.enabled && !picker.localButton.hidden &&
                 picker.strip.hidden,
             @"deselect");
+  MTPhotoServiceButton *service = picker.service;
+  NSPasteboard *board = [NSPasteboard pasteboardWithUniqueName];
+  [board setData:original.TIFFRepresentation forType:NSPasteboardTypeTIFF];
+  picker.reply = unexpectedSubmit;
+  NSCAssert([service readSelectionFromPasteboard:board] && picker.devicePhoto &&
+                picker.send.action == @selector(confirmDevicePhoto:),
+            @"review imported image before send");
+  NSCAssert(![service readSelectionFromPasteboard:board],
+            @"retired service cannot replace the review");
+  [board releaseGlobally];
   [picker retireGrid];
   NSCAssert(!picker.assets && !picker.scroll && !picker.selection,
             @"retired grid");

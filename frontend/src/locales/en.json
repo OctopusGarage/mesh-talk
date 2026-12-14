@@ -2088,6 +2088,20 @@
     "send": "Send voice message"
   },
   "cameraCapture": {
+    "phone": {
+      "open": "Use phone camera",
+      "to": "Send to {{name}}",
+      "starting": "Opening the computer camera…",
+      "scan": "On the same Wi-Fi, scan this code with your phone. Then show the return code to the computer camera. Only pair your own phone.",
+      "connecting": "Connecting…",
+      "connected": "Connected. Review and send on your phone. Keep this chat open.",
+      "expired": "Pairing expired. Start again.",
+      "failed": "Check camera access and Wi-Fi, then try again.",
+      "closed": "Phone disconnected.",
+      "disconnect": "Disconnect",
+      "timer": "Shutter timer",
+      "mic": "No matching iPhone microphone. Use phone capture or select another camera."
+    },
     "open": "Open camera",
     "photo": "Photo",
     "video": "Video",

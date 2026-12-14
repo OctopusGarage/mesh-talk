@@ -1051,6 +1051,11 @@ call negotiation and termination. See [device checks](settings.md#microphone-and
   recording and registration belong to Shortcuts. See [settings](settings.md).
   Future settings must extend the relevant category and shared rules rather than
   adding another independent save coordinator.
+- `features/chat/phone/` owns the desktop scanner, mobile page and ephemeral
+  pairing and transfer protocol. The phone receives the conversation label and
+  allowed media kinds only. Attachment intake owns policy and retirement.
+  The chat store rechecks the lease after metadata reads. The existing file
+  intent owns retry as soon as it accepts the path.
 - `CameraCaptureDialog.tsx` owns camera stream acquisition, still capture and preview
   cleanup. `useAttachmentIntake.ts` owns its conversation/runtime lease and stages
   confirmed photos and videos through the existing composer queue. Only Send

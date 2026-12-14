@@ -197,6 +197,34 @@ additional paired video. Choose up to 24 files totaling 2 GiB or up to 12
 selections with motion enabled. Protected messages accept one image up to
 16 MiB. Only selected copies are staged for sending and retry.
 
+## Use phone camera
+
+Open the camera menu in a chat and choose **Use phone camera**. Both devices
+need a reachable local network and cameras. Use a trusted phone and computer.
+The phone needs internet access to load the HTTPS page from the project site.
+Keep both codes private. Do not share screenshots of them.
+
+1. Scan the computer code with your phone. Check that the address starts with `https://octopusgarage.github.io/mesh-talk/capture/`. Tap **Pair with computer** and allow camera access.
+2. Show the return code on the phone to the computer camera within two minutes. Check the chat name on your phone. Keep that conversation open and unlocked.
+3. Move around with the phone. Choose **Photo** or **Video**, then tap the shutter. Stop recording on the phone. You can also choose existing media.
+4. Review, retake or tap **Send**. Wait for submission to the computer before taking another picture. Check the desktop conversation for delivery and retry. If disconnected during submission, check the chat before attempting another send.
+
+The page uses your phone camera and microphone and sends only confirmed items
+over an encrypted direct WebRTC connection. Photos are converted to JPEG
+(up to 4096 pixels on the long edge and 16 MiB). Video requires supported
+recording or playback formats and allows up to 60 seconds and 48 MiB.
+Protected messages allow photos only. Switching chats, locking, signing out
+or disconnecting ends the session. Pair again after ten minutes of inactivity.
+Keep the page in the foreground. If pairing fails, check camera permissions,
+Wi-Fi isolation and local network access. No relay is used.
+
+On a Mac, the camera icon in the recent photo picker also opens Apple's
+device import menu when available. Take a photo on a nearby iPhone and
+confirm the imported photo on the Mac. For live webcam capture, use the
+clock button to cycle between immediate capture, three seconds and ten
+seconds. Tap the countdown to cancel. If an iPhone microphone cannot be
+identified for webcam video, use phone capture instead.
+
 ## Take a photo
 
 Open **Camera** in the message tools. Choose **Send a picture** for an existing picture or **Open camera** for a new one. Allow camera

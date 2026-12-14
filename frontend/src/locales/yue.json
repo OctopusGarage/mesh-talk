@@ -2088,6 +2088,20 @@
     "send": "傳送語音"
   },
   "cameraCapture": {
+    "phone": {
+      "open": "用手機影相或拍片",
+      "to": "傳送至 {{name}}",
+      "starting": "開緊電腦鏡頭…",
+      "scan": "連接同一 Wi-Fi，用手機掃碼，再將手機上嘅回碼對準電腦鏡頭。只配對自己嘅手機。",
+      "connecting": "連接緊…",
+      "connected": "已連接。喺手機預覽同傳送，請保持對話開啟。",
+      "expired": "配對已過期，請重新開始。",
+      "failed": "請檢查鏡頭權限同 Wi-Fi 再試。",
+      "closed": "手機已斷線。",
+      "disconnect": "中斷連線",
+      "timer": "拍攝倒數",
+      "mic": "搵唔到對應嘅 iPhone 咪高峰，請改用手機拍攝或切換鏡頭。"
+    },
     "open": "打開相機",
     "photo": "相片",
     "video": "影片",

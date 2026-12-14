@@ -32,6 +32,7 @@ import {
   FolderUp,
   Smile,
   Sticker as StickerIcon,
+  Smartphone,
   Camera,
   Video,
   Mic,
@@ -160,6 +161,7 @@ export function Composer({
   onAttach,
   allowPlainTransfer,
   onCamera,
+  onPhoneCamera,
   onVoice,
   onAttachDirectory,
   onPasteFiles,
@@ -196,6 +198,7 @@ export function Composer({
   ) => void;
   onDraftChange?: (text: string) => void;
   onCamera?: () => void;
+  onPhoneCamera?: () => void;
   onVoice?: () => void;
   onAttach?: (mode?: AttachmentTransferMode) => void;
   allowPlainTransfer?: boolean;
@@ -1018,6 +1021,20 @@ export function Composer({
                   >
                     <ImagePlus />
                     {t("composer.image")}
+                  </Button>
+                )}
+                {onPhoneCamera && (
+                  <Button
+                    variant="ghost"
+                    data-testid="composer-phone"
+                    className="h-10 w-full justify-start gap-3 px-3"
+                    onClick={() => {
+                      setMediaMenu(null);
+                      onPhoneCamera();
+                    }}
+                  >
+                    <Smartphone />
+                    {t("cameraCapture.phone.open")}
                   </Button>
                 )}
                 {onCamera && (

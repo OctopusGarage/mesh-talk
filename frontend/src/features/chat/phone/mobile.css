@@ -1,0 +1,269 @@
+:root {
+  font:
+    16px -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    sans-serif;
+  color-scheme: dark;
+  color: #f4f9f7;
+  background: #101716;
+  --mint: #83d8c1;
+}
+* {
+  box-sizing: border-box;
+}
+body,
+h1,
+p {
+  margin: 0;
+}
+main {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+  max-width: 720px;
+  margin: auto;
+  padding: max(env(safe-area-inset-top), 12px) 14px
+    max(env(safe-area-inset-bottom), 18px);
+  gap: 12px;
+}
+header,
+footer,
+nav,
+button,
+label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+}
+header,
+footer {
+  justify-content: space-between;
+  flex-shrink: 0;
+}
+header strong {
+  max-width: 68%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+header i {
+  width: 46px;
+}
+section {
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+  text-align: center;
+  max-width: 360px;
+  overflow: auto;
+}
+section > svg {
+  color: var(--mint);
+  max-width: 100%;
+  height: auto;
+  border-radius: 14px;
+}
+h1 {
+  font-size: 1.55rem;
+  letter-spacing: -0.03em;
+}
+p {
+  line-height: 1.55;
+  color: #bfcdca;
+  font-size: 15px;
+  text-align: center;
+}
+button,
+.icon {
+  background: #25312f;
+  color: inherit;
+  font: inherit;
+  font-weight: 550;
+  border: none;
+  border-radius: 99px;
+  padding: 12px 20px;
+  min-height: 46px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+button:active {
+  opacity: 0.75;
+}
+button:disabled {
+  opacity: 0.48;
+}
+button svg,
+label svg {
+  width: 21px;
+}
+.icon {
+  padding: 0;
+  width: 46px;
+  position: relative;
+  overflow: hidden;
+}
+input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  cursor: pointer;
+}
+.primary {
+  background: var(--mint);
+  color: #102923;
+  padding-inline: 26px;
+}
+.screen {
+  background: #030706;
+  position: relative;
+  min-height: 0;
+  flex: 1;
+  border-radius: 22px;
+  overflow: hidden;
+}
+.screen img,
+.screen video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.front {
+  transform: scaleX(-1);
+}
+nav button {
+  background: transparent;
+  color: #b7c6c2;
+  font-size: 14px;
+  padding: 8px 15px;
+}
+nav button[aria-pressed="true"] {
+  color: var(--mint);
+  background: #213631;
+}
+.shutter {
+  width: 72px;
+  height: 72px;
+  background: none;
+  border: 3px solid white;
+  padding: 4px;
+}
+.shutter span {
+  background: white;
+  border-radius: 100%;
+  width: 100%;
+  height: 100%;
+}
+.movie span {
+  background: #fa5b56;
+}
+.recording span {
+  border-radius: 6px;
+  width: 26px;
+  height: 26px;
+}
+output {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #ad3535;
+  border-radius: 32px;
+  padding: 7px 15px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+@media (orientation: landscape) and (max-height: 540px) {
+  main:has(.screen) {
+    display: grid;
+    grid-template-columns: 1fr 140px;
+    grid-template-rows: auto 1fr auto;
+    gap: 6px;
+    max-width: none;
+    padding-inline: max(16px, env(safe-area-inset-left))
+      max(16px, env(safe-area-inset-right));
+  }
+  .screen {
+    grid-row: 1/4;
+    grid-column: 1;
+    min-width: 0;
+  }
+  nav,
+  footer {
+    flex-direction: column;
+  }
+  header i {
+    display: none;
+  }
+  main:has(.screen) p {
+    position: absolute;
+    bottom: 10px;
+    left: 10%;
+    max-width: 50%;
+    background: #101716;
+  }
+  section > svg {
+    max-height: 60dvh;
+    flex-shrink: 0;
+  }
+}
+
+.caption {
+  width: 68px;
+  min-height: 58px;
+  flex-direction: column;
+  gap: 4px;
+  background: none;
+  color: #dfeae7;
+}
+.caption small {
+  font-size: 12px;
+}
+.filming .caption {
+  visibility: hidden;
+}
+@media (orientation: landscape) and (max-height: 540px) {
+  .caption {
+    min-height: 40px;
+    gap: 2px;
+  }
+  .caption small {
+    font-size: 11px;
+  }
+}
+
+.recording {
+  position: relative;
+}
+.recording small {
+  position: absolute;
+  left: calc(100% + 12px);
+  font-size: 14px;
+}
+@media (orientation: landscape) and (max-height: 540px) {
+  .recording small {
+    left: auto;
+    top: calc(100% + 8px);
+  }
+  .filming {
+    justify-content: center;
+  }
+  .filming .caption {
+    display: none;
+  }
+}
+
+.opening {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: #030706;
+  color: #bfcdca;
+  font-size: 15px;
+}

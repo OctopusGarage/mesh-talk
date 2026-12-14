@@ -143,7 +143,7 @@ pub(crate) async fn pick_mac_media(
     let revision = session.app_lock().authorization_revision()?;
     if id.len() != 36
         || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
-        || labels.len() > 24
+        || labels.len() > 25
         || labels.values().any(|s| s.len() > 512)
     {
         return Err(invalid());
