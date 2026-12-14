@@ -237,6 +237,8 @@
     "you": "あなた · {{id}}",
     "nodeUnavailable": "ノードが利用できません",
     "directMessages": "ダイレクトメッセージ",
+    "offlineContacts_one": "オフライン {{count}}人",
+    "offlineContacts_other": "オフライン {{count}}人",
     "channels": "チャンネル",
     "noContacts": "まだ連絡先が見つかりません…",
     "noChannels": "まだチャンネルがありません。",

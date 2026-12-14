@@ -237,6 +237,8 @@
     "you": "나 · {{id}}",
     "nodeUnavailable": "노드를 사용할 수 없음",
     "directMessages": "개인 메시지",
+    "offlineContacts_one": "오프라인 {{count}}명",
+    "offlineContacts_other": "오프라인 {{count}}명",
     "channels": "채널",
     "noContacts": "아직 발견된 연락처가 없습니다…",
     "noChannels": "아직 채널이 없습니다.",

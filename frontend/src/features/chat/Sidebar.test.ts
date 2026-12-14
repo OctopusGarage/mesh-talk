@@ -200,7 +200,16 @@ it("folds eligible offline contacts and tracks presence, unread and session chan
     await render();
     expect(order()).toEqual(["pinned", "my-account", "bob", "retry"]);
     expect(toggle().getAttribute("aria-expanded")).toBe("false");
-    expect(toggle().textContent).toContain("Offline 2");
+    expect(toggle().textContent).toContain("2 offline contacts");
+    const group = host.querySelector<HTMLElement>(
+      `[id="${toggle().getAttribute("aria-controls")}"]`,
+    )!;
+    expect(group.hidden).toBe(true);
+    expect(
+      host
+        .querySelector('[data-testid="conversation-row-retry"]')!
+        .compareDocumentPosition(toggle()) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     expect(
       toggle().querySelector('[aria-label="2 unread messages"]'),
     ).not.toBeNull();
@@ -214,6 +223,8 @@ it("folds eligible offline contacts and tracks presence, unread and session chan
       "unknown",
     ]);
     expect(toggle().getAttribute("aria-expanded")).toBe("true");
+    expect(group.hidden).toBe(false);
+    expect(group.querySelectorAll("[data-conv-option]")).toHaveLength(2);
     expect(
       toggle().querySelector('[aria-label="2 unread messages"]'),
     ).toBeNull();
@@ -233,7 +244,7 @@ it("folds eligible offline contacts and tracks presence, unread and session chan
     chatState.identityEpoch++;
     await render();
     expect(order()).not.toContain("unknown");
-    expect(toggle().textContent).toBe("Offline 1");
+    expect(toggle().textContent).toBe("1 offline contact");
     policyState.contacts = { unknown: true };
     await render();
     expect(toggle()).toBeNull();

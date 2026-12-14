@@ -947,7 +947,10 @@ The [offline display rule](decisions.md#show-online-contacts-first-in-the-sideba
 uses roster history evidence and the existing presence expiry scheduler.
 Collapsed contacts have no mounted rows or navigation positions. The offline
 toggle summarizes their unread counts without changing read state. Expansion
-uses the same contact virtualizer and resets with the runtime identity.
+renders a separate `ConversationSection` immediately below the disclosure,
+with its own virtual scroll target and continuous navigation positions.
+The disclosure stays reachable while scrolling that section. Expansion
+resets with the runtime identity.
 
 Periodic network observations use `useSerialPoll.ts`, shared with other live
 views: no overlapping requests in one subscription and no results applied after

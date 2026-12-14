@@ -445,7 +445,8 @@ Use the native empty-contact deadline as positive evidence of no history.
 Missing last-seen evidence alone does not establish an elapsed deadline.
 Order offline contacts by chat history first, then most recent observation,
 with unknown times last and stable ties. Summarize only folded rows and their
-unread total. Expansion is local to the signed-in session.
+unread total. Place the disclosure after the visible contacts so expanding
+it leaves those contacts in place. Expansion is local to the signed-in session.
 
 ## Scope the first collaborative whiteboard to a direct call
 

@@ -237,6 +237,8 @@
     "you": "你 · {{id}}",
     "nodeUnavailable": "節點無法使用",
     "directMessages": "私訊",
+    "offlineContacts_one": "{{count}} 位離線聯絡人",
+    "offlineContacts_other": "{{count}} 位離線聯絡人",
     "channels": "頻道",
     "noContacts": "尚未探索到聯絡人…",
     "noChannels": "目前沒有頻道。",

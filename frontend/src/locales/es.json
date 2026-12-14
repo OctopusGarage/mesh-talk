@@ -237,6 +237,8 @@
     "you": "tú · {{id}}",
     "nodeUnavailable": "Nodo no disponible",
     "directMessages": "Mensajes directos",
+    "offlineContacts_one": "{{count}} sin conexión",
+    "offlineContacts_other": "{{count}} sin conexión",
     "channels": "Canales",
     "noContacts": "Aún no se han descubierto contactos…",
     "noChannels": "Todavía no hay canales.",

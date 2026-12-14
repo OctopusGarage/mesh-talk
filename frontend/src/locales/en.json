@@ -237,6 +237,8 @@
     "you": "you · {{id}}",
     "nodeUnavailable": "Node unavailable",
     "directMessages": "Direct messages",
+    "offlineContacts_one": "{{count}} offline contact",
+    "offlineContacts_other": "{{count}} offline contacts",
     "channels": "Channels",
     "noContacts": "No contacts discovered yet…",
     "noChannels": "No channels yet.",

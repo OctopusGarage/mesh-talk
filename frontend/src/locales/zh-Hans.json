@@ -237,6 +237,8 @@
     "you": "你 · {{id}}",
     "nodeUnavailable": "节点不可用",
     "directMessages": "私信",
+    "offlineContacts_one": "{{count}} 位离线联系人",
+    "offlineContacts_other": "{{count}} 位离线联系人",
     "channels": "频道",
     "noContacts": "尚未发现联系人…",
     "noChannels": "暂无频道。",
