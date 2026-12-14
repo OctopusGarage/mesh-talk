@@ -1,3 +1,4 @@
+mod phone_certificate;
 use super::{NodeState, PeerInfo};
 use crate::{commands::CommandError, runtime_admission::RuntimeAdmission, state::AppState};
 use serde::Serialize;
@@ -152,15 +153,26 @@ pub async fn start_phone_linking(
     state: tauri::State<'_, NodeState>,
     password: Option<String>,
 ) -> Result<String, CommandError> {
-    RuntimeAdmission::capture_current(&app, &state)?
+    let admission = RuntimeAdmission::capture_current(&app, &state)?
         .verify_identity(password, "link a phone to Mesh Talk")
-        .await?
+        .await?;
+    let unavailable = || {
+        CommandError::Validation(
+            "Phone gateway unavailable. Configure the desktop HTTPS gateway first.".into(),
+        )
+    };
+    let gateway = admission
+        .with_runtime(|rt| rt.phone_gateway_origin().ok_or_else(unavailable))
+        .await?;
+    // No session guard across network I/O. Start the invitation lifetime only afterwards.
+    let hint = phone_certificate::inspect(&gateway).await;
+    admission
         .with_runtime(|rt| {
-            rt.phone_invitation().ok_or_else(|| {
-                CommandError::Validation(
-                    "Phone gateway unavailable. Configure the desktop HTTPS gateway first.".into(),
-                )
-            })
+            if rt.phone_gateway_origin().as_ref() != Some(&gateway) {
+                return Err(unavailable());
+            }
+            let invitation = rt.phone_invitation().ok_or_else(unavailable)?;
+            Ok(format!("{invitation}&tls={hint}"))
         })
         .await
 }

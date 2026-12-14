@@ -27,8 +27,8 @@ async function readPhoneCode(page, link) {
     require("react").createElement(require("qrcode.react").QRCodeSVG, {
       value: link,
       xmlns: "http://www.w3.org/2000/svg",
-      size: 308,
-      minVersion: 13,
+      size: 340,
+      minVersion: 15,
       marginSize: 4,
     }),
   );
@@ -39,10 +39,10 @@ async function readPhoneCode(page, link) {
       "data:image/svg+xml;charset=utf-8," + encodeURIComponent(markup);
     await image.decode();
     const canvas = document.createElement("canvas");
-    canvas.height = canvas.width = 308;
+    canvas.height = canvas.width = 340;
     const context = canvas.getContext("2d");
     context.drawImage(image, 0, 0);
-    return window.jsQR(context.getImageData(0, 0, 308, 308).data, 308, 308)
+    return window.jsQR(context.getImageData(0, 0, 340, 340).data, 340, 340)
       ?.data;
   }, svg);
   assert.ok(result === link, "Phone invitation QR could not be read");
@@ -463,7 +463,52 @@ try {
       gateway,
     ].join(".");
   await page.goto("about:blank");
-  await page.goto(await readPhoneCode(page, qr + "&to=" + recipientId));
+  const leaf = new X509Certificate(tls.cert);
+  const hash = createHash("sha256").update(leaf.raw).digest("hex");
+  const start = Date.parse(leaf.validFrom) / 1000;
+  const end = Date.parse(leaf.validTo) / 1000;
+  const hint = page.locator("#gateway-certificate");
+  const requests = [];
+  page.on("request", (request) => {
+    if (request.url().startsWith(gateway + "/")) requests.push(request);
+  });
+  async function scanWith(suffix) {
+    await page.goto("about:blank");
+    await page.goto(qr + suffix);
+  }
+  await scanWith("");
+  await page.locator("#scan-host:visible").waitFor();
+  assert.ok(await hint.isHidden());
+  await scanWith("&tls=none");
+  await hint.getByText(/could not read/).waitFor();
+  await scanWith("&tls=1.u.1.2." + hash);
+  await hint.getByText(/expired/).waitFor();
+  await scanWith(`&tls=1.v.${end}.${end + 1}.${hash}`);
+  await hint.getByText(/not valid yet/).waitFor();
+  await scanWith(`&tls=1.v.${start}.${end}.${hash}`);
+  await hint.locator("summary").click();
+  await hint.getByText(/checks independently/).waitFor();
+  await scanWith("&tls=1.v.2.1." + hash);
+  await page
+    .locator("#pair-status")
+    .getByText(/Invalid desktop invitation/)
+    .waitFor();
+  assert.ok(await hint.isHidden());
+  await page.goto("about:blank");
+  await page.goto(
+    await readPhoneCode(
+      page,
+      qr + `&tls=1.u.${start}.${end}.${hash}&to=` + recipientId,
+    ),
+  );
+  await hint.getByText(/could not verify HTTPS/).waitFor();
+  await hint.locator("summary").click();
+  assert.equal(
+    (await hint.locator("code").innerText()).replaceAll(" ", "").toLowerCase(),
+    hash,
+  );
+  await hint.locator("summary").click();
+  assert.equal(requests.length, 0);
   await page.locator("#scan-host:visible").waitFor();
   assert.equal(page.url(), origin + "/mesh-talk/pwa/");
   assert.ok((await page.locator("#scan-host").innerText()).includes(gateway));
@@ -503,6 +548,14 @@ try {
   await page.getByText("Recipient", { exact: true }).first().waitFor();
   await page.locator("#return").click();
   await capture("choose");
+  assert.ok(await hint.isHidden());
+  assert.ok(
+    requests.length > 0 &&
+      requests.every(
+        (request) =>
+          !request.url().includes(hash) && !request.postData()?.includes(hash),
+      ),
+  );
   await page.locator("#settings").click();
   await linked.waitFor();
   await page.locator("#relink").click();

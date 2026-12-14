@@ -160,6 +160,18 @@ if the browser guessed incorrectly. A visible status such as 404 without
 a warning points to the web service or allowed PWA origin. If the node
 signature differs, stop and verify the computer or office key separately.
 
+After scanning, expand **Gateway certificate** to compare the server’s SHA-256
+fingerprint with the one under the desktop QR. The dates and verification
+result describe what the computer saw when preparing the code. Your browser
+checks the live connection independently. A renewed certificate or a different
+proxy may present a different fingerprint. If unsure, check with the gateway
+owner before linking. Never use this server fingerprint to approve a root CA.
+
+If the computer cannot read a certificate, you can still try connecting from
+the phone. For an expired or future certificate, check the device clock and
+ask the gateway owner to correct the certificate. Older invitations omit this
+section.
+
 ### Configure a desktop gateway for the preview
 
 Use a stable HTTPS app origin with the PWA at `/mesh-talk/pwa/`. Forward a separate HTTPS gateway origin with a phone-trusted certificate to the computer's loopback port. Set the following environment variables for the desktop app before launching it.

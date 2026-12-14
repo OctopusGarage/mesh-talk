@@ -497,3 +497,17 @@ li:not(.own) small {
 .diagnosing {
   padding-top: 16px;
 }
+
+#gateway-certificate {
+  font-size: 0.875rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+#gateway-certificate summary {
+  color: var(--accent);
+}
+#gateway-certificate code {
+  display: block;
+  font-size: 0.8125rem;
+  user-select: text;
+}

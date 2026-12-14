@@ -1,4 +1,8 @@
-import { connectionGuide, ConnectionProblem } from "./connection.js";
+import {
+  certificateHint,
+  connectionGuide,
+  ConnectionProblem,
+} from "./connection.js";
 import {
   deliverPending,
   queueText,
@@ -19,19 +23,29 @@ function scannedInvitation(fragment) {
   if (/^#link=(?:[a-f0-9]+\.){4}http:\/\//.test(fragment))
     throw Error("HTTPS required");
   const fields =
-    /^#link=([0-9a-f]{32})\.([0-9a-f]{64})\.([0-9a-f]{64})\.([0-9a-f]{64})\.(https:\/\/[^/?#&]+)(?:&to=([a-f0-9]{32}))?$/.exec(
+    /^#link=([0-9a-f]{32})\.([0-9a-f]{64})\.([0-9a-f]{64})\.([0-9a-f]{64})\.(https:\/\/[^/?#&]+)(?:&tls=(none|1\.[vu]\.\d{1,12}\.\d{1,12}\.[a-f0-9]{64}))?(?:&to=([a-f0-9]{32}))?$/.exec(
       fragment,
     );
   if (!fields || new URL(fields[5]).origin !== fields[5])
     throw Error("Invalid desktop invitation");
-  const [, code, account, ed, x, gateway] = fields;
+  const [, code, account, ed, x, gateway, tls, target] = fields;
+  if (tls && tls !== "none") {
+    const [, , start, end] = tls.split(".");
+    if (Number(start) >= Number(end)) throw Error("Invalid desktop invitation");
+  }
   return {
-    target: fields[6],
-    version: 1,
-    code,
-    gateway,
-    account: [...unhex(account, 32)],
-    source: { ed25519_pub: [...unhex(ed, 32)], x25519_pub: [...unhex(x, 32)] },
+    target,
+    tls,
+    invitation: {
+      version: 1,
+      code,
+      gateway,
+      account: [...unhex(account, 32)],
+      source: {
+        ed25519_pub: [...unhex(ed, 32)],
+        x25519_pub: [...unhex(x, 32)],
+      },
+    },
   };
 }
 const $ = (id) => document.getElementById(id);
@@ -262,13 +276,14 @@ let scanned;
 const manual = $("manual"),
   linkButton = pair.querySelector("button");
 function displayScan() {
+  certificateHint($("gateway-certificate"), scanned?.tls, t);
   $("scan-host").hidden = !scanned;
   $("scan-guide").hidden = manual.hidden = !!scanned;
   linkButton.hidden = !scanned && !manual.open;
   if (!scanned) linkButton.textContent = t("Link this phone", "连接此设备");
   $("scan-host").textContent = scanned
     ? t("Only link your own computer at ", "请确认这是你自己的电脑 ") +
-      scanned.gateway
+      scanned.invitation.gateway
     : "";
 }
 manual.ontoggle = displayScan;
@@ -281,8 +296,8 @@ pair.addEventListener("submit", async (event) => {
   $("pair-guide").hidden = true;
   $("link").classList.remove("diagnosing");
   linkButton.textContent = t("Link this phone", "连接此设备");
-  let invitation = scanned
-    ? JSON.stringify(scanned)
+  const invitation = scanned
+    ? JSON.stringify(scanned.invitation)
     : $("invitation").value.trim();
   scanned = undefined;
   $("invitation").value = "";

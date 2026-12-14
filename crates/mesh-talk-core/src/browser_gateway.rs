@@ -234,6 +234,12 @@ impl NodeRuntime {
         Ok(())
     }
 
+    pub fn phone_gateway_origin(&self) -> Option<String> {
+        let state = self.phone_link.as_ref()?;
+        state.has_changed().ok()?;
+        state.borrow().as_ref().map(|(_, gateway)| gateway.clone())
+    }
+
     pub fn phone_invitation(&self) -> Option<String> {
         let state = self.phone_link.as_ref()?;
         state.has_changed().ok()?;
@@ -279,6 +285,7 @@ mod tests {
         runtime
             .attach_phone_gateway(root.path(), "https://pc.local", app, port, ready)
             .unwrap();
+        assert!(runtime.phone_gateway_origin().is_none());
         assert!(runtime.phone_invitation().is_none());
         let mut listener = runtime.phone_link.clone().unwrap();
         installed.send(true).unwrap();
@@ -286,6 +293,10 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
+        assert_eq!(
+            runtime.phone_gateway_origin().as_deref(),
+            Some("https://pc.local")
+        );
         let url = url::Url::parse(&runtime.phone_invitation().unwrap()).unwrap();
         assert_eq!(url.path(), "/mesh-talk/pwa/");
         assert!(url.query().is_none());

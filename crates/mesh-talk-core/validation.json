@@ -17,6 +17,7 @@
       "id": "browser-device-enrollment",
       "paths": [
         "site/pwa/",
+        "src-tauri/src/chat_commands/account/phone_certificate.rs",
         "crates/mesh-talk-core/src/node/browser_access.rs",
         "crates/mesh-talk-core/src/node/privacy_routing.rs",
         "crates/mesh-talk-core/src/node/serving.rs",
@@ -26,6 +27,7 @@
         "crates/mesh-talk-core/src/browser_gateway.rs"
       ],
       "rust": [
+        {"package": "mesh-talk", "filters": ["phone_certificate::tests::"]},
         {
           "package": "mesh-talk-core",
           "filters": ["browser_gateway::tests::", "node::linking::pairing_selection_tests::", "ipv4_mapped_authenticated_route_is_canonical_and_can_reply"]
@@ -43,7 +45,7 @@
         ]
       },
       "escalation": [
-        "Use PWA_EVAL_DIR for mobile captures. Verify camera link confirmation, OS guidance and retry after an unreachable gateway, rejected identity before enrollment, one-tap send, foreground replies, direct and office routes, and loss of desktop HTTP versus full shutdown.","Exercise cross-origin HTTPS pairing on the built Pages shell, including invalid proof, reuse and offline reload. Run scripts/e2e-pwa-enrollment.mjs against the built native CLI to check pinned gateway identity, signed recipient exchange keys, exact native peer lookup, one-time authorization, outbox continuity across offline reload, two-way text through an authenticated native gateway, and retry after an invalid recipient receipt. Run cargo test -p mesh-talk-core --test browser_ratchet for authenticated browser/native text, sticker fallback, protected content, malformed bodies and out-of-order replies."]
+        "Use PWA_EVAL_DIR for mobile captures. Verify optional QR certificate hints, legacy codes, camera link confirmation, OS guidance and retry after an unreachable gateway, rejected identity before enrollment, one-tap send, foreground replies, direct and office routes, and loss of desktop HTTP versus full shutdown.","Exercise cross-origin HTTPS pairing on the built Pages shell, including invalid proof, reuse and offline reload. Run scripts/e2e-pwa-enrollment.mjs against the built native CLI to check pinned gateway identity, signed recipient exchange keys, exact native peer lookup, one-time authorization, outbox continuity across offline reload, two-way text through an authenticated native gateway, and retry after an invalid recipient receipt. Run cargo test -p mesh-talk-core --test browser_ratchet for authenticated browser/native text, sticker fallback, protected content, malformed bodies and out-of-order replies."]
     },
     {
       "id": "core-nearby-posts",

@@ -546,6 +546,9 @@ function OwnedLinkDeviceDialog({
     }
   };
 
+  const fingerprint = phoneUrl?.match(
+    /&tls=1\.[vu]\.\d+\.\d+\.([a-f0-9]{64})$/,
+  )?.[1];
   if (phoneUrl)
     return (
       <Dialog open={open} onOpenChange={onOpenChange}>
@@ -582,12 +585,22 @@ function OwnedLinkDeviceDialog({
             <QRCodeSVG
               data-testid="phone-qr"
               value={phoneTarget ? phoneUrl + "&to=" + phoneTarget : phoneUrl}
-              size={308}
-              minVersion={13}
+              size={340}
+              minVersion={15}
               marginSize={4}
               className="max-w-full h-auto"
             />
             <p className="text-sm">{t("linkDevice.scanPhone")}</p>
+            {fingerprint && (
+              <details className="text-xs">
+                <summary className="cursor-pointer">
+                  {t("linkDevice.gatewayFingerprint")} (SHA-256)
+                </summary>
+                <code className="select-text">
+                  {fingerprint.toUpperCase().match(/.{4}/g)?.join(" ")}
+                </code>
+              </details>
+            )}
             <Button
               variant="outline"
               onClick={() => {

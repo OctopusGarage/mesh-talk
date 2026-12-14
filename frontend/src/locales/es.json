@@ -1164,6 +1164,7 @@
   "linkDevice": {
     "phone": "Vincular un teléfono",
     "phoneTarget": "Abrir un chat al vincular (opcional)",
+    "gatewayFingerprint": "Huella del certificado de la puerta de enlace",
     "scanPhone": "Escanea con la cámara en dos minutos. Comprueba la dirección del ordenador y confirma el enlace. No compartas el código.",
     "syncTitle": "Sincronización en este dispositivo",
     "historySync": "Historial de mensajes",

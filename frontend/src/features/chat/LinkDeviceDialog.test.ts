@@ -1144,7 +1144,10 @@ it("refreshes device sync on its owner signal and retains the visible fallback",
 it("issues only a phone certificate invitation and cancels it on back", async () => {
   const issue = vi
     .spyOn(chat, "startPhoneLinking")
-    .mockResolvedValue("https://app.test/mesh-talk/pwa/#link=private");
+    .mockResolvedValue(
+      "https://app.test/mesh-talk/pwa/#link=private&tls=1.u.1.2." +
+        "abcd".repeat(16),
+    );
   await render();
   await open();
   await act(async () =>
@@ -1155,6 +1158,7 @@ it("issues only a phone certificate invitation and cancels it on back", async ()
   expect(issue).toHaveBeenCalledOnce();
   expect(chat.startLinking).not.toHaveBeenCalled();
   expect(dialog()!.querySelector('[data-testid="phone-qr"]')).not.toBeNull();
+  expect(dialog()!.textContent).toContain("ABCD ABCD");
   expect(dialog()!.textContent).not.toContain("#link=");
   await act(async () =>
     dialog()!.querySelector<HTMLButtonElement>("section button")!.click(),

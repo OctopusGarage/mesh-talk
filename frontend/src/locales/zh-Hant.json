@@ -1164,6 +1164,7 @@
   "linkDevice": {
     "phone": "連接手機",
     "phoneTarget": "連接後開啟對話（選填）",
+    "gatewayFingerprint": "閘道憑證指紋",
     "scanPhone": "請在兩分鐘內用手機相機掃碼，核對電腦位址後點選「連接此裝置」。請勿分享 QR 碼。",
     "syncTitle": "在本裝置上同步",
     "historySync": "訊息歷史",

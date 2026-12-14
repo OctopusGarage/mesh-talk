@@ -40,12 +40,12 @@ function platform() {
   return "other";
 }
 
+const element = (tag, text) => {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  return node;
+};
 export function connectionGuide(container, problem, t) {
-  const element = (tag, text) => {
-    const node = document.createElement(tag);
-    node.textContent = text;
-    return node;
-  };
   container.replaceChildren();
   container.hidden = false;
   if (problem.status) {
@@ -133,6 +133,70 @@ export function connectionGuide(container, problem, t) {
     ),
     select,
     steps,
+  );
+  container.append(details);
+}
+
+// A QR can be forged. These details never authorize a request or change trust.
+export function certificateHint(container, hint, t) {
+  container.replaceChildren();
+  container.hidden = !hint;
+  if (!hint) return;
+  if (hint === "none") {
+    container.append(
+      element(
+        "p",
+        t(
+          "The computer could not read the certificate. You can still try connecting.",
+          "电脑未能读取网关证书，仍可尝试连接。",
+        ),
+      ),
+    );
+    return;
+  }
+  const [, status, start, end, hash] = hint.split(".");
+  const now = Date.now();
+  const from = new Date(Number(start) * 1000);
+  const until = new Date(Number(end) * 1000);
+  const warning =
+    now > until
+      ? t(
+          "The certificate in this code has expired. Check your clock and ask the gateway owner to renew it.",
+          "二维码中的证书已过期。请检查系统时间，并联系网关管理员更新证书。",
+        )
+      : now < from
+        ? t(
+            "This certificate is not valid yet. Check your clock and the gateway configuration.",
+            "此证书尚未生效，请检查系统时间和网关配置。",
+          )
+        : status === "u"
+          ? t(
+              "The computer could not verify HTTPS. Check the gateway address and certificate.",
+              "电脑未能验证 HTTPS，请核对网关地址和证书。",
+            )
+          : "";
+  if (warning) container.append(element("p", warning));
+  const details = document.createElement("details");
+  details.append(
+    element("summary", t("Gateway certificate", "网关证书")),
+    element(
+      "p",
+      status === "v"
+        ? t(
+            "The computer verified HTTPS. This browser checks independently.",
+            "电脑已验证 HTTPS。此浏览器会独立验证。",
+          )
+        : t("HTTPS was not verified on the computer.", "电脑未能验证 HTTPS。"),
+    ),
+    element("p", from.toLocaleString() + " – " + until.toLocaleString()),
+    element(
+      "p",
+      t(
+        "Server fingerprint from QR (SHA-256). This is not a root CA fingerprint.",
+        "二维码中的服务器证书指纹（SHA-256），不能用于核对根证书。",
+      ),
+    ),
+    element("code", hash.toUpperCase().match(/.{4}/g).join(" ")),
   );
   container.append(details);
 }

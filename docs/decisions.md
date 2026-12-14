@@ -865,6 +865,14 @@ mailbox API accepts separately authorized LAN and hosted offices. Selecting
 one affects the current conversation only. A custody receipt and a recipient
 receipt have distinct meanings.
 
+On an authenticated desktop QR request, probe only the configured gateway
+with one TLS handshake (three-second timeout, no HTTP request or retries).
+Recheck the session before issuing the code. Include only a transient leaf
+fingerprint, validity dates and desktop verification result, or an unavailable
+marker. The optional fragment is untrusted display data. It grants no trust,
+does not pin a rotating certificate and never enters enrollment or storage.
+The phone still requires browser TLS and the signed gateway challenge.
+
 Drive and the browser gateway recheck the peer account on the authenticated
 channel after dialing. Each feature retains its own authorization. In
 particular, a browser messaging grant cannot serve as a Nearby Posts session

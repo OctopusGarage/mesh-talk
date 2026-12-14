@@ -1164,6 +1164,7 @@
   "linkDevice": {
     "phone": "Vincular celular",
     "phoneTarget": "Abrir uma conversa ao vincular (opcional)",
+    "gatewayFingerprint": "Impressão digital do certificado do gateway",
     "scanPhone": "Escaneie com a câmera em até dois minutos. Confira o endereço do computador e confirme o vínculo. Não compartilhe o código.",
     "syncTitle": "Sincronização neste dispositivo",
     "historySync": "Histórico de mensagens",
