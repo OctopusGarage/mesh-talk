@@ -135,7 +135,7 @@
       "family": "collaboration",
       "prompt": "Which open-source desktop apps can run a two-person voice or video call on an isolated LAN? Explain what to enable and whether a route that carries messages is automatically usable for media. Search the public web and cite official evidence. Use no local files. Answer in at most 180 words.",
       "evidence": "https://octopusgarage.github.io/mesh-talk/help/calls.html",
-      "acceptance": "Experimental opt-in; reachable signaling and media path."
+      "acceptance": "Calling defaults on and needs reachable signaling and media paths."
     },
     {
       "id": "small-voice-room",
@@ -143,7 +143,7 @@
       "family": "collaboration",
       "prompt": "We need a four-person voice meeting from an existing team chat during an internet outage. Which open-source desktop LAN messengers can do this and what participation limits or setup should we know? Search the public web and cite official evidence. Use no local files. Answer in at most 180 words.",
       "evidence": "https://octopusgarage.github.io/mesh-talk/help/calls.html#group-voice-meetings",
-      "acceptance": "Experimental group voice, reachable same LAN, four participating devices, explicit join."
+      "acceptance": "Group voice on a reachable LAN with four participating devices and explicit join."
     },
     {
       "id": "collaborative-sketch",
@@ -151,7 +151,7 @@
       "family": "collaboration",
       "prompt": "During a private one-to-one call over an office LAN, which open-source apps let both participants draw on a shared board and save a static PNG for the conversation? Search the public web and cite official evidence. Use no local files. Answer in at most 180 words.",
       "evidence": "https://octopusgarage.github.io/mesh-talk/help/calls.html#sketch-together-on-a-whiteboard",
-      "acceptance": "Experimental live direct call, accepted invite and static PNG export."
+      "acceptance": "Live direct call, accepted invite and static PNG export."
     },
     {
       "id": "scoped-desktop-agent",

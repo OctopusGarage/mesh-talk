@@ -42,7 +42,7 @@ async function prepare(page: Page) {
   await expect(page.getByTestId("sidebar-action-webrtc-test")).toHaveCount(0);
   await openSidebarMenuAction(page, "sidebar-nav-settings");
   await selectSettingsCategory(page, "notifications");
-  await page.locator("#setting-calls").click();
+  await expect(page.locator("#setting-calls")).toBeChecked();
   await expect(page.getByTestId("media-device-check")).toBeVisible();
 }
 async function startDeviceCheck(page: Page, kind: "audio" | "video") {

@@ -9,10 +9,16 @@ import {
   SETTINGS_CONTROLS,
   SETTINGS_SUBITEMS,
   appIconSurface,
+  earlyAccessTargets,
   type SettingsCategory,
 } from "./model";
 
-type Match = { category: SettingsCategory; title: string; control?: string };
+type Match = {
+  category: SettingsCategory;
+  title: string;
+  control?: string;
+  destination?: string;
+};
 const normalize = (text: string) => text.normalize("NFKC").toLowerCase().trim();
 
 function matches(query: string, label: (key: string) => string) {
@@ -35,7 +41,13 @@ function matches(query: string, label: (key: string) => string) {
       const title = [key, ...(SETTINGS_SUBITEMS[control] ?? [])]
         .map(label)
         .find(includes);
-      if (title && title !== name) results.push({ category, title, control });
+      if (!title || title === name) continue;
+      // Keep the matching alias for sorting and show which feature it leads to.
+      const feature = earlyAccessTargets.find(
+        (target) => target.id === control,
+      );
+      const destination = feature ? label(feature.entry.title) : undefined;
+      results.push({ category, title, control, destination });
     }
   }
   // An exact setting such as Language takes priority over Appearance & language.
@@ -136,7 +148,11 @@ export function SettingsSearch({
               onClick={() => select(item)}
               className="flex cursor-pointer flex-wrap items-center justify-between gap-x-3 rounded-md px-3 py-2 text-[13px] hover:bg-muted aria-selected:bg-accent aria-selected:text-accent-foreground"
             >
-              <span>{item.title}</span>
+              <span>
+                {item.destination && item.destination !== item.title
+                  ? item.destination + " · " + item.title
+                  : item.title}
+              </span>
               {item.control && (
                 <span className="text-xs text-muted-foreground">
                   {t("settings.categories." + item.category)}

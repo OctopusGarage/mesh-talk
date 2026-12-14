@@ -1066,7 +1066,7 @@ export const useCalls = create<CallState>((set, get) => {
         )
           return;
         if (msg.callId === callId && peerId === e.from) return;
-        // Opt-out: if the experimental calls feature is disabled, don't ring at all —
+        // Opt-out: if calling is disabled, don't ring at all —
         // decline so the caller gets immediate feedback instead of a 20s timeout.
         if (!useSettings.getState().callsEnabled) {
           void send(e.from, {

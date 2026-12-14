@@ -3,6 +3,14 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Separate feature maturity from access
+
+Use [Early access](settings.md#early-access) for capabilities that may disappear
+or still need real-world validation. Calling is generally available with a saved
+opt-out. Label Nearby posts and My drive once at their main entry points.
+Keep details such as automatic copies under the parent feature. Sharing and
+automatic copies require separate decisions. Never use a maturity label to grant access.
+
 ## Preserve verified chat state across one missed identity observation
 
 Use [desktop identity recovery](scheduled-work.md#desktop-identity-recovery)

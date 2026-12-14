@@ -1,3 +1,5 @@
+import { stageDescription } from "../featureStages";
+import { FeatureStage } from "../FeatureStage";
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -59,10 +61,11 @@ export function NearbyDialog({ ready }: { ready: boolean }) {
           variant="ghost"
           disabled={!ready}
           className="h-auto min-h-8 w-full min-w-0 justify-start gap-2.5 whitespace-normal px-2 py-1.5 text-start text-[13px] leading-5"
-          title={t("nearby.title")}
+          {...stageDescription("forum", t)}
         >
           <Radio className="h-4 w-4" aria-hidden="true" />
           <span>{t("nearby.title")}</span>
+          <FeatureStage feature="forum" compact />
         </Button>
       </DialogTrigger>
       {open && ready && (

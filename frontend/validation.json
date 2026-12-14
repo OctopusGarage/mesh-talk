@@ -2511,6 +2511,8 @@
     {
       "id": "frontend-settings-shell",
       "paths": [
+        "frontend/src/features/chat/featureStages.ts",
+        "frontend/src/features/chat/FeatureStage.tsx",
         "frontend/e2e/ui-audit-dialogs.spec.ts-snapshots/settings-dialog-dark-820x620.png",
         "frontend/e2e/touch-targets.spec.ts",
         "frontend/e2e/unrestricted-messages.spec.ts",
@@ -2536,6 +2538,9 @@
         "frontend/src/features/chat/settings/loadSettingsPage.ts"
       ],
       "frontend": [
+        "src/features/chat/drive/DriveDialog.test.ts",
+        "src/features/chat/nearby/NearbyDialog.test.ts",
+        "src/lib/localeParity.test.ts",
         "src/features/chat/settings/HistoryStorageSummary.test.ts",
         "src/features/chat/settings/NetworkSettings.test.ts",
         "src/features/chat/settings/model.test.ts",
@@ -2550,6 +2555,10 @@
         "summary": "Navigate task-based settings with one mounted category and category-owned save feedback.",
         "guide": "docs/settings.md",
         "invariants": [
+          {
+            "name": "Early access labels appear at primary entry points and share one localized catalog with search. Search by name, alias or stage focuses the matching entry without starting feature work or granting access.",
+            "reference": "docs/settings.md#early-access"
+          },
           {
             "name": "Custom local windows require confirmation before shortening. Expired history disappears from open views without a database timer per message.",
             "reference": "docs/settings.md#retention-and-backup"

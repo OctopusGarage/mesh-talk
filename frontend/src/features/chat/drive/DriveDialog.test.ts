@@ -62,6 +62,9 @@ it("opens on demand and never shows stale personal entries over a remote listing
       ),
     );
     expect(bridge.invoke).not.toHaveBeenCalled();
+    expect(host.querySelector("button")?.getAttribute("aria-description")).toBe(
+      i18n.t("earlyAccess.preview"),
+    );
     expect(i18n.exists("meshDrive.title")).toBe(true);
     expect(host.textContent).toContain(i18n.t("meshDrive.title"));
     await act(async () => {
@@ -72,6 +75,11 @@ it("opens on demand and never shows stale personal entries over a remote listing
       "owner_drive",
       expect.objectContaining({ owner: "me" }),
     );
+    const stage = i18n.t("earlyAccess.preview");
+    expect(host.querySelector("button")?.textContent).toContain(stage);
+    const dialog = document.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.querySelector("h2")?.textContent).not.toContain(stage);
     const select = document.querySelector("select")!;
     await act(async () => {
       select.value = "account/device";

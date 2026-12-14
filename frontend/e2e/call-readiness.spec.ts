@@ -2,8 +2,6 @@ import { test, expect } from "./tauri-mock";
 import { BOB, CHANNEL, enterChat, openBobDm } from "./helpers/session";
 import type { PeerInfo } from "../src/lib/types";
 
-test.use({ mockCallsEnabled: true });
-
 /** The real header and call dialogs with a controlled backend roster. */
 async function prepare(
   page: import("@playwright/test").Page,

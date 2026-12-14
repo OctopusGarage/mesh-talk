@@ -5,11 +5,10 @@ import {
   watchNotificationPermission,
 } from "@/lib/notify";
 import { NotificationPermissionHelp } from "../NotificationPermissionHelp";
-import { Bell, BellRing, FlaskConical, Play } from "lucide-react";
+import { Bell, BellRing, Phone, Play } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import {
   createMessageAlert,
   importMessageTone,
@@ -220,26 +219,21 @@ export function NotificationSettings({
         }
       />
       <div className="pt-6">
-        <SettingsSection title={t("settings.sectionExperimental")}>
+        <SettingsSection title={t("settings.sectionCalls")}>
           <SettingsRow
             id="setting-calls"
-            icon={<FlaskConical className="h-4 w-4" />}
+            icon={<Phone className="h-4 w-4" />}
             title={t("settings.calls")}
             desc={t("settings.callsDesc")}
             control={
-              <div className="flex items-center gap-2">
-                <Badge className="bg-amber-500/15 text-amber-600 dark:text-amber-400">
-                  {t("call.experimental")}
-                </Badge>
-                <Switch
-                  id="setting-calls"
-                  checked={s.calls_enabled}
-                  disabled={c.saving}
-                  onCheckedChange={(on) =>
-                    void c.update({ calls_enabled: on }, "notifications")
-                  }
-                />
-              </div>
+              <Switch
+                id="setting-calls"
+                checked={s.calls_enabled}
+                disabled={c.saving}
+                onCheckedChange={(on) =>
+                  void c.update({ calls_enabled: on }, "notifications")
+                }
+              />
             }
           />
           {s.calls_enabled && (

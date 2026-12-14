@@ -1,3 +1,5 @@
+import { stageDescription } from "../featureStages";
+import { FeatureStage } from "../FeatureStage";
 import { DrivePlacement } from "./drivePlacement";
 import { lazy, Suspense, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -26,11 +28,12 @@ export function DriveDialog(props: Props) {
         <Button
           variant="ghost"
           disabled={!ready}
-          title={t("meshDrive.title")}
+          {...stageDescription("drive", t)}
           className="h-auto min-h-8 w-full min-w-0 justify-start gap-2.5 whitespace-normal px-2 py-1.5 text-start text-[13px] leading-5"
         >
           <HardDrive className="size-4" />
           <span>{t("meshDrive.title")}</span>
+          <FeatureStage feature="drive" compact />
         </Button>
       </DialogTrigger>
       {visible && (

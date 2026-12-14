@@ -26,10 +26,14 @@ vi.mock("./settings/GeneralSettings", () => {
   loaded.push("GeneralSettings");
   return {
     GeneralSettings: () =>
-      createElement("input", {
-        "data-testid": "GeneralSettings",
-        id: "setting-launch-at-login",
-      }),
+      createElement(
+        "div",
+        { "data-testid": "GeneralSettings" },
+        createElement("input", { id: "setting-launch-at-login" }),
+        createElement("h3", { id: "setting-early-access", tabIndex: -1 }),
+        createElement("li", { id: "setting-early-access-forum", tabIndex: -1 }),
+        createElement("li", { id: "setting-early-access-drive", tabIndex: -1 }),
+      ),
   };
 });
 vi.mock("./settings/AppearanceSettings", () => {
@@ -278,6 +282,27 @@ it("navigates settings search by keyboard and pointer without applying a value",
     key("Enter");
     expect(document.activeElement?.id).toBe("setting-launch-at-login");
     expect(search.value).toBe("");
+    for (const [query, title, target] of [
+      ["earlyAccess.title", "earlyAccess.title", "setting-early-access"],
+      [
+        "earlyAccess.experimental",
+        "nearby.title",
+        "setting-early-access-forum",
+      ],
+      ["earlyAccess.forumAlias", "nearby.title", "setting-early-access-forum"],
+      ["nearby.title", "nearby.title", "setting-early-access-forum"],
+      ["earlyAccess.preview", "meshDrive.title", "setting-early-access-drive"],
+      [
+        "earlyAccess.driveAlias",
+        "meshDrive.title",
+        "setting-early-access-drive",
+      ],
+    ] as const) {
+      type(query);
+      expect(options()[0].textContent).toContain(title);
+      key("Enter");
+      expect(document.activeElement?.id).toBe(target);
+    }
     type("settings.assist.calls");
     act(() => {
       const item = options()[0];

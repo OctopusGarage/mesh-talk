@@ -97,7 +97,15 @@ afterEach(async () => {
 
 it("opens only on demand, shows cached fallback status, closes the matching view", async () => {
   expect(invoke).not.toHaveBeenCalled();
+  expect(button("Nearby posts").getAttribute("aria-description")).toBe(
+    "Experimental",
+  );
   await click("Nearby posts");
+  const stage = i18n.t("earlyAccess.experimental");
+  expect(host.querySelector("button")?.textContent).toContain(stage);
+  const dialog = document.querySelector('[role="dialog"]');
+  expect(dialog).not.toBeNull();
+  expect(dialog?.querySelector("h2")?.textContent).not.toContain(stage);
   const call = vi.mocked(invoke).mock.calls[0];
   expect(call).toEqual([
     "nearby_board",

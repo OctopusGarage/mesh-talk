@@ -114,6 +114,22 @@ it.each(["incoming", "outgoing", "connected"] as const)(
   },
 );
 
+it("shows both standard call actions and hides them on opt-out", async () => {
+  useCalls.setState({ phase: "idle" });
+  await act(async () =>
+    root.render(createElement(CallButtons, { accountId: "bob", name: "Bob" })),
+  );
+  expect(
+    host.querySelector('[data-testid="conversation-call-voice"]'),
+  ).toBeTruthy();
+  expect(
+    host.querySelector('[data-testid="conversation-call-video"]'),
+  ).toBeTruthy();
+  expect(host.querySelector('[aria-label="call.experimental"]')).toBeNull();
+  await act(async () => useSettings.setState({ callsEnabled: false }));
+  expect(host.querySelector("button")).toBeNull();
+});
+
 it("explains relay-only connectivity before starting capture or signaling", async () => {
   const startCall = vi.fn();
   useCalls.setState({ phase: "idle", startCall });

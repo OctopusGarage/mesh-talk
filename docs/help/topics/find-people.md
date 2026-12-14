@@ -36,7 +36,7 @@ For different networks, read [Connect across networks](routed-networks.md). For 
 
 ## Read nearby posts
 
-Open **Nearby Posts** in the sidebar. Write offline, use Markdown and add
+Open **Nearby posts** in the sidebar. This experimental forum starts with sharing off on each device. Write offline, use Markdown and add
 images by pasting, dropping or choosing a file. Preview the post before
 publishing. Set the sharing scope separately on each device. The LAN scope
 follows the current physical network. **All permitted reachable networks**
