@@ -1724,6 +1724,8 @@
     {
       "id": "frontend-notification-permission",
       "paths": [
+        "frontend/src/lib/ringtones.ts",
+        "frontend/src/features/chat/settings/NotificationSettings.tsx",
         "frontend/src/lib/notify.ts",
         "frontend/src/lib/notify.test.ts",
         "frontend/src/lib/api/notifications.ts",
@@ -1733,6 +1735,7 @@
         "frontend/src/features/chat/settings/NotificationSettings.test.ts"
       ],
       "frontend": [
+        "src/lib/ringtones.test.ts",
         "src/lib/notify.test.ts",
         "src/features/chat/NotificationPermissionHelp.test.ts",
         "src/store/settings.test.ts",
@@ -1742,6 +1745,10 @@
         "summary": "Explain OS notification authorization separately from saved preferences and offer recovery in notification settings.",
         "guide": "docs/settings.md#system-notification-permission",
         "invariants": [
+          {
+            "name": "Built-in message tones play once on demand. Message alerts coalesce bursts, stop on teardown and can be disabled independently of previews and calls.",
+            "reference": "docs/help/topics/notifications.md#choose-a-message-sound"
+          },
           {
             "name": "Message submission never checks notification permission or displays authorization guidance",
             "reference": "docs/settings.md#system-notification-permission"
@@ -2481,6 +2488,7 @@
         "frontend/src/lib/settingsTranslations.test.ts",
         "frontend/e2e/helpers/settings.ts",
         "frontend/e2e/settings-categories.spec.ts",
+        "frontend/src/features/chat/settings/HistorySettings.tsx",
         "frontend/src/features/chat/settings/HistoryStorageSummary.tsx",
         "frontend/src/features/chat/settings/HistoryStorageSummary.test.ts",
         "frontend/e2e/history-storage.spec.ts",
@@ -2504,6 +2512,10 @@
         "summary": "Navigate task-based settings with one mounted category and category-owned save feedback.",
         "guide": "docs/settings.md",
         "invariants": [
+          {
+            "name": "Custom local windows require confirmation before shortening. Expired history disappears from open views without a database timer per message.",
+            "reference": "docs/settings.md#retention-and-backup"
+          },
           {
             "name": "Pausing device assistance preserves per-feature choices and incoming help remains independently selectable.",
             "reference": "docs/settings.md#network-preferences-and-effective-behavior"

@@ -88,6 +88,7 @@ it("distinguishes missing, oversized and corrupted snapshots", async () => {
 
 it.each([
   { suppressed: "true" },
+  { wallClock: "1" },
   { expiresAtMs: null },
   { receivedVia: null },
   { receivedVia: "other" },

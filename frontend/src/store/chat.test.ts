@@ -8375,6 +8375,44 @@ it("does not advance the presentation clock when no content expires", async () =
   }
 });
 
+it("hides retained history and unread entries on the local deadline without a wire expiry", async () => {
+  const { useSettings } = await import("./settings");
+  vi.useFakeTimers();
+  const stop = useChat.getState().start();
+  const local = useSettings.getState().local;
+  try {
+    const wallClock = Date.now();
+    const row = {
+      id: "short",
+      fromMe: false,
+      who: "Friend",
+      text: "private",
+      wallClock,
+      replyTo: null,
+    };
+    useChat.setState({
+      messages: { "account:a": [row] },
+      ledger: {
+        "account:a": { short: { wallClock, seen: false, late: false } },
+      },
+    });
+    useSettings.getState().installLocal({ retention_seconds: 2 });
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(useChat.getState().messages["account:a"]).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(useChat.getState().messages["account:a"]).toEqual([]);
+    expect(useChat.getState().ledger["account:a"].short.suppressed).toBe(true);
+    useSettings.getState().installLocal({ hidden_through_ms: wallClock });
+    useChat.setState({ messages: { "account:a": [row] } });
+    await Promise.resolve();
+    expect(useChat.getState().messages["account:a"]).toEqual([]);
+  } finally {
+    stop();
+    useSettings.setState({ local });
+    vi.useRealTimers();
+  }
+});
+
 it("expires content at its exact deadline between former polling ticks", async () => {
   vi.useFakeTimers();
   const stop = useChat.getState().start();

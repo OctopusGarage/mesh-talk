@@ -253,3 +253,49 @@ it("does not play a saved ringtone after calls are disabled while saving", async
   await act(async () => write.resolve(true));
   expect(mocks.preview).not.toHaveBeenCalled();
 });
+
+it("keeps the local sound toggle independent of previews, OS prompts and call tones", async () => {
+  await render();
+  const sound = () =>
+    host.querySelector<HTMLButtonElement>("#setting-message-sound")!;
+  expect(sound().disabled).toBe(true);
+  controller.settings!.notifications = true;
+  await render();
+  expect(sound().getAttribute("aria-checked")).toBe("true");
+  await toggle("setting-message-sound");
+  expect(mocks.update).toHaveBeenCalledWith(
+    { message_sound: false },
+    "notifications",
+  );
+  expect(mocks.request).not.toHaveBeenCalled();
+  controller.settings!.message_sound = false;
+  await render();
+  expect(host.querySelector('input[type="file"]')).toBeNull();
+});
+
+it("selects a built-in message tone and maps the original chime to the legacy empty setting", async () => {
+  controller.settings!.notifications = true;
+  await render();
+  const select = host.querySelector<HTMLSelectElement>(
+    "#setting-message-tone",
+  )!;
+  expect(select.options).toHaveLength(6);
+  expect(select.value).toBe("");
+  controller.settings!.message_tone = "data:audio/wav;base64,UklGRg==";
+  await render();
+  expect(select.value).toBe("custom");
+  for (const id of ["glass", ""]) {
+    await act(async () => {
+      select.value = id;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(mocks.update).toHaveBeenLastCalledWith(
+      { message_tone: id },
+      "notifications",
+    );
+    controller.settings!.message_tone = id;
+    await render();
+    expect(select.value).toBe(id);
+    expect(select.options).toHaveLength(6);
+  }
+});

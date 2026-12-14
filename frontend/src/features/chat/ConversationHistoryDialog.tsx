@@ -48,7 +48,9 @@ import {
 import { errorMessage } from "@/lib/error";
 import { formatDay, formatTime, humanSize } from "@/lib/format";
 import { renderWithMentions } from "@/lib/mentions";
-import { messageExpired } from "@/store/conversationState";
+import { useSettings } from "@/store/settings";
+import { visibleUntil } from "@/store/chatExpiry";
+import { useFavoriteClock } from "./favorites/useFavoriteClock";
 import { categorize, matchesQuery } from "@/lib/conversationHistory";
 import {
   convKey,
@@ -137,7 +139,8 @@ export function ConversationHistoryDialog({
   const packs = usePacks((s) => s.packs);
   const ready = useChat((s) => s.ready);
   const [open, setOpen] = useState(false);
-  const expiryNow = useChat((s) => (open ? s.expiryNow : 0));
+  const chatClock = useChat((s) => (open ? s.expiryNow : 0));
+  const local = useSettings((s) => s.local);
   const [query, setQuery] = useState("");
   const [history, setHistory] = useState<{
     key: string;
@@ -206,25 +209,36 @@ export function ConversationHistoryDialog({
   const owner = useAuth((s) => s.user?.id);
   const isConcealed = useConcealmentLookup();
   const view = history?.key === key ? history : null;
+  const deadlines = useMemo(
+    () =>
+      open && view?.items
+        ? view.items.map((row) => visibleUntil(row, local))
+        : [],
+    [open, view?.items, local],
+  );
+  const deadlineClock = useFavoriteClock(deadlines, false, () => open);
+  const expiryNow = Math.max(chatClock, deadlineClock);
   const items = useMemo(
     () =>
       (view?.items ?? NO_HISTORY).filter(
         (m) =>
-          !messageExpired(m, Math.max(expiryNow, Date.now())) &&
+          visibleUntil(m, local) > expiryNow &&
           !isConcealed(concealmentKey(owner, key, m.id)),
       ),
-    [view?.items, expiryNow, owner, key, isConcealed],
+    [view?.items, expiryNow, owner, key, isConcealed, local],
   );
   useEffect(() => {
     setHistory((previous) =>
-      previous?.items.some((m) => messageExpired(m, expiryNow))
+      previous?.items.some((m) => visibleUntil(m, local) <= expiryNow)
         ? {
             ...previous,
-            items: previous.items.filter((m) => !messageExpired(m, expiryNow)),
+            items: previous.items.filter(
+              (m) => visibleUntil(m, local) > expiryNow,
+            ),
           }
         : previous,
     );
-  }, [expiryNow]);
+  }, [expiryNow, local]);
   const loading = view?.loading ?? false;
   const error = view?.error ?? null;
 

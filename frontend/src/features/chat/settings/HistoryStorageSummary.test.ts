@@ -75,3 +75,43 @@ it("retries errors and makes no request for a signed-out view", async () => {
   );
   expect(host.textContent).toContain("0 B");
 });
+
+vi.mock("../DataRecoverySettings", () => ({
+  DataRecoverySettings: () => null,
+  BackupStatusSummary: () => null,
+}));
+it("confirms a custom seconds window and keeps the one-day preset", async () => {
+  const { HistorySettings } = await import("./HistorySettings");
+  const update = vi.fn().mockResolvedValue(true);
+  mocks.usage.mockResolvedValue({ bytes: 0, complete: true });
+  const controller = {
+    settings: { retention_days: 0 },
+    identity: "alice:1",
+    update,
+    errors: {},
+    saving: false,
+  } as unknown as import("./useSettingsController").SettingsController;
+  await act(async () =>
+    root.render(createElement(HistorySettings, { controller })),
+  );
+  const select = host.querySelector<HTMLSelectElement>("#setting-retention")!;
+  expect(select.querySelector('option[value="1"]')?.textContent).toBe("1 day");
+  await act(async () => {
+    select.value = "custom";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  const save = [...host.querySelectorAll("button")].find(
+    (b) => b.textContent === "Save",
+  )!;
+  await act(async () => save.click());
+  expect(update).not.toHaveBeenCalled();
+  expect(document.body.textContent).toContain("30 s");
+  const confirm = [...document.querySelectorAll("button")].find(
+    (b) => b.textContent === "Delete older history",
+  )!;
+  await act(async () => confirm.click());
+  expect(update).toHaveBeenCalledWith(
+    { retention_days: 0, retention_seconds: 30 },
+    "history",
+  );
+});

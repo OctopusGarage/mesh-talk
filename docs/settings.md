@@ -58,7 +58,8 @@ Custom themes, stickers, avatars and their validated assets use versioned privat
 account documents. Contact remarks, pins and private contact/group photos share
 account scope; they do not change a contact's public signed nickname.
 
-Local history retention, download destinations, autostart, close-to-tray,
+Message alert sounds, per-conversation send timers, local history retention,
+download destinations, autostart, close-to-tray,
 stay-signed-in, update channel, OS authorization, local-agent grants, screenshot
 shortcuts and device sync selection remain local. [Chat layout](help/topics/appearance.md#adjust-chat-layout)
 uses the native profile on this device for message side, spacing and text size.
@@ -204,6 +205,14 @@ prove OS accelerator delivery, tray wakeup, permission dialogs or native window
 restoration. Those remain packaged native acceptance boundaries on each platform.
 
 ## System notification permission
+
+A successful background notification submission can also request one local
+message sound. The main window receives a content-free event after the existing
+notification policy accepts the alert. The app plays this through its audio
+output, so OS banner delivery and Focus behavior can differ. The independent
+sound switch never changes call ringtones or preview privacy. Bursts within
+1.2 seconds share an alert. The account stores at most one imported clip on
+this device. [Notification settings](help/topics/notifications.md) lists limits.
 
 The notification switch saves the signed-in account's shared preference;
 it does not override operating-system authorization. While enabled, its row shows
@@ -444,6 +453,20 @@ devices cannot restore a deleted message. Repeating the same deletion reuses
 its record. Distinct deleted messages can increase metadata storage, which is
 included in the profile's logical size. See [backup recovery](backup-recovery.md)
 for which backup formats preserve these records across restore.
+
+History visibility uses the message timestamp and the earlier of its own
+expiry and the local retention deadline. Whole days use the existing day
+field. Custom windows can be as short as one second. Zero in both fields
+means forever. The desktop installs the policy before publishing the runtime.
+History, search and reception omit expired content, and open views use the
+shared deadline scheduler. Background reclamation keeps the existing hourly
+cadence while the account is running. Sleep or shutdown can delay it. This
+does not guarantee secure erasure or affect independently saved copies.
+
+When extending a window, the native writer commits the previous cutoff with
+the new preference. Messages through that timestamp stay hidden even on late
+arrival, restart or failed cleanup. This local cutoff never changes a signed
+message or its delivery deadline.
 
 History retention belongs to the signed-in account on this device. Changing it
 does not change another linked device's retention or delete its history. Older

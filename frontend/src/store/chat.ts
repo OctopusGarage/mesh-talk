@@ -16,7 +16,7 @@ import {
   startRecoveryRefresh,
   RECOVERY_REFRESH_MS,
 } from "@/lib/recoveryRefresh";
-import { startChatExpiry } from "./chatExpiry";
+import { visibleUntil, startChatExpiry } from "./chatExpiry";
 import {
   reception as receptionApi,
   type HostReception,
@@ -55,6 +55,8 @@ import { createChannelRefresh } from "./channelRefresh";
 import { chat } from "@/lib/api/chat";
 import { contactPolicy, favorites as favoritesApi } from "@/lib/api/contacts";
 import { errorMessage } from "@/lib/error";
+import { useSettings } from "./settings";
+import { createMessageAlert } from "@/lib/ringtones";
 import { subscribeNodeEvents } from "@/lib/events";
 import {
   loadPendingUnread,
@@ -152,6 +154,7 @@ export type {
 const INCOMING_FILES_CAP = 300;
 
 export interface IncomingFile {
+  wallClock?: number;
   conversationKey?: string;
   messageId?: string | null;
   protection?: import("@/lib/types").MessageProtection | null;
@@ -1550,19 +1553,33 @@ export const useChat = create<ChatState>((rawSet, get) => ({
       void delivery?.wake();
     };
     synchronizeDelivery();
+    const policy = () => useSettings.getState().local;
     const expiry = startChatExpiry({
+      policy,
       get,
       current: lease.current,
       expire: (now) => {
+        const local = policy();
+        const target = get().searchTarget;
+        const context =
+          target && "context" in target
+            ? target.context.filter((row) => visibleUntil(row, local) > now)
+            : null;
         const expiredFiles = get().incomingFiles.filter(
-          (file) => file.expiresAtMs != null && file.expiresAtMs <= now,
+          (file) => visibleUntil(file, local) <= now,
         );
         set((state) => ({
-          ...expireConversationMessages(state, now),
-          ...receptionPatch(state, expireReception(state, now)),
+          ...expireConversationMessages(state, now, local),
+          ...(target &&
+          "context" in target &&
+          context &&
+          context.length !== target.context.length
+            ? { searchTarget: { ...target, context } }
+            : {}),
+          ...receptionPatch(state, expireReception(state, now, local)),
           incomingFiles: expiredFiles.length
             ? state.incomingFiles.filter(
-                (file) => file.expiresAtMs == null || file.expiresAtMs > now,
+                (file) => visibleUntil(file, local) > now,
               )
             : state.incomingFiles,
           expiryNow: now,
@@ -1579,6 +1596,21 @@ export const useChat = create<ChatState>((rawSet, get) => ({
         lease.current() && get().ready ? get().accounts : [],
       );
     const expire = expiry.refresh;
+    const alert = createMessageAlert();
+    const stopPolicy = useSettings.subscribe((current, old) => {
+      if (
+        current.owner !== old.owner ||
+        current.local.tone !== old.local.tone ||
+        !current.local.sound ||
+        !current.notificationsEnabled
+      )
+        alert.stop();
+      if (
+        current.local.windowMs !== old.local.windowMs ||
+        current.local.hiddenThrough !== old.local.hiddenThrough
+      )
+        expiry.refresh();
+    });
     const stopExpiryObservation = useChat.subscribe((state, previous) => {
       if (
         state.accounts !== previous.accounts ||
@@ -1773,6 +1805,16 @@ export const useChat = create<ChatState>((rawSet, get) => ({
       );
     };
     const unlisten = subscribeNodeEvents({
+      onMessageAlert: () => {
+        const { local, owner, notificationsEnabled } = useSettings.getState();
+        if (
+          lease.current() &&
+          owner === lease.owner &&
+          notificationsEnabled !== false &&
+          local.sound
+        )
+          alert.play(local.tone);
+      },
       onReceptionWake: (scope) => {
         // Runtime installation emits this wake. It can accelerate a fresh
         // identity read, and only that read can confirm the current runtime.
@@ -1904,6 +1946,7 @@ export const useChat = create<ChatState>((rawSet, get) => ({
       if (controlTimer !== undefined) clearTimeout(controlTimer);
       stopExpiryObservation();
       contactExpiry.stop();
+      stopPolicy();
       expiry.stop();
       if (typeof window !== "undefined") {
         window.removeEventListener("focus", expire);
@@ -1913,6 +1956,7 @@ export const useChat = create<ChatState>((rawSet, get) => ({
         document.removeEventListener?.("visibilitychange", expire);
         document.removeEventListener?.("visibilitychange", resumeReception);
       }
+      alert.stop();
       unlisten();
       if (get().runEpoch === lease.run) {
         resetOutgoingMediaPreviews();
@@ -2808,6 +2852,7 @@ function get_handleDm(set: Set, get: Get, e: DmReceivedEvent) {
         state,
         receiveIdentity(state, key, {
           event_id: messageId,
+          authored_at: e.authored_at,
           received_via: e.received_via,
           arrival_kind: "live",
           own_device: accountId === state.myAccountId || e.from === state.myId,
@@ -2916,6 +2961,7 @@ function get_handleFile(set: Set, get: Get, e: FileReceivedEvent) {
           fromName: peer?.name || e.from,
           conversationKey: key ?? undefined,
           messageId: e.event_id,
+          wallClock: e.authored_at,
           expiresAtMs: e.expires_at_ms,
           name: e.name,
           size: e.size,

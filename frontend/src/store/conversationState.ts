@@ -1,3 +1,4 @@
+import { visibleUntil, type HistoryPolicy } from "./chatExpiry";
 import type { HistoryItem, ReactionInfo } from "@/lib/types";
 import type {
   ChatMessage,
@@ -478,16 +479,17 @@ export function messageExpired(message: ChatMessage, now: number): boolean {
 export function expireConversationMessages(
   state: ConversationCacheState,
   now: number,
+  policy?: HistoryPolicy,
 ): Partial<ConversationCacheState> {
   let messages = state.messages;
   let reactions = state.reactions;
   for (const [key, rows] of Object.entries(state.messages)) {
     const expired = new Set(
-      rows.filter((m) => messageExpired(m, now)).map((m) => m.id),
+      rows.filter((m) => visibleUntil(m, policy) <= now).map((m) => m.id),
     );
     if (!expired.size) continue;
     if (messages === state.messages) messages = { ...messages };
-    messages[key] = rows.filter((m) => !messageExpired(m, now));
+    messages[key] = rows.filter((m) => visibleUntil(m, policy) > now);
     if (reactions[key]?.some((r) => expired.has(r.target))) {
       if (reactions === state.reactions) reactions = { ...reactions };
       reactions[key] = reactions[key].filter((r) => !expired.has(r.target));

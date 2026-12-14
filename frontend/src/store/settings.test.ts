@@ -301,3 +301,29 @@ it("keeps an acknowledged layout when an earlier startup read completes late", a
   await loading;
   expect(useSettings.getState().chatLayout).toEqual(selected);
 });
+
+it("keeps expiry by conversation across reload, clear and account changes", async () => {
+  let saved: Record<string, number> = {};
+  invoke.mockImplementation(async (command, args) => {
+    if (command === "set_app_settings") saved = args.patch.conversation_expiry;
+    return command === "get_app_settings"
+      ? { conversation_expiry: { ...saved } }
+      : undefined;
+  });
+  const { setChatExpiry, setOwner, load } = useSettings.getState();
+  await Promise.all([
+    setChatExpiry("channel:a", 60000),
+    setChatExpiry("account:a", 300000),
+  ]);
+  expect(saved).toEqual({ "channel:a": 60000, "account:a": 300000 });
+  setOwner("bob");
+  expect(useSettings.getState().expiryByChat).toEqual({});
+  setOwner("alice");
+  await load();
+  expect(useSettings.getState().expiryByChat).toEqual(saved);
+  invoke.mockRejectedValueOnce(new Error("disk full"));
+  await expect(setChatExpiry("account:a", null)).rejects.toThrow("disk full");
+  expect(useSettings.getState().expiryByChat["account:a"]).toBe(300000);
+  await setChatExpiry("account:a", null);
+  expect(saved).toEqual({ "channel:a": 60000 });
+});

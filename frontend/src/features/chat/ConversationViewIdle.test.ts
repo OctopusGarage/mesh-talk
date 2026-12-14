@@ -2,11 +2,16 @@
 import "@/lib/i18n";
 import { act, createElement, type ReactNode, type ComponentProps } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { chat } from "@/lib/api";
 import { useDrafts } from "@/store/drafts";
+import { useSettings } from "@/store/settings";
 import { useAuth } from "@/store/auth";
 import { useChat, type ChatMessage } from "@/store/chat";
+
+beforeEach(() => {
+  useSettings.setState({ preferenceState: "loaded", owner: "me" });
+});
 
 type BubbleProps = ComponentProps<
   typeof import("./MessageBubble").MessageBubble

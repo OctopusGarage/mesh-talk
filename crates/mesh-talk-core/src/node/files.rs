@@ -2248,7 +2248,7 @@ impl Node {
                 return Err(NodeError::File("preview input budget or type".into()));
             }
             if manifest.protection().is_some()
-                || self.expired_received_file(file_conv)?
+                || self.hidden_received_file(file_conv)?
                 || matches!(
                     self.attachment_consent_status(file_conv)?,
                     Some(super::ReceiveDecision::Pending | super::ReceiveDecision::Declined)
@@ -2290,7 +2290,7 @@ impl Node {
         let Some(manifest) = self.files.lock().expect("files lock").manifest(file_conv)? else {
             return Ok(None);
         };
-        if manifest.protection().is_some() || self.expired_received_file(file_conv)? {
+        if manifest.protection().is_some() || self.hidden_received_file(file_conv)? {
             return Ok(None);
         }
         let Some(bytes) = self.media.read(file_conv) else {
@@ -2774,6 +2774,9 @@ impl Node {
     /// [`Node::save_file`], which streams to disk.
     pub fn read_file(&self, file_conv: ConversationId) -> Result<Vec<u8>, NodeError> {
         self.reject_protected_file(file_conv)?;
+        if self.history_hidden_through().is_some() && self.hidden_received_file(file_conv)? {
+            return Err(NodeError::File("file expired".into()));
+        }
         self.read_file_internal(file_conv)
     }
 
