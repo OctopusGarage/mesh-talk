@@ -4070,6 +4070,11 @@
     {
       "id": "core-inline-media-preview",
       "paths": [
+        "crates/mesh-talk-core/src/node/attachment_consent.rs",
+        "crates/mesh-talk-core/src/node/attachment_consent/indexed.rs",
+        "crates/mesh-talk-core/src/node/file_consent.rs",
+        "crates/mesh-talk-core/src/node/media_store.rs",
+        "crates/mesh-talk-core/src/node/privacy_sync.rs",
         "crates/mesh-talk-core/src/node/files.rs",
         "crates/mesh-talk-core/src/node/files/image_frame.rs",
         "crates/mesh-talk-core/src/file/manifest.rs"
@@ -4078,6 +4083,11 @@
         {
           "package": "mesh-talk-core",
           "filters": [
+            "encrypted_media_windows_keep_first_image_admission_and_consent",
+            "encrypted_media_storage_boundaries",
+            "indexed_attachment_policy_preserves_accounts_and_stale_generations",
+            "attachment_offer_waits_for_exact_recipient_approval",
+            "encrypted_media_resumes_verified_export_over_loopback",
             "media_lands_in_durable_store_survives_prune_and_restart",
             "two_nodes_transfer_a_file_in_a_channel",
             "node::files::image_frame::tests::",
@@ -4091,6 +4101,10 @@
         "summary": "Derive bounded ordinary static thumbnails without changing stored originals or receive authority.",
         "guide": "docs/module-boundaries.md#inline-media-presentation",
         "invariants": [
+          {
+            "name": "Bounded encrypted chat video respects contact and exact decisions and validates the first decrypted container header. File selection keeps file consent.",
+            "reference": "docs/attachment-transfer.md#chat-images-and-video"
+          },
           {
             "name": "Ordinary static previews are bounded derived images with current consent, expiry and immutable-source rechecks; originals and protected reveals retain independent access paths.",
             "reference": "docs/module-boundaries.md#inline-media-presentation"

@@ -156,6 +156,7 @@ beforeEach(() => {
       disconnect() {}
     },
   );
+  vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
   ancestorMenu.mockClear();
   document.body.addEventListener("contextmenu", ancestorMenu);
   state.failPreview = false;
@@ -1237,7 +1238,7 @@ it("reuses a video poster without reading the clip until play", async () => {
   expect(host.querySelector("video")?.getAttribute("src")).toBe("blob:clip");
 });
 
-it("offers a save action after an unsupported video decode", async () => {
+it("keeps play available without a poster and retries a real playback failure", async () => {
   state.videoFailed = true;
   await act(async () =>
     root.render(
@@ -1248,12 +1249,26 @@ it("offers a save action after an unsupported video decode", async () => {
       }),
     ),
   );
-  const fallback = host.querySelector('[data-testid="file-video-unsupported"]');
-  expect(fallback?.textContent).toContain("files.videoUnsupported");
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('button[aria-label="files.playVideo"]')!
+      .click(),
+  );
+  const player = host.querySelector("video")!;
+  expect(player.src).toContain("blob:");
+  expect(player.play).toHaveBeenCalled();
+  await act(async () => player.dispatchEvent(new Event("error")));
+  const fallback = host.querySelector(
+    '[data-testid="file-video-unsupported"]',
+  )!;
+  expect(fallback.textContent).toContain("files.videoUnsupported");
+  expect(fallback.textContent).toContain("files.openVideo");
   expect(
-    fallback?.querySelector('button[aria-label="common.save"]'),
+    host.querySelector('[data-testid="media-detail-save"]'),
   ).not.toBeNull();
-  expect(host.querySelector('button[aria-label="files.playVideo"]')).toBeNull();
+  await act(async () => fallback.querySelector("button")!.click());
+  expect(host.querySelector("video")).not.toBe(player);
+  expect(host.querySelector("video")?.src).toContain("blob:");
 });
 
 it("does not label a locally preparing video as waiting for incoming bytes", async () => {

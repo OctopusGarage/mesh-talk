@@ -4121,6 +4121,9 @@ async fn measure_direct_file_transfer(mib: usize, kind: crate::file::FileKind, n
         if name.ends_with(".png") {
             source.write_all(b"\x89PNG\r\n\x1a\n").unwrap();
         }
+        if name.ends_with(".mp4") {
+            source.write_all(b"0000ftyp").unwrap();
+        }
         source.seek(SeekFrom::End(-1)).unwrap();
         source.write_all(&[53]).unwrap();
     }
@@ -4230,10 +4233,17 @@ async fn measure_direct_file_transfer(mib: usize, kind: crate::file::FileKind, n
     let mut output = std::fs::File::open(destination).unwrap();
     assert_eq!(output.metadata().unwrap().len(), bytes);
     let mut remaining = bytes - 1;
-    if name.ends_with(".png") {
+    if name.ends_with(".png") || name.ends_with(".mp4") {
         let mut header = [0; 8];
         output.read_exact(&mut header).unwrap();
-        assert_eq!(&header, b"\x89PNG\r\n\x1a\n");
+        assert_eq!(
+            &header,
+            if name.ends_with(".mp4") {
+                b"0000ftyp"
+            } else {
+                b"\x89PNG\r\n\x1a\n"
+            }
+        );
         remaining -= 8;
     }
     let mut buffer = vec![0; 1024 * 1024];
@@ -7929,9 +7939,19 @@ async fn encrypted_media_windows_keep_first_image_admission_and_consent() {
     let (b, _) = node(bd.path(), bob, bob_account, &ap);
     b.set_attachment_global_auto(false).unwrap();
     let peer = a.identity.public();
-    for name in ["fake.png", "valid.png", "video.mp4"] {
+    for name in [
+        "fake.png",
+        "valid.png",
+        "fake.mp4",
+        "video.mp4",
+        "manual.mp4",
+    ] {
         let path = ad.path().join(name);
         let mut bytes = vec![6; crate::file::CHUNK_SIZE * 3];
+        if matches!(name, "video.mp4" | "manual.mp4") {
+            bytes[4..8].copy_from_slice(b"ftyp");
+            b.set_video_auto(name != "manual.mp4").unwrap();
+        }
         if name == "valid.png" {
             bytes[..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
         }
@@ -7950,17 +7970,27 @@ async fn encrypted_media_windows_keep_first_image_admission_and_consent() {
         assert_eq!(events.len(), 3);
         let store = b.pull_sync_store(&peer);
         let mut store = store.lock().unwrap();
-        if name == "video.mp4" {
+        if name == "manual.mp4" {
             assert!(store.file_prefix(file, false).unwrap().is_none());
-            assert!(store.try_ingest_file_window(&events).is_err());
+            b.decide_attachment(file, false).unwrap();
+            b.set_video_auto(true).unwrap();
+            assert_eq!(
+                b.attachment_consent_status(file).unwrap(),
+                Some(super::ReceiveDecision::Declined)
+            );
             b.decide_attachment(file, true).unwrap();
-            assert!(store.file_prefix(file, false).unwrap().is_some());
-            assert!(store.try_ingest_file_window(&events).unwrap());
-        } else {
+        }
+        if name.ends_with(".mp4") {
+            assert_eq!(
+                b.attachment_consent_status(file).unwrap(),
+                Some(super::ReceiveDecision::Accepted)
+            );
+        }
+        {
             assert!(!store.try_ingest_file_window(&events[1..]).unwrap());
             assert!(!store.try_ingest_file_window(&events).unwrap());
             let result = NetworkSyncStore::ingest(&mut *store, events[0].clone());
-            if name == "fake.png" {
+            if name.starts_with("fake.") {
                 assert!(result.is_err());
                 assert_eq!(b.file_progress(file).unwrap().unwrap().done, 0);
                 continue;

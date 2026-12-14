@@ -118,6 +118,15 @@ These fixtures measure transport. Use real decodable media for preview and
 playback latency. A cached poster must avoid reading the full clip on remount
 until play. No new timer or worker should remain at idle.
 
+A new video offer up to 50 MiB uses the existing receive scheduler and disk
+admission. Changing its preference wakes the same policy scan. There is no
+new idle polling or startup payload read. The preview cache retains at most
+64 idle URLs totaling 32 MiB for 30 seconds. Manual cleanup releases idle
+URLs and clears up to 64 posters and 64 negative entries without revoking
+active players. Verify idle reclamation with `mediaObjectUrlCache.test.ts`
+and real codec playback separately. Measure sustained traffic and memory
+under concurrent active video rows before increasing these limits.
+
 For [incomplete media](attachment-transfer.md#preview-an-incomplete-attachment),
 start work on visible, accepted offers only. Allow one thumbnail generator,
 four concurrent desktop reads, at most two per reader, and sixteen window-bound

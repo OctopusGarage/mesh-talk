@@ -332,6 +332,7 @@ pub async fn media_migration_warning(
 #[derive(serde::Serialize)]
 pub struct AttachmentReceivePolicy {
     global_auto: bool,
+    video_auto: bool,
     contact_auto: Option<bool>,
 }
 
@@ -343,6 +344,7 @@ pub async fn attachment_receive_policy(
     let node = state.node_handle().await?;
     Ok(AttachmentReceivePolicy {
         global_auto: node.attachment_global_auto()?,
+        video_auto: node.video_auto()?,
         contact_auto: account
             .as_deref()
             .map(|id| node.attachment_contact_auto(id))
@@ -356,14 +358,17 @@ pub async fn set_attachment_global_auto(
     session: tauri::State<'_, AppState>,
     state: tauri::State<'_, NodeState>,
     auto: bool,
+    video: Option<bool>,
 ) -> Result<(), CommandError> {
     let admission = RuntimeAdmission::capture_current(&session, &state)?;
     admission
         .with_runtime(move |runtime| {
-            runtime
-                .handle()
-                .set_attachment_global_auto(auto)
-                .map_err(CommandError::from)
+            if video == Some(true) {
+                runtime.handle().set_video_auto(auto)
+            } else {
+                runtime.handle().set_attachment_global_auto(auto)
+            }
+            .map_err(CommandError::from)
         })
         .await
 }
@@ -557,18 +562,63 @@ pub async fn save_file<R: tauri::Runtime>(
     state: tauri::State<'_, NodeState>,
     file_conv: String,
     dest: String,
+    open_video: Option<bool>,
 ) -> Result<(), CommandError> {
     let admission = RuntimeAdmission::capture_current(&session, &state)?;
+    let revision = session.app_lock().authorization_revision()?;
     let id = parse_channel_id(&file_conv)?;
     let mut prog = crate::events::ProgressThrottle::new(app, file_conv, "save");
-    super::downloads::save_manual_export(
-        admission,
+    let saved = super::downloads::save_manual_export(
+        admission.clone(),
         Attachment(id),
         SelectedFile(std::path::Path::new(&dest)),
         move |p| prog.emit(p.done, p.total),
     )
-    .await
-    .map(|_| ())
+    .await?;
+    if open_video == Some(true) {
+        admission
+            .blocking_at_commit(move |runtime, admission, _| {
+                let path = std::path::Path::new(&saved);
+                validate_video_export(path)?;
+                let url = tauri::Url::from_file_path(path)
+                    .map_err(|_| CommandError::Validation("invalid video path".into()))?;
+                admission.checked_at_lock_revision(runtime, revision, || {
+                    tauri_plugin_opener::open_url(url.as_str(), None::<&str>)
+                        .map_err(|e| CommandError::Service(format!("open video: {e}")))
+                })
+            })
+            .await?;
+    }
+    Ok(())
+}
+
+/// Only dispatch a newly exported regular video with a matching container header.
+fn validate_video_export(path: &std::path::Path) -> Result<(), CommandError> {
+    use std::io::Read;
+    let invalid = || CommandError::Validation("invalid video export".into());
+    if !path.is_absolute() || !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
+        return Err(invalid());
+    }
+    let mut header = [0; 12];
+    std::fs::File::open(path)
+        .and_then(|mut f| f.read_exact(&mut header))
+        .map_err(|_| invalid())?;
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .ok_or_else(invalid)?
+        .to_ascii_lowercase();
+    let valid = match ext.as_str() {
+        "mp4" | "m4v" => &header[4..8] == b"ftyp",
+        "mov" => matches!(
+            &header[4..8],
+            b"ftyp" | b"moov" | b"mdat" | b"wide" | b"free"
+        ),
+        "webm" => header.starts_with(b"\x1a\x45\xdf\xa3"),
+        "ogv" => header.starts_with(b"OggS"),
+        _ => false,
+    };
+    valid.then_some(()).ok_or_else(invalid)
 }
 
 /// Save a received file into a TRUSTED directory, deriving (and sanitizing) the
@@ -1521,6 +1571,20 @@ mod tests {
         valid.unwrap();
         assert!(invalid.is_err());
         assert!(oversized.is_err());
+    }
+
+    #[test]
+    fn video_export_requires_matching_extension_and_header() {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, valid) in [
+            ("clip.MP4", true),
+            ("clip.webm", false),
+            ("clip.mp4.desktop", false),
+        ] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, b"0000ftypisom").unwrap();
+            assert_eq!(super::validate_video_export(&path).is_ok(), valid);
+        }
     }
 
     #[test]

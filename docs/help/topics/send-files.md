@@ -18,11 +18,16 @@ can change the result. Keep encryption on for private material.
 Both modes verify integrity and require a compatible recipient with receiving permission.
 A file card can appear in history before the contents are available locally.
 
-When you send an ordinary encrypted image larger than 16 MiB or a video
-larger than 50 MiB, the conversation shows a file card. After you accept a transfer, a thumbnail or video may appear while the
-download continues. Playback depends on the format and a reachable source.
-Wait for the download to finish before saving the original. If playback
-is unavailable, save the file and open it in another app.
+Choose the camera or media picker to send photos and videos in chat.
+Supported photos up to 16 MiB appear automatically. By default, encrypted
+chat videos up to 50 MiB arrive without approval. Click the preview to play,
+even when no cover image appears. Use the paperclip to send the same photo
+or video as a file instead.
+
+Larger photos appear as files. Larger videos follow the file receiving policy.
+Once accepted, a video may play while the download continues. Very large
+videos can appear as files. If playback fails, retry or save the completed
+video and open it in your player.
 
 Reachable devices can transfer files directly on a local network. A post office
 is optional and can keep a copy for later pickup. An interrupted download can
@@ -107,12 +112,17 @@ A channel member can supply retained attachments when both devices have accepted
 
 Open **More → Settings → Files & downloads** to choose the default receiving policy. Individual conversations can override it through their attachment receiving settings. Review the conversation's policy when its behavior differs from the default.
 
+In **Files & downloads**, turn off **Automatically receive chat videos up to
+50 MiB** to review incoming clips. A conversation set to ask also requires
+approval. **Clear cached previews** releases unused previews on this device
+without deleting messages, originals or saved files.
+
 Receiving approval and the [download folder](download-location.md) are independent. Choosing a folder does not grant permission to receive a transfer.
 
 After an attachment is accepted, Mesh Talk waits for its complete contents and
 automatically saves it in the configured download folder, or the system Downloads
 folder when no folder is configured. You do not need to press **Save** after
-receiving it. Inline images keep their existing in-app preview behavior.
+receiving it. Chat media stays in the app until you choose to save it.
 
 ## Find received files
 

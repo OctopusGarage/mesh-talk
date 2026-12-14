@@ -415,7 +415,7 @@ export function FilesTray({
                       <FolderOpen className="h-3.5 w-3.5" />
                       {t("files.reveal")}
                     </Button>
-                  ) : manualRecovery(f.fileConv) ? (
+                  ) : f.media || manualRecovery(f.fileConv) ? (
                     <Button
                       size="sm"
                       variant="secondary"

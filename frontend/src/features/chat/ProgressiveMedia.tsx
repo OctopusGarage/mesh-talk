@@ -105,16 +105,21 @@ export function ProgressiveMedia({
             onPlay={() => {
               setPlaying(true);
               onPlaying?.(true);
-              if (reader.current)
-                void chat
-                  .activateVideoReader(reader.current)
-                  .catch(() => setFailed(true));
+              const token = reader.current;
+              if (token)
+                void chat.activateVideoReader(token).catch(() => {
+                  if (reader.current !== token) return;
+                  setPlaying(false);
+                  setFailed(true);
+                  onPlaying?.(false);
+                });
             }}
             onPause={() => {
               setPlaying(false);
               onPlaying?.(false);
             }}
             onError={() => {
+              setPlaying(false);
               setFailed(true);
               onPlaying?.(false);
             }}
@@ -143,13 +148,25 @@ export function ProgressiveMedia({
             src={source}
             alt=""
             onError={() => {
+              setPlaying(false);
               setFailed(true);
               onPlaying?.(false);
             }}
           />
         )
       ) : (
-        children
+        <>
+          {children}
+          {failed && video && (
+            <button
+              type="button"
+              className="my-1 rounded-md border px-2 py-1 text-xs"
+              onClick={() => setFailed(false)}
+            >
+              {t("contactVisibility.retry")} · {t("files.playVideo")}
+            </button>
+          )}
+        </>
       )}
     </div>
   );

@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   driveConnections: [] as string[],
   policy: vi.fn(),
   global: vi.fn(),
+  video: vi.fn(),
   contact: vi.fn(),
   prepare: vi.fn(),
   setup: vi.fn(),
@@ -26,6 +27,7 @@ vi.mock("@/lib/api", () => ({
   chat: {
     attachmentReceivePolicy: mocks.policy,
     setAttachmentGlobalAuto: mocks.global,
+    setVideoAuto: mocks.video,
     setAttachmentContactAuto: mocks.contact,
   },
   recovery: {
@@ -191,6 +193,19 @@ it("keeps receive policy unknown while loading and allows retry after failure", 
   await act(async () => retry!.click());
   expect(select().value).toBe("ask");
   expect(select().disabled).toBe(false);
+});
+it("persists video reception separately and preserves the preference on failure", async () => {
+  await render(createElement(AttachmentReceiveSettings));
+  const video = host.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+  expect(video.checked).toBe(true);
+  await act(async () => video.click());
+  expect(mocks.video).toHaveBeenCalledWith(false);
+  expect(video.checked).toBe(false);
+  mocks.video.mockRejectedValueOnce(new Error("offline"));
+  await act(async () => video.click());
+  expect(video.checked).toBe(false);
+  expect(select().value).toBe("ask");
+  expect(mocks.global).not.toHaveBeenCalled();
 });
 it("ignores contact save completions across an account ABA transition", async () => {
   const pending = deferred<void>();

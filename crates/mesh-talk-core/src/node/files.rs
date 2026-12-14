@@ -124,7 +124,8 @@ impl Write for ChecksumWriter<'_> {
 pub(in crate::node) fn encrypted_send_kind(kind: FileKind, mime: &str, size: u64) -> FileKind {
     if kind == FileKind::Media
         && ((mime.starts_with("image/") && size > super::media_store::INLINE_IMAGE_LIMIT)
-            || (mime.starts_with("video/") && size > 50 * 1024 * 1024))
+            || (mime.starts_with("video/")
+                && size > super::session::MAX_HAVE_IDS_TOTAL as u64 * CHUNK_SIZE as u64))
     {
         FileKind::File
     } else {
@@ -2162,7 +2163,9 @@ impl Node {
         }
 
         // Only inline offers need a second encrypted copy after chunk retirement.
-        if kind == FileKind::Media {
+        if kind == FileKind::Media
+            && !(mime.starts_with("video/") && size > super::media_store::INLINE_VIDEO_LIMIT)
+        {
             // Best-effort: a media-store write failure must not fail the send (the chunked
             // transfer is the source of truth on the wire); we just lose the durable preview.
             let _ = self.media.store_from_path(file_conv, &name, path);
@@ -2339,7 +2342,7 @@ impl Node {
                 }
             }
         };
-        if !crate::node::media_store::manifest_is_media(&manifest) {
+        if !crate::node::media_store::managed_media(&manifest) {
             return false; // attachment — never written to the media store
         }
         let locally_complete = match self.local_media_recovery_complete(file_conv) {
@@ -3251,7 +3254,14 @@ mod mime_tests {
         };
         for (mime, limit) in [("image/jpeg", 16_u64 << 20), ("video/mp4", 50_u64 << 20)] {
             assert_eq!(encrypted_send_kind(Media, mime, limit), Media);
-            assert_eq!(encrypted_send_kind(Media, mime, limit + 1), File);
+            assert_eq!(
+                encrypted_send_kind(Media, mime, limit + 1),
+                if mime.starts_with("video/") {
+                    Media
+                } else {
+                    File
+                }
+            );
             assert_eq!(encrypted_send_kind(File, mime, limit), File);
             let large = 20_u64 << 30;
             assert!(check_file_size(large, encrypted_send_kind(Media, mime, large)).is_ok());

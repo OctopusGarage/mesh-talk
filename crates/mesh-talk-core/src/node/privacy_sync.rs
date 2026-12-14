@@ -109,10 +109,10 @@ impl GuardedSyncStore<'_> {
         let Some(manifest) = manifest.filter(super::files::ordered_payload) else {
             return Ok(false);
         };
-        // The first raster must pass the ordinary decrypted signature check.
+        // The first media chunk must pass the ordinary decrypted signature check.
         // Never let a sparse source establish a later window on an empty log.
-        let automatic_image = super::media_store::automatic_inline_image(&manifest);
-        if automatic_image && first.seq <= 1 {
+        let needs_prefix = super::media_store::needs_media_prefix(&manifest);
+        if needs_prefix && first.seq <= 1 {
             return Ok(false);
         }
         if node.attachment_consent_status(file)? != Some(ReceiveDecision::Accepted)
@@ -131,7 +131,7 @@ impl GuardedSyncStore<'_> {
             return Ok(false);
         }
         let log = node.log.lock().expect("log lock");
-        if automatic_image && log.count_and_last_id(&file)?.0 == 0 {
+        if needs_prefix && log.count_and_last_id(&file)?.0 == 0 {
             return Ok(false);
         }
         if log
@@ -1954,7 +1954,7 @@ impl SyncStore for GuardedSyncStore<'_> {
                 .lock()
                 .expect("files lock not poisoned")
                 .manifest(event.conversation_id)?;
-            if let Some(manifest) = manifest.filter(super::media_store::automatic_inline_image) {
+            if let Some(manifest) = manifest.filter(super::media_store::needs_media_prefix) {
                 let first_chunk = self
                     .node
                     .log
@@ -1966,19 +1966,19 @@ impl SyncStore for GuardedSyncStore<'_> {
                 if first_chunk && (event.seq != 1 || !event.parents.is_empty()) {
                     self.denied = true;
                     return Err(LogError::AdmissionRejected(
-                        "automatic image must start at chunk one".into(),
+                        "inline media must start at chunk one".into(),
                     ));
                 }
                 if event.seq == 1 {
                     let valid = crate::file::open_chunk_for(&manifest, 0, &event.ciphertext)
                         .ok()
                         .is_some_and(|bytes| {
-                            super::media_store::raster_signature_matches(manifest.mime(), &bytes)
+                            super::media_store::media_signature_matches(manifest.mime(), &bytes)
                         });
                     if !valid {
                         self.denied = true;
                         return Err(LogError::AdmissionRejected(
-                            "automatic image has invalid image signature".into(),
+                            "invalid inline media signature".into(),
                         ));
                     }
                 }

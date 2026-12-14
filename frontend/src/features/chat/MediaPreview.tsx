@@ -436,11 +436,33 @@ export function MediaPreview({
       setError(t("files.textRecognitionFailed"));
     }
   };
+  const [failedSource, setFailedSource] = useState<string | null>(null);
+  const playbackFailed = !!url && failedSource === url;
+  const [attempt, setAttempt] = useState(0);
   const playerRef = useRef<HTMLVideoElement>(null);
+  // WebKitGTK can leave an autoplay element paused even at HAVE_ENOUGH_DATA.
+  // Start only the dialog opened by the user. Keep native controls for gesture restrictions.
+  useLayoutEffect(() => {
+    const player = playerRef.current;
+    if (!lightbox || !video || !url || !player || playbackFailed) return;
+    let active = true;
+    void player.play()?.catch((reason) => {
+      if (
+        active &&
+        playerRef.current === player &&
+        reason?.name === "NotSupportedError"
+      )
+        setFailedSource(url);
+    });
+    return () => {
+      active = false;
+    };
+  }, [lightbox, video, url, attempt, playbackFailed]);
   const [original, setOriginal] = useState<{ url: string; failed: boolean }>();
   const closeLightbox = useCallback(() => {
     setOriginal(undefined);
     playerRef.current?.pause();
+    setFailedSource(null);
     setQrImage(null);
     setTextPng(null);
     close();
@@ -517,13 +539,14 @@ export function MediaPreview({
 
   // Save the media to disk. The filename/size/download live here in the detail view (not
   // under every bubble) — the chat shows just the media.
-  const saveAs = async () => {
+  const saveAs = async (openVideo = false) => {
     const lease = captureChatOwnership();
     if (!lease.current() || !available || saving) return;
     try {
       setSaving(true);
       await saveAttachment({ fileConv, name, mime, size, media: true }, lease, {
         mode: "as",
+        ...(openVideo ? { openVideo: true } : {}),
       });
     } catch (e) {
       if (lease.current() && markUnavailableFileError(fileConv, e)) return;
@@ -580,14 +603,11 @@ export function MediaPreview({
       </button>
     </div>
   );
-  // Capture a real (non-black) poster frame for the inline video. If the codec can't be
-  // decoded (notably iPhone .mov / HEVC), the poster never arrives — treat that as
-  // unsupported and show a hint instead of a dead black box.
+  // Poster extraction may fail even when interactive playback works.
   const decodedPoster = useVideoPoster(
     video && !cachedPoster ? url : null,
     fileConv,
   );
-  const videoFailed = !cachedPoster && decodedPoster.failed;
   const {
     poster,
     width: videoWidth,
@@ -658,14 +678,16 @@ export function MediaPreview({
         className="absolute inset-0 h-full w-full select-none object-contain"
       />
     ) : null;
-  // A video we can't preview inline (too large, or an undecodable codec like HEVC). Over-cap
-  // media is normally handled by FileBubble's file card; this also covers a decode failure.
-  if (video && (!withinCap || videoFailed)) {
-    return unpreviewable(
-      videoFailed ? "files.videoUnsupported" : "files.largeVideo",
-      videoFailed ? "file-video-unsupported" : undefined,
+  if (video && !withinCap) return unpreviewable("files.largeVideo");
+  if (video && previewFailed && !url && !cachedPoster)
+    return (
+      <div>
+        {unpreviewable("files.unavailable")}
+        <button type="button" onClick={retryPreview}>
+          {t("contactVisibility.retry")}
+        </button>
+      </div>
     );
-  }
   // An image the webview couldn't decode (e.g. HEIC outside Safari).
   if (!video && (imgFailed || (previewFailed && !url && !lightbox))) {
     if (selectedArtwork)
@@ -801,27 +823,60 @@ export function MediaPreview({
               </button>
               {/* Stop clicks on the player from closing the lightbox (so controls work). */}
               <motion.div className="pointer-events-none flex h-full w-full items-center justify-center">
-                <video
-                  ref={playerRef}
-                  src={url ?? undefined}
-                  poster={poster ?? undefined}
-                  width={videoWidth}
-                  height={videoHeight}
-                  style={
-                    videoWidth && videoHeight
-                      ? {
-                          aspectRatio: `${videoWidth} / ${videoHeight}`,
-                          maxWidth: `min(100%, calc((100dvh - 3rem) * ${videoWidth / videoHeight}))`,
-                        }
-                      : undefined
-                  }
-                  controls
-                  autoPlay
-                  playsInline
-                  data-testid="file-video-player"
-                  onClick={(e) => e.stopPropagation()}
-                  className="pointer-events-auto max-h-full max-w-full rounded-lg bg-black"
-                />
+                {playbackFailed || (previewFailed && !url) ? (
+                  <div
+                    className="pointer-events-auto max-w-md space-y-4 text-center text-white"
+                    data-testid="file-video-unsupported"
+                    onClick={(event) => event.stopPropagation()}
+                  >
+                    <p role="alert">{t("files.videoUnsupported")}</p>
+                    <button
+                      type="button"
+                      className="rounded-md border px-3 py-2"
+                      onClick={() => {
+                        if (!url) retryPreview();
+                        setFailedSource(null);
+                        setAttempt((value) => value + 1);
+                      }}
+                    >
+                      {t("contactVisibility.retry")}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={saving}
+                      className="ml-2 rounded-md border px-3 py-2"
+                      onClick={() => void saveAs(true)}
+                    >
+                      {t("files.openVideo")}
+                    </button>
+                  </div>
+                ) : (
+                  <video
+                    key={JSON.stringify([fileConv, attempt])}
+                    onError={(event) => {
+                      if (url && event.currentTarget === playerRef.current)
+                        setFailedSource(url);
+                    }}
+                    ref={playerRef}
+                    src={url ?? undefined}
+                    poster={poster ?? undefined}
+                    width={videoWidth}
+                    height={videoHeight}
+                    style={
+                      videoWidth && videoHeight
+                        ? {
+                            aspectRatio: `${videoWidth} / ${videoHeight}`,
+                            maxWidth: `min(100%, calc((100dvh - 3rem) * ${videoWidth / videoHeight}))`,
+                          }
+                        : undefined
+                    }
+                    controls
+                    playsInline
+                    data-testid="file-video-player"
+                    onClick={(e) => e.stopPropagation()}
+                    className="pointer-events-auto max-h-full max-w-full rounded-lg bg-black"
+                  />
+                )}
               </motion.div>
               {detailBar}
             </motion.div>

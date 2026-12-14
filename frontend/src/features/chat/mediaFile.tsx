@@ -78,7 +78,7 @@ export function fileGlyph(name: string, mime?: string) {
 // Captured posters are cached by the file's stable conversation id, so a video row that
 // scrolls out of and back into the virtualized list (Virtuoso unmounts it) reuses the JPEG
 // instead of decoding the whole clip again. Failures are remembered too, to skip re-decoding
-// a known-undecodable clip. Bounded by a small FIFO cap (posters are tiny but unbounded
+// a clip whose poster failed. Bounded by a small FIFO cap (posters are tiny but unbounded
 // growth over a long session is avoided).
 type VideoPosterFrame = { poster: string; width: number; height: number };
 const POSTER_CACHE = new Map<string, VideoPosterFrame>();
@@ -111,9 +111,8 @@ function rememberPoster(key: string, data: VideoPosterFrame) {
 /** Capture a poster frame for a video object URL. `<video preload="metadata">` paints a
  * blank/black frame in the webview, and frame 0 is often a black fade-in — so we decode the
  * video off-screen, seek a little past the start, and draw that frame to a canvas (a JPEG
- * data URL). `failed` is set when the codec can't be decoded (poster never arrives), which
- * the caller also treats as "can't preview". Blob URLs are same-origin, so the canvas isn't
- * tainted. `cacheKey` (the file's stable conversation id) memoizes the result across remounts.
+ * data URL). A timeout or canvas failure says nothing about interactive playback.
+ * `cacheKey` (the file's stable conversation id) memoizes the result across remounts.
  * Returns `{ poster: null, failed: false }` while still working. */
 export function useVideoPoster(
   url: string | null,
@@ -156,8 +155,7 @@ export function useVideoPoster(
     // Exactly-once teardown: stop the safety timer and the error listener, then release the
     // element. CRITICAL: this must run on SUCCESS too — otherwise the 5s timer (or the
     // `error` that `release()` itself can dispatch) later fires `fail()` and flips `failed`
-    // true on an already-captured, perfectly good video, swapping the player for the
-    // "unsupported" hint a few seconds in.
+    // true on an already-captured frame.
     const finish = () => {
       if (settled) return;
       settled = true;
@@ -245,6 +243,12 @@ const mediaUrls = new MediaObjectUrlCache({
   maxBytes: 32 * 1024 * 1024,
   idleMs: 30_000,
 });
+export function clearIdleMediaPreviews() {
+  mediaUrls.clearIdle();
+  POSTER_CACHE.clear();
+  POSTER_FAILED.clear();
+}
+
 let stopMediaCleanup: (() => void) | undefined;
 function observeMediaOwnership() {
   if (stopMediaCleanup) return;

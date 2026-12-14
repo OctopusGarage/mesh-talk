@@ -121,6 +121,10 @@ attachment progress. See [partial reads](attachment-transfer.md#preview-an-incom
 active resize/wheel listeners. The view uses relative zoom and reset controls.
 `useMediaPreviewSource.ts` owns thumbnail and original read admission, explicit retry,
 and activation fallback. It reuses the object URL lease from `mediaFile.tsx`.
+Video poster generation is optional. Only an explicit open starts the player.
+Keep playback errors tied to the current source, with a fresh player on retry.
+The host may open a just-exported video after an explicit save-and-open action,
+a regular-file and container check, and a session and app-lock recheck.
 Static PNG/JPEG inline views request ephemeral `read_media_preview` binary bytes;
 core derives a PNG within 768 pixels without upscaling and preserves orientation
 and alpha. Encoded input is at most 16 MiB, static dimensions at most 16,777,216

@@ -56,19 +56,25 @@ digest when validating a transfer.
 
 ## Chat images and video
 
-New encrypted sends use the same signed chunks for ordinary files and chat
-media. Images above 16 MiB and videos above 50 MiB use the ordinary file
-card and file retention rules. They can use the full file size budget without
-a second encrypted copy for inline display. The original bytes are unchanged.
-Existing offers keep their signed kind. Explicit file selection stays a file
-even for small images. Protected images keep their own size and reveal rules.
+Explicit files keep file consent and export behavior regardless of extension.
+For ordinary encrypted media, supported raster images up to 16 MiB and
+explicit, matching video offers up to 50 MiB can arrive inline. Videos use a
+separate account-local preference, enabled by default. A contact set to ask
+can require approval. An exact decline survives preference changes. The
+participant database owns the video preference and advances the same policy
+generation as attachment decisions. Clearing WebView state preserves it.
+Protected images and stickers retain their existing admission rules.
 
-Eligible inline media can resume from the original author's durable prefix
-and share ordered writes with files. An automatic image's first window goes
-through individual admission to verify the decrypted format signature before
-later windows can batch. Protected content and sticker aliases retain their
-own checks. Videos still need receiving permission. A missing prefix or an
-older peer can fall back to reconciliation.
+The first signed chunk of eligible inline media must pass a decrypted format
+signature check before later ordered windows can batch. Check the filename,
+MIME, encrypted mode and explicit kind before admitting video. Neither
+playback nor receipt silently exports media to Downloads.
+
+Larger images use ordinary file offers. Larger videos retain media intent
+within the signed media chunk-count limit, use file consent and retention,
+and avoid a second media-store copy. Beyond that protocol limit a new video
+uses the ordinary file kind for compatibility. Existing offers retain their
+signed kind. Accepted videos can use the bounded reader below.
 
 A PNG or JPEG quote can reuse the conversation thumbnail. Once a video poster
 is cached, scrolling the row back into view can display it without loading

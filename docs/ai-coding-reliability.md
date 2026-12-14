@@ -1533,7 +1533,9 @@ and a retired load callback can publish stale geometry. The
 [inline media owner](module-boundaries.md#inline-media-presentation) binds both
 outcomes to the current URL and session; the replacement-source and retired-load
 regressions in [MediaPreview tests](../frontend/src/features/chat/MediaPreview.test.ts)
-exercise recovery and rejection of stale callbacks.
+exercise recovery and rejection of stale callbacks. A failed derivative
+cannot establish original playback failure. The same suite forces a missing
+poster, opens the player, dispatches a real player error and retries.
 
 **Evidence:** pause at the real commit seam; replace the session with the same
 owner, change the relevant policy revision, or remove the source; then resume.

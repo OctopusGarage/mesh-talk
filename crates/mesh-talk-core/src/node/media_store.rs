@@ -92,6 +92,49 @@ pub fn automatic_inline_image(m: &crate::file::AnyManifest) -> bool {
         )
 }
 
+pub(super) const INLINE_VIDEO_LIMIT: u64 = 50 << 20;
+
+/// Keep large video intent for presentation while retaining only the signed chunks.
+pub(super) fn range_video(m: &crate::file::AnyManifest) -> bool {
+    m.kind() == Some(crate::file::FileKind::Media)
+        && m.mime().starts_with("video/")
+        && m.size() > INLINE_VIDEO_LIMIT
+}
+
+pub(super) fn managed_media(m: &crate::file::AnyManifest) -> bool {
+    manifest_is_media(m) && !range_video(m)
+}
+
+/// Only explicit, bounded encrypted video offers can use the video preference.
+pub(super) fn inline_video(m: &crate::file::AnyManifest) -> bool {
+    m.kind() == Some(crate::file::FileKind::Media)
+        && m.transfer_mode().is_encrypted()
+        && m.protection().is_none()
+        && (1..=INLINE_VIDEO_LIMIT).contains(&m.size())
+        && matches!(
+            m.mime(),
+            "video/mp4" | "video/x-m4v" | "video/quicktime" | "video/webm" | "video/ogg"
+        )
+        && super::files::mime_from_name(m.name()) == m.mime()
+}
+
+pub(super) fn needs_media_prefix(m: &crate::file::AnyManifest) -> bool {
+    automatic_inline_image(m) || inline_video(m)
+}
+
+pub(super) fn media_signature_matches(mime: &str, bytes: &[u8]) -> bool {
+    match mime {
+        "video/mp4" | "video/x-m4v" => bytes.get(4..8) == Some(b"ftyp"),
+        "video/quicktime" => matches!(
+            bytes.get(4..8),
+            Some(b"ftyp" | b"moov" | b"mdat" | b"wide" | b"free")
+        ),
+        "video/webm" => bytes.starts_with(b"\x1a\x45\xdf\xa3"),
+        "video/ogg" => bytes.starts_with(b"OggS"),
+        _ => raster_signature_matches(mime, bytes),
+    }
+}
+
 /// Reject files renamed to a raster extension before they enter the automatic
 /// receive lane. This is a format signature check, not a full image decoder.
 pub fn raster_signature_matches(mime: &str, bytes: &[u8]) -> bool {

@@ -766,6 +766,7 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
           Object.assign(localAgentAccess, patch);
       let nativeLocked = false;
       let attachmentGlobalAuto = false;
+      let videoAuto = true;
       const attachmentContactAuto: Record<string, boolean> = {};
       const attachmentDecisions: Record<string, boolean> = {};
 
@@ -1892,6 +1893,7 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
             })),
           attachment_receive_policy: (a) => ({
             global_auto: attachmentGlobalAuto,
+            video_auto: videoAuto,
             contact_auto:
               a.account &&
               Object.prototype.hasOwnProperty.call(
@@ -1902,7 +1904,8 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
                 : null,
           }),
           set_attachment_global_auto: (a) => {
-            attachmentGlobalAuto = Boolean(a.auto);
+            if (a.video) videoAuto = Boolean(a.auto);
+            else attachmentGlobalAuto = Boolean(a.auto);
             return null;
           },
           set_attachment_contact_auto: (a) => {

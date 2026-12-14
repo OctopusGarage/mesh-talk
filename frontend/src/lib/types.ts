@@ -699,6 +699,7 @@ export interface FileStatus {
 
 export interface AttachmentReceivePolicy {
   global_auto: boolean;
+  video_auto: boolean;
   contact_auto: boolean | null;
 }
 

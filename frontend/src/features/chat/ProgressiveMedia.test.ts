@@ -45,9 +45,13 @@ it("releases video readers and restores download on codec failure", async () => 
   expect(video.src).toContain("token");
   expect(video.preload).toBe("metadata");
   await act(async () => video.dispatchEvent(new Event("error")));
-  expect(host.textContent).toBe("download");
+  expect(host.textContent).toContain("download");
+  mocks.openVideoReader.mockResolvedValueOnce("second");
+  await act(async () => host.querySelector("button")!.click());
+  expect(host.querySelector("video")?.src).toContain("second");
   await close();
-  expect(mocks.closeVideoReader).toHaveBeenCalledExactlyOnceWith("token");
+  expect(mocks.closeVideoReader).toHaveBeenCalledWith("token");
+  expect(mocks.closeVideoReader).toHaveBeenCalledWith("second");
 });
 it("retires a late capability after withdrawal", async () => {
   let finish!: (value: string) => void;
@@ -125,7 +129,7 @@ it("opens only visible clips, keeps playing offscreen and releases after pause",
   });
   expect(playing).toHaveBeenLastCalledWith(false);
   expect(mocks.closeVideoReader).toHaveBeenCalledExactlyOnceWith("visible");
-  expect(host.textContent).toBe("download");
+  expect(host.textContent).toContain("download");
   await close();
   expect(disconnect).toHaveBeenCalledOnce();
 });
@@ -137,7 +141,7 @@ it("releases an unavailable video reader after activation fails", async () => {
   await act(async () => {
     host.querySelector("video")!.dispatchEvent(new Event("play"));
   });
-  expect(host.textContent).toBe("download");
+  expect(host.textContent).toContain("download");
   expect(mocks.closeVideoReader).toHaveBeenCalledExactlyOnceWith("revoked");
   await close();
 });
@@ -154,7 +158,7 @@ it("revokes unreadable thumbnails and restores the file controls", async () => {
   await act(async () => {
     host.querySelector("img")!.dispatchEvent(new Event("error"));
   });
-  expect(host.textContent).toBe("download");
+  expect(host.textContent).toContain("download");
   expect(playing).toHaveBeenCalledWith(false);
   expect(revoke).toHaveBeenCalledExactlyOnceWith("blob:bad");
   await close();

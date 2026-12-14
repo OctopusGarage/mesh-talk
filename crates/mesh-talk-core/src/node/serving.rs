@@ -2378,7 +2378,7 @@ impl Node {
                 .expect("files lock poisoned")
                 .manifest(fc)?
                 .as_ref()
-                .is_some_and(super::media_store::manifest_is_media);
+                .is_some_and(super::media_store::managed_media);
             let complete = !managed || self.local_media_recovery_complete(fc)?;
             // Incomplete media remains queued for a real change or the repair deadline.
             return Ok(AttachmentPullStatus {

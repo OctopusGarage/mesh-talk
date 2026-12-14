@@ -32,6 +32,7 @@ import {
 import {
   UsersRound,
   Monitor,
+  Film,
   Info,
   Lock,
   LockOpen,
@@ -392,6 +393,7 @@ function FileBubble({
     useChat(
       (s) =>
         !mine &&
+        !file.media &&
         s.incomingFiles.some((entry) => entry.fileConv === file.fileConv),
     ) && !manualRecovery(file.fileConv);
   const directory = isDirectoryAttachment(file.mime);
@@ -454,6 +456,7 @@ function FileBubble({
 
   const video = /\.(mp4|m4v|mov|webm)$/i.test(file.name);
   const inline = file.media && withinInlineCap(file.name, file.size);
+  const largeVideo = video && file.media && !inline;
   const [playingFile, setPlayingFile] = useState<string>();
   const progressive =
     !mine &&
@@ -541,15 +544,27 @@ function FileBubble({
       ].join(" · ")
     : t("files.transferDetails");
 
-  // Attachment (or over-cap media): the file card IS the content — name + size + download.
+  const videoFrame = largeVideo ? (
+    <div
+      data-testid="large-video-frame"
+      className="mb-2 flex aspect-video w-72 max-w-full items-center justify-center rounded-md bg-muted text-muted-foreground"
+    >
+      <Film aria-hidden className="size-9" />
+    </div>
+  ) : null;
+  // Preserve the ordinary file actions below large videos and explicit attachments.
   return (
     <div className="min-w-[12rem] max-w-xs">
-      {progressive && (
+      {progressive ? (
         <ProgressiveMedia
           key={file.fileConv}
           fileConv={file.fileConv}
           video={video}
-        />
+        >
+          {videoFrame}
+        </ProgressiveMedia>
+      ) : (
+        videoFrame
       )}
       {!readOnly &&
         !metadataPending &&
