@@ -3,6 +3,12 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Treat the sidebar Wi-Fi name as a display hint
+
+Keep one missed name read separate from evidence that the device lost its
+interfaces. Follow the [sidebar refresh policy](scheduled-work.md) and retire
+old observations on network changes. Discovery and routing remain independent.
+
 ## Preserve receive progress under connection pressure
 
 Keep the existing socket limits. Share outbound admission fairly between

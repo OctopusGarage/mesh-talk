@@ -36,7 +36,6 @@ import { OfflineConnectDialog } from "./OfflineConnectDialog";
 import { useContactPolicy } from "@/store/contactPolicy";
 import { ProfileDialog } from "./ProfileDialog";
 import { useAuth } from "@/store/auth";
-import { chat, diag } from "@/lib/api";
 import { convKey, useChat } from "@/store/chat";
 import { usePrivacy } from "@/store/privacy";
 import { hasReconnectingPresence, usePresence } from "@/store/presence";
@@ -55,7 +54,7 @@ import {
   useSidebarWidth,
 } from "./sidebar/useSidebarWidth";
 import { useConversationNavigation } from "./sidebar/useConversationNavigation";
-import { useSerialPoll } from "./useSerialPoll";
+import { useSidebarNetwork } from "./sidebar/useSidebarNetwork";
 import { CONNECTION_LABEL, connectionState } from "./connectionState";
 import { PresenceAvailability } from "./PresenceAvailability";
 
@@ -214,13 +213,7 @@ export function Sidebar() {
   const renameOperation = useGroupControlOperation(renameId);
   // The own-profile dialog (avatar + display name editing), opened from the identity header.
   const [profileOpen, setProfileOpen] = useState(false);
-  // The Wi-Fi network (SSID) we're on — Mesh-Talk is LAN-scoped, so show which network the
-  // peers around us share. Polled (it can change when you switch networks); null when wired
-  // or the OS withholds it.
-  const [ssid, setSsid] = useState<string | null>(null);
-  // Whether this device has no usable (non-loopback) network interface at all — the strongest
-  // "you're stranded" signal, which sharpens the offline-connect prompt's wording.
-  const [noNetwork, setNoNetwork] = useState(false);
+  const { ssid, noNetwork } = useSidebarNetwork(ready);
   const reconnecting = hasReconnectingPresence(presenceMap, myAccountId);
   const connection = connectionState({
     bootFailed,
@@ -229,24 +222,6 @@ export function Sidebar() {
     onlinePeople,
     reconnecting,
   });
-  // Optional diagnostics start after the runtime is ready, so OS inventory
-  // and SSID subprocesses do not compete with opening the profile.
-  useSerialPoll(
-    ready,
-    60_000,
-    () => chat.networkName(),
-    setSsid,
-    () => {},
-    "connectivity",
-  );
-  useSerialPoll(
-    ready,
-    60_000,
-    () => diag.networkInfo(),
-    (info) => setNoNetwork(info.interfaces.length === 0),
-    () => {},
-    "connectivity",
-  );
 
   // "Offline direct connect" prompt — surfaces only when stranded: the node is up but, after a
   // grace period (discovery's startup burst gets a fair chance), still nobody is online around

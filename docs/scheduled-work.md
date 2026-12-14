@@ -146,7 +146,14 @@ read and `startRecoveryRefresh` for an owner that already serializes its work.
 Presentation-only registrations park on hide or minimize. Network inventory
 readers can select `connectivity` to wake on browser online/offline changes.
 Keep a visible repair deadline for SSID or interface changes that preserve
-connectivity. Retiring a registration cancels its pending wake. In-flight native
+connectivity. The sidebar checks addresses every visible minute. For unchanged
+addresses, space Wi-Fi name probes five minutes apart after a successful read
+or two misses. Keep the previous name through one miss and retry after a
+minute. Address changes retire the old name immediately. Connectivity events
+can refresh the name even if the address is reused. Keep this hint in the
+mounted sidebar and out of storage and logs.
+
+Retiring a registration cancels its pending wake. In-flight native
 reads retain their original admission and authority checks. Use `startTrackedRead`
 when a shared key or serial reader needs both the UI result and native settlement.
 Window activation batches deadline changes across all participating readers.
