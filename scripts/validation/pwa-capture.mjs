@@ -8,6 +8,24 @@ export async function capturePhone(page, name) {
     () => document.documentElement.scrollWidth - innerWidth,
   );
   assert.ok(overflow <= 1, name + " has horizontal overflow");
+  const selection = await page.evaluate(() => {
+    const bad = [];
+    for (const el of document.querySelectorAll(
+      "button,summary,h1,h2,h3,textarea,input:not([type=checkbox]),a,code",
+    )) {
+      if (!el.getClientRects().length) continue;
+      const style = getComputedStyle(el);
+      const blocked = (style.userSelect || style.webkitUserSelect) === "none";
+      if (blocked !== el.matches("button,summary,h1,h2,h3"))
+        bad.push(el.id || el.tagName);
+    }
+    return bad;
+  });
+  assert.deepEqual(
+    selection,
+    [],
+    name + " selection mismatch: " + selection.join(", "),
+  );
   const small = await page.evaluate(() => {
     const host =
       document.querySelector("dialog[open]") ?? document.querySelector("main");

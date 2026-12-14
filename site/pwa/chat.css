@@ -982,8 +982,6 @@ main .avatar[data-tone="3"] {
   text-align: start;
   min-width: 44px;
   max-width: 100%;
-  user-select: text;
-  -webkit-user-select: text;
 }
 #reply-list li.own button {
   margin-left: auto;

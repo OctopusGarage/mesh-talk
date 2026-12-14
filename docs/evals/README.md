@@ -82,6 +82,7 @@ metadata selection from attachment bytes while preserving MTAHS1 behavior.
 
 The linked-device suite reviews source against a security rubric. It supplements the Rust unit tests and real-process E2E runs; model scores alone do not verify runtime behavior.
 
+Use the [mobile playbook inventory](#mobile-pwa-acceptance-inventory) for cross-screen checks.
 The [mobile PWA suite](mobile-pwa-ai-eval-suite.json) maps each source
 review to the `captures` produced by the browser enrollment scenario.
 Use a fresh `PWA_EVAL_DIR` per browser, synthetic accounts, and both office
@@ -439,3 +440,48 @@ viewer controls, capture scope, recovery, and the limits of browser evidence.
 ## Direct-call whiteboard
 
 Run the [whiteboard evaluation suite](whiteboard-ai-eval-suite.json) with the configured model command. For native acceptance, test both call directions on Monterey WebKit and verify that a received snapshot opens at its original size on the other device. Record the actual renderer versions, channel behavior, input methods and retained-snapshot results alongside the source review.
+
+## Mobile PWA acceptance inventory
+
+Use the [pinned playbook](https://github.com/Kingson4Wu/pwa-playbook/tree/07b72bb9b144d30072a4bcd4e0692d6538d7f41a)
+and the [screen scenarios](mobile-pwa-ai-eval-suite.json) together. Compare the
+upstream file list on revision changes. For every check record browser and OS,
+display mode, build, observation and any missing evidence. Keep redacted results
+outside the repository. A source review cannot certify an OS gesture.
+
+### Documents and boundaries
+
+| Upstream document | Checks and evidence |
+| --- | --- |
+| README.md | Track the full topic index. Exercise both a normal browser and a separately installed client. |
+| CONTRIBUTING.md | Reproduce failures, report versions and limitations, use synthetic accounts and redact QR, keys, camera and device details. |
+| LICENSE | MIT reference. Keep attribution with any redistributed material. |
+| docs/app-like-experience.md §§1–3 | Check the scoped start URL and standalone state. Use the interaction matrix below on every view, including sheets, errors and empty states. |
+| docs/app-like-experience.md §§4–7 and desktop | Rotate with a keyboard open, scroll each panel, check safe areas and persistent controls. Back closes camera, actions, details or find before leaving the chat. Check focus, previous list position, unsent drafts within a tab, queued sends after relaunch, sharing and offline fallback. |
+| docs/distribution-and-installation.md §§1–5 | Share only the stable HTTPS directory. Test cancellation and denied clipboard. Decode the desktop's private single-use QR locally. Never distribute it as an install QR. Inspect scope, icons, maskable crop and installed launch. Check Safari, Android, desktop and embedded-browser instructions, prompt dismissal and suppression once installed. |
+| docs/local-data-and-sync.md §§1–2 | Inspect IndexedDB device ownership, same-origin reload, separate storage containers, multi-tab exclusion, replay and retry deduplication. Keep presentation preferences local. Distinguish temporary drafts, saved sends, custody and delivery. No file import or cloud backup in this preview. |
+| docs/localization.md §§1–4 | Test English, Chinese and unsupported locales. Chinese locales share Simplified Chinese. Other locales fall back to English. Check date formatting, mixed-direction content, wrapping, install and recovery text, and offline strings. No runtime language picker, RTL interface or notification catalog. |
+| docs/offline-updates-and-recovery.md §§1–3 | Start online, reload offline, reject a bad revision, keep live drafts during an update, close all clients and reopen. Evict a public asset, check readiness and repair online without deleting the binding. Loss of essential startup code while offline requires reconnecting. |
+| docs/performance.md §§1–6 | Compare cold and warm launch, transfer bytes and cache size on the same device. Inspect image sizes and script loading, scan only on demand, release tracks on exit, check input responsiveness and return to idle. No video playback or export pipeline. |
+| docs/testing-and-debugging.md §§1–3 | Isolate browser storage, worker revision, TLS, gateway and peer failures. Record Chrome and WebKit separately. Repeat on installed physical iOS and Android before release. |
+| docs/passkeys-and-face-id.md §§1–7 | Out of scope. The desktop authorizes a new device via a signed invitation. No WebAuthn relying party, biometric challenge or passkey recovery. Revisit before adding an independent sign-in path. |
+| docs/push-notifications.md §§1–2 | Foreground inbox only. Verify no notification prompt, subscription or background delivery promise. Revisit permission, revocation and tap routing if push is added. |
+| docs/ai-integration.md §§1–3 | Evaluation is external to the product. No assistant handoff, client entry or model call. Keep private user messages and pairing data out of evaluations. |
+
+### Interaction matrix
+
+Run the enrollment fixture with a fresh PWA_EVAL_DIR per engine. Its
+pwa-shell.mjs probes use emulated display modes, synthetic installation and
+sharing events, and Chromium touch input. Its pwa-capture.mjs checks control
+sizes, horizontal overflow and selection on every captured screen.
+
+- In standalone mode try double tap, pinch, trackpad zoom, Ctrl/Cmd plus,
+  minus and reset. Expect scale 1 where the browser allows cancellation.
+  Confirm a regular tab still zooms. Test Larger text across reload and rotate.
+- Long-press headings, icons, buttons, contact rows and bubbles. Expect no
+  selection handles or drag preview. Open a message and select its text,
+  copy a diagnostic, open a link menu and replace part of an input.
+- Check single-finger scrolling, ordinary wheel, keyboard navigation, visible
+  focus, disabled controls, reduced motion and high contrast. Inspect the top
+  edge, home indicator, scrollbars and keyboard on real devices. Check system
+  magnification independently. Record browser-reserved gestures as limitations.

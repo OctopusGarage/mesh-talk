@@ -469,6 +469,67 @@
         "camera",
         "find"
       ]
+    },
+    {
+      "id": "MT-PWA-025",
+      "name": "Installed scale and selection",
+      "subject_file": "site/pwa/shell.js",
+      "context_files": [
+        "site/pwa/shell.css",
+        "site/pwa/chat.css",
+        "site/pwa/index.html"
+      ],
+      "min_score": 0.85,
+      "scenario": "Compare a tab with an installed window and edit text in landscape. Review the supplied client source only. Describe runtime checks separately.",
+      "rubric": [
+        "Zoom suppression follows standalone changes and ordinary scrolling remains available.",
+        "Controls resist selection. Editing, diagnostic copying and the message selection sheet remain accessible. Larger text survives reload when storage permits."
+      ],
+      "captures": [
+        "installed-home",
+        "browser-home",
+        "large-landscape",
+        "actions"
+      ]
+    },
+    {
+      "id": "MT-PWA-026",
+      "name": "Installation and public sharing",
+      "subject_file": "site/pwa/install.js",
+      "context_files": [
+        "site/pwa/index.html",
+        "site/pwa/manifest.webmanifest"
+      ],
+      "min_score": 0.85,
+      "scenario": "Dismiss installation, cancel sharing, then deny clipboard access from an invitation URL. Review the supplied client source only. Describe runtime checks separately.",
+      "rubric": [
+        "Manual platform guidance remains available in a tab and install controls disappear in standalone mode.",
+        "Only a public directory may leave the client. Cancellation is quiet and denied copying exposes selectable text."
+      ],
+      "captures": [
+        "install",
+        "public-sharing",
+        "browser-home"
+      ]
+    },
+    {
+      "id": "MT-PWA-027",
+      "name": "Offline repair",
+      "subject_file": "site/pwa/offline.js",
+      "context_files": [
+        "site/pwa/sw.js",
+        "site/pwa/index.html"
+      ],
+      "min_score": 0.85,
+      "scenario": "Evict one shell asset, reconnect and repair with the same device. Review the supplied client source only. Describe runtime checks separately.",
+      "rubric": [
+        "Readiness depends on the active cache. An unsuccessful update cannot force a running client to reload.",
+        "Repair checks revision integrity and never deletes private storage. A failed repair has an actionable retry."
+      ],
+      "captures": [
+        "repair",
+        "repaired"
+      ]
     }
   ]
 }

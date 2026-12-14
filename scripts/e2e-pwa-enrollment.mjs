@@ -164,6 +164,7 @@ try {
         html: "text/html",
         png: "image/png",
         webmanifest: "application/manifest+json",
+        svg: "image/svg+xml",
       };
       try {
         const body =
@@ -192,9 +193,35 @@ try {
       document.querySelector("#offline-status").textContent.includes("Ready"),
     );
     assert.equal((await page.evaluate(() => caches.keys())).length, 1);
+    const before = await page.locator("#device-id").textContent();
+    await page.evaluate(async () => {
+      const [name] = await caches.keys();
+      const cache = await caches.open(name);
+      if (!(await cache.delete("./icon-192.png")))
+        throw Error("Missing fixture icon");
+    });
+    await page.locator("#settings").click();
+    await page.locator("#repair").waitFor();
+    await capturePhone(page, "repair");
+    await page.locator("#repair").click();
+    await page.getByText("Ready to open offline.", { exact: true }).waitFor();
+    assert.ok(
+      await page.evaluate(async () => !!(await caches.match("./icon-192.png"))),
+    );
+    await capturePhone(page, "repaired");
+    assert.ok(before.trim());
+    await rollout.setOffline(true);
+    await page.reload();
+    await page.locator("#scan").waitFor();
+    assert.equal(await page.locator("#device-id").textContent(), before);
+    console.log(
+      "Passed offline asset repair, offline restart and device identity recovery.",
+    );
   } finally {
     await rollout.close();
   }
+  const { verifyShell } = await import("./validation/pwa-shell.mjs");
+  await verifyShell(browser, contextOptions, origin, useWebKit);
   for (const blocked of ["IndexedDB", "Web Locks"]) {
     const restricted = await browser.newContext(contextOptions);
     try {

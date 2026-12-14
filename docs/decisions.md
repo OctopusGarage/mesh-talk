@@ -3,6 +3,14 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Keep page scale fixed only in the installed mobile client
+
+Use the [mobile playbook inventory](evals/README.md#mobile-pwa-acceptance-inventory) for display
+mode changes. Preserve browser zoom in tabs and offer a local larger text
+setting. Suppress selection on controls and expose selectable message text
+in the action sheet. Repair only missing public files of the active revision.
+Never clear identity or outbox data to repair offline launch.
+
 ## Preserve verified chat state across one missed identity observation
 
 Use [desktop identity recovery](scheduled-work.md#desktop-identity-recovery)

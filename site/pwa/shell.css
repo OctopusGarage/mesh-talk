@@ -1,0 +1,205 @@
+/* The installed shell owns zoom. A browser tab keeps its normal viewport. */
+html[data-standalone],
+[data-standalone] body {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+[data-standalone]
+  :is(
+    main,
+    dialog,
+    .setup,
+    #history,
+    textarea,
+    input,
+    select,
+    button,
+    summary,
+    a
+  ),
+html[data-standalone] {
+  touch-action: pan-x pan-y;
+  overscroll-behavior: none;
+  scrollbar-width: none;
+}
+[data-standalone] ::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+[data-large-text] {
+  font-size: 120%;
+}
+@media (max-width: 390px) {
+  [data-large-text] header #avatar {
+    display: none;
+  }
+  [data-large-text] #forwarding {
+    gap: 4px;
+    padding-inline: 8px;
+  }
+  [data-large-text] #forwarding svg {
+    display: none;
+  }
+  [data-large-text] #lookup {
+    flex-wrap: wrap;
+  }
+  [data-large-text] #query {
+    flex: 1;
+    min-width: 46%;
+  }
+  [data-large-text] #nodes li {
+    flex-wrap: wrap;
+  }
+  [data-large-text] #nodes li div {
+    min-width: 55%;
+  }
+}
+/* Chrome labels never initiate a selection or an image drag. A bubble opens
+   a selectable full-text sheet. Do not suppress native editing or link menus. */
+:is(
+  header,
+  button,
+  summary,
+  h1,
+  h2,
+  h3,
+  label,
+  .avatar,
+  .privacy,
+  .art,
+  #launch,
+  #actions-title,
+  #camera-title,
+  #details-title,
+  #matches,
+  #reply-list .day,
+  #reply-list small,
+  #excerpt,
+  #quote strong,
+  #scan-guide li,
+  #scan-guide small,
+  #nodes li > span,
+  #nodes strong,
+  #nodes small
+),
+:is(header, button, summary, .art) *,
+#reply-list li button {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+img,
+svg {
+  -webkit-user-drag: none;
+  -webkit-touch-callout: none;
+  pointer-events: none;
+}
+input,
+textarea,
+code,
+a,
+[role="status"],
+#peer-details,
+#linked,
+#scan-host,
+#nodes bdi,
+.connection-guide p,
+.connection-guide li {
+  -webkit-touch-callout: default;
+  -webkit-user-select: text;
+  user-select: text;
+}
+#details[open],
+#message-actions[open],
+#camera[open] {
+  padding-inline: max(16px, env(safe-area-inset-left))
+    max(16px, env(safe-area-inset-right));
+  max-height: min(
+    88dvh,
+    calc(var(--visible-height, 100dvh) - env(safe-area-inset-top))
+  );
+}
+@media (max-width: 600px) {
+  #details[open],
+  #message-actions[open] {
+    margin-bottom: var(--keyboard-gap, 0px);
+  }
+}
+@media (forced-colors: active) {
+  button:focus-visible,
+  summary:focus-visible,
+  textarea:focus-visible,
+  input:focus-visible,
+  select:focus-visible {
+    outline: 2px solid Highlight !important;
+  }
+  #reply-list li button,
+  button.primary {
+    border: 1px solid ButtonText;
+  }
+}
+#reading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0;
+  min-height: 50px;
+  border-top: 1px solid var(--line);
+  cursor: pointer;
+}
+#large-text {
+  width: 44px;
+  height: 44px;
+  margin: 0;
+  cursor: pointer;
+  position: relative;
+  accent-color: var(--accent);
+}
+#public-link {
+  border-top: 1px solid var(--line);
+}
+#install-tip p {
+  font-size: 0.94rem;
+}
+#large-text {
+  appearance: none;
+  -webkit-appearance: none;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  background: transparent;
+}
+#large-text::before {
+  content: "";
+  width: 21px;
+  height: 21px;
+  border: 2px solid var(--muted);
+  border-radius: 7px;
+}
+#large-text:checked::before {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+#large-text:checked::after {
+  content: "";
+  position: absolute;
+  top: 13px;
+  left: 18px;
+  border: solid var(--paper);
+  border-width: 0 2px 2px 0;
+  width: 6px;
+  height: 12px;
+  transform: translateY(-2px) rotate(45deg);
+}
+@media (forced-colors: active) {
+  #large-text {
+    appearance: auto;
+  }
+  #large-text::before,
+  #large-text::after {
+    display: none;
+  }
+}

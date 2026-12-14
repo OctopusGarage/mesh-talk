@@ -8,6 +8,15 @@ const urls = new Set(
   Object.keys(files).map((file) => new URL(file, scope).href),
 );
 
+async function digest(response) {
+  const hash = await crypto.subtle.digest(
+    "SHA-256",
+    await response.arrayBuffer(),
+  );
+  return Array.from(new Uint8Array(hash), (v) =>
+    v.toString(16).padStart(2, "0"),
+  ).join("");
+}
 async function installShell() {
   if (typeof files === "string") throw Error("Build the PWA before installing");
   const cache = await caches.open(cacheName);
@@ -19,13 +28,7 @@ async function installShell() {
     // activate a mixed shell or remove the last working cache in that case.
     for (const [path, expected] of Object.entries(files)) {
       const response = await cache.match(new URL(path, scope).href);
-      const hash = await crypto.subtle.digest(
-        "SHA-256",
-        await response.arrayBuffer(),
-      );
-      const actual = Array.from(new Uint8Array(hash), (v) =>
-        v.toString(16).padStart(2, "0"),
-      ).join("");
+      const actual = await digest(response);
       if (actual !== expected) throw Error("Inconsistent PWA deployment");
     }
   } catch (error) {
@@ -61,5 +64,32 @@ self.addEventListener("fetch", (event) => {
     caches
       .open(cacheName)
       .then(async (cache) => (await cache.match(url)) || fetch(request)),
+  );
+});
+
+// Only ever inspect this worker's public shell. A repair fetch must match
+// the active build, even if a replacement is already being served.
+async function coverage(repair) {
+  const cache = await caches.open(cacheName);
+  const present = new Set((await cache.keys()).map((request) => request.url));
+  for (const [file, expected] of Object.entries(files)) {
+    const url = new URL(file, scope).href;
+    if (present.has(url)) continue;
+    if (!repair) return false;
+    const response = await fetch(url, { cache: "reload" });
+    if (!response.ok || (await digest(response.clone())) !== expected)
+      return false;
+    await cache.put(url, response);
+  }
+  return true;
+}
+self.addEventListener("message", (event) => {
+  const port = event.ports[0];
+  if (!port || !["check-shell", "repair-shell"].includes(event.data)) return;
+  event.waitUntil(
+    coverage(event.data === "repair-shell").then(
+      (ok) => port.postMessage(ok),
+      () => port.postMessage(false),
+    ),
   );
 });

@@ -20,7 +20,9 @@
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="apple-touch-icon" href="./icon-192.png" />
     <title>Mesh Talk</title>
+    <script src="./shell.js"></script>
     <link rel="stylesheet" href="./chat.css" />
+    <link rel="stylesheet" href="./shell.css" />
     <script type="module" src="./app.js"></script>
   </head>
   <body>
@@ -52,7 +54,14 @@
         <button class="icon" id="return" aria-label="Back" hidden>
           <svg><use href="#back" /></svg>
         </button>
-        <img src="./icon-192.png" width="34" height="34" alt="" id="brand" />
+        <img
+          draggable="false"
+          src="./icon-192.png"
+          width="34"
+          height="34"
+          alt=""
+          id="brand"
+        />
         <span class="avatar" id="avatar" hidden></span>
         <div id="heading">
           <strong id="title">Mesh Talk</strong
@@ -182,12 +191,34 @@
               <summary data-zh="添加到主屏幕后再配对">
                 Using the Home Screen? Install first
               </summary>
+              <button id="install" hidden class="primary" data-zh="安装应用">
+                Install app
+              </button>
+              <p id="install-feedback" role="status"></p>
               <p
-                data-zh="iPhone 和 iPad 请在 Safari 中点「分享 → 添加到主屏幕」。Android 请在 Chrome 菜单中点「添加到主屏幕」。从主屏幕打开后扫码，避免在两个地方分别配对。"
+                data-zh="iPhone 或 iPad：在 Safari 点「分享 → 添加到主屏幕」。如有「作为网页 App 打开」，请开启后点「添加」。找不到入口可检查「编辑操作」。"
               >
-                On iPhone or iPad, choose Share → Add to Home Screen in Safari.
-                On Android, choose Add to Home screen from Chrome’s menu. Open
-                the icon to scan so you only link once.
+                iPhone or iPad · In Safari, choose Share → Add to Home Screen.
+                Enable Open as Web App if shown, then tap Add. Check Edit
+                Actions if missing.
+              </p>
+              <p
+                data-zh="Android：在 Chrome 菜单点「安装应用」或「添加到主屏幕」。从图标启动后再扫码。"
+              >
+                Android · In Chrome’s menu, choose Install app or Add to Home
+                screen. Launch from the icon before scanning.
+              </p>
+              <p
+                data-zh="电脑：在 Chrome 地址栏点安装图标。在 macOS 14 或更高版本的 Safari 中选「文件 → 添加到程序坞」。"
+              >
+                Desktop · Use Chrome’s address bar install icon or Safari’s File
+                → Add to Dock on macOS 14 or later.
+              </p>
+              <p
+                data-zh="内置浏览器中请通过右上角菜单复制应用链接，在系统浏览器中打开。也可以继续在这里配对。"
+              >
+                In another app’s browser, copy the app link from the top-right
+                menu and open it in your browser. You can also continue here.
               </p>
             </details>
           </div>
@@ -483,7 +514,26 @@
         <p role="status" id="office-status"></p>
         <aside class="connection-guide" hidden id="office-guide"></aside>
       </details>
+      <p id="update-status" role="status"></p>
       <p id="offline-status" role="status"></p>
+      <button id="repair" hidden data-zh="联网修复离线启动">
+        Repair offline launch online
+      </button>
+      <label id="reading"
+        ><span data-zh="放大文字">Larger text</span
+        ><input type="checkbox" id="large-text"
+      /></label>
+      <details id="public-link">
+        <summary data-zh="分享应用链接">Share app link</summary>
+        <label
+          ><span data-zh="仅分享首页，不含配对邀请"
+            >Home page only, without a pairing invitation</span
+          ><input id="public-address" readonly dir="ltr"
+        /></label>
+        <button id="copy-home" data-zh="复制链接">Copy link</button>
+        <button id="share-home" hidden data-zh="分享链接">Share link</button>
+        <p role="status" id="share-feedback"></p>
+      </details>
       <details id="device-settings">
         <summary data-zh="设备信息与重新配对">Devices and pairing</summary>
         <p id="linked"></p>

@@ -1,3 +1,5 @@
+import { prepareOfflineLaunch } from "./offline.js";
+import { installControls } from "./install.js";
 import { chatTools } from "./chat-tools.js";
 import { routePanel } from "./routes.js";
 import { scanCode } from "./scanner.js";
@@ -87,6 +89,7 @@ if (zh) {
   $("invitation").placeholder = "粘贴完整邀请";
   $("message-text").placeholder = "输入消息";
 }
+installControls($, t);
 const dialog = $("details"),
   field = $("message-text"),
   status = $("send-status");
@@ -136,6 +139,12 @@ const timeFormat = new Intl.DateTimeFormat(navigator.language, {
 function viewport() {
   const viewport = window.visualViewport;
   if (!viewport || viewport.scale !== 1) return;
+  const root = document.documentElement.style;
+  root.setProperty("--visible-height", viewport.height + "px");
+  root.setProperty(
+    "--keyboard-gap",
+    Math.max(0, innerHeight - viewport.height - viewport.offsetTop) + "px",
+  );
   const messages = $("history");
   const pinned =
     !messages.closest("[hidden]") &&
@@ -335,32 +344,6 @@ function describe(error, office = false) {
   );
 }
 
-async function prepareOfflineLaunch(deviceReady) {
-  const status = document.getElementById("offline-status");
-  try {
-    const registration = await navigator.serviceWorker.register("./sw.js");
-    if (!registration.active && registration.installing) {
-      const worker = registration.installing;
-      const report = () => {
-        if (worker.state === "redundant")
-          status.textContent = t(
-            "Offline setup failed. Reopen while online to retry.",
-            "离线设置失败。请联网后重新打开。",
-          );
-      };
-      worker.addEventListener("statechange", report);
-      report();
-    }
-    await navigator.serviceWorker.ready;
-    if (deviceReady)
-      status.textContent = t("Ready to open offline.", "可离线打开。");
-  } catch {
-    status.textContent = t(
-      "Offline launch is unavailable in this browser session.",
-      "此浏览器当前不支持离线启动。",
-    );
-  }
-}
 const identity = document.getElementById("device-id");
 const pair = document.getElementById("pair");
 const message = document.getElementById("pair-status");
@@ -399,7 +382,7 @@ if (!deviceReady) {
   pair.hidden = true;
   document.getElementById("pair-intro").hidden = true;
 }
-prepareOfflineLaunch(deviceReady);
+prepareOfflineLaunch($, t, deviceReady);
 function bind(binding) {
   linked = binding;
   $("linked").textContent =
@@ -554,10 +537,20 @@ $("rescan").onclick = () => {
   displayScan();
   $("scan").click();
 };
-const standalone =
-  navigator.standalone || matchMedia("(display-mode: standalone)").matches;
-$("install-tip").hidden = !!standalone;
-$("standalone-tip").hidden = !standalone;
+const largeText = $("large-text");
+largeText.checked = document.documentElement.hasAttribute("data-large-text");
+largeText.onchange = () => {
+  document.documentElement.toggleAttribute(
+    "data-large-text",
+    largeText.checked,
+  );
+  try {
+    localStorage.setItem("mesh-talk.large-text", largeText.checked ? "1" : "0");
+  } catch {
+    /* Keep the setting for this session. */
+  }
+  if (screen === "chat") resize();
+};
 $("scan").onclick = async () => {
   message.textContent = "";
   try {

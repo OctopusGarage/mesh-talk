@@ -161,6 +161,17 @@ After installation, you may delete the downloaded certificate file. This leaves 
 cannot save or open the file, use a trusted transfer from the computer
 and verify the root fingerprint again.
 
+### Reading, sharing and offline launch
+
+Open **Connection details** to turn on **Larger text**. The installed app keeps
+a steady page scale. Tap a message to select or copy its text. **Share app link**
+shares the public starting page and leaves out your private invitation.
+
+If offline setup fails, reconnect and choose **Repair offline launch online**.
+This checks the app files and preserves the device link. If the app cannot
+open at all, reopen it online. Finish drafts before closing all windows for
+an update. Offline launch alone does not guarantee message delivery.
+
 ### If the phone cannot connect
 
 After you confirm the computer address, the phone first checks HTTPS and
