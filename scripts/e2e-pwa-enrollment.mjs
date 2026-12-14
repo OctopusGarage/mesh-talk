@@ -1077,7 +1077,15 @@ try {
           .querySelector("#message-text")
           .getBoundingClientRect();
         const send = document.querySelector("#send").getBoundingClientRect();
+        const list = document.querySelector("#reply-list");
+        const bounds = list.getBoundingClientRect();
+        const outgoing = list.querySelector("li.own").getBoundingClientRect();
+        const incoming = list
+          .querySelector("li:not(.own)")
+          .getBoundingClientRect();
         return (
+          Math.abs(outgoing.right - bounds.right) < 1 &&
+          Math.abs(incoming.left - bounds.left) < 1 &&
           document.documentElement.scrollWidth <= innerWidth &&
           input.bottom <= innerHeight &&
           send.right <= innerWidth &&
