@@ -12,8 +12,11 @@ import {
 const retention = 7 * 86400000;
 const limit = 128 * 1024;
 const maximumRows = 256;
-const response = (body, status = 200) =>
-  Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
+const response = (body, status = 200, headers = {}) =>
+  Response.json(body, {
+    status,
+    headers: { ...headers, "Cache-Control": "no-store" },
+  });
 async function readBody(request) {
   if (Number(request.headers.get("Content-Length")) > limit)
     throw Error("Body too large");
@@ -79,7 +82,7 @@ export default {
     };
     if (request.method === "OPTIONS")
       return new Response(null, { status: 204, headers: cors });
-    if (request.method !== "POST") return response({}, 405);
+    if (request.method !== "POST") return response({}, 405, cors);
     const admin = ["grant", "revoke", "disable"].includes(action);
     if (
       admin &&
@@ -91,15 +94,15 @@ export default {
         hex(await digest(text(request.headers.get("Authorization") ?? ""))) !==
           env.ADMIN_TOKEN_HASH)
     )
-      return response({}, 403);
+      return response({}, 403, cors);
     let body;
     try {
       body = await readBody(request);
     } catch {
-      return response({}, 400);
+      return response({}, 400, cors);
     }
     if (action === "identity") {
-      if (!validId(body?.client)) return response({}, 400);
+      if (!validId(body?.client)) return response({}, 400, cors);
       const signature = await nodeSignature(
         env,
         ["mesh-talk-public-office-identity-v1", body.client].join("\n"),
@@ -114,7 +117,7 @@ export default {
       !validId(body?.account) ||
       !(env.ACCOUNT_KEYS ?? "").split(",").includes(body.account)
     )
-      return response({}, 403);
+      return response({}, 403, cors);
     const box = env.MAIL.getByName(body.account);
     const [status, value] = await box.handle(action, body);
     if (action === "deposit" && (status === 200 || status === 201)) {

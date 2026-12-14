@@ -198,6 +198,16 @@ function gatewayProblem({ path, status }) {
 function describe(error, office = false) {
   if (error instanceof GatewayError) return gatewayProblem(error);
   const reason = error.message;
+  if (office && reason === "Post office declined the request (403)")
+    return t(
+      "Check this chat’s mailbox access with the post office operator. (403)",
+      "请联系邮局管理员，检查当前会话的邮箱授权。(403)",
+    );
+  if (office && reason === "Post office declined the request (429)")
+    return t(
+      "Too many post office requests. Wait a minute and retry. (429)",
+      "邮局请求过于频繁，请等一分钟再试。(429)",
+    );
   if (office && (error instanceof TypeError || error.name === "TimeoutError"))
     return t(
       "Cannot reach the post office. Check its address and connection.",

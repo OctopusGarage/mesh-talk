@@ -14,6 +14,10 @@ Link to those owners instead of copying their changing contracts here. When code
 and a contract disagree, resolve the intended behavior rather than documenting
 the regression as the new rule.
 
+For cross-origin gateways, cover early rejection paths with both the allowed
+origin and an unrelated one. A missing CORS header can turn a permission
+denial into an apparent outage and trigger an incorrect route change.
+
 For compatibility claims, exercise the affected path against an independent
 build of the oldest supported peer. Verify the peer's normal send and reply
 entry points, including retries after lost responses. A same-build fixture

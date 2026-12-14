@@ -104,6 +104,26 @@ test("custody survives process replacement, retries and account revocation", asy
   }
   const event = await makeEnvelope();
   try {
+    for (const origin of ["https://example.org", "https://untrusted.invalid"]) {
+      const denied = await runtime.dispatchFetch(
+        "https://office.test/v1/challenge",
+        {
+          method: "POST",
+          headers: { Origin: origin, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            account: "ff".repeat(32),
+            device: pub,
+            mailbox,
+          }),
+        },
+      );
+      assert.equal(denied.status, 403);
+      assert.equal(
+        denied.headers.get("Access-Control-Allow-Origin"),
+        origin === "https://example.org" ? origin : null,
+      );
+      assert.equal(denied.headers.get("Cache-Control"), "no-store");
+    }
     assert.equal((await call("grant", roots[0])).status, 403);
     for (const account of roots)
       assert.equal(
