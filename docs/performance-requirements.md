@@ -53,7 +53,10 @@ return to idle separately on a signed Mac build.
 
 ### Phone capture
 
-Start only from the camera menu. Scan one frame at a time at most every
+Start only from the camera menu or the Mac picker's phone action.
+Decode one selected item at a time on the phone. Keep at most 12 file
+references and JPEG previews (128 px, 4096 characters each, 52,000
+characters per offer). Only a send action starts full-size transfer. Scan one frame at a time at most every
 240 ms for two minutes. Release the scanner on answer, cancellation or
 expiry. Use one reliable data channel with 16 KiB chunks and 256 KiB
 windows. Assemble at most one 16 MiB photo or 48 MiB video. Close after

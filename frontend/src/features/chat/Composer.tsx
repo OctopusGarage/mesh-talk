@@ -162,6 +162,7 @@ export function Composer({
   allowPlainTransfer,
   onCamera,
   onPhoneCamera,
+  onPhoneLibrary,
   onVoice,
   onAttachDirectory,
   onPasteFiles,
@@ -198,6 +199,7 @@ export function Composer({
   ) => void;
   onDraftChange?: (text: string) => void;
   onCamera?: () => void;
+  onPhoneLibrary?: () => void;
   onPhoneCamera?: () => void;
   onVoice?: () => void;
   onAttach?: (mode?: AttachmentTransferMode) => void;
@@ -1021,6 +1023,20 @@ export function Composer({
                   >
                     <ImagePlus />
                     {t("composer.image")}
+                  </Button>
+                )}
+                {onPhoneLibrary && (
+                  <Button
+                    variant="ghost"
+                    data-testid="composer-phone-library"
+                    className="h-10 w-full justify-start gap-3 px-3"
+                    onClick={() => {
+                      setMediaMenu(null);
+                      onPhoneLibrary();
+                    }}
+                  >
+                    <Smartphone />
+                    {t("cameraCapture.phone.library")}
                   </Button>
                 )}
                 {onPhoneCamera && (

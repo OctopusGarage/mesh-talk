@@ -1272,7 +1272,8 @@ export function ConversationView() {
           onAttachDirectory={attachments.attachDirectory}
           onImage={attachments.pickMedia}
           onCamera={attachments.openCamera}
-          onPhoneCamera={attachments.openPhone}
+          onPhoneLibrary={() => attachments.openPhone(true)}
+          onPhoneCamera={() => attachments.openPhone()}
           onVoice={attachments.openVoice}
           onSend={(text, protection) => {
             const request = useChat.getState().activeRequest;
@@ -1344,6 +1345,7 @@ export function ConversationView() {
         <Suspense fallback={null}>
           <PhoneCaptureDialog
             name={headerName}
+            library={attachments.phoneLibrary}
             allowVideo={attachments.phoneVideoAllowed}
             accept={attachments.acceptPhone}
             onClose={attachments.cancelPhone}

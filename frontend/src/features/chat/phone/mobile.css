@@ -267,3 +267,102 @@ output {
   color: #bfcdca;
   font-size: 15px;
 }
+
+.album {
+  width: 100%;
+  padding: 8px 2px;
+  gap: 16px;
+}
+.album > * {
+  flex-shrink: 0;
+}
+.album .picker {
+  position: relative;
+  overflow: hidden;
+  border-radius: 99px;
+  font-weight: 600;
+  min-height: 48px;
+  padding: 12px 24px;
+}
+.picker:focus-within {
+  outline: 2px solid white;
+}
+.album .picker input {
+  height: 100%;
+}
+.album .original {
+  font-size: 14px;
+}
+.original input {
+  position: static;
+  opacity: 1;
+  width: 20px;
+  height: 20px;
+  accent-color: var(--mint);
+}
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  width: 100%;
+}
+.tiles button {
+  position: relative;
+  border-radius: 14px;
+  padding: 0;
+  overflow: hidden;
+  aspect-ratio: 1;
+}
+.tiles img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.tiles span {
+  position: absolute;
+  inset: 5px 5px auto auto;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  background: #101716bd;
+  border-radius: 50%;
+}
+.tiles .clip {
+  position: absolute;
+  bottom: 6px;
+  left: 8px;
+  filter: drop-shadow(0 1px 3px black);
+}
+.album .link {
+  background: transparent;
+  color: var(--mint);
+}
+.album progress {
+  accent-color: var(--mint);
+}
+.album .quality,
+.album .handoff {
+  display: grid;
+  gap: 6px;
+  justify-items: center;
+}
+.album .conversion,
+.album .quality p,
+.album .handoff small {
+  color: #bfcdca;
+  font-size: 13px;
+  max-width: 280px;
+  line-height: 1.4;
+}
+.album .quality {
+  padding: 10px;
+  border-radius: 16px;
+  background: #1b2725;
+  width: 100%;
+}
+.album button.primary,
+.album .handoff {
+  min-width: 230px;
+  border-radius: 22px;
+}

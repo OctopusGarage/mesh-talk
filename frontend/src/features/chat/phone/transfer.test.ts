@@ -94,3 +94,85 @@ it("rejects an overlapping send and drops late acknowledgements", async () => {
   await submitting;
   expect(reply.mock.calls).toEqual([["ready:1"]]);
 });
+
+const thumb =
+  "data:image/jpeg;base64," +
+  btoa(
+    String.fromCharCode(255, 216, 255, 192, 0, 7, 8, 0, 48, 0, 64, 255, 217),
+  );
+const album = (...videos: boolean[]) =>
+  "album:" + JSON.stringify(videos.map((video) => ({ video, thumb })));
+it("releases only the requested items in reviewed order and rejects duplicate decisions", async () => {
+  const reply = vi.fn(),
+    accept = vi.fn().mockResolvedValue(true);
+  let choose!: (order: number[]) => void;
+  const read = receiver(
+    true,
+    accept,
+    reply,
+    () => true,
+    (_, decide) => {
+      choose = decide;
+    },
+  );
+  await read(album(false, false, false));
+  expect(reply).not.toHaveBeenCalled();
+  await expect(read(header())).rejects.toThrow();
+  for (const invalid of [[2, 2], [3], [-1], [1.1]])
+    expect(() => choose(invalid)).toThrow();
+  choose([2, 0]);
+  choose([1]);
+  expect(reply.mock.calls).toEqual([["choose:[2,0]"]]);
+  const file = (index: number, id = 1) =>
+    JSON.stringify({ index, id, size: 4, format: "jpg" });
+  await expect(read(file(1))).rejects.toThrow();
+  await read(file(2));
+  await read(jpg.buffer);
+  await expect(read(file(2, 2))).rejects.toThrow();
+  await read(file(0, 2));
+  await read(jpg.buffer);
+  expect(accept).toHaveBeenCalledTimes(2);
+  await expect(read(file(1, 3))).rejects.toThrow();
+});
+it("returns selection to the phone, rejects oversized and protected previews, and drops late decisions", async () => {
+  let live = true;
+  let choose!: (order: number[]) => void;
+  const reply = vi.fn();
+  const read = receiver(
+    false,
+    vi.fn(),
+    reply,
+    () => live,
+    (_, decide) => {
+      choose = decide;
+    },
+  );
+  for (const bad of [
+    album(true),
+    album(false, false),
+    album(),
+    album(false).replace(thumb, "https://invalid"),
+    album(false).replace(thumb, "x".repeat(52001)),
+  ])
+    await expect(read(bad)).rejects.toThrow();
+  await read(album(false));
+  choose([]);
+  await read(album(false));
+  live = false;
+  choose([0]);
+  expect(reply.mock.calls).toEqual([["choose:[]"]]);
+});
+
+it("never substitutes JPEG compression for a rejected original and preserves QuickTime files", async () => {
+  const { materialize } = await import("./library");
+  for (const type of ["image/jpeg", "image/png"]) {
+    const file = new File(["invalid"], "bad", { type });
+    await expect(materialize(file, true)).rejects.toThrow("Invalid original");
+  }
+  const mov = new File(["....ftypqt  "], "movie.mov", {
+    type: "video/quicktime",
+  });
+  const result = await materialize(mov, false);
+  expect(result.format).toBe("mov");
+  expect(result.blob).toBe(mov);
+});

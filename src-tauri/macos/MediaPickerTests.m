@@ -28,6 +28,11 @@ static void check(NSString *language, BOOL narrow, BOOL dark, BOOL protected) {
                                                            error:nil];
   NSMutableDictionary *labels =
       [locale[@"cameraCapture"][@"picker"] mutableCopy];
+  if (protected) {
+    labels[@"options"] = labels[@"photoFormat"];
+    labels[@"compatible"] = labels[@"convertPhoto"];
+  }
+  labels[@"phone"] = locale[@"cameraCapture"][@"phone"][@"library"];
   labels[@"camera"] = locale[@"cameraCapture"][@"open"];
   labels[@"cancel"] = locale[@"common"][@"cancel"];
   labels[@"send"] = locale[@"composer"][@"send"];
@@ -53,6 +58,10 @@ static void check(NSString *language, BOOL narrow, BOOL dark, BOOL protected) {
   NSCAssert(!picker.send.enabled && picker.localButton.enabled &&
                 (protected == (picker.filter == nil)),
             @"wrong initial state");
+  NSCAssert(picker.phoneButton && !picker.phoneButton.hidden &&
+                !NSIntersectsRect(picker.send.frame, picker.phoneButton.frame) &&
+                [picker.phoneButton.toolTip isEqual:labels[@"phone"]],
+            @"phone library available without a local selection");
   NSCAssert(picker.service &&
                 [picker.service
                     validRequestorForSendType:nil
@@ -95,6 +104,22 @@ static void check(NSString *language, BOOL narrow, BOOL dark, BOOL protected) {
                 stringWithFormat:@"frontend/e2e/fixtures/site-capture/%@.webp",
                                  samples[(tile.tag * 7 + tile.tag / 6) % 3]]];
   }
+  if (getenv("MT_PICKER_SNAPSHOTS")) {
+    NSView *grid = picker.sheet.contentView;
+    [grid layoutSubtreeIfNeeded];
+    NSBitmapImageRep *rep =
+        [grid bitmapImageRepForCachingDisplayInRect:grid.bounds];
+    [grid cacheDisplayInRect:grid.bounds toBitmapImageRep:rep];
+    NSString *path = [NSString
+        stringWithFormat:@"tmp/phone-picker-%@-%d-%d-%d.png", language, narrow,
+                         dark, protected];
+    [[rep representationUsingType:NSBitmapImageFileTypePNG
+                       properties:@{}] writeToFile:path atomically:YES];
+  }
+  NSCAssert(!picker.compatible.state && !picker.motion.state, @"opt in");
+  [picker toggle:picker.compatible];
+  NSCAssert(picker.compatible.state, @"conversion enabled");
+  [picker toggle:picker.compatible];
   MTPhotoTile *first = tiles.firstObject;
   NSImage *original = first.image;
   [picker applyThumbnail:nil tile:first generation:picker.generation + 1];
@@ -106,7 +131,7 @@ static void check(NSString *language, BOOL narrow, BOOL dark, BOOL protected) {
   [picker selectTile:tiles[3]];
   [picker selectTile:tiles[1]];
   NSCAssert(tiles[1].ordinal == (protected ? 1 : 2) && picker.send.enabled &&
-                picker.localButton.hidden,
+                picker.localButton.hidden && picker.phoneButton.hidden,
             @"selection order");
   NSCAssert(!NSIntersectsRect(picker.send.frame, picker.libraryButton.frame),
             @"button collision");

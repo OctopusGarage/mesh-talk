@@ -836,7 +836,7 @@ export const chat = {
     imagesOnly: boolean,
     labels: Record<string, string>,
   ) =>
-    invoke<string[] | null>("pick_mac_media", {
+    invoke<string[] | null | "phone">("pick_mac_media", {
       owner,
       id,
       imagesOnly,

@@ -180,9 +180,9 @@ recent items per filter, newest capture first. Select photos and videos in
 the order you want to send them. Numbers on the tiles show that order.
 Click a thumbnail below to remove it, or **Send** to confirm.
 
-For wireless access to iPhone photos, enable [iCloud Photos](https://support.apple.com/en-us/108782)
+For automatic syncing of iPhone photos, enable [iCloud Photos](https://support.apple.com/en-us/108782)
 on the iPhone and Mac with the same Apple Account. Wait for new items to sync,
-then reopen the picker. The app reads the Mac library only. Continuity Camera
+then reopen the picker. Recents reads the Mac library only. Continuity Camera
 is for taking a new picture.
 
 With nothing selected, use **Photo Library…** on macOS 13 or later to browse
@@ -191,11 +191,35 @@ granting library access. The system controls the order in this view. **Files…*
 opens the local file dialog. Older Macs and other desktop platforms use
 the local file dialog directly.
 
-The **Send options** menu (sliders icon) offers JPEG and MP4 conversion, which may change quality and
-metadata. Live Photos send as stills by default. Include motion to send an
-additional paired video. Choose up to 24 files totaling 2 GiB or up to 12
+In **Format & Live Photos** (sliders icon), both options start off.
+Turn on conversion to export HEIC or HEIF as JPEG and videos as MP4.
+Conversion may change quality and metadata. A Live Photo normally sends as
+a still. Choose to send both parts to add a separate video. Protected messages
+show **Photo format** with only JPEG conversion. These settings apply to the
+Mac Photos selection. They do not affect **From phone**.
+Choose up to 24 files totaling 2 GiB or up to 12
 selections with motion enabled. Protected messages accept one image up to
 16 MiB. Only selected copies are staged for sending and retry.
+
+## Choose from a phone
+
+Choose **From phone** in the camera menu or the Mac Recents window with
+nothing selected. This works independently of iCloud Photos. Pair over
+Wi-Fi as described below. The computer needs a camera for the return code.
+The phone page opens in library mode without asking for its camera or microphone.
+If pairing fails because your browser restricts local connections, try
+**Use phone camera** and then **Library**.
+
+1. Check the chat name. Tap **Open library** and choose up to 12 items, or one photo for a protected message. The system picker controls browsing order. Tap a thumbnail to remove it.
+2. Tap **Send** to submit in selection order. Alternatively, tap **Review on computer** to share just those thumbnails. On the computer, use arrows to reorder, remove unwanted items, then choose **Send**. **Return to phone** cancels review without sending.
+3. Keep the page open. Choose more items or switch to the camera on the same connection. Disconnect to cancel remaining work. Already submitted items stay in the chat. After a disconnect check the conversation before pairing again and selecting any missing items.
+
+Photos use JPEG by default. **Original JPEG/PNG** keeps the file provided by
+the phone picker, including possible location data. HEIC and HEIF require
+browser decoding and are converted to JPEG. Videos use the selected file
+without re-encoding. MOV, MP4 and WebM require phone playback support.
+HEVC playback also depends on the receiving device. Use the same per-item
+limits as phone capture below.
 
 ## Use phone camera
 
@@ -210,7 +234,7 @@ Keep both codes private. Do not share screenshots of them.
 4. Review, retake or tap **Send**. Wait for submission to the computer before taking another picture. Check the desktop conversation for delivery and retry. If disconnected during submission, check the chat before attempting another send.
 
 The page uses your phone camera and microphone and sends only confirmed items
-over an encrypted direct WebRTC connection. Photos are converted to JPEG
+over an encrypted direct WebRTC connection. Captured photos are converted to JPEG
 (up to 4096 pixels on the long edge and 16 MiB). Video requires supported
 recording or playback formats and allows up to 60 seconds and 48 MiB.
 Protected messages allow photos only. Switching chats, locking, signing out

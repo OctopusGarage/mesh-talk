@@ -848,7 +848,13 @@ pub async fn write_camera_video<R: tauri::Runtime>(
                 && name
                     .strip_prefix("video-")
                     .and_then(|s| s.split_once('.'))
-                    .is_some_and(|(stamp, suffix)| suffix == ext && stamp.parse::<u64>().is_ok())
+                    .is_some_and(|(stamp, suffix)| {
+                        (suffix == ext
+                            || (suffix == "mov"
+                                && ext == "mp4"
+                                && bytes.get(8..12) == Some(b"qt  ")))
+                            && stamp.parse::<u64>().is_ok()
+                    })
         })
         .ok_or_else(|| CommandError::Validation("Invalid recording name".into()))?;
     write_temp_file(
@@ -856,7 +862,7 @@ pub async fn write_camera_video<R: tauri::Runtime>(
         session,
         state,
         bytes.clone(),
-        ext.to_owned(),
+        if name.ends_with(".mov") { "mov" } else { ext }.to_owned(),
         Some(name.to_owned()),
     )
     .await
@@ -909,15 +915,29 @@ fn write_temp_file_in_cache(
         std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700))
             .map_err(|e| CommandError::Validation(e.to_string()))?;
     }
-    let dir = root.join(format!("{ts}-{:016x}", rand::random::<u64>()));
-    std::fs::create_dir(&dir).map_err(|e| CommandError::Validation(e.to_string()))?;
+    use std::io::Write;
+    stage_media_file(&root, &basename, ts, |file| file.write_all(bytes))
+        .map_err(|e| CommandError::Validation(e.to_string()))
+}
+
+// The caller cannot clean up a failed IPC write because it never gets a path.
+// Retain this operation's private directory only after the writer succeeds.
+fn stage_media_file(
+    root: &std::path::Path,
+    basename: &str,
+    ts: u128,
+    write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
+) -> std::io::Result<std::path::PathBuf> {
+    let mut builder = tempfile::Builder::new();
+    let prefix = format!("{ts}-");
+    builder.prefix(&prefix);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
-            .map_err(|e| CommandError::Validation(e.to_string()))?;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
     }
-    let path = dir.join(basename);
+    let dir = builder.tempdir_in(root)?;
+    let path = dir.path().join(basename);
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -925,12 +945,8 @@ fn write_temp_file_in_cache(
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
     }
-    use std::io::Write;
-    let mut file = options
-        .open(&path)
-        .map_err(|e| CommandError::Validation(e.to_string()))?;
-    file.write_all(bytes)
-        .map_err(|e| CommandError::Validation(e.to_string()))?;
+    write(&mut options.open(&path)?)?;
+    let _ = dir.keep();
     Ok(path)
 }
 
@@ -1626,6 +1642,23 @@ mod tests {
             cleanup_pasted_file_in_cache(cache.path(), &photo);
             assert!(photo.exists());
         }
+    }
+
+    #[test]
+    fn failed_media_staging_reclaims_only_its_own_partial_write() {
+        use std::io::Write;
+        let root = tempfile::tempdir().unwrap();
+        let sibling =
+            stage_media_file(root.path(), "photo.jpg", 42, |f| f.write_all(b"keep")).unwrap();
+        let error = stage_media_file(root.path(), "photo.jpg", 42, |f| {
+            f.write_all(b"partial")?;
+            Err(std::io::Error::other("synthetic disk failure"))
+        })
+        .unwrap_err();
+        assert_eq!(error.to_string(), "synthetic disk failure");
+        assert!(stage_media_file(root.path(), "", 42, |_| Ok(())).is_err());
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
+        assert_eq!(std::fs::read(sibling).unwrap(), b"keep");
     }
 
     #[test]

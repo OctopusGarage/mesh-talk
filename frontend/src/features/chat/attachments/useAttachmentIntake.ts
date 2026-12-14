@@ -80,6 +80,7 @@ export function useAttachmentIntake(
   } | null>(null);
 
   const [phone, setPhone] = useState<{
+    library: boolean;
     current: Current;
     policy: AttachmentSendOptions;
   } | null>(null);
@@ -249,6 +250,20 @@ export function useAttachmentIntake(
       throw error;
     }
   }
+  function startPhone(
+    library: boolean,
+    lease: Current,
+    policy: AttachmentSendOptions,
+  ) {
+    if (!lease() || phoneSession.current) return;
+    const id = Symbol();
+    phoneSession.current = id;
+    setPhone({
+      library,
+      current: () => id === phoneSession.current && lease(),
+      policy,
+    });
+  }
   async function pick(
     kind: "file" | "directory" | "media",
     transferMode?: AttachmentTransferMode,
@@ -262,11 +277,22 @@ export function useAttachmentIntake(
         if (!owner || picker.current) return;
         const id = crypto.randomUUID();
         picker.current = id;
-        let paths: string[] | null;
+        let paths: string[] | null | "phone";
         try {
           const root = document.documentElement;
           const theme = getComputedStyle(root);
           paths = await chat.pickMacMedia(owner, id, !!policy.protection, {
+            options: t(
+              policy.protection
+                ? "cameraCapture.picker.photoFormat"
+                : "cameraCapture.picker.options",
+            ),
+            compatible: t(
+              policy.protection
+                ? "cameraCapture.picker.convertPhoto"
+                : "cameraCapture.picker.compatible",
+            ),
+            phone: t("cameraCapture.phone.library"),
             camera: t("cameraCapture.open"),
             appearance: root.classList.contains("dark") ? "dark" : "light",
             surface: theme.getPropertyValue("--popover").trim(),
@@ -284,7 +310,6 @@ export function useAttachmentIntake(
               [
                 "library",
                 "recent",
-                "options",
                 "single",
                 "clearHint",
                 "loading",
@@ -292,7 +317,6 @@ export function useAttachmentIntake(
                 "empty",
                 "cloud",
                 "local",
-                "compatible",
                 "motion",
                 "all",
                 "photos",
@@ -306,6 +330,7 @@ export function useAttachmentIntake(
         } finally {
           if (picker.current === id) picker.current = null;
         }
+        if (paths === "phone") return startPhone(true, current, policy);
         // null chooses the ordinary local dialog. An empty batch is cancellation.
         if (paths !== null) {
           let next = 0;
@@ -605,16 +630,8 @@ export function useAttachmentIntake(
     },
     phoneOpen: !!phone?.current(),
     phoneVideoAllowed: !!phone && !phone.policy.protection,
-    openPhone: () => {
-      const lease = capture();
-      if (!lease()) return;
-      const id = Symbol();
-      phoneSession.current = id;
-      setPhone({
-        current: () => id === phoneSession.current && lease(),
-        policy: snapshot(),
-      });
-    },
+    phoneLibrary: !!phone?.library,
+    openPhone: (library = false) => startPhone(library, capture(), snapshot()),
     cancelPhone,
     acceptPhone: (async (bytes, format, live) => {
       if (
@@ -624,7 +641,7 @@ export function useAttachmentIntake(
       )
         return false;
       const current = () => phone.current() && live();
-      const video = format !== "jpg";
+      const video = format !== "jpg" && format !== "png";
       try {
         return !!(await stage(
           bytes,
@@ -633,7 +650,11 @@ export function useAttachmentIntake(
           true,
           current,
           phone.policy,
-          video ? "video/" + format : "image/jpeg",
+          video
+            ? "video/" + format
+            : format === "png"
+              ? "image/png"
+              : "image/jpeg",
           video,
           true,
         ));

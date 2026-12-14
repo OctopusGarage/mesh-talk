@@ -293,7 +293,7 @@ API_AVAILABLE(macos(10.15))
 @property(nonatomic) BOOL imagesOnly;
 @property(nonatomic) NSMenuItem *compatible, *motion;
 @property(nonatomic) NSButton *send, *cancelButton, *localButton,
-    *libraryButton;
+    *libraryButton, *phoneButton;
 @property(nonatomic) MTPhotoServiceButton *service;
 @property(nonatomic) NSData *devicePhoto;
 @property(nonatomic) NSTextField *status;
@@ -360,6 +360,10 @@ static MTMediaPicker *active API_AVAILABLE(macos(10.15));
 - (BOOL)windowShouldClose:(NSWindow *)sender {
   [self cancel:nil];
   return NO;
+}
+- (void)phone:(id)sender {
+  if (self.scroll && !self.selection.count)
+    [self finish:@"phone"];
 }
 - (void)local:(id)sender {
   [self finish:@"null"];
@@ -460,7 +464,7 @@ static MTMediaPicker *active API_AVAILABLE(macos(10.15));
           pullsDown:YES];
   NSString *options = self.labels[@"options"];
   menu.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
-  [(NSPopUpButtonCell *)menu.cell setArrowPosition:NSPopUpNoArrow];
+  [(NSPopUpButtonCell *)menu.cell setArrowPosition:NSPopUpArrowAtBottom];
   CGFloat headerEnd = NSMaxX(self.filter.frame);
   if (self.imagesOnly) {
     NSTextField *hint = [NSTextField labelWithString:self.labels[@"single"]];
@@ -477,7 +481,7 @@ static MTMediaPicker *active API_AVAILABLE(macos(10.15));
   CGFloat labelWidth =
       ceil([options sizeWithAttributes:@{NSFontAttributeName : menu.font}]
                .width) +
-      42;
+      55;
   BOOL compact = labelWidth > available;
   [menu addItemWithTitle:compact ? @"" : options];
   if (@available(macOS 11, *)) {
@@ -485,7 +489,7 @@ static MTMediaPicker *active API_AVAILABLE(macos(10.15));
         [NSImage imageWithSystemSymbolName:@"slider.horizontal.3"
                   accessibilityDescription:options];
   }
-  CGFloat menuWidth = compact ? 36 : labelWidth;
+  CGFloat menuWidth = compact ? 48 : labelWidth;
   menu.frame = NSMakeRect(width - 14 - menuWidth, height - 44, menuWidth, 30);
   [menu setAccessibilityLabel:self.labels[@"options"]];
   menu.toolTip = self.labels[@"options"];
@@ -524,12 +528,28 @@ static MTMediaPicker *active API_AVAILABLE(macos(10.15));
         setFrameOrigin:NSMakePoint(NSMaxX(self.localButton.frame) + 14, 17)];
   }
   if (@available(macOS 11, *)) {
+    NSButton *phone = [self button:@"phone" action:@selector(phone:)];
+    self.phoneButton = phone;
+    phone.bordered = NO;
+    phone.contentTintColor =
+        themeColor(self.labels[@"accent"], NSColor.controlAccentColor);
+    phone.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
+    phone.toolTip = self.labels[@"phone"];
+    phone.image =
+        [NSImage imageWithSystemSymbolName:@"iphone.radiowaves.left.and.right"
+                  accessibilityDescription:self.labels[@"phone"]] ?:
+        [NSImage imageWithSystemSymbolName:@"iphone"
+                  accessibilityDescription:self.labels[@"phone"]];
+    phone.imagePosition = NSImageLeading;
+    [phone sizeToFit];
+    [phone setFrameOrigin:NSMakePoint(
+        NSMaxX((self.libraryButton ?: self.localButton).frame) + 12, 17)];
+    if (NSMaxX(phone.frame) + 130 > width) {
+      phone.imagePosition = NSImageOnly;
+      [phone setFrameSize:NSMakeSize(32, 24)];
+    }
     MTPhotoServiceButton *button = [[MTPhotoServiceButton alloc]
-        initWithFrame:NSMakeRect(
-                          NSMaxX(
-                              (self.libraryButton ?: self.localButton).frame) +
-                              8,
-                          13, 32, 32)];
+        initWithFrame:NSMakeRect(NSMaxX(phone.frame) + 8, 13, 32, 32)];
     button.image = [NSImage imageWithSystemSymbolName:@"camera"
                              accessibilityDescription:self.labels[@"camera"]];
     button.imagePosition = NSImageOnly;
@@ -608,6 +628,7 @@ static MTMediaPicker *active API_AVAILABLE(macos(10.15));
                                  12)];
   self.send.enabled = count > 0;
   self.localButton.hidden = self.libraryButton.hidden = count > 0;
+  self.phoneButton.hidden = count > 0;
   self.service.hidden =
       count > 0 || NSMaxX(self.service.frame) + 4 > NSMinX(self.send.frame);
   self.strip.hidden = !count;
@@ -1178,7 +1199,7 @@ void mesh_pick_media(void *window, const char *options, void *context,
     active = [MTMediaPicker new];
     NSDictionary *labels = config[@"labels"];
     for (NSString *key in @[
-           @"camera",     @"clearHint", @"single",  @"remove",  @"title",
+           @"phone",      @"camera",     @"clearHint", @"single",  @"remove",  @"title",
            @"compatible", @"motion",    @"recent",  @"options", @"loading",
            @"restricted", @"empty",     @"cloud",   @"all",     @"photos",
            @"videos",     @"importing", @"library", @"local",   @"cancel",

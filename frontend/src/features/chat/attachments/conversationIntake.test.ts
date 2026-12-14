@@ -1889,7 +1889,7 @@ it("does not admit video into a protected capture", async () => {
   expect(intake.cameraOpen).toBe(true);
 });
 
-function macPicker(result: Promise<string[] | null>) {
+function macPicker(result: Promise<string[] | null | "phone">) {
   vi.stubGlobal("__TAURI_INTERNALS__", {});
   vi.stubGlobal("navigator", { userAgent: "Macintosh; Mac OS X" });
   native.invoke.mockImplementation(async (command: string) =>
@@ -1909,10 +1909,10 @@ it("hands the Mac photo batch to the media pipeline in order without reopening F
   const labels = native.invoke.mock.calls.find(
     ([command]) => command === "pick_mac_media",
   )![1].labels;
-  expect(Object.keys(labels).length).toBeLessThanOrEqual(25);
+  expect(Object.keys(labels).length).toBeLessThanOrEqual(26);
   expect(labels.clearHint).toBe(i18n.t("cameraCapture.picker.clearHint"));
   expect(labels.recent).toBe(i18n.t("cameraCapture.picker.recent"));
-  expect(labels).not.toHaveProperty("phone");
+  expect(labels.phone).toBe(i18n.t("cameraCapture.phone.library"));
   expect(labels).not.toHaveProperty("connect");
   expect(native.open).not.toHaveBeenCalled();
   expect(
@@ -2111,4 +2111,21 @@ it("does not stage phone video in a protected chat", async () => {
   expect(
     native.invoke.mock.calls.some(([cmd]) => cmd === "write_camera_video"),
   ).toBe(false);
+});
+
+it("routes a Mac phone choice to the original conversation without opening a file dialog or staging a path", async () => {
+  let intake!: ReturnType<typeof useAttachmentIntake>;
+  function Probe() {
+    intake = useAttachmentIntake(i18n.t);
+    return null;
+  }
+  await act(async () => root.render(createElement(Probe)));
+  macPicker(Promise.resolve("phone"));
+  await act(async () => {
+    await intake.pickMedia();
+  });
+  expect(intake.phoneOpen).toBe(true);
+  expect(intake.phoneLibrary).toBe(true);
+  expect(native.open).not.toHaveBeenCalled();
+  expect(useChat.getState().sendFile).not.toHaveBeenCalled();
 });

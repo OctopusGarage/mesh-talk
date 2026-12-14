@@ -11,22 +11,22 @@ import {
   Video,
 } from "lucide-react";
 import { describe, PAIR_MS, IDLE_MS, signAnswer, unpack } from "./pairing";
-import { CHUNK, WINDOW, PHOTO_BYTES, type Format } from "./transfer";
+import { CHUNK, WINDOW, MAX_ITEMS, validOrder } from "./transfer";
 import {
   recordCameraClip,
-  VIDEO_BYTES,
   VIDEO_SECONDS,
   videoFormat,
 } from "../attachments/mediaRecording";
+import { photo, materialize, inspect, type Item, type Entry } from "./library";
 import "./mobile.css";
 
 const zh = /^zh|^yue/i.test(navigator.language);
 document.documentElement.lang = zh ? "zh" : "en";
 const label = (cn: string, en: string) => (zh ? cn : en);
-const code = location.hash.slice(1);
+const libraryStart = location.hash.startsWith("#library.");
+const code = location.hash.slice(libraryStart ? 9 : 1);
 history.replaceState(null, "", location.pathname);
-type Target = { name: string; allowVideo: boolean };
-type Item = { blob: Blob; format: Format };
+type Target = { name: string; allowVideo: boolean; albums?: boolean };
 const closed = label(
   "连接已结束。请在电脑上重新配对。",
   "Disconnected. Pair again on your computer.",
@@ -39,61 +39,6 @@ const invalid = label(
   "请选择 16 MiB 内的照片，或 60 秒、48 MiB 内的视频。",
   "Choose a photo up to 16 MiB or a clip up to 60 seconds and 48 MiB.",
 );
-async function photo(
-  source: HTMLVideoElement | HTMLImageElement,
-): Promise<Item> {
-  const w =
-    source instanceof HTMLVideoElement
-      ? source.videoWidth
-      : source.naturalWidth;
-  const h =
-    source instanceof HTMLVideoElement
-      ? source.videoHeight
-      : source.naturalHeight;
-  if (!w || !h) throw Error();
-  const canvas = document.createElement("canvas");
-  const scale = Math.min(1, 4096 / Math.max(w, h));
-  canvas.width = Math.round(w * scale);
-  canvas.height = Math.round(h * scale);
-  canvas.getContext("2d")!.drawImage(source, 0, 0, canvas.width, canvas.height);
-  const blob = await new Promise<Blob | null>((done) =>
-    canvas.toBlob(done, "image/jpeg", 0.91),
-  );
-  if (!blob || blob.size > PHOTO_BYTES) throw Error();
-  return { blob, format: "jpg" };
-}
-async function selected(file: File, allowVideo: boolean): Promise<Item> {
-  const url = URL.createObjectURL(file);
-  try {
-    if (
-      file.type.startsWith("image/") &&
-      file.type !== "image/svg+xml" &&
-      file.size <= PHOTO_BYTES
-    ) {
-      const image = new Image();
-      image.src = url;
-      await image.decode();
-      return await photo(image);
-    }
-    if (
-      !allowVideo ||
-      file.size > VIDEO_BYTES ||
-      !/^video\/(mp4|webm|quicktime)$/.test(file.type)
-    )
-      throw Error();
-    const media = document.createElement("video");
-    await new Promise<void>((ok, fail) => {
-      media.onloadedmetadata = () => ok();
-      media.onerror = fail;
-      media.preload = "metadata";
-      media.src = url;
-    });
-    if (!(media.duration > 0 && media.duration <= VIDEO_SECONDS)) throw Error();
-    return { blob: file, format: file.type === "video/webm" ? "webm" : "mp4" };
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-}
 export function Mobile() {
   const [phase, setPhase] = useState<
     "intro" | "pair" | "ready" | "done" | "end"
@@ -102,6 +47,19 @@ export function Mobile() {
   const [target, setTarget] = useState<Target>();
   const [error, setError] = useState("");
   const [review, setReview] = useState<Item>();
+  const [library, setLibrary] = useState(libraryStart);
+  const [entries, setEntries] = useState<Entry[]>([]);
+  const [original, setOriginal] = useState(false);
+  const [waiting, setWaiting] = useState(false);
+  const [position, setPosition] = useState("");
+  const offered = useRef<{ items: Entry[]; original: boolean } | null>(null);
+  const batch = useRef<{
+    items: Entry[];
+    order: number[];
+    cursor: number;
+    original: boolean;
+    remote: boolean;
+  } | null>(null);
   const [src, setSrc] = useState("");
   const [front, setFront] = useState(false);
   const [movie, setMovie] = useState(false);
@@ -133,9 +91,12 @@ export function Mobile() {
     pc.current?.close();
     channel.current = null;
     pc.current = null;
-    setError(pending.current ? uncertain : closed);
+    setError(pending.current || batch.current ? uncertain : closed);
     pending.current = null;
     setReview(undefined);
+    offered.current = null;
+    batch.current = null;
+    setEntries([]);
     setTarget(undefined);
     setAnswer("");
     setPhase("end");
@@ -161,7 +122,7 @@ export function Mobile() {
     return () => URL.revokeObjectURL(url);
   }, [review]);
   useEffect(() => {
-    if (phase !== "ready" || review) return;
+    if (phase !== "ready" || review || library) return;
     let live = true;
     const preview = video.current!;
     let frame: number | undefined;
@@ -221,7 +182,7 @@ export function Mobile() {
       })
       .catch(unavailable);
     return cleanup;
-  }, [front, phase, review, movie]);
+  }, [front, phase, review, movie, library]);
   async function pair() {
     if (phase !== "intro" || pc.current || ended()) return;
     setPhase("pair");
@@ -242,11 +203,13 @@ export function Mobile() {
       });
       if (ended()) return;
       // Safari can suppress host candidates until capture permission is granted.
-      const permission = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: "environment" },
-        audio: false,
-      });
-      permission.getTracks().forEach((t) => t.stop());
+      if (!libraryStart) {
+        const permission = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: "environment" },
+          audio: false,
+        });
+        permission.getTracks().forEach((t) => t.stop());
+      }
       if (ended()) return;
       peer.onconnectionstatechange = () => {
         if (peer.connectionState === "failed") end();
@@ -276,11 +239,24 @@ export function Mobile() {
                 typeof info.allowVideo !== "boolean"
               )
                 throw Error();
+              if (Boolean(info.library) !== libraryStart) throw Error();
               initialized = true;
               setTarget(info);
               setAnswer("");
               setPhase("ready");
               arm(IDLE_MS);
+              return;
+            }
+            if (event.data.startsWith("choose:")) {
+              const offer = offered.current;
+              const order = JSON.parse(event.data.slice(7));
+              if (!offer || !validOrder(order, offer.items.length))
+                throw Error();
+              offered.current = null;
+              setWaiting(false);
+              arm(IDLE_MS);
+              if (order.length)
+                await startBatch(offer.items, order, offer.original, true);
               return;
             }
             const item = pending.current;
@@ -313,15 +289,29 @@ export function Mobile() {
             setProgress(undefined);
             arm(IDLE_MS);
             if (event.data === "queued:" + id) {
+              const active = batch.current;
+              if (active && ++active.cursor < active.order.length) {
+                await sendNext();
+                return;
+              }
+              batch.current = null;
+              setPosition("");
+              setEntries([]);
               setReview(undefined);
               setPhase("done");
-            } else
+            } else {
+              if (batch.current) {
+                setEntries([]);
+                setPosition("");
+                batch.current = null;
+              }
               setError(
                 label(
-                  "未加入发送队列，请查看电脑端。",
-                  "Not queued. Check your computer.",
+                  "已停止。请先查看电脑上的聊天记录再重试。",
+                  "Stopped. Check the chat before retrying.",
                 ),
               );
+            }
           } catch {
             end();
           }
@@ -380,7 +370,97 @@ export function Mobile() {
       setBusy(false);
     }
   }
-  function submit() {
+  async function loadFiles(files: FileList | null) {
+    if (!files?.length || busy || ended()) return;
+    const limit = target?.allowVideo && target.albums ? MAX_ITEMS : 1;
+    setLibrary(true);
+    setError("");
+    setEntries([]);
+    setOriginal(false);
+    if (files.length > limit) {
+      setError(
+        label("最多选择 " + limit + " 项", "Choose up to " + limit + " items"),
+      );
+      return;
+    }
+    const selection = Array.from(files);
+    setBusy(true);
+    try {
+      const items: Entry[] = [];
+      for (const file of selection) {
+        items.push(
+          await inspect(file, !!target?.allowVideo, session.current.signal),
+        );
+        if (ended()) return;
+      }
+      setEntries(items);
+    } catch {
+      if (!ended()) setError(invalid);
+    } finally {
+      setBusy(false);
+    }
+  }
+  function offer() {
+    if (
+      !entries.length ||
+      !channel.current ||
+      offered.current ||
+      batch.current ||
+      ended()
+    )
+      return;
+    offered.current = { items: entries, original };
+    setWaiting(true);
+    setError("");
+    arm(IDLE_MS);
+    try {
+      channel.current.send(
+        "album:" +
+          JSON.stringify(
+            entries.map((e) => ({
+              ...e.preview,
+              original: original && /^image\/(jpeg|png)$/.test(e.file.type),
+            })),
+          ),
+      );
+    } catch {
+      end();
+    }
+  }
+  async function startBatch(
+    items: Entry[],
+    order: number[],
+    original: boolean,
+    remote: boolean,
+  ) {
+    if (ended() || batch.current || offered.current || !order.length) return;
+    batch.current = { items, order, cursor: 0, original, remote };
+    await sendNext();
+  }
+  async function sendNext() {
+    const active = batch.current;
+    if (!active || ended()) return;
+    setProgress(0);
+    setPosition(active.cursor + 1 + " / " + active.order.length);
+    arm(60000);
+    const index = active.order[active.cursor];
+    try {
+      const item = await materialize(active.items[index].file, active.original);
+      if (ended()) return;
+      submit(item, active.remote ? index : undefined);
+    } catch {
+      if (!ended()) {
+        end();
+        setError(
+          label(
+            "无法读取媒体。请先检查聊天记录再重新配对。",
+            "Could not read media. Check the chat before pairing again.",
+          ),
+        );
+      }
+    }
+  }
+  function submit(review: Item | undefined, index?: number) {
     if (!review || !channel.current || pending.current || ended()) return;
     pending.current = review;
     setProgress(0);
@@ -389,6 +469,7 @@ export function Mobile() {
     try {
       channel.current.send(
         JSON.stringify({
+          index,
           id: sequence.current,
           size: review.blob.size,
           format: review.format,
@@ -418,13 +499,22 @@ export function Mobile() {
       </header>
       {phase === "intro" && (
         <section>
-          <Camera size={44} />
-          <h1>{label("用手机拍摄", "Phone camera")}</h1>
+          {libraryStart ? <ImagePlus size={44} /> : <Camera size={44} />}
+          <h1>
+            {libraryStart
+              ? label("从手机选择", "From phone")
+              : label("用手机拍摄", "Phone camera")}
+          </h1>
           <p>
-            {label(
-              "仅连接自己的电脑。允许使用相机后，将下一屏的二维码对准电脑摄像头。",
-              "Pair only with your computer. Allow camera access, then show the next code to your computer camera.",
-            )}
+            {libraryStart
+              ? label(
+                  "仅连接自己的电脑。将下一屏的二维码对准电脑摄像头。只会分享你确认的内容。",
+                  "Pair only with your computer. Show the next code to its camera. Only items you confirm will be shared.",
+                )
+              : label(
+                  "仅连接自己的电脑。允许使用相机后，将下一屏的二维码对准电脑摄像头。",
+                  "Pair only with your computer. Allow camera access, then show the next code to your computer camera.",
+                )}
           </p>
           <button className="primary" disabled={!code} onClick={pair}>
             {label("开始配对", "Pair with computer")}
@@ -448,7 +538,181 @@ export function Mobile() {
           )}
         </section>
       )}
-      {phase === "ready" && (
+      {phase === "ready" && library && (
+        <section className="album">
+          {waiting || sending ? (
+            <>
+              <ImagePlus size={44} />
+              <h1>
+                {waiting
+                  ? label("请在电脑上选择", "Choose on your computer") +
+                    " · " +
+                    entries.length
+                  : label("正在传输", "Transferring") + " " + position}
+              </h1>
+              {sending && <progress value={progress} max={100} />}
+              <p role="status">
+                {waiting
+                  ? label(
+                      "仅分享了缩略图。请保持此页面打开。",
+                      "Only previews shared. Keep this page open.",
+                    )
+                  : label("请保持此页面打开。", "Keep this page open.")}
+              </p>
+              <button onClick={end}>
+                {label("取消并断开", "Cancel and disconnect")}
+              </button>
+            </>
+          ) : busy ? (
+            <p role="status">{label("正在准备预览…", "Preparing previews…")}</p>
+          ) : (
+            <>
+              {!entries.length && <ImagePlus size={44} />}
+              <h1>
+                {entries.length
+                  ? label("已选择 ", "Selected · ") + entries.length
+                  : label("手机相册", "Phone library")}
+              </h1>
+              {entries.length ? (
+                <div className="tiles">
+                  {entries.map((entry, i) => (
+                    <button
+                      key={i}
+                      aria-label={label("移除 ", "Remove ") + (i + 1)}
+                      onClick={() =>
+                        setEntries(entries.filter((e) => e !== entry))
+                      }
+                    >
+                      <img src={entry.preview.thumb} alt="" />
+                      {entry.preview.video && <Video className="clip" />}
+                      <span>
+                        <X size={16} />
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <p>
+                  {target?.allowVideo
+                    ? label(
+                        "选择最多 12 张照片或视频。确认前，内容只在手机上可见。",
+                        "Choose up to 12 photos or videos. Nothing leaves your phone until you confirm.",
+                      )
+                    : label(
+                        "此聊天仅支持单张照片。",
+                        "Choose one photo for this protected message.",
+                      )}
+                </p>
+              )}
+              {error && <p role="alert">{error}</p>}
+              {entries.length > 0 && (
+                <>
+                  {target?.allowVideo &&
+                    target.albums &&
+                    entries.some((e) =>
+                      /^image\/(jpeg|png)$/.test(e.file.type),
+                    ) && (
+                      <div className="quality">
+                        <label className="original">
+                          <input
+                            type="checkbox"
+                            checked={original}
+                            onChange={(e) => setOriginal(e.target.checked)}
+                          />
+                          {label("发送原图（JPEG、PNG）", "Original JPEG/PNG")}
+                        </label>
+                        <p>
+                          {original
+                            ? label(
+                                "保留原文件，可能包含拍摄位置。",
+                                "Original files may include location data.",
+                              )
+                            : label(
+                                "转为 JPEG，不复制原照片的定位信息。",
+                                "JPEG copies omit the original location metadata.",
+                              )}
+                        </p>
+                      </div>
+                    )}
+                  {entries.some(
+                    (e) =>
+                      !e.preview.video &&
+                      !/^image\/(jpeg|png)$/.test(e.file.type),
+                  ) && (
+                    <p className="conversion">
+                      {label(
+                        "其他格式的照片会转为静态 JPEG。",
+                        "Other photo formats are sent as still JPEGs.",
+                      )}
+                    </p>
+                  )}
+                  <button
+                    className="primary"
+                    onClick={() =>
+                      void startBatch(
+                        entries,
+                        entries.map((_, i) => i),
+                        original,
+                        false,
+                      )
+                    }
+                  >
+                    <Send />
+                    {label("发送", "Send")} ({entries.length})
+                  </button>
+                  {target?.albums && (
+                    <button
+                      className="handoff"
+                      onClick={offer}
+                      aria-label={label("在电脑上挑选", "Review on computer")}
+                    >
+                      <strong>
+                        {label("在电脑上挑选", "Review on computer")}
+                      </strong>
+                      <small>
+                        {label(
+                          "仅分享缩略图，稍后在电脑上发送",
+                          "Share previews only. Send later on your computer.",
+                        )}
+                      </small>
+                    </button>
+                  )}
+                </>
+              )}
+              <label
+                className={entries.length ? "picker link" : "picker primary"}
+              >
+                {entries.length
+                  ? label("重新选择", "Choose again")
+                  : label("打开相册", "Open library")}
+                <input
+                  type="file"
+                  aria-label={label("选择媒体", "Choose media")}
+                  multiple={target?.allowVideo && target.albums}
+                  accept={target?.allowVideo ? "image/*,video/*" : "image/*"}
+                  onChange={(e) => {
+                    void loadFiles(e.currentTarget.files);
+                    e.currentTarget.value = "";
+                  }}
+                />
+              </label>
+              {!entries.length && (
+                <button
+                  className="link"
+                  onClick={() => {
+                    setLibrary(false);
+                    setError("");
+                  }}
+                >
+                  <Camera />
+                  {label("拍摄", "Use camera")}
+                </button>
+              )}
+            </>
+          )}
+        </section>
+      )}
+      {phase === "ready" && !library && (
         <>
           <div className="screen">
             {review ? (
@@ -487,7 +751,11 @@ export function Mobile() {
                 <RotateCcw />
                 {label("重拍", "Retake")}
               </button>
-              <button className="primary" disabled={sending} onClick={submit}>
+              <button
+                className="primary"
+                disabled={sending}
+                onClick={() => submit(review)}
+              >
                 <Send />
                 {sending
                   ? progress === 100
@@ -527,20 +795,10 @@ export function Mobile() {
                     disabled={busy}
                     type="file"
                     accept={target?.allowVideo ? "image/*,video/*" : "image/*"}
-                    onChange={async (e) => {
-                      const file = e.currentTarget.files?.[0];
+                    multiple={target?.allowVideo && target.albums}
+                    onChange={(e) => {
+                      void loadFiles(e.currentTarget.files);
                       e.currentTarget.value = "";
-                      if (!file) return;
-                      setBusy(true);
-                      setError("");
-                      try {
-                        const item = await selected(file, !!target?.allowVideo);
-                        if (!ended()) setReview(item);
-                      } catch {
-                        setError(invalid);
-                      } finally {
-                        setBusy(false);
-                      }
                     }}
                   />
                 </label>
@@ -590,7 +848,9 @@ export function Mobile() {
             )}
           </p>
           <button className="primary" onClick={() => setPhase("ready")}>
-            {label("继续拍摄", "Capture more")}
+            {library
+              ? label("继续选择", "Choose more")
+              : label("继续拍摄", "Capture more")}
           </button>
         </section>
       )}

@@ -19,20 +19,31 @@ import {
   PHONE_SITE,
   verifyAnswer,
 } from "./pairing";
-import { receiver, type AcceptCapture } from "./transfer";
+import { AlbumReview } from "./AlbumReview";
+import { receiver, type AcceptCapture, type Preview } from "./transfer";
 
 export default function PhoneCaptureDialog({
+  library,
   name,
   accept,
   onClose,
   allowVideo,
 }: {
+  library: boolean;
   name: string;
   accept: AcceptCapture;
   onClose: () => void;
   allowVideo: boolean;
 }) {
   const { t } = useTranslation();
+  const [album, setAlbum] = useState<{
+    items: Preview[];
+    decide: (order: number[]) => void;
+  }>();
+  const [transfer, setTransfer] = useState<{
+    current: number;
+    total: number;
+  }>();
   const [attempt, retry] = useState(0);
   const [code, setCode] = useState("");
   const [phase, setPhase] = useState<
@@ -70,6 +81,8 @@ export default function PhoneCaptureDialog({
       clearTimeout(timer);
       stopCamera();
       pc?.close();
+      setAlbum(undefined);
+      setTransfer(undefined);
       if (reason) {
         setPhase(reason);
         setCode("");
@@ -100,6 +113,8 @@ export default function PhoneCaptureDialog({
       channel.onerror = () => end("failed");
       channel.onopen = () => {
         if (!live()) return end("expired");
+        // A remote close may dispatch error before close after pairing.
+        channel.onerror = () => end("closed");
         stopCamera();
         setCode("");
         setPhase("connected");
@@ -107,15 +122,43 @@ export default function PhoneCaptureDialog({
         const receive = receiver(
           allowVideo,
           (bytes, format, current) => handler.current(bytes, format, current),
-          (msg) => channel.send(msg),
+          (msg) => {
+            if (!live()) return end("expired");
+            arm(IDLE_MS);
+            try {
+              channel.send(msg);
+            } catch {
+              end("failed");
+            }
+          },
           live,
+          (items, choose) =>
+            setAlbum({
+              items,
+              decide: (order) => {
+                if (!live()) return end("expired");
+                setAlbum(undefined);
+                if (order.length)
+                  setTransfer({ current: 1, total: order.length });
+                choose(order);
+              },
+            }),
+          (current, total) =>
+            setTransfer(total ? { current, total } : undefined),
         );
         channel.onmessage = (e) => {
           if (!live()) return end("expired");
           arm(IDLE_MS);
           void receive(e.data).catch(() => end("failed"));
         };
-        channel.send(JSON.stringify({ name: name.slice(0, 128), allowVideo }));
+        channel.send(
+          JSON.stringify({
+            name: name.slice(0, 128),
+            allowVideo,
+            library,
+            albums: true,
+          }),
+        );
       };
       const devices = await navigator.mediaDevices.enumerateDevices();
       if (!live()) return;
@@ -140,7 +183,9 @@ export default function PhoneCaptureDialog({
       await video.play();
       const offer = await describe(peer, await peer.createOffer(), signal);
       if (!live()) return;
-      setCode(PHONE_SITE + "#" + secret + "." + offer);
+      setCode(
+        PHONE_SITE + (library ? "#library." : "#") + secret + "." + offer,
+      );
       setPhase("scan");
       const canvas = document.createElement("canvas");
       const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
@@ -181,7 +226,7 @@ export default function PhoneCaptureDialog({
       off();
       end();
     };
-  }, [attempt, allowVideo, name]);
+  }, [attempt, allowVideo, name, library]);
   const close = () => {
     terminate.current();
     onClose();
@@ -201,7 +246,11 @@ export default function PhoneCaptureDialog({
       >
         <DialogTitle className="flex items-center gap-2">
           <Smartphone className="size-5 text-primary" />
-          {t("cameraCapture.phone.open")}
+          {t(
+            library
+              ? "cameraCapture.phone.library"
+              : "cameraCapture.phone.open",
+          )}
         </DialogTitle>
         <DialogDescription className="break-words">
           {t("cameraCapture.phone.to", { name })}
@@ -214,7 +263,8 @@ export default function PhoneCaptureDialog({
             className="mx-auto h-auto w-full max-w-[336px] rounded-xl"
           />
         )}
-        {phase === "connected" && (
+        {album && <AlbumReview {...album} />}
+        {phase === "connected" && !album && !transfer && (
           <Check className="mx-auto size-14 rounded-full bg-primary/10 p-3 text-primary" />
         )}
         {(phase === "starting" || phase === "connecting") && (
@@ -231,27 +281,36 @@ export default function PhoneCaptureDialog({
                 : "hidden"
             }
           />
-          <p
-            role="status"
-            className="text-sm leading-relaxed text-muted-foreground"
-          >
-            {t("cameraCapture.phone." + phase)}
-          </p>
-        </div>
-        <div className="flex justify-end gap-2">
-          <Button variant="outline" onClick={close}>
-            {t(
-              phase === "connected"
-                ? "cameraCapture.phone.disconnect"
-                : "common.cancel",
-            )}
-          </Button>
-          {failed && (
-            <Button onClick={() => retry((v) => v + 1)}>
-              {t("cameraCapture.retry")}
-            </Button>
+          {!album && (
+            <p
+              role="status"
+              className="text-sm leading-relaxed text-muted-foreground"
+            >
+              {transfer
+                ? t("cameraCapture.phone.progress", transfer)
+                : t(
+                    "cameraCapture.phone." +
+                      (library && phase === "connected" ? "choose" : phase),
+                  )}
+            </p>
           )}
         </div>
+        {!album && (
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={close}>
+              {t(
+                phase === "connected"
+                  ? "cameraCapture.phone.disconnect"
+                  : "common.cancel",
+              )}
+            </Button>
+            {failed && (
+              <Button onClick={() => retry((v) => v + 1)}>
+                {t("cameraCapture.retry")}
+              </Button>
+            )}
+          </div>
+        )}
       </DialogContent>
     </Dialog>
   );
