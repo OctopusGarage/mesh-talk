@@ -1,11 +1,12 @@
-import { phoneAnnouncement } from "./recipient.js";
+import { phoneAnnouncement, gatewayChallenge } from "./recipient.js";
 import { loadDevice, saveBinding, savedBinding } from "./device.js";
 
 import { bytes, utf8, join } from "./wire.js";
 
-export async function enroll(text) {
+export async function enroll(text, verified) {
   const invitation = JSON.parse(text);
   const gateway = new URL(invitation.gateway);
+  if (gateway.protocol === "http:") throw Error("HTTPS required");
   if (
     invitation.version !== 1 ||
     gateway.protocol !== "https:" ||
@@ -24,6 +25,9 @@ export async function enroll(text) {
   }
   const sourceEd = bytes(invitation.source.ed25519_pub, 32);
   const sourceX = bytes(invitation.source.x25519_pub, 32);
+  // Only a random challenge is sent before verifying the invited desktop.
+  await gatewayChallenge(invitation);
+  verified();
   const code = Uint8Array.from(invitation.code.match(/../g), (b) =>
     parseInt(b, 16),
   );

@@ -1,3 +1,4 @@
+import { contact, identityReply } from "./connection.js";
 // Every operation is explicitly directed to the selected post office.
 import { hex, unhex, utf8, verify } from "./wire.js";
 
@@ -5,7 +6,7 @@ async function request(office, action, body) {
   const url = new URL(office.url);
   if (url.protocol !== "https:" || url.href !== url.origin + "/")
     throw Error("Enter an HTTPS origin for the post office");
-  const response = await fetch(new URL("/v1/" + action, url), {
+  const response = await contact(new URL("/v1/" + action, url), {
     method: "POST",
     cache: "no-store",
     credentials: "omit",
@@ -15,6 +16,7 @@ async function request(office, action, body) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
+  if (action === "identity") return identityReply(response);
   if (!response.ok)
     throw Error(
       response.status === 507

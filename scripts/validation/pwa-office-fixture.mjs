@@ -92,6 +92,20 @@ export async function verifyOffice(page, origin, tls, listen, native) {
       body: JSON.stringify(grant),
     });
     assert.equal(enroll.status, 200);
+    // Simulate an unreadable endpoint without sending any grant material.
+    const unavailable = await listen(
+      createServer(tls, (req, res) => req.socket.destroy()),
+    );
+    await page.locator("#office-url").fill(unavailable);
+    await page.locator("#office-key").fill(key);
+    await page
+      .getByText("Verify and save post office", { exact: true })
+      .click();
+    await page.locator("#office-guide a").waitFor();
+    assert.equal(
+      await page.locator("#office-guide a").getAttribute("href"),
+      unavailable + "/",
+    );
     await page.locator("#office-url").fill(office);
     await page.locator("#office-key").fill(key);
     await page
@@ -100,6 +114,7 @@ export async function verifyOffice(page, origin, tls, listen, native) {
     await page
       .getByText("Verified post office at " + office, { exact: true })
       .waitFor();
+    assert.equal(await page.locator("#office-guide").isVisible(), false);
     await page.locator("#use-office").click();
     await page
       .locator("#message-text")

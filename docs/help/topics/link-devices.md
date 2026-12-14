@@ -144,6 +144,22 @@ specific to the browser and site where you linked them.
 2. Scan it with the phone camera. Check that the site and computer address are yours. Tap **Link this phone** within two minutes. If the invitation expires or confirmation is lost, go back on the computer and generate another code.
 3. Reopen Mesh Talk in the same browser. For a separate Home Screen installation, install first and open the icon. Choose **Use an invitation instead** and paste the full scanned link there. Clearing site storage removes this phone's local keys.
 
+### If the phone cannot connect
+
+After you confirm the computer address, the phone first checks HTTPS and
+verifies the computer's signature on a random challenge. A failed check sends
+no enrollment request. **Retry connection** repeats the check for a scanned
+invitation. Scan a new code if two minutes have passed. If confirmation was
+lost after submission, use a fresh invitation.
+
+If the browser cannot reach the node, open the address in **Check the
+connection**. The link contains only the node origin. A certificate warning
+and an unreachable address need different fixes. Expand the certificate
+instructions only if the browser reports a warning. Select the correct OS
+if the browser guessed incorrectly. A visible status such as 404 without
+a warning points to the web service or allowed PWA origin. If the node
+signature differs, stop and verify the computer or office key separately.
+
 ### Configure a desktop gateway for the preview
 
 Use a stable HTTPS app origin with the PWA at `/mesh-talk/pwa/`. Forward a separate HTTPS gateway origin with a phone-trusted certificate to the computer's loopback port. Set the following environment variables for the desktop app before launching it.

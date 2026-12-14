@@ -1,3 +1,4 @@
+import { connectionGuide, ConnectionProblem } from "./connection.js";
 import {
   deliverPending,
   queueText,
@@ -15,6 +16,8 @@ import { deviceId, loadDevice, savedBinding } from "./device.js";
 let scan = location.hash;
 if (scan) history.replaceState(null, "", location.pathname + location.search);
 function scannedInvitation(fragment) {
+  if (/^#link=(?:[a-f0-9]+\.){4}http:\/\//.test(fragment))
+    throw Error("HTTPS required");
   const fields =
     /^#link=([0-9a-f]{32})\.([0-9a-f]{64})\.([0-9a-f]{64})\.([0-9a-f]{64})\.(https:\/\/[^/?#&]+)(?:&to=([a-f0-9]{32}))?$/.exec(
       fragment,
@@ -108,6 +111,13 @@ function show(next) {
   $("office-settings").hidden = !chatting;
   if (!chatting) $("office-settings").open = false;
   $("recipient-status").textContent = "";
+  if (next !== "link") {
+    scanned = undefined;
+    displayScan();
+    $("pair-guide").hidden = true;
+    $("link").classList.remove("diagnosing");
+    $("invitation").value = "";
+  }
   if (chatting) {
     connection();
     schedule();
@@ -132,6 +142,15 @@ function describe(error, office = false) {
       "Can't reach your computer. Check its connection and try again.",
       "无法连接电脑，请检查网络及电脑端是否在线。",
     );
+  if (!zh && reason === "HTTPS required")
+    return "This invitation uses HTTP. Enable HTTPS on the computer and create a new code.";
+  if (error instanceof ConnectionProblem)
+    return error.status
+      ? t("HTTPS responded", "已收到 HTTPS 响应") + " · " + error.status
+      : t(
+          "Cannot reach the selected node over HTTPS.",
+          "无法通过 HTTPS 连接所选节点。",
+        );
   if (!zh) return reason;
   return (
     {
@@ -139,6 +158,8 @@ function describe(error, office = false) {
       "Enter an HTTPS origin for the post office":
         "请输入邮局的 HTTPS 地址，不要包含路径。",
       "Verify the post office first": "请先验证邮局。",
+      "HTTPS required":
+        "此邀请使用 HTTP，请先在电脑端配置 HTTPS，再生成二维码。",
       "Gateway identity changed": "电脑身份已变化，请核实后重新配对。",
       "Device unavailable through this gateway":
         "找不到该设备，请检查设备 ID 和电脑上的 /peers 列表。",
@@ -244,6 +265,7 @@ function displayScan() {
   $("scan-host").hidden = !scanned;
   $("scan-guide").hidden = manual.hidden = !!scanned;
   linkButton.hidden = !scanned && !manual.open;
+  if (!scanned) linkButton.textContent = t("Link this phone", "连接此设备");
   $("scan-host").textContent = scanned
     ? t("Only link your own computer at ", "请确认这是你自己的电脑 ") +
       scanned.gateway
@@ -254,7 +276,11 @@ pair.addEventListener("submit", async (event) => {
   event.preventDefault();
   const button = pair.querySelector("button");
   if (!deviceReady || button.disabled) return;
+  const pending = scanned;
   const target = scanned?.target;
+  $("pair-guide").hidden = true;
+  $("link").classList.remove("diagnosing");
+  linkButton.textContent = t("Link this phone", "连接此设备");
   let invitation = scanned
     ? JSON.stringify(scanned)
     : $("invitation").value.trim();
@@ -272,8 +298,17 @@ pair.addEventListener("submit", async (event) => {
       message.textContent = "";
       return;
     }
+    message.textContent = t(
+      "Checking HTTPS and computer identity…",
+      "正在检查 HTTPS 和电脑身份…",
+    );
+    await enroll(invitation, () => {
+      message.textContent = t(
+        "Computer verified. Linking…",
+        "电脑身份已验证，正在连接…",
+      );
+    });
     displayScan();
-    await enroll(invitation);
     message.textContent = "";
     bind(await savedBinding());
     if (target) {
@@ -281,6 +316,30 @@ pair.addEventListener("submit", async (event) => {
       $("recipient").requestSubmit();
     }
   } catch (error) {
+    if (error instanceof ConnectionProblem) {
+      scanned = pending;
+      displayScan();
+      if (scanned) linkButton.textContent = t("Retry connection", "重试连接");
+      $("link").classList.add("diagnosing");
+      message.textContent = error.status
+        ? t("Pairing paused.", "暂时无法连接。")
+        : t(
+            "Could not reach the desktop gateway over HTTPS. The cause is unknown.",
+            "HTTPS 连接失败，请检查以下设置。",
+          );
+      connectionGuide($("pair-guide"), error, t);
+      if (scanned) {
+        const hint = document.createElement("p");
+        hint.textContent = t(
+          "If two minutes have passed, generate a new code on the computer and scan it again.",
+          "如果已超过两分钟，请在电脑重新生成二维码并扫码。",
+        );
+        $("pair-guide").append(hint);
+      }
+      $("link").scrollTop = 0;
+      return;
+    }
+    displayScan();
     message.textContent =
       t("Pairing failed. ", "连接失败。") +
       (error instanceof SyntaxError || error instanceof TypeError
@@ -542,6 +601,7 @@ function route(office) {
 $("use-office").onclick = () => route(selectedOffice);
 $("use-desktop").onclick = () => route(undefined);
 function showOffices(list, office) {
+  $("office-guide").hidden = true;
   selectedOffice = office;
   $("use-office").hidden = false;
   $("use-office").textContent =
@@ -565,13 +625,33 @@ document
   .addEventListener("submit", async (event) => {
     event.preventDefault();
     const office = { url: urlField.value.trim(), key: keyField.value.trim() };
+    const guide = $("office-guide");
+    guide.hidden = true;
+    const submit = event.currentTarget.querySelector("button");
+    officePicker.disabled =
+      submit.disabled =
+      urlField.readOnly =
+      keyField.readOnly =
+        true;
     try {
       await checkOffice(office);
       await selectOffice(office);
       officeStatus.textContent =
         t("Verified post office at ", "已验证邮局 ") + office.url;
     } catch (error) {
-      officeStatus.textContent = describe(error, true);
+      if (error instanceof ConnectionProblem) {
+        officeStatus.textContent = t(
+          "Post office verification failed.",
+          "邮局验证未完成。",
+        );
+        connectionGuide(guide, error, t);
+      } else officeStatus.textContent = describe(error, true);
+    } finally {
+      officePicker.disabled =
+        submit.disabled =
+        urlField.readOnly =
+        keyField.readOnly =
+          false;
     }
   });
 for (const action of ["grant-info", "deposit", "pull-mail"]) {

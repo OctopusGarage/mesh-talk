@@ -1,3 +1,4 @@
+import { contact, identityReply } from "./connection.js";
 import { loadDevice, savedBinding } from "./device.js";
 import { bytes, utf8, join, hex, unhex, fingerprint, verify } from "./wire.js";
 
@@ -94,7 +95,7 @@ export async function verifyRecipient(record, expected) {
 }
 
 async function post(gateway, path, body) {
-  const response = await fetch(new URL(path, gateway), {
+  const response = await contact(new URL(path, gateway), {
     method: "POST",
     redirect: "error",
     credentials: "omit",
@@ -104,15 +105,14 @@ async function post(gateway, path, body) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
+  if (path === "/v1/challenge") return identityReply(response);
   if (response.status === 404)
     throw new Error("Device unavailable through this gateway");
   if (!response.ok) throw new Error("Gateway declined the request");
   return response.json();
 }
 
-async function authorized(domain, payload) {
-  const binding = await savedBinding();
-  if (!binding) throw new Error("Link this phone first");
+export async function gatewayChallenge(binding) {
   const gatewayKey = bytes(binding.source.ed25519_pub, 32);
   const client = crypto.getRandomValues(new Uint8Array(32));
   const challenge = await post(binding.gateway, "/v1/challenge", [...client]);
@@ -126,6 +126,13 @@ async function authorized(domain, payload) {
   ) {
     throw new Error("Gateway identity changed");
   }
+  return { nonce, gatewayKey };
+}
+
+async function authorized(domain, payload) {
+  const binding = await savedBinding();
+  if (!binding) throw new Error("Link this phone first");
+  const { nonce, gatewayKey } = await gatewayChallenge(binding);
   const device = await loadDevice();
   const signature = await crypto.subtle.sign(
     "Ed25519",

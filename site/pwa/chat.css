@@ -464,3 +464,36 @@ li:not(.own) small {
   color: var(--accent);
   font-weight: 600;
 }
+.diagnosing .art,
+.diagnosing #scan-guide {
+  display: none;
+}
+.connection-guide {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 16px;
+  font-size: 0.94rem;
+  line-height: 1.5;
+}
+.connection-guide a {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  overflow-wrap: anywhere;
+  color: var(--accent);
+  font-weight: 600;
+}
+.connection-guide p:last-child {
+  margin-bottom: 0;
+}
+
+.connection-guide select {
+  height: 44px;
+  width: 100%;
+  min-height: 44px;
+  font-size: 1rem;
+}
+.diagnosing {
+  padding-top: 16px;
+}

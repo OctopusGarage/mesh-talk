@@ -255,10 +255,23 @@ try {
   }
   let upstreamPort;
   let httpUnavailable = false;
+  let challengeStatus = 0;
+  let enrollRequests = 0;
   const alteredReplies = new Map();
   let loseNextConfirmation = true;
   const gateway = await listen(
     createServer(tls, (req, res) => {
+      if (req.method === "POST" && req.url === "/v1/enroll") enrollRequests++;
+      if (
+        req.method === "POST" &&
+        req.url === "/v1/challenge" &&
+        challengeStatus
+      ) {
+        res
+          .writeHead(challengeStatus, { "Access-Control-Allow-Origin": origin })
+          .end();
+        return;
+      }
       if (httpUnavailable) {
         req.socket.destroy();
         return;
@@ -274,6 +287,7 @@ try {
         async (reply) => {
           if (
             loseNextConfirmation &&
+            req.url === "/v1/enroll" &&
             req.method === "POST" &&
             reply.statusCode === 200
           ) {
@@ -342,6 +356,9 @@ try {
   const invitation = await invite();
   const context = await browser.newContext({
     ...contextOptions,
+    userAgent: useWebKit
+      ? "Mozilla/5.0 (iPad; CPU OS 18_5 like Mac OS X) AppleWebKit/605.1.15"
+      : "Mozilla/5.0 (Linux; Android 14) Chrome/140.0 Mobile",
     viewport: { width: 390, height: 844 },
     isMobile: true,
     hasTouch: true,
@@ -375,6 +392,16 @@ try {
     .waitFor();
   assert.equal(loseNextConfirmation, true);
   httpUnavailable = false;
+  assert.equal(enrollRequests, 0);
+  alteredReplies.set("/v1/challenge", (result) => ({
+    ...result,
+    signature: "00".repeat(64),
+  }));
+  await submit(invitation);
+  await page.getByText(/Pairing failed.*Gateway identity changed/).waitFor();
+  assert.equal(enrollRequests, 0);
+  assert.equal(await page.locator("#pair-guide").isVisible(), false);
+  alteredReplies.delete("/v1/challenge");
   const wrong = JSON.parse(invitation);
   wrong.code = "0".repeat(32);
   await submit(JSON.stringify(wrong));
@@ -442,6 +469,34 @@ try {
   assert.ok((await page.locator("#scan-host").innerText()).includes(gateway));
   assert.equal(await page.locator("#invitation").inputValue(), "");
   await capture("confirm");
+  const before = enrollRequests;
+  httpUnavailable = true;
+  await page.locator("#pair button").click();
+  const guide = page.locator("#pair-guide");
+  await guide.waitFor();
+  assert.equal(await guide.locator("a").getAttribute("href"), gateway + "/");
+  assert.ok(!(await guide.innerText()).includes(code));
+  await guide.locator("summary").click();
+  assert.equal(
+    await guide.locator("select").inputValue(),
+    useWebKit ? "ios" : "android",
+  );
+  await guide.locator("select").selectOption("ios");
+  await guide.getByText(/Certificate Trust Settings/).waitFor();
+  await capture("certificate");
+  await guide.locator("select").selectOption("android");
+  await guide.getByText(/Trusted credentials/).waitFor();
+  httpUnavailable = false;
+  challengeStatus = 200;
+  await page.locator("#pair button").click();
+  await guide.getByText(/HTTPS responded.*200/).waitFor();
+  assert.equal(await guide.locator("select").count(), 0);
+  challengeStatus = 429;
+  await page.locator("#pair button").click();
+  await guide.getByText(/HTTPS responded.*429/).waitFor();
+  assert.equal(await guide.locator("select").count(), 0);
+  assert.equal(enrollRequests, before);
+  challengeStatus = 0;
   await page.locator("#pair button").click();
   const linked = page.getByText("Linked via " + gateway, { exact: true });
   await page.locator("#compose:visible").waitFor();
