@@ -2809,6 +2809,7 @@
       "paths": [
         "frontend/src/features/chat/ChannelMetadataSettings.tsx",
         "frontend/src/features/chat/ChannelMetadataSettings.test.ts",
+        "frontend/e2e/message-lifecycle.spec.ts",
         "frontend/src/features/chat/RecallMode.tsx",
         "frontend/src/features/chat/RecallMode.test.ts",
         "frontend/src/features/chat/ChannelAnnouncement.tsx",
@@ -3710,7 +3711,6 @@
     {
       "id": "frontend-chat-shell-acceptance",
       "paths": [
-        "frontend/e2e/message-lifecycle.spec.ts",
         "frontend/src/features/chat/ChatApp.tsx",
         "frontend/e2e/touch-targets.spec.ts"
       ],
