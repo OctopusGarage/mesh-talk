@@ -95,3 +95,37 @@ it("round trips optional titles through editing in both post formats", () => {
     expect(titledText("Original", "", markdown)).toBe("Original");
   }
 });
+
+it("preserves ordered and unordered Markdown boundaries and renders inline code and underscore emphasis", () => {
+  const packed = packForumBody(
+    "1. First\n2. `code`\n- _note_\n[invalid](relative)",
+    true,
+    [],
+  );
+  const div = document.createElement("div");
+  div.innerHTML = renderToStaticMarkup(
+    createElement(ForumBody, { body: packed.body, markdown: true }),
+  );
+  expect(div.querySelectorAll("ol li")).toHaveLength(2);
+  expect(div.querySelector("ol code")?.textContent).toBe("code");
+  expect(div.querySelector("ul em")?.textContent).toBe("note");
+  expect(div.querySelector("button")).toBeNull();
+});
+
+it("rejects incomplete, excessive and oversized manifests without discarding legacy text", () => {
+  const digest = "a".repeat(64);
+  for (const manifest of [
+    "bad",
+    digest + " 196609\n\nbody",
+    Array(3)
+      .fill(digest + " 2")
+      .join("\n") + "\n\nbody",
+  ]) {
+    const body = prefix + manifest;
+    expect(unpackForumBody(body, [], true)).toEqual({
+      text: body,
+      markdown: false,
+      images: [],
+    });
+  }
+});
