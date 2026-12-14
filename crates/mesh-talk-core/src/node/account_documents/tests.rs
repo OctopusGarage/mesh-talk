@@ -129,7 +129,7 @@ fn call_history_checkpoint_reopens_and_completion_replaces_one_peer_row() {
     );
 }
 
-pub(super) fn node(path: &std::path::Path, account: &Account) -> std::sync::Arc<Node> {
+pub(in crate::node) fn node(path: &std::path::Path, account: &Account) -> std::sync::Arc<Node> {
     node_with_identity(path, account, DeviceIdentity::generate())
 }
 pub(super) fn node_with_identity(
@@ -3766,6 +3766,7 @@ async fn policy_off_on_while_payload_is_inflight_denies_document_commit() {
             AccountHistoryFrame::DocumentsComplete {
                 body: serde_json::to_vec(&wire::DocumentComplete {
                     call_history: true,
+                    recall_agreement: false,
                     enabled: true,
                     domain: AccountDocumentDomain::Draft,
                     next: None,
@@ -3884,7 +3885,7 @@ async fn private_dm_reaction_catches_up_through_a_third_certified_device() {
     );
 }
 
-async fn pull_document_cycle(
+pub(in crate::node) async fn pull_document_cycle(
     from: &std::sync::Arc<Node>,
     to: &std::sync::Arc<Node>,
     account: &Account,

@@ -1345,7 +1345,12 @@ without waiting for repair. Silent relay data loss is discovered by the fixed
 five-minute fallback, rather than a ten-second full reconciliation cycle.
 A signed file decision wakes delivery on commit. The sender checks a parked
 consent hold once per file-change generation and retries a query-only peer after
-30 seconds. No hold retains a socket, payload or
+30 seconds. A PlainTcp offer can reach the peer before it opens the manifest.
+If the signed query returns no control and the fallback first records Pending
+for that active destination, allow one recheck after 500 ms on the existing
+delivery loop. Subsequent Pending replies, signed decisions and legacy reconnects
+keep the normal interval. Only Accepted permits payload transfer.
+No hold retains a socket, payload or
 permission grant, renews itself on observation, or confirms recipient delivery.
 
 Private and group file sends can deposit recipient-encrypted chunk wrappers in
@@ -3923,6 +3928,15 @@ sync channels, and successful final file custody proofs return their fully
 consumed channel to the pool. Production inbound and
 outbound sockets use `TCP_NODELAY` and best-effort TCP keepalive; application
 deadlines remain authoritative for liveness.
+
+Outbound TCP admission queues incoming mailbox drains and encrypted downloads
+that fit one storage batch separately from other dials. Only the head of each
+FIFO waits on the shared socket permits. The two-second capacity deadline
+includes queueing. The turn ends on admission, cancellation or timeout, while
+the socket retains both permits for its full lifetime. Neither queue reserves
+capacity while idle. The throttled timeout total includes a receive subtotal.
+Local capacity failures leave relay health unchanged and the operation's
+existing retry schedule remains responsible for progress.
 
 Authentication admission is separate from reusable sessions. Concurrent fresh
 handshakes for the same full peer identity, canonical candidate endpoint and

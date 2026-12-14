@@ -1731,3 +1731,38 @@ it.each([true, false])(
     ).toBeUndefined();
   },
 );
+
+it.each([true, false])(
+  "keeps the historical grant through a late acknowledgement (recalled=%s)",
+  (recalled) => {
+    const stale = { ...row("event-a", "client"), text: "private body" };
+    const current = {
+      ...row("event-a"),
+      unlimitedRecall: true,
+      recalled,
+      text: recalled ? "" : stale.text,
+    };
+    const state = {
+      ...emptyConversationCache(),
+      messages: { [key]: [current] },
+      intents: {
+        client: {
+          conversation,
+          message: stale,
+          payload: { kind: "text" as const, text: stale.text, replyTo: null },
+        },
+      },
+    };
+    const completed = completeSendIntentState(
+      state,
+      conversation,
+      "client",
+      stale,
+    );
+    expect(completed.messages?.[key][0].unlimitedRecall).toBe(true);
+    if (recalled) {
+      expect(completed.messages?.[key]).toEqual([current]);
+      expect(completed.intents?.client).toBeUndefined();
+    }
+  },
+);

@@ -1349,7 +1349,7 @@ mod tests {
         };
         assert_eq!(
             policy(),
-            serde_json::json!({ "global_auto": false, "contact_auto": null })
+            serde_json::json!({ "global_auto": false, "video_auto": true, "contact_auto": null })
         );
         assert_eq!(
             invoke_auth(
@@ -1393,6 +1393,14 @@ mod tests {
             serde_json::json!({ "auto": true }),
         )
         .unwrap();
+        assert_eq!(policy()["global_auto"], true);
+        invoke_auth(
+            &fixture.webview,
+            "set_attachment_global_auto",
+            serde_json::json!({ "auto": false, "video": true }),
+        )
+        .unwrap();
+        assert_eq!(policy()["video_auto"], false);
         assert_eq!(policy()["global_auto"], true);
         invoke_auth(
             &fixture.webview,

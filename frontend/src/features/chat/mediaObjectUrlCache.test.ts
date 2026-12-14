@@ -190,3 +190,14 @@ it("keeps a shared pending read admitted when only one consumer leaves", async (
   expect(read).toHaveBeenCalledOnce();
   second.release();
 });
+
+it("clears only idle previews without interrupting playback", async () => {
+  const active = cache.acquire("video", async () => blob(), current);
+  const idle = cache.acquire("photo", async () => blob(), current);
+  await Promise.all([active.result, idle.result]);
+  idle.release();
+  cache.clearIdle();
+  expect(cache.peek("video")).toBe(await active.result);
+  expect(revokeUrl).toHaveBeenCalledExactlyOnceWith(await idle.result);
+  active.release();
+});

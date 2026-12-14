@@ -45,9 +45,13 @@ it("releases video readers and restores download on codec failure", async () => 
   expect(video.src).toContain("token");
   expect(video.preload).toBe("metadata");
   await act(async () => video.dispatchEvent(new Event("error")));
-  expect(host.textContent).toBe("download");
+  expect(host.textContent).toContain("download");
+  mocks.openVideoReader.mockResolvedValueOnce("second");
+  await act(async () => host.querySelector("button")!.click());
+  expect(host.querySelector("video")?.src).toContain("second");
   await close();
-  expect(mocks.closeVideoReader).toHaveBeenCalledExactlyOnceWith("token");
+  expect(mocks.closeVideoReader).toHaveBeenCalledWith("token");
+  expect(mocks.closeVideoReader).toHaveBeenCalledWith("second");
 });
 it("retires a late capability after withdrawal", async () => {
   let finish!: (value: string) => void;
@@ -125,7 +129,7 @@ it("opens only visible clips, keeps playing offscreen and releases after pause",
   });
   expect(playing).toHaveBeenLastCalledWith(false);
   expect(mocks.closeVideoReader).toHaveBeenCalledExactlyOnceWith("visible");
-  expect(host.textContent).toBe("download");
+  expect(host.textContent).toContain("download");
   await close();
   expect(disconnect).toHaveBeenCalledOnce();
 });
@@ -137,7 +141,7 @@ it("releases an unavailable video reader after activation fails", async () => {
   await act(async () => {
     host.querySelector("video")!.dispatchEvent(new Event("play"));
   });
-  expect(host.textContent).toBe("download");
+  expect(host.textContent).toContain("download");
   expect(mocks.closeVideoReader).toHaveBeenCalledExactlyOnceWith("revoked");
   await close();
 });
@@ -154,7 +158,7 @@ it("revokes unreadable thumbnails and restores the file controls", async () => {
   await act(async () => {
     host.querySelector("img")!.dispatchEvent(new Event("error"));
   });
-  expect(host.textContent).toBe("download");
+  expect(host.textContent).toContain("download");
   expect(playing).toHaveBeenCalledWith(false);
   expect(revoke).toHaveBeenCalledExactlyOnceWith("blob:bad");
   await close();
@@ -173,4 +177,24 @@ it("ignores reader failures after the file has left the conversation", async () 
   expect(host.childElementCount).toBe(0);
   expect(mocks.activateVideoReader).not.toHaveBeenCalled();
   expect(mocks.closeVideoReader).not.toHaveBeenCalled();
+});
+
+it("ignores a late activation failure after retry replaced the reader", async () => {
+  let rejectActivation!: (reason: Error) => void;
+  const pending = new Promise<void>((_, reject) => {
+    rejectActivation = reject;
+  });
+  mocks.openVideoReader
+    .mockResolvedValueOnce("old")
+    .mockResolvedValueOnce("new");
+  mocks.activateVideoReader.mockReturnValueOnce(pending);
+  const { host, close } = await mount(true);
+  const first = host.querySelector("video")!;
+  await act(async () => first.dispatchEvent(new Event("play")));
+  await act(async () => first.dispatchEvent(new Event("error")));
+  await act(async () => host.querySelector("button")!.click());
+  await act(async () => rejectActivation(new Error("released")));
+  expect(host.querySelector("video")?.src).toContain("new");
+  expect(mocks.closeVideoReader).toHaveBeenCalledExactlyOnceWith("old");
+  await close();
 });

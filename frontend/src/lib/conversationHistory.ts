@@ -3,7 +3,7 @@
 // unit-testable in the node test environment, mirroring lib/mentions.
 import type { ChatMessage } from "@/store/chat";
 import { messageSegments } from "@/lib/mentions";
-import { isImage, isVideo } from "@/lib/mediaTypes";
+import { chatMediaKind } from "@/lib/mediaTypes";
 import { messageSticker } from "./messagePresentation";
 import type { PackCatalogEntry } from "@/store/packs";
 
@@ -16,7 +16,7 @@ export function hasLink(text: string): boolean {
 
 /**
  * Which history tab a message belongs to (besides "All", which holds everything):
- * - "media": an image/video file message
+ * - "media": a chat photo or video
  * - "files": any other file message
  * - "links": a text message containing a URL
  * - "other": plain text with no link and no file
@@ -24,7 +24,7 @@ export function hasLink(text: string): boolean {
  */
 export function categorize(m: ChatMessage): HistoryCategory {
   if (m.file) {
-    return isImage(m.file.name) || isVideo(m.file.name) ? "media" : "files";
+    return chatMediaKind(m.file) ? "media" : "files";
   }
   return hasLink(m.text) ? "links" : "other";
 }

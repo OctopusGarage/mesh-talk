@@ -36,6 +36,7 @@ import {
   Video,
   Mic,
   ImagePlus,
+  Images,
   Plus,
   Check,
   Timer,
@@ -43,6 +44,7 @@ import {
   Shield,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { isMacOverlay } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import { ease, useMotionOK } from "@/lib/motion";
 import { ReplyPreview } from "./ReplyPreview";
@@ -177,6 +179,7 @@ export function Composer({
   prefill,
   onSendSticker,
   onImage,
+  onPhotoLibrary,
   expiryDurationMs = null,
   onExpiryDurationChange,
 }: {
@@ -228,6 +231,7 @@ export function Composer({
   /** Pick + send an image/video via the NATIVE file dialog (reliable in the webview;
    * a JS `<input type=file>` is flaky in WKWebView). Paste/screenshot still use bytes. */
   onImage?: () => void;
+  onPhotoLibrary?: () => void;
   expiryDurationMs?: number | null;
   onExpiryDurationChange?: (durationMs: number | null) => void;
 }) {
@@ -1002,7 +1006,7 @@ export function Composer({
               </PopoverTrigger>
               <PopoverContent
                 align="start"
-                className="w-56"
+                className="w-64"
                 data-composer-popover=""
                 aria-label={t("composer.cameraMenu")}
               >
@@ -1017,7 +1021,25 @@ export function Composer({
                     }}
                   >
                     <ImagePlus />
-                    {t("composer.image")}
+                    {t(
+                      protection
+                        ? "cameraCapture.choosePhoto"
+                        : "cameraCapture.chooseMedia",
+                    )}
+                  </Button>
+                )}
+                {isMacOverlay() && onPhotoLibrary && (
+                  <Button
+                    variant="ghost"
+                    data-testid="composer-photo-library"
+                    className="h-10 w-full justify-start gap-3 px-3"
+                    onClick={() => {
+                      setMediaMenu(null);
+                      onPhotoLibrary();
+                    }}
+                  >
+                    <Images />
+                    {t("cameraCapture.picker.library")}
                   </Button>
                 )}
                 {onCamera && (

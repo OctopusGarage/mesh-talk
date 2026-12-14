@@ -72,6 +72,7 @@ export async function saveAttachment(
   options: {
     mode: "as" | "default";
     destination?: string;
+    openVideo?: boolean;
     source?: "favorite";
   },
 ): Promise<string | null> {
@@ -130,7 +131,10 @@ export async function saveAttachment(
           destination,
           lease.owner ?? undefined,
         )
-      : (await chat.saveFile(file.fileConv, destination), destination);
+      : (await (options.openVideo
+          ? chat.saveAndOpenVideo(file.fileConv, destination)
+          : chat.saveFile(file.fileConv, destination)),
+        destination);
   if (!lease.current()) return null;
   await rememberSavedDownload(file.fileConv, path);
   return lease.current() ? path : null;

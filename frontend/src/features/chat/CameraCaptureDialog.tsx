@@ -1,10 +1,11 @@
-import { useId, useEffect, useRef, useState } from "react";
+import { useCallback, useId, useEffect, useRef, useState } from "react";
 import {
   Camera,
   RotateCcw,
   Video,
   Square,
   ScanLine,
+  Timer,
   Laptop,
   Smartphone,
   SwitchCamera,
@@ -128,6 +129,34 @@ export function CameraCaptureDialog({
   const generation = useRef(0);
   const encoding = useRef(false);
   const recording = useRef<AbortController | null>(null);
+  const countdown = useRef<ReturnType<typeof setInterval> | undefined>(
+    undefined,
+  );
+  const [delay, setDelay] = useState(0);
+  const [remaining, setRemaining] = useState(0);
+  const stopCountdown = useCallback(() => {
+    clearInterval(countdown.current);
+    countdown.current = undefined;
+    setRemaining(0);
+  }, []);
+  function shutter() {
+    if (countdown.current !== undefined) {
+      stopCountdown();
+      return;
+    }
+    const start = () => (videoMode ? void record() : capture());
+    if (!delay) return start();
+    const end = performance.now() + delay * 1000;
+    setRemaining(delay);
+    countdown.current = setInterval(() => {
+      const left = Math.ceil((end - performance.now()) / 1000);
+      if (left > 0) setRemaining(left);
+      else {
+        stopCountdown();
+        start();
+      }
+    }, 200);
+  }
   const [videoMode, setVideoMode] = useState(false);
   const [running, setRunning] = useState<{
     stop: () => void;
@@ -149,13 +178,14 @@ export function CameraCaptureDialog({
   // Incremented to trigger a fresh acquisition attempt.
   const [attempt, setAttempt] = useState(0);
 
-  function release() {
+  const release = useCallback(() => {
+    stopCountdown();
     recording.current?.abort();
     recording.current = null;
     stream.current?.getTracks().forEach((track) => track.stop());
     stream.current = null;
     if (video.current) video.current.srcObject = null;
-  }
+  }, [stopCountdown]);
 
   // ── Acquisition ────────────────────────────────────────────────────────────
   useEffect(() => {
@@ -251,10 +281,7 @@ export function CameraCaptureDialog({
         const activeTrack = acquired.getVideoTracks()[0];
         setMirrored(activeTrack?.getSettings().facingMode === "user");
 
-        // ④ Watch for mid-session track loss (e.g. user dismisses the iPhone
-        //    Continuity Camera prompt). Recover to the built-in instead of
-        //    leaving a black screen. Only wire if addEventListener is present
-        //    (the type is optional in the WebRTC spec; also protects tests).
+        // A lost track must not silently switch to a different camera.
         if (activeTrack && typeof activeTrack.addEventListener === "function") {
           activeTrack.addEventListener(
             "ended",
@@ -265,7 +292,6 @@ export function CameraCaptureDialog({
               setBusy(false);
               setRunning(null);
               setError("disconnected");
-              setAttempt((v) => v + 1);
             },
             { once: true },
           );
@@ -310,7 +336,7 @@ export function CameraCaptureDialog({
       generation.current = token + 1;
       release();
     };
-  }, [attempt, deviceId, review, videoMode]);
+  }, [attempt, deviceId, review, videoMode, release]);
 
   // ── Review URL lifecycle ─────────────────────────────────────────────────────
   useEffect(() => {
@@ -391,9 +417,11 @@ export function CameraCaptureDialog({
       setError(
         name === "NotAllowedError" || name === "SecurityError"
           ? "micDenied"
-          : name === "QuotaExceededError"
-            ? "tooLarge"
-            : "recordFailed",
+          : name === "NotFoundError"
+            ? "missingCameraMic"
+            : name === "QuotaExceededError"
+              ? "tooLarge"
+              : "recordFailed",
       );
     } finally {
       if (recording.current === controller) {
@@ -461,7 +489,7 @@ export function CameraCaptureDialog({
                   key={String(mode)}
                   aria-pressed={videoMode === mode}
                   data-testid={mode ? "camera-mode-video" : "camera-mode-photo"}
-                  disabled={busy}
+                  disabled={busy || !!remaining}
                   onClick={() => {
                     if (mode !== videoMode) {
                       setReady(false);
@@ -509,7 +537,7 @@ export function CameraCaptureDialog({
                   <div key={device.deviceId || index} className="group/source">
                     <button
                       type="button"
-                      disabled={busy}
+                      disabled={busy || !!remaining}
                       aria-pressed={isActive}
                       aria-label={name}
                       aria-describedby={hintId}
@@ -585,6 +613,31 @@ export function CameraCaptureDialog({
             />
           )}
 
+          {!review && !busy && !error && (
+            <button
+              type="button"
+              aria-label={t("cameraCapture.shutterTimer")}
+              title={t("cameraCapture.shutterTimer")}
+              data-testid="camera-delay"
+              className="absolute left-3 top-3 flex h-9 items-center gap-1 rounded-full bg-black/60 px-3 text-sm text-white"
+              disabled={!!remaining}
+              onClick={() => setDelay(delay === 0 ? 3 : delay === 3 ? 10 : 0)}
+            >
+              <Timer className="size-4" />
+              {delay > 0 && delay + "s"}
+            </button>
+          )}
+          {!!remaining && (
+            <button
+              type="button"
+              data-testid="camera-countdown"
+              aria-label={t("common.cancel")}
+              className="absolute inset-0 bg-black/25 text-6xl font-semibold text-white"
+              onClick={stopCountdown}
+            >
+              {remaining}
+            </button>
+          )}
           {running && <RecordingClock started={running.started} />}
           {/* Loading state */}
           {!review && !ready && !error && (
@@ -599,7 +652,7 @@ export function CameraCaptureDialog({
               type="button"
               aria-label={t("cameraCapture.switchCamera")}
               data-testid="camera-switch"
-              disabled={busy}
+              disabled={busy || !!remaining}
               onClick={() => {
                 const currentIndex = devices.findIndex(
                   (d) => d.deviceId === activeDeviceId,
@@ -672,7 +725,7 @@ export function CameraCaptureDialog({
                 variant="destructive"
                 disabled={!canRecord || !ready || (busy && !running)}
                 className="gap-2 rounded-full px-5"
-                onClick={() => (running ? running.stop() : void record())}
+                onClick={() => (running ? running.stop() : shutter())}
               >
                 {running ? (
                   <Square className="size-3 fill-current" />
@@ -680,11 +733,13 @@ export function CameraCaptureDialog({
                   <span className="size-3 rounded-full bg-current" />
                 )}
                 {t(
-                  running
-                    ? "cameraCapture.stop"
-                    : busy
-                      ? "cameraCapture.preparing"
-                      : "cameraCapture.record",
+                  remaining
+                    ? "common.cancel"
+                    : running
+                      ? "cameraCapture.stop"
+                      : busy
+                        ? "cameraCapture.preparing"
+                        : "cameraCapture.record",
                 )}
               </Button>
             </div>
@@ -694,8 +749,13 @@ export function CameraCaptureDialog({
                 variant="outline"
                 data-testid="camera-pick-image"
                 onClick={onPickImage}
+                disabled={!!remaining}
               >
-                {t("cameraCapture.choosePhoto")}
+                {t(
+                  allowVideo
+                    ? "cameraCapture.chooseMedia"
+                    : "cameraCapture.choosePhoto",
+                )}
               </Button>
               {error && (
                 <Button
@@ -709,10 +769,16 @@ export function CameraCaptureDialog({
                 <Button
                   data-testid="camera-shutter"
                   disabled={!ready || busy || !!error}
-                  onClick={capture}
+                  onClick={shutter}
                 >
                   <Camera className="h-4 w-4" />
-                  {t(busy ? "cameraCapture.capturing" : "cameraCapture.title")}
+                  {t(
+                    remaining
+                      ? "common.cancel"
+                      : busy
+                        ? "cameraCapture.capturing"
+                        : "cameraCapture.title",
+                  )}
                 </Button>
               )}
             </>

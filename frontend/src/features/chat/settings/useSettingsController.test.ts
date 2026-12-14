@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   update: vi.fn(),
   autostartEnabled: vi.fn(),
   setAutostart: vi.fn(),
+  installLocal: vi.fn(),
   setChatLayout: vi.fn(),
   setPrivacy: vi.fn(),
   setCallsEnabled: vi.fn(),

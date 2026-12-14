@@ -26,9 +26,16 @@ it("forwards only subscribed event payloads and releases every listener", async 
   });
   const onDm = vi.fn();
   const onFileProgress = vi.fn();
-  const stop = subscribeNodeEvents({ onDm, onFileProgress });
+  const onMessageAlert = vi.fn();
+  const stop = subscribeNodeEvents({ onMessageAlert, onDm, onFileProgress });
 
-  expect([...subscriptions.keys()]).toEqual(["dm-received", "file-progress"]);
+  expect([...subscriptions.keys()]).toEqual([
+    "message-alert",
+    "dm-received",
+    "file-progress",
+  ]);
+  subscriptions.get("message-alert")!({ payload: null });
+  expect(onMessageAlert).toHaveBeenCalledOnce();
   const message = { text: "hello" };
   subscriptions.get("dm-received")?.({ payload: message });
   subscriptions.get("file-progress")?.({ payload: { done: 2 } });
@@ -36,7 +43,7 @@ it("forwards only subscribed event payloads and releases every listener", async 
   expect(onFileProgress).toHaveBeenCalledWith({ done: 2 });
 
   stop();
-  await vi.waitFor(() => expect(unlisten).toHaveBeenCalledTimes(2));
+  await vi.waitFor(() => expect(unlisten).toHaveBeenCalledTimes(3));
 });
 
 it("releases a listener even when registration resolves after cleanup", async () => {

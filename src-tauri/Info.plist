@@ -8,5 +8,7 @@
     <string>Mesh-Talk needs camera access for video calls and taking photos to send in chats.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>Mesh-Talk needs microphone access for voice and video calls.</string>
+    <key>NSPhotoLibraryUsageDescription</key>
+    <string>Show your most recent photos and videos in the chat picker. Only items you select are copied for sending.</string>
 </dict>
 </plist>

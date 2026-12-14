@@ -4,6 +4,9 @@
 use super::*;
 use std::sync::LazyLock;
 
+/// Exact integer across SQLite, Rust and the desktop JSON bridge.
+pub(super) const UNTIL_REVOKED: i64 = 9_007_199_254_740_991;
+
 static PROCESS: LazyLock<String> = LazyLock::new(|| Uuid::new_v4().to_string());
 
 impl Node {
@@ -68,6 +71,7 @@ pub(super) fn list(
     query: &str,
     offset: u32,
     trash: bool,
+    shared_only: bool,
 ) -> Result<DrivePage, LogError> {
     check_parent(c, owner, parent.clone(), "")?;
     let bytes = c.query_row(
@@ -77,9 +81,9 @@ pub(super) fn list(
         |r| nonnegative(r, 0),
     )?;
     let mut stmt=c.prepare("SELECT id,parent,name,size,secret IS NULL,revision,modified,
-        EXISTS(SELECT 1 FROM drive_grant_v1 g WHERE g.owner=drive_v1.owner AND g.id=drive_v1.id AND g.expires>?),
+        EXISTS(SELECT 1 FROM drive_grant_v1 g WHERE g.owner=drive_v1.owner AND g.id=drive_v1.id AND g.expires>?) AS has_grant,
         (SELECT count(*) FROM drive_replica_v1 x WHERE x.owner=drive_v1.owner AND x.id=drive_v1.id)
-        FROM drive_v1 WHERE owner=? AND trash=? AND (parent=? OR ? OR ?!='')
+        FROM drive_v1 WHERE owner=? AND trash=? AND (parent=? OR ? OR ?!='' OR ?7) AND (NOT ?7 OR has_grant)
         AND instr(lower(name),lower(?))>0 ORDER BY name,id LIMIT 101 OFFSET ?")?;
     let args = params![
         super::super::node::now_millis() as i64,
@@ -88,6 +92,7 @@ pub(super) fn list(
         parent,
         trash,
         query,
+        shared_only,
         query,
         offset
     ];
@@ -174,12 +179,17 @@ pub(super) fn apply(
             account,
             expires,
         } => {
-            if !matches!(account.len(), 32 | 64)
-                || !account.bytes().all(|b| b.is_ascii_hexdigit())
+            let public = matches!(account.as_str(), "public:lan" | "public:reachable");
+            if !(public
+                || matches!(account.len(), 32 | 64)
+                    && account.bytes().all(|b| b.is_ascii_hexdigit()))
                 || *expires <= now
-                || *expires > now + 365 * 86400000
+                || (*expires != UNTIL_REVOKED && *expires > now + 365 * 86400000)
             {
                 return Err(reject("Invalid grant"));
+            }
+            if public {
+                c.execute("DELETE FROM drive_grant_v1 WHERE owner=? AND id=? AND account IN ('public:lan','public:reachable')", params![owner,id])?;
             }
             grant(c, owner, id, *revision, account, *expires)?;
         }

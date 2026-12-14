@@ -75,9 +75,36 @@ device** means the item is still pending.
 
 In the conversation composer, choose **Code block**, optionally set **Code language**, and paste or type the snippet. Enter inserts a line break. Choose **Send** when ready. Indentation and line breaks are preserved in the message. Recipients can expand a long block or choose **Copy code** on an ordinary message to copy just the snippet. Copying follows the device’s clipboard privacy settings. Code is displayed as text and never executed by the code block viewer.
 
+## Unlimited recall
+
+Use **∞** in the conversation header to review the recall rules. Standard
+messages have a two-minute recall window. In a private chat, choose **Request
+unlimited recall**. The other person can agree or decline. The requester can
+cancel a pending request. The two-minute limit stays in effect until the
+requesting account automatically confirms the agreement. Either person can
+stop it. In a group, only the current owner can enable or stop the mode.
+
+You agree once per account. Your linked devices sync the decision even when
+chat history sync is off. A device that was offline needs to reconnect to
+see the latest decision.
+
+The amber strip above the conversation remains visible while this mode is on.
+Select it to review recent changes and their times. Only the original sender
+can recall a message. The
+**∞** on a message means the sender can still recall it after the mode stops.
+Turning it on never changes earlier messages. Expiry and membership limits
+still apply. Recalled messages leave a placeholder.
+
+Use updated clients on all devices. Changes can reach offline devices later.
+A local recall does not confirm removal on every device. Saved files, forwarded
+copies, screenshots and backups can remain.
+
 ## Expiring messages
 
-Choose an expiry duration in the composer before sending. The countdown starts when you send and appears beside each expiring message. Updated clients remove the message from both sender and recipient history when the deadline passes, even while the conversation stays open. Delayed arrivals have only the remaining time; messages arriving after their deadline are hidden. Reading does not restart the countdown.
+Choose **Expire after send** in the composer. This device remembers the duration
+for that conversation across sends and restarts. Check the timer beside your
+draft, change it at any time or select **No expiry** to stop using it.
+Each new message gets its own deadline. The countdown starts when you send and appears beside each expiring message. Updated clients remove the message from both sender and recipient history when the deadline passes, even while the conversation stays open. Delayed arrivals have only the remaining time; messages arriving after their deadline are hidden. Reading does not restart the countdown.
 
 Expiry does not change messages already sent. Messages sent to yourself do not expire automatically. Locally managed media is removed with the expired message; separately saved or copied content can remain. A recipient can still copy content or modify their client, so remote deletion cannot be guaranteed. Local history retention is configured separately in [History & backup](history.md).
 

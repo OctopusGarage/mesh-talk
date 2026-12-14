@@ -18,7 +18,8 @@ impl Node {
                 return Ok(None);
             }
         }
-        if self.file_message_row_suppressed(entry)?
+        if self.temporary_hidden(entry.conversation)?
+            || self.file_message_row_suppressed(entry)?
             || self.recipient_expired(&entry.plaintext, entry.event_id, entry.wall_clock)
         {
             return Ok(None);

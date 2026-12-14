@@ -903,3 +903,16 @@ it("reads personal conversation controls under the exact owner and account", asy
     expectedAccount: "account",
   });
 });
+
+it("opts into video-specific IPC only for the corresponding user actions", async () => {
+  await chat.setVideoAuto(false);
+  await chat.setAttachmentGlobalAuto(true);
+  await chat.saveAndOpenVideo("clip", "/tmp/clip.mov");
+  await chat.saveFile("clip", "/tmp/clip.mov");
+  expect(invoke.mock.calls).toEqual([
+    ["set_attachment_global_auto", { auto: false, video: true }],
+    ["set_attachment_global_auto", { auto: true }],
+    ["save_file", { fileConv: "clip", dest: "/tmp/clip.mov", openVideo: true }],
+    ["save_file", { fileConv: "clip", dest: "/tmp/clip.mov" }],
+  ]);
+});

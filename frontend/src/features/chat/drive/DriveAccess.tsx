@@ -62,6 +62,7 @@ export function DriveAccess({
       confirm(account);
       return;
     }
+    fail("");
     working(true);
     try {
       const action =
@@ -78,38 +79,53 @@ export function DriveAccess({
   }
   return (
     <section className="grid gap-2 text-sm">
-      <div className="max-h-44 overflow-auto">
+      <div className="max-h-[45dvh] divide-y overflow-auto rounded-lg border px-3">
         {page?.access?.map(([recipient, expires]) => {
           const office = expires === null;
           const [kind, scope] = recipient.split(":");
-          const label = ["link", "once", "used"].includes(kind)
-            ? [
-                t("meshDrive.createLink"),
-                scope === "*"
-                  ? t("meshDrive.bearer")
-                  : (targets.find((x) => x.id === "account/" + scope)?.label ??
-                    scope),
-                kind === "used"
-                  ? t("meshDrive.used")
-                  : kind === "once"
-                    ? t("meshDrive.once")
-                    : "",
-              ]
-                .filter(Boolean)
-                .join(" · ")
-            : office
-              ? peers.find((p) => p.post_office && p.user_id === recipient)
-                  ?.name
-              : targets.find((x) => x.id.endsWith("/" + recipient))?.label;
+          const label =
+            kind === "public"
+              ? t(
+                  scope === "lan"
+                    ? "meshDrive.publicLan"
+                    : "meshDrive.publicReachable",
+                )
+              : ["link", "once", "used"].includes(kind)
+                ? [
+                    t("meshDrive.createLink"),
+                    scope === "*"
+                      ? t("meshDrive.bearer")
+                      : (targets.find((x) => x.id === "account/" + scope)
+                          ?.label ?? scope),
+                    kind === "used"
+                      ? t("meshDrive.used")
+                      : kind === "once"
+                        ? t("meshDrive.once")
+                        : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")
+                : office
+                  ? peers.find((p) => p.post_office && p.user_id === recipient)
+                      ?.name
+                  : targets.find((x) => x.id.endsWith("/" + recipient))?.label;
           return (
             <div
-              className="flex items-center gap-2 py-1"
+              className="flex items-center gap-3 py-3"
               key={(office ? "office" : "grant") + recipient}
             >
-              <span className="min-w-0 flex-1 break-all" title={recipient}>
+              <span className="min-w-0 flex-1 break-words" title={recipient}>
                 {office ? "📮 " : ""}
-                {label ? label + " · " + recipient.slice(-6) : recipient}{" "}
-                {expires !== null && new Date(expires).toLocaleString()}
+                {kind === "public"
+                  ? label
+                  : label
+                    ? label + " · " + recipient.slice(-6)
+                    : recipient}{" "}
+                <small className="block text-muted-foreground">
+                  {expires === Number.MAX_SAFE_INTEGER
+                    ? t("meshDrive.untilRevoked")
+                    : expires !== null && new Date(expires).toLocaleString()}
+                </small>
               </span>
               {(!office || trash) && (
                 <Button
@@ -128,9 +144,11 @@ export function DriveAccess({
             {t("meshDrive.forgetWarning")} · {forget.slice(-6)}
           </p>
         )}
-        {!error &&
-          !page?.access?.length &&
-          t(page ? "meshDrive.empty" : "meshDrive.loading")}
+        {!error && !page?.access?.length && (
+          <p className="py-4 text-muted-foreground">
+            {t(page ? "meshDrive.noAccess" : "meshDrive.loading")}
+          </p>
+        )}
         {error && <p role="alert">{error}</p>}
       </div>
       <div className="flex gap-2">
@@ -145,7 +163,7 @@ export function DriveAccess({
           </Button>
         )}
         <Button size="sm" variant="ghost" onClick={onClose}>
-          {t("meshDrive.cancel")}
+          {t("common.done")}
         </Button>
       </div>
     </section>

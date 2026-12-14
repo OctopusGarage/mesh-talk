@@ -228,8 +228,14 @@ test("a thousand conversations remain scrollable and selectable", async ({
   expect(
     await nav.locator('[data-testid^="conversation-row-"]').count(),
   ).toBeLessThan(80);
-  await nav.evaluate((el) => {
-    el.scrollTop = el.scrollHeight;
+  await page.getByTestId("offline-contacts-toggle").evaluate((toggle) => {
+    const section = document.getElementById(
+      toggle.getAttribute("aria-controls")!,
+    )!;
+    const nav = toggle.closest("nav")!;
+    nav.scrollTop +=
+      section.getBoundingClientRect().bottom -
+      nav.getBoundingClientRect().bottom;
   });
   await page.getByTestId("conversation-row-acc_bulk_999").click();
   await expect(page.getByTestId("conversation-header")).toBeVisible();

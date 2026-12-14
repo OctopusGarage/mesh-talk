@@ -18,6 +18,7 @@ use crate::{
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{path::Path, sync::Arc};
 
+const VIDEO_SCHEMA: &str = "CREATE TABLE attachment_video_policy(account TEXT PRIMARY KEY REFERENCES attachment_policy_state(account),auto INTEGER NOT NULL CHECK(auto IN(0,1))) WITHOUT ROWID;";
 const SCHEMA: &str = "
 CREATE TABLE attachment_policy_state(account TEXT PRIMARY KEY REFERENCES participant_account_namespaces(account_id),global_auto INTEGER NOT NULL CHECK(global_auto IN(0,1)),generation INTEGER NOT NULL CHECK(typeof(generation)='integer' AND generation>=0),next_sequence INTEGER NOT NULL CHECK(typeof(next_sequence)='integer' AND next_sequence>=0)) WITHOUT ROWID;
 CREATE TABLE attachment_contact_policy(account TEXT NOT NULL REFERENCES attachment_policy_state(account),contact TEXT NOT NULL CHECK(length(contact)=32),auto INTEGER NOT NULL CHECK(auto IN(0,1)),PRIMARY KEY(account,contact)) WITHOUT ROWID;
@@ -127,7 +128,11 @@ impl IndexedAttachmentConsent {
             if !present && !imported {
                 c.execute_batch(SCHEMA)?;
             }
-            crate::storage::profile::manifest::validate_ddl(c, SCHEMA)
+            crate::storage::profile::manifest::validate_ddl(c, SCHEMA)?;
+            if !c.table_exists(None, "attachment_video_policy")? {
+                c.execute_batch(VIDEO_SCHEMA)?;
+            }
+            crate::storage::profile::manifest::validate_ddl(c, VIDEO_SCHEMA)
         })?;
         let source = PublishedHistorySource::open(
             profile,
@@ -204,6 +209,31 @@ impl IndexedAttachmentConsent {
             u64::try_from(value).map_err(|_| invalid("invalid attachment policy generation"))
         })
     }
+    pub(super) fn video_auto(&self) -> Result<bool, LogError> {
+        self.source.profile().database().read(|c| {
+            let owner = self.check_on(c)?;
+            Ok(c.query_row(
+                "SELECT auto FROM attachment_video_policy WHERE account=?1",
+                [owner.namespace()],
+                |row| row.get(0),
+            )
+            .optional()?
+            .unwrap_or(true))
+        })
+    }
+
+    pub(super) fn set_video_auto(&mut self, auto: bool) -> Result<(), LogError> {
+        self.source.check_write()?;
+        self.source.profile().database().transaction(|c| {
+            let owner = self.check_on(c)?;
+            if c.execute("UPDATE attachment_policy_state SET generation=generation+1 WHERE account=?1 AND generation<9223372036854775807", [owner.namespace()])? != 1 {
+                return Err(LogError::RepositoryCounterExhausted);
+            }
+            c.execute("INSERT INTO attachment_video_policy VALUES(?1,?2) ON CONFLICT(account) DO UPDATE SET auto=excluded.auto", params![owner.namespace(),auto])?;
+            Ok(())
+        })
+    }
+
     pub(crate) fn global_auto(&self) -> Result<bool, LogError> {
         self.source.profile().database().read(|c| {
             let owner = self.check_on(c)?;
@@ -331,6 +361,8 @@ pub(super) mod tests {
         let event = EventId::new([1; 32]);
         let contact = "a".repeat(32);
         let mut old = IndexedAttachmentConsent::from_profile(profile.clone(), &path, "pw").unwrap();
+        assert!(old.video_auto().unwrap());
+        old.set_video_auto(false).unwrap();
         old.set_global_auto(true).unwrap();
         old.set_contact_auto(&contact, Some(false)).unwrap();
         old.decide(event, false).unwrap();
@@ -339,6 +371,7 @@ pub(super) mod tests {
         participant::finish_adoption(profile.database(), &b.public()).unwrap();
         let mut other =
             IndexedAttachmentConsent::from_profile(profile.clone(), &path, "pw").unwrap();
+        assert!(other.video_auto().unwrap());
         assert!(!other.global_auto().unwrap());
         assert_eq!(other.contact_auto(&contact).unwrap(), None);
         assert_eq!(
@@ -354,6 +387,7 @@ pub(super) mod tests {
         participant::finish_adoption(profile.database(), &a.public()).unwrap();
         let resumed = IndexedAttachmentConsent::from_profile(profile, &path, "pw").unwrap();
         assert_eq!(resumed.generation().unwrap(), generation);
+        assert!(!resumed.video_auto().unwrap());
         assert!(resumed.global_auto().unwrap());
         assert_eq!(resumed.contact_auto(&contact).unwrap(), Some(false));
         assert_eq!(

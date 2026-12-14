@@ -24,6 +24,28 @@ interface ClipOptions {
   camera?: MediaStreamTrack;
 }
 
+// Resolve at Record time, after camera permission. Never silently record a
+// distant computer microphone for an iPhone video source.
+async function matchingAudio(camera: MediaStreamTrack) {
+  const group = camera.getSettings?.().groupId;
+  const iphone = /iphone|continuity/i.test(camera.label);
+  if (!group && !iphone) return;
+  const list = await navigator.mediaDevices.enumerateDevices();
+  const inputs = list.filter(
+    (d) => d.kind === "audioinput" && d.deviceId && d.deviceId !== "default",
+  );
+  const matches = inputs.filter((d) => group && group === d.groupId);
+  const phones = inputs.filter((d) => /iphone|continuity/i.test(d.label));
+  const mic =
+    matches.length === 1
+      ? matches[0]
+      : iphone && phones.length === 1
+        ? phones[0]
+        : undefined;
+  if (mic) return { deviceId: { exact: mic.deviceId } };
+  if (iphone)
+    throw new DOMException("Select the iPhone microphone", "NotFoundError");
+}
 export function recordCameraClip(
   camera: MediaStreamTrack,
   signal: AbortSignal,
@@ -50,7 +72,16 @@ export async function recordClip(
   options: ClipOptions,
 ): Promise<File | null> {
   if (signal.aborted) return null;
-  const microphone = await navigator.mediaDevices.getUserMedia({ audio: true });
+  const camera = options.camera;
+  const audio =
+    camera &&
+    (camera.getSettings?.().groupId || /iphone|continuity/i.test(camera.label))
+      ? await matchingAudio(camera)
+      : undefined;
+  if (signal.aborted) return null;
+  const microphone = await navigator.mediaDevices.getUserMedia({
+    audio: audio ?? true,
+  });
   const tracks = microphone.getTracks();
   const release = () => tracks.forEach((track) => track.stop());
   if (signal.aborted) {

@@ -1,3 +1,6 @@
+import { TemporaryNotice } from "./TemporaryChat";
+import { RecallMode } from "./RecallMode";
+import { Infinity as RecallIcon } from "lucide-react";
 import { PANE_OVERSCROLL } from "@/lib/desktopScroll";
 import { useSettings } from "@/store/settings";
 import { InlineMediaScrollingContext } from "./inlineMediaScrolling";
@@ -39,6 +42,7 @@ import {
 import { useFavoriteMembership } from "./favorites/useFavoriteMembership";
 import { displayIdentity } from "@/lib/displayIdentity";
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -188,7 +192,41 @@ export function ConversationView() {
   const admitText = useChat((s) => s.admitText);
   const admitProtectedText = useChat((s) => s.admitTextAndWait);
   const retry = useChat((s) => s.retry);
-  const [expiryDurationMs, setExpiryDurationMs] = useState<number | null>(null);
+  const key = active ? convKey(active) : "";
+  const conversationScope = `${owner}:${myAccountId}:${authGeneration}:${receptionScope}:${key}`;
+  const savedExpiry = useSettings((state) =>
+    state.owner === owner ? (state.expiryByChat[key] ?? null) : null,
+  );
+  const preferenceState = useSettings((state) => state.preferenceState);
+  const [verifiedInvite, setVerifiedInvite] = useState<string | null>(null);
+  const onInvitePolicy = useCallback(
+    (ready: boolean) => {
+      setVerifiedInvite(ready ? conversationScope : null);
+    },
+    [conversationScope],
+  );
+  const [recallDialog, setRecallDialog] = useState<string | null>(null);
+  const [selection, selectExpiry] = useState<{
+    scope: string;
+    value: number | null;
+  } | null>(null);
+  const expiryDurationMs =
+    selection?.scope === conversationScope ? selection.value : savedExpiry;
+  const setExpiryDurationMs = (value: number | null) => {
+    const choice = { scope: conversationScope, value };
+    selectExpiry(choice);
+    void useSettings
+      .getState()
+      .setChatExpiry(key, value)
+      .catch(() => {
+        const auth = useAuth.getState();
+        if (auth.user?.id === owner && auth.generation === authGeneration)
+          useChat.getState().setError(t("settings.expirySaveFailed"));
+      })
+      .finally(() =>
+        selectExpiry((current) => (current === choice ? null : current)),
+      );
+  };
   const expiresAtSend = () =>
     isPersonal || expiryDurationMs === null
       ? null
@@ -212,7 +250,6 @@ export function ConversationView() {
   useEffect(() => setMemberProfile(null), [active?.id]);
   const attachments = useAttachmentIntake(t, {
     expiresAtSend,
-    onHandoff: () => setExpiryDurationMs(null),
     captureProtection: () => {
       const snapshot = useDrafts.getState().captureProtection(...draftScope);
       return {
@@ -245,8 +282,6 @@ export function ConversationView() {
     for (const m of members) map.set(m.user_id, m);
     return map;
   }, [members]);
-  const key = active ? convKey(active) : "";
-  const conversationScope = `${owner}:${authGeneration}:${receptionScope}:${key}`;
   const [forwardingState, setForwardingState] = useState<{
     scope: string;
     source: ForwardSource | null;
@@ -631,6 +666,18 @@ export function ConversationView() {
         ) : (
           <div className="flex-1" />
         )}
+        {!isPersonal && owner && myAccountId && !readOnly && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            title={t("recallMode.title")}
+            aria-label={t("recallMode.title")}
+            onClick={() => setRecallDialog(conversationScope)}
+          >
+            <RecallIcon className="size-4" />
+          </Button>
+        )}
         <ConversationHistoryDialog
           conversation={{ ...active, name: headerName }}
         />
@@ -657,6 +704,23 @@ export function ConversationView() {
           )
         )}
       </header>
+      {activeChannel?.temporary && (
+        <TemporaryNotice info={activeChannel.temporary} />
+      )}
+      {!isPersonal && owner && myAccountId && (!readOnly || pendingInvite) && (
+        <RecallMode
+          key={conversationScope}
+          owner={owner}
+          expectedAccount={myAccountId}
+          convId={active.id}
+          isChannel={isChannel}
+          onReadyChange={pendingInvite ? onInvitePolicy : undefined}
+          open={recallDialog === conversationScope}
+          onOpenChange={(open) =>
+            setRecallDialog(open ? conversationScope : null)
+          }
+        />
+      )}
       {isChannel && !sharedReference && (
         <ChannelAnnouncementStrip
           key={`${owner}:${authGeneration}:${receptionScope}:${active.id}`}
@@ -953,6 +1017,7 @@ export function ConversationView() {
                             (item) => item.id === m.id,
                           )}
                           disabled={
+                            !!activeChannel?.temporary ||
                             !canCollect(m) ||
                             (collection.selected.length >=
                               MAX_FAVORITE_MESSAGES &&
@@ -991,12 +1056,14 @@ export function ConversationView() {
                           : undefined
                       }
                       onCollect={
-                        canCollect(m)
+                        !activeChannel?.temporary && canCollect(m)
                           ? (message) => collection.collect([message])
                           : undefined
                       }
                       onSelectMessages={
-                        canCollect(m) ? collection.start : undefined
+                        !activeChannel?.temporary && canCollect(m)
+                          ? collection.start
+                          : undefined
                       }
                       collected={!!m.id && savedMessageIds.has(m.id)}
                       m={m}
@@ -1173,7 +1240,11 @@ export function ConversationView() {
       </Dialog>
 
       {currentGroup && pendingInvite ? (
-        <PendingChannelInvite key={key} channelId={active.id} />
+        <PendingChannelInvite
+          key={key}
+          channelId={active.id}
+          policyReady={verifiedInvite === conversationScope}
+        />
       ) : readOnly ? (
         <div
           className="border-t bg-card px-5 py-4 text-sm text-muted-foreground"
@@ -1215,7 +1286,14 @@ export function ConversationView() {
             </Button>
           )}
         </div>
-      ) : !draftsLoaded ? (
+      ) : preferenceState === "failed" ? (
+        <Button
+          variant="outline"
+          onClick={() => void useSettings.getState().load()}
+        >
+          {t("common.retry")}
+        </Button>
+      ) : !draftsLoaded || preferenceState === "loading" ? (
         <div
           className="border-t bg-card px-5 py-4 text-sm text-muted-foreground"
           role="status"
@@ -1262,13 +1340,13 @@ export function ConversationView() {
           prefill={prefill?.key === draftKey ? prefill : null}
           onSendSticker={(id, fallback, saved) => {
             void sendSticker(id, fallback, expiresAtSend(), saved);
-            setExpiryDurationMs(null);
           }}
           onCancelReply={() => setReply(null)}
           onAttach={attachments.attachFile}
           allowPlainTransfer={!isPersonal}
           onAttachDirectory={attachments.attachDirectory}
           onImage={attachments.pickMedia}
+          onPhotoLibrary={attachments.pickPhotoLibrary}
           onCamera={attachments.openCamera}
           onVoice={attachments.openVoice}
           onSend={(text, protection) => {
@@ -1317,7 +1395,6 @@ export function ConversationView() {
                 if (useChat.getState().searchTarget?.key === key)
                   closeSearchContext();
                 else viewport.jumpToLatest();
-                setExpiryDurationMs(null);
                 setReply(null);
                 setPrefill(null);
               }

@@ -836,6 +836,48 @@ async fn expired_group_file_cannot_export_chunks_after_prior_recipient_approval(
 }
 
 #[tokio::test]
+async fn mailbox_discovery_keeps_current_groups_when_another_projection_is_stale() {
+    use crate::eventlog::{Event, EventKind};
+    let f = GroupRelayFixture::new().await;
+    let other = DeviceIdentity::generate();
+    let proof = Announce::new_with_account(&other, &Account::generate(), "Other", f.ap.tcp_port);
+    f.a.roster
+        .lock()
+        .unwrap()
+        .update(&proof, f.qaddr.ip(), &f.a.user_id());
+    let group =
+        f.a.create_channel("Changing", vec![proof.public()])
+            .await
+            .unwrap();
+    let proofs = [f.bp.clone(), proof];
+    assert_eq!(f.a.group_mailbox_peers(&proofs).0.len(), 2);
+    {
+        let mut log = f.a.log.lock().unwrap();
+        let (parents, lamport) = log.prepare(&group).unwrap();
+        log.append(Event::new(
+            &other,
+            group,
+            1,
+            parents,
+            lamport,
+            1,
+            EventKind::ChannelLeave,
+            vec![],
+        ))
+        .unwrap();
+    }
+    let (peers, pending) = f.a.group_mailbox_peers(&proofs);
+    assert!(pending);
+    assert_eq!(peers.len(), 1);
+    assert_eq!(peers[0].public(), f.bp.public());
+    f.a.await_channel_metadata(group).await.unwrap();
+    let (peers, pending) = f.a.group_mailbox_peers(&proofs);
+    assert!(!pending);
+    assert_eq!(peers.len(), 1);
+    assert_eq!(peers[0].public(), f.bp.public());
+}
+
+#[tokio::test]
 async fn malformed_and_other_group_consent_cannot_authorize_group_file_chunks() {
     tokio::time::timeout(Duration::from_secs(20), async {
         let mut f = GroupRelayFixture::new().await;

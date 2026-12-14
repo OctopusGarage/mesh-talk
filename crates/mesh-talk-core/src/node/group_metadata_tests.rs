@@ -748,6 +748,12 @@ async fn nonowner_controls_are_ignored_and_publication_payload_is_encrypted() {
         .await
         .unwrap();
     copy(&owner, &member, group);
+    assert!(
+        member
+            .set_group_recall_mode_if(group, true, None, |commit| commit())
+            .await
+            .is_err()
+    );
     let events = owner.metadata_events(group).unwrap();
     assert!(!events.iter().any(|event| {
         event
@@ -1315,5 +1321,119 @@ async fn metadata_source_retirement_uses_remaining_query_budget() {
             .content
             .as_deref(),
         Some("kept")
+    );
+}
+
+#[tokio::test]
+async fn recall_mode_binds_only_messages_between_signed_owner_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut node = node(dir.path());
+    Arc::get_mut(&mut node).unwrap().expiry_clock_start = (
+        std::time::Instant::now(),
+        crate::node::node::now_millis() + 180_000,
+    );
+    let channel = node.create_channel("recall", vec![]).await.unwrap();
+    node.send_channel_message(channel, b"before").await.unwrap();
+    assert!(!metadata(&node, channel).unlimited_recall);
+    node.set_group_recall_mode_if(channel, true, None, |commit| commit())
+        .await
+        .unwrap();
+    node.send_channel_message(channel, b"first").await.unwrap();
+    let active = metadata(&node, channel);
+    assert!(active.unlimited_recall);
+    assert!(
+        node.set_group_recall_mode_if(channel, false, None, |commit| commit())
+            .await
+            .is_err()
+    );
+    node.send_channel_message(channel, b"second").await.unwrap();
+    node.set_group_recall_mode_if(
+        channel,
+        false,
+        active.recall_revision.as_deref(),
+        |commit| commit(),
+    )
+    .await
+    .unwrap();
+    node.send_channel_message(channel, b"after").await.unwrap();
+    assert!(!metadata(&node, channel).unlimited_recall);
+    let rows = node.channel_history(channel, 20).unwrap();
+    assert_eq!(
+        rows.iter().map(|m| m.unlimited_recall).collect::<Vec<_>>(),
+        [false, true, true, false]
+    );
+
+    // The recovery path sees the saved causal cut, including the stop.
+    // Only the middle two sends have a valid owner grant in that view.
+    let events = node.log.lock().unwrap().events(&channel).unwrap();
+    let saved = crate::node::join_history::View::new(&events.iter().collect::<Vec<_>>());
+    for row in &rows {
+        assert_eq!(
+            super::saved_recall_grant(&saved, row.id).is_some(),
+            row.unlimited_recall
+        );
+    }
+
+    let account = node.account_id();
+
+    let id = node.new_account_group_operation_id(&account).unwrap();
+    node.submit_account_group_operation(
+        &account,
+        id,
+        channel,
+        AccountGroupOperation::Recall { target: rows[1].id },
+    )
+    .unwrap();
+    node.maintain_account_group_operation_effects();
+    assert_eq!(
+        node.account_group_operation_status(&account, id)
+            .unwrap()
+            .unwrap()
+            .phase,
+        AccountGroupOperationPhase::Committed
+    );
+}
+
+#[tokio::test]
+async fn direct_group_recall_must_respect_expiry_even_with_owner_grant() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut node = node(dir.path());
+    let channel = node.create_channel("expired", vec![]).await.unwrap();
+    node.set_group_recall_mode_if(channel, true, None, |commit| commit())
+        .await
+        .unwrap();
+    metadata(&node, channel);
+    node.send_channel_message_reply_expiring(
+        channel,
+        b"expires",
+        None,
+        Some(crate::node::node::now_millis() + 60_000),
+    )
+    .await
+    .unwrap();
+    let row = node.channel_history(channel, 1).unwrap().pop().unwrap();
+    assert!(row.unlimited_recall);
+    assert_eq!(node.search_recent("expires").unwrap().hits.len(), 1);
+    node.send_channel_message_reply_expiring(channel, b"hidden", None, row.expires_at_ms)
+        .await
+        .unwrap();
+    let hidden = node.channel_history(channel, 1).unwrap().pop().unwrap();
+    node.recall_channel(channel, hidden.id).await.unwrap();
+    assert!(node.channel_history(channel, 1).unwrap()[0].recalled);
+    assert!(node.search_recent("hidden").unwrap().hits.is_empty());
+    Arc::get_mut(&mut node).unwrap().expiry_clock_start = (
+        std::time::Instant::now(),
+        crate::node::node::now_millis() + 180_000,
+    );
+    assert!(node.recall_channel(channel, row.id).await.is_err());
+    assert!(node.channel_history(channel, 10).unwrap().is_empty());
+    assert!(node.search_recent("expires").unwrap().hits.is_empty());
+    assert!(
+        node.search_context(&crate::node::search::SearchReference::Channel {
+            channel_id: channel,
+            message_id: Some(row.id),
+        })
+        .unwrap()
+        .is_none()
     );
 }

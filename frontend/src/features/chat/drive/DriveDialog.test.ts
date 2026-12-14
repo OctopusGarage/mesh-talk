@@ -49,9 +49,7 @@ it("opens on demand and never shows stale personal entries over a remote listing
       root.render(
         createElement(DriveDialog, {
           owner: "me",
-          accounts: [
-            { account_id: "account", names: ["Bob"], device_count: 1 },
-          ],
+          accounts: [],
           channels: [
             {
               channel_id: "a".repeat(64),
@@ -195,13 +193,13 @@ it("grants only the selected account the requested duration and revision", async
         .click(),
     );
     await act(async () => grant());
-    const [recipient, duration] =
-      document.querySelectorAll<HTMLSelectElement>("form select");
+    const duration = document.querySelector<HTMLSelectElement>("form select")!;
     expect(duration.value).toBe("7");
     const start = Date.now();
     await act(async () => {
-      recipient.value = "account/bob";
-      recipient.dispatchEvent(new Event("change", { bubbles: true }));
+      document
+        .querySelector<HTMLInputElement>('input[value="account/bob"]')!
+        .click();
       duration.value = "30";
       duration.dispatchEvent(new Event("change", { bubbles: true }));
     });
@@ -450,11 +448,11 @@ it("issues a single-use link for the selected recipient and clears it on close",
         ),
       ),
     );
-    const scope = document.querySelector("select")!;
-    expect(scope.options.length).toBe(2);
+    expect(document.querySelectorAll("input[type=radio]")).toHaveLength(2);
     await act(async () => {
-      scope.value = "bob";
-      scope.dispatchEvent(new Event("change", { bubbles: true }));
+      document
+        .querySelector<HTMLInputElement>('input[value="account/bob"]')!
+        .click();
     });
     await act(async () =>
       Array.from(document.querySelectorAll("button"))

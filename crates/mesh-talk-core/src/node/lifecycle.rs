@@ -338,6 +338,7 @@ impl Node {
             remove.retain(|id| !protected.contains(id));
         }
         self.remove_matching_events_with_store(
+            None,
             |c, _, id| c == conversation && id.is_some_and(|id| remove.contains(&id)),
             &mut delivery,
         )
@@ -373,42 +374,52 @@ impl Node {
         should_remove: impl Fn(ConversationId, u64) -> bool,
         delivery: &mut super::delivery_store::DeliveryStore,
     ) -> Result<usize, NodeError> {
-        self.remove_matching_events_with_store(|c, wall, _| should_remove(c, wall), delivery)
+        self.remove_matching_events_with_store(None, |c, wall, _| should_remove(c, wall), delivery)
+    }
+    pub(super) fn clear_temporary_history(&self, id: ConversationId) -> Result<usize, NodeError> {
+        let mut delivery = self.delivery.lock().expect("delivery mutex");
+        self.remove_matching_events_with_store(Some(id), |c, _, _| c == id, &mut delivery)
     }
     fn remove_matching_events_with_store(
         &self,
+        scope: Option<ConversationId>,
         should_remove: impl Fn(ConversationId, u64, Option<EventId>) -> bool,
         delivery: &mut super::delivery_store::DeliveryStore,
     ) -> Result<usize, NodeError> {
         use super::transcript_repository::{FILES, RECEIVED, SENT, TranscriptPageLimit};
-        let mut channels: HashSet<_> = self
-            .channels
-            .lock()
-            .expect("channels mutex")
-            .channel_ids()
-            .into_iter()
-            .chain(self.archived_channels.iter().map(|channel| channel.id))
-            .collect();
-        // Erasure needs known identities even when a retained channel's display
-        // projection is pending. Membership events are readable at that boundary.
-        {
-            let log = self.log.lock().expect("log mutex");
-            let repository = log.repository()?;
-            for conversation in repository.collect_conversations()? {
-                if repository.has_kind(&conversation, EventKind::MembershipChange)? {
-                    channels.insert(conversation);
+        let channels = if let Some(channel) = scope {
+            HashSet::from([channel])
+        } else {
+            let mut channels: HashSet<_> = self
+                .channels
+                .lock()
+                .expect("channels mutex")
+                .channel_ids()
+                .into_iter()
+                .chain(self.archived_channels.iter().map(|channel| channel.id))
+                .collect();
+            // Erasure needs known identities even when a retained channel's display
+            // projection is pending. Membership events are readable at that boundary.
+            {
+                let log = self.log.lock().expect("log mutex");
+                let repository = log.repository()?;
+                for conversation in repository.collect_conversations()? {
+                    if repository.has_kind(&conversation, EventKind::MembershipChange)? {
+                        channels.insert(conversation);
+                    }
                 }
             }
-        }
-        for reference in self
-            .group_inventory_references_excluding_local(&channels)
-            .into_values()
-        {
-            let mut id = [0; 32];
-            if hex::decode_to_slice(&reference.channel_id, &mut id).is_ok() {
-                channels.insert(ConversationId::new(id));
+            for reference in self
+                .group_inventory_references_excluding_local(&channels)
+                .into_values()
+            {
+                let mut id = [0; 32];
+                if hex::decode_to_slice(&reference.channel_id, &mut id).is_ok() {
+                    channels.insert(ConversationId::new(id));
+                }
             }
-        }
+            channels
+        };
         self.recover_delivery(delivery)?;
         let mut after = None;
         let mut additional = 0;
@@ -417,7 +428,7 @@ impl Node {
                 .received_files
                 .lock()
                 .expect("files mutex")
-                .header_scan_page(None, after, TranscriptPageLimit::default())?;
+                .header_scan_page(scope.as_ref(), after, TranscriptPageLimit::default())?;
             if page.rows.is_empty() {
                 break;
             }
@@ -469,7 +480,7 @@ impl Node {
             loop {
                 let page = match kind {
                     SENT => self.sentlog.lock().expect("sent mutex").header_scan_page(
-                        None,
+                        scope.as_ref(),
                         after,
                         TranscriptPageLimit::default(),
                     )?,
@@ -477,12 +488,12 @@ impl Node {
                         .received
                         .lock()
                         .expect("received mutex")
-                        .header_scan_page(None, after, TranscriptPageLimit::default())?,
+                        .header_scan_page(scope.as_ref(), after, TranscriptPageLimit::default())?,
                     _ => self
                         .received_files
                         .lock()
                         .expect("files mutex")
-                        .header_scan_page(None, after, TranscriptPageLimit::default())?,
+                        .header_scan_page(scope.as_ref(), after, TranscriptPageLimit::default())?,
                 };
                 if page.rows.is_empty() {
                     break;

@@ -303,6 +303,11 @@ impl Node {
         if !valid_source(&source) || !valid_metadata(&metadata, &source) {
             return Err(invalid("invalid favorite source or metadata"));
         }
+        if source.kind == "channel"
+            && conversation(&source.target).is_some_and(crate::node::temporary::marked)
+        {
+            return Err(invalid("temporary messages cannot be saved to Favorites"));
+        }
         let history = self.project_selected_source(&source)?;
         let selected: BTreeSet<_> = source.message_ids.iter().cloned().collect();
         let mut messages = Vec::new();

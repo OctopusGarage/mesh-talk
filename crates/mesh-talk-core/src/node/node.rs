@@ -84,6 +84,8 @@ pub struct ReceivedProfile {
 /// A received direct message, surfaced to the application.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReceivedDm {
+    /// Same message clock as the local transcript, for presentation retention.
+    pub authored_at: u64,
     /// Local first-ingress observation; absent for unknown or imported history.
     pub received_via: Option<super::ReceivedVia>,
     /// Account-envelope logical ID matching account conversation history.
@@ -191,6 +193,7 @@ pub struct HistoryEntry {
     pub file: Option<FileHistoryInfo>,
     /// True when this message was recalled (by its author). The UI renders a placeholder
     /// ("X recalled a message"); `text`/`file` are blanked and never returned.
+    pub unlimited_recall: bool,
     pub recalled: bool,
     /// For a message WE recalled, the original text — so the sender can "re-edit" it back
     /// into the composer (WeChat behaviour). `None` for peers' recalls (never expose their
@@ -289,10 +292,17 @@ type BlockingTestHook = Mutex<Option<Box<dyn FnOnce() + Send + Sync>>>;
 /// The node: identity + event log + shared roster + an outbound stream of
 /// received DMs. Construct with [`Node::open`]; share as `Arc<Node>`.
 pub struct Node {
+    pub(super) forum_store: super::forum_store::ForumStore,
+    pub(super) forum_saved_changed: tokio::sync::Notify,
+    pub(super) forum_catalog: super::forum_catalog::ForumCatalog,
+    pub(super) forum_readers: tokio::sync::Semaphore,
+    pub(super) forum_host: std::sync::OnceLock<Box<dyn Fn() -> bool + Send + Sync>>,
     pub(in crate::node) forwarding: Mutex<super::forwarding::ForwardStore>,
     pub(in crate::node) forwarding_gate: tokio::sync::Mutex<()>,
     pub(in crate::node) outgoing_requests_gate: tokio::sync::Mutex<()>,
     pub(in crate::node) sessions: super::session_pool::SessionPool,
+    /// Device-local read policy (window, irreversible cutoff). Never enters signed messages.
+    pub(in crate::node) local_history_policy: std::sync::RwLock<(u64, u64)>,
     pub(in crate::node) expiry_clock_start: (std::time::Instant, u64),
     pub(in crate::node) expiry_first_seen: Mutex<HashMap<EventId, std::time::Instant>>,
     pub(in crate::node) received_expiry_schedule:
@@ -553,6 +563,8 @@ pub struct Node {
     /// Durable record of OUR OWN recalls (sealed to peers, so un-openable from our own log).
     /// `history`/`account_history` read this to tombstone our recalled messages; it survives
     /// restart (unlike own reactions).
+    pub(in crate::node) recall_pending: std::sync::atomic::AtomicBool,
+    pub(in crate::node) recall_policy_commit: Mutex<()>,
     pub(in crate::node) recalls: Mutex<crate::node::recall::IndexedRecallLog>,
     /// Owns profile journals, local publication and coordinated account transitions.
     pub(in crate::node) trust_cards: Mutex<super::trust_card::IndexedTrustCardStore>,
@@ -1356,7 +1368,17 @@ impl Node {
             storage.clone(),
         ));
         let mut node = Self {
+            forum_store: super::forum_store::ForumStore::new(
+                storage.clone(),
+                account.public().ed25519_pub,
+                identity.public().ed25519_pub,
+            ),
+            forum_saved_changed: Default::default(),
+            forum_catalog: Default::default(),
+            forum_readers: tokio::sync::Semaphore::new(2),
+            forum_host: std::sync::OnceLock::new(),
             storage,
+            local_history_policy: Default::default(),
             expiry_clock_start: (std::time::Instant::now(), now_millis()),
             expiry_first_seen: Mutex::new(HashMap::new()),
             received_expiry_schedule: Mutex::new(None),
@@ -1557,6 +1579,8 @@ impl Node {
             preferred_routes: Mutex::new(super::route_timing::PreferredRoutes::default()),
             received: Mutex::new(received),
             received_files: Mutex::new(received_files),
+            recall_pending: std::sync::atomic::AtomicBool::new(false),
+            recall_policy_commit: Mutex::new(()),
             recalls: Mutex::new(recalls),
             reaction_queries: Mutex::default(),
             my_dm_reactions: Mutex::new(my_dm_reactions),
@@ -1658,6 +1682,9 @@ impl Node {
                 &node.account.public(),
                 super::conversation::receives_device_pair_event,
             )?;
+        node.recover_recall_facts().map_err(|error| {
+            LogError::CorruptFile(format!("recall agreement projection: {error}"))
+        })?;
         node.bootstrap_private_dm_controls().map_err(|error| {
             LogError::CorruptFile(format!("account control projection: {error}"))
         })?;
@@ -1807,7 +1834,15 @@ impl Node {
                 );
             }
         }
-        Ok(by_id.into_values().collect())
+        let mut visible = Vec::with_capacity(by_id.len());
+        for channel in by_id.into_values() {
+            if !super::temporary::marked(channel.id)
+                || (!channel.dissolved && !self.temporary_hidden(channel.id)?)
+            {
+                visible.push(channel);
+            }
+        }
+        Ok(visible)
     }
 
     /// Owner account authority from the validated group projection.

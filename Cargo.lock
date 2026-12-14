@@ -3505,6 +3505,7 @@ dependencies = [
  "ashpd",
  "base64 0.23.1",
  "block2 0.6.2",
+ "cc",
  "core-foundation 0.10.1",
  "fs4",
  "global-hotkey",

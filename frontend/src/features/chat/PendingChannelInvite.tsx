@@ -12,7 +12,13 @@ import {
 import { Button } from "@/components/ui/button";
 import { useChat } from "@/store/chat";
 
-export function PendingChannelInvite({ channelId }: { channelId: string }) {
+export function PendingChannelInvite({
+  channelId,
+  policyReady,
+}: {
+  channelId: string;
+  policyReady: boolean;
+}) {
   const { t } = useTranslation();
   const acceptChannelInvite = useChat((s) => s.acceptChannelInvite);
   const declineChannelInvite = useChat((s) => s.declineChannelInvite);
@@ -31,9 +37,9 @@ export function PendingChannelInvite({ channelId }: { channelId: string }) {
       </p>
       <div className="mt-3 flex gap-2">
         <Button
-          disabled={busy}
+          disabled={busy || !policyReady}
           onClick={() => {
-            if (busy || !isCurrent()) return;
+            if (busy || !policyReady || !isCurrent()) return;
             void operation.run(acceptChannelInvite);
           }}
         >

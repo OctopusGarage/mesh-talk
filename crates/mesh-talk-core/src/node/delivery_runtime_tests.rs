@@ -4121,6 +4121,9 @@ async fn measure_direct_file_transfer(mib: usize, kind: crate::file::FileKind, n
         if name.ends_with(".png") {
             source.write_all(b"\x89PNG\r\n\x1a\n").unwrap();
         }
+        if name.ends_with(".mp4") {
+            source.write_all(b"0000ftyp").unwrap();
+        }
         source.seek(SeekFrom::End(-1)).unwrap();
         source.write_all(&[53]).unwrap();
     }
@@ -4179,10 +4182,17 @@ async fn measure_direct_file_transfer(mib: usize, kind: crate::file::FileKind, n
     .await
     .unwrap_or_else(|_| panic!("{mib} MiB transfer exceeded the probe budget"));
     let received = std::time::Instant::now();
-    let inline = kind == crate::file::FileKind::Media
-        && ((name.ends_with(".png") && mib <= 16) || (name.ends_with(".mp4") && mib <= 50));
-    assert_eq!(sender.has_media(file), inline);
-    if !inline {
+    let archived = kind == crate::file::FileKind::Media;
+    assert_eq!(sender.has_media(file), archived);
+    if archived {
+        tokio::time::timeout(std::time::Duration::from_secs(deadline_seconds), async {
+            while !receiver.has_media(file) {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("receiver did not archive chat media");
+    } else {
         assert!(!receiver.has_media(file));
     }
     if bulk {
@@ -4206,7 +4216,7 @@ async fn measure_direct_file_transfer(mib: usize, kind: crate::file::FileKind, n
             .sum::<u64>();
         (payload, sql)
     };
-    if mib >= 16 && !inline {
+    if mib >= 16 && !archived {
         let (sender_payload, sender_sql) = disk(sender_dir.path());
         let (receiver_payload, receiver_sql) = disk(receiver_dir.path());
         assert!(sender_payload >= bytes && receiver_payload >= bytes);
@@ -4218,7 +4228,7 @@ async fn measure_direct_file_transfer(mib: usize, kind: crate::file::FileKind, n
     let destination = receiver_dir.path().join("verified.bin");
     receiver.save_file(file, &destination).unwrap();
     let saved = std::time::Instant::now();
-    if mib >= 16 && !inline {
+    if mib >= 16 && !archived {
         let (payload, sql) = disk(receiver_dir.path());
         assert_eq!(payload, 0);
         assert!(
@@ -4230,10 +4240,17 @@ async fn measure_direct_file_transfer(mib: usize, kind: crate::file::FileKind, n
     let mut output = std::fs::File::open(destination).unwrap();
     assert_eq!(output.metadata().unwrap().len(), bytes);
     let mut remaining = bytes - 1;
-    if name.ends_with(".png") {
+    if name.ends_with(".png") || name.ends_with(".mp4") {
         let mut header = [0; 8];
         output.read_exact(&mut header).unwrap();
-        assert_eq!(&header, b"\x89PNG\r\n\x1a\n");
+        assert_eq!(
+            &header,
+            if name.ends_with(".mp4") {
+                b"0000ftyp"
+            } else {
+                b"\x89PNG\r\n\x1a\n"
+            }
+        );
         remaining -= 8;
     }
     let mut buffer = vec![0; 1024 * 1024];
@@ -7929,9 +7946,19 @@ async fn encrypted_media_windows_keep_first_image_admission_and_consent() {
     let (b, _) = node(bd.path(), bob, bob_account, &ap);
     b.set_attachment_global_auto(false).unwrap();
     let peer = a.identity.public();
-    for name in ["fake.png", "valid.png", "video.mp4"] {
+    for name in [
+        "fake.png",
+        "valid.png",
+        "fake.mp4",
+        "video.mp4",
+        "manual.mp4",
+    ] {
         let path = ad.path().join(name);
         let mut bytes = vec![6; crate::file::CHUNK_SIZE * 3];
+        if matches!(name, "video.mp4" | "manual.mp4") {
+            bytes[4..8].copy_from_slice(b"ftyp");
+            b.set_video_auto(name != "manual.mp4").unwrap();
+        }
         if name == "valid.png" {
             bytes[..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
         }
@@ -7950,17 +7977,27 @@ async fn encrypted_media_windows_keep_first_image_admission_and_consent() {
         assert_eq!(events.len(), 3);
         let store = b.pull_sync_store(&peer);
         let mut store = store.lock().unwrap();
-        if name == "video.mp4" {
+        if name == "manual.mp4" {
             assert!(store.file_prefix(file, false).unwrap().is_none());
-            assert!(store.try_ingest_file_window(&events).is_err());
+            b.decide_attachment(file, false).unwrap();
+            b.set_video_auto(true).unwrap();
+            assert_eq!(
+                b.attachment_consent_status(file).unwrap(),
+                Some(super::ReceiveDecision::Declined)
+            );
             b.decide_attachment(file, true).unwrap();
-            assert!(store.file_prefix(file, false).unwrap().is_some());
-            assert!(store.try_ingest_file_window(&events).unwrap());
-        } else {
+        }
+        if name.ends_with(".mp4") {
+            assert_eq!(
+                b.attachment_consent_status(file).unwrap(),
+                Some(super::ReceiveDecision::Accepted)
+            );
+        }
+        {
             assert!(!store.try_ingest_file_window(&events[1..]).unwrap());
             assert!(!store.try_ingest_file_window(&events).unwrap());
             let result = NetworkSyncStore::ingest(&mut *store, events[0].clone());
-            if name == "fake.png" {
+            if name.starts_with("fake.") {
                 assert!(result.is_err());
                 assert_eq!(b.file_progress(file).unwrap().unwrap().done, 0);
                 continue;
@@ -12205,6 +12242,11 @@ async fn failed_media_persistence_remains_pending_until_storage_recovers() {
         "completed chunks do not erase a failed durable media write from recovery"
     );
     assert!(!b.media.contains(file));
+    let export = target.path().join("export.bin");
+    b.save_file(file, &export).unwrap();
+    assert_eq!(std::fs::read(&export).unwrap(), bytes);
+    std::fs::remove_file(export).unwrap();
+    assert!(!b.has_verified_file_completion(file));
     std::fs::remove_dir(&destination).unwrap();
     b.pull_pending_files().await;
     assert!(b.media.contains(file));

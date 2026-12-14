@@ -35,6 +35,14 @@ const VIDEO_EXT = new RegExp(`\\.(${VIDEO_EXTENSIONS.join("|")})$`, "i");
 export const isImage = (name: string): boolean => IMAGE_EXT.test(name);
 export const isVideo = (name: string): boolean => VIDEO_EXT.test(name);
 
+/** Legacy excerpts can omit intent. Explicit paperclip files always stay files. */
+export function chatMediaKind(file: { name: string; media?: boolean }) {
+  if (file.media === false) return null;
+  if (isImage(file.name)) return "image";
+  if (isVideo(file.name)) return "video";
+  return null;
+}
+
 export function mediaMimeFromName(name: string): string | undefined {
   const ext = name.toLowerCase().split(".").pop() ?? "";
   return IMAGE_MIME[ext] ?? VIDEO_MIME[ext];

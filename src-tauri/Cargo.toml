@@ -7,6 +7,9 @@ repository.workspace = true
 description = "Mesh-Talk desktop app (Tauri) — a thin UI shell over mesh-talk-core."
 default-run = "mesh-talk"
 
+[target.'cfg(target_os = "macos")'.build-dependencies]
+cc = "1"
+
 [build-dependencies]
 tauri-build = { version = "2.7.2", features = [] }
 
@@ -40,7 +43,7 @@ tauri-plugin-global-shortcut = "2.4.1"
 tauri-plugin-updater = { version = "=2.14.1", default-features = false, features = ["rustls-tls", "system-proxy"] }
 # Shared (versions from the workspace)
 tokio = { workspace = true }
-serde = { workspace = true }
+serde = { workspace = true, features = ["rc"] }
 log = { workspace = true }
 tracing = { workspace = true }
 rand = "0.10" # session-token generation; already in the tree via tauri-plugin-notification

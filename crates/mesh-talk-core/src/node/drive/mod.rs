@@ -71,6 +71,9 @@ pub enum DriveAction {
         revision: i64,
         old: String,
     },
+    SharedList {
+        offset: u32,
+    },
     ArchiveList {
         group: String,
         offset: u32,
@@ -391,6 +394,11 @@ impl Node {
                     &mut guard,
                 );
             }
+            SharedList { offset } => {
+                return self.drive_read(|c, owner| {
+                    catalog::list(c, owner, String::new(), "", *offset, false, true)
+                });
+            }
             ArchiveList { group, offset } => return self.archive_list(group, *offset),
             ArchiveImport { group, path } => return self.archive_import(group, path, &mut guard),
             ArchiveRemove { group, id } => {
@@ -411,8 +419,9 @@ impl Node {
                 return Err(invalid("Search too long"));
             }
             self.drive_cleanup()?;
-            return self
-                .drive_read(|c, owner| catalog::list(c, owner, parent, &query, offset, trash));
+            return self.drive_read(|c, owner| {
+                catalog::list(c, owner, parent, &query, offset, trash, false)
+            });
         }
         if let Access {
             id,

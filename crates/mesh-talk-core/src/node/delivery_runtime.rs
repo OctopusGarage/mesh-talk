@@ -460,7 +460,9 @@ enum FilePhase {
     Manifest,
     ManifestCustody,
     Consent,
-    ConsentWait,
+    ConsentWait {
+        retry_after: std::time::Duration,
+    },
     InitialCustody,
     Chunks,
     /// 新增：chunk-addressed v2 传输协议（Raw 或 Encrypted 均可用此路径）
@@ -473,6 +475,19 @@ enum FilePhase {
     RelayCustody,
     RelayPlainBytes,
     RelayHeld,
+}
+
+fn consent_retry_after(
+    reply: &super::file_consent::ConsentReply,
+    mode: crate::file::TransferMode,
+) -> std::time::Duration {
+    // The receiver may still be opening the synced offer. Reuse the delivery
+    // tick once, without holding a worker or socket.
+    if reply.first_unconfirmed_pending && mode == crate::file::TransferMode::PlainTcp {
+        std::time::Duration::from_millis(500)
+    } else {
+        FILE_CONSENT_RETRY
+    }
 }
 
 pub(in crate::node) struct FileTransfer {
@@ -946,7 +961,7 @@ impl FileDeliveryScheduler {
                     (!changed && observation.policy_generation == generation)
                         .then_some(FileHoldKind::RelayHeld(Box::new(observation)))
                 }),
-                FilePhase::ConsentWait => Some(FileHoldKind::ConsentWait {
+                FilePhase::ConsentWait { .. } => Some(FileHoldKind::ConsentWait {
                     observed_files: None,
                 }),
                 _ => {
@@ -957,10 +972,9 @@ impl FileDeliveryScheduler {
                 }
             };
             if let Some(kind) = kind {
-                let delay = if matches!(kind, FileHoldKind::ConsentWait { .. }) {
-                    FILE_CONSENT_RETRY
-                } else {
-                    FILE_RELAY_RETRY
+                let delay = match transfer.phase {
+                    FilePhase::ConsentWait { retry_after } => retry_after,
+                    _ => FILE_RELAY_RETRY,
                 };
                 if self.relay_cooldowns.len() == MAX_RELAY_CUSTODY_HINTS {
                     self.relay_cooldowns.pop_front();
@@ -2109,6 +2123,7 @@ impl Node {
                         .map_or_else(|| sender.user_id(), |proof| proof.name);
                     if !self.certified_sibling(&sender) {
                         let _ = self.incoming.send(ReceivedDm {
+                            authored_at: entry.wall_clock,
                             received_via: self.reception_effects.received_via(
                                 entry.conversation,
                                 envelope
@@ -2947,7 +2962,8 @@ impl Node {
         if matches!(
             result,
             Err(SessionError::ResourceUnavailable | SessionError::Store(LogError::StaleCursor))
-        ) {
+        ) || matches!(result, Err(SessionError::Transport(error)) if super::session_pool::local_capacity_busy(error))
+        {
             return false;
         }
         let success = result.unwrap_or(false);
@@ -3786,6 +3802,21 @@ impl Node {
             &peer.public(),
         );
         let dm = super::conversation::dm_conversation_id(&self.identity.public(), &peer.public());
+        if self
+            .recall_pending
+            .load(std::sync::atomic::Ordering::Acquire)
+            && self
+                .historical_author(&peer.ed25519_pub)
+                .is_some_and(|known| {
+                    known.public() == peer.public() && known.account_id() == peer.account_id()
+                })
+        {
+            let proof = peer.clone();
+            // Do not block ordinary traffic if the local append needs another attempt.
+            let _ = self
+                .account_blocking(move |node| node.retry_recall_publications(&proof))
+                .await;
+        }
         tokio::time::timeout(super::route_timing::MAX_CONTROL_DEADLINE, async {
             let (direct, relay) = tokio::join!(
                 async {
@@ -4612,7 +4643,7 @@ impl Node {
         let transfer = transfers.get_mut(&key).unwrap();
         // Standalone callers may resume a clean consent boundary directly;
         // the shared scheduler normally parks it outside active capacity.
-        if matches!(transfer.phase, FilePhase::ConsentWait) {
+        if matches!(transfer.phase, FilePhase::ConsentWait { .. }) {
             transfer.phase = FilePhase::Dial;
         }
         transfer.last_used = std::time::Instant::now();
@@ -4622,7 +4653,7 @@ impl Node {
             FilePhase::Manifest => "file-manifest-exchange",
             FilePhase::ManifestCustody => "file-manifest-custody",
             FilePhase::Consent => "file-consent",
-            FilePhase::ConsentWait => "file-consent-wait",
+            FilePhase::ConsentWait { .. } => "file-consent-wait",
             FilePhase::InitialCustody => "file-initial-custody",
             FilePhase::Chunks => "file-chunk-exchange",
             FilePhase::RawChunks => "file-raw-chunk-exchange",
@@ -4949,7 +4980,8 @@ impl Node {
                     )
                     .await
                 {
-                    Ok(status) => {
+                    Ok(reply) => {
+                        let status = reply.status;
                         if status == crate::eventlog::sync::FileConsentStatus::Accepted {
                             // 如果 FileCard 携带 Raw mode，直接跳到 RawChunks 跳过旧 custody 路径
                             transfer.phase = if transfer.file.transfer_mode.is_encrypted() {
@@ -4972,7 +5004,9 @@ impl Node {
                                 transfer.candidate_cursor += 1;
                                 transfer.phase = FilePhase::Dial;
                             } else {
-                                transfer.phase = FilePhase::ConsentWait;
+                                transfer.phase = FilePhase::ConsentWait {
+                                    retry_after: consent_retry_after(&reply, file.transfer_mode),
+                                };
                             }
                         }
                     }
@@ -5084,7 +5118,7 @@ impl Node {
                 return Err(SessionError::NoProgress);
             }
             FilePhase::Dial
-            | FilePhase::ConsentWait
+            | FilePhase::ConsentWait { .. }
             | FilePhase::RelayManifestLegacy
             | FilePhase::RelayManifestFederated
             | FilePhase::RelayChunksLegacy
@@ -5689,8 +5723,8 @@ impl Node {
                         )
                         .await
                     {
-                        Ok(status) => {
-                            if status != crate::eventlog::sync::FileConsentStatus::Accepted {
+                        Ok(reply) => {
+                            if reply.status != crate::eventlog::sync::FileConsentStatus::Accepted {
                                 return false;
                             }
                         }
@@ -6619,6 +6653,9 @@ mod diagnostic_tests {
         for error in [
             crate::node::session::SessionError::ResourceUnavailable,
             crate::node::session::SessionError::Store(crate::eventlog::LogError::StaleCursor),
+            crate::node::session::SessionError::Transport(crate::transport::TransportError::Noise(
+                "TCP connection capacity busy".into(),
+            )),
         ] {
             assert!(!node.record_relay_attempt_result(&fastest.public, Err(&error)));
             assert!(node.relay_retry_due(&fastest.public));
@@ -6902,6 +6939,55 @@ mod diagnostic_tests {
             "cooling destinations must not starve the ninth durable destination"
         );
         assert_eq!(node.delivery.lock().unwrap().file_cards().count(), 9);
+    }
+
+    #[tokio::test]
+    async fn file_scheduler_rechecks_only_first_unconfirmed_plain_pending() {
+        use super::super::test_support::node_with_files;
+        use crate::discovery::Announce;
+        use crate::eventlog::{EventId, sync::FileConsentStatus};
+        use crate::file::TransferMode;
+        use crate::identity::{account::Account, device::DeviceIdentity};
+        let source = tempfile::tempdir().unwrap();
+        let bob = DeviceIdentity::generate();
+        let account = Account::generate();
+        let proof = Announce::new_with_account(&bob, &account, "Bob", 9);
+        let (node, _, _) = node_with_files(
+            source.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &proof,
+        );
+        let card = EventId::new([1; 32]);
+        let observe = |id, status, missing| {
+            node.record_consent_fallback(card, EventId::new([id; 32]), status, missing)
+        };
+        let first = observe(2, FileConsentStatus::Pending, true);
+        assert_eq!(first.status, FileConsentStatus::Pending);
+        assert_eq!(
+            super::consent_retry_after(&first, TransferMode::PlainTcp),
+            std::time::Duration::from_millis(500)
+        );
+        for mode in [TransferMode::Raw, TransferMode::Encrypted] {
+            assert_eq!(
+                super::consent_retry_after(&first, mode),
+                super::FILE_CONSENT_RETRY
+            );
+        }
+        for reply in [
+            observe(2, FileConsentStatus::Pending, true),
+            observe(3, FileConsentStatus::Pending, false),
+            observe(4, FileConsentStatus::Declined, true),
+        ] {
+            assert_eq!(
+                super::consent_retry_after(&reply, TransferMode::PlainTcp),
+                super::FILE_CONSENT_RETRY
+            );
+        }
+        assert_eq!(
+            observe(2, FileConsentStatus::Accepted, true).status,
+            FileConsentStatus::Accepted
+        );
     }
 
     #[tokio::test]
@@ -7571,6 +7657,15 @@ mod diagnostic_tests {
 
     #[tokio::test]
     async fn pending_consent_releases_file_scheduler_capacity_without_self_waking() {
+        assert_pending_consent_hold(false).await;
+    }
+
+    #[tokio::test]
+    async fn plain_consent_before_and_after_manifest_sync_uses_distinct_deadlines() {
+        assert_pending_consent_hold(true).await;
+    }
+
+    async fn assert_pending_consent_hold(plain: bool) {
         use super::super::test_support::node_with_files;
         use crate::discovery::Announce;
         use crate::identity::{account::Account, device::DeviceIdentity};
@@ -7601,26 +7696,67 @@ mod diagnostic_tests {
         }
         let path = source.path().join("waiting.bin");
         std::fs::write(&path, b"offer awaiting approval").unwrap();
-        let (id, _) = a
-            .enqueue_file_to_account(&b.account_id(), &path, crate::file::FileKind::File)
+        let kind = crate::file::FileKind::File;
+        let (id, _) = if plain {
+            a.enqueue_plain_file_to_account_progress_expiring_if(
+                &b.account_id(),
+                &path,
+                kind,
+                |_| {},
+                None,
+                |accept| accept(),
+            )
             .await
-            .unwrap();
+        } else {
+            a.enqueue_file_to_account(&b.account_id(), &path, kind)
+                .await
+        }
+        .unwrap();
         let server = tokio::spawn(b.run_accept_loop(listener));
         let card = a.delivery.lock().unwrap().file_card(id).unwrap().clone();
         let destination = card.destinations[0].clone();
+        let address = std::net::SocketAddr::from(([127, 0, 0, 1], bp.tcp_port));
+        if plain {
+            // Query before starting manifest sync so the peer has no signed decision yet.
+            let mut channel = a.privacy_sync_dial(address, &bp.public()).await.unwrap();
+            for delay in [
+                std::time::Duration::from_millis(500),
+                super::FILE_CONSENT_RETRY,
+            ] {
+                let reply = a
+                    .query_file_consent(
+                        &mut channel,
+                        &bp.public(),
+                        id,
+                        card.file_conversation,
+                        destination.binding.event_id,
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    reply.status,
+                    crate::eventlog::sync::FileConsentStatus::Pending
+                );
+                assert_eq!(
+                    super::consent_retry_after(&reply, card.transfer_mode),
+                    delay
+                );
+            }
+            a.recycle_sync_channel(channel);
+        }
         let mut scheduler = super::FileDeliveryScheduler::default();
         scheduler.admit(&a, vec![(card, destination)], None);
         let mut diagnostics = super::DeliveryDiagnosticThrottle::default();
+        let now = std::time::Instant::now();
         for _ in 0..12 {
             scheduler.advance(&a);
             if let Some(result) = scheduler.workers.join_next().await {
-                scheduler.finish(&a, result, &mut diagnostics);
+                scheduler.finish_at(&a, result, &mut diagnostics, now);
             }
             if scheduler.transfers.is_empty() {
                 break;
             }
         }
-        let address = std::net::SocketAddr::from(([127, 0, 0, 1], bp.tcp_port));
         let reusable = a
             .checkout_reusable_channel(
                 super::super::session_pool::SessionProtocol::Sync,
@@ -7644,6 +7780,10 @@ mod diagnostic_tests {
             scheduler.relay_cooldowns.len(),
             1,
             "waiting offers need a bounded retry deadline"
+        );
+        assert_eq!(
+            scheduler.relay_cooldowns[0].until,
+            now + super::FILE_CONSENT_RETRY
         );
     }
 

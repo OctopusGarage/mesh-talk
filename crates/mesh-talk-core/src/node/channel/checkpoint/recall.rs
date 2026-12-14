@@ -87,6 +87,7 @@ impl Node {
                     (event, author)
                 };
                 let mark = match self.prepare_channel_recall(&event, author, true)? {
+                    ChannelRecallPreparation::Preparing => return Ok((false, true)),
                     ChannelRecallPreparation::Retry(target) => {
                         self.channel_checkpoints.defer_recall(&source, id, target)?;
                         continue;

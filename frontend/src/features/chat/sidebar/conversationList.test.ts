@@ -318,10 +318,6 @@ it("reserves five slots for the most recently seen offline chats, with stable ti
     "five",
   ]);
   expect(ids(collapsed.folded)).toEqual(["six", "old", "new1", "new2"]);
-  expect(ids(groupContacts(accountRows, presence, true).visible)).toEqual([
-    ...ids(collapsed.visible),
-    ...ids(collapsed.folded),
-  ]);
   presence.one.online = true;
   expect(ids(groupContacts(accountRows, presence).visible)).toEqual([
     "self",

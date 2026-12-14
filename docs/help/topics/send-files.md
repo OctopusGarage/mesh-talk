@@ -18,11 +18,21 @@ can change the result. Keep encryption on for private material.
 Both modes verify integrity and require a compatible recipient with receiving permission.
 A file card can appear in history before the contents are available locally.
 
-When you send an ordinary encrypted image larger than 16 MiB or a video
-larger than 50 MiB, the conversation shows a file card. After you accept a transfer, a thumbnail or video may appear while the
-download continues. Playback depends on the format and a reachable source.
-Wait for the download to finish before saving the original. If playback
-is unavailable, save the file and open it in another app.
+Choose the camera or media picker to send photos and videos in chat.
+Supported photos up to 16 MiB appear automatically. By default, encrypted
+chat videos up to 50 MiB arrive without approval. Click the preview to play,
+even when no cover image appears. Use the paperclip to send the same photo
+or video as a file instead.
+
+Chat photos and videos stay encrypted with your local chat history. Saving a
+copy to another folder lets you use it outside the app. Moving or deleting
+that copy leaves your chat media intact. In the conversation list, photos
+and videos show a short label. Paperclip attachments show their filenames.
+
+Larger photos and videos follow the file receiving policy.
+Once accepted, a video may play while the download continues. Items beyond the
+media transfer limit appear as files. If playback fails, retry or save the completed
+video and open it in your player.
 
 Reachable devices can transfer files directly on a local network. A post office
 is optional and can keep a copy for later pickup. An interrupted download can
@@ -107,12 +117,17 @@ A channel member can supply retained attachments when both devices have accepted
 
 Open **More → Settings → Files & downloads** to choose the default receiving policy. Individual conversations can override it through their attachment receiving settings. Review the conversation's policy when its behavior differs from the default.
 
+In **Files & downloads**, turn off **Automatically receive chat videos up to
+50 MiB** to review incoming clips. A conversation set to ask also requires
+approval. **Clear cached previews** releases unused previews on this device
+without deleting messages, originals or saved files.
+
 Receiving approval and the [download folder](download-location.md) are independent. Choosing a folder does not grant permission to receive a transfer.
 
 After an attachment is accepted, Mesh Talk waits for its complete contents and
 automatically saves it in the configured download folder, or the system Downloads
 folder when no folder is configured. You do not need to press **Save** after
-receiving it. Inline images keep their existing in-app preview behavior.
+receiving it. Chat media stays in the app until you choose to save it.
 
 ## Find received files
 
@@ -157,9 +172,38 @@ Press **Escape** or use the close button to return to the conversation.
 
 [File receiving settings](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/settings.md#receiving-and-saving-files)
 
+## Choose photos and videos on Mac
+
+Select **Choose photos and videos** from the camera menu or the camera preview
+to open the system file dialog. It filters for supported media and does not
+request access to Photos. To send a picture or video stored only on your
+iPhone or iPad, AirDrop it to your Mac first. No iCloud Photos sync is required.
+
+To browse recent captures on macOS 11 or later, select **Photo Library…**
+from the camera menu. Grant access to the Mac Photos library to see up to 48
+recent items per filter, newest capture first. Select photos and videos in
+the order you want to send them. Numbers on the tiles show that order.
+Click a thumbnail below to remove it, or **Send** to confirm.
+
+With nothing selected, use **Photo Library…** on macOS 13 or later to browse
+older items, download cloud-only previews or choose individual items without
+granting library access. The system controls the order in this view. **Files…**
+opens the local file dialog. Older Macs and other desktop platforms use
+the local file dialog directly.
+
+In **Format & Live Photos** (sliders icon), both options start off.
+Turn on conversion to export HEIC or HEIF as JPEG and videos as MP4.
+Conversion may change quality and metadata. A Live Photo normally sends as
+a still. Choose to send both parts to add a separate video. Protected messages
+show **Photo format** with only JPEG conversion. These settings apply to the
+Mac Photos selection.
+Choose up to 24 files totaling 2 GiB or up to 12
+selections with motion enabled. Protected messages accept one image up to
+16 MiB. Only selected copies are staged for sending and retry.
+
 ## Take a photo
 
-Open **Camera** in the message tools. Choose **Send a picture** for an existing picture or **Open camera** for a new one. Allow camera
+Select **Camera** → **Open camera** in the message tools. Allow camera
 access when prompted. When multiple cameras are available, hover over an icon above the preview or
 focus it with the keyboard to see the full device name and purpose. Select the
 laptop for the built-in camera, the scan frame for a top-down Desk View, or the

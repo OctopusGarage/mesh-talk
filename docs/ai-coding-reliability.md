@@ -36,6 +36,17 @@ destination. Verify that failure removes only the operation's own temporary.
 The attachment export owner exercises both plaintext and encrypted inputs in
 the `plain_tcp_and_encrypted_16mib_loopback` regression.
 
+An explicit device choice must constrain acquisition before opening a stream.
+Do not use the default camera to discover another source or silently substitute
+one after disconnect. The camera dialog test waits for explicit retry after
+track loss. Verify the hardware indicators on a real device separately.
+
+Before an IPC staging call returns a path, the native writer owns cleanup.
+Keep the isolated directory guarded through file creation and the entire write.
+The desktop `failed_media_staging_reclaims_only_its_own_partial_write`
+regression injects both open and partial write errors alongside a successful
+same-name staging operation.
+
 Treat free-space admission as a snapshot. Check the volume that will own
 each write before accepting an offer and again at publication. Preserve the
 last durable checkpoint on write failure and surface the shortfall in the
@@ -629,6 +640,12 @@ boundary with no further writes from that producer, including reopen and an
 idle check after recovery. The indexed relay regression
 `full_attachment_budget_recovers_before_another_append` covers this case.
 
+A recovery deadline must survive unrelated demand changes on a shared timer.
+[Desktop identity recovery](scheduled-work.md#desktop-identity-recovery) exercises
+this with continuous group updates in `repairs failed boot despite group churn`
+and checks transient pressure and revocation in `bounds running identity recovery`
+in [chat tests](../frontend/src/store/chat.test.ts).
+
 ### Admission and retry deadlines
 
 When an online transition is consumed once, retain the selected device and scan
@@ -839,6 +856,15 @@ holds a real stale checkpoint, checks quiet backoff, then drives the actual
 checkpoint owner and verifies continuation before the deadline expires.
 
 ### Shared budgets and eligibility checks
+
+Carry fairness through the last shared admission queue. The session pool's
+`short_receive_keeps_one_ordinary_turn_ahead_under_tcp_pressure` fills every
+outbound slot, queues competing callers and releases one slot at a time.
+Check cancellation and timeout before reusing the full budget. For independent
+mailbox scopes, keep verified results when another projection is stale and
+withhold quietness until the scan is complete. The group file test
+`mailbox_discovery_keeps_current_groups_when_another_projection_is_stale`
+checks the partial result and membership after repair.
 
 Bound work across owners as well as inside a page. One physical mailbox must not
 be rescanned by every outgoing attachment merely because its export conversation
@@ -1431,6 +1457,14 @@ on each demand and retain the normal committed-source discovery recovery.
 
 ## R06: Exact authority and stale completions
 
+Keep the authority of a negotiated account decision independent of the device
+that delivered it. Bind the decision to the exact proposal, make cancellation
+terminal across reordered imports and check the original grant at use. Defer
+automatic confirmation until the last page of a sibling exchange, so a
+later cancellation in that exchange takes precedence. The
+[recall policy tests](../crates/mesh-talk-core/src/node/recall/policy/tests.rs)
+exercise offline cancellation, stop and linked devices with history disabled.
+
 For scoped lookups, capture the result and its authorization scope from the
 same record under one read guard. Release the data lock before checking live
 authority for that scope. The integration service's
@@ -1547,7 +1581,9 @@ and a retired load callback can publish stale geometry. The
 [inline media owner](module-boundaries.md#inline-media-presentation) binds both
 outcomes to the current URL and session; the replacement-source and retired-load
 regressions in [MediaPreview tests](../frontend/src/features/chat/MediaPreview.test.ts)
-exercise recovery and rejection of stale callbacks.
+exercise recovery and rejection of stale callbacks. A failed derivative
+cannot establish original playback failure. The same suite forces a missing
+poster, opens the player, dispatches a real player error and retries.
 
 **Evidence:** pause at the real commit seam; replace the session with the same
 owner, change the relevant policy revision, or remove the source; then resume.
@@ -2452,6 +2488,11 @@ retain actual shell invocation, foreign-focus rejection, document-level release
 and observer retirement; hosted native evaluation supplies the real WebView
 acceptance. Every emitted named key must also be accepted by its platform owner.
 
+Keep open contact confirmations with the session that owns the action. A roster
+refresh can unmount a row when its contact moves between offline and visible
+sections. The [contact deletion scenario](../frontend/e2e/delete-contacts.spec.ts)
+waits for the original row to detach before checking the pending confirmation.
+
 A dismissed modal may still own its closing focus scope. Before reopening a
 confirmation or moving to another modal, wait for its trigger to regain focus as
 well as for the old content and rendered closing modal surfaces to leave the DOM. A closing overlay
@@ -2999,6 +3040,8 @@ exercise split decisions and an early card acknowledgment.
 Attachment save status follows the last successful local outcome. A receipt never proves current filesystem availability. The [shared reveal action](../frontend/src/lib/attachmentSave.ts) checks the exact destination at activation, distinguishes missing paths from access failures and rechecks ownership after confirmation. Cover deletion, remount, cancellation and a racing replacement in [save tests](../frontend/src/lib/attachmentSave.test.ts) and the registered download command. A verified saved path takes precedence over an earlier automatic-write error, including recovery through Save as. Both the conversation card and received-files view use that precedence. The [download recovery browser fixture](../frontend/e2e/download-remembered.spec.ts) covers explicit retry and saving to a different destination.
 
 Browser diagnostics fixtures must check the native command arguments. For manual discovery, the React adapter separates a user-entered endpoint into the host and optional discovery port expected by IPC. A bare IPv6 address stays intact. The [connection recovery browser scenario](../frontend/e2e/connection-recovery.spec.ts) checks the IPC payload and the query-sent state. The native diagnostics test observes the UDP query at a bound endpoint. Both boundaries are needed to validate manual discovery.
+
+When history introduces outgoing IDs during a receipt query, queue a bounded follow-up for that conversation. Repeated snapshots with the same IDs must coalesce. The [history regression](../frontend/src/store/conversationHistory.test.ts) holds the first reply until history has added a second outgoing row.
 
 Independent message kinds should have independent browser scenarios. The
 [automatic delivery fixture](../frontend/e2e/automatic-delivery.spec.ts) checks

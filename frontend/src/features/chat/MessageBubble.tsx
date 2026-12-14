@@ -34,6 +34,7 @@ import {
 import {
   UsersRound,
   Monitor,
+  Film,
   Info,
   Lock,
   LockOpen,
@@ -110,6 +111,7 @@ import { ReplyPreview } from "./ReplyPreview";
 import { ProgressiveMedia } from "./ProgressiveMedia";
 import { MediaPreview } from "./MediaPreview";
 import { DeliveryFooter } from "./DeliveryFooter";
+import { isVideo } from "@/lib/mediaTypes";
 import { fileGlyph, withinInlineCap } from "./mediaFile";
 import {
   AttachmentTransferModeLabel,
@@ -380,7 +382,7 @@ function FileBubble({
   const setError = useChat((s) => s.setError);
   const savedPath = useSavedDownloadPath(file.fileConv);
   const status = useFileStatus(
-    savedPath ? undefined : file.fileConv || undefined,
+    savedPath && !file.media ? undefined : file.fileConv || undefined,
   );
   const available = !!savedPath || !!status?.ready;
   const transferMode = file.transferMode ?? status?.transfer_mode;
@@ -394,6 +396,7 @@ function FileBubble({
     useChat(
       (s) =>
         !mine &&
+        !file.media &&
         s.incomingFiles.some((entry) => entry.fileConv === file.fileConv),
     ) && !manualRecovery(file.fileConv);
   const directory = isDirectoryAttachment(file.mime);
@@ -454,15 +457,17 @@ function FileBubble({
   });
   const decide = (accept: boolean) => decideAttachment(file.fileConv, accept);
 
-  const video = /\.(mp4|m4v|mov|webm)$/i.test(file.name);
+  const video = isVideo(file.name);
   const inline = file.media && withinInlineCap(file.name, file.size);
+  const largeVideo = video && file.media && !inline;
   const [playingFile, setPlayingFile] = useState<string>();
   const progressive =
-    !mine &&
     !readOnly &&
     !metadataPending &&
-    status?.consent === "accepted" &&
-    !status.unavailable &&
+    (mine
+      ? largeVideo && !failed && status?.ready
+      : status?.consent === "accepted") &&
+    !status?.unavailable &&
     transferMode === "encrypted" &&
     (video
       ? !available || !inline || playingFile === file.fileConv
@@ -543,15 +548,27 @@ function FileBubble({
       ].join(" · ")
     : t("files.transferDetails");
 
-  // Attachment (or over-cap media): the file card IS the content — name + size + download.
+  const videoFrame = largeVideo ? (
+    <div
+      data-testid="large-video-frame"
+      className="mb-2 flex aspect-video w-72 max-w-full items-center justify-center rounded-md bg-muted text-muted-foreground"
+    >
+      <Film aria-hidden className="size-9" />
+    </div>
+  ) : null;
+  // Preserve the ordinary file actions below large videos and explicit attachments.
   return (
     <div className="min-w-[12rem] max-w-xs">
-      {progressive && (
+      {progressive ? (
         <ProgressiveMedia
           key={file.fileConv}
           fileConv={file.fileConv}
           video={video}
-        />
+        >
+          {videoFrame}
+        </ProgressiveMedia>
+      ) : (
+        videoFrame
       )}
       {!readOnly &&
         !metadataPending &&
@@ -984,7 +1001,7 @@ export function MessageBubble({
     status ? ` · ${status}` : ""
   }`;
 
-  // Recall is only offered for my own, still-sendable messages within the 2-minute window
+  // The original message retains its grant when the conversation mode stops
   // (matches the core's check; the command re-validates authoritatively). `menuNow` is
   // refreshed when the context menu opens, so the item disappears once the window has
   // elapsed instead of lingering from a stale render-time snapshot and erroring on click.
@@ -995,20 +1012,19 @@ export function MessageBubble({
     mine &&
     !!m.id &&
     !m.pending &&
-    menuNow - m.wallClock < RECALL_WINDOW_MS;
+    (m.unlimitedRecall === true || menuNow - m.wallClock <= RECALL_WINDOW_MS);
 
   // A recalled message is a centered system line ("X recalled a message") — no bubble,
   // actions or reactions. Deleting it locally is still offered via the context menu.
   if (m.recalled) {
+    const notice = mine
+      ? t("message.recalledByYou")
+      : t("message.recalledBy", { name: authorLabel });
     return (
       <motion.div
         role="article"
         data-testid="message-recalled"
-        aria-label={
-          mine
-            ? t("message.recalledByYou")
-            : t("message.recalledBy", { name: authorLabel })
-        }
+        aria-label={notice}
         initial={motionOK && fresh ? "hidden" : false}
         animate={arrivalAnimation}
         variants={fadeSlideUp}
@@ -1020,9 +1036,7 @@ export function MessageBubble({
               data-context-menu=""
               className="rounded-full bg-muted/60 px-3 py-1 text-xs italic text-muted-foreground"
             >
-              {mine
-                ? t("message.recalledByYou")
-                : t("message.recalledBy", { name: authorLabel })}
+              {notice}
             </span>
           </ContextMenuTrigger>
           <ContextMenuContent data-testid="message-context-menu">
@@ -1133,6 +1147,16 @@ export function MessageBubble({
             </span>
           ))}
 
+        {m.unlimitedRecall && (
+          <span
+            className="px-1 text-xs text-amber-800 dark:text-amber-300"
+            title={t("recallMode.mark")}
+            aria-label={t("recallMode.mark")}
+            role="img"
+          >
+            ∞
+          </span>
+        )}
         {mentioned && !mine && (
           <span className="mb-1 rounded-full bg-signal/10 px-2 py-0.5 text-[11px] font-medium text-signal">
             {t("message.mentionedYou")}
