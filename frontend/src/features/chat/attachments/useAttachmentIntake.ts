@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { TFunction } from "i18next";
+import { isMacOverlay } from "@/lib/platform";
 import { chat } from "@/lib/api";
 import type { AttachmentTransferMode } from "@/lib/types";
 import { useAuth } from "@/store/auth";
@@ -55,6 +56,12 @@ export function useAttachmentIntake(
   }, [sendOptions]);
   const mounted = useRef(false);
   const conversationEpoch = useRef(0);
+  const picker = useRef<string | null>(null);
+  function cancelPicker() {
+    const id = picker.current;
+    picker.current = null;
+    if (id) void chat.cancelMacMedia(id).catch(() => {});
+  }
   const capturing = useRef(false);
   const captureGeneration = useRef(0);
   const [dragOver, setDragOver] = useState(false);
@@ -211,6 +218,58 @@ export function useAttachmentIntake(
     const policy = { ...snapshot(), transferMode };
     if (!current()) return;
     try {
+      if (kind === "media" && isMacOverlay()) {
+        const owner = useAuth.getState().user?.id;
+        if (!owner || picker.current) return;
+        const id = crypto.randomUUID();
+        picker.current = id;
+        let paths: string[] | null;
+        try {
+          paths = await chat.pickMacMedia(owner, id, !!policy.protection, {
+            title: t(
+              policy.protection
+                ? "cameraCapture.choosePhoto"
+                : "cameraCapture.chooseMedia",
+            ),
+            cancel: t("common.cancel"),
+            send: t("composer.send"),
+            ...Object.fromEntries(
+              [
+                "library",
+                "phone",
+                "local",
+                "compatible",
+                "motion",
+                "connect",
+                "all",
+                "photos",
+                "videos",
+                "importing",
+              ].map((k) => [k, t(`cameraCapture.picker.${k}`)]),
+            ),
+          });
+        } catch {
+          throw new Error(t("cameraCapture.picker.failed"));
+        } finally {
+          if (picker.current === id) picker.current = null;
+        }
+        // null chooses the ordinary local dialog. An empty batch is cancellation.
+        if (paths !== null) {
+          let next = 0;
+          try {
+            while (next < paths.length && current()) {
+              await handoff(paths[next], true, current, policy);
+              next++;
+            }
+          } finally {
+            await Promise.allSettled(
+              paths.slice(next).map((path) => chat.deleteTempFile(path)),
+            );
+          }
+          return;
+        }
+        if (!current()) return;
+      }
       const path = await openFileDialog({
         multiple: false,
         ...(kind === "directory" ? { directory: true } : {}),
@@ -361,6 +420,7 @@ export function useAttachmentIntake(
         state.identityEpoch !== previous.identityEpoch ||
         (writable(previous) && !writable(state))
       ) {
+        cancelPicker();
         conversationEpoch.current++;
         setScreenshot(null);
         setCamera(null);
@@ -374,6 +434,7 @@ export function useAttachmentIntake(
         state.generation !== previous.generation ||
         state.user?.id !== previous.user?.id
       ) {
+        cancelPicker();
         conversationEpoch.current++;
         setScreenshot(null);
         setCamera(null);
@@ -391,6 +452,7 @@ export function useAttachmentIntake(
       },
     );
     return () => {
+      cancelPicker();
       mounted.current = false;
       available = false;
       unsubscribe();

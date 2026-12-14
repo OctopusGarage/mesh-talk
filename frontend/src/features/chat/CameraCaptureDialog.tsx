@@ -695,7 +695,11 @@ export function CameraCaptureDialog({
                 data-testid="camera-pick-image"
                 onClick={onPickImage}
               >
-                {t("cameraCapture.choosePhoto")}
+                {t(
+                  allowVideo
+                    ? "cameraCapture.chooseMedia"
+                    : "cameraCapture.choosePhoto",
+                )}
               </Button>
               {error && (
                 <Button

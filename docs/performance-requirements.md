@@ -38,6 +38,18 @@ I/O; OS disk events also do not measure physical NAND write amplification. CPU a
 network and actual energy where supported. Keep metrics collected in different
 windows separate. Store measurements in PR/CI artifacts, not this guide.
 
+### Mac media selection
+
+No startup scan or idle device subscription. Only the USB sheet retains the
+system catalog and a filtered list. Request visible thumbnails at 512 pixels,
+at most six outstanding, with a 48-entry memory cache. Import one selected
+file at a time. The 24-file, 2 GiB batch cap applies to output, with extra
+scratch space during conversion. Read media through native file providers
+and pass paths across IPC. Cancel on session loss and remove unused staged
+files. Measure catalog latency, peak memory, free space and return to idle
+on physical iPhones with large libraries. The hidden 320 × 240 conversion
+fixture only checks format conversion and dismissal.
+
 ### Camera recording
 
 Open the camera only from the composer. Request 720p at up to 30 fps for

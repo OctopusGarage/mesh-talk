@@ -1888,3 +1888,84 @@ it("does not admit video into a protected capture", async () => {
   expect(intake.stagedScreenshot).toBeNull();
   expect(intake.cameraOpen).toBe(true);
 });
+
+function macPicker(result: Promise<string[] | null>) {
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  vi.stubGlobal("navigator", { userAgent: "Macintosh; Mac OS X" });
+  native.invoke.mockImplementation(async (command: string) =>
+    command === "pick_mac_media" ? result : undefined,
+  );
+}
+
+it("hands the Mac photo batch to the media pipeline in order without reopening Files", async () => {
+  macPicker(Promise.resolve(["/cache/a.heic", "/cache/b.mov"]));
+  await act(async () => {
+    await composer.onImage!();
+  });
+  expect(native.invoke).toHaveBeenCalledWith(
+    "pick_mac_media",
+    expect.objectContaining({ owner: "owner", imagesOnly: false }),
+  );
+  expect(native.open).not.toHaveBeenCalled();
+  expect(
+    vi
+      .mocked(useChat.getState().sendFile)
+      .mock.calls.map((args) => args.slice(0, 2)),
+  ).toEqual([
+    ["/cache/a.heic", true],
+    ["/cache/b.mov", true],
+  ]);
+  expect(native.invoke).not.toHaveBeenCalledWith(
+    "delete_temp_file",
+    expect.anything(),
+  );
+});
+it("retires the iPhone sheet and discards all late paths on conversation replacement", async () => {
+  const pending = deferred<string[]>();
+  macPicker(pending.promise);
+  await act(async () => {
+    const choosing = composer.onImage!();
+    useChat.setState({ active: { kind: "account", id: "bob", name: "Bob" } });
+    pending.resolve(["/cache/a.jpg", "/cache/b.mov"]);
+    await choosing;
+  });
+  expect(native.invoke).toHaveBeenCalledWith(
+    "cancel_mac_media",
+    expect.objectContaining({ id: expect.any(String) }),
+  );
+  for (const path of ["/cache/a.jpg", "/cache/b.mov"])
+    expect(native.invoke).toHaveBeenCalledWith("delete_temp_file", { path });
+  expect(useChat.getState().sendFile).not.toHaveBeenCalled();
+});
+it("keeps handed-off paths and deletes refused and remaining imports", async () => {
+  macPicker(Promise.resolve(["/a.jpg", "/b.mov", "/c.jpg"]));
+  vi.mocked(useChat.getState().sendFile)
+    .mockResolvedValueOnce(undefined)
+    .mockRejectedValueOnce(new Error("refused"));
+  await act(async () => {
+    await composer.onImage!();
+  });
+  expect(
+    native.invoke.mock.calls
+      .filter(([cmd]) => cmd === "delete_temp_file")
+      .map(([, args]) => args.path),
+  ).toEqual(["/b.mov", "/c.jpg"]);
+});
+it("distinguishes cancelling the picker from explicitly browsing local files", async () => {
+  macPicker(Promise.resolve([]));
+  await act(async () => {
+    await composer.onImage!();
+  });
+  expect(native.open).not.toHaveBeenCalled();
+  macPicker(Promise.resolve(null));
+  native.open.mockResolvedValueOnce("/local.png");
+  await act(async () => {
+    await composer.onImage!();
+  });
+  expect(native.open).toHaveBeenCalledOnce();
+  expect(useChat.getState().sendFile).toHaveBeenCalledWith(
+    "/local.png",
+    true,
+    null,
+  );
+});

@@ -27,6 +27,25 @@
       }
     },
     {
+      "id": "desktop-mac-media-picker",
+      "paths": [
+        "src-tauri/src/mac_media.rs",
+        "src-tauri/macos/MediaPicker.m",
+        "src-tauri/build.rs",
+        "src-tauri/Info.plist",
+        "src-tauri/entitlements.plist"
+      ],
+      "rust": [{"package": "mesh-talk", "filters": ["mac_media::tests::", "app_lock::"]}],
+      "capability": {
+        "summary": "Select Mac library or USB iPhone media for the current conversation.",
+        "guide": "docs/help/topics/send-files.md#choose-photos-and-videos-on-mac",
+        "invariants": [
+          {"name": "Only selected media enters isolated temporary storage. Retired sessions and changed conversations cannot send late results.", "reference": "docs/performance-requirements.md#mac-media-selection"}
+        ]
+      },
+      "escalation": ["Verify the signed Mac app with Photos, iCloud, a locked and trusted physical iPhone, cable removal, a large catalog, cancellation, app lock, logout and Live Photo pairs."]
+    },
+    {
       "id": "linux-media-permissions",
       "paths": ["src-tauri/src/linux_media_permissions.rs"],
       "rust": [{"package": "mesh-talk", "filters": ["linux_media_permissions::tests::"]}],

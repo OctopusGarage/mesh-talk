@@ -830,6 +830,19 @@ export const chat = {
     bytes: number[],
   ) => invoke<void>("register_sticker_source", { owner, account, name, bytes }),
 
+  pickMacMedia: (
+    owner: string,
+    id: string,
+    imagesOnly: boolean,
+    labels: Record<string, string>,
+  ) =>
+    invoke<string[] | null>("pick_mac_media", {
+      owner,
+      id,
+      imagesOnly,
+      labels,
+    }),
+  cancelMacMedia: (id: string) => invoke<void>("cancel_mac_media", { id }),
   writeCameraVideo: (bytes: Uint8Array, name: string) =>
     invoke<string>("write_camera_video", bytes, {
       headers: { "x-video-name": name },

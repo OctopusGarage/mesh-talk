@@ -3,6 +3,15 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Acquire Mac chat media only on demand
+
+Keep the [Mac media picker](help/topics/send-files.md#choose-photos-and-videos-on-mac)
+separate from live camera capture. Use the system picker for the Photos library
+and start local Image Capture discovery only after an explicit USB choice.
+A conversation owns the selection until it hands each private staged path
+to the existing outgoing media queue. Do not persist a device index, add a
+background scan or change attachment consent.
+
 ## Keep release presentation independent of editorial assistance
 
 [Release pages](updates.md#release-page-format) share one template across

@@ -108,6 +108,14 @@ example, discovery TTL and conversation presence need not share a constant just
 because both measure time; session admission and mailbox admission must retain
 their distinct authorization contracts.
 
+### Mac media selection
+
+The shared attachment intake owns the current conversation and handoff.
+`src-tauri/src/mac_media.rs` owns admission, temporary batch directories and
+path validation. `src-tauri/macos/MediaPicker.m` owns AppKit presentation,
+PhotosUI providers, USB discovery and optional conversion. Follow the
+[media acquisition limits](performance-requirements.md#mac-media-selection).
+
 ### Inline media presentation
 
 `ui/features/chat/ProgressiveMedia.tsx` owns the visible, accepted attachment's

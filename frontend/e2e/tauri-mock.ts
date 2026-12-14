@@ -1956,6 +1956,9 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
             }
             throw new Error("no stored media for this file");
           },
+          // The browser harness exercises the local chooser on all platforms.
+          pick_mac_media: () => null,
+          cancel_mac_media: () => undefined,
           write_temp_file: (a) => {
             if (dataMode === "screenshot-write-fails")
               throw new Error("disk full");
