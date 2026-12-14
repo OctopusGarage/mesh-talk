@@ -544,7 +544,6 @@
     "encryptedHint": "대화 참여자만 내용을 볼 수 있습니다.",
     "plainHint": "공개 자료에만 사용하세요. 네트워크 관찰자와 우체국이 내용과 폴더 내 파일 이름을 볼 수 있습니다.",
     "attachDirectory": "폴더 첨부",
-    "image": "사진 보내기",
     "emoji": "이모지",
     "insertEmoji": "{{emoji}} 삽입",
     "couldntOpenFile": "파일을 열지 못했습니다: {{error}}",
@@ -2088,17 +2087,8 @@
     "send": "음성 메시지 보내기"
   },
   "cameraCapture": {
-    "phone": {
-      "library": "iPhone 미러링",
-      "hint": "사진 앱에서 끌어온 후 확인하고 전송",
-      "open": "iPhone으로 촬영",
-      "mac": "Mac 카메라 열기",
-      "missing": "iPhone을 잠그고 가까이 고정한 뒤 연속성 카메라, Wi-Fi 및 Bluetooth를 켜세요.",
-      "mirrorFailed": "macOS 15 및 근처의 호환 iPhone이 필요합니다.",
-      "chooseMic": "마이크 선택",
-      "mic": "해당 마이크가 없습니다. 다른 카메라를 선택하세요.",
-      "timer": "촬영 타이머"
-    },
+    "shutterTimer": "촬영 타이머",
+    "missingCameraMic": "해당 마이크가 없습니다. 다른 카메라를 선택하세요.",
     "open": "카메라 열기",
     "photo": "사진",
     "video": "동영상",
@@ -2132,6 +2122,7 @@
     "picker": {
       "library": "사진 보관함…",
       "local": "파일…",
+      "devicePhoto": "iPhone 또는 iPad로 사진 찍기",
       "photoFormat": "사진 형식",
       "convertPhoto": "HEIC를 JPEG로 변환",
       "compatible": "HEIC를 JPEG로, 동영상을 MP4로 변환",
@@ -2159,7 +2150,7 @@
       "continuity": "iPhone 카메라 사용",
       "external": "일반 카메라 보기"
     },
-    "disconnected": "카메라 연결이 끊겼습니다. 내장 카메라를 사용하려면 다시 시도하거나 사진을 선택하세요."
+    "disconnected": "카메라 연결이 끊겼습니다. 다시 연결하고 재시도하거나 사진을 선택하세요."
   },
   "groupVoice": {
     "startHint": "그룹 음성 통화 시작 · 추가 옵션은 마우스 오른쪽 버튼 클릭",

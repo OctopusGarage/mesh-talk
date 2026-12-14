@@ -174,14 +174,13 @@ Press **Escape** or use the close button to return to the conversation.
 
 ## Choose photos and videos on Mac
 
-Choose **Send a picture** in the message tools or **Choose photos and videos**
-in the camera. On macOS 11 and later, grant Photos access to see up to 48
+Select **Choose photos and videos** from the camera menu or the camera preview. On macOS 11 and later, grant Photos access to see up to 48
 recent items per filter, newest capture first. Select photos and videos in
 the order you want to send them. Numbers on the tiles show that order.
 Click a thumbnail below to remove it, or **Send** to confirm.
 
 Recents shows the Mac Photos library. To import an item stored only on your
-iPhone, use [iPhone Mirroring](#import-from-iphone) directly from the chat.
+iPhone, AirDrop it to your Mac and choose **Files…**. No iCloud Photos sync is required.
 
 With nothing selected, use **Photo Library…** on macOS 13 or later to browse
 older items, download cloud-only previews or choose individual items without
@@ -194,42 +193,18 @@ Turn on conversion to export HEIC or HEIF as JPEG and videos as MP4.
 Conversion may change quality and metadata. A Live Photo normally sends as
 a still. Choose to send both parts to add a separate video. Protected messages
 show **Photo format** with only JPEG conversion. These settings apply to the
-Mac Photos selection. They do not affect iPhone capture or mirroring.
+Mac Photos selection.
 Choose up to 24 files totaling 2 GiB or up to 12
 selections with motion enabled. Protected messages accept one image up to
 16 MiB. Only selected copies are staged for sending and retry.
 
-## Import from iPhone
-
-On a compatible Mac with macOS 15 or later, choose **iPhone Mirroring** from
-the chat camera menu or the Mac picker. Keep the iPhone locked and nearby.
-Follow Apple's [iPhone Mirroring setup](https://support.apple.com/en-us/120421).
-Both devices need the same Apple Account, Wi-Fi and Bluetooth. You can leave
-iCloud Photos off. Open Photos inside the mirrored iPhone, then drag up to
-24 local photos or videos together into the import sheet. Check the list and
-choose **Send**. Cancel to discard the copies. Protected messages allow a
-single photo up to 16 MiB. If a drag is unsupported, use AirDrop to the Mac
-and select the local copy via **Files…**.
-
-## Capture with iPhone
-
-Choose **Use iPhone camera** on macOS 13 or later. Follow Apple's
-[Continuity Camera setup](https://support.apple.com/en-us/102546).
-Close mirroring first. Keep the phone locked, mounted and nearby.
-The app requests camera permission and opens only a Continuity Camera.
-Choose **Take photo** or select a microphone and choose **Record**. Stop
-within 60 seconds and 48 MiB. Review on the Mac, then retake or send.
-Protected messages support photos only. Leaving the conversation or locking
-the desktop session cancels the sheet. No web page or QR pairing is involved.
-
-For a still with the shutter on the phone, the camera icon in the Mac
-photo picker offers Apple's device import menu where available. Confirm
-the imported image on the Mac. For phone-controlled video, record in the
-iPhone Camera app and import the result via mirroring.
+For a new still, the small camera in the Mac picker opens the system
+device import menu where available. Take the photo on your iPhone or iPad,
+then review it on the Mac and choose **Send** or cancel.
 
 ## Take a photo
 
-Open **Camera** in the message tools. Choose **Send a picture** for an existing picture or **Open camera** for a new one. Allow camera
+Select **Camera** → **Open camera** in the message tools. Allow camera
 access when prompted. When multiple cameras are available, hover over an icon above the preview or
 focus it with the keyboard to see the full device name and purpose. Select the
 laptop for the built-in camera, the scan frame for a top-down Desk View, or the

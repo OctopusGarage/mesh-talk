@@ -1270,8 +1270,6 @@ export function ConversationView() {
           onAttachDirectory={attachments.attachDirectory}
           onImage={attachments.pickMedia}
           onCamera={attachments.openCamera}
-          onPhoneLibrary={attachments.openPhoneLibrary}
-          onPhoneCamera={attachments.openPhoneCamera}
           onVoice={attachments.openVoice}
           onSend={(text, protection) => {
             const request = useChat.getState().activeRequest;

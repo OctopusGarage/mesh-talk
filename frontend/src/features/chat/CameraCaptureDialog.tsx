@@ -281,10 +281,7 @@ export function CameraCaptureDialog({
         const activeTrack = acquired.getVideoTracks()[0];
         setMirrored(activeTrack?.getSettings().facingMode === "user");
 
-        // ④ Watch for mid-session track loss (e.g. user dismisses the iPhone
-        //    Continuity Camera prompt). Recover to the built-in instead of
-        //    leaving a black screen. Only wire if addEventListener is present
-        //    (the type is optional in the WebRTC spec; also protects tests).
+        // A lost track must not silently switch to a different camera.
         if (activeTrack && typeof activeTrack.addEventListener === "function") {
           activeTrack.addEventListener(
             "ended",
@@ -295,7 +292,6 @@ export function CameraCaptureDialog({
               setBusy(false);
               setRunning(null);
               setError("disconnected");
-              setAttempt((v) => v + 1);
             },
             { once: true },
           );
@@ -422,7 +418,7 @@ export function CameraCaptureDialog({
         name === "NotAllowedError" || name === "SecurityError"
           ? "micDenied"
           : name === "NotFoundError"
-            ? "phone.mic"
+            ? "missingCameraMic"
             : name === "QuotaExceededError"
               ? "tooLarge"
               : "recordFailed",
@@ -620,8 +616,8 @@ export function CameraCaptureDialog({
           {!review && !busy && !error && (
             <button
               type="button"
-              aria-label={t("cameraCapture.phone.timer")}
-              title={t("cameraCapture.phone.timer")}
+              aria-label={t("cameraCapture.shutterTimer")}
+              title={t("cameraCapture.shutterTimer")}
               data-testid="camera-delay"
               className="absolute left-3 top-3 flex h-9 items-center gap-1 rounded-full bg-black/60 px-3 text-sm text-white"
               disabled={!!remaining}

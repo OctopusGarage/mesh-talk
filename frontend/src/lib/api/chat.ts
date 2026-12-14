@@ -835,10 +835,8 @@ export const chat = {
     id: string,
     imagesOnly: boolean,
     labels: Record<string, string>,
-    source: "media" | "iphone" | "mirror" = "media",
   ) =>
     invoke<string[] | null>("pick_mac_media", {
-      source,
       owner,
       id,
       imagesOnly,

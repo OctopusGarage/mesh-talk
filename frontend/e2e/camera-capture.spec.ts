@@ -176,7 +176,7 @@ test("record with sound, replay, retake and send only the confirmed clip", async
   await expect(page.getByTestId("composer-pending-video")).toHaveCount(0);
 });
 
-test("Mac iPhone actions only open their own native source", async ({
+test("Mac media menu offers only selection and capture, with no camera on picker cancellation", async ({
   page,
 }, testInfo) => {
   await page.addInitScript(() => {
@@ -207,34 +207,31 @@ test("Mac iPhone actions only open their own native source", async ({
     const original = ipc.invoke.bind(ipc);
     ipc.invoke = async (cmd, args, options) => {
       if (cmd === "pick_mac_media") {
-        document.documentElement.dataset.nativeSource = (
-          args as { source: string }
-        ).source;
+        document.documentElement.dataset.picker = JSON.stringify(
+          Object.keys(args as object).sort(),
+        );
         return [];
       }
       return original(cmd, args, options);
     };
   });
   const initial = page.url();
-  for (const [id, source] of [
-    ["composer-phone-library", "mirror"],
-    ["composer-phone", "iphone"],
-  ]) {
-    await revealComposerCamera(page);
-    if (source === "mirror")
-      await page.screenshot({
-        path: testInfo.outputPath("native-sources.png"),
-      });
-    await page.getByTestId(id).click();
-    await expect(page.locator("html")).toHaveAttribute(
-      "data-native-source",
-      source,
-    );
-    await expect(page.locator("html")).not.toHaveAttribute(
-      "data-unexpected-camera",
-      "true",
-    );
-    await expect(page.getByTestId("camera-dialog")).toHaveCount(0);
-    expect(page.url()).toBe(initial);
-  }
+  await revealComposerCamera(page);
+  const menu = page
+    .locator("[data-composer-popover]")
+    .filter({ has: page.getByTestId("composer-camera") });
+  await expect(menu.getByRole("button")).toHaveCount(2);
+  await expect(page.getByTestId("composer-image")).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("media-menu.png") });
+  await page.getByTestId("composer-image").click();
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-picker",
+    JSON.stringify(["id", "imagesOnly", "labels", "owner"]),
+  );
+  await expect(page.locator("html")).not.toHaveAttribute(
+    "data-unexpected-camera",
+    "true",
+  );
+  await expect(page.getByTestId("camera-dialog")).toHaveCount(0);
+  expect(page.url()).toBe(initial);
 });

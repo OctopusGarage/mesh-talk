@@ -544,7 +544,6 @@
     "encryptedHint": "Solo los participantes pueden leer el contenido.",
     "plainHint": "Solo para datos públicos. Los observadores de la red y las oficinas de correo podrían ver el contenido y los nombres de los archivos de las carpetas.",
     "attachDirectory": "Adjuntar una carpeta",
-    "image": "Enviar una imagen",
     "emoji": "Emoji",
     "insertEmoji": "Insertar {{emoji}}",
     "couldntOpenFile": "No se pudo abrir el archivo: {{error}}",
@@ -2088,17 +2087,8 @@
     "send": "Enviar mensaje de voz"
   },
   "cameraCapture": {
-    "phone": {
-      "library": "Duplicación del iPhone",
-      "hint": "Arrastra desde Fotos y confirma el envío",
-      "open": "Usar cámara del iPhone",
-      "mac": "Abrir cámara del Mac",
-      "missing": "Bloquea y coloca el iPhone cerca. Activa Cámara de Continuidad, wifi y Bluetooth.",
-      "mirrorFailed": "Se requiere macOS 15 y un iPhone compatible cerca.",
-      "chooseMic": "Elegir micrófono",
-      "mic": "No hay un micrófono del iPhone asociado. Elige otra cámara.",
-      "timer": "Temporizador"
-    },
+    "shutterTimer": "Temporizador",
+    "missingCameraMic": "No hay un micrófono del iPhone asociado. Elige otra cámara.",
     "open": "Abrir cámara",
     "photo": "Foto",
     "video": "Vídeo",
@@ -2132,6 +2122,7 @@
     "picker": {
       "library": "Fototeca…",
       "local": "Archivos…",
+      "devicePhoto": "Hacer una foto con el iPhone o el iPad",
       "photoFormat": "Formato de foto",
       "convertPhoto": "Convertir HEIC a JPEG",
       "compatible": "Convertir HEIC a JPEG y vídeos a MP4",
@@ -2159,7 +2150,7 @@
       "continuity": "Usar la cámara del iPhone",
       "external": "Vista normal de la cámara"
     },
-    "disconnected": "La cámara se desconectó. Reintenta para usar la cámara integrada o elige una foto."
+    "disconnected": "Cámara desconectada. Vuelve a conectarla e inténtalo de nuevo o elige una foto."
   },
   "groupVoice": {
     "startHint": "Iniciar llamada de grupo · Clic derecho para ver más opciones",

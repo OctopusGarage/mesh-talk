@@ -544,7 +544,6 @@
     "encryptedHint": "Only conversation participants can read the contents.",
     "plainHint": "Public data only. Network observers and post offices may see contents and file names inside folders.",
     "attachDirectory": "Attach a folder",
-    "image": "Send a picture",
     "emoji": "Emoji",
     "insertEmoji": "Insert {{emoji}}",
     "couldntOpenFile": "Couldn't open file: {{error}}",
@@ -2088,17 +2087,8 @@
     "send": "Send voice message"
   },
   "cameraCapture": {
-    "phone": {
-      "library": "iPhone Mirroring",
-      "hint": "Drag from Photos, then review and send",
-      "open": "Use iPhone camera",
-      "mac": "Open Mac camera",
-      "missing": "Keep your iPhone nearby, locked and stable. Enable Continuity Camera, Wi-Fi and Bluetooth.",
-      "mirrorFailed": "iPhone Mirroring requires macOS 15 and a compatible nearby iPhone.",
-      "chooseMic": "Choose a microphone",
-      "mic": "No matching iPhone microphone. Select another camera.",
-      "timer": "Shutter timer"
-    },
+    "shutterTimer": "Shutter timer",
+    "missingCameraMic": "No matching iPhone microphone. Select another camera.",
     "open": "Open camera",
     "photo": "Photo",
     "video": "Video",
@@ -2132,6 +2122,7 @@
     "picker": {
       "library": "Photo Library…",
       "local": "Files…",
+      "devicePhoto": "Take a photo with iPhone or iPad",
       "photoFormat": "Photo format",
       "convertPhoto": "Convert HEIC to JPEG",
       "compatible": "Convert HEIC to JPEG and videos to MP4",
@@ -2159,7 +2150,7 @@
       "continuity": "Use your iPhone camera",
       "external": "Standard camera view"
     },
-    "disconnected": "The camera was disconnected. Retry to use the built-in camera, or choose a photo."
+    "disconnected": "Camera disconnected. Reconnect and retry, or choose a photo."
   },
   "groupVoice": {
     "startHint": "Start group voice · Right-click for more options",

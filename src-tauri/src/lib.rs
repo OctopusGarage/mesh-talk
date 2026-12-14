@@ -219,22 +219,15 @@ pub fn run_tauri_configured(
                 )
                 .build(),
         );
-    // WKWebView masks the system version. Advertise OS limits without
-    // enumerating capture devices or requesting permissions at startup.
+    // WKWebView can expose getDisplayMedia on older macOS even though the
+    // system window picker (SCContentSharingPicker) is unavailable.
     #[cfg(target_os = "macos")]
-    let builder = if objc2::available!(macos = 15.0) {
+    let builder = if objc2::available!(macos = 14.0) {
         builder
     } else {
-        let mut script = String::from("window.__MESH_TALK_IPHONE_MIRROR__ = false;");
-        if !objc2::available!(macos = 14.0) {
-            script.push_str("window.__MESH_TALK_SYSTEM_WINDOW_PICKER__ = false;");
-        }
-        if !objc2::available!(macos = 13.0) {
-            script.push_str("window.__MESH_TALK_IPHONE_CAMERA__ = false;");
-        }
         builder.plugin(
             tauri::plugin::Builder::<tauri::Wry, ()>::new("system-window-picker")
-                .js_init_script(script)
+                .js_init_script("Object.defineProperty(window, '__MESH_TALK_SYSTEM_WINDOW_PICKER__', { value: false });")
                 .build(),
         )
     };

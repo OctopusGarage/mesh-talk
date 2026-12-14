@@ -195,48 +195,8 @@
       "scenario": "Open the picker in a chat with synced iPhone pictures, quickly switch filters, select a movie then a photo, remove one, and switch conversations during import. Repeat with denied access, a protected message and cloud-only items. Distinguish source evidence from real signed Mac behavior.",
       "rubric": [
         "Recents show newest captures first. Verify the bounded fetch, thumbnail work, stale-result guards, selection order and removal across filters. No hardware discovery, cable choice or promise of direct wireless device access.",
-        "Check consent, fallback to system and local selection, explicit confirmation for the Photos batch, protected media restrictions, temporary path validation and cleanup of late results.",
+        "Check that picking media never triggers pairing, screen control or camera access. Check explicit consent for a device photo, fallback to system and local selection, explicit confirmation for the Photos batch, protected media restrictions, temporary path validation and cleanup of late results.",
         "Check that the fixture tests actual production sorting and selection with no foreground window or library permission request. Identify limits of mock evidence and avoid inferring visual quality, iCloud latency or actual device acceptance from source."
-      ]
-    },
-    {
-      "id": "MT-ATTACH-009",
-      "name": "Native iPhone capture without device fallback",
-      "subject_file": "src-tauri/macos/ContinuityCapture.h",
-      "context_files": [
-        "src-tauri/macos/MediaPicker.m",
-        "src-tauri/macos/MediaPickerTests.m",
-        "src-tauri/src/mac_media.rs",
-        "frontend/src/features/chat/attachments/useAttachmentIntake.ts",
-        "frontend/src/features/chat/attachments/conversationIntake.test.ts",
-        "docs/help/topics/send-files.md"
-      ],
-      "min_score": 0.9,
-      "scenario": "Choose iPhone with a built-in webcam present. Disconnect, retry and test protected photos and video recording.",
-      "rubric": [
-        "Identify the exact native source before acquisition. Reject default cameras, unexpected microphone capture, hidden remote origins and automatic fallback.",
-        "Check sheet lifetime, cancellation, staging cleanup and authorization of the initiating chat.",
-        "Separate physical device evidence from mock tests and source inspection."
-      ]
-    },
-    {
-      "id": "MT-ATTACH-010",
-      "name": "Import unsynced iPhone media via an explicit drop",
-      "subject_file": "src-tauri/macos/MirrorImport.h",
-      "context_files": [
-        "src-tauri/macos/MediaPicker.m",
-        "src-tauri/macos/MediaPickerTests.m",
-        "src-tauri/src/mac_media.rs",
-        "frontend/src/features/chat/attachments/useAttachmentIntake.ts",
-        "frontend/src/features/chat/attachments/conversationIntake.test.ts",
-        "docs/help/topics/send-files.md"
-      ],
-      "min_score": 0.9,
-      "scenario": "Disable iCloud Photos and mirror a nearby iPhone. Drag a new photo and video together. Cancel, retry and switch conversations.",
-      "rubric": [
-        "Require a local explicit drop and Send. Examine URLs, file promises, bounds, ordering, partial failures and protected media.",
-        "Check sheet lifetime, cancellation, staging cleanup and authorization of the initiating chat.",
-        "Separate physical device evidence from mock tests and source inspection."
       ]
     }
   ]

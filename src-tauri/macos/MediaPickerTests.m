@@ -18,55 +18,6 @@
 static void unexpectedSubmit(void *context, const char *value) {
   NSCAssert(NO, @"device result must await Send");
 }
-API_AVAILABLE(macos(13))
-@interface MTFixtureCapture : MTContinuityCapture
-@end
-@implementation MTFixtureCapture
-- (void)authorizeCamera {
-} // A layout test must never prompt or operate a camera.
-@end
-
-API_AVAILABLE(macos(13))
-static void checkCapture(NSDictionary *locale, MTMediaPicker *picker,
-                         NSImage *original) {
-  MTFixtureCapture *capture = [MTFixtureCapture new];
-  capture.parent = picker.parent;
-  capture.sheet = picker.sheet;
-  capture.imagesOnly = picker.imagesOnly;
-  capture.reply = unexpectedSubmit;
-  NSMutableDictionary *labels = [locale[@"cameraCapture"] mutableCopy];
-  labels[@"shutter"] = labels[@"title"];
-  labels[@"mic"] = labels[@"phone"][@"chooseMic"];
-  labels[@"cancel"] = locale[@"common"][@"cancel"];
-  labels[@"send"] = locale[@"composer"][@"send"];
-  capture.labels = labels;
-  [capture showRecents];
-  NSCAssert(!capture.shutter.enabled && !capture.record.enabled,
-            @"No acquisition before permission");
-  NSCAssert(capture.imagesOnly == (capture.record == nil) &&
-                capture.imagesOnly == (capture.microphones == nil),
-            @"Protected capture is still only");
-  NSCAssert(
-      !NSIntersectsRect(capture.cancelButton.frame, capture.shutter.frame),
-      @"Capture controls overlap");
-  NSURL *url = [NSFileManager.defaultManager.temporaryDirectory
-      URLByAppendingPathComponent:[NSUUID.UUID.UUIDString
-                                      stringByAppendingPathExtension:@"jpg"]];
-  NSCAssert([original.TIFFRepresentation writeToURL:url atomically:YES],
-            @"test image");
-  [capture review:url];
-  NSCAssert(capture.send.action == @selector(confirm:) &&
-                capture.shutter.hidden,
-            @"Explicit review");
-  [capture retake:nil];
-  NSCAssert(!capture.result &&
-                ![NSFileManager.defaultManager fileExistsAtPath:url.path],
-            @"Retake must discard");
-  capture.retired = YES;
-  [capture review:url];
-  NSCAssert(!capture.result, @"Late capture cannot reopen review");
-}
-
 static void check(NSString *language, BOOL narrow, BOOL dark, BOOL protected) {
   NSData *json =
       [NSData dataWithContentsOfFile:
@@ -81,9 +32,7 @@ static void check(NSString *language, BOOL narrow, BOOL dark, BOOL protected) {
     labels[@"options"] = labels[@"photoFormat"];
     labels[@"compatible"] = labels[@"convertPhoto"];
   }
-  labels[@"phone"] = locale[@"cameraCapture"][@"phone"][@"library"];
-  labels[@"mirrorHint"] = locale[@"cameraCapture"][@"phone"][@"hint"];
-  labels[@"camera"] = locale[@"cameraCapture"][@"open"];
+  labels[@"camera"] = locale[@"cameraCapture"][@"picker"][@"devicePhoto"];
   labels[@"cancel"] = locale[@"common"][@"cancel"];
   labels[@"send"] = locale[@"composer"][@"send"];
   MTFixturePicker *picker = [MTFixturePicker new];
@@ -108,11 +57,10 @@ static void check(NSString *language, BOOL narrow, BOOL dark, BOOL protected) {
   NSCAssert(!picker.send.enabled && picker.localButton.enabled &&
                 (protected == (picker.filter == nil)),
             @"wrong initial state");
-  NSCAssert(
-      picker.phoneButton && !picker.phoneButton.hidden &&
-          !NSIntersectsRect(picker.send.frame, picker.phoneButton.frame) &&
-          [picker.phoneButton.toolTip isEqual:labels[@"mirrorHint"]],
-      @"phone library available without a local selection");
+  NSCAssert(!picker.service.hidden &&
+                !NSIntersectsRect(picker.send.frame, picker.service.frame) &&
+                [picker.service.toolTip isEqual:labels[@"camera"]],
+            @"device photo action");
   NSCAssert(picker.service &&
                 [picker.service
                     validRequestorForSendType:nil
@@ -162,7 +110,7 @@ static void check(NSString *language, BOOL narrow, BOOL dark, BOOL protected) {
         [grid bitmapImageRepForCachingDisplayInRect:grid.bounds];
     [grid cacheDisplayInRect:grid.bounds toBitmapImageRep:rep];
     NSString *path =
-        [NSString stringWithFormat:@"tmp/phone-picker-%@-%d-%d-%d.png",
+        [NSString stringWithFormat:@"tmp/unselected-picker-%@-%d-%d-%d.png",
                                    language, narrow, dark, protected];
     [[rep representationUsingType:NSBitmapImageFileTypePNG
                        properties:@{}] writeToFile:path atomically:YES];
@@ -182,7 +130,7 @@ static void check(NSString *language, BOOL narrow, BOOL dark, BOOL protected) {
   [picker selectTile:tiles[3]];
   [picker selectTile:tiles[1]];
   NSCAssert(tiles[1].ordinal == (protected ? 1 : 2) && picker.send.enabled &&
-                picker.localButton.hidden && picker.phoneButton.hidden,
+                picker.localButton.hidden && picker.service.hidden,
             @"selection order");
   NSCAssert(!NSIntersectsRect(picker.send.frame, picker.libraryButton.frame),
             @"button collision");
@@ -309,103 +257,11 @@ static void check(NSString *language, BOOL narrow, BOOL dark, BOOL protected) {
   [picker retireGrid];
   NSCAssert(!picker.assets && !picker.scroll && !picker.selection,
             @"retired grid");
-  if (@available(macOS 13, *))
-    checkCapture(locale, picker, original);
 }
-@interface MTMockDevice : NSObject
-@property(nonatomic) BOOL isContinuityCamera;
-@property(nonatomic, getter=isConnected) BOOL connected;
-@property(nonatomic) NSString *deviceType;
-@end
-@implementation MTMockDevice
-- (BOOL)hasMediaType:(NSString *)kind {
-  return [kind isEqual:AVMediaTypeVideo];
-}
-@end
-
-API_AVAILABLE(macos(13))
-static void checkSource(void) {
-  MTMockDevice *local = [MTMockDevice new], *phone = [MTMockDevice new],
-               *desk = [MTMockDevice new];
-  local.connected = phone.connected = desk.connected = YES;
-  desk.isContinuityCamera = phone.isContinuityCamera = YES;
-  desk.deviceType = AVCaptureDeviceTypeDeskViewCamera;
-  NSCAssert(!phoneCamera(@[ (id)local, (id)desk ]),
-            @"Never use a Mac or desk camera");
-  NSCAssert(phoneCamera(@[ (id)local, (id)phone ]) == (id)phone,
-            @"Ignore device names");
-  phone.connected = NO;
-  NSCAssert(!phoneCamera(@[ (id)phone, (id)local ]), @"No silent fallback");
-}
-static void checkMirror(void) {
-  NSFileManager *fm = NSFileManager.defaultManager;
-  NSURL *root =
-      [fm.temporaryDirectory URLByAppendingPathComponent:NSUUID.UUID.UUIDString
-                                             isDirectory:YES];
-  NSCAssert([fm createDirectoryAtURL:root
-                withIntermediateDirectories:NO
-                                 attributes:nil
-                                      error:nil],
-            @"fixture root");
-  NSURL *a = [root URLByAppendingPathComponent:@"child.heic"],
-        *b = [root URLByAppendingPathComponent:@"movie.mov"];
-  [@"A" writeToURL:a atomically:YES encoding:NSUTF8StringEncoding error:nil];
-  [@"B" writeToURL:b atomically:YES encoding:NSUTF8StringEncoding error:nil];
-  NSPasteboard *board = [NSPasteboard pasteboardWithUniqueName];
-  [board writeObjects:@[ b, a ]];
-  MTMirrorDrop *drop =
-      [[MTMirrorDrop alloc] initWithFrame:NSMakeRect(0, 0, 458, 190)];
-  drop.loading = @"Loading";
-  drop.root = root;
-  __block NSArray *result = nil;
-  drop.received = ^(NSArray *names) {
-    result = names;
-  };
-  drop.imagesOnly = YES;
-  NSCAssert(![drop receive:board], @"Protected mode rejects a mixed batch");
-  drop.imagesOnly = NO;
-  NSCAssert([drop receive:board] && ![drop receive:board], @"Single drop");
-  NSDate *limit = [NSDate dateWithTimeIntervalSinceNow:3];
-  while (!result && limit.timeIntervalSinceNow > 0)
-    [NSRunLoop.currentRunLoop
-        runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
-  NSCAssert(result.count == 2 && [result[0] hasSuffix:@".mov"] &&
-                [result[1] hasSuffix:@".heic"],
-            @"Ordered copies");
-  NSCAssert(![result[0] isEqual:b.lastPathComponent] &&
-                ![result[1] isEqual:a.lastPathComponent],
-            @"Isolated names");
-  // Exercise the asynchronous promise callback, including provider failure.
-  for (NSUInteger mode = 0; mode < 3; mode++) {
-    MTMirrorDrop *promise = [[MTMirrorDrop alloc] initWithFrame:drop.frame];
-    promise.root = root;
-    promise.remaining = 1;
-    promise.names = [NSMutableArray arrayWithObject:NSNull.null];
-    promise.titles = [promise.names mutableCopy];
-    __block BOOL called = NO;
-    promise.received = ^(NSArray *names) {
-      called = YES;
-      NSCAssert(mode == 0 ? [names isEqual:@[ a.lastPathComponent ]] : !names,
-                @"Promised file validation");
-    };
-    [promise stage:mode == 1 ? nil : a index:0 promised:YES];
-    if (mode == 2)
-      promise.received = nil;
-    [NSRunLoop.currentRunLoop
-        runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.03]];
-    NSCAssert(called == (mode != 2), @"Cancellation retires callbacks");
-  }
-  [board releaseGlobally];
-  [fm removeItemAtURL:root error:nil];
-}
-
 int main(void) {
   @autoreleasepool {
     [NSApplication sharedApplication];
     [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
-    if (@available(macOS 13, *))
-      checkSource();
-    checkMirror();
     for (NSString *lang in @[
            @"en", @"zh-Hans", @"zh-Hant", @"yue", @"es", @"pt-BR", @"ja", @"ko"
          ]) {

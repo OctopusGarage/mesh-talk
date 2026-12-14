@@ -165,14 +165,9 @@ captures under `tmp/`. Review them with the [UI rubric](prompts/ui-ux-review.md)
 
 ```bash
 mkdir -p tmp
-xcrun clang -fobjc-arc -fblocks -Wno-deprecated-declarations src-tauri/macos/MediaPickerTests.m -framework Cocoa -framework AVFoundation -framework Photos -framework PhotosUI -framework ImageIO -framework AVKit -framework CoreMedia -framework QuartzCore -o tmp/picker-tests
+xcrun clang -fobjc-arc -fblocks -Wno-deprecated-declarations src-tauri/macos/MediaPickerTests.m -framework Cocoa -framework AVFoundation -framework Photos -framework PhotosUI -framework ImageIO -o tmp/picker-tests
 tmp/picker-tests
 ```
-
-Use `MT-ATTACH-009` and `MT-ATTACH-010` for native iPhone capture and
-mirroring. Validate a real camera, video sound, disconnect, lock and a fresh
-unsynced photo and movie with iCloud Photos disabled on a signed Mac.
-A mock, device discovery or build alone cannot establish these results.
 
 ## Group reception
 

@@ -231,7 +231,7 @@ it("tries another local camera when the preferred built-in device fails", async 
   expect(document.querySelector('[role="alert"]')).toBeNull();
 });
 
-it("retries the selected local camera after its active track ends", async () => {
+it("waits for explicit retry after its active track ends", async () => {
   enumerateDevices.mockResolvedValue([
     cameraDevice("builtin", "Built-in Camera"),
     cameraDevice("phone", "iPhone Continuity Camera"),
@@ -248,6 +248,12 @@ it("retries the selected local camera after its active track ends", async () => 
   expect(endedListeners).toHaveLength(1);
 
   await act(async () => endedListeners[0]());
+  expect(getUserMedia).toHaveBeenCalledTimes(1);
+  const retry = Array.from(document.querySelectorAll("button")).find(
+    (b) => b.textContent === "Retry",
+  );
+  expect(retry).toBeDefined();
+  await act(async () => retry!.click());
   await vi.waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(2));
 
   expect(stop).toHaveBeenCalled();
