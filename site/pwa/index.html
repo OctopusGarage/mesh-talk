@@ -6,7 +6,17 @@
       name="viewport"
       content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content"
     />
-    <meta name="theme-color" content="#f6f9f8" />
+    <meta
+      name="theme-color"
+      media="(prefers-color-scheme: light)"
+      content="#ffffff"
+    />
+    <meta
+      name="theme-color"
+      media="(prefers-color-scheme: dark)"
+      content="#142a28"
+    />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="apple-touch-icon" href="./icon-192.png" />
     <title>Mesh Talk</title>
@@ -30,6 +40,12 @@
         <path d="M21 11.5a9 9 0 0 1-12 8.4L3 21l1.3-5A9 9 0 1 1 21 11.5Z" />
         <path d="M8 11.5h.01m4 0h.01m4 0h.01" />
       </symbol>
+      <symbol id="route-icon" viewBox="0 0 24 24">
+        <circle cx="5" cy="6" r="3" />
+        <circle cx="19" cy="6" r="3" />
+        <circle cx="12" cy="18" r="3" />
+        <path d="M8 6h8M6.5 9l4 6m7-6-4 6" />
+      </symbol>
     </svg>
     <main>
       <header>
@@ -50,6 +66,15 @@
           <svg><use href="#dots" /></svg>
         </button>
       </header>
+      <button
+        id="forwarding"
+        aria-haspopup="dialog"
+        aria-controls="details"
+        hidden
+      >
+        <svg aria-hidden="true"><use href="#route-icon" /></svg><strong></strong
+        ><span></span><svg aria-hidden="true"><use href="#back" /></svg>
+      </button>
       <section class="setup" id="link" hidden>
         <div id="pair-intro">
           <svg class="art" viewBox="0 0 300 142" aria-hidden="true">
@@ -94,8 +119,8 @@
               id="install-tip"
               data-zh="要从主屏幕使用？请先添加到主屏幕，从图标打开后再扫码。"
             >
-              For a Home Screen app, add it first. Open its icon before
-              scanning.
+              To use the app from your Home Screen, install it first and scan
+              from there.
             </p>
             <p
               id="standalone-tip"
@@ -119,8 +144,10 @@
                 computer and tap Link this phone.
               </li>
             </ol>
-            <button id="scan" class="primary" data-zh="扫描电脑二维码">
-              Scan computer code
+            <button id="scan" class="primary">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M3 8V4h5m8 0h5v4M3 16v4h5m8 0h5v-4M3 12h18" /></svg
+              ><span data-zh="扫描电脑二维码">Scan computer code</span>
             </button>
             <small data-zh="二维码仅用一次，两分钟有效。配对后会记住这台电脑。"
               >The code works once for two minutes. Your connection stays
@@ -165,8 +192,10 @@
         <button id="recent" hidden>
           <span class="avatar"></span
           ><span
-            ><small data-zh="继续上次对话">Resume chat</small
-            ><strong></strong></span
+            ><strong></strong
+            ><small id="preview" data-zh="继续上次对话"
+              >Resume chat</small
+            ></span
           ><svg><use href="#back" /></svg>
         </button>
         <p id="contact-hint" data-zh="选择联系人开始聊天">
@@ -177,11 +206,15 @@
       </section>
       <section id="chat" hidden>
         <div id="history" tabindex="0">
+          <small class="privacy"
+            ><svg><use href="#lock" /></svg
+            ><span data-zh="端到端加密">End-to-end encrypted</span></small
+          >
           <div id="empty">
-            <svg><use href="#bubble" /></svg>
+            <div class="avatar" id="empty-avatar"></div>
             <h1 data-zh="打个招呼吧">Say hello</h1>
-            <p data-zh="发送第一条消息后，对方就可以回复你了。">
-              Send the first message so they can reply.
+            <p data-zh="你们的消息会在这里显示。">
+              Your messages will appear here.
             </p>
           </div>
           <ul id="reply-list" aria-label="Recent messages" role="log"></ul>
@@ -219,14 +252,16 @@
           <svg><path d="M6 6l12 12M6 18 18 6" /></svg>
         </button>
       </div>
-      <p id="linked"></p>
-      <small data-zh="此设备 ID">This device ID</small
-      ><code id="device-id">Loading…</code>
-      <p id="offline-status" role="status"></p>
-      <p id="peer-details" dir="auto"></p>
-      <button id="relink" hidden data-zh="用新邀请重新连接">
-        Link again with a new invitation
-      </button>
+      <section id="nodes" hidden>
+        <h2 data-zh="转发节点">Forwarding nodes</h2>
+        <ul></ul>
+        <p
+          data-zh="按地址判断网络范围。检测只验证节点身份与连接，不代表对方在线或消息已送达。"
+        >
+          Network scope is estimated from the address. A check verifies the
+          node, not contact presence or delivery.
+        </p>
+      </section>
       <details id="office-settings" hidden>
         <summary data-zh="邮局设置">Post-office access</summary>
         <div id="suggested-offices" hidden>
@@ -303,6 +338,17 @@
         </button>
         <p role="status" id="office-status"></p>
         <aside class="connection-guide" hidden id="office-guide"></aside>
+      </details>
+      <p id="offline-status" role="status"></p>
+      <details id="device-settings">
+        <summary data-zh="设备信息与重新配对">Devices and pairing</summary>
+        <p id="linked"></p>
+        <button id="relink" hidden data-zh="用新邀请重新连接">
+          Link again with a new invitation
+        </button>
+        <small data-zh="此设备 ID">This device ID</small
+        ><code id="device-id">Loading…</code>
+        <p id="peer-details" dir="auto"></p>
       </details>
     </dialog>
   </body>

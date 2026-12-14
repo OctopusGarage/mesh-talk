@@ -208,7 +208,10 @@ try {
         .waitFor();
       assert.equal(await page.locator("#pair").isVisible(), false);
       assert.equal(await page.locator("#pair button").isEnabled(), false);
-      assert.equal(await page.locator("#device-id").innerText(), "Unavailable");
+      assert.equal(
+        await page.locator("#device-id").textContent(),
+        "Unavailable",
+      );
     } finally {
       await restricted.close();
     }
@@ -231,7 +234,7 @@ try {
       .getByText(/Use a browser with native Ed25519 and X25519/)
       .waitFor();
     assert.equal(await page.locator("#pair").isVisible(), false);
-    assert.equal(await page.locator("#device-id").innerText(), "Unavailable");
+    assert.equal(await page.locator("#device-id").textContent(), "Unavailable");
   } finally {
     await legacy.close();
   }
@@ -263,7 +266,7 @@ try {
     await page.reload();
     await page.getByText(/Device keys unavailable/).waitFor();
     assert.equal(await page.locator("#pair").isVisible(), false);
-    assert.equal(await page.locator("#device-id").innerText(), "Unavailable");
+    assert.equal(await page.locator("#device-id").textContent(), "Unavailable");
   } finally {
     await damaged.close();
   }
@@ -758,7 +761,9 @@ try {
     (r) => r.url() === gateway + "/v1/contacts" && r.method() === "POST",
   );
   await page.locator("#pair button").click();
-  const linked = page.getByText("Linked via " + gateway, { exact: true });
+  const linked = page.getByText("Paired computer · " + gateway, {
+    exact: true,
+  });
   const contact = page
     .locator("#contacts button")
     .filter({ hasText: "Recipient" });
@@ -843,9 +848,47 @@ try {
   );
   await contact.click();
   await page.locator("#compose:visible").waitFor();
-  await page.locator("#settings").click();
+  assert.deepEqual(
+    await page.evaluate(async () => {
+      const { addressScope } = await import("./routes.js");
+      return [
+        "computer.local:8877",
+        "192.168.0.3",
+        "172.31.0.1",
+        "[fd01::a]",
+        "[fe80::3]",
+        "127.0.0.1",
+        "[::1]",
+        "office.workers.dev",
+        "8.8.8.8",
+        "office.example",
+        "100.64.0.1",
+      ].map((h) => addressScope("https://" + h));
+    }),
+    [
+      "lan",
+      "lan",
+      "lan",
+      "lan",
+      "lan",
+      "local",
+      "local",
+      "public",
+      "public",
+      "unknown",
+      "unknown",
+    ],
+  );
+  await page.locator("#forwarding").click();
+  const desktop = page.locator("#nodes li.current");
+  await desktop.getByText("Same-account PC · Loopback").waitFor();
+  await desktop.getByRole("button").click();
+  await desktop.locator('[data-state="reachable"]').waitFor();
+  await page.locator("#device-settings summary").click();
   await page.getByText(/Recipient · Account [a-f0-9]{32}/).waitFor();
-  await page.locator("#close").click();
+  await page.goBack();
+  await page.locator("#details").waitFor({ state: "hidden" });
+  await page.locator("#compose:visible").waitFor();
   await capture("empty");
   const replay = await page.evaluate(
     async ({ url, body }) =>
@@ -899,6 +942,8 @@ try {
       ),
   );
   await page.locator("#settings").click();
+  if (!(await linked.isVisible()))
+    await page.locator("#device-settings summary").click();
   await linked.waitFor();
   await page.locator("#relink").click();
   await page.locator("#manual summary").click();
@@ -961,6 +1006,10 @@ try {
   await page.reload();
   await page.locator("#deliver:visible").waitFor();
   assert.deepEqual(await pending(), second);
+  assert.equal(
+    await page.locator("#forwarding").getAttribute("data-state"),
+    "offline",
+  );
   submitStatus = 502;
   await context.setOffline(false);
   await page.getByText(/could not forward the message.*502/).waitFor();
@@ -973,6 +1022,10 @@ try {
     submitStatus = code;
     await page.locator("#deliver").click();
     await page.getByText(message).waitFor();
+    assert.equal(
+      await page.locator("#forwarding").getAttribute("data-state"),
+      code === 403 ? "denied" : "error",
+    );
     assert.deepEqual(await pending(), second);
   }
   submitStatus = 0;
@@ -1080,8 +1133,15 @@ try {
   } finally {
     await translated.close();
   }
+  await page.locator("#message-text").fill("Unsent draft");
   await page.locator("#return").click();
+  await page.locator("#recent").getByText("Draft: Unsent draft").waitFor();
   await page.locator("#recent").click();
+  assert.equal(
+    await page.locator("#message-text").inputValue(),
+    "Unsent draft",
+  );
+  await page.locator("#message-text").fill("");
   await page.getByText("Got it, see you soon!", { exact: true }).waitFor();
   assert.equal(await page.locator("#pair").isVisible(), false);
   for (const width of [320, 390, 768]) {
@@ -1152,7 +1212,7 @@ try {
   }
   if (await page.locator("#details").isVisible())
     await page.locator("#close").click();
-  const revoked = await page.locator("#device-id").innerText();
+  const revoked = await page.locator("#device-id").textContent();
   child.stdin.write("/pwa-revoke " + revoked.trim() + "\n");
   await nextMatch(/(browser gateway access revoked)/);
   if (await page.locator("#chat").isVisible())

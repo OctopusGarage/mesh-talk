@@ -18,10 +18,13 @@ async function request(office, action, body) {
   });
   if (action === "identity") return identityReply(response);
   if (!response.ok)
-    throw Error(
-      response.status === 507
-        ? "Post-office quota reached"
-        : "Post office declined the request (" + response.status + ")",
+    throw Object.assign(
+      Error(
+        response.status === 507
+          ? "Post-office quota reached"
+          : "Post office declined the request (" + response.status + ")",
+      ),
+      { status: response.status },
     );
   return response.json();
 }

@@ -172,7 +172,8 @@ export async function verifyNativeOffice({
         env: { ...process.env, NODE_EXTRA_CA_CERTS: cert },
       });
     };
-    const phoneId = (await page.locator("#device-id").innerText()).trim();
+    const phoneId = (await page.locator("#device-id").textContent()).trim();
+    assert.match(phoneId, /^[a-f0-9]{32}$/);
     let sawPeer = false;
     page.on("response", async (r) => {
       if (
@@ -331,12 +332,19 @@ export async function verifyNativeOffice({
       "account message sent",
     );
     const reply = page.getByText("Direct native office reply", { exact: true });
-    await checkRepliesUntil(
-      page,
-      async () =>
-        (await reply.isVisible()) &&
-        (await sent.innerText()).includes("Delivered"),
-    );
+    await checkRepliesUntil(page, async () => {
+      const received = await reply.isVisible();
+      const delivered = (await sent.innerText()).includes("Delivered");
+      if (process.env.PWA_TRACE_OFFICE)
+        console.log("Native reply check", {
+          received,
+          delivered,
+          activeOffice:
+            (await page.locator("#nodes li.current bdi").textContent()) ===
+            new URL(local).host,
+        });
+      return received && delivered;
+    });
     assert.equal(await reply.count(), 1);
     await page.locator("#close").click();
     await page.locator("#refresh").click();
@@ -350,6 +358,20 @@ export async function verifyNativeOffice({
     console.log(
       "Passed direct browser / native post-office two-way delivery with the desktop gateway unavailable.",
     );
+    await page
+      .locator("#nodes li.current")
+      .getByText("Post office · Loopback")
+      .waitFor();
+    await page
+      .locator("#nodes li")
+      .filter({ hasText: "Same-account PC" })
+      .getByRole("button")
+      .click();
+    await page
+      .locator("#nodes li")
+      .filter({ hasText: "Same-account PC" })
+      .locator('[data-state="failed"], [data-state="error"]')
+      .waitFor();
     await phones.exchange({ url: local, key: identity.publicKey });
     await restoreGateway();
     await page.locator("#close").click();
@@ -358,6 +380,14 @@ export async function verifyNativeOffice({
       () => !document.querySelector("#refresh").disabled,
     );
     await page.locator("#settings").click();
+    await page
+      .locator("#nodes li.current")
+      .getByText("Same-account PC · Loopback")
+      .waitFor();
+    await page
+      .locator("#nodes li")
+      .getByText("Backup", { exact: true })
+      .waitFor();
     assert.equal(
       await page.locator("#route-status").innerText(),
       "Computer · Backup available",

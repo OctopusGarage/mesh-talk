@@ -1,3 +1,4 @@
+import { routePanel } from "./routes.js";
 import { scanCode } from "./scanner.js";
 import { readRoot, rootSetup } from "./root-setup.js";
 import {
@@ -25,6 +26,8 @@ import { enroll } from "./enroll.js";
 import { deviceId, loadDevice, savedBinding } from "./device.js";
 
 // A scan is untrusted input. Never enroll from navigation alone.
+// Reload restores the last chat, never a stale sheet above it.
+if (history.state?.view === "details") history.replaceState(null, "");
 let scan = location.hash;
 if (scan) history.replaceState(null, "", location.pathname + location.search);
 async function scannedInvitation(fragment) {
@@ -84,6 +87,18 @@ const dialog = $("details"),
   status = $("send-status");
 const retry = $("deliver"),
   refresh = $("refresh");
+const panel = routePanel(t);
+let savedOffices = [];
+function updateNodes() {
+  const peer = screen === "chat" ? recipient : undefined;
+  panel.configure(
+    linked,
+    peer,
+    peer && officeRoute,
+    peer && backupOffice,
+    savedOffices,
+  );
+}
 let recipient,
   linked,
   screen,
@@ -102,15 +117,23 @@ const timeFormat = new Intl.DateTimeFormat(navigator.language, {
 function viewport() {
   const viewport = window.visualViewport;
   if (!viewport || viewport.scale !== 1) return;
+  const messages = $("history");
+  const pinned =
+    !messages.closest("[hidden]") &&
+    messages.scrollHeight - messages.scrollTop - messages.clientHeight < 60;
   document.querySelector("main").style.height = viewport.height + "px";
   document.querySelector("main").style.top = viewport.offsetTop + "px";
+  if (pinned) messages.scrollTop = messages.scrollHeight;
 }
 window.visualViewport?.addEventListener("resize", viewport);
 window.visualViewport?.addEventListener("scroll", viewport);
 viewport();
 function show(next) {
   clearTimeout(timer);
+  if (next === "chat" && history.state?.view !== "chat")
+    history.pushState({ view: "chat" }, "");
   screen = next;
+  updateNodes();
   for (const id of ["link", "choose", "chat"]) $(id).hidden = next !== id;
   const chatting = next === "chat";
   $("return").hidden = !(chatting || (next === "link" && linked));
@@ -120,10 +143,14 @@ function show(next) {
   contactView++;
   $("contacts").replaceChildren();
   $("recent").hidden = !recipient;
+  $("preview").textContent =
+    next === "choose" && recipient ? previewFor(recipient) : "";
   if (recipient) {
     const initial = Array.from(recipient.name.trim())[0]?.toUpperCase() || "?";
-    $("avatar").textContent = $("recent").querySelector(".avatar").textContent =
-      initial;
+    $("empty-avatar").textContent =
+      $("avatar").textContent =
+      $("recent").querySelector(".avatar").textContent =
+        initial;
     $("recent").querySelector("strong").textContent = recipient.name;
   }
   $("peer-details").textContent = chatting
@@ -146,6 +173,7 @@ function show(next) {
     $("invitation").value = "";
   }
   if (chatting) {
+    resize();
     connection();
     schedule();
   }
@@ -153,11 +181,10 @@ function show(next) {
 let presenceTimer;
 function connection() {
   clearTimeout(presenceTimer);
+  panel.refresh();
   $("subtitle").textContent = navigator.onLine
-    ? officeRoute
-      ? t("Via ", "通过 ") + new URL(officeRoute.url).host
-      : t("End-to-end encrypted", "端到端加密")
-    : t("Offline · messages stay here", "离线 · 消息保存在本机");
+    ? t("Direct chat", "私聊")
+    : t("Offline", "离线");
 }
 function gatewayProblem({ path, status }) {
   const sending = path === "/v1/submit" || path === "/v1/account-chat";
@@ -268,8 +295,10 @@ async function prepareOfflineLaunch(deviceReady) {
       const worker = registration.installing;
       const report = () => {
         if (worker.state === "redundant")
-          status.textContent =
-            "Offline setup failed. Reopen while online to retry.";
+          status.textContent = t(
+            "Offline setup failed. Reopen while online to retry.",
+            "离线设置失败。请联网后重新打开。",
+          );
       };
       worker.addEventListener("statechange", report);
       report();
@@ -278,8 +307,10 @@ async function prepareOfflineLaunch(deviceReady) {
     if (deviceReady)
       status.textContent = t("Ready to open offline.", "可离线打开。");
   } catch {
-    status.textContent =
-      "Offline launch is unavailable in this browser session.";
+    status.textContent = t(
+      "Offline launch is unavailable in this browser session.",
+      "此浏览器当前不支持离线启动。",
+    );
   }
 }
 const identity = document.getElementById("device-id");
@@ -319,16 +350,43 @@ if (!deviceReady) {
 prepareOfflineLaunch(deviceReady);
 function bind(binding) {
   linked = binding;
-  $("linked").textContent = t("Linked via ", "已连接 ") + binding.gateway;
+  $("linked").textContent =
+    t("Paired computer · ", "已配对电脑 · ") + binding.gateway;
   show("choose");
 }
 $("settings").onclick = () => {
   clearTimeout(timer);
   showRoute();
+  panel.refresh();
   dialog.showModal();
+  dialog.scrollTop = 0;
+  if (history.state?.view !== "details")
+    history.pushState({ view: "details" }, "");
 };
 $("close").onclick = () => dialog.close();
-dialog.onclose = () => schedule();
+$("forwarding").onclick = () => $("settings").click();
+dialog.onclose = () => {
+  if (history.state?.view === "details") history.back();
+  schedule();
+};
+window.addEventListener("popstate", () => {
+  if (dialog.open) {
+    dialog.close();
+    return;
+  }
+  if (sending && screen === "chat") {
+    history.pushState({ view: "chat" }, "");
+    return;
+  }
+  if (history.state?.view === "details") return $("settings").click();
+  if (!linked || screen === "link") return;
+  if (history.state?.view === "chat" && screen === "choose" && recipient)
+    $("recent").click();
+  else if (screen === "chat" && history.state?.view !== "chat") {
+    show("choose");
+    loadContacts();
+  }
+});
 $("relink").onclick = () => {
   dialog.close();
   message.textContent = "";
@@ -336,6 +394,8 @@ $("relink").onclick = () => {
 };
 $("return").onclick = () => {
   if (screen === "link" && recipient) return show("chat");
+  if (screen === "chat" && history.state?.view === "chat")
+    return history.back();
   show("choose");
   loadContacts();
 };
@@ -569,7 +629,14 @@ async function loadContacts() {
       name.dir = "auto";
       name.textContent =
         peer.name.trim() || t("Unnamed contact", "未命名联系人");
-      row.append(initial, name);
+      const summary = document.createElement("div");
+      summary.append(name);
+      if (drafts.has(chatKey(peer)) || previews.has(chatKey(peer))) {
+        const preview = document.createElement("small");
+        preview.textContent = previewFor(peer);
+        summary.append(preview);
+      }
+      row.append(initial, summary);
       if (
         peers.some(
           (other) => other !== peer && other.name.trim() === peer.name.trim(),
@@ -620,11 +687,26 @@ async function selectRecipient(id, expected) {
         false;
   }
 }
+// Only this tab owns unsent edits. Never put text or contact IDs in history.
+const drafts = new Map(),
+  previews = new Map();
+const chatKey = (peer) => peer.account + "/" + peer.device;
+function remember(map, peer, value) {
+  map.delete(chatKey(peer));
+  if (value) map.set(chatKey(peer), value);
+  if (map.size > 32) map.delete(map.keys().next().value);
+}
+function previewFor(peer) {
+  const draft = drafts.get(chatKey(peer));
+  return draft
+    ? t("Draft: ", "草稿：") + draft.slice(0, 120)
+    : (previews.get(chatKey(peer)) ?? t("Resume chat", "继续上次对话"));
+}
 async function openChat(peer, restore = false) {
   const rows = await replies(peer, false);
   if (!restore) await localPreference("last-recipient", peer);
-  if (recipient?.device !== peer.device) {
-    field.value = "";
+  if (!recipient || chatKey(recipient) !== chatKey(peer)) {
+    field.value = drafts.get(chatKey(peer)) ?? "";
     resize();
     const choice = await localPreference(
       "route/" + peer.account + "/" + peer.device,
@@ -655,6 +737,13 @@ function paint(rows, bottom = false) {
     bottom ||
     history.scrollHeight - history.scrollTop - history.clientHeight < 60;
   $("empty").hidden = !!rows.length;
+  const last = rows.at(-1);
+  if (last && recipient)
+    remember(
+      previews,
+      recipient,
+      (last.own ? t("You: ", "我：") : "") + last.text.slice(0, 120),
+    );
   const items = rows.map(({ text, own, state, clock }) => {
     const row = document.createElement("li"),
       body = document.createElement("span");
@@ -769,8 +858,14 @@ function showRoute() {
       : t("Using your computer", "正在使用你的电脑");
 }
 async function renderReplies(peer, remote, office) {
-  const rows = await replies(peer, remote, office);
-  if (recipient === peer && (!remote || officeRoute === office)) {
+  const rows = remote
+    ? await panel.watch(office, () => replies(peer, true, office))
+    : await replies(peer, false);
+  if (
+    recipient === peer &&
+    screen === "chat" &&
+    (!remote || officeRoute === office)
+  ) {
     paint(rows);
     if (
       remote &&
@@ -837,12 +932,13 @@ async function restoreDesktop(target, via, epoch, now) {
   // A TLS response or an identity challenge alone is insufficient.
   let rows;
   try {
-    rows = await replies(target, true);
+    rows = await panel.watch(undefined, () => replies(target, true));
   } catch {
     return;
   }
   if (!current() || (await hasOfficeWork(target)) || !current()) return;
   officeRoute = undefined;
+  updateNodes();
   routeEpoch++;
   paint(rows);
   connection();
@@ -890,7 +986,7 @@ async function check(now = false) {
       if (retry.hidden && !sending) status.textContent = "";
     }
   } catch (error) {
-    if (recipient === target && retry.hidden && !sending) {
+    if (recipient === target && retry.hidden && !sending && active()) {
       connection();
       status.textContent = describe(error, !!officeRoute);
     }
@@ -908,10 +1004,12 @@ document.addEventListener("visibilitychange", () => {
   if (active()) check();
 });
 window.addEventListener("offline", () => {
+  panel.reset();
   connection();
   clearTimeout(timer);
 });
 window.addEventListener("online", () => {
+  panel.reset();
   connection();
   if (active()) {
     if (!retry.hidden) send();
@@ -923,7 +1021,10 @@ function resize() {
   field.style.height = field.scrollHeight + 2 + "px";
   $("send").disabled = !field.value.trim() || sending;
 }
-field.oninput = resize;
+field.oninput = () => {
+  if (recipient) remember(drafts, recipient, field.value);
+  resize();
+};
 field.onkeydown = (event) => {
   if (
     event.key === "Enter" &&
@@ -941,6 +1042,7 @@ async function send(text) {
   clearTimeout(timer);
   sending =
     $("return").disabled =
+    $("forwarding").disabled =
     $("send").disabled =
     $("settings").disabled =
       true;
@@ -953,14 +1055,17 @@ async function send(text) {
         if (!navigator.onLine) await useBackup();
         else
           try {
-            await gatewayChallenge(await savedBinding());
+            await panel.watch(undefined, () => gatewayChallenge(linked));
           } catch (error) {
             if (!(await failover(error))) throw error;
           }
       }
       await queueText(target, text, officeRoute);
       queued = true;
-      if (field.value === text) field.value = "";
+      if (field.value === text) {
+        field.value = "";
+        drafts.delete(chatKey(target));
+      }
       resize();
       paint(await replies(target, false), true);
     }
@@ -971,7 +1076,7 @@ async function send(text) {
           "当前离线，联网后会重试。",
         ),
       );
-    await deliverPending(officeRoute, target);
+    await panel.watch(officeRoute, () => deliverPending(officeRoute, target));
     const waiting = await replies(target, false);
     if (waiting.some((row) => row.state === "queued"))
       throw Error(
@@ -985,7 +1090,11 @@ async function send(text) {
     status.textContent = describe(error, !!officeRoute);
     retry.hidden = !queued;
   } finally {
-    sending = $("return").disabled = $("settings").disabled = false;
+    sending =
+      $("return").disabled =
+      $("forwarding").disabled =
+      $("settings").disabled =
+        false;
     resize();
     try {
       await renderReplies(target, false);
@@ -1029,6 +1138,7 @@ async function useBackup() {
   routeEpoch++;
   nextProbe = Date.now() + 30000;
   officeRoute = backupOffice;
+  updateNodes();
   connection();
   await saveRoute();
 }
@@ -1050,6 +1160,7 @@ async function route(office, backup = false) {
   const selected = office && { ...office, presence: true };
   officeRoute = backup ? undefined : selected;
   backupOffice = backup ? selected : undefined;
+  updateNodes();
   delay = 5000;
   connection();
   dialog.close();
@@ -1065,6 +1176,8 @@ $("use-office").onclick = () => route(selectedOffice);
 $("use-backup").onclick = () => route(selectedOffice, true);
 $("use-desktop").onclick = () => route(undefined);
 function showOffices(list, office) {
+  savedOffices = list;
+  updateNodes();
   $("office-guide").hidden = true;
   selectedOffice = office;
   $("use-backup").hidden = $("use-office").hidden = false;
@@ -1141,7 +1254,9 @@ for (const action of ["grant-info", "deposit", "pull-mail"]) {
         const office = selectedOffice;
         if (!office) throw Error("Verify the post office first");
         if (action === "deposit") {
-          const count = await deliverPending(office, recipient);
+          const count = await panel.watch(office, () =>
+            deliverPending(office, recipient),
+          );
           if (count) {
             retry.hidden = true;
             status.textContent = "";

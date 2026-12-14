@@ -944,6 +944,12 @@ after response loss. Return only recent eligible text and delivery evidence.
 A recipient needs no browser RPC. Test with an independently built older node
 because two matching development builds can hide a protocol dependency.
 
+Keep contact presence, forwarding node reachability and delivery evidence
+separate. The route display uses existing foreground operations and a
+user-initiated identity check for one node. Do not poll saved alternatives.
+Network labels describe the address only. Keep up to 32 drafts and short
+previews per tab in memory. Browser navigation state contains only view names.
+
 The pairing computer may suggest office origins and signing keys. The phone
 contacts a suggestion only after user approval and verifies access before saving.
 An operator may delegate admission to the account signing key per mailbox.
