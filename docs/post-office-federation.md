@@ -417,7 +417,8 @@ the destination device. Public forwarding is explicit in the mobile UI.
    mail enable bridge discovery and verify the remote device fingerprint for
    automatic recovery.
 3. For an independently deployed public office, use
-   `services/public-post-office/`. Use Node 24.22 or another supported version
+   `services/public-post-office/` in a repository checkout. The Worker bundles
+   the same `site/pwa/envelope.js` used by the phone and forwarding CLI. Use Node 24.22 or another supported version
    listed by its pinned Cloudflare CLI dependency. Run `npm ci`, `npm test`
    and `npm run build`. The Worker uses a SQLite-backed Durable Object per
    admitted account. The static GitHub Pages application and the Worker have

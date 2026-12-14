@@ -1,3 +1,6 @@
+import { hex, join, text as utf8 } from "./envelope.js";
+export { hex, join, text as utf8, verify } from "./envelope.js";
+
 export function bytes(value, size) {
   if (
     !Array.isArray(value) ||
@@ -9,21 +12,6 @@ export function bytes(value, size) {
   return Uint8Array.from(value);
 }
 
-export const utf8 = (text) => new TextEncoder().encode(text);
-export function join(...parts) {
-  const combined = new Uint8Array(
-    parts.reduce((n, part) => n + part.length, 0),
-  );
-  let offset = 0;
-  for (const part of parts) {
-    combined.set(part, offset);
-    offset += part.length;
-  }
-  return combined;
-}
-
-export const hex = (data) =>
-  Array.from(data, (n) => n.toString(16).padStart(2, "0")).join("");
 export function unhex(text, size) {
   if (
     typeof text !== "string" ||
@@ -33,12 +21,6 @@ export function unhex(text, size) {
     throw new Error("Invalid hexadecimal value");
   }
   return Uint8Array.from(text.match(/../g), (pair) => parseInt(pair, 16));
-}
-export async function verify(ed, signature, data) {
-  const key = await crypto.subtle.importKey("raw", ed, "Ed25519", false, [
-    "verify",
-  ]);
-  return crypto.subtle.verify("Ed25519", key, signature, data);
 }
 export async function fingerprint(domain, key) {
   return hex(

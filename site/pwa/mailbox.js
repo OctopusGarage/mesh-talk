@@ -1,5 +1,6 @@
 // Federated RelayMailbox v3. Only the two endpoint devices derive this key set.
-import { hex, join, unhex, utf8, verify } from "./wire.js";
+import { hex, join, unhex, utf8 } from "./wire.js";
+import { buckets, signEvent, u64, verifyEnvelope } from "./envelope.js";
 
 async function expand(secret, salt, info, length) {
   const key = await crypto.subtle.importKey("raw", secret, "HKDF", false, [
@@ -13,16 +14,6 @@ async function expand(secret, salt, info, length) {
     ),
   );
 }
-const hash = async (bytes) =>
-  new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-const domain = utf8("mesh-talk-event-v1");
-const buckets = [512, 2048, 8192, 32768, 57344, 61440];
-const sizeWord = (n) => {
-  const out = new Uint8Array(8);
-  new DataView(out.buffer).setBigUint64(0, BigInt(n), true);
-  return out;
-};
-
 export async function federatedMailbox(device, peer) {
   const publicRaw = async (pair) =>
     new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey));
@@ -115,32 +106,20 @@ export async function wrapMail(box, event) {
     box.author,
     iv.subarray(0, 8),
     new Uint8Array(28),
-    sizeWord(body.length),
+    u64(body.length),
     body,
   );
-  const id = await hash(join(domain, fields));
-  const sig = await crypto.subtle.sign("Ed25519", box.signer, join(domain, id));
-  return join(id, fields, sizeWord(64), new Uint8Array(sig));
+  return signEvent(fields, box.signer);
 }
+
 export async function openMail(box, event) {
-  const end = event.length - 72,
-    bodySize = end - 140;
-  if (!buckets.includes(bodySize - 28))
-    throw Error("Invalid custody envelope size");
-  const v = new DataView(event.buffer, event.byteOffset, event.byteLength);
-  const id = event.subarray(0, 32),
-    iv = event.subarray(140, 152);
   if (
-    hex(event.subarray(32, 64)) !== hex(box.id) ||
     hex(event.subarray(64, 96)) !== hex(box.author) ||
-    v.getBigUint64(96, true) !== v.getBigUint64(140, true) ||
-    event.subarray(104, 132).some((b) => b !== 0) ||
-    v.getBigUint64(132, true) !== BigInt(bodySize) ||
-    v.getBigUint64(end, true) !== 64n ||
-    hex(await hash(join(domain, event.subarray(32, end)))) !== hex(id) ||
-    !(await verify(box.author, event.subarray(end + 8), join(domain, id)))
+    !(await verifyEnvelope(event, hex(box.id)))
   )
     throw Error("Invalid custody envelope");
+  const end = event.length - 72;
+  const iv = event.subarray(140, 152);
   const plain = new Uint8Array(
     await crypto.subtle.decrypt(
       { name: "AES-GCM", iv, additionalData: box.id },

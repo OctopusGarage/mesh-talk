@@ -27,32 +27,6 @@ pub(crate) enum Request {
 fn unavailable() -> NodeError {
     invalid("Drive source unavailable or access expired")
 }
-fn account(node: &Node, ch: &Channel) -> Option<String> {
-    let public = ch.peer_identity();
-    let peer = node.routing_peer(&public.user_id())?;
-    if !ch.io_admitted()
-        || peer.public != *public
-        || peer.post_office
-        || !node.personal_peer_allowed(public, ch.peer_announcement())
-    {
-        return None;
-    }
-    if let Some(a) = ch.peer_announcement()
-        && (a.public() != *public
-            || !a.verify()
-            || a.post_office
-            || a.account_id() != peer.account_id)
-    {
-        return None;
-    }
-    if peer.account_id.as_deref() == Some(node.account_id().as_str())
-        && !node.certified_sibling(public)
-    {
-        return None;
-    }
-    peer.account_id
-        .filter(|a| node.account_id_for_device(public).as_ref() == Some(a))
-}
 #[derive(Clone, Copy, Default, PartialEq)]
 struct PublicAudience {
     lan: bool,
@@ -197,7 +171,7 @@ impl Node {
         let Ok(req) = serde_json::from_slice::<Request>(bytes) else {
             return;
         };
-        let Some(reader) = account(self, ch) else {
+        let Some(reader) = self.authenticated_peer_account(ch) else {
             return;
         };
         let link = super::super::forum::ForumLink::new(self, ch, false).ok();
@@ -233,7 +207,9 @@ impl Node {
                     .await
                     .ok()?
                     .ok()?;
-                    if network != audience() || account(self, ch).as_ref() != Some(&reader) {
+                    if network != audience()
+                        || self.authenticated_peer_account(ch).as_ref() != Some(&reader)
+                    {
                         return None;
                     }
                     ch.send(&serde_json::to_vec(&rows).ok()?).await.ok()?;
@@ -274,7 +250,9 @@ impl Node {
                     let key = mesh_storage::EncryptionKey::from_derived_key(record.key);
                     let mut left = record.size;
                     let mut frame = vec![0; BLOCK + 16];
-                    if network != audience() || account(self, ch).as_ref() != Some(&reader) {
+                    if network != audience()
+                        || self.authenticated_peer_account(ch).as_ref() != Some(&reader)
+                    {
                         return None;
                     }
                     ch.send(&serde_json::to_vec(&(left, record.digest)).ok()?)
@@ -304,7 +282,7 @@ impl Node {
                         .await
                         .ok()?
                             || network != audience()
-                            || account(self, ch).as_ref() != Some(&reader)
+                            || self.authenticated_peer_account(ch).as_ref() != Some(&reader)
                         {
                             return None;
                         }
@@ -356,7 +334,8 @@ impl Node {
                 .privacy_dial(peer.addr, &peer.public)
                 .await
                 .map_err(|_| unavailable())?;
-            if (!peer.post_office && account(self, &ch).as_deref() != Some(source))
+            if (!peer.post_office
+                && self.authenticated_peer_account(&ch).as_deref() != Some(source))
                 || (peer.post_office && !self.relay_allowed(ch.peer_identity()))
             {
                 return Err(unavailable());

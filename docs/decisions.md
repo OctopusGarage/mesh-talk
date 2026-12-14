@@ -856,6 +856,13 @@ accepted membership in the named group at each endpoint. See [call deployment](p
 
 ## Mobile browser text through a same-account node
 
+Drive and the browser gateway recheck the peer account on the authenticated
+channel after dialing. Each feature retains its own authorization. In
+particular, a browser messaging grant cannot serve as a Nearby Posts session
+or a Drive read grant. The browser, public office and forwarding CLI use
+the same [event and envelope checks](../site/pwa/envelope.js). Only endpoints
+derive payload keys and check the expected mailbox signer.
+
 Keep the phone on the existing signed DM format. Display ordinary text and
 the fallback text carried by a version-one MTB2 sticker. A protected, expiring,
 unknown or malformed body gets a placeholder only after the browser verifies

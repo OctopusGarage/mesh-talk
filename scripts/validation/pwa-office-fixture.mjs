@@ -5,12 +5,26 @@ import { createServer } from "node:https";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 const require = createRequire(
   new URL("../../services/public-post-office/package.json", import.meta.url),
 );
 const { Miniflare } = require("miniflare");
+
+// Miniflare resolves the same source imports as the deployed worker.
+export async function officeModules() {
+  const modulesRoot = fileURLToPath(new URL("../../", import.meta.url));
+  const modules = await Promise.all(
+    ["services/public-post-office/worker.mjs", "site/pwa/envelope.js"].map(async (name) => ({
+      type: "ESModule",
+      path: join(modulesRoot, name),
+      contents: await readFile(join(modulesRoot, name), "utf8"),
+    })),
+  );
+  return { modules, modulesRoot };
+}
 
 export async function verifyOffice(page, origin, tls, listen, native) {
   await page.locator("#office-settings summary").click();
@@ -27,18 +41,11 @@ export async function verifyOffice(page, origin, tls, listen, native) {
     secret = await raw("pkcs8", keys.privateKey);
   const admin = "Bearer " + randomUUID();
   const root = resolve("services/public-post-office");
-  const modules = await Promise.all(
-    ["worker.mjs", "envelope.mjs"].map(async (path) => ({
-      type: "ESModule",
-      path: join(root, path),
-      contents: await readFile(join(root, path), "utf8"),
-    })),
-  );
+  const source = await officeModules();
   const dir = await mkdtemp(join(tmpdir(), "mesh-mail-custody-"));
   const start = () =>
     new Miniflare({
-      modules,
-      modulesRoot: root,
+      ...source,
       compatibilityDate: "2026-07-01",
       durableObjects: { MAIL: { className: "AccountMail", useSQLite: true } },
       durableObjectsPersist: dir,

@@ -3,7 +3,7 @@
   "contracts": [
     {
       "id": "public-post-office-browser-custody",
-      "paths": ["services/public-post-office/", "site/pwa/mailbox.js", "site/pwa/office.js", "site/pwa/receipt.js", "scripts/validation/pwa-office-fixture.mjs", "scripts/validation/pwa-native-office-fixture.mjs", "crates/mesh-talk-core/src/bin/mesh-talk-node/office_http.rs"],
+      "paths": ["services/public-post-office/", "site/pwa/envelope.js", "site/pwa/mailbox.js", "site/pwa/office.js", "site/pwa/receipt.js", "scripts/validation/pwa-office-fixture.mjs", "scripts/validation/pwa-native-office-fixture.mjs", "crates/mesh-talk-core/src/bin/mesh-talk-node/office_http.rs"],
       "node": ["services/public-post-office/custody.test.mjs"],
       "consumers": ["browser-device-enrollment"],
       "capability": {
@@ -18,6 +18,8 @@
       "paths": [
         "site/pwa/",
         "crates/mesh-talk-core/src/node/browser_access.rs",
+        "crates/mesh-talk-core/src/node/privacy_routing.rs",
+        "crates/mesh-talk-core/src/node/serving.rs",
         "scripts/e2e-pwa-enrollment.mjs",
         "crates/mesh-talk-core/tests/browser_ratchet.rs",
         "scripts/validation/pwa-ratchet-peer.mjs",
@@ -26,7 +28,7 @@
       "rust": [
         {
           "package": "mesh-talk-core",
-          "filters": ["node::linking::pairing_selection_tests::"]
+          "filters": ["node::linking::pairing_selection_tests::", "ipv4_mapped_authenticated_route_is_canonical_and_can_reply"]
         }
       ],
       "consumers": [],
@@ -82,6 +84,7 @@
       "id": "core-drive",
       "paths": [
         "crates/mesh-talk-core/src/node/drive/",
+        "crates/mesh-talk-core/src/node/privacy_routing.rs",
         "crates/mesh-talk-core/src/postoffice/drive.rs",
         "crates/mesh-talk-core/src/postoffice/drive/"
       ],
@@ -2177,6 +2180,7 @@
       ],
       "escalation": [
         "Relay capacity changes must exercise full_attachment_budget_recovers_before_another_append and plain_reservations_reduce_space_without_creating_futile_retirements. Verify read-only capacity queries, bounded retirement across restart, and successful recipient export on a previously full relay.",
+        "Run cargo test -p mesh-talk-core --bin mesh-talk-node cli_browser_gateway_requires_an_interactive_node when changing CLI service roles or gateway options.",
         "Run the ignored large_encrypted_group_file_recovers_from_short_custody_after_sender_stops loopback test when changing short attachment custody or its federation horizon. The fixture uses a production-sized body and two indexed relays.",
         "Validate the append-tail comparison against full fallback, same-key legacy peers, divergent or retired proofs, paged transfer and a populated 512-mailbox single arrival. Measure SQLite row changes and write commits for both federated and local-only arrivals.",
         "Run postoffice::federation::indexed::reusable::tests:: and node::bridge_client::tests:: for negotiated relay transport. Connection reuse must demonstrate multiple completed rounds on one authenticated TCP connection, bounded idle retention, retirement after failures, and interoperability with one-shot peers. Federation continuation cadence changes require cargo test -p mesh-talk-core --bin mesh-talk-node federation_runtime:: in addition to library metadata, paging and admission regressions. CLI scheduling and test-observer seam changes also require the Unix indexed_relay_cli integration target, including its architecture assertion. That assertion must isolate the explicit test module rather than truncate at an inline cfg(test) attribute. The notification fixture must observe initial empty-round quiescence, disable fallback only for its invocation and require a new dirty turn, full batch, drained continuation and all twenty exact IDs; removing mail-change scheduling must fail. Mixed indexed/legacy TCP fixtures preserve both complete 1501-event inventories and both directions under one shared sixty-second exchange watchdog after durable preparation; retain phase timing, durable Have assertions and joined server cleanup before profile release.",

@@ -77,6 +77,14 @@ in-range cursor paired with an invalid ledger through the registered IPC, then
 reopen the previous checkpoint. The regression lives in
 `native_profile_commits_markers_and_receipt_ledger_across_runtime_reinstallation`.
 
+## Check service options against the startup path
+
+When adding a headless role with an early return, trace which listeners and
+owners it actually starts. Reject incompatible listener options during argument
+parsing, before opening a keystore or binding a port. Exercise each valid role,
+the conflicting combinations and supported co-hosting in
+`cli_browser_gateway_requires_an_interactive_node`.
+
 ## Use on every change
 
 1. **Locate the owner and consumers.** Read the owning implementation, callers,

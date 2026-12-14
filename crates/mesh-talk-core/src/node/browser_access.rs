@@ -257,7 +257,11 @@ impl BrowserAccess {
                 .lock()
                 .expect("roster")
                 .get(&target_id)
-                .filter(|p| p.public == proof.public() && !p.post_office)
+                .filter(|p| {
+                    p.public == proof.public()
+                        && !p.post_office
+                        && p.account_id == proof.account_id()
+                })
                 .cloned()
                 .ok_or(NodeError::UnknownPeer(target_id))
         }
@@ -274,6 +278,11 @@ impl BrowserAccess {
             .privacy_dial(peer.addr, &peer.public)
             .await
             .map_err(|e| NodeError::Session(SessionError::Transport(e)))?;
+        // Discovery and account authority may change while the handshake is pending.
+        let account = self.node.authenticated_peer_account(&channel);
+        if account.is_none() || account != peer.account_id {
+            return Err(NodeError::Authorization("browser route denied".into()));
+        }
         let body = bincode::serialize(request)
             .map_err(|_| NodeError::InvalidInput("invalid request".into()))?;
         channel

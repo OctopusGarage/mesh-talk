@@ -1,16 +1,12 @@
 // Native MTDE1 direct messages use bincode fixint framing.
-import { utf8, join, unhex, hex, verify } from "./wire.js";
+import { utf8, join, unhex, hex } from "./wire.js";
 import { openRatchet, sealRatchet } from "./ratchet.js";
 
-export function u64(value) {
-  const bytes = new Uint8Array(8);
-  new DataView(bytes.buffer).setBigUint64(0, BigInt(value), true);
-  return bytes;
-}
+import { u64, signEvent, verifyEvent } from "./envelope.js";
+export { u64 };
 export const vec = (bytes) => join(u64(bytes.length), bytes);
 const digest = async (...parts) =>
   new Uint8Array(await crypto.subtle.digest("SHA-256", join(...parts)));
-const eventDomain = utf8("mesh-talk-event-v1");
 
 export async function prepareText(
   device,
@@ -83,18 +79,12 @@ export async function signedMessage(
     new Uint8Array(4),
     vec(ciphertext),
   );
-  const eventId = await digest(eventDomain, fields);
-  const sig = new Uint8Array(
-    await crypto.subtle.sign(
-      "Ed25519",
-      device.signing.privateKey,
-      join(eventDomain, eventId),
-    ),
-  );
+  const event = await signEvent(fields, device.signing.privateKey);
+  const eventId = hex(event.subarray(0, 32));
   return {
-    event: join(eventId, fields, vec(sig)),
-    eventId: hex(eventId),
-    next: { parent: hex(eventId), seq: seq + 1, lamport: lamport + 1 },
+    event,
+    eventId,
+    next: { parent: eventId, seq: seq + 1, lamport: lamport + 1 },
   };
 }
 
@@ -217,10 +207,7 @@ export async function parseSignedMessage(wire, peer) {
     end = r.offset(),
     signature = r.vec();
   r.finish();
-  if (
-    hex(id) !== hex(await digest(eventDomain, wire.subarray(32, end))) ||
-    !(await verify(author, signature, join(eventDomain, id)))
-  )
+  if (!(await verifyEvent(id, wire.subarray(32, end), author, signature)))
     throw Error("Invalid reply signature");
   return { id, conversation, seq, lamport, clock, ciphertext };
 }

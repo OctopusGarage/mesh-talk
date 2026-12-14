@@ -78,6 +78,38 @@ impl Node {
             .filter(|proof| proof.public() == *device)
             .and_then(|proof| proof.account_id())
     }
+    /// Recheck the live channel against current routing and device authority.
+    /// This binds an account only. Each caller must still authorize its own operation.
+    pub(in crate::node) fn authenticated_peer_account(
+        &self,
+        ch: &crate::transport::SecureChannel<tokio::net::TcpStream>,
+    ) -> Option<String> {
+        let public = ch.peer_identity();
+        let peer = self.routing_peer(&public.user_id())?;
+        if !ch.io_admitted()
+            || peer.public != *public
+            || peer.post_office
+            || !self.personal_peer_allowed(public, ch.peer_announcement())
+        {
+            return None;
+        }
+        if let Some(a) = ch.peer_announcement()
+            && (a.public() != *public
+                || !a.verify()
+                || a.post_office
+                || a.account_id() != peer.account_id)
+        {
+            return None;
+        }
+        if peer.account_id.as_deref() == Some(self.account_id().as_str())
+            && !self.certified_sibling(public)
+        {
+            return None;
+        }
+        peer.account_id
+            .filter(|a| self.account_id_for_device(public).as_ref() == Some(a))
+    }
+
     /// Identity resolution has no endpoint requirement. Configured nodes use the
     /// durable signed binding; legacy SDK nodes retain only bounded memory history.
     pub(in crate::node) fn historical_peer_proofs(&self) -> Vec<crate::discovery::Announce> {

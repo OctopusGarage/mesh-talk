@@ -5,7 +5,7 @@ import { dirname, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { mailRequest } from "../../site/pwa/office.js";
 import { hex, unhex } from "../../site/pwa/wire.js";
-import { verifyEnvelope } from "./envelope.mjs";
+import { verifyEnvelope } from "../../site/pwa/envelope.js";
 
 const args = process.argv.slice(2);
 const json = async (file) => JSON.parse(await readFile(file, "utf8"));

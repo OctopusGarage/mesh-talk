@@ -2440,6 +2440,12 @@ async fn ipv4_mapped_authenticated_route_is_canonical_and_can_reply() {
         alice.cached_routing_peers()[0].addr.ip(),
         IpAddr::V4(Ipv4Addr::LOCALHOST)
     );
+    let rehomed = Announce::new_with_account(
+        &bob.identity,
+        &crate::identity::account::Account::generate(),
+        "Bob",
+        port,
+    );
     let expected = bob.identity.public();
     let server = tokio::spawn(async move {
         let (stream, _) = listener.accept().await.unwrap();
@@ -2454,6 +2460,17 @@ async fn ipv4_mapped_authenticated_route_is_canonical_and_can_reply() {
             .await
             .unwrap();
         assert_eq!(channel.recv().await.unwrap(), b"authenticated reply");
+        assert_eq!(
+            alice.authenticated_peer_account(&channel),
+            proof.account_id()
+        );
+        // A pinned device key alone does not authorize a different account.
+        alice.roster.lock().unwrap().update(
+            &rehomed,
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            &alice.user_id(),
+        );
+        assert_eq!(alice.authenticated_peer_account(&channel), None);
         server.await.unwrap();
     })
     .await

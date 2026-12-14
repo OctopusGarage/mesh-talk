@@ -15,6 +15,7 @@ const files = [
   "ratchet.js",
   "outbox.js",
   "wire.js",
+  "envelope.js",
   "manifest.webmanifest",
   "icon-192.png",
   "icon-512.png",

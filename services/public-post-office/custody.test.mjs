@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { resolve, join as pathJoin } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join as pathJoin } from "node:path";
+import { officeModules } from "../../scripts/validation/pwa-office-fixture.mjs";
 import test from "node:test";
 import { Miniflare } from "miniflare";
-import { bytes, digest, hex, join, text } from "./envelope.mjs";
+import { bytes, digest, hex, join, text } from "../../site/pwa/envelope.js";
 
 test("custody survives process replacement, retries and account revocation", async () => {
   const dir = await mkdtemp(pathJoin(tmpdir(), "mesh-office-"));
@@ -27,18 +27,10 @@ test("custody survives process replacement, retries and account revocation", asy
   const mailbox = "4d544633" + "ab".repeat(28);
   const admin = crypto.randomUUID();
   const hash = hex(await digest(text("Bearer " + admin)));
-  const root = fileURLToPath(new URL(".", import.meta.url));
-  const modules = await Promise.all(
-    ["worker.mjs", "envelope.mjs"].map(async (name) => ({
-      type: "ESModule",
-      path: resolve(root, name),
-      contents: await readFile(resolve(root, name), "utf8"),
-    })),
-  );
+  const source = await officeModules();
   function start() {
     return new Miniflare({
-      modules,
-      modulesRoot: root,
+      ...source,
       compatibilityDate: "2026-07-01",
       durableObjects: { MAIL: { className: "AccountMail", useSQLite: true } },
       durableObjectsPersist: dir,

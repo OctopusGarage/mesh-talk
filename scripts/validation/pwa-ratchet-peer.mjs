@@ -1,5 +1,6 @@
 // Runtime half of the native/web wire compatibility test.
 import assert from "node:assert/strict";
+import { verifyEnvelope } from "../../site/pwa/envelope.js";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
 import {
@@ -49,6 +50,26 @@ const message = await prepareText(
 const box = await federatedMailbox({ signing, exchange }, config.peer);
 const outer = await wrapMail(box, message.event);
 assert.deepEqual(await openMail(box, outer), message.event);
+assert.ok(await verifyEnvelope(outer, hex(box.id)));
+assert.equal(await verifyEnvelope(outer, "00".repeat(32)), false);
+await assert.rejects(
+  openMail({ ...box, author: new Uint8Array(32) }, outer),
+  /Invalid custody envelope/,
+);
+for (const index of [
+  0,
+  96,
+  104,
+  132,
+  152,
+  outer.length - 72,
+  outer.length - 1,
+]) {
+  const corrupt = outer.slice();
+  corrupt[index] ^= 1;
+  assert.equal(await verifyEnvelope(corrupt, hex(box.id)), false);
+  await assert.rejects(openMail(box, corrupt), /Invalid custody envelope/);
+}
 const input = createInterface({ input: process.stdin });
 const reply = once(input, "line");
 console.log(

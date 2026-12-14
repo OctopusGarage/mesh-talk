@@ -34,6 +34,32 @@ export async function verify(publicKey, signature, message) {
   return crypto.subtle.verify("Ed25519", key, signature, message);
 }
 
+export const buckets = Object.freeze([512, 2048, 8192, 32768, 57344, 61440]);
+const eventDomain = text("mesh-talk-event-v1");
+
+export function u64(value) {
+  const bytes = new Uint8Array(8);
+  new DataView(bytes.buffer).setBigUint64(0, BigInt(value), true);
+  return bytes;
+}
+
+export async function signEvent(fields, key) {
+  const id = await digest(join(eventDomain, fields));
+  const signature = new Uint8Array(
+    await crypto.subtle.sign("Ed25519", key, join(eventDomain, id)),
+  );
+  return join(id, fields, u64(signature.length), signature);
+}
+
+// The caller validates the event kind, lengths and expected author first.
+export async function verifyEvent(id, fields, author, signature) {
+  return (
+    signature.length === 64 &&
+    hex(await digest(join(eventDomain, fields))) === hex(id) &&
+    verify(author, signature, join(eventDomain, id))
+  );
+}
+
 export async function verifyEnvelope(data, mailbox) {
   const size = data.length;
   // id, mailbox, author, sequence, empty parents, lamport, clock, kind,
@@ -41,7 +67,7 @@ export async function verifyEnvelope(data, mailbox) {
   const bodyStart = 140;
   const bodyBytes = size - bodyStart - 72;
   if (
-    ![512, 2048, 8192, 32768, 57344, 61440].includes(bodyBytes - 28) ||
+    !buckets.includes(bodyBytes - 28) ||
     hex(data.subarray(32, 64)) !== mailbox ||
     !mailbox.startsWith("4d544633")
   )
@@ -54,14 +80,10 @@ export async function verifyEnvelope(data, mailbox) {
     view.getBigUint64(size - 72, true) !== 64n
   )
     return false;
-  const domain = text("mesh-talk-event-v1"),
-    id = data.subarray(0, 32);
-  return (
-    hex(await digest(join(domain, data.subarray(32, size - 72)))) === hex(id) &&
-    (await verify(
-      data.subarray(64, 96),
-      data.subarray(size - 64),
-      join(domain, id),
-    ))
+  return verifyEvent(
+    data.subarray(0, 32),
+    data.subarray(32, size - 72),
+    data.subarray(64, 96),
+    data.subarray(size - 64),
   );
 }

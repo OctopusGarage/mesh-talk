@@ -56,7 +56,7 @@ use federation_runtime::run_federation_loop;
 )]
 struct Args {
     /// Loopback browser API port. Publish with a trusted HTTPS reverse proxy.
-    #[arg(long, requires = "pwa_url", conflicts_with = "post_office")]
+    #[arg(long, requires = "pwa_url", conflicts_with_all = ["post_office", "drive_only"])]
     pwa_port: Option<u16>,
     /// Public HTTPS origin forwarding to the loopback browser API.
     #[arg(long, requires = "pwa_port", value_parser = browser_gateway::https_origin)]
@@ -1355,6 +1355,44 @@ mod tests {
             ])
             .is_err()
         );
+    }
+
+    #[test]
+    fn cli_browser_gateway_requires_an_interactive_node() {
+        let base = [
+            "mesh-talk-node",
+            "--keystore",
+            "node.keystore",
+            "--password",
+            "pw",
+            "--name",
+            "node",
+        ];
+        let gateway = [
+            "--pwa-port",
+            "8877",
+            "--pwa-url",
+            "https://mesh.example.org",
+        ];
+        let drive = ["--drive-only", "drive.json"];
+        assert!(Args::try_parse_from(base.into_iter().chain(drive)).is_ok());
+        assert!(Args::try_parse_from(base.into_iter().chain(gateway)).is_ok());
+        for role in [&drive[..], &["--post-office"][..]] {
+            let error =
+                Args::try_parse_from(base.into_iter().chain(gateway).chain(role.iter().copied()))
+                    .expect_err("a headless service cannot start the interactive browser gateway");
+            assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
+        }
+        let office = [
+            "--post-office",
+            "--drive-config",
+            "drive.json",
+            "--office-http-port",
+            "8878",
+            "--office-http-grants",
+            "grants.json",
+        ];
+        assert!(Args::try_parse_from(base.into_iter().chain(office)).is_ok());
     }
 
     #[test]
