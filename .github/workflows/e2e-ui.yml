@@ -453,6 +453,10 @@ jobs:
           key: playwright-webkit-${{ runner.os }}-${{ hashFiles('frontend/package-lock.json') }}
           restore-keys: |
             playwright-webkit-${{ runner.os }}-
+      - name: Prepare Ubuntu archive source
+        if: runner.os == 'Linux'
+        shell: bash
+        run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS "$(command -v node)" ../scripts/ci/ubuntu-apt-source.mjs
       - name: Prepare pinned WebKit within its setup budget
         run: node ../scripts/ci/ui-runner.mjs --install-browser=webkit
       - name: Run real React portable workflows (mocked IPC boundary)

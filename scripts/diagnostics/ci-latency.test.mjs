@@ -194,7 +194,7 @@ test("browser and native dependency installation use the same Linux-only prepara
     ["reusable shards", shards],
   ]) {
     for (const section of workflow.split(/^  [a-z][\w-]*:\n/m).slice(1)) {
-      const install = section.indexOf("playwright install --with-deps");
+      const install = section.search(/playwright install --with-deps|ui-runner\.mjs --install-browser=/u);
       if (install === -1) continue;
       const fixedRunner = section.match(/^    runs-on: (.+)$/mu)?.[1].replace(/^['"]|['"]$/gu, "");
       if (/^(?:macos|windows)-/u.test(fixedRunner ?? "")) {
