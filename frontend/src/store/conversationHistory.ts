@@ -45,7 +45,10 @@ export interface ConversationHistoryContext extends ConversationHistoryState {
   expiryNow?: number;
   runEpoch: number;
   identityEpoch: number;
-  refreshStatuses: () => Promise<void>;
+  refreshStatuses: (
+    conversation?: Conversation,
+    invalidate?: boolean,
+  ) => Promise<void>;
   onChannelHistoryLoaded?: (group: string) => void;
   groupOperations?: Record<
     string,
@@ -357,6 +360,7 @@ async function reloadConversationSnapshot(
         }
       }
     }
+    const previousRows = get().messages[key];
     set((s) => {
       const snapshot = snapshotPatch(s, key, items, {
         kind: "presentation",
@@ -462,7 +466,16 @@ async function reloadConversationSnapshot(
         c,
         items.flatMap((item) => (item.id ? [item.id] : [])),
       );
-      await get().refreshStatuses();
+      // A receipt read already in flight only sampled IDs visible before this
+      // commit. Queue one follow-up for newly visible outgoing rows. Repeated
+      // reloads of the same IDs must not re-arm the delivery lane.
+      const previousOutgoing = new Set(
+        previousRows?.filter((row) => row.fromMe).map((row) => row.id),
+      );
+      const addedOutgoing = get().messages[key]?.some(
+        (row) => row.fromMe && row.id && !previousOutgoing.has(row.id),
+      );
+      await get().refreshStatuses(c, addedOutgoing);
     }
     return current();
   } catch {

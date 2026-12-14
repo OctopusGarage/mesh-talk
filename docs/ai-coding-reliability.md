@@ -3041,6 +3041,8 @@ Attachment save status follows the last successful local outcome. A receipt neve
 
 Browser diagnostics fixtures must check the native command arguments. For manual discovery, the React adapter separates a user-entered endpoint into the host and optional discovery port expected by IPC. A bare IPv6 address stays intact. The [connection recovery browser scenario](../frontend/e2e/connection-recovery.spec.ts) checks the IPC payload and the query-sent state. The native diagnostics test observes the UDP query at a bound endpoint. Both boundaries are needed to validate manual discovery.
 
+When history introduces outgoing IDs during a receipt query, queue a bounded follow-up for that conversation. Repeated snapshots with the same IDs must coalesce. The [history regression](../frontend/src/store/conversationHistory.test.ts) holds the first reply until history has added a second outgoing row.
+
 Independent message kinds should have independent browser scenarios. The
 [automatic delivery fixture](../frontend/e2e/automatic-delivery.spec.ts) checks
 text, sticker and file-card Awaiting/explicit projection separately; keep the
