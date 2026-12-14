@@ -30,16 +30,22 @@ missing, ambiguous, future or mismatched evidence; a newer failed producer must
 not be hidden by silently falling back to older successful output. Full inventory
 and upstream-success requirements still apply after a partial rerun.
 The PR first-failure workflow inspects completed first attempts of CI and
-Sanitizers from this repository. Existing Linux and macOS recovery is limited
-to failures to acquire a runner. Windows workspace shards and the ASan archive
-producer also qualify for one targeted retry after a hosted runner disconnect.
+Sanitizers from this repository. Runner allocation failures remain eligible under
+the existing platform rules. For an unallocated macOS native Host require
+successful scope, archive and all four shards, with only the macOS collector
+failing at its upstream guard. A capacity notice alone is insufficient.
+Windows workspace shards, the Linux native archive
+producer and the ASan archive producer also qualify for one targeted retry
+after a hosted runner disconnect.
 Require the exact provider annotation, the expected unfinished step, and no
 independent failure. A disconnect does not rule out resource exhaustion.
 Keep the first attempt for diagnosis and escalate recurrence.
 
 For Windows require the successful producer and all seven other shards. For
-ASan require skipped shards and only the expected upstream rejection in the
-collector. Rerun the producer and all its dependents together. Never retry a
+Linux require successful scope, frontend and static checks, skipped default and
+ignored consumers, and only the expected Ubuntu upstream rejection. For ASan
+require skipped shards and only the expected upstream rejection in the collector.
+Rerun the producer and all its dependents together. Never retry a
 sanitizer finding, completed test failure or UI timeout through this path.
 The read-only inspector uses trusted default-branch code. The write job only
 receives a numeric job ID and never executes candidate code or artifacts.
@@ -896,14 +902,16 @@ revalidates its cheap required check without manufacturing execution receipts.
 Linux retains complete instrumented default and ignored coverage through the
 shared archive flow below.
 
-Preserve the old `workspace-checks-checks` shared dependency-cache cohort without
-an additional job key on Ubuntu, native macOS and the remaining producer. Restore
-before setting the archive step's two-compiler limit or any new profile overrides.
-The native macOS lane is the sole main-branch writer of that macOS cache because
-its ordinary full-workspace build and doctests own the dependency union; the
-remaining producer restores only, and consumers restore no Cargo cache. A matching
-configured key is not evidence of a hosted cache hit. Keep already-compressed
-binary archives in separate one-day artifacts with compression disabled; retain
+Keep `workspace-checks-checks` for Ubuntu and native macOS. The native Host
+checks and instrumented tests cannot supply all uninstrumented test dependencies.
+Use `macos-remaining-deps` for the archive producer. Only a successful main
+push may populate it. Exclude workspace crates and installed tools through
+the cache action. Consumers restore no Cargo cache. Restore before applying
+the two-compiler limit and profile overrides.
+Track cache bytes against the repository budget and compare actual recompilation
+and transfer times on a warm run. A key match alone cannot prove reuse.
+Keep already-compressed binary archives in separate one-day artifacts with
+compression disabled. Retain
 small metadata and execution diagnostics separately. Producer hashes and the exact
 Rust version are trusted job outputs, not values recovered from downloaded files.
 
