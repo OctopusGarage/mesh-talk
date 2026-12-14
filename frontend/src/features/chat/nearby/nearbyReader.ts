@@ -8,6 +8,7 @@ export function createNearbyReader(
   let known = new Set<string>();
   let pending: Promise<void> | undefined;
   let rosterChanged = false;
+  let fullRefreshRequested = false;
   async function reconcile(all: boolean) {
     do {
       rosterChanged = false;
@@ -24,7 +25,8 @@ export function createNearbyReader(
         }
       }
       if (wanted.length && current()) await snapshot();
-      all = false;
+      all = fullRefreshRequested;
+      fullRefreshRequested = false;
     } while (rosterChanged && current());
   }
   return {
@@ -34,7 +36,8 @@ export function createNearbyReader(
     run(all: boolean) {
       if (!current()) return Promise.resolve();
       if (pending) {
-        if (!all) rosterChanged = true;
+        rosterChanged = true;
+        fullRefreshRequested ||= all;
         return pending;
       }
       pending = reconcile(all)

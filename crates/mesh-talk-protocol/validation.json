@@ -4,18 +4,19 @@
     {
       "id": "protocol-nearby-posts",
       "paths": [
-        "crates/mesh-talk-protocol/src/forum.rs"
+        "crates/mesh-talk-protocol/src/forum.rs",
+        "crates/mesh-talk-protocol/src/forum/"
       ],
       "rust": [
         {
           "package": "mesh-talk-protocol",
           "filters": [
-            "forum::tests::"
+            "forum::"
           ]
         }
       ],
       "capability": {
-        "summary": "Publish device-authored nearby text and retain private verified reader copies in Mesh Talk.",
+        "summary": "Publish account-owned posts and preserve verified offline revisions across permitted networks.",
         "guide": "docs/communication-channels.md#nearby-posts",
         "invariants": [
           {

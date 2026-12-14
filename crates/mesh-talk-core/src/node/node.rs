@@ -290,6 +290,8 @@ type BlockingTestHook = Mutex<Option<Box<dyn FnOnce() + Send + Sync>>>;
 /// received DMs. Construct with [`Node::open`]; share as `Arc<Node>`.
 pub struct Node {
     pub(super) forum_store: super::forum_store::ForumStore,
+    pub(super) forum_saved_changed: tokio::sync::Notify,
+    pub(super) forum_catalog: super::forum_catalog::ForumCatalog,
     pub(super) forum_readers: tokio::sync::Semaphore,
     pub(super) forum_host: std::sync::OnceLock<Box<dyn Fn() -> bool + Send + Sync>>,
     pub(in crate::node) forwarding: Mutex<super::forwarding::ForwardStore>,
@@ -1364,6 +1366,8 @@ impl Node {
                 account.public().ed25519_pub,
                 identity.public().ed25519_pub,
             ),
+            forum_saved_changed: Default::default(),
+            forum_catalog: Default::default(),
             forum_readers: tokio::sync::Semaphore::new(2),
             forum_host: std::sync::OnceLock::new(),
             storage,

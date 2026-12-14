@@ -8,19 +8,23 @@
         "crates/mesh-talk-core/src/node/forum/",
         "crates/mesh-talk-core/src/node/forum_local.rs",
         "crates/mesh-talk-core/src/node/forum_store.rs",
-        "crates/mesh-talk-core/src/node/forum_store/"
+        "crates/mesh-talk-core/src/node/forum_store/",
+        "crates/mesh-talk-core/src/node/forum_catalog.rs",
+        "crates/mesh-talk-core/src/node/forum_saved_sync.rs",
+        "crates/mesh-talk-core/src/node/account_sync/forum.rs"
       ],
       "rust": [
         {
           "package": "mesh-talk-core",
           "filters": [
             "node::forum::tests::",
-            "node::forum_store::tests::"
+            "node::forum_store::tests::",
+            "node::account_sync::forum::tests::"
           ]
         }
       ],
       "capability": {
-        "summary": "Publish device-authored nearby text and retain private verified reader copies in Mesh Talk.",
+        "summary": "Publish account-owned posts and preserve verified offline revisions across permitted networks.",
         "guide": "docs/communication-channels.md#nearby-posts",
         "invariants": [
           {

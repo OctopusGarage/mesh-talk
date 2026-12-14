@@ -5,6 +5,7 @@
       "id": "frontend-nearby-posts",
       "paths": [
         "frontend/src/features/chat/nearby/",
+        "frontend/e2e/nearby-posts.spec.ts",
         "frontend/src/lib/api/nearby.ts",
         "frontend/src/features/chat/Sidebar.tsx"
       ],
@@ -12,10 +13,11 @@
         "src/features/chat/nearby/NearbyDialog.test.ts",
         "src/features/chat/nearby/nearbyReader.test.ts",
         "src/features/chat/Sidebar.test.ts",
-        "src/lib/localeParity.test.ts"
+        "src/lib/localeParity.test.ts",
+        "src/features/chat/nearby/ForumBody.test.ts"
       ],
       "capability": {
-        "summary": "Browse, publish and withdraw nearby posts in the unlocked desktop session.",
+        "summary": "Publish account-owned posts and preserve verified offline revisions across permitted networks.",
         "guide": "docs/communication-channels.md#nearby-posts",
         "invariants": [
           {
@@ -25,7 +27,7 @@
         ]
       },
       "escalation": [
-        "Verify offline cached text, LAN-only discovery, share pause, account changes and window dismissal with native desktop sessions."
+        "Run e2e/nearby-posts.spec.ts. Verify offline saved images after ordinary cache clearing, concurrent account edits, LAN and routed sharing, and withdrawal after reconnect."
       ]
     },
     {

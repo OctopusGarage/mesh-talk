@@ -60,8 +60,9 @@ and avatar overrides, together with account contact and appearance preferences.
 This includes personal stickers saved as account customization packs.
 Local-only packs and recently used sticker history stay on the source device. Machine-specific paths, OS
 permissions, saved logins, pending sends and device keys stay on the old computer.
-Nearby Posts originals, sharing settings and offline reader copies also stay on
-their device. Only the original device can update or withdraw its posts.
+The migration bundle excludes Nearby Posts originals, device sharing scope and
+private reader copies (including saved posts). Authorized devices of the same
+account can receive originals through enabled sibling history synchronization.
 
 Choose **Split into 2 GiB parts** for a removable drive. Keep the selected
 `.mtbackup` and every numbered sibling (`.002`, `.003`, ...) in one folder

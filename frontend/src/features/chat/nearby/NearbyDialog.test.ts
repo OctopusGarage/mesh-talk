@@ -73,6 +73,8 @@ beforeEach(async () => {
           posts: body ? [{ ...post, owned: true, preview: body }] : [],
         };
       }
+      if (cmd === "nearby_scope")
+        board = { ...board, scope: (args as { scope: "lan" }).scope };
       if (cmd === "nearby_share")
         board = { ...board, sharing: (args as { enabled: boolean }).enabled };
     });
@@ -112,7 +114,7 @@ it("opens only on demand, shows cached fallback status, closes the matching view
 
 it("publishes locally while sharing is paused, and explicitly enables sharing", async () => {
   await click("Nearby posts");
-  expect(document.body.textContent).toContain("audience changes");
+  expect(document.body.textContent).toContain("private offline copies");
   await click("Write a post");
   const input = document.querySelector("textarea")!;
   await act(async () => {
@@ -140,12 +142,13 @@ it("publishes locally while sharing is paused, and explicitly enables sharing", 
     body: "offline post",
   });
   expect(document.body.textContent).toContain("offline post");
-  const sharing = document.querySelector<HTMLInputElement>(
-    "input[type=checkbox]",
-  )!;
-  expect(sharing.checked).toBe(false);
-  await act(async () => sharing.click());
-  expect(sharing.checked).toBe(true);
+  const sharing = document.querySelector("select")!;
+  expect(sharing.value).toBe("off");
+  await act(async () => {
+    sharing.value = "lan";
+    sharing.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(sharing.value).toBe("lan");
 });
 
 it("retires an in-flight body when the same local user's runtime changes", async () => {
@@ -390,4 +393,43 @@ it("discards an edit when the post leaves the current page", async () => {
   await click("Another post");
   expect(document.querySelector("textarea")).toBeNull();
   expect(document.body.textContent).toContain("Last verified copy");
+});
+
+it("retains the signed saved copy across a browsing cache clear and removes it explicitly", async () => {
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  let saved = true;
+  const item = {
+    post,
+    withdrawn: true,
+    saved_revision: 1,
+    body: "Private offline copy",
+    images: [],
+  };
+  vi.mocked(invoke).mockImplementation((cmd, args, opt) => {
+    if (cmd === "nearby_clear_cache") {
+      board = { ...board, posts: [] };
+      return Promise.resolve();
+    }
+    if (cmd === "nearby_favorites")
+      return Promise.resolve([saved ? [item] : [], false]);
+    if (cmd === "nearby_favorite") return Promise.resolve(item);
+    if (cmd === "nearby_remove_bookmark") {
+      saved = false;
+      return Promise.resolve();
+    }
+    return base(cmd, args, opt);
+  });
+  await click("Nearby posts");
+  await click("Clear browsing cache");
+  expect(invoke).not.toHaveBeenCalledWith(
+    "nearby_clear_cache",
+    expect.anything(),
+  );
+  await click("Clear browsing cache and keep saved posts?");
+  await click("Saved posts");
+  await click("Latest preview");
+  expect(document.body.textContent).toContain("Private offline copy");
+  expect(document.body.textContent).toContain("Withdrawn by author");
+  await click("Remove from saved posts");
+  expect(document.body.textContent).toContain("No saved posts yet.");
 });

@@ -1,5 +1,5 @@
 //! Local projections and mutations for the nearby board.
-use super::{Node, NodeError, forum_store::ForumEntry};
+use super::{ForumSharingScope, Node, NodeError, forum_store::ForumEntry};
 use crate::identity::device::PublicIdentity;
 use serde::Serialize;
 
@@ -17,6 +17,8 @@ pub struct NearbyPost {
 
 #[derive(Serialize)]
 pub struct NearbyEntry {
+    pub markdown: bool,
+    pub images: Vec<String>,
     pub body: String,
     pub revision: u64,
     #[serde(skip)]
@@ -44,6 +46,11 @@ impl Node {
     /// no host policy installed cannot exchange forum data.
     pub fn set_forum_host_guard(&self, guard: impl Fn() -> bool + Send + Sync + 'static) {
         let _ = self.forum_host.set(Box::new(guard));
+        self.forum_saved_changed.notify_one();
+    }
+
+    pub fn notify_forum_reader_unlocked(&self) {
+        self.forum_saved_changed.notify_one();
     }
 
     pub(super) fn forum_host_available(&self) -> bool {
@@ -75,9 +82,61 @@ impl Node {
         let posts = entries
             .into_iter()
             .filter(|entry| self.nearby_entry_visible(entry))
-            .map(Into::into)
+            .map(|entry| {
+                let mut post = NearbyPost::from(entry);
+                if post.owned {
+                    post.device = self.user_id();
+                }
+                post
+            })
             .collect();
         Ok((posts, more))
+    }
+
+    pub async fn nearby_read_author(
+        self: &std::sync::Arc<Self>,
+        author: &str,
+        id: [u8; 16],
+    ) -> Result<NearbyEntry, NodeError> {
+        let missing = || NodeError::InvalidInput("Post body unavailable".into());
+        if author == self.account_id() {
+            return self
+                .nearby_cached_entry(&self.user_id(), id)?
+                .ok_or_else(missing);
+        }
+        let source = self
+            .forum_store
+            .author_source(author, id)?
+            .ok_or_else(missing)?;
+        let cached = self.nearby_cached_entry(&source, id)?;
+        if cached.as_ref().is_some_and(|copy| copy.current) {
+            return Ok(cached.unwrap());
+        }
+        let mut candidates = self.forum_peers();
+        candidates.sort_by_key(|device| device != &source);
+        let candidates: Vec<_> = {
+            let roster = self.roster.lock().expect("roster lock");
+            candidates
+                .into_iter()
+                .filter(|device| {
+                    roster.get(device).and_then(|p| p.account_id.as_deref()) == Some(author)
+                })
+                .collect()
+        };
+        for device in candidates.into_iter().take(3) {
+            if self
+                .fetch_forum_body_for(&device, id, Some(author),false)
+                .await
+                .is_ok()
+            {
+                break;
+            }
+        }
+        let current = self
+            .forum_store
+            .author_source(author, id)?
+            .ok_or_else(missing)?;
+        self.nearby_cached_entry(&current, id)?.ok_or_else(missing)
     }
 
     pub fn nearby_cached_entry(
@@ -85,21 +144,44 @@ impl Node {
         device: &str,
         id: [u8; 16],
     ) -> Result<Option<NearbyEntry>, NodeError> {
-        Ok(self
+        let Some(entry) = self
             .forum_store
             .entry(device, id)?
-            .filter(|entry| self.nearby_entry_visible(entry))
-            .and_then(|entry| {
-                Some(NearbyEntry {
-                    current: entry.body_revision == Some(entry.summary.revision),
-                    body: entry.body?,
-                    revision: entry.body_revision?,
-                })
-            }))
+            .filter(|e| self.nearby_entry_visible(e))
+        else {
+            return Ok(None);
+        };
+        let (Some(body), Some(revision)) = (entry.body, entry.body_revision) else {
+            return Ok(None);
+        };
+        Ok(Some(NearbyEntry {
+            markdown: entry.markdown,
+            images: if entry.markdown {
+                self.nearby_entry_images(&body)?
+            } else {
+                vec![]
+            },
+            current: revision == entry.summary.revision,
+            body,
+            revision,
+        }))
+    }
+    pub fn nearby_entry_images(&self, body: &str) -> Result<Vec<String>, NodeError> {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        Ok(self
+            .forum_store
+            .replica_images(body)?
+            .iter()
+            .map(|bytes| STANDARD.encode(bytes))
+            .collect())
     }
 
     pub fn nearby_sharing(&self) -> Result<bool, NodeError> {
-        Ok(self.forum_store.sharing()?)
+        Ok(self.nearby_sharing_scope()? != ForumSharingScope::Off)
+    }
+
+    pub fn nearby_sharing_scope(&self) -> Result<ForumSharingScope, NodeError> {
+        Ok(self.forum_store.sharing_scope()?)
     }
 
     pub async fn nearby_set_sharing_if(
@@ -107,8 +189,27 @@ impl Node {
         enabled: bool,
         authorize: impl FnOnce(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
     ) -> Result<(), NodeError> {
+        let scope = if enabled {
+            ForumSharingScope::Lan
+        } else {
+            ForumSharingScope::Off
+        };
+        self.nearby_set_sharing_scope_if(scope, authorize).await
+    }
+
+    pub async fn nearby_set_sharing_scope_if(
+        &self,
+        scope: ForumSharingScope,
+        authorize: impl FnOnce(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
+    ) -> Result<(), NodeError> {
         let _policy = self.privacy.gate.write().await;
-        authorize(&mut || Ok(self.forum_store.set_sharing(enabled)?))
+        authorize(&mut || {
+            if self.forum_store.sharing_scope()? != scope {
+                self.forum_store.set_sharing_scope(scope)?;
+                self.forum_catalog.sharing_changed();
+            }
+            Ok(())
+        })
     }
 
     pub fn nearby_write(
@@ -117,18 +218,62 @@ impl Node {
         revision: Option<u64>,
         body: Option<&str>,
     ) -> Result<(), NodeError> {
+        self.nearby_write_format(id, revision, body, &[], false)
+    }
+    pub fn nearby_write_with_images(
+        &self,
+        id: Option<[u8; 16]>,
+        revision: Option<u64>,
+        body: Option<&str>,
+        images: &[Vec<u8>],
+    ) -> Result<(), NodeError> {
+        self.nearby_write_format(
+            id,
+            revision,
+            body,
+            images,
+            body.is_some_and(|s| s.starts_with(mesh_talk_protocol::forum::MARKDOWN_PREFIX)),
+        )
+    }
+    pub fn nearby_write_format(
+        &self,
+        id: Option<[u8; 16]>,
+        revision: Option<u64>,
+        body: Option<&str>,
+        images: &[Vec<u8>],
+        markdown: bool,
+    ) -> Result<(), NodeError> {
         let cert = self.account.certify(&self.identity.public().ed25519_pub);
         match (id, revision, body) {
             (None, None, Some(body)) => {
-                self.forum_store.publish(&self.identity, &cert, body)?;
+                self.forum_store.publish_content(
+                    &self.identity,
+                    &cert,
+                    *uuid::Uuid::new_v4().as_bytes(),
+                    body,
+                    images,
+                    markdown,
+                )?;
             }
             (Some(id), Some(0), Some(body)) => {
-                self.forum_store
-                    .publish_with_id(&self.identity, &cert, id, body)?;
+                self.forum_store.publish_content(
+                    &self.identity,
+                    &cert,
+                    id,
+                    body,
+                    images,
+                    markdown,
+                )?;
             }
             (Some(id), Some(version), body) => {
-                self.forum_store
-                    .revise(&self.identity, &cert, id, version, body)?;
+                self.forum_store.revise_content(
+                    &self.identity,
+                    &cert,
+                    (id, version),
+                    body,
+                    images,
+                    markdown,
+                )?;
             }
             _ => {
                 return Err(NodeError::InvalidInput(
@@ -136,6 +281,199 @@ impl Node {
                 ));
             }
         }
+        self.note_account_local_change();
+        self.note_forum_catalog_change();
+        Ok(())
+    }
+}
+
+#[derive(Serialize)]
+pub struct NearbyFavorite {
+    pub note: String,
+    pub current: bool,
+    pub markdown: bool,
+    pub images: Vec<String>,
+    pub post: NearbyPost,
+    pub withdrawn: bool,
+    pub saved_revision: Option<u64>,
+    pub body: Option<String>,
+}
+
+impl Node {
+    pub fn nearby_bookmark(&self, device: &str, id: [u8; 16]) -> Result<(), NodeError> {
+        let entry = self
+            .forum_store
+            .entry(device, id)?
+            .ok_or_else(|| NodeError::InvalidInput("Post unavailable".into()))?;
+        if !self.nearby_entry_visible(&entry) {
+            return Err(NodeError::Authorization("Post unavailable".into()));
+        }
+        self.forum_store.bookmark(device, id)?;
+        self.forum_saved_changed.notify_one();
+        Ok(())
+    }
+
+    pub fn nearby_set_saved_note(
+        &self,
+        author: &str,
+        id: [u8; 16],
+        note: &str,
+    ) -> Result<(), NodeError> {
+        Ok(self.forum_store.set_saved_note(author, id, note)?)
+    }
+
+    pub fn nearby_remove_bookmark(&self, author: &str, id: [u8; 16]) -> Result<(), NodeError> {
+        self.forum_store.remove_saved(author, id)?;
+        self.forum_saved_changed.notify_one();
+        Ok(())
+    }
+
+    pub fn nearby_clear_cache(&self) -> Result<(), NodeError> {
+        Ok(self.forum_store.clear_reader_cache()?)
+    }
+
+    pub fn nearby_favorites(
+        &self,
+        offset: usize,
+    ) -> Result<(Vec<NearbyFavorite>, bool), NodeError> {
+        let mut rows = self.forum_store.saved_posts(offset)?;
+        let more = rows.len() > 32;
+        rows.truncate(32);
+        Ok((
+            rows.into_iter()
+                .map(Self::nearby_saved_projection)
+                .collect(),
+            more,
+        ))
+    }
+
+    pub fn nearby_favorite(
+        &self,
+        author: &str,
+        id: [u8; 16],
+    ) -> Result<Option<NearbyFavorite>, NodeError> {
+        let Some(row) = self.forum_store.saved_post(author, id)? else {
+            return Ok(None);
+        };
+        let mut item = Self::nearby_saved_projection(row);
+        if item.markdown
+            && let Some(body) = item.body.as_deref()
+        {
+            item.images = self.nearby_entry_images(body)?;
+        }
+        Ok(Some(item))
+    }
+
+    fn nearby_saved_projection(row: super::forum_store::favorites::SavedPost) -> NearbyFavorite {
+        let markdown = row
+            .saved
+            .as_ref()
+            .zip(row.body.as_deref())
+            .is_some_and(|(s, b)| mesh_talk_protocol::forum::is_signed_markdown(s, b));
+        let withdrawn = row.latest.withdrawn;
+        let saved_revision = row.saved.as_ref().map(|s| s.revision);
+        let current = row
+            .saved
+            .as_ref()
+            .is_some_and(|s| s.digest == row.latest.digest && s.revision == row.latest.revision);
+        let summary = if withdrawn {
+            row.saved.unwrap_or(row.latest)
+        } else {
+            row.latest
+        };
+        let mut post = NearbyPost::from(ForumEntry {
+            markdown,
+            summary,
+            owned: false,
+            body_revision: saved_revision,
+            body: None,
+        });
+        post.device = row.device;
+        NearbyFavorite {
+            note: row.note,
+            current,
+            markdown,
+            images: Vec::new(),
+            post,
+            withdrawn,
+            saved_revision,
+            body: row.body,
+        }
+    }
+
+    pub async fn refresh_nearby_favorites_for(
+        self: &std::sync::Arc<Self>,
+        device: &str,
+    ) -> Result<(), NodeError> {
+        let certificate = {
+            let roster = self.roster.lock().expect("roster lock");
+            roster
+                .get(device)
+                .and_then(|p| roster.announcement(&p.public))
+                .and_then(|a| a.account_cert.clone())
+        };
+        if let Some(cert) = certificate {
+            let author = cert.account_id();
+            for id in self
+                .forum_store
+                .incomplete_saved(&cert.account_ed25519_pub)?
+            {
+                self.fetch_forum_body_for(device, id, Some(&author),true).await?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Node {
+    pub fn nearby_conflicts(&self, id: [u8; 16]) -> Result<Vec<super::NearbyConflict>, NodeError> {
+        Ok(self.forum_store.conflicts(id)?)
+    }
+    pub fn nearby_conflict_images(
+        &self,
+        id: [u8; 16],
+        head: &str,
+    ) -> Result<Vec<String>, NodeError> {
+        let conflict = self
+            .nearby_conflicts(id)?
+            .into_iter()
+            .find(|c| c.head == head)
+            .ok_or(NodeError::RequestConflict)?;
+        if conflict.markdown {
+            self.nearby_entry_images(&conflict.body)
+        } else {
+            Ok(Vec::new())
+        }
+    }
+    pub fn nearby_resolve(
+        &self,
+        id: [u8; 16],
+        expected_heads: Vec<String>,
+        body: &str,
+    ) -> Result<(), NodeError> {
+        self.nearby_resolve_content(id, expected_heads, body, false)
+    }
+    pub fn nearby_resolve_content(
+        &self,
+        id: [u8; 16],
+        expected_heads: Vec<String>,
+        body: &str,
+        markdown: bool,
+    ) -> Result<(), NodeError> {
+        let cert = self.account.certify(&self.identity.public().ed25519_pub);
+        let heads = expected_heads
+            .into_iter()
+            .map(|head| {
+                hex::decode(head)
+                    .ok()
+                    .and_then(|h| h.try_into().ok())
+                    .ok_or_else(|| NodeError::InvalidInput("Invalid conflict head".into()))
+            })
+            .collect::<Result<_, _>>()?;
+        self.forum_store
+            .resolve(&self.identity, &cert, id, heads, body, markdown)?;
+        self.note_account_local_change();
+        self.note_forum_catalog_change();
         Ok(())
     }
 }

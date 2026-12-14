@@ -3,10 +3,20 @@ use crate::account::DeviceCertificate;
 use bincode::Options;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
+pub const PROBE_V2: &[u8] = b"MTFP\x02?";
+pub const SUPPORTED_V2: &[u8] = b"MTFP\x02!";
 pub const PROBE: &[u8] = b"MTFP\x01?";
 pub const SUPPORTED: &[u8] = b"MTFP\x01!";
+/// Optional final frame following a successful first page. Requests one hint
+/// after the author's next index change; older peers may simply close.
+pub const WATCH_INDEX: &[u8] = b"MTFP\x02watch";
+pub const INDEX_CHANGED: &[u8] = b"MTFP\x02changed";
 pub const PAGE_SIZE: usize = 32;
 pub const MAX_BODY_BYTES: usize = 8192;
+mod content;
+pub mod replica;
+pub use content::*;
+
 const MAX_FRAME: usize = 32768;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,6 +45,15 @@ pub enum Request {
         revision: u64,
         digest: [u8; 32],
     },
+    Image {
+        id: [u8; 16],
+        revision: u64,
+        digest: [u8; 32],
+        offset: u32,
+    },
+    StatusWithDigest {
+        known: Vec<([u8; 16], u64, [u8; 32])>,
+    },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -43,6 +62,7 @@ pub enum Response {
     Status(Vec<ForumSummary>),
     Body(Box<ForumSummary>, String),
     Changed,
+    Image(Vec<u8>),
 }
 
 fn encode<T: Serialize>(value: &T) -> Option<Vec<u8>> {
@@ -70,6 +90,13 @@ impl Request {
         let request = decode(bytes)?;
         match &request {
             Self::Status { known } if known.is_empty() || known.len() > PAGE_SIZE => None,
+            Self::StatusWithDigest { known } if known.is_empty() || known.len() > PAGE_SIZE => None,
+            Self::Image { offset, .. }
+                if *offset as usize >= MAX_IMAGE_BYTES
+                    || !(*offset as usize).is_multiple_of(IMAGE_CHUNK_BYTES) =>
+            {
+                None
+            }
             Self::Page { before: Some(seq) } if *seq <= 0 => None,
             _ => Some(request),
         }
@@ -85,6 +112,7 @@ impl Response {
         match &response {
             Self::Page(rows) if rows.len() > PAGE_SIZE => None,
             Self::Status(rows) if rows.len() > PAGE_SIZE => None,
+            Self::Image(bytes) if bytes.is_empty() || bytes.len() > IMAGE_CHUNK_BYTES => None,
             Self::Body(_, body) if body.len() > MAX_BODY_BYTES => None,
             _ => Some(response),
         }
@@ -103,6 +131,18 @@ mod tests {
         .encode()
         .unwrap();
         assert!(Request::decode(&bytes).is_none());
+        for known in [Vec::new(), vec![([7; 16], 9, [0xab; 32]); PAGE_SIZE + 1]] {
+            let bytes = Request::StatusWithDigest { known }.encode().unwrap();
+            assert!(Request::decode(&bytes).is_none());
+        }
+        let valid = Request::StatusWithDigest {
+            known: vec![([7; 16], 9, [0xab; 32]); PAGE_SIZE],
+        }
+        .encode()
+        .unwrap();
+        assert!(
+            matches!(Request::decode(&valid), Some(Request::StatusWithDigest { known }) if known.len() == PAGE_SIZE)
+        );
         let mut page = Request::Page { before: None }.encode().unwrap();
         page.push(1);
         assert!(Request::decode(&page).is_none());

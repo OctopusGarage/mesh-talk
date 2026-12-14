@@ -135,22 +135,33 @@ and supplies generated media devices.
 
 ## Nearby posts
 
-The publishing device owns each plain-text post and its signed revisions.
-An unlocked Mesh Talk participant can publish locally while alone. Explicitly
-enabling sharing lets compatible nearby devices read the retained posts,
-including after the author changes LANs. Pausing sharing preserves originals.
-Only the publishing device edits or withdraws its posts. The author board is
-separate from group membership, chat history and mailbox custody.
+An author account owns each post ID. A device can publish offline and choose
+off, physical LAN, or all policy-eligible reachable networks for its own
+serving scope. Previous opt-ins retain LAN scope. An enabled authorized
+sibling with history synchronization can receive signed originals and media,
+edit them, and serve its copy under its own scope. Concurrent edits retain
+their parent-linked versions for explicit resolution. Withdrawal dominates
+an independently edited live branch. Only author replicas serve posts.
 
-Readers discover candidate authors from fresh LAN observations and negotiate
-support on the existing authenticated TCP transport. The serving and requesting
-nodes check current interface scope, peer identity and privacy policy. Opening
-or refreshing the board requests bounded summary pages. Selecting a post
-retrieves the signed revision's text. The per-account reader cache never serves
-posts to another participant. Local commit proves publication; recipient counts
-and read receipts are outside this operation.
+Use the existing discovery roster, direct authenticated TCP sessions and
+per-frame disclosure checks. Routed discovery and fresh publicly authenticated
+endpoints can qualify for extended scope. Directory or custody evidence alone
+does not authorize a read. The actual socket, network generation, account
+binding, privacy controls and sharing scope must still agree. V1 readers use
+their original probe and bounded exchanges. V2 readers negotiate the newer
+status, content and invalidation operations. Manual refresh remains available.
 
-A successful refresh reconciles previously seen revisions even when a post
-has fallen outside the newest page. An interrupted body update preserves the
-last verified text. A received withdrawal removes it. Offline readers can
-retain old text until they reconnect or local cache cleanup runs.
+Opening the board projects the encrypted local database and requests summary
+pages (32 per author) plus conditional status for known posts. A body request
+addresses one version and digest. Markdown can include two managed JPEG
+images of up to 192 KiB each, fetched in verified 16 KiB chunks. Readers
+publish a new complete offline copy only after verifying its bytes.
+Rendering untrusted posts does not load external images or execute HTML.
+
+The ordinary reader cache is bounded to 2,048 entries and 16 MiB per local
+account with 30-day access expiry. Users can clear it. Saved posts have a
+separate lifetime and retain the last complete revision, including after
+author withdrawal. Missing content is reported as pending. Reachability
+changes and one-shot author invalidations trigger conditional checks. No
+per-post timer or reader-to-reader forwarding is required. Up to 256 saves
+are retained per local account. The managed image store has a 96 MiB cap.

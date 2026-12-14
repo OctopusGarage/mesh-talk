@@ -1287,6 +1287,19 @@ mod tests {
         fixture
             .invoke("nearby_share", json!({"owner":"alice","enabled":true}))
             .unwrap();
+        assert_eq!(board()["scope"], "lan");
+        fixture
+            .invoke(
+                "nearby_scope",
+                json!({"owner":"alice","scope":"all_eligible"}),
+            )
+            .unwrap();
+        assert_eq!(board()["scope"], "all_eligible");
+        fixture.invoke("nearby_bookmark", read.clone()).unwrap();
+        let saved = json!({"owner":"alice","author":post["author"],"id":post["id"]});
+        let mut note = saved.clone();
+        note["note"] = json!("read later");
+        fixture.invoke("nearby_set_saved_note", note).unwrap();
         assert_eq!(board()["sharing"], true);
         fixture
             .invoke(
@@ -1294,6 +1307,14 @@ mod tests {
                 json!({"owner":"alice","id":post["id"],"revision":2,"body":null}),
             )
             .unwrap();
+        fixture
+            .invoke("nearby_clear_cache", json!({"owner":"alice"}))
+            .unwrap();
+        let copy = fixture.invoke("nearby_favorite", saved.clone()).unwrap();
+        assert_eq!(copy["withdrawn"], true);
+        assert_eq!(copy["body"], "edited");
+        assert_eq!(copy["note"], "read later");
+        fixture.invoke("nearby_remove_bookmark", saved).unwrap();
         assert!(board()["posts"].as_array().unwrap().is_empty());
         assert!(fixture.invoke("nearby_read", read).is_err());
         fixture.invoke("nearby_close", open).unwrap();
@@ -1383,6 +1404,15 @@ mod tests {
                     crate::chat_commands::nearby_refresh,
                     crate::chat_commands::nearby_write,
                     crate::chat_commands::nearby_share,
+                    crate::chat_commands::nearby_scope,
+                    crate::chat_commands::nearby_bookmark,
+                    crate::chat_commands::nearby_favorite,
+                    crate::chat_commands::nearby_favorites,
+                    crate::chat_commands::nearby_remove_bookmark,
+                    crate::chat_commands::nearby_clear_cache,
+                    crate::chat_commands::nearby_set_saved_note,
+                    crate::chat_commands::nearby_conflicts,
+                    crate::chat_commands::nearby_resolve,
                     crate::chat_commands::search,
                     crate::chat_commands::channel_history,
                     crate::chat_commands::read_file,

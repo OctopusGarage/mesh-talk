@@ -1,5 +1,5 @@
-//! Unsolicited nearby-post reads use a fresh pinned connection to a fresh LAN route.
-use super::{Node, NodeError};
+//! Public forum exchanges use fresh direct observations and pinned connections.
+use super::{ForumSharingScope, Node, NodeError};
 use crate::{
     discovery::{
         Announce, PeerRecord,
@@ -18,17 +18,23 @@ use tokio::net::TcpStream;
 
 type Channel = SecureChannel<TcpStream>;
 const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(15);
-// One index page and at most 2048 cached IDs, plus the capability probe.
-const MAX_REQUESTS: usize = 65;
+// One index page and conditional checks for 2048 cached IDs and 256 favorites.
+const MAX_REQUESTS: usize = 2 + (2048 + 256) / PAGE_SIZE;
 
 fn unavailable() -> NodeError {
     NodeError::Authorization("Nearby author is unavailable or this connection is ineligible".into())
 }
 
-fn lan_routes(peer: &PeerRecord) -> impl Iterator<Item = SocketAddr> + '_ {
-    peer.presence_routes(Instant::now())
-        .filter(|(route, _, _)| route.source == RouteSource::Lan)
-        .map(|(route, _, _)| route.addr)
+// An introducing post office or bridge never identifies the participant's
+// listener. Plain unscoped UDP observations lack a verified routed query.
+fn eligible_route(source: RouteSource, physical: bool, scope: ForumSharingScope) -> bool {
+    match source {
+        RouteSource::Lan => physical && scope != ForumSharingScope::Off,
+        RouteSource::RoutedQuery | RouteSource::Authenticated => {
+            scope == ForumSharingScope::AllEligible
+        }
+        _ => false,
+    }
 }
 
 fn same_endpoint(a: SocketAddr, b: SocketAddr) -> bool {
@@ -41,18 +47,19 @@ fn same_endpoint(a: SocketAddr, b: SocketAddr) -> bool {
     canonical(a) == canonical(b)
 }
 
-/// Both halves of the actual socket must resolve to the same currently observed
-/// physical interface. Inbound clients use ephemeral ports; their signed
-/// announcement supplies the listener port for the exact roster comparison.
-struct ForumLink {
+/// Bind every operation to the authenticated account, observed network epoch,
+/// actual socket endpoints and signed listener port (inbound clients use ephemeral ports).
+pub(super) struct ForumLink {
     announce: Announce,
     remote: SocketAddr,
     local: SocketAddr,
     generation: u64,
+    v2: bool,
+    sharing_epoch: u64,
 }
 
 impl ForumLink {
-    fn new(node: &Node, channel: &Channel, outbound: bool) -> Result<Self, NodeError> {
+    pub(super) fn new(node: &Node, channel: &Channel, outbound: bool) -> Result<Self, NodeError> {
         let announce = channel.peer_announcement().ok_or_else(unavailable)?;
         if channel.pairing_only()
             || !channel.io_admitted()
@@ -73,19 +80,20 @@ impl ForumLink {
             remote,
             local: channel.tcp_local_addr().map_err(|_| unavailable())?,
             generation: *node.network_changes.borrow(),
+            v2: false,
+            sharing_epoch: node.forum_catalog.sharing_epoch(),
         })
     }
 
-    fn authorized(&self, node: &Node) -> bool {
-        if *node.network_changes.borrow() != self.generation
+    pub(super) fn authorized(&self, node: &Node, serving: bool) -> bool {
+        if (serving && self.sharing_epoch != node.forum_catalog.sharing_epoch())
+            || *node.network_changes.borrow() != self.generation
             || !node.forum_host_available()
             || node.runtime_work.is_closed()
         {
             return false;
         }
-        if !node.forum_physical_link(self.local, self.remote) {
-            return false;
-        }
+
         let Some(account) = self.announce.account_id() else {
             return false;
         };
@@ -94,19 +102,17 @@ impl ForumLink {
         }
         let mut listener = self.remote;
         listener.set_port(self.announce.tcp_port);
-        node.roster
-            .lock()
-            .expect("roster lock")
-            .get(&self.announce.user_id)
-            .is_some_and(|peer| {
-                peer.public == self.announce.public()
-                    && !peer.post_office
-                    && peer.account_id.as_ref() == Some(&account)
-                    && lan_routes(peer).any(|route| same_endpoint(route, listener))
-            })
+        let scope = node.forum_effective_scope(serving);
+        node.forum_socket_eligible(
+            self.local,
+            listener,
+            &self.announce.public(),
+            Some(&account),
+            scope,
+        )
     }
 
-    async fn send(
+    pub(super) async fn send(
         &self,
         node: &Node,
         channel: &mut Channel,
@@ -115,9 +121,7 @@ impl ForumLink {
     ) -> Result<(), NodeError> {
         channel
             .send_if(bytes, |commit| {
-                if !self.authorized(node)
-                    || (serving && node.forum_store.sharing().ok() != Some(true))
-                {
+                if !self.authorized(node, serving) {
                     return Err(TransportError::AdmissionDenied);
                 }
                 commit()
@@ -161,36 +165,150 @@ impl Node {
             })
     }
 
-    fn forum_destination(&self, peer: &PeerRecord, scope: &[LanInterface]) -> Option<SocketAddr> {
-        if !self.forum_host_available() || self.runtime_work.is_closed() || peer.post_office {
-            return None;
+    pub(super) fn forum_effective_scope(&self, serving: bool) -> ForumSharingScope {
+        let scope = if serving {
+            self.forum_store
+                .sharing_scope()
+                .unwrap_or(ForumSharingScope::Off)
+        } else {
+            ForumSharingScope::AllEligible
+        };
+        if scope == ForumSharingScope::AllEligible && self.physical_lan_only() {
+            ForumSharingScope::Lan
+        } else {
+            scope
         }
-        let account = peer.account_id.as_ref()?;
+    }
+
+    pub(super) fn forum_socket_eligible(
+        &self,
+        local: SocketAddr,
+        listener: SocketAddr,
+        identity: &crate::identity::device::PublicIdentity,
+        account: Option<&str>,
+        scope: ForumSharingScope,
+    ) -> bool {
+        let physical = self.forum_physical_link(local, listener);
+        let roster = self.roster.lock().expect("roster lock");
+        roster.get(&identity.user_id()).is_some_and(|peer| {
+            peer.public == *identity
+                && !peer.post_office
+                && account.is_some()
+                && peer.account_id.as_deref() == account
+                && peer.presence_routes(Instant::now()).any(|(route, _, _)| {
+                    same_endpoint(route.addr, listener)
+                        && eligible_route(route.source, physical, scope)
+                })
+        })
+    }
+
+    fn forum_destinations(
+        &self,
+        peer: &PeerRecord,
+        interfaces: &[LanInterface],
+        scope: ForumSharingScope,
+    ) -> Vec<SocketAddr> {
+        if !self.forum_host_available() || self.runtime_work.is_closed() || peer.post_office {
+            return Vec::new();
+        }
+        let Some(account) = &peer.account_id else {
+            return Vec::new();
+        };
         let announce = self
             .roster
             .lock()
             .expect("roster lock")
-            .announcement(&peer.public)?
-            .clone();
+            .announcement(&peer.public)
+            .cloned();
+        let Some(announce) = announce else {
+            return Vec::new();
+        };
         if announce.account_id().as_ref() != Some(account) || !self.forum_policy(&announce, account)
         {
-            return None;
+            return Vec::new();
         }
-        lan_routes(peer)
-            .find(|addr| addr.port() == announce.tcp_port && scope::permits(scope, *addr))
+        let mut routes: Vec<_> = peer
+            .presence_routes(Instant::now())
+            .filter(|(route, _, _)| {
+                route.addr.port() == announce.tcp_port
+                    && eligible_route(route.source, scope::permits(interfaces, route.addr), scope)
+            })
+            .map(|(route, age, _)| (route.source != RouteSource::Lan, age, route.addr))
+            .collect();
+        routes.sort_unstable();
+        let mut addresses = Vec::with_capacity(routes.len());
+        for (_, _, address) in routes {
+            if !addresses
+                .iter()
+                .any(|previous| same_endpoint(*previous, address))
+            {
+                addresses.push(address);
+            }
+        }
+        addresses
+    }
+
+    pub(super) fn forum_dial_candidates(
+        &self,
+        device: &crate::identity::device::PublicIdentity,
+        serving: bool,
+    ) -> Vec<SocketAddr> {
+        let peer = self
+            .roster
+            .lock()
+            .expect("roster lock")
+            .get(&device.user_id())
+            .cloned();
+        peer.filter(|p| p.public == *device)
+            .map(|peer| {
+                self.forum_destinations(
+                    &peer,
+                    &self.forum_scope(),
+                    self.forum_effective_scope(serving),
+                )
+            })
+            .unwrap_or_default()
     }
 
     pub fn forum_peers(&self) -> Vec<String> {
-        let scope = self.forum_scope();
+        let interfaces = self.forum_scope();
+        let scope = self.forum_effective_scope(false);
         let peers = self.roster.lock().expect("roster lock").peers();
         peers
             .into_iter()
-            .filter(|peer| self.forum_destination(peer, &scope).is_some())
+            .filter(|peer| !self.forum_destinations(peer, &interfaces, scope).is_empty())
             .map(|peer| peer.public.user_id())
             .collect()
     }
 
     async fn forum_connect(&self, device: &str) -> Result<Option<(ForumLink, Channel)>, NodeError> {
+        for (probe, supported, v2) in [
+            (forum::PROBE_V2, forum::SUPPORTED_V2, true),
+            (forum::PROBE, forum::SUPPORTED, false),
+        ] {
+            let (mut link, mut channel) = self.forum_open(device, false).await?;
+            link.send(self, &mut channel, probe, false).await?;
+            let capability = tokio::time::timeout(Duration::from_secs(3), channel.recv()).await;
+            if matches!(capability, Ok(Ok(ref bytes)) if bytes == supported) {
+                link.v2 = v2;
+                return Ok(Some((link, channel)));
+            }
+            // Legacy servers accept only LAN reads. A routed peer need never
+            // receive another probe when the current protocol is unavailable.
+            if !self.forum_physical_link(link.local, link.remote) {
+                break;
+            }
+        }
+        Ok(None)
+    }
+
+    pub(super) async fn forum_open(
+        &self,
+        device: &str,
+        serving: bool,
+    ) -> Result<(ForumLink, Channel), NodeError> {
+        let generation = *self.network_changes.borrow();
+        let scope = self.forum_effective_scope(serving);
         let peer = self
             .roster
             .lock()
@@ -199,49 +317,107 @@ impl Node {
             .cloned()
             .ok_or_else(unavailable)?;
         let address = self
-            .forum_destination(&peer, &self.forum_scope())
+            .forum_destinations(&peer, &self.forum_scope(), scope)
+            .into_iter()
+            .next()
             .ok_or_else(unavailable)?;
-        let mut channel = self
-            .forum_dial(address, &peer.public)
+        let channel = self
+            .forum_dial(address, &peer.public, serving)
             .await
             .map_err(|_| unavailable())?;
         let link = ForumLink::new(self, &channel, true)?;
-        link.send(self, &mut channel, forum::PROBE, false).await?;
-        // Older peers and paused authors may close after the capability probe.
-        // No forum request or cache mutation has occurred at this point.
-        let capability = tokio::time::timeout(Duration::from_secs(3), channel.recv()).await;
-        if !matches!(capability,Ok(Ok(ref bytes)) if bytes==forum::SUPPORTED) {
-            return Ok(None);
+        if link.generation != generation {
+            return Err(unavailable());
         }
-        Ok(Some((link, channel)))
+        Ok((link, channel))
     }
 
-    pub(super) async fn serve_forum(&self, channel: &mut Channel) {
+    fn forum_serve_summary(&self, summary: &mut forum::ForumSummary) -> Result<(), NodeError> {
+        if summary.certificate.device_ed25519_pub != self.identity.public().ed25519_pub {
+            let cert = self.account.certify(&self.identity.public().ed25519_pub);
+            super::forum_store::attest_account_original(&self.identity, &cert, summary)?;
+        }
+        Ok(())
+    }
+
+    pub(super) async fn serve_forum(&self, channel: &mut Channel, v2: bool) {
         let _ = tokio::time::timeout(EXCHANGE_TIMEOUT, async {
             let link = ForumLink::new(self, channel, false)?;
-            link.send(self, channel, forum::SUPPORTED, true).await?;
+            let supported = if v2 {
+                forum::SUPPORTED_V2
+            } else {
+                forum::SUPPORTED
+            };
+            link.send(self, channel, supported, true).await?;
+            let mut snapshot_generation = None;
             for _ in 0..MAX_REQUESTS {
                 let bytes = channel.recv().await.map_err(|_| unavailable())?;
-                if !link.authorized(self) || !self.forum_store.sharing()? {
+                if !link.authorized(self, true) {
                     return Err(unavailable());
                 }
-                let response = match Request::decode(&bytes).ok_or_else(unavailable)? {
-                    Request::Page { before } => Response::Page(self.forum_store.page(before)?),
-                    Request::Status { known } => {
-                        Response::Status(self.forum_store.changed(&known)?)
+                if v2 && bytes == forum::WATCH_INDEX {
+                    if let Some(generation) = snapshot_generation {
+                        self.forum_catalog.register_reader(
+                            &link.announce.user_id,
+                            generation,
+                            link.sharing_epoch,
+                        );
                     }
+                    return Ok(());
+                }
+                let response = match Request::decode(&bytes).ok_or_else(unavailable)? {
+                    Request::Page { before } => {
+                        if before.is_none() {
+                            snapshot_generation
+                                .get_or_insert_with(|| self.forum_catalog.generation());
+                        }
+                        let mut rows = self.forum_store.page(before)?;
+                        for (_, summary) in &mut rows {
+                            self.forum_serve_summary(summary)?;
+                        }
+                        Response::Page(rows)
+                    }
+                    Request::Status { known } => {
+                        let mut rows = self.forum_store.changed(&known)?;
+                        for summary in &mut rows {
+                            self.forum_serve_summary(summary)?;
+                        }
+                        Response::Status(rows)
+                    }
+                    Request::StatusWithDigest { known } if v2 => {
+                        snapshot_generation.get_or_insert_with(|| self.forum_catalog.generation());
+                        let mut rows = self.forum_store.changed_with_digest(&known)?;
+                        for summary in &mut rows {
+                            self.forum_serve_summary(summary)?;
+                        }
+                        Response::Status(rows)
+                    }
+                    Request::Image {
+                        id,
+                        revision,
+                        digest,
+                        offset,
+                    } if v2 => match self
+                        .forum_store
+                        .original_image_chunk(id, revision, &digest, offset)?
+                    {
+                        Some(bytes) => Response::Image(bytes),
+                        None => Response::Changed,
+                    },
                     Request::Body {
                         id,
                         revision,
                         digest,
                     } => match self.forum_store.record(id)? {
-                        Some((s, Some(body)))
+                        Some((mut s, Some(body)))
                             if !s.withdrawn && s.revision == revision && s.digest == digest =>
                         {
+                            self.forum_serve_summary(&mut s)?;
                             Response::Body(Box::new(s), body)
                         }
                         _ => Response::Changed,
                     },
+                    _ => return Err(unavailable()),
                 };
                 link.send(
                     self,
@@ -280,7 +456,7 @@ impl Node {
         summaries: &[forum::ForumSummary],
     ) -> Result<(), NodeError> {
         let _policy = self.privacy.gate.read().await;
-        if !link.authorized(self) || !channel.io_admitted() {
+        if !link.authorized(self, false) || !channel.io_admitted() {
             return Err(unavailable());
         }
         let cert = link
@@ -328,7 +504,14 @@ impl Node {
                 return Ok(None);
             };
             let mut known = if status {
-                self.forum_store.cached_ids(&link.announce.ed25519_pub)?
+                self.forum_store.known_account_posts(
+                    &link
+                        .announce
+                        .account_cert
+                        .as_ref()
+                        .ok_or_else(unavailable)?
+                        .account_ed25519_pub,
+                )?
             } else {
                 Vec::new()
             };
@@ -352,29 +535,107 @@ impl Node {
                 .await?;
             // The author just returned current revisions for its index page.
             // Conditional lookups are for cached records outside that page.
-            known.retain(|(id, _)| !summaries.iter().any(|summary| summary.post_id == *id));
-            for ids in known.chunks(PAGE_SIZE) {
-                let Response::Status(rows) = self
-                    .forum_request(
-                        &link,
-                        &mut channel,
-                        Request::Status {
-                            known: ids.to_vec(),
-                        },
-                    )
-                    .await?
-                else {
-                    return Err(unavailable());
-                };
-                if rows.iter().any(|s| {
-                    !ids.iter()
-                        .any(|(id, rev)| *id == s.post_id && s.revision > *rev)
-                }) {
-                    return Err(unavailable());
-                }
-                self.cache_forum_summaries(&link, &channel, &rows).await?;
+            known.retain(|(id, _, _)| !summaries.iter().any(|summary| summary.post_id == *id));
+            if status {
+                self.forum_status(&link, &mut channel, &known, false)
+                    .await?;
             }
             Ok(next)
+        })
+        .await
+        .map_err(|_| unavailable())?
+    }
+
+    async fn forum_status(
+        &self,
+        link: &ForumLink,
+        channel: &mut Channel,
+        known: &[([u8; 16], u64, [u8; 32])],
+        saved_only: bool,
+    ) -> Result<(), NodeError> {
+        for ids in known.chunks(PAGE_SIZE) {
+            let Response::Status(rows) = self
+                .forum_request(
+                    link,
+                    channel,
+                    if link.v2 {
+                        Request::StatusWithDigest {
+                            known: ids.to_vec(),
+                        }
+                    } else {
+                        Request::Status {
+                            known: ids.iter().map(|(id, rev, _)| (*id, *rev)).collect(),
+                        }
+                    },
+                )
+                .await?
+            else {
+                return Err(unavailable());
+            };
+            if rows.iter().any(|s| {
+                !ids.iter().any(|(id, rev, digest)| {
+                    *id == s.post_id
+                        && (s.revision > *rev
+                            || (link.v2
+                                && (s.withdrawn || (s.revision == *rev && s.digest > *digest))))
+                })
+            }) {
+                return Err(unavailable());
+            }
+            if saved_only {
+                let _policy = self.privacy.gate.read().await;
+                if !link.authorized(self, false) || !channel.io_admitted() {
+                    return Err(unavailable());
+                }
+                let cert = link
+                    .announce
+                    .account_cert
+                    .as_ref()
+                    .ok_or_else(unavailable)?;
+                for row in rows {
+                    self.forum_store.reconcile_saved(
+                        &cert.device_ed25519_pub,
+                        &cert.account_ed25519_pub,
+                        &row,
+                        None,
+                        &[],
+                    )?;
+                }
+            } else {
+                self.cache_forum_summaries(link, channel, &rows).await?;
+            }
+        }
+        if link.v2 && self.forum_catalog.listening() {
+            self.forum_catalog.expect_author(&link.announce.user_id);
+            let _ = link.send(self, channel, forum::WATCH_INDEX, false).await;
+        }
+        Ok(())
+    }
+
+    pub async fn refresh_saved_status(
+        &self,
+        device: &str,
+        author: &str,
+        known: Vec<([u8; 16], u64, [u8; 32])>,
+    ) -> Result<(), NodeError> {
+        if known.is_empty() {
+            return Ok(());
+        }
+        if known.len() > 256 {
+            return Err(NodeError::InvalidInput("too many saved posts".into()));
+        }
+        let _reader = self
+            .forum_readers
+            .acquire()
+            .await
+            .map_err(|_| unavailable())?;
+        let _work = self.runtime_work.admit().ok_or_else(unavailable)?;
+        tokio::time::timeout(EXCHANGE_TIMEOUT, async {
+            let (link, mut channel) = self.forum_connect(device).await?.ok_or_else(unavailable)?;
+            if link.announce.account_id().as_deref() != Some(author) {
+                return Err(unavailable());
+            }
+            self.forum_status(&link, &mut channel, &known, true).await
         })
         .await
         .map_err(|_| unavailable())?
@@ -385,6 +646,16 @@ impl Node {
         device: &str,
         id: [u8; 16],
     ) -> Result<(), NodeError> {
+        self.fetch_forum_body_for(device, id, None, false).await
+    }
+
+    pub(super) async fn fetch_forum_body_for(
+        self: &Arc<Self>,
+        device: &str,
+        id: [u8; 16],
+        expected_account: Option<&str>,
+        saved_only: bool,
+    ) -> Result<(), NodeError> {
         let _reader = self
             .forum_readers
             .acquire()
@@ -393,9 +664,17 @@ impl Node {
         let _work = self.runtime_work.admit().ok_or_else(unavailable)?;
         tokio::time::timeout(EXCHANGE_TIMEOUT, async {
             let (link, mut channel) = self.forum_connect(device).await?.ok_or_else(unavailable)?;
+            let cert = link
+                .announce
+                .account_cert
+                .as_ref()
+                .ok_or_else(unavailable)?;
+            if expected_account.is_some_and(|author| author != cert.account_id()) {
+                return Err(unavailable());
+            }
             let expected = self
                 .forum_store
-                .cached_summary(&link.announce.ed25519_pub, id)?
+                .known_account_summary(&cert.account_ed25519_pub, id)?
                 .ok_or_else(unavailable)?;
             let Response::Body(actual, body) = self
                 .forum_request(
@@ -411,23 +690,73 @@ impl Node {
             else {
                 return Err(NodeError::RequestConflict);
             };
-            if *actual != expected || actual.withdrawn {
+            if actual.withdrawn
+                || expected.withdrawn
+                || actual.post_id != expected.post_id
+                || actual.revision != expected.revision
+                || actual.digest != expected.digest
+                || actual.preview != expected.preview
+                || actual.created_at_ms != expected.created_at_ms
+                || actual.updated_at_ms != expected.updated_at_ms
+                || actual.certificate.account_ed25519_pub
+                    != expected.certificate.account_ed25519_pub
+            {
                 return Err(NodeError::RequestConflict);
             }
-            let _guard = self.privacy.gate.read().await;
-            if !link.authorized(self) || !channel.io_admitted() {
+            // Verify the signed text before following its image manifest.
+            super::forum_store::verify_forum_body(&actual, cert, &body)?;
+            let manifest = forum::signed_image_manifest(&actual, &body).ok_or_else(unavailable)?;
+            if !link.v2 && !manifest.is_empty() {
                 return Err(unavailable());
             }
-            let cert = link
-                .announce
-                .account_cert
-                .as_ref()
-                .ok_or_else(unavailable)?;
-            self.forum_store.cache(
+            let mut images = Vec::with_capacity(manifest.len());
+            for image in manifest {
+                let length = image.bytes as usize;
+                let mut data = Vec::with_capacity(length);
+                while data.len() < length {
+                    let offset = data.len() as u32;
+                    let Response::Image(chunk) = self
+                        .forum_request(
+                            &link,
+                            &mut channel,
+                            Request::Image {
+                                id,
+                                revision: actual.revision,
+                                digest: image.digest,
+                                offset,
+                            },
+                        )
+                        .await?
+                    else {
+                        return Err(NodeError::RequestConflict);
+                    };
+                    if chunk.len() != forum::IMAGE_CHUNK_BYTES.min(length - data.len()) {
+                        return Err(unavailable());
+                    }
+                    data.extend_from_slice(&chunk);
+                }
+                images.push(data);
+            }
+            let _guard = self.privacy.gate.read().await;
+            if !link.authorized(self, false) || !channel.io_admitted() {
+                return Err(unavailable());
+            }
+            if saved_only {
+                self.forum_store.reconcile_saved(
+                    &cert.device_ed25519_pub,
+                    &cert.account_ed25519_pub,
+                    &actual,
+                    Some(&body),
+                    &images,
+                )?;
+                return Ok(());
+            }
+            self.forum_store.cache_complete_body(
                 &cert.device_ed25519_pub,
                 &cert.account_ed25519_pub,
                 &actual,
-                Some(&body),
+                &body,
+                &images,
             )?;
             Ok(())
         })
@@ -437,309 +766,4 @@ impl Node {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{
-        discovery::DiscoveryVisibility,
-        identity::{account::Account, device::DeviceIdentity},
-        node::test_support::node_with_files,
-    };
-    use std::{net::Ipv4Addr, path::Path};
-    use tokio::net::TcpListener;
-
-    fn participant(
-        dir: &Path,
-        identity: DeviceIdentity,
-        account: Account,
-        own: &Announce,
-        other: &Announce,
-    ) -> (Arc<Node>, Arc<std::sync::atomic::AtomicBool>) {
-        let (node, _, _) = node_with_files(dir, identity, account, other);
-        node.configure_privacy(
-            dir,
-            "pw",
-            own,
-            Arc::new(DiscoveryVisibility::with_inventory(true, || {
-                vec![LanInterface {
-                    address: Ipv4Addr::LOCALHOST.into(),
-                    prefix: 8,
-                    index: Some(1),
-                }]
-            })),
-        )
-        .unwrap();
-        let unlocked = Arc::new(std::sync::atomic::AtomicBool::new(true));
-        let host = unlocked.clone();
-        node.set_forum_host_guard(move || host.load(std::sync::atomic::Ordering::Acquire));
-        (node, unlocked)
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn authenticated_lan_reads_recheck_authority_and_conditional_status() {
-        let author_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let reader_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let author_dir = tempfile::tempdir().unwrap();
-        let reader_dir = tempfile::tempdir().unwrap();
-        let (author_key, reader_key) = (DeviceIdentity::generate(), DeviceIdentity::generate());
-        let (author_account, reader_account) = (Account::generate(), Account::generate());
-        let author_proof = Announce::new_with_account(
-            &author_key,
-            &author_account,
-            "a",
-            author_listener.local_addr().unwrap().port(),
-        );
-        let reader_proof = Announce::new_with_account(
-            &reader_key,
-            &reader_account,
-            "b",
-            reader_listener.local_addr().unwrap().port(),
-        );
-        let (author, _) = participant(
-            author_dir.path(),
-            author_key,
-            author_account,
-            &author_proof,
-            &reader_proof,
-        );
-        let (reader, _reader_unlocked) = participant(
-            reader_dir.path(),
-            reader_key,
-            reader_account,
-            &reader_proof,
-            &author_proof,
-        );
-        author
-            .nearby_set_sharing_if(true, |commit| commit())
-            .await
-            .unwrap();
-        author.nearby_write(None, None, Some("original")).unwrap();
-        let id = author.forum_store.page(None).unwrap()[0].1.post_id;
-        let (device_secret, transport_secret) = author.identity.secret_bytes();
-        let account_secret = author.account.secret_bytes();
-        author.close_profile().unwrap();
-        let (author, author_unlocked) = participant(
-            author_dir.path(),
-            DeviceIdentity::from_secret_bytes(device_secret, transport_secret),
-            Account::from_secret_bytes(account_secret),
-            &author_proof,
-            &reader_proof,
-        );
-        let author_id = author.user_id();
-        assert_eq!(reader.forum_peers(), vec![author_id.clone()]);
-        let cold_open = Instant::now();
-        assert!(reader.nearby_page(0).unwrap().0.is_empty());
-        let cold_open = cold_open.elapsed();
-        // A peer on a previous application version sees only the opaque probe.
-        let (unsupported, ()) = tokio::join!(reader.refresh_forum_peer(&author_id), async {
-            let (stream, _) = author_listener.accept().await.unwrap();
-            let mut channel = author.privacy_accept(stream).await.unwrap();
-            assert_eq!(channel.recv().await.unwrap(), forum::PROBE);
-            channel.send(b"unsupported").await.unwrap();
-            assert!(channel.recv().await.is_err());
-        });
-        assert_eq!(unsupported.unwrap(), None);
-        let frames = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let bytes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let started = Instant::now();
-        let (first, ()) = tokio::join!(reader.refresh_forum_peer(&author_id), async {
-            let (stream, _) = author_listener.accept().await.unwrap();
-            let mut ch = author.privacy_accept(stream).await.unwrap();
-            let frames = frames.clone();
-            let bytes = bytes.clone();
-            ch.set_test_frame_observer(Arc::new(move |_, plaintext| {
-                frames.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                // The secure frame contributes a four-byte length and 16-byte Noise tag.
-                bytes.fetch_add(20 + plaintext.len(), std::sync::atomic::Ordering::Relaxed);
-            }));
-            author.serve_connection(ch).await;
-        });
-        assert_eq!(first.unwrap(), None);
-        assert_eq!(frames.load(std::sync::atomic::Ordering::Relaxed), 4);
-        assert_eq!(reader.forum_readers.available_permits(), 2);
-        eprintln!(
-            "forum loopback cold local snapshot {cold_open:?}, one-summary refresh {:?}, {} encrypted application bytes",
-            started.elapsed(),
-            bytes.load(std::sync::atomic::Ordering::Relaxed)
-        );
-        let server = tokio::spawn(
-            author
-                .clone()
-                .run_inbound_connections_for_test(author_listener),
-        );
-        assert!(
-            reader
-                .nearby_cached_entry(&author_id, id)
-                .unwrap()
-                .is_none()
-        );
-        reader.fetch_forum_body(&author_id, id).await.unwrap();
-        assert_eq!(
-            reader
-                .nearby_cached_entry(&author_id, id)
-                .unwrap()
-                .unwrap()
-                .body,
-            "original"
-        );
-
-        // A different device with B's verified cached copy cannot serve A's original.
-        let reader_server = tokio::spawn(
-            reader
-                .clone()
-                .run_inbound_connections_for_test(reader_listener),
-        );
-        reader
-            .nearby_set_sharing_if(true, |commit| commit())
-            .await
-            .unwrap();
-        let (link, mut to_reader) = author
-            .forum_connect(&reader.user_id())
-            .await
-            .unwrap()
-            .unwrap();
-        let expected = author.forum_store.record(id).unwrap().unwrap().0;
-        assert!(matches!(
-            author
-                .forum_request(
-                    &link,
-                    &mut to_reader,
-                    Request::Body {
-                        id,
-                        revision: 1,
-                        digest: expected.digest
-                    }
-                )
-                .await
-                .unwrap(),
-            Response::Changed
-        ));
-        drop(to_reader);
-        author
-            .nearby_write(Some(id), Some(1), Some("updated"))
-            .unwrap();
-        assert!(matches!(
-            reader.fetch_forum_body(&author_id, id).await,
-            Err(NodeError::RequestConflict)
-        ));
-        assert_eq!(
-            reader
-                .nearby_cached_entry(&author_id, id)
-                .unwrap()
-                .unwrap()
-                .body,
-            "original"
-        );
-        reader.refresh_forum_peer(&author_id).await.unwrap();
-        reader.fetch_forum_body(&author_id, id).await.unwrap();
-        assert_eq!(
-            reader
-                .nearby_cached_entry(&author_id, id)
-                .unwrap()
-                .unwrap()
-                .body,
-            "updated"
-        );
-
-        let (_, mut active) = reader.forum_connect(&author_id).await.unwrap().unwrap();
-        author
-            .nearby_set_sharing_if(false, |commit| commit())
-            .await
-            .unwrap();
-        active
-            .send(&Request::Page { before: None }.encode().unwrap())
-            .await
-            .unwrap();
-        assert!(active.recv().await.is_err());
-        assert_eq!(reader.refresh_forum_peer(&author_id).await.unwrap(), None);
-        assert!(reader.fetch_forum_body(&author_id, id).await.is_err());
-        assert_eq!(
-            reader
-                .nearby_cached_entry(&author_id, id)
-                .unwrap()
-                .unwrap()
-                .body,
-            "updated"
-        );
-        for _ in 0..PAGE_SIZE {
-            author.nearby_write(None, None, Some("newer post")).unwrap();
-        }
-        author.nearby_write(Some(id), Some(2), None).unwrap();
-        author
-            .nearby_set_sharing_if(true, |commit| commit())
-            .await
-            .unwrap();
-        reader.refresh_forum_peer(&author_id).await.unwrap();
-        assert!(
-            reader
-                .nearby_cached_entry(&author_id, id)
-                .unwrap()
-                .is_none()
-        );
-        assert_eq!(reader.nearby_posts().unwrap().len(), PAGE_SIZE);
-        assert!(
-            !reader
-                .nearby_posts()
-                .unwrap()
-                .iter()
-                .any(|post| post.id == hex::encode(id))
-        );
-
-        let (_, mut active) = reader.forum_connect(&author_id).await.unwrap().unwrap();
-        author
-            .set_personal_privacy_guarded(Some(&reader.account_id()), true, |commit| commit())
-            .await
-            .unwrap();
-        active
-            .send(&Request::Page { before: None }.encode().unwrap())
-            .await
-            .unwrap();
-        assert!(active.recv().await.is_err());
-        author
-            .set_personal_privacy_guarded(Some(&reader.account_id()), false, |commit| commit())
-            .await
-            .unwrap();
-
-        let (_, mut active) = reader.forum_connect(&author_id).await.unwrap().unwrap();
-        author_unlocked.store(false, std::sync::atomic::Ordering::Release);
-        active
-            .send(&Request::Page { before: None }.encode().unwrap())
-            .await
-            .unwrap();
-        assert!(active.recv().await.is_err());
-        author_unlocked.store(true, std::sync::atomic::Ordering::Release);
-        let (_, mut active) = reader.forum_connect(&author_id).await.unwrap().unwrap();
-        author.network_changes.send_modify(|epoch| *epoch += 1);
-        active
-            .send(&Request::Page { before: None }.encode().unwrap())
-            .await
-            .unwrap();
-        assert!(active.recv().await.is_err());
-
-        let (_, mut active) = reader.forum_connect(&author_id).await.unwrap().unwrap();
-        author.roster.lock().unwrap().forget(&reader_proof.public());
-        author.roster.lock().unwrap().update_unscoped(
-            &reader_proof,
-            Ipv4Addr::LOCALHOST.into(),
-            &author_id,
-        );
-        let original = author.forum_store.page(None).unwrap().remove(0).1;
-        active
-            .send(
-                &Request::Body {
-                    id: original.post_id,
-                    revision: original.revision,
-                    digest: original.digest,
-                }
-                .encode()
-                .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert!(active.recv().await.is_err());
-        assert!(author.forum_peers().is_empty());
-        server.abort();
-        let _ = server.await;
-        reader_server.abort();
-        let _ = reader_server.await;
-    }
-}
+mod tests;

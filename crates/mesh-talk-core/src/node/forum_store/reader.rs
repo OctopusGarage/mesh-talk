@@ -5,7 +5,29 @@ const CACHE_ENTRIES: i64 = 2048;
 const TTL_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 const ROW_OVERHEAD: usize = 256;
 
+// Older installations indexed cache rows by the serving device alone.
+pub(super) fn migrate_authors(db: &Connection) -> Result<()> {
+    if !db.column_exists(None, "nearby_forum_reader", "author_key")? {
+        db.execute_batch("ALTER TABLE nearby_forum_reader ADD COLUMN author_key BLOB;")?;
+    }
+    db.execute_batch("CREATE INDEX IF NOT EXISTS nearby_forum_reader_author ON nearby_forum_reader(account,author_key,id)")?;
+    let mut pending =
+        db.prepare("SELECT ordinal,summary FROM nearby_forum_reader WHERE author_key IS NULL")?;
+    let rows = pending
+        .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Vec<u8>>(1)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for (ordinal, raw) in rows {
+        let author = decode(&raw)?.certificate.account_ed25519_pub;
+        db.execute(
+            "UPDATE nearby_forum_reader SET author_key=?1 WHERE ordinal=?2",
+            params![author, ordinal],
+        )?;
+    }
+    Ok(())
+}
+
 struct CachedCopy {
+    markdown: bool,
     summary: Vec<u8>,
     body: Option<String>,
     body_revision: Option<i64>,
@@ -43,6 +65,7 @@ impl ForumStore {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(crate) fn cache(
         &self,
         peer: &[u8; 32],
@@ -56,11 +79,42 @@ impl ForumStore {
         if peer == &self.device {
             return Err(reject("Cannot cache local originals"));
         }
-        signing::verify(summary, peer, account, body)?;
+        self.cache_complete_body(
+            peer,
+            account,
+            summary,
+            body.expect("body checked above"),
+            &[],
+        )
+    }
+
+    pub(crate) fn cache_complete_body(
+        &self,
+        peer: &[u8; 32],
+        account: &[u8; 32],
+        summary: &ForumSummary,
+        body: &str,
+        images: &[Vec<u8>],
+    ) -> Result<()> {
+        if peer == &self.device {
+            return Err(reject("Cannot cache local originals"));
+        }
+        signing::verify(summary, peer, account, Some(body))?;
         self.write(|db| {
             let now = cache_clock();
             self.expire(db, now)?;
-            self.save_copy(db, summary, body, now)?;
+            self.save_copy(db, summary, Some(body), now)?;
+            if mesh_talk_protocol::forum::is_signed_markdown(summary, body) {
+                let retained: bool = db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM nearby_forum_image_owner WHERE body=?1)",
+                    [body], |row| row.get(0),
+                )?;
+                if retained {
+                    self.install_replica_images_on(db, body, images)?;
+                }
+            } else if !images.is_empty() {
+                return Err(LogError::CorruptId);
+            }
             self.trim(db, peer, summary.post_id)
         })
     }
@@ -122,7 +176,7 @@ impl ForumStore {
         })
     }
 
-    fn save_copy(
+    pub(super) fn save_copy(
         &self,
         db: &Connection,
         summary: &ForumSummary,
@@ -131,13 +185,21 @@ impl ForumStore {
     ) -> Result<()> {
         let peer = &summary.certificate.device_ed25519_pub;
         let account = &summary.certificate.account_ed25519_pub;
+        // A saved withdrawal still protects the board after ordinary rows are cleared.
+        if !summary.withdrawn {
+            let retired:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM nearby_forum_favorite WHERE account=?1 AND author=?2 AND id=?3 AND withdrawn=1)",params![self.account,account,summary.post_id],|r|r.get(0))?;
+            if retired {
+                return Ok(());
+            }
+        }
         let previous = db
             .query_row(
-                "SELECT summary, body, body_revision, accessed FROM nearby_forum_reader
-                 WHERE account=?1 AND device=?2 AND id=?3",
-                params![self.account, peer, summary.post_id],
+                "SELECT summary, body, body_revision, accessed, markdown FROM nearby_forum_reader
+                 WHERE account=?1 AND author_key=?2 AND id=?3 ORDER BY withdrawn DESC,revision DESC,ordinal DESC LIMIT 1",
+                params![self.account, account, summary.post_id],
                 |r| {
                     Ok(CachedCopy {
+                        markdown:r.get(4)?,
                         summary: r.get(0)?,
                         body: r.get(1)?,
                         body_revision: r.get(2)?,
@@ -146,13 +208,33 @@ impl ForumStore {
                 },
             )
             .optional()?;
+
         let raw = encode(summary)?;
         let mut copy = match previous {
             Some(copy) => {
                 let old = decode(&copy.summary)?;
-                if summary.revision < old.revision
-                    || (summary.revision == old.revision && raw != copy.summary)
-                    || (summary.revision > old.revision && old.withdrawn)
+                if old.certificate.device_ed25519_pub != *peer {
+                    if old.withdrawn || (!summary.withdrawn && summary.revision < old.revision) {
+                        return Ok(());
+                    }
+                    if old.created_at_ms != summary.created_at_ms {
+                        return Err(reject("Nearby post identity collision"));
+                    }
+                    if old.revision == summary.revision
+                        && !summary.withdrawn
+                        && old.digest > summary.digest
+                    {
+                        // Stay on the last verified complete version until the owner merges concurrent edits.
+                        return Ok(());
+                    }
+                    db.execute("UPDATE nearby_forum_reader SET device=?1,device_id=?2 WHERE account=?3 AND author_key=?4 AND id=?5",
+                        params![peer, PublicIdentity::user_id_from(peer),self.account,account,summary.post_id])?;
+                } else if (!summary.withdrawn && summary.revision < old.revision)
+                    || (summary.revision == old.revision
+                        && raw != copy.summary
+                        && !summary.withdrawn
+                        && summary.digest <= old.digest)
+                    || (!summary.withdrawn && old.withdrawn)
                     || old.certificate.account_ed25519_pub != *account
                     || summary.created_at_ms != old.created_at_ms
                 {
@@ -165,53 +247,113 @@ impl ForumStore {
                 {
                     return Ok(());
                 }
+                let mut copy = copy;
+                if !summary.withdrawn
+                    && old.revision == summary.revision
+                    && old.digest != summary.digest
+                {
+                    copy.body = None;
+                    copy.body_revision = None;
+                }
                 copy
             }
             None => CachedCopy {
+                markdown: false,
                 summary: Vec::new(),
                 body: None,
                 body_revision: None,
                 accessed: now,
             },
         };
+        self.observe_saved(db, summary, body)?;
         if summary.withdrawn {
             copy.body = None;
             copy.body_revision = None;
         }
         if let Some(body) = body {
+            copy.markdown = mesh_talk_protocol::forum::is_signed_markdown(summary, body);
             copy.body = Some(body.to_owned());
             copy.body_revision = Some(summary.revision as i64);
             copy.accessed = now;
         }
-        let charge = raw.len() + copy.body.as_ref().map_or(0, String::len) + ROW_OVERHEAD;
+        let charge = raw.len()
+            + copy.body.as_deref().map_or(0, |body| {
+                if copy.markdown {
+                    media::body_charge(body)
+                } else {
+                    body.len()
+                }
+            })
+            + ROW_OVERHEAD;
         db.execute(
                 "INSERT INTO nearby_forum_reader(
                      account, device, device_id, id, summary, revision, withdrawn,
-                     body, body_revision, charge, accessed
-                 ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)
+                     body, body_revision, charge, accessed,author_key,markdown
+                 ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)
                  ON CONFLICT(account,device,id) DO UPDATE SET
                      summary=excluded.summary, revision=excluded.revision, withdrawn=excluded.withdrawn,
                      body=excluded.body, body_revision=excluded.body_revision,
-                     charge=excluded.charge, accessed=excluded.accessed",
+                     charge=excluded.charge, accessed=excluded.accessed, markdown=excluded.markdown",
                 params![self.account, peer, PublicIdentity::user_id_from(peer), summary.post_id,
-                    raw, summary.revision as i64, summary.withdrawn, copy.body, copy.body_revision, charge as i64, copy.accessed],
+                    raw, summary.revision as i64, summary.withdrawn, copy.body, copy.body_revision, charge as i64, copy.accessed, account, copy.markdown],
             )?;
         Ok(())
     }
 
+    pub(crate) fn known_account_posts(
+        &self,
+        author: &[u8; 32],
+    ) -> Result<Vec<([u8; 16], u64, [u8; 32])>> {
+        self.read(|db|{
+            let mut stmt=db.prepare_cached("SELECT summary FROM nearby_forum_reader
+                WHERE account=?1 AND author_key=?2 AND withdrawn=0 AND accessed>?3
+                UNION ALL SELECT latest FROM nearby_forum_favorite WHERE account=?1 AND author=?2 AND withdrawn=0")?;
+            let rows=stmt.query_map(params![self.account,author,cache_clock().saturating_sub(TTL_MS)],|r|r.get::<_,Vec<u8>>(0))?;
+            let mut known=std::collections::BTreeMap::new();
+            for row in rows {let summary=decode(&row?)?;known.insert(summary.post_id,(summary.revision,summary.digest));}
+            Ok(known.into_iter().map(|(id,(rev,digest))|(id,rev,digest)).collect())
+        })
+    }
+
+    pub(crate) fn known_account_summary(
+        &self,
+        author: &[u8; 32],
+        id: [u8; 16],
+    ) -> Result<Option<ForumSummary>> {
+        self.read(|db|{
+            let raw:Option<Vec<u8>>=db.query_row("SELECT data FROM (
+                SELECT summary AS data,revision,withdrawn FROM nearby_forum_reader WHERE account=?1 AND author_key=?2 AND id=?3 AND accessed>?4
+                UNION ALL SELECT latest,revision,withdrawn FROM nearby_forum_favorite WHERE account=?1 AND author=?2 AND id=?3)
+                ORDER BY withdrawn DESC,revision DESC LIMIT 1",params![self.account,author,id,cache_clock().saturating_sub(TTL_MS)],|r|r.get(0)).optional()?;
+            raw.as_deref().map(decode).transpose()
+        })
+    }
+
+    pub(crate) fn author_source(&self, author: &str, id: [u8; 16]) -> Result<Option<String>> {
+        self.read(|db|{
+            let mut stmt=db.prepare_cached("SELECT summary,device_id FROM nearby_forum_reader WHERE account=?1 AND id=?2 AND withdrawn=0 AND accessed>?3")?;
+            let mut rows=stmt.query(params![self.account,id,cache_clock().saturating_sub(TTL_MS)])?;
+            while let Some(row)=rows.next()?{
+                if decode(&row.get::<_,Vec<u8>>(0)?)?.certificate.account_id()==author {return Ok(Some(row.get(1)?));}
+            }
+            Ok(None)
+        })
+    }
+
+    #[cfg(test)]
     pub(crate) fn cached_ids(&self, peer: &[u8; 32]) -> Result<Vec<([u8; 16], u64)>> {
         self.read(|db| {
             let mut stmt = db.prepare_cached(
-                "SELECT id, revision FROM nearby_forum_reader
+                "SELECT id, min(revision) FROM (SELECT id,revision FROM nearby_forum_reader
                  WHERE account=?1 AND device=?2 AND withdrawn=0 AND accessed>?3
-                 ORDER BY id LIMIT ?4",
+                 UNION ALL SELECT id,revision FROM nearby_forum_favorite WHERE account=?1 AND source=?2 AND withdrawn=0) GROUP BY id ORDER BY id LIMIT ?4",
             )?;
             let rows = stmt.query_map(
                 params![
                     self.account,
                     peer,
                     cache_clock().saturating_sub(TTL_MS),
-                    CACHE_ENTRIES
+                    CACHE_ENTRIES + 256
                 ],
                 |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as u64)),
             )?;
@@ -219,6 +361,7 @@ impl ForumStore {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn cached_summary(
         &self,
         peer: &[u8; 32],
@@ -228,7 +371,7 @@ impl ForumStore {
             let raw: Option<Vec<u8>> = db
                 .query_row(
                     "SELECT summary FROM nearby_forum_reader
-                 WHERE account=?1 AND device=?2 AND id=?3 AND accessed>?4",
+                 WHERE account=?1 AND device=?2 AND id=?3 AND accessed>?4 UNION ALL SELECT latest FROM nearby_forum_favorite WHERE account=?1 AND source=?2 AND id=?3 AND withdrawn=0 ORDER BY 1 LIMIT 1",
                     params![self.account, peer, id, cache_clock().saturating_sub(TTL_MS)],
                     |r| r.get(0),
                 )
@@ -252,7 +395,7 @@ impl ForumStore {
                     WHERE account=?1 AND device=?2 AND body IS NOT NULL ORDER BY ordinal DESC
                  ) UNION ALL SELECT summary, 0, body_revision FROM (
                     SELECT summary, body_revision FROM nearby_forum_reader
-                    WHERE account=?1 AND withdrawn=0 ORDER BY ordinal DESC
+                    WHERE account=?1 AND withdrawn=0 AND NOT EXISTS (SELECT 1 FROM nearby_forum_original o WHERE o.account=?1 AND o.device=?2 AND o.id=nearby_forum_reader.id AND nearby_forum_reader.author_key=?1) ORDER BY ordinal DESC
                  ) LIMIT ?3 OFFSET ?4",
             )?;
             let rows = stmt.query_map(
@@ -278,6 +421,7 @@ impl ForumStore {
                     revision
                 };
                 entries.push(ForumEntry {
+                    markdown: false,
                     summary,
                     body_revision,
                     owned,
@@ -296,6 +440,7 @@ impl ForumStore {
         if device_id == PublicIdentity::user_id_from(&self.device) {
             return Ok(self.record(id)?.and_then(|(summary, body)| {
                 body.map(|body| ForumEntry {
+                    markdown: mesh_talk_protocol::forum::is_signed_markdown(&summary, &body),
                     body_revision: Some(summary.revision),
                     summary,
                     body: Some(body),
@@ -310,19 +455,21 @@ impl ForumStore {
                 .query_row(
                     "UPDATE nearby_forum_reader SET accessed=?4
                  WHERE account=?1 AND device_id=?2 AND id=?3 AND withdrawn=0
-                 RETURNING summary, body, body_revision",
+                 RETURNING summary, body, body_revision, markdown",
                     params![self.account, device_id, id, now],
                     |r| {
                         Ok((
                             r.get::<_, Vec<u8>>(0)?,
                             r.get(1)?,
                             r.get::<_, Option<i64>>(2)?.map(|n| n as u64),
+                            r.get::<_, bool>(3)?,
                         ))
                     },
                 )
                 .optional()?;
-            row.map(|(raw, body, body_revision)| {
+            row.map(|(raw, body, body_revision, markdown)| {
                 Ok(ForumEntry {
+                    markdown,
                     summary: decode(&raw)?,
                     body,
                     body_revision,

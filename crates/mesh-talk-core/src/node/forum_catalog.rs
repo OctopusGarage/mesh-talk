@@ -1,0 +1,171 @@
+//! Best-effort content-free invalidation, following a reader's explicit first
+//! page request. A change consumes the subscription. Refresh takes a new one.
+use super::{Node, forum::ForumLink};
+use crate::transport::SecureChannel;
+use std::{
+    collections::VecDeque,
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
+use tokio::{
+    net::TcpStream,
+    sync::{Notify, broadcast},
+};
+
+const MAX_PEERS: usize = 64;
+
+#[derive(Default)]
+struct Readers {
+    // Baseline is captured before reading the first page to avoid lost edits
+    // between that read and the optional registration at the end of the exchange.
+    waiting: VecDeque<(String, u64)>,
+    expected_authors: VecDeque<String>,
+}
+
+pub(super) struct ForumCatalog {
+    generation: AtomicU64,
+    sharing_epoch: AtomicU64,
+    readers: Mutex<Readers>,
+    changed: Notify,
+    hints: broadcast::Sender<String>,
+}
+
+impl Default for ForumCatalog {
+    fn default() -> Self {
+        Self {
+            generation: AtomicU64::new(0),
+            sharing_epoch: AtomicU64::new(0),
+            readers: Mutex::default(),
+            changed: Notify::new(),
+            hints: broadcast::channel(MAX_PEERS).0,
+        }
+    }
+}
+
+impl ForumCatalog {
+    pub(super) fn sharing_epoch(&self) -> u64 {
+        self.sharing_epoch.load(Ordering::Acquire)
+    }
+
+    pub(super) fn sharing_changed(&self) {
+        let mut readers = self.readers.lock().expect("forum catalog lock");
+        self.sharing_epoch.fetch_add(1, Ordering::AcqRel);
+        readers.waiting.clear();
+    }
+
+    pub(super) fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Acquire)
+    }
+
+    pub(super) fn register_reader(&self, device: &str, generation: u64, sharing_epoch: u64) {
+        let mut state = self.readers.lock().expect("forum catalog lock");
+        if self.sharing_epoch() != sharing_epoch {
+            return;
+        }
+        state.waiting.retain(|(other, _)| other != device);
+        if state.waiting.len() == MAX_PEERS {
+            state.waiting.pop_front();
+        }
+        state.waiting.push_back((device.to_owned(), generation));
+        if self.generation() != generation {
+            self.changed.notify_one();
+        }
+    }
+
+    pub(super) fn listening(&self) -> bool {
+        self.hints.receiver_count() != 0
+    }
+
+    pub(super) fn expect_author(&self, device: &str) {
+        let mut state = self.readers.lock().expect("forum catalog lock");
+        state.expected_authors.retain(|other| other != device);
+        if state.expected_authors.len() == MAX_PEERS {
+            state.expected_authors.pop_front();
+        }
+        state.expected_authors.push_back(device.to_owned());
+    }
+
+    fn take_due(&self) -> (u64, Vec<String>) {
+        let mut state = self.readers.lock().expect("forum catalog lock");
+        let generation = self.generation();
+        let mut due = Vec::new();
+        state.waiting.retain(|(device, observed)| {
+            if *observed == generation {
+                true
+            } else {
+                due.push(device.clone());
+                false
+            }
+        });
+        (self.sharing_epoch(), due)
+    }
+}
+
+impl Node {
+    pub fn subscribe_forum_catalog_changes(&self) -> broadcast::Receiver<String> {
+        self.forum_catalog.hints.subscribe()
+    }
+
+    pub(super) fn note_forum_catalog_change(&self) {
+        self.forum_catalog.generation.fetch_add(1, Ordering::AcqRel);
+        if !self
+            .forum_catalog
+            .readers
+            .lock()
+            .expect("forum catalog lock")
+            .waiting
+            .is_empty()
+        {
+            self.forum_catalog.changed.notify_one();
+        }
+    }
+
+    pub(super) fn receive_forum_catalog_hint(&self, channel: &SecureChannel<TcpStream>) {
+        let catalog = &self.forum_catalog;
+        if !catalog.listening()
+            || !ForumLink::new(self, channel, false).is_ok_and(|link| link.authorized(self, false))
+        {
+            return;
+        }
+        let device = channel.peer_identity().user_id();
+        let mut state = catalog.readers.lock().expect("forum catalog lock");
+        if let Some(index) = state.expected_authors.iter().position(|id| id == &device) {
+            state.expected_authors.remove(index);
+            let _ = catalog.hints.send(device);
+        }
+    }
+
+    pub(super) async fn run_forum_catalog_notifications(&self) {
+        loop {
+            self.forum_catalog.changed.notified().await;
+            let (epoch, devices) = self.forum_catalog.take_due();
+            for device in devices {
+                if self.runtime_work.is_closed() {
+                    return;
+                }
+                if self.forum_catalog.sharing_epoch() != epoch {
+                    break;
+                }
+                // One outbound socket at a time. Socket admission and every
+                // application-frame commit recheck scope, privacy and authority.
+                let _ = tokio::time::timeout(Duration::from_secs(3), async {
+                    let (link, mut channel) = self.forum_open(&device, true).await?;
+                    if self.forum_catalog.sharing_epoch() != epoch {
+                        return Ok(());
+                    }
+                    link.send(
+                        self,
+                        &mut channel,
+                        mesh_talk_protocol::forum::INDEX_CHANGED,
+                        true,
+                    )
+                    .await
+                })
+                .await;
+            }
+        }
+    }
+}

@@ -5,12 +5,19 @@ use crate::{
     runtime_admission::RuntimeAdmission,
     state::{AppState, SessionLease},
 };
-use mesh_talk_core::node::{NearbyEntry, NearbyPost};
+use mesh_talk_core::node::{
+    ForumSharingScope, NearbyConflict, NearbyEntry, NearbyFavorite, NearbyPost,
+};
 use serde::Serialize;
 use tokio::sync::watch;
 
+mod dropped_image;
+pub use dropped_image::*;
 #[derive(Clone, Default)]
-pub(crate) struct NearbyView(watch::Sender<Option<(SessionLease, String)>>);
+pub(crate) struct NearbyView(
+    watch::Sender<Option<(SessionLease, String)>>,
+    dropped_image::DroppedImages,
+);
 
 impl NearbyView {
     fn subscribe(
@@ -28,6 +35,7 @@ impl NearbyView {
                 if current == &key {
                     return false;
                 }
+                self.1.clear();
                 current.clone_from(&key);
                 true
             });
@@ -44,6 +52,7 @@ impl NearbyView {
                 .as_ref()
                 .is_some_and(|(owner, id)| owner == lease && id == view)
             {
+                self.1.clear();
                 *current = None;
                 true
             } else {
@@ -67,6 +76,7 @@ fn post_id(value: &str) -> Result<[u8; 16], CommandError> {
 #[derive(Serialize)]
 pub struct Board {
     sharing: bool,
+    scope: ForumSharingScope,
     peers: Vec<String>,
     posts: Vec<NearbyPost>,
     more: bool,
@@ -98,6 +108,7 @@ pub async fn nearby_board(
             let (posts, more) = node.nearby_page(offset.unwrap_or(0))?;
             let board = Board {
                 sharing: node.nearby_sharing()?,
+                scope: node.nearby_sharing_scope()?,
                 peers: node.forum_peers(),
                 posts,
                 more,
@@ -177,7 +188,11 @@ pub async fn nearby_refresh(
                         let node = runtime.handle();
                         let next = match before {
                             Some(cursor) => node.refresh_forum_page(&device, Some(cursor)).await?,
-                            None => node.refresh_forum_peer(&device).await?,
+                            None => {
+                                let next = node.refresh_forum_peer(&device).await?;
+                                node.refresh_nearby_favorites_for(&device).await?;
+                                next
+                            }
                         };
                         admission.checked(runtime, || Ok(Page { next }))
                     })
@@ -194,6 +209,7 @@ pub async fn nearby_read(
     owner: String,
     view: String,
     device: String,
+    author: Option<String>,
     id: String,
 ) -> Result<NearbyEntry, CommandError> {
     let id = post_id(&id)?;
@@ -205,6 +221,10 @@ pub async fn nearby_read(
                 lifetime
                     .during(async {
                         let node = runtime.handle();
+                        if let Some(author) = author.as_deref() {
+                            let entry = node.nearby_read_author(author, id).await?;
+                            return admission.checked(runtime, || Ok(entry));
+                        }
                         if let Some(entry) = node.nearby_cached_entry(&device, id)?
                             && entry.current
                         {
@@ -259,13 +279,193 @@ pub async fn nearby_write(
     id: Option<String>,
     revision: Option<u64>,
     body: Option<String>,
+    images: Option<Vec<String>>,
+    markdown: Option<bool>,
 ) -> Result<(), CommandError> {
     let id = id.as_deref().map(post_id).transpose()?;
     RuntimeAdmission::capture(&app, &state, &owner)?
         .blocking(move |runtime, _| {
-            Ok(runtime
-                .handle()
-                .nearby_write(id, revision, body.as_deref())?)
+            use base64::{Engine, engine::general_purpose::STANDARD};
+            use mesh_talk_core::node::{
+                FORUM_MAX_IMAGE_BYTES as MAX_IMAGE_BYTES, FORUM_MAX_IMAGES as MAX_IMAGES,
+            };
+            let images = images.unwrap_or_default();
+            if images.len() > MAX_IMAGES
+                || images
+                    .iter()
+                    .any(|b| b.len() > 4 * MAX_IMAGE_BYTES.div_ceil(3))
+            {
+                return Err(CommandError::InvalidInput("Image limit exceeded".into()));
+            }
+            let bytes = images
+                .iter()
+                .map(|s| {
+                    STANDARD
+                        .decode(s)
+                        .map_err(|_| CommandError::InvalidInput("Invalid image encoding".into()))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(runtime.handle().nearby_write_format(
+                id,
+                revision,
+                body.as_deref(),
+                &bytes,
+                markdown.unwrap_or(false),
+            )?)
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn nearby_bookmark(
+    app: tauri::State<'_, AppState>,
+    state: tauri::State<'_, NodeState>,
+    owner: String,
+    device: String,
+    id: String,
+) -> Result<(), CommandError> {
+    let id = post_id(&id)?;
+    RuntimeAdmission::capture(&app, &state, &owner)?
+        .blocking(move |runtime, _| Ok(runtime.handle().nearby_bookmark(&device, id)?))
+        .await
+}
+
+#[tauri::command]
+pub async fn nearby_remove_bookmark(
+    app: tauri::State<'_, AppState>,
+    state: tauri::State<'_, NodeState>,
+    owner: String,
+    author: String,
+    id: String,
+) -> Result<(), CommandError> {
+    let id = post_id(&id)?;
+    RuntimeAdmission::capture(&app, &state, &owner)?
+        .blocking(move |runtime, _| Ok(runtime.handle().nearby_remove_bookmark(&author, id)?))
+        .await
+}
+
+#[tauri::command]
+pub async fn nearby_set_saved_note(
+    app: tauri::State<'_, AppState>,
+    state: tauri::State<'_, NodeState>,
+    owner: String,
+    author: String,
+    id: String,
+    note: String,
+) -> Result<(), CommandError> {
+    let id = post_id(&id)?;
+    RuntimeAdmission::capture(&app, &state, &owner)?
+        .blocking(move |runtime, _| {
+            Ok(runtime.handle().nearby_set_saved_note(&author, id, &note)?)
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn nearby_clear_cache(
+    app: tauri::State<'_, AppState>,
+    state: tauri::State<'_, NodeState>,
+    owner: String,
+) -> Result<(), CommandError> {
+    RuntimeAdmission::capture(&app, &state, &owner)?
+        .blocking(move |runtime, _| Ok(runtime.handle().nearby_clear_cache()?))
+        .await
+}
+
+#[tauri::command]
+pub async fn nearby_favorites(
+    app: tauri::State<'_, AppState>,
+    state: tauri::State<'_, NodeState>,
+    owner: String,
+    offset: usize,
+) -> Result<(Vec<NearbyFavorite>, bool), CommandError> {
+    RuntimeAdmission::capture(&app, &state, &owner)?
+        .blocking(move |runtime, _| Ok(runtime.handle().nearby_favorites(offset)?))
+        .await
+}
+
+#[tauri::command]
+pub async fn nearby_favorite(
+    app: tauri::State<'_, AppState>,
+    state: tauri::State<'_, NodeState>,
+    owner: String,
+    author: String,
+    id: String,
+) -> Result<Option<NearbyFavorite>, CommandError> {
+    let id = post_id(&id)?;
+    RuntimeAdmission::capture(&app, &state, &owner)?
+        .blocking(move |runtime, _| Ok(runtime.handle().nearby_favorite(&author, id)?))
+        .await
+}
+
+#[tauri::command]
+pub async fn nearby_conflicts(
+    app: tauri::State<'_, AppState>,
+    state: tauri::State<'_, NodeState>,
+    owner: String,
+    id: String,
+) -> Result<Vec<NearbyConflict>, CommandError> {
+    let id = post_id(&id)?;
+    RuntimeAdmission::capture(&app, &state, &owner)?
+        .blocking(move |runtime, _| Ok(runtime.handle().nearby_conflicts(id)?))
+        .await
+}
+
+#[tauri::command]
+pub async fn nearby_conflict_images(
+    app: tauri::State<'_, AppState>,
+    state: tauri::State<'_, NodeState>,
+    owner: String,
+    id: String,
+    head: String,
+) -> Result<Vec<String>, CommandError> {
+    let id = post_id(&id)?;
+    RuntimeAdmission::capture(&app, &state, &owner)?
+        .blocking(move |runtime, _| Ok(runtime.handle().nearby_conflict_images(id, &head)?))
+        .await
+}
+
+#[tauri::command]
+pub async fn nearby_resolve(
+    app: tauri::State<'_, AppState>,
+    state: tauri::State<'_, NodeState>,
+    owner: String,
+    id: String,
+    heads: Vec<String>,
+    body: String,
+    markdown: Option<bool>,
+) -> Result<(), CommandError> {
+    let id = post_id(&id)?;
+    RuntimeAdmission::capture(&app, &state, &owner)?
+        .blocking(move |runtime, _| {
+            Ok(runtime.handle().nearby_resolve_content(
+                id,
+                heads,
+                &body,
+                markdown.unwrap_or(false),
+            )?)
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn nearby_scope(
+    app: tauri::State<'_, AppState>,
+    state: tauri::State<'_, NodeState>,
+    owner: String,
+    scope: ForumSharingScope,
+) -> Result<(), CommandError> {
+    RuntimeAdmission::capture(&app, &state, &owner)?
+        .detached(move |runtime, admission| {
+            Box::pin(async move {
+                runtime
+                    .handle()
+                    .nearby_set_sharing_scope_if(scope, |commit| {
+                        admission.authorize_accept(runtime, commit)
+                    })
+                    .await?;
+                Ok(())
+            })
         })
         .await
 }
@@ -313,4 +513,33 @@ mod tests {
         assert!(replacement.has_changed().unwrap());
         assert!(views.subscribe(&lease, "second", false).is_err());
     }
+}
+
+#[tauri::command]
+pub async fn nearby_watch(
+    app: tauri::State<'_, AppState>,
+    state: tauri::State<'_, NodeState>,
+    owner: String,
+    view: String,
+    updates: tauri::ipc::Channel<Option<String>>,
+) -> Result<(), CommandError> {
+    let admission = RuntimeAdmission::capture(&app, &state, &owner)?;
+    let mut lifetime = ViewLifetime::capture(&app, &admission, &view)?;
+    let mut changes = admission
+        .blocking(|runtime, _| Ok(runtime.handle().subscribe_forum_catalog_changes()))
+        .await?;
+    lifetime
+        .during(async move {
+            loop {
+                let device = match changes.recv().await {
+                    Ok(device) => Some(device),
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => None,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => return Ok(()),
+                };
+                if updates.send(device).is_err() {
+                    return Ok(());
+                }
+            }
+        })
+        .await
 }

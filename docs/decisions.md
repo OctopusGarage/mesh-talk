@@ -777,9 +777,11 @@ accepted membership in the named group at each endpoint. See [call deployment](p
 ## Keep nearby publishing in Mesh Talk
 
 Nearby Posts uses Mesh Talk accounts and Foundation-backed secure sessions.
-The author serves retained text on the current eligible LAN after opting in.
-Readers keep private offline caches. The publishing device remains the sole
-source for updates and withdrawals in this version. See [Nearby posts](communication-channels.md#nearby-posts).
+The author account owns the revision history; authorized synchronized devices
+can publish it under their own explicit sharing scopes. LAN opt-ins retain
+their original audience on upgrade. Readers retain private offline copies.
+A saved copy survives a withdrawal, identified as withdrawn, and cannot be
+served by the reader. See [Nearby posts](communication-channels.md#nearby-posts).
 
 ## Keep local GUI validation off the developer’s foreground desktop
 

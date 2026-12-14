@@ -7,6 +7,9 @@
 //! re-exports, not every internal type.
 
 mod peer_mailbox;
+pub use mesh_talk_protocol::forum::{
+    MAX_IMAGE_BYTES as FORUM_MAX_IMAGE_BYTES, MAX_IMAGES as FORUM_MAX_IMAGES,
+};
 pub use peer_mailbox::PeerMailboxPolicy;
 mod enrollment;
 pub use enrollment::{DeviceEnrollment, EnrolledDevice, EnrollmentSource};
@@ -75,10 +78,14 @@ pub(crate) mod dm_ratchet;
 pub(crate) mod expiry_policy;
 pub(crate) mod favorites;
 mod forum;
+mod forum_catalog;
 mod forum_local;
+mod forum_saved_sync;
 mod forum_store;
+pub use forum_store::ForumSharingScope;
+pub use forum_store::NearbyConflict;
 mod forwarding;
-pub use forum_local::{NearbyEntry, NearbyPost};
+pub use forum_local::{NearbyEntry, NearbyFavorite, NearbyPost};
 pub(crate) mod relay_call;
 pub use forwarding::{
     ForwardBatch, ForwardInspection, ForwardItem, ForwardRequest, ForwardResult, ForwardTarget,

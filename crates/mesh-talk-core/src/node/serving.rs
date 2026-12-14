@@ -752,6 +752,8 @@ impl Node {
             _ = Arc::clone(&self).run_delivery_loop() => {}
             _ = Arc::clone(&self).run_channel_recovery_loop(changes) => {}
             _ = account_history => {}
+            _ = self.run_forum_saved_sync() => {}
+            _ = self.run_forum_catalog_notifications() => {}
             _ = Arc::clone(&self).run_account_wake_loop() => {}
             _ = Arc::clone(&self).run_expiry_loop() => {}
             result = inbound.join_next() => {
@@ -1029,8 +1031,22 @@ impl Node {
         if is_relay && !self.relay_allowed(channel.peer_identity()) {
             return;
         }
-        if first == mesh_talk_protocol::forum::PROBE {
-            self.serve_forum(&mut channel).await;
+        if first.starts_with(super::account_sync::forum::PROBE) {
+            let _ = tokio::time::timeout(
+                SERVE_IDLE_TIMEOUT,
+                self.serve_forum_replica(&mut channel, &first),
+            )
+            .await;
+            return;
+        }
+        if first == mesh_talk_protocol::forum::INDEX_CHANGED {
+            self.receive_forum_catalog_hint(&channel);
+            return;
+        }
+        if first == mesh_talk_protocol::forum::PROBE || first == mesh_talk_protocol::forum::PROBE_V2
+        {
+            self.serve_forum(&mut channel, first == mesh_talk_protocol::forum::PROBE_V2)
+                .await;
             return;
         }
         if first.starts_with(mesh_talk_protocol::mailbox::peer::PREFIX) {

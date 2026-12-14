@@ -401,7 +401,7 @@ export function useAttachmentIntake(
     let listening = true;
     const current = capture();
     const unlisten = getCurrentWebview().onDragDropEvent((event) => {
-      if (!listening) return;
+      if (!listening || document.querySelector("[data-nearby-board]")) return;
       const payload = event.payload;
       if (payload.type === "over") setDragOver(writable());
       else if (payload.type === "leave") setDragOver(false);

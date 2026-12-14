@@ -117,7 +117,7 @@ enum DialPurpose {
     Ordinary,
     Interactive,
     MailboxWatch,
-    ExactLan,
+    Forum { serving: bool },
 }
 
 impl Node {
@@ -1640,12 +1640,13 @@ impl Node {
         &self,
         addr: std::net::SocketAddr,
         expected: &PublicIdentity,
+        serving: bool,
     ) -> Result<SecureChannel<TcpStream>, TransportError> {
         self.privacy_dial_budgeted(
             addr,
             expected,
             super::session_pool::AuthenticationPriority::Ordinary,
-            DialPurpose::ExactLan,
+            DialPurpose::Forum { serving },
             super::session_pool::AuthenticationAdmission::Backpressure,
         )
         .await
@@ -1711,8 +1712,8 @@ impl Node {
         self.trace_account_client(expected, || "dial_policy_admitted".into());
         let interactive = purpose == DialPurpose::Interactive;
         let watch = purpose == DialPurpose::MailboxWatch;
-        let mut candidates = if purpose == DialPurpose::ExactLan {
-            vec![addr]
+        let mut candidates = if let DialPurpose::Forum { serving } = purpose {
+            self.forum_dial_candidates(expected, serving)
         } else {
             self.privacy_route_candidates(addr, expected, announce.as_ref())
         };
@@ -1735,7 +1736,9 @@ impl Node {
         // 200ms instead of serially spending a whole handshake deadline there.
         // Futures are owned here: returning/cancellation drops every loser.
         use futures_util::{StreamExt, stream::FuturesUnordered};
+        let peer_account = announce.as_ref().and_then(Announce::account_id);
         let attempt = |candidate| {
+            let peer_account = &peer_account;
             let own = own.as_ref();
             let transitions = transitions.as_slice();
             async move {
@@ -1815,8 +1818,8 @@ impl Node {
                             });
                             stream.set_nodelay(true)?;
                             crate::transport::net::set_tcp_keepalive(&stream);
-                            if purpose == DialPurpose::ExactLan
-                                && (!self.forum_host_available() || !self.forum_physical_link(stream.local_addr()?, stream.peer_addr()?)) {
+                            if let DialPurpose::Forum { serving } = purpose
+                                && (!self.forum_host_available() || !self.forum_socket_eligible(stream.local_addr()?, stream.peer_addr()?, expected, peer_account.as_deref(), self.forum_effective_scope(serving))) {
                                 return Err(TransportError::AdmissionDenied);
                             }
                             let publicly_visible = self.publicly_visible_at(stream.peer_addr()?);

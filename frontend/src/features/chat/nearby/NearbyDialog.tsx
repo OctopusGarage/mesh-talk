@@ -19,7 +19,13 @@ import { useChat } from "@/store/chat";
 import type { PeerInfo } from "@/lib/types";
 import { useContactPolicy } from "@/store/contactPolicy";
 import { usePrivacy } from "@/store/privacy";
+import { NearbySavedPanel } from "./NearbySavedPanel";
+import { NearbyConflictEditor } from "./NearbyConflictEditor";
 import { createNearbyReader } from "./nearbyReader";
+
+import { ForumBody } from "./ForumBody";
+import { ForumEditor, type ForumDraft } from "./ForumEditor";
+import { packForumBody, unpackForumBody } from "./forumContent";
 
 export function NearbyDialog({ ready }: { ready: boolean }) {
   const { t } = useTranslation();
@@ -89,13 +95,15 @@ function NearbyContents({ onRetry }: { onRetry: () => void }) {
   const [selected, setSelected] = useState<{
     post: NearbyPost;
     body: string;
+    images?: string[];
+    markdown?: boolean;
     revision: number;
   } | null>(null);
-  const [draft, setDraft] = useState<{
-    text: string;
-    id: string;
-    revision: number;
-  } | null>(null);
+  const [draft, setDraft] = useState<ForumDraft | null>(null);
+  const [preparing, setPreparing] = useState(false);
+  const [savedOpen, setSavedOpen] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [clearConfirm, setClearConfirm] = useState(false);
   const [withdraw, setWithdraw] = useState(false);
   const view = useRef<{
     api: ReturnType<typeof nearbyApi>;
@@ -111,6 +119,7 @@ function NearbyContents({ onRetry }: { onRetry: () => void }) {
     const api = nearbyApi(lease.owner, crypto.randomUUID());
     let active = true;
     let version = 0;
+    let watching = false;
     const current = () => active && lease.current();
     let pageOffset = 0;
     const snapshot = async (nextOffset = pageOffset) => {
@@ -129,6 +138,18 @@ function NearbyContents({ onRetry }: { onRetry: () => void }) {
         data = await api.board(false, 0);
       }
       if (current() && request === version) {
+        if (!watching && data.scope !== undefined) {
+          watching = true;
+          void api
+            .watch((device) => {
+              if (!current()) return;
+              if (device) reader.forget(device);
+              void refresh(device === null);
+            })
+            .catch((e) => {
+              if (current()) setError(errorMessage(e));
+            });
+        }
         setOffset(nextOffset);
         setBoard(data);
         setPages((previous) =>
@@ -149,7 +170,7 @@ function NearbyContents({ onRetry }: { onRetry: () => void }) {
           return data.posts.some(
             (post) =>
               post.id === previous.post.id &&
-              post.device === previous.post.device,
+              post.author === previous.post.author,
           )
             ? previous
             : null;
@@ -220,7 +241,7 @@ function NearbyContents({ onRetry }: { onRetry: () => void }) {
   };
   const openPost = (post: NearbyPost) =>
     act(async (context) => {
-      const result = await context.api.read(post.device, post.id);
+      const result = await context.api.read(post.device, post.id, post.author);
       if (!context.current()) return;
       setSelected({ post, ...result });
       setWithdraw(false);
@@ -231,7 +252,13 @@ function NearbyContents({ onRetry }: { onRetry: () => void }) {
       const id = body === null ? selected?.post.id : draft?.id;
       const revision = body === null ? selected?.revision : draft?.revision;
       if (!id || revision == null) return;
-      await context.api.write(id, revision, body);
+      await context.api.write(
+        id,
+        revision,
+        body,
+        body ? packed?.data : undefined,
+        !!body && packed?.markdown,
+      );
       if (!context.current()) return;
       setDraft(null);
       setSelected(null);
@@ -241,16 +268,21 @@ function NearbyContents({ onRetry }: { onRetry: () => void }) {
   const post =
     selected &&
     board?.posts.find(
-      (p) => p.id === selected.post.id && p.device === selected.post.device,
+      (p) => p.id === selected.post.id && p.author === selected.post.author,
     );
-  const byteCount =
-    draft === null ? 0 : new TextEncoder().encode(draft.text).length;
+  const packed =
+    draft && packForumBody(draft.text, draft.markdown, draft.images);
+  const byteCount = packed ? new TextEncoder().encode(packed.body).length : 0;
   return (
-    <DialogContent className="max-h-[85dvh] max-w-xl overflow-y-auto">
+    <DialogContent
+      data-nearby-board=""
+      className="max-h-[85dvh] max-w-xl overflow-y-auto"
+    >
       <DialogHeader>
         <DialogTitle>{t("nearby.title")}</DialogTitle>
         <DialogDescription>{t("nearby.audience")}</DialogDescription>
       </DialogHeader>
+      {notice && <p role="status">{notice}</p>}
       {error && (
         <p role="alert" className="break-words text-sm text-destructive">
           {error}
@@ -264,41 +296,50 @@ function NearbyContents({ onRetry }: { onRetry: () => void }) {
       {board && (
         <>
           <label className="flex items-center gap-2 text-sm font-medium">
-            <input
-              type="checkbox"
-              checked={board.sharing}
+            {t("nearby.scope")}
+            <select
               disabled={busy}
+              value={board.scope ?? (board.sharing ? "lan" : "off")}
               onChange={(e) => {
-                const enabled = e.target.checked;
-                void act(async (context) => {
-                  await context.api.share(enabled);
-                  if (context.current()) await context.snapshot();
+                const scope = e.target.value as "off" | "lan" | "all_eligible";
+                void act(async (c) => {
+                  await c.api.scope(scope);
+                  if (c.current()) await c.snapshot();
                 });
               }}
-            />
-            {t("nearby.sharing")}
+            >
+              <option value="off">{t("nearby.scopeOff")}</option>
+              <option value="lan">{t("nearby.scopeLan")}</option>
+              <option value="all_eligible">{t("nearby.scopeAll")}</option>
+            </select>
           </label>
-          {draft !== null && (draft.revision === 0 || post) ? (
+          {savedOpen && view.current ? (
+            <NearbySavedPanel
+              api={view.current.api}
+              onClose={() => setSavedOpen(false)}
+            />
+          ) : draft !== null && (draft.revision === 0 || post) ? (
             <form
               className="grid gap-3"
               onSubmit={(e) => {
                 e.preventDefault();
-                if (draft.text.trim() && byteCount <= 8192)
-                  void save(draft.text);
+                if (
+                  !preparing &&
+                  packed &&
+                  draft.text.trim() &&
+                  byteCount <= 8192
+                )
+                  void save(packed.body);
               }}
             >
-              <label className="grid gap-2 text-sm">
-                {t("nearby.text")}
-                <textarea
-                  autoFocus
-                  disabled={busy}
-                  value={draft.text}
-                  onChange={(e) => setDraft({ ...draft, text: e.target.value })}
-                  maxLength={8192}
-                  rows={7}
-                  className="rounded-md border bg-background p-3"
-                />
-              </label>
+              <ForumEditor
+                api={view.current!.api}
+                draft={draft}
+                disabled={busy || preparing}
+                onChange={setDraft}
+                onBusy={setPreparing}
+                onError={setError}
+              />
               <p className="text-xs text-muted-foreground">
                 {byteCount} / 8192 B
               </p>
@@ -306,14 +347,16 @@ function NearbyContents({ onRetry }: { onRetry: () => void }) {
                 <Button
                   type="button"
                   variant="ghost"
-                  disabled={busy}
+                  disabled={busy || preparing}
                   onClick={() => setDraft(null)}
                 >
                   {t("common.cancel")}
                 </Button>
                 <Button
                   type="submit"
-                  disabled={busy || !draft.text.trim() || byteCount > 8192}
+                  disabled={
+                    busy || preparing || !draft.text.trim() || byteCount > 8192
+                  }
                 >
                   {selected ? t("common.save") : t("nearby.publish")}
                 </Button>
@@ -324,9 +367,11 @@ function NearbyContents({ onRetry }: { onRetry: () => void }) {
               <p dir="auto" className="break-all text-sm font-semibold">
                 {authorName(post)}
               </p>
-              <p dir="auto" className="whitespace-pre-wrap break-words">
-                {selected.body}
-              </p>
+              <ForumBody
+                body={selected.body}
+                images={selected.images}
+                markdown={selected.markdown}
+              />
               {selected.revision !== post.revision && (
                 <p role="status" className="text-sm text-muted-foreground">
                   {t("nearby.stale")}
@@ -343,6 +388,28 @@ function NearbyContents({ onRetry }: { onRetry: () => void }) {
                 >
                   {t("nearby.back")}
                 </Button>
+                <Button
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() =>
+                    void act(async (c) => {
+                      await c.api.bookmark(post.device, post.id);
+                      if (c.current()) setNotice(t("nearby.bookmarked"));
+                    })
+                  }
+                >
+                  {t("nearby.bookmark")}
+                </Button>
+                {post.owned && view.current && (
+                  <NearbyConflictEditor
+                    api={view.current.api}
+                    id={post.id}
+                    onResolved={() => {
+                      setSelected(null);
+                      void view.current?.snapshot();
+                    }}
+                  />
+                )}
                 {post.owned &&
                   (withdraw ? (
                     <>
@@ -368,7 +435,11 @@ function NearbyContents({ onRetry }: { onRetry: () => void }) {
                         disabled={busy}
                         onClick={() =>
                           setDraft({
-                            text: selected.body,
+                            ...unpackForumBody(
+                              selected.body,
+                              selected.images,
+                              selected.markdown,
+                            ),
                             id: selected.post.id,
                             revision: selected.revision,
                           })
@@ -395,6 +466,8 @@ function NearbyContents({ onRetry }: { onRetry: () => void }) {
                   onClick={() =>
                     setDraft({
                       text: "",
+                      markdown: true,
+                      images: [],
                       id: crypto.randomUUID().replace(/-/g, ""),
                       revision: 0,
                     })
@@ -413,6 +486,45 @@ function NearbyContents({ onRetry }: { onRetry: () => void }) {
                   {t("nearby.refresh")}
                 </Button>
               </div>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => {
+                    setNotice("");
+                    setSavedOpen(true);
+                  }}
+                >
+                  {t("nearby.saved")}
+                </Button>
+                <Button
+                  variant="ghost"
+                  disabled={busy || refreshing}
+                  onClick={() => {
+                    if (!clearConfirm) {
+                      setClearConfirm(true);
+                      return;
+                    }
+                    void act(async (c) => {
+                      await c.api.clearCache();
+                      if (c.current()) {
+                        setClearConfirm(false);
+                        await c.snapshot(0);
+                      }
+                    });
+                  }}
+                >
+                  {t(clearConfirm ? "nearby.clearConfirm" : "nearby.clear")}
+                </Button>
+                {clearConfirm && (
+                  <Button
+                    variant="ghost"
+                    onClick={() => setClearConfirm(false)}
+                  >
+                    {t("common.cancel")}
+                  </Button>
+                )}
+              </div>
               {!board.posts.length && !board.more && (
                 <p className="py-4 text-sm text-muted-foreground">
                   {t("nearby.empty")}
@@ -420,7 +532,7 @@ function NearbyContents({ onRetry }: { onRetry: () => void }) {
               )}
               <ul className="divide-y">
                 {board.posts.map((p) => (
-                  <li key={p.device + ":" + p.id}>
+                  <li key={p.author + ":" + p.id} className="flex items-center gap-2">
                     <button
                       type="button"
                       disabled={busy}
@@ -445,6 +557,12 @@ function NearbyContents({ onRetry }: { onRetry: () => void }) {
                             : t("nearby.index")}
                       </span>
                     </button>
+                    {!p.owned && !p.cached && (
+                      <Button variant="outline" disabled={busy} onClick={() => void act(async (c) => {
+                        await c.api.bookmark(p.device, p.id);
+                        if (c.current()) setNotice(t("nearby.bookmarked"));
+                      })}>{t("nearby.bookmark")}</Button>
+                    )}
                   </li>
                 ))}
               </ul>

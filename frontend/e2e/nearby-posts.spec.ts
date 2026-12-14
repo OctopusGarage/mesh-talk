@@ -1,0 +1,180 @@
+import { test, expect } from "./tauri-mock";
+import { enterChatShell } from "./helpers/session";
+import type { NearbyPost } from "../src/lib/api/nearby";
+
+test("publishes Markdown with selected and pasted images and opens its saved copy offline", async ({
+  page,
+  context,
+}) => {
+  await enterChatShell(page);
+  await page.evaluate(() => {
+    const system = (
+      window as unknown as {
+        __TAURI_INTERNALS__: {
+          invoke: (
+            cmd: string,
+            args: Record<string, unknown>,
+          ) => Promise<unknown>;
+        };
+      }
+    ).__TAURI_INTERNALS__;
+    const invoke = system.invoke.bind(system);
+    type Detail = {
+      body: string;
+      images: string[];
+      markdown: boolean;
+      revision: number;
+    };
+    let scope = "off",
+      row: NearbyPost | null = null,
+      detail: Detail | null = null,
+      saved:
+        | ({
+            post: NearbyPost;
+            saved_revision: number;
+            withdrawn: boolean;
+          } & Detail)
+        | null = null;
+    system.invoke = async (cmd, args) => {
+      switch (cmd) {
+        case "nearby_board":
+          return {
+            scope,
+            sharing: scope !== "off",
+            peers: [],
+            more: false,
+            posts: row ? [row] : [],
+          };
+        case "nearby_scope":
+          scope = String(args.scope);
+          return;
+        case "nearby_watch":
+        case "nearby_close":
+          return;
+        case "nearby_write":
+          detail = {
+            body: String(args.body),
+            images: args.images as string[],
+            markdown: args.markdown === true,
+            revision: 1,
+          };
+          row = {
+            id: String(args.id),
+            device: "device_self_0001",
+            author: "acc_self_aaaa1111",
+            owned: true,
+            cached: true,
+            preview: "Image journal",
+            updated: 0,
+            revision: 1,
+          };
+          return;
+        case "nearby_read":
+          return detail;
+        case "nearby_bookmark":
+          if (!detail || !row) throw Error("Missing original");
+          saved = {
+            ...structuredClone(detail),
+            post: { ...row },
+            withdrawn: false,
+            saved_revision: 1,
+          };
+          return;
+        case "nearby_clear_cache":
+          return;
+        case "nearby_favorites":
+          return [saved ? [{ ...saved, body: null, images: [] }] : [], false];
+        case "nearby_favorite":
+          return saved;
+        default:
+          return invoke(cmd, args);
+      }
+    };
+  });
+  const automatic: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().includes("tracker.invalid")) automatic.push(r.url());
+  });
+  await page.getByRole("button", { name: "Nearby posts", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  const scope = dialog.getByRole("combobox");
+  await scope.selectOption("all_eligible");
+  await expect(scope).toHaveValue("all_eligible");
+  await dialog.getByRole("button", { name: "Write a post" }).click();
+  const text = dialog.locator("textarea");
+  await text.fill(
+    "# Image journal\n**Hello**\n![remote](https://tracker.invalid/remote.png)\n",
+  );
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 8;
+    canvas.height = 8;
+    const ctx = canvas.getContext("2d")!;
+    ctx.fillStyle = "blue";
+    ctx.fillRect(0, 0, 8, 8);
+    return canvas.toDataURL("image/png").split(",")[1];
+  });
+  await dialog
+    .locator("input[type=file]")
+    .setInputFiles({
+      name: "blue.png",
+      mimeType: "image/png",
+      buffer: Buffer.from(png, "base64"),
+    });
+  await expect(text).toHaveValue(/!\[blue\.png\]\(mesh-image:[a-f0-9]{64}\)/);
+  await text.evaluate(async (field) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 12;
+    canvas.height = 6;
+    const ctx = canvas.getContext("2d")!;
+    ctx.fillStyle = "red";
+    ctx.fillRect(0, 0, 12, 6);
+    const blob = await new Promise<Blob>((r) =>
+      canvas.toBlob((b) => r(b!), "image/png"),
+    );
+    const data = new DataTransfer();
+    data.items.add(new File([blob], "red.png", { type: "image/png" }));
+    const input = field as HTMLTextAreaElement;
+    input.setSelectionRange(input.value.length, input.value.length);
+    input.dispatchEvent(
+      new ClipboardEvent("paste", {
+        clipboardData: data,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  await expect(text).toHaveValue(/!\[red\.png\]\(mesh-image:[a-f0-9]{64}\)/);
+  await dialog.getByRole("button", { name: "Publish", exact: true }).click();
+  await dialog.getByRole("button", { name: /Image journal/ }).click();
+  await expect(
+    dialog.getByRole("heading", { name: "Image journal" }),
+  ).toBeVisible();
+  await expect(dialog.locator("strong", { hasText: "Hello" })).toBeVisible();
+  for (const name of ["blue.png", "red.png"]) {
+    const image = dialog.getByRole("img", { name });
+    await expect(image).toHaveAttribute("src", /^data:image\/jpeg;base64,/);
+    await expect
+      .poll(() => image.evaluate((el) => (el as HTMLImageElement).naturalWidth))
+      .toBeGreaterThan(0);
+  }
+  await dialog.getByRole("button", { name: "Save post", exact: true }).click();
+  await expect(dialog.getByText("Post added to saved posts")).toBeVisible();
+  await dialog.getByRole("button", { name: "Back to posts" }).click();
+  await dialog
+    .getByRole("button", { name: "Clear browsing cache", exact: true })
+    .click();
+  await dialog
+    .getByRole("button", { name: "Clear browsing cache and keep saved posts?" })
+    .click();
+  await context.setOffline(true);
+  await dialog
+    .getByRole("button", { name: "Saved posts", exact: true })
+    .click();
+  await dialog.getByRole("button", { name: /Image journal/ }).click();
+  await expect(
+    dialog.getByRole("heading", { name: "Image journal" }),
+  ).toBeVisible();
+  await expect(dialog.getByRole("img", { name: "red.png" })).toBeVisible();
+  expect(automatic).toEqual([]);
+});

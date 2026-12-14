@@ -36,9 +36,21 @@ For different networks, read [Connect across networks](routed-networks.md). For 
 
 ## Read nearby posts
 
-Choose **Nearby Posts** in the sidebar to browse posts from compatible devices on your current LAN. Use the sharing control to make your own published posts available to nearby readers. Sharing follows your device when you change networks. You can write while offline and enable sharing later. Pausing sharing preserves your posts.
+Open **Nearby Posts** in the sidebar. Write offline, use Markdown and add
+images by pasting, dropping or choosing a file. Preview the post before
+publishing. Set the sharing scope separately on each device. The LAN scope
+follows the current physical network. **All permitted reachable networks**
+also admits eligible authenticated routed peers. Pausing sharing keeps your
+originals. Authorized devices of your account can edit synchronized posts.
+If two devices edited independently, review the competing versions and save
+a merged version.
 
-Open a post to cache its text for offline reading. Refresh to check for edits or withdrawals. If you only saw the preview, the author must be reachable to download the full text. Your device never offers another person's cached post. Edit or withdraw your own posts on the device that published them.
+Open a post to download the verified text and embedded images. **Save post**
+keeps a private offline copy under **Saved posts**. A pending save still
+needs content from a reachable author device. Updates replace the complete
+saved version when available. If the author withdraws it, a completed saved
+copy remains marked as withdrawn. **Clear browsing cache** removes ordinary
+copies and preserves favorites. Remove a saved post separately to release it.
 
 ## Further reference
 
