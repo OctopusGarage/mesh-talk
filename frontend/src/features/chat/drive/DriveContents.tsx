@@ -13,6 +13,10 @@ import {
   ChevronLeft,
   ChevronRight,
   HardDrive,
+  Send,
+  Download,
+  UsersRound,
+  CircleCheck,
   Search,
   FilePlus2,
   FolderPlus,
@@ -284,8 +288,15 @@ export default function Contents({
           group: kind === "group",
           target,
         });
+        if (!mounted.current) return;
         edit(undefined);
-        notify(t("meshDrive.queued"));
+        notify(
+          t("meshDrive.queued", {
+            file: item?.name,
+            recipient:
+              targets.find((choice) => choice.id === value)?.label ?? target,
+          }),
+        );
         return;
       }
       let path: string | null = null;
@@ -353,15 +364,25 @@ export default function Contents({
       if (!mounted.current) return;
       if (op === "move") move(undefined);
       reset();
-      if (op === "export" || op === "save" || op === "pin")
-        notify(t("meshDrive.saved"));
-      else setOffset(0);
+      if (op !== "export" && op !== "save" && op !== "pin") setOffset(0);
+      if (op === "grant")
+        notify(
+          t("meshDrive.grantDone", {
+            recipient:
+              targets.find((target) => target.id === value)?.label ??
+              value.split("/")[1],
+          }),
+        );
+      else if (op === "import" && !archive) notify(t("meshDrive.importDone"));
+      else if (op === "export") notify(t("meshDrive.exportDone", { path }));
+      else if (op === "save" || op === "pin") notify(t("meshDrive.saved"));
     } catch (e) {
       fail(errorMessage(e));
     } finally {
       working(false);
     }
   }
+  const choosingRecipient = editor === "send" || editor === "grant";
   const targets = [
     ...(ownAccount
       ? [{ id: "account/" + ownAccount, label: t("meshDrive.linked") }]
@@ -427,22 +448,60 @@ export default function Contents({
       <DialogHeader className="shrink-0 border-b py-4 pl-5 pr-12">
         <DialogTitle className="flex items-center gap-2">
           <HardDrive size={19} className="text-primary" />
-          {t("meshDrive.title")}
+          {t(
+            editor === "send"
+              ? "meshDrive.send"
+              : editor === "grant"
+                ? "meshDrive.grant"
+                : "meshDrive.title",
+          )}
         </DialogTitle>
-        <DialogDescription>
-          {remote
-            ? t("meshDrive.incoming")
-            : archive
-              ? t("meshDrive.archive")
-              : trash
-                ? t("meshDrive.bin")
-                : [t("meshDrive.local"), page && humanSize(page.bytes)]
-                    .filter(Boolean)
-                    .join(" · ")}
+        <DialogDescription className="break-words">
+          {choosingRecipient
+            ? selected?.name
+            : remote
+              ? t("meshDrive.incoming")
+              : archive
+                ? t("meshDrive.archive")
+                : trash
+                  ? t("meshDrive.bin")
+                  : [
+                      t("meshDrive.local"),
+                      page && humanSize(page.bytes).replace(/ /g, "\u00a0"),
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
         </DialogDescription>
       </DialogHeader>
       <div className="min-h-0 overflow-y-auto overscroll-contain px-4 py-3 sm:px-5">
-        <fieldset disabled={busy} className="grid min-w-0 gap-3">
+        {error && (
+          <p
+            role="alert"
+            className="mb-3 break-words rounded-md border px-3 py-2 text-sm text-destructive"
+          >
+            {error}
+          </p>
+        )}
+        {notice && (
+          <p
+            role="status"
+            className="mb-3 flex items-start gap-2 rounded-md border bg-muted/40 px-3 py-2 text-sm"
+          >
+            <CircleCheck size={16} className="mt-0.5 shrink-0 text-primary" />
+            <span className="min-w-0 break-words">{notice}</span>
+          </p>
+        )}
+        {(busy || placing) && (
+          <p role="status" className="mb-2 text-sm text-muted-foreground">
+            {t("meshDrive.loading")}
+          </p>
+        )}
+        <fieldset
+          disabled={busy}
+          data-recipient-step={choosingRecipient || undefined}
+          className="grid min-w-0 gap-3 data-[recipient-step]:[&>:not(form)]:hidden"
+        >
+          {" "}
           <div className="flex flex-wrap items-center gap-1 border-b pb-3">
             <Button
               size="sm"
@@ -723,10 +782,34 @@ export default function Contents({
             {!page?.entries.length && (
               <div className="grid min-h-32 place-content-center justify-items-center gap-2 text-sm text-muted-foreground">
                 {page && !error && <Folder size={24} aria-hidden="true" />}
-                {error ? "" : t(page ? "meshDrive.empty" : "meshDrive.loading")}
+                {error
+                  ? ""
+                  : t(
+                      !page
+                        ? "meshDrive.loading"
+                        : !remote &&
+                            !archive &&
+                            !trash &&
+                            !query &&
+                            !moving &&
+                            !offset
+                          ? "meshDrive.emptyStart"
+                          : "meshDrive.empty",
+                    )}
               </div>
             )}
           </div>
+          {!selected &&
+            !editor &&
+            !moving &&
+            !remote &&
+            !trash &&
+            !archive &&
+            page?.entries.some((entry) => !entry.folder) && (
+              <p className="text-xs text-muted-foreground">
+                {t("meshDrive.selectFile")}
+              </p>
+            )}
           {(offset > 0 || page?.more) && (
             <div className="flex justify-center gap-2">
               <Button
@@ -810,22 +893,25 @@ export default function Contents({
                     </Button>
                   ) : (
                     <>
+                      <Button size="sm" onClick={() => begin("send")}>
+                        <Send />
+                        {t("meshDrive.send")}
+                      </Button>
                       <Button
                         size="sm"
                         variant="outline"
                         onClick={() => begin("grant")}
                       >
+                        <UsersRound />
                         {t("meshDrive.grant")}
-                      </Button>
-                      <Button size="sm" onClick={() => void run("export")}>
-                        {t("meshDrive.export")}
                       </Button>
                       <Button
                         size="sm"
                         variant="outline"
-                        onClick={() => begin("send")}
+                        onClick={() => void run("export")}
                       >
-                        {t("meshDrive.send")}
+                        <Download />
+                        {t("meshDrive.export")}
                       </Button>
                     </>
                   )}
@@ -966,12 +1052,23 @@ export default function Contents({
           )}
           {editor && editor !== "access" && editor !== "versions" && (
             <form
-              className="flex flex-wrap items-center gap-2"
+              className="flex flex-wrap items-end gap-2"
               onSubmit={(e) => {
                 e.preventDefault();
                 void run(editor);
               }}
             >
+              {(editor === "grant" || editor === "send") && (
+                <div className="grid w-full min-w-0 gap-1">
+                  <p className="text-sm text-muted-foreground">
+                    {t(
+                      editor === "grant"
+                        ? "meshDrive.grantHint"
+                        : "meshDrive.sendHint",
+                    )}
+                  </p>
+                </div>
+              )}
               {editor === "purge" ? (
                 <span className="max-w-full truncate">
                   {t("meshDrive.confirm")} {selected?.name}
@@ -1003,31 +1100,35 @@ export default function Contents({
                     ))}
                 </select>
               ) : editor === "send" || editor === "grant" ? (
-                <select
-                  required
-                  className="h-9 min-w-0 flex-1 rounded-md border bg-background px-2"
-                  aria-label={t("meshDrive." + editor)}
-                  value={value}
-                  onChange={(e) => setValue(e.target.value)}
-                >
-                  <option value="">{t("meshDrive.choose")}</option>
-                  {targets
-                    .filter((a) =>
-                      editor === "send"
-                        ? a.id !== "account/" + ownAccount
-                        : a.id.startsWith("account/") ||
-                          channels.some(
-                            (c) =>
-                              c.owner_account_id &&
-                              a.id === "group/" + c.channel_id,
-                          ),
-                    )
-                    .map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.label} · {a.id.slice(-6)}
-                      </option>
-                    ))}
-                </select>
+                <label className="grid min-w-36 flex-1 gap-1 text-xs text-muted-foreground">
+                  {t("meshDrive.choose")}
+                  <select
+                    autoFocus
+                    required
+                    className="h-9 min-w-0 w-full rounded-md border bg-background px-2 text-sm text-foreground"
+                    aria-label={t("meshDrive." + editor)}
+                    value={value}
+                    onChange={(e) => setValue(e.target.value)}
+                  >
+                    <option value="">{t("meshDrive.choose")}</option>
+                    {targets
+                      .filter((a) =>
+                        editor === "send"
+                          ? a.id !== "account/" + ownAccount
+                          : a.id.startsWith("account/") ||
+                            channels.some(
+                              (c) =>
+                                c.owner_account_id &&
+                                a.id === "group/" + c.channel_id,
+                            ),
+                      )
+                      .map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.label} · {a.id.slice(-6)}
+                        </option>
+                      ))}
+                  </select>
+                </label>
               ) : (
                 <Input
                   className="min-w-0 flex-1"
@@ -1038,26 +1139,30 @@ export default function Contents({
                 />
               )}
               {editor === "grant" && (
-                <select
-                  className="h-9 rounded-md border bg-background px-2"
-                  aria-label={t("meshDrive.duration")}
-                  value={days}
-                  onChange={(e) => setDays(Number(e.target.value))}
-                >
-                  {[1, 7, 30, 90, 365].map((n) => (
-                    <option key={n} value={n}>
-                      {new Intl.NumberFormat(i18n.language, {
-                        style: "unit",
-                        unit: "day",
-                        unitDisplay: "long",
-                      }).format(n)}
-                    </option>
-                  ))}
-                </select>
+                <label className="grid gap-1 text-xs text-muted-foreground">
+                  {t("meshDrive.duration")}
+                  <select
+                    className="h-9 rounded-md border bg-background px-2 text-sm text-foreground"
+                    aria-label={t("meshDrive.duration")}
+                    value={days}
+                    onChange={(e) => setDays(Number(e.target.value))}
+                  >
+                    {[1, 7, 30, 90, 365].map((n) => (
+                      <option key={n} value={n}>
+                        {new Intl.NumberFormat(i18n.language, {
+                          style: "unit",
+                          unit: "day",
+                          unitDisplay: "long",
+                        }).format(n)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
               )}
               <Button
                 size="sm"
                 type="submit"
+                disabled={(editor === "grant" || editor === "send") && !value}
                 variant={editor === "purge" ? "destructive" : "default"}
               >
                 {t("meshDrive." + editor)}
@@ -1072,7 +1177,7 @@ export default function Contents({
               </Button>
             </form>
           )}
-          {!moving && !remote && !archive && (
+          {!choosingRecipient && !moving && !remote && !archive && (
             <details className="border-t pt-2">
               <summary className="flex w-fit cursor-pointer list-none items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring">
                 <SlidersHorizontal size={15} />
@@ -1152,16 +1257,6 @@ export default function Contents({
             </details>
           )}
         </fieldset>
-        {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
-        )}
-        {(busy || placing || notice) && (
-          <p role="status" className="text-sm">
-            {busy || placing ? t("meshDrive.loading") : notice}
-          </p>
-        )}
       </div>
     </DialogContent>
   );

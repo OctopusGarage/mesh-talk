@@ -111,8 +111,35 @@ test("Drive isolates library listings and resumes a local object from its receip
   await dialog.getByText("private.pdf").click();
   const more = dialog.locator("summary").filter({ hasText: "More actions" });
   await expect(
-    dialog.getByRole("button", { name: "Share", exact: true }),
+    dialog.getByRole("button", { name: "Grant online access", exact: true }),
   ).toBeVisible();
+  await dialog
+    .getByRole("button", { name: "Send to chat", exact: true })
+    .click();
+  await expect(
+    dialog.getByText(
+      "An independent attachment will appear in the selected chat.",
+    ),
+  ).toBeVisible();
+  await expect(
+    dialog.getByRole("button", { name: "Send to chat", exact: true }),
+  ).toBeDisabled();
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  const grant = dialog.getByRole("button", {
+    name: "Grant online access",
+    exact: true,
+  });
+  await grant.click();
+  const recipient = dialog.getByRole("combobox", {
+    name: "Grant online access",
+  });
+  await expect(recipient).toBeFocused();
+  await recipient.selectOption({ index: 1 });
+  await grant.click();
+  await expect(
+    dialog.getByRole("status").filter({ hasText: "under Shared with me" }),
+  ).toBeVisible();
+  await dialog.getByText("private.pdf").click();
   await more.focus();
   await page.keyboard.press("Enter");
   await dialog.getByRole("button", { name: "Resume from replicas" }).click();

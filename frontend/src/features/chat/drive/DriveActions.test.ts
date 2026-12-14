@@ -249,7 +249,9 @@ it("honors canceled file pickers and sends explicit file and directory paths", a
   expect(bridge.save).toHaveBeenCalledWith({ defaultPath: file.name });
   await click("export");
   local("export", { ...ref, path: "/out" });
-  expect(document.body.textContent).toContain(key("saved"));
+  expect(document.body.textContent).toContain(
+    i18n.t("meshDrive.exportDone", { path: "/out" }),
+  );
 });
 it("keeps grant revocation, trash, restore and confirmed permanent deletion distinct", async () => {
   await pick();
@@ -286,7 +288,12 @@ it("sends an independent group copy and never offers the local account as a reci
     group: true,
     target: group,
   });
-  expect(document.body.textContent).toContain(key("queued"));
+  expect(document.body.textContent).toContain(
+    i18n.t("meshDrive.queued", {
+      file: file.name,
+      recipient: i18n.t("meshDrive.group") + " · Design",
+    }),
+  );
   await click("grant");
   await change("grant", "group/" + group);
   await click("grant");

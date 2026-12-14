@@ -4,7 +4,7 @@
 
 Open **My drive** from the chat sidebar. Import copies a regular file or a folder of up to 256 entries and 32 levels into the
 current device's account profile. Keep an independent backup. The regular chat recovery archive excludes these files. Use a separate drive backup. Removing a chat or clearing
-WebView storage does not change the collection. **Save a copy** needs a new
+WebView storage does not change the collection. **Export to device** needs a new
 destination. Existing files are never overwritten. Empty folders before
 trashing them, including items pending permanent removal. Restore can fail if
 the original name is taken.
@@ -71,9 +71,9 @@ reclamation. The personal byte count includes trash and historical bodies.
 
 ## Sharing
 
-**Send a copy** queues an ordinary independent encrypted chat attachment.
+**Send to chat** queues an ordinary independent encrypted chat attachment.
 It follows [attachment delivery](attachment-transfer.md) and cannot be
-withdrawn by changing drive permissions. **Share** gives a
+withdrawn by changing drive permissions. **Grant online access** gives a
 contact account or current account group access to a file on this device for 1, 7, 30, 90 or 365 days. The default is 7 days.
 Choose a source device in **Shared with me**. Its owner must be online.
 On a contact device, select a group to restrict the list to that group's grants.
