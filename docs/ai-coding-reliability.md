@@ -2480,6 +2480,11 @@ retain actual shell invocation, foreign-focus rejection, document-level release
 and observer retirement; hosted native evaluation supplies the real WebView
 acceptance. Every emitted named key must also be accepted by its platform owner.
 
+Keep open contact confirmations with the session that owns the action. A roster
+refresh can unmount a row when its contact moves between offline and visible
+sections. The [contact deletion scenario](../frontend/e2e/delete-contacts.spec.ts)
+waits for the original row to detach before checking the pending confirmation.
+
 A dismissed modal may still own its closing focus scope. Before reopening a
 confirmation or moving to another modal, wait for its trigger to regain focus as
 well as for the old content and rendered closing modal surfaces to leave the DOM. A closing overlay

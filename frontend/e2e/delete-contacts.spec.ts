@@ -120,7 +120,25 @@ test("coming online during confirmation still allows personal deletion", async (
   await login(page);
   await expandOfflineContacts(page);
   await confirmCarol(page);
+  const originalRow = await page
+    .getByTestId(`conversation-row-${carol}`)
+    .elementHandle();
   await setCarolOnline(page);
+  await page.evaluate(async () => {
+    const authPath = "/src/store/auth.ts";
+    const eventPath = "/src/lib/syncInvalidation.ts";
+    const { useAuth } = await import(/* @vite-ignore */ authPath);
+    const { notifySyncInvalidation } = await import(
+      /* @vite-ignore */ eventPath
+    );
+    notifySyncInvalidation({
+      owner: useAuth.getState().user.id,
+      kind: "roster",
+    });
+  });
+  await expect
+    .poll(() => originalRow!.evaluate((row) => row.isConnected))
+    .toBe(false);
   await expect(page.getByTestId("delete-contact-confirm")).toBeEnabled();
   await expect(page.getByTestId("delete-contact-history")).not.toBeChecked();
   await page.getByTestId("delete-contact-cancel").click();
