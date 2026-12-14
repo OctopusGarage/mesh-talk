@@ -160,6 +160,19 @@ For a home LAN gateway, choose a stable hostname that the phone can resolve
 on Wi-Fi. A multicast DNS name such as `desktop.local` requires both devices
 to be on a network that forwards local multicast. Configure the reverse proxy
 with a certificate trusted by the phone and valid for that exact hostname.
+For an unmanaged phone, prefer a real domain with local DNS pointing to the
+LAN address and a publicly trusted certificate. [DNS validation](https://letsencrypt.org/docs/challenge-types/#dns-01-challenge)
+can verify domain control while keeping the gateway on the LAN.
+
+On a managed LAN, an administrator can provision a private CA and issue
+separate server certificates for the desktop and the post office. Each
+certificate must cover the hostname the phone uses. Never put a CA private
+key in an invitation or install a root received from an unverified source.
+A QR invitation only links a device. It cannot install trust. For a manually
+installed root on iPhone or iPad, follow [Apple’s certificate trust instructions](https://support.apple.com/en-us/102390).
+On Android, check the [device certificate settings](https://support.google.com/pixelphone/answer/2844832)
+and verify access in the browser you will use.
+
 Open the gateway's HTTPS origin on the phone to check DNS and certificate
 trust; an HTTP response from the gateway confirms the connection. Return to
 the PWA, allow local network access if the browser prompts, and use a fresh

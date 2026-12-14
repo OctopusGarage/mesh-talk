@@ -15,6 +15,7 @@ import {
 
 export async function buildPublicSite({
   root = repositoryRoot,
+  pwaDev = false,
   out,
   url = "https://octopusgarage.github.io/mesh-talk/",
 } = {}) {
@@ -48,6 +49,19 @@ export async function buildPublicSite({
       ),
   });
   const pwa = join(destination, "pwa");
+  // Label only development builds, before computing the offline shell revision.
+  if (pwaDev) {
+    const index = join(pwa, "index.html");
+    const html = await readFile(index, "utf8");
+    if (!html.includes("<!--pwa-channel-->")) throw Error("Missing PWA channel marker");
+    await writeFile(index, html
+      .replace("<!--pwa-channel-->", '<span id="dev-badge" data-zh="开发版">DEV</span>')
+      .replace("<title>Mesh Talk</title>", "<title>Mesh Talk Dev</title>"));
+    const manifest = join(pwa, "manifest.webmanifest");
+    const data = JSON.parse(await readFile(manifest, "utf8"));
+    data.name = data.short_name = "Mesh Talk Dev";
+    await writeFile(manifest, JSON.stringify(data, null, 2) + "\n");
+  }
   const hash = createHash("sha256");
   for (const name of (await readdir(join(source, "pwa"))).sort()) {
     hash.update(name).update(await readFile(join(pwa, name)));
@@ -148,10 +162,11 @@ if (
       (!args[urlIndex + 1] || args[urlIndex + 1].startsWith("--")))
   )
     throw Error(
-      "Usage: node tools/help/build-site.mjs --out <directory> [--url <https-directory-url>]",
+      "Usage: node tools/help/build-site.mjs --out <directory> [--url <https-directory-url>] [--pwa-dev]",
     );
   await buildPublicSite({
     out: args[outIndex + 1],
+    pwaDev: args.includes("--pwa-dev"),
     url: urlIndex >= 0 ? args[urlIndex + 1] : undefined,
   });
 }

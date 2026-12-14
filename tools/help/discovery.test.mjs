@@ -193,3 +193,21 @@ test("public site builds share the manual and honor a custom project subpath", a
   }
   await assert.rejects(access(join(out, "market")));
 });
+
+test("the PWA development label follows the build and changes its offline revision", async (t) => {
+  const { buildPublicSite } = await import("./build-site.mjs");
+  const out = await mkdtemp(join(tmpdir(), "mesh-pwa-channel-"));
+  t.after(() => rm(out, { recursive: true, force: true }));
+  const asset = (file) => readFile(join(out, "pwa", file), "utf8");
+  await buildPublicSite({ out });
+  const worker = await asset("sw.js");
+  const original = JSON.parse(await asset("manifest.webmanifest"));
+  assert.doesNotMatch(await asset("index.html"), /id="dev-badge"/);
+  assert.equal(original.name, "Mesh Talk");
+  await buildPublicSite({ out, pwaDev: true });
+  const dev = JSON.parse(await asset("manifest.webmanifest"));
+  assert.equal(dev.id, original.id);
+  assert.equal(dev.short_name, "Mesh Talk Dev");
+  assert.match(await asset("index.html"), /id="dev-badge" data-zh="开发版">DEV/);
+  assert.notEqual(await asset("sw.js"), worker);
+});

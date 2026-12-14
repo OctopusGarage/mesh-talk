@@ -103,6 +103,16 @@ header {
   gap: 6px;
   background: var(--paper);
 }
+#dev-badge {
+  flex: none;
+  border-radius: 6px;
+  background: #fff0c9;
+  color: #754200;
+  padding: 3px 6px;
+  font-size: 0.75rem;
+  font-weight: 650;
+  letter-spacing: 0;
+}
 header img {
   border-radius: 10px;
   margin: 0 5px;

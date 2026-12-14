@@ -147,13 +147,15 @@ The personal feed helps people share updates with selected contacts. The [forum]
 covers phone enrollment through a same-account node, two-way text DMs, offline
 queueing and optional post-office custody. See the [pairing steps](help/topics/link-devices.md#pair-a-phone-with-the-browser-gateway-preview)
 and [public office setup](post-office-federation.md). The development PWA and
-its public office have separate origins and identities. Verify the installed
-macOS Safari app in its default configuration before promoting the Pages build.
+its public office have separate origins and identities. Use `make pwa-dev-deploy`
+for the Cloudflare development site. Its build labels the app **DEV** or **开发版**
+and the install manifest **Mesh Talk Dev**. Keep the existing development origin
+stable. Verify the installed Safari app in its default configuration before release.
 
-Host the installable shell on GitHub Pages at `/mesh-talk/pwa/`. Cache it for
-offline launch and keep the app origin stable across gateway changes. Review
-who can publish under that origin before storing device keys there: browser
-storage isolation applies to the entire origin.
+Publish the installable shell at `/mesh-talk/pwa/` on a stable HTTPS origin per
+channel. Switching origins requires separate enrollment. A hosting provider
+does not determine the channel or the messaging route. Cache the shell for
+offline launch and review who can publish scripts on the entire origin.
 
 ### Device identity and HTTPS access
 

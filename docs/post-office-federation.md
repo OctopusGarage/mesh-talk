@@ -440,7 +440,7 @@ the destination device. Public forwarding is explicit in the mobile UI.
 | `NODE_SIGNING_PKCS8` | Hex `pkcs8` from the private office key file |
 | `ADMIN_TOKEN_HASH` | Lowercase SHA-256 of the complete UTF-8 header value `Bearer <random-secret>`. Generate at least 32 random bytes for the secret. |
 | `ACCOUNT_KEYS` | Comma-separated lowercase account signing public keys from approved grants |
-| `PWA_ORIGIN` | Exact origin hosting the PWA, normally `https://octopusgarage.github.io` |
+| `PWA_ORIGIN` | Exact trusted PWA origin for this channel, independent of the post-office host |
 
 On the public office, authorize the phone by POSTing the grant JSON to
 `/v1/grant` with the operator's bearer authorization header. This checks the
