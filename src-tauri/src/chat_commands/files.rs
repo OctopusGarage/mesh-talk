@@ -938,15 +938,21 @@ pub(crate) fn cleanup_pasted_file<R: tauri::Runtime>(app: &tauri::AppHandle<R>, 
     let Ok(cache) = app.path().app_cache_dir() else {
         return;
     };
+    cleanup_pasted_file_in_cache(&cache, std::path::Path::new(path));
+}
+
+fn cleanup_pasted_file_in_cache(cache: &std::path::Path, source: &std::path::Path) {
     let root = cache.join("pasted");
-    let source = std::path::Path::new(path);
     let Some(parent) = source.parent() else {
         return;
     };
-    if parent.parent() != Some(root.as_path()) {
+    if parent.parent() != Some(root.as_path())
+        || !root.symlink_metadata().is_ok_and(|m| m.is_dir())
+        || !parent.symlink_metadata().is_ok_and(|m| m.is_dir())
+    {
         return;
     }
-    // Only our isolated staging dirs have the timestamp-random name.
+    // Paste and Photos batches use timestamp-random and media-random names.
     if !parent
         .file_name()
         .and_then(|n| n.to_str())
@@ -1596,6 +1602,30 @@ mod tests {
         );
         assert!(camera_video_extension(b"").is_err());
         assert!(camera_video_extension(b"not a recording").is_err());
+    }
+
+    #[test]
+    fn late_media_cleanup_removes_only_unhanded_files_then_the_empty_batch() {
+        let cache = tempfile::tempdir().unwrap();
+        let dir = cache.path().join("pasted/media-session");
+        std::fs::create_dir_all(&dir).unwrap();
+        let photo = dir.join("a.jpg");
+        let video = dir.join("b.mov");
+        std::fs::write(&photo, b"photo").unwrap();
+        std::fs::write(&video, b"video").unwrap();
+        cleanup_pasted_file_in_cache(cache.path(), &photo);
+        assert!(!photo.exists());
+        assert_eq!(std::fs::read(&video).unwrap(), b"video");
+        cleanup_pasted_file_in_cache(cache.path(), &video);
+        assert!(!dir.exists());
+        #[cfg(unix)]
+        {
+            let outside = tempfile::tempdir().unwrap();
+            std::fs::write(outside.path().join("a.jpg"), b"keep").unwrap();
+            std::os::unix::fs::symlink(outside.path(), &dir).unwrap();
+            cleanup_pasted_file_in_cache(cache.path(), &photo);
+            assert!(photo.exists());
+        }
     }
 
     #[test]

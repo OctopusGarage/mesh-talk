@@ -158,6 +158,17 @@ evidence.
 AI_EVAL_COMMAND='<non-interactive model command>' node scripts/ai-eval.mjs --suite docs/evals/attachment-transfer-ai-eval-suite.json --report target/ai-eval/attachment-transfer-report.json
 ```
 
+For Mac photo selection, run the source review above with `--case MT-ATTACH-008`.
+From the repository root on macOS, run the hidden AppKit fixture separately.
+Set `MT_PICKER_SNAPSHOTS=1` on the executable for synthetic light and dark
+captures under `tmp/`. Review them with the [UI rubric](prompts/ui-ux-review.md).
+
+```bash
+mkdir -p tmp
+xcrun clang -fobjc-arc -fblocks -Wno-deprecated-declarations src-tauri/macos/MediaPickerTests.m -framework Cocoa -framework AVFoundation -framework Photos -framework PhotosUI -framework ImageIO -o tmp/picker-tests
+tmp/picker-tests
+```
+
 ## Group reception
 
 The [group reception suite](group-reception-ai-eval-suite.json) reviews causal

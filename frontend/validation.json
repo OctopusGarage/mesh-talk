@@ -3137,7 +3137,7 @@
         ]
       },
       "escalation": [
-        "On macOS verify both entry points, local fallback, ordered media batches and cancellation during USB import or iCloud retrieval.",
+        "On macOS verify both entry points, local fallback, ordered media batches and cancellation during recent selection or iCloud retrieval.",
         "Run e2e/camera-capture.spec.ts and inspect wide and compact dialog captures. Verify microphone permission, recorded video playback, camera permission, device switching, track release and lock/logout in packaged desktop apps; browser mocks cannot certify OS permission behavior."
       ]
     },

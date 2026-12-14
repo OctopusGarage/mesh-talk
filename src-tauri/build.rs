@@ -7,7 +7,7 @@ fn main() {
             .flag("-fobjc-arc")
             .flag("-fblocks")
             .compile("mesh_media_picker");
-        for framework in ["ImageCaptureCore", "Photos", "ImageIO", "AVFoundation"] {
+        for framework in ["Photos", "ImageIO", "AVFoundation"] {
             println!("cargo:rustc-link-lib=framework={framework}");
         }
         // PhotosUI is optional on older deployment targets.

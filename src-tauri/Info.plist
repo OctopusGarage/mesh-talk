@@ -9,6 +9,6 @@
     <key>NSMicrophoneUsageDescription</key>
     <string>Mesh-Talk needs microphone access for voice and video calls.</string>
     <key>NSPhotoLibraryUsageDescription</key>
-    <string>Choose photos and videos to send in the current chat.</string>
+    <string>Show your most recent photos and videos in the chat picker. Only items you select are copied for sending.</string>
 </dict>
 </plist>
