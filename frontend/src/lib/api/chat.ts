@@ -866,6 +866,7 @@ export const chat = {
   searchContext: (owner: string, reference: SearchReference) =>
     invoke<SearchContext>("owner_search_context", { owner, reference }),
   search: (query: string) => invoke<SearchHitInfo[]>("search", { query }),
+  startPhoneLinking: () => invokeSensitive<string>("start_phone_linking", {}),
   startLinking: (syncAll = false) =>
     invokeSensitive<string>("start_linking", { syncAll }),
   stopLinking: () => invoke<void>("stop_linking"),

@@ -604,6 +604,7 @@ pub struct RuntimeEvents {
 /// A running node plus the background tasks that drive it. Use [`Self::stop`]
 /// before reopening its stores. Drop only requests best-effort cancellation.
 pub struct NodeRuntime {
+    pub(crate) phone_link: Option<crate::browser_gateway::PhoneLink>,
     node: Arc<Node>,
     roster: Arc<Mutex<Roster>>,
     /// Durable directory of last-seen peer display names. Outlives the live roster (which
@@ -1222,6 +1223,7 @@ impl NodeRuntime {
                 display_name: Mutex::new(current_name.to_string()),
                 participant,
                 account_path: dir.join("account.keystore"),
+                phone_link: None,
                 password: password.to_string(),
             })
         });

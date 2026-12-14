@@ -29,6 +29,7 @@
     clippy::manual_flatten
 )]
 
+pub mod browser_gateway;
 pub mod channel;
 pub mod discovery;
 pub mod dm;

@@ -1162,6 +1162,9 @@
     "copyAllText": "Copiar todo o texto"
   },
   "linkDevice": {
+    "phone": "Vincular celular",
+    "phoneTarget": "Abrir uma conversa ao vincular (opcional)",
+    "scanPhone": "Escaneie com a câmera em até dois minutos. Confira o endereço do computador e confirme o vínculo. Não compartilhe o código.",
     "syncTitle": "Sincronização neste dispositivo",
     "historySync": "Histórico de mensagens",
     "historySyncDescription": "Compartilhe mensagens, rascunhos, estado de leitura e informações de arquivos disponíveis entre dispositivos vinculados.",

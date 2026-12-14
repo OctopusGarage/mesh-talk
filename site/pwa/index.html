@@ -4,191 +4,249 @@
     <meta charset="utf-8" />
     <meta
       name="viewport"
-      content="width=device-width, initial-scale=1, viewport-fit=cover"
+      content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content"
     />
-    <meta name="theme-color" content="#183c38" />
+    <meta name="theme-color" content="#f6f9f8" />
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="apple-touch-icon" href="./icon-192.png" />
     <title>Mesh Talk</title>
-    <style>
-      :root {
-        font:
-          100%/1.6 system-ui,
-          sans-serif;
-        color: #173833;
-        background: #f4f7f5;
-      }
-      @media (display-mode: standalone) {
-        .install-before-link {
-          display: none;
-        }
-      }
-      [hidden] {
-        display: none !important;
-      }
-      * {
-        box-sizing: border-box;
-      }
-      body {
-        margin: 0;
-      }
-      main {
-        max-width: 34rem;
-        margin: 0 auto;
-        padding: max(1.25rem, env(safe-area-inset-top))
-          max(1rem, env(safe-area-inset-right))
-          max(2rem, env(safe-area-inset-bottom))
-          max(1rem, env(safe-area-inset-left));
-      }
-      form,
-      details {
-        margin: 1.1rem 0;
-      }
-      input,
-      textarea {
-        display: block;
-        width: 100%;
-        font: inherit;
-        margin: 0.4rem 0;
-        border: 1px solid #a7beb8;
-        border-radius: 0.5rem;
-        padding: 0.55rem 0.7rem;
-        background: white;
-        color: inherit;
-      }
-      button,
-      summary {
-        font: inherit;
-        min-height: 44px;
-        touch-action: manipulation;
-        cursor: pointer;
-      }
-      button {
-        border: 1px solid #24554d;
-        border-radius: 0.55rem;
-        padding: 0.45rem 0.85rem;
-        background: #24554d;
-        color: white;
-        margin: 0.25rem 0.25rem 0.25rem 0;
-      }
-      button:disabled {
-        opacity: 0.6;
-        cursor: wait;
-      }
-      button:active {
-        background: #173833;
-      }
-      code,
-      p,
-      li {
-        overflow-wrap: anywhere;
-      }
-      #reply-list {
-        list-style: none;
-        padding: 0;
-        margin: 0.75rem 0;
-        display: grid;
-        gap: 0.5rem;
-      }
-      #reply-list li {
-        background: white;
-        border: 1px solid #c9d7d2;
-        border-radius: 0.65rem;
-        padding: 0.5rem 0.75rem;
-        max-width: 92%;
-      }
-      #reply-list li.own {
-        justify-self: end;
-        background: #e3f1eb;
-      }
-      #reply-list small,
-      #reply-list span {
-        display: block;
-      }
-      #reply-list small {
-        color: #3d6057;
-      }
-      #reply-list span {
-        white-space: pre-wrap;
-      }
-      img {
-        border-radius: 1rem;
-      }
-      h1 {
-        line-height: 1.2;
-      }
-      output {
-        display: block;
-        border-top: 1px solid #b7cac2;
-        padding-top: 1rem;
-      }
-    </style>
+    <link rel="stylesheet" href="./chat.css" />
     <script type="module" src="./app.js"></script>
   </head>
   <body>
+    <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
+      <symbol id="back" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7" /></symbol>
+      <symbol id="lock" viewBox="0 0 24 24">
+        <rect x="5" y="10" width="14" height="11" rx="3" />
+        <path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2" />
+      </symbol>
+      <symbol id="dots" viewBox="0 0 24 24">
+        <path stroke-width="3.8" d="M5 12h.01M12 12h.01M19 12h.01" />
+      </symbol>
+      <symbol id="arrow" viewBox="0 0 24 24">
+        <path d="M12 20V4m-7 7 7-7 7 7" />
+      </symbol>
+      <symbol id="bubble" viewBox="0 0 24 24">
+        <path d="M21 11.5a9 9 0 0 1-12 8.4L3 21l1.3-5A9 9 0 1 1 21 11.5Z" />
+        <path d="M8 11.5h.01m4 0h.01m4 0h.01" />
+      </symbol>
+    </svg>
     <main>
-      <img src="./icon-192.png" alt="" width="72" height="72" />
-      <h1>Mesh Talk</h1>
-      <p id="pair-intro">
-        <span class="install-before-link"
-          >For Home Screen use, install Mesh Talk and open its icon before
-          linking.</span
+      <header>
+        <button class="icon" id="return" aria-label="Back" hidden>
+          <svg><use href="#back" /></svg>
+        </button>
+        <img src="./icon-192.png" width="34" height="34" alt="" id="brand" />
+        <span class="avatar" id="avatar" hidden></span>
+        <div id="heading">
+          <strong id="title">Mesh Talk</strong
+          ><small id="subtitle" hidden></small>
+        </div>
+        <button class="icon" id="refresh" aria-label="Check replies" hidden>
+          <svg><path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6" /></svg>
+        </button>
+        <button class="icon" id="settings" aria-label="Connection details">
+          <svg><use href="#dots" /></svg>
+        </button>
+      </header>
+      <section class="setup" id="link">
+        <div id="pair-intro">
+          <svg class="art" viewBox="0 0 300 142" aria-hidden="true">
+            <path
+              d="M14 92Q87 7 172 42T285 69"
+              fill="none"
+              stroke="#89c6ba"
+              stroke-width="2"
+              stroke-dasharray="4 6"
+            />
+            <g transform="rotate(-8 116 66)">
+              <path
+                d="M81 22h76q24 0 24 24v32q0 24-24 24h-53l-29 18 4-19Q57 98 57 78V46q0-24 24-24"
+                fill="#a5ebd5"
+              />
+              <path
+                d="M82 53h70M82 72h42"
+                stroke="#116553"
+                stroke-width="7"
+                stroke-linecap="round"
+              />
+            </g>
+            <g transform="rotate(8 200 90)">
+              <path
+                d="M166 50h52q22 0 22 22v19q0 18-16 21l4 16-25-15h-37q-22 0-22-22V72q0-22 22-22"
+                fill="#086957"
+              />
+              <g fill="#fff">
+                <circle cx="173" cy="82" r="5" />
+                <circle cx="192" cy="82" r="5" />
+                <circle cx="211" cy="82" r="5" />
+              </g>
+            </g>
+            <path
+              fill="#eeab46"
+              d="M221 9q2 14 14 16-12 2-14 16-2-14-14-16 12-2 14-16M37 102q1 9 10 11-9 2-10 11-2-9-10-11 8-2 10-11"
+            />
+          </svg>
+          <h1 data-zh="连接电脑，开始聊天">Link your phone</h1>
+          <div id="scan-guide">
+            <p
+              data-zh="在电脑上登录 Mesh Talk，打开「关联设备」→「连接手机」。"
+            >
+              Sign in to Mesh Talk on your computer. Open Link a device → Link a
+              phone.
+            </p>
+            <p
+              data-zh="用手机相机扫码，确认后即可使用同一账号。请勿分享二维码。"
+            >
+              Scan the code with your phone camera to use the same account. Keep
+              the code private.
+            </p>
+          </div>
+        </div>
+        <form id="pair">
+          <p id="scan-host" hidden></p>
+          <details id="manual">
+            <summary data-zh="改用邀请链接">Use an invitation instead</summary>
+            <label
+              for="invitation"
+              data-zh="粘贴扫码链接或 /pwa-invite 生成的完整邀请"
+              >Paste the scanned link or the full /pwa-invite invitation</label
+            >
+            <textarea
+              id="invitation"
+              rows="2"
+              maxlength="2048"
+              autocomplete="off"
+              autocapitalize="off"
+              spellcheck="false"
+              placeholder="Paste your invitation"
+            ></textarea>
+          </details>
+          <button class="primary" hidden disabled data-zh="连接此设备">
+            Link this phone
+          </button>
+        </form>
+        <p id="pair-status" role="status"></p>
+        <details class="help">
+          <summary data-zh="想在主屏幕使用？请先安装再连接">
+            Add to Home Screen before linking
+          </summary>
+          <p
+            data-zh="请在配对前安装。在 Safari 点分享，选择“添加到主屏幕”，再从图标打开并配对。浏览器和主屏幕应用可能有不同的设备 ID。"
+          >
+            Install before linking. In Safari, tap Share, then Add to Home
+            Screen. Open the icon to link there. The browser and Home Screen app
+            may have different device IDs.
+          </p>
+        </details>
+      </section>
+      <section class="setup" id="choose" hidden>
+        <p id="connected" data-zh="✓ 已连接电脑">✓ Phone linked</p>
+        <h1 data-zh="新对话">New chat</h1>
+        <p
+          data-zh="向对方索要 32 位设备 ID，也可粘贴电脑端命令 /peers 列出的一整行。"
         >
-        Link this phone using a two-minute invitation from your Mesh Talk node.
-      </p>
-      <p>Device ID<br /><code id="device-id">Loading…</code></p>
-      <form id="pair">
-        <label for="invitation">Desktop invitation</label><br />
-        <textarea
-          id="invitation"
-          rows="3"
-          maxlength="2048"
-          required
-          autocomplete="off"
-          spellcheck="false"
-        ></textarea>
-        <button disabled>Link this phone</button>
-      </form>
-      <p id="pair-status" role="status"></p>
-      <form id="recipient" hidden>
-        <label for="recipient-id">Recipient device ID</label>
-        <input
-          id="recipient-id"
-          required
-          maxlength="32"
-          pattern="[a-fA-F0-9]{32}"
-          autocomplete="off"
-          spellcheck="false"
-        />
-        <button>Find recipient</button>
-        <p id="recipient-status" role="status"></p>
-      </form>
-      <form id="compose" hidden>
-        <ul id="reply-list" aria-label="Recent messages"></ul>
-        <label for="message-text">Message</label>
-        <textarea id="message-text" maxlength="8192" required></textarea>
-        <button>Queue message</button>
-        <button id="refresh" type="button">Check replies</button>
-
-        <p id="send-status" role="status"></p>
-      </form>
+          Ask for their 32-character device ID or paste a line from
+          <code>/peers</code> in the desktop terminal.
+        </p>
+        <form id="recipient">
+          <label for="recipient-id" data-zh="对方的设备 ID"
+            >Recipient device ID</label
+          >
+          <input
+            id="recipient-id"
+            required
+            maxlength="512"
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
+            placeholder="Paste device ID or peer line"
+          />
+          <button class="primary" data-zh="打开对话">Open chat</button>
+          <p id="recipient-status" role="status"></p>
+        </form>
+        <button id="recent" hidden>
+          <span class="avatar"></span
+          ><span
+            ><small data-zh="继续上次对话">Resume chat</small
+            ><strong></strong></span
+          ><svg><use href="#back" /></svg>
+        </button>
+      </section>
+      <section id="chat" hidden>
+        <div id="history" tabindex="0">
+          <div id="empty">
+            <svg><use href="#bubble" /></svg>
+            <h1 data-zh="打个招呼吧">Say hello</h1>
+            <p data-zh="发送第一条消息后，对方就可以回复你了。">
+              Send the first message so they can reply.
+            </p>
+          </div>
+          <ul id="reply-list" aria-label="Recent messages" role="log"></ul>
+        </div>
+        <div class="notice">
+          <span id="send-status" role="status"></span
+          ><button id="deliver" hidden data-zh="重试">Retry</button>
+        </div>
+        <form id="compose">
+          <textarea
+            id="message-text"
+            aria-label="Message"
+            rows="1"
+            placeholder="Message"
+            maxlength="8192"
+            required
+          ></textarea>
+          <button id="send" aria-label="Send" disabled>
+            <svg><use href="#arrow" /></svg>
+          </button>
+        </form>
+      </section>
+    </main>
+    <dialog id="details" aria-labelledby="details-title">
+      <div class="bar">
+        <strong id="details-title" data-zh="连接详情">Connection details</strong
+        ><button class="icon" id="close" aria-label="Close">
+          <svg><path d="M6 6l12 12M6 18 18 6" /></svg>
+        </button>
+      </div>
+      <p id="linked"></p>
+      <small data-zh="此设备 ID">This device ID</small
+      ><code id="device-id">Loading…</code>
+      <p id="offline-status" role="status"></p>
+      <p id="peer-details" dir="auto"></p>
+      <button id="relink" hidden data-zh="用新邀请重新连接">
+        Link again with a new invitation
+      </button>
       <details id="office-settings" hidden>
-        <summary>Post-office access</summary>
+        <summary data-zh="邮局设置">Post-office access</summary>
         <label id="office-picker" hidden
-          >Use saved post office
+          ><span data-zh="已保存的邮局">Use saved post office</span>
           <select id="offices"></select>
         </label>
         <form id="office-form">
           <label
-            >HTTPS origin <input type="url" id="office-url" required
+            ><span data-zh="邮局 HTTPS 地址">HTTPS origin</span>
+            <input type="url" id="office-url" required
           /></label>
           <label
-            >Post-office signing key
+            ><span data-zh="邮局签名公钥">Post-office signing key</span>
             <input id="office-key" pattern="[0-9a-f]{64}" required
           /></label>
-          <button>Verify and save post office</button>
+          <button data-zh="验证并保存邮局">Verify and save post office</button>
         </form>
-        <button id="grant-info" type="button">
+        <button
+          id="use-office"
+          hidden
+          type="button"
+          data-zh="本次聊天通过此邮局收发"
+        >
+          Use this office for this chat
+        </button>
+        <button id="use-desktop" hidden type="button" data-zh="改用我的电脑">
+          Use my computer
+        </button>
+        <button id="grant-info" data-zh="查看邮箱授权信息" type="button">
           Show mailbox grant details
         </button>
         <textarea
@@ -197,13 +255,14 @@
           hidden
           aria-label="Mailbox grant details"
         ></textarea>
-        <button id="deposit" type="button">Deposit pending messages</button>
-        <button id="pull-mail" type="button">Check post-office replies</button>
+        <button id="deposit" data-zh="将待发送消息交给邮局" type="button">
+          Deposit pending messages
+        </button>
+        <button id="pull-mail" data-zh="检查邮局回复" type="button">
+          Check post-office replies
+        </button>
         <p role="status" id="office-status"></p>
       </details>
-      <output aria-live="polite" id="offline-status"></output>
-      <button type="button" id="deliver" hidden>Send pending messages</button>
-      <p role="status" id="delivery-status"></p>
-    </main>
+    </dialog>
   </body>
 </html>

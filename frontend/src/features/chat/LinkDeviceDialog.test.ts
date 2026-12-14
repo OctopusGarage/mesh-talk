@@ -1140,3 +1140,25 @@ it("refreshes device sync on its owner signal and retains the visible fallback",
   await act(async () => vi.advanceTimersByTimeAsync(5_000));
   expect(chat.getDeviceSyncStatus).toHaveBeenCalledTimes(4);
 });
+
+it("issues only a phone certificate invitation and cancels it on back", async () => {
+  const issue = vi
+    .spyOn(chat, "startPhoneLinking")
+    .mockResolvedValue("https://app.test/mesh-talk/pwa/#link=private");
+  await render();
+  await open();
+  await act(async () =>
+    dialog()!
+      .querySelector<HTMLButtonElement>('[data-testid="link-phone"]')!
+      .click(),
+  );
+  expect(issue).toHaveBeenCalledOnce();
+  expect(chat.startLinking).not.toHaveBeenCalled();
+  expect(dialog()!.querySelector('[data-testid="phone-qr"]')).not.toBeNull();
+  expect(dialog()!.textContent).not.toContain("#link=");
+  await act(async () =>
+    dialog()!.querySelector<HTMLButtonElement>("section button")!.click(),
+  );
+  expect(chat.stopLinking).toHaveBeenCalledOnce();
+  expect(dialog()!.querySelector('[data-testid="phone-qr"]')).toBeNull();
+});

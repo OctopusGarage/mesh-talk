@@ -127,22 +127,34 @@ See [Backup and restore](backup.md) before replacing or losing access to a devic
 
 ## Pair a phone with the browser gateway preview
 
-The command-line node can certify a phone's locally generated device keys.
+Sign in on your computer first. The phone joins that account with its own device keys.
 The mobile preview supports two-way text with a reachable native recipient running the browser forwarding protocol.
 For a built-in sticker, the phone shows the sender’s fallback emoji. Protected and expiring messages stay hidden in the preview.
 Use the account and node that should authorize the new device.
-Run the pairing gateway on an interactive node. A dedicated post office can accept mailbox traffic, but neither `--post-office` nor `--drive-only` can pair a phone.
+Run the pairing gateway on the desktop app or an interactive node. A dedicated post office can accept mailbox traffic, but neither `--post-office` nor `--drive-only` can pair a phone.
 Pairing grants messaging access only. Nearby posts and Drive files remain outside the browser preview.
 The browser needs IndexedDB, Web Locks, and native Web Crypto support for
 Ed25519 and X25519. Safari 17.6 on macOS Monterey lacks X25519. On that
 system, use a browser with both algorithms. Browser device identities are
 specific to the browser and site where you linked them.
 
-1. Publish the PWA build at a stable, trusted HTTPS origin. Use a reverse proxy with a certificate trusted by the phone to forward the gateway's HTTPS endpoint to a loopback port on the node host.
-2. Start the interactive node with its usual keystore, password and name options. Add `--pwa-port 8877 --pwa-url https://mesh.example.org` if the reverse proxy targets port 8877. Set `--pwa-origin` to the exact PWA origin when hosting outside `https://octopusgarage.github.io`.
-3. On iPhone or iPad, choose **Share → Add to Home Screen** in Safari, then open Mesh Talk from its icon. The Home Screen app can have its own device ID and pairing. If you intend to use a browser tab instead, complete the pairing in that browser.
-4. Enter `/pwa-invite` at the node prompt. Transfer the complete invitation privately to the phone, paste it into **Desktop invitation**, and choose **Link this phone** within two minutes. An accepted invitation is consumed. If the response is lost, request a fresh invitation and retry on the same phone.
-5. Reopen Mesh Talk from the same icon or browser where you linked it to see the saved gateway. Clearing browser storage removes the local device keys and requires a new enrollment.
+### Connect a phone
+
+1. In the configured desktop app, open **Link a device → Link a phone**. Verify your identity. Optionally choose a contact to open that chat after linking. Keep the QR code private.
+2. Scan it with the phone camera. Check that the site and computer address are yours. Tap **Link this phone** within two minutes. If the invitation expires or confirmation is lost, go back on the computer and generate another code.
+3. Reopen Mesh Talk in the same browser. For a separate Home Screen installation, install first and open the icon. Choose **Use an invitation instead** and paste the full scanned link there. Clearing site storage removes this phone's local keys.
+
+### Configure a desktop gateway for the preview
+
+Use a stable HTTPS app origin with the PWA at `/mesh-talk/pwa/`. Forward a separate HTTPS gateway origin with a phone-trusted certificate to the computer's loopback port. Set the following environment variables for the desktop app before launching it.
+
+- `MESH_TALK_PWA_URL` is the gateway origin, for example `https://desktop.local`.
+- `MESH_TALK_PWA_ORIGIN` is the exact trusted PWA origin, without a path.
+- `MESH_TALK_PWA_PORT` is the loopback port, default `8877`.
+
+The listener starts after sign-in and stops with the desktop session. A missing configuration, an occupied port or an unavailable grant store prevents QR issuance. Use a dedicated trusted PWA origin. Anyone able to deploy scripts there can act as the enrolled device.
+
+For a command-line gateway, start the interactive node with its usual keystore, password and name options plus `--pwa-port 8877 --pwa-url https://desktop.local --pwa-origin https://app.example.org`. Enter `/pwa-invite`, choose **Use an invitation instead** and paste the complete invitation privately.
 
 For a home LAN gateway, choose a stable hostname that the phone can resolve
 on Wi-Fi. A multicast DNS name such as `desktop.local` requires both devices
@@ -157,34 +169,34 @@ URL when the desktop's LAN address changes.
 Browser pairing returns the account's signature on the phone's device key.
 The account signing key and desktop login credentials stay on the native node.
 
-Once linked, enter the other person's full 32-character device ID in
-**Recipient device ID** and choose **Find recipient**. The gateway checks its
-existing peer records and visibility policy. The phone verifies the gateway
-and the recipient's signed exchange key and account binding before displaying
-the name and account ID. The result identifies a device and makes no delivery
-or current availability claim.
+### Send and receive text
 
-After verifying the recipient, enter a text message and choose **Queue message**.
-The phone encrypts and signs the message and saves it with its updated session
-in one local transaction. The preview retains up to 256 pending messages across
-reloads. Choose **Send pending messages** to forward them through the linked
-node. The phone removes an event from the queue after verifying the recipient
-device's signature. If either native node goes offline, retry when both are
-reachable. The same signed event is used on retry.
+Enter the recipient's full 32-character device ID or paste one line from
+`/peers` in **Recipient device ID**. Choose **Open chat**. The computer checks
+its peer records and visibility policy. The phone verifies the signed device
+and account binding. Check the name and account in **Connection details**.
 
-On the recipient desktop, reply in the account conversation. In the CLI, use
-`/account-msg <phone-account-id> <text>`. On the phone select the same device
-and choose **Check replies**. Each check retrieves up to eight messages and
-keeps the latest 32 sent and received messages locally. This path requires a prior phone message
-to introduce the phone's certified device identity to the recipient. Returning to the
-open app repeats the last reply check for the selected conversation and route.
+Type a message and tap **Send**. The phone saves the encrypted event and
+session together before forwarding. Up to 256 pending messages survive a
+reload. **Retry** reuses the same signed event. **Delivered** requires a
+recipient signature. After the first message introduces the phone, the other
+person can reply in the account conversation or use
+`/account-msg <phone-account-id> <text>`. Keep the conversation open for
+automatic checks. Each fetch reads up to eight replies and the phone keeps
+the latest 32 messages in the conversation. Reopening restores the last chat.
 
 To revoke this gateway's access for a lost phone, enter
 `/pwa-revoke <full-phone-device-id>` on the pairing node. This removes its
 local HTTP grant. Revoke its grants separately at any configured post office.
 A fresh one-time invitation is required to authorize the device again.
 
-For offline custody, configure an approved office in **Post-office access**.
+For offline custody, open **Connection details → Post-office access**.
+Verify a LAN or hosted office using its HTTPS origin and signing key. Its
+operator must grant mailbox access separately. Choose **Use for this chat**
+to send and check replies through that office until you reload, switch
+recipients or choose **Use my computer**. The PWA never silently forwards
+to an unselected cloud service. Cloudflare and a self-hosted native office
+use the same browser mailbox protocol.
 Choose **Deposit pending messages** to send through the selected office and
 **Check post-office replies** to retrieve mail. The conversation distinguishes
 queued messages, signed office custody, and recipient-confirmed delivery.

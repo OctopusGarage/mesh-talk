@@ -162,6 +162,8 @@ function OwnedLinkDeviceDialog({
   const setError = useChat((s) => s.setError);
 
   const [open, setOpen] = useState(false);
+  const [phoneTarget, setPhoneTarget] = useState("");
+  const [phoneUrl, setPhoneUrl] = useState<string | null>(null);
   const [code, setCode] = useState<string | null>(null);
   const [joinPeer, setJoinPeer] = useState("");
   const [joinCode, setJoinCode] = useState("");
@@ -313,7 +315,8 @@ function OwnedLinkDeviceDialog({
       setLoginStatusFailed(false);
     }
     if (!v) {
-      if (code) void stopLinking();
+      if (code || phoneUrl) void stopLinking();
+      setPhoneUrl(null);
       setCode(null);
       setMsg(null);
       setMsgIsError(false);
@@ -333,7 +336,13 @@ function OwnedLinkDeviceDialog({
     [],
   );
 
-  const showCode = async () => {
+  useEffect(() => {
+    if (!phoneUrl) return;
+    const timer = window.setTimeout(() => setPhoneUrl(null), 120000);
+    return () => window.clearTimeout(timer);
+  }, [phoneUrl]);
+
+  const showCode = async (phone = false) => {
     if (creatingCodeRef.current) return;
     const session = dialogSession.current;
     const sourceAccount = myAccountId;
@@ -353,6 +362,20 @@ function OwnedLinkDeviceDialog({
         session !== dialogSession.current
       )
         return;
+      if (phone) {
+        const url = await chat.startPhoneLinking();
+        started = true;
+        if (
+          ownsSourceAccount() &&
+          openRef.current &&
+          session === dialogSession.current
+        ) {
+          setPhoneTarget("");
+          setPhoneUrl(url);
+          displayed = true;
+        }
+        return;
+      }
       // Native authentication precedes sync expansion. Keep the code concealed
       // until all source snapshots are ready, and revoke it if preparation fails.
       const nextCode = await chat.startLinking(syncAll);
@@ -523,6 +546,61 @@ function OwnedLinkDeviceDialog({
     }
   };
 
+  if (phoneUrl)
+    return (
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent data-testid="link-device-dialog">
+          <DialogHeader>
+            <DialogTitle>{t("linkDevice.phone")}</DialogTitle>
+            <DialogDescription>
+              {t("linkDevice.thisAccount")}{" "}
+              {myAccountId && shortId(myAccountId, 12)}
+            </DialogDescription>
+          </DialogHeader>
+          <section className="flex flex-col items-center gap-3 text-center">
+            {contactPeers.length > 0 && (
+              <select
+                aria-label={t("linkDevice.phoneTarget")}
+                className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+                value={phoneTarget}
+                onChange={(e) => setPhoneTarget(e.target.value)}
+              >
+                <option value="">{t("linkDevice.phoneTarget")}</option>
+                {contactPeers
+                  .filter(
+                    (p) =>
+                      p.account_id !== myAccountId &&
+                      /^[a-f0-9]{32}$/.test(p.user_id),
+                  )
+                  .map((p) => (
+                    <option key={p.user_id} value={p.user_id}>
+                      {p.name || t("common.unnamed")} ({shortId(p.user_id)})
+                    </option>
+                  ))}
+              </select>
+            )}
+            <QRCodeSVG
+              data-testid="phone-qr"
+              value={phoneTarget ? phoneUrl + "&to=" + phoneTarget : phoneUrl}
+              size={308}
+              minVersion={13}
+              marginSize={4}
+              className="max-w-full h-auto"
+            />
+            <p className="text-sm">{t("linkDevice.scanPhone")}</p>
+            <Button
+              variant="outline"
+              onClick={() => {
+                void stopLinking();
+                setPhoneUrl(null);
+              }}
+            >
+              {t("common.back")}
+            </Button>
+          </section>
+        </DialogContent>
+      </Dialog>
+    );
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogTrigger asChild>
@@ -548,6 +626,16 @@ function OwnedLinkDeviceDialog({
           </DialogDescription>
         </DialogHeader>
 
+        {!code && (
+          <Button
+            disabled={busy || creatingCode || syncBusy}
+            data-testid="link-phone"
+            onClick={() => void showCode(true)}
+          >
+            <Smartphone className="h-4 w-4" />
+            {t("linkDevice.phone")}
+          </Button>
+        )}
         <label
           className="flex items-start gap-3 text-sm leading-relaxed"
           htmlFor="link-sync-all"
@@ -1026,7 +1114,6 @@ function OwnedLinkDeviceDialog({
             {t("linkDevice.rekey")}
           </Button>
         </section>
-
         {msg && (
           <p
             role={msgIsError ? "alert" : "status"}

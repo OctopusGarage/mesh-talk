@@ -17,19 +17,25 @@ const { Miniflare } = require("miniflare");
 export async function officeModules() {
   const modulesRoot = fileURLToPath(new URL("../../", import.meta.url));
   const modules = await Promise.all(
-    ["services/public-post-office/worker.mjs", "site/pwa/envelope.js"].map(async (name) => ({
-      type: "ESModule",
-      path: join(modulesRoot, name),
-      contents: await readFile(join(modulesRoot, name), "utf8"),
-    })),
+    ["services/public-post-office/worker.mjs", "site/pwa/envelope.js"].map(
+      async (name) => ({
+        type: "ESModule",
+        path: join(modulesRoot, name),
+        contents: await readFile(join(modulesRoot, name), "utf8"),
+      }),
+    ),
   );
   return { modules, modulesRoot };
 }
 
 export async function verifyOffice(page, origin, tls, listen, native) {
+  await page.locator("#compose:visible").waitFor();
+  await page.locator("#settings").click();
   await page.locator("#office-settings summary").click();
   await page.getByText("Show mailbox grant details", { exact: true }).click();
-  await page.waitForFunction(()=>document.getElementById("grant-data").value.length>0);
+  await page.waitForFunction(
+    () => document.getElementById("grant-data").value.length > 0,
+  );
   const grant = JSON.parse(await page.locator("#grant-data").inputValue());
   const keys = await crypto.subtle.generateKey("Ed25519", true, [
     "sign",
@@ -94,22 +100,25 @@ export async function verifyOffice(page, origin, tls, listen, native) {
     await page
       .getByText("Verified post office at " + office, { exact: true })
       .waitFor();
+    await page.locator("#use-office").click();
     await page
       .locator("#message-text")
       .fill("Offline custody via public office");
-    await page.getByRole("button", { name: "Queue message" }).click();
-    await page.getByText("Queued on this device for Recipient.").waitFor();
-    await page.getByText("Deposit pending messages", { exact: true }).click();
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+
     await page
-      .getByText("Post office confirmed custody of 1 message(s).")
+      .locator("#reply-list li.own")
+      .filter({ hasText: "Held by post office" })
+      .last()
       .waitFor();
+    await page.locator("#settings").click();
     await worker.dispose();
     worker = start();
     await page.reload();
+    await page.locator("#compose:visible").waitFor();
+    await page.locator("#settings").click();
     await page.locator("#office-settings summary").click();
-    await page
-      .getByText("Check post-office replies", { exact: true })
-      .click();
+    await page.getByText("Check post-office replies", { exact: true }).click();
     await page.getByText("Post-office check complete.").waitFor();
     await page.getByText("Deposit pending messages", { exact: true }).click();
     await page

@@ -21,6 +21,7 @@ const actionKey = (command: string) => {
     case "create_backup":
     case "google_drive_create_backup":
       return "securityVerification.backup";
+    case "start_phone_linking":
     case "start_linking":
     case "link_device":
       return "securityVerification.linking";

@@ -1162,6 +1162,9 @@
     "copyAllText": "複製全部文字"
   },
   "linkDevice": {
+    "phone": "連接手機",
+    "phoneTarget": "連接後開啟對話（可選）",
+    "scanPhone": "請喺兩分鐘內用手機相機掃碼，核對電腦地址再撳連接。唔好分享 QR 碼。",
     "syncTitle": "喺呢部裝置同步",
     "historySync": "訊息紀錄",
     "historySyncDescription": "喺關聯裝置之間同步可用嘅訊息、草稿、已讀狀態同檔案資料。",

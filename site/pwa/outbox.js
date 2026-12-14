@@ -137,6 +137,7 @@ export async function queueText(peer, text) {
       current.inbox.messages.push({
         id: prepared.logicalId,
         outgoing: prepared.eventId,
+        clock: Date.now(),
         text,
       });
       current.inbox.messages = current.inbox.messages.slice(-32);
@@ -177,9 +178,13 @@ export async function queueText(peer, text) {
   });
 }
 
-export async function deliverPending(office) {
+export async function deliverPending(office, target) {
   const binding = await savedBinding();
   const device = await loadDevice();
+  const owner = await fingerprint(
+    "mesh-talk-account-v1",
+    Uint8Array.from(binding.certificate.account_ed25519_pub),
+  );
   return navigator.locks.request("mesh-talk-pwa/submission", async () => {
     const db = await openDatabase();
     try {
@@ -194,7 +199,13 @@ export async function deliverPending(office) {
       let delivered = 0;
       const key = await storageKey(db);
       for (const row of rows) {
+        if (row.account !== owner || row.recipient !== target.device) continue;
         const { peer } = await unprotect(key, row.eventId, row.draft);
+        if (
+          peer.account !== target.account ||
+          hex(peer.public.x25519_pub) !== hex(target.public.x25519_pub)
+        )
+          throw Error("Recipient account or exchange key changed");
         let receipt;
         if (office) {
           const box = await federatedMailbox(device, peer);
@@ -389,7 +400,11 @@ export async function replies(peer, refresh, office) {
               sequence,
             );
             if (!inbox.messages.some((row) => row.id === reply.logicalId))
-              inbox.messages.push({ id: reply.logicalId, text: reply.text });
+              inbox.messages.push({
+                id: reply.logicalId,
+                text: reply.text,
+                clock: reply.clock,
+              });
             inbox.messages = inbox.messages.slice(-32);
             inbox.ahead.push(sequence);
             while (inbox.ahead.includes(inbox.sequence)) {
@@ -420,14 +435,14 @@ export async function replies(peer, refresh, office) {
       const store = db.transaction("outbox").objectStore("outbox");
       return await Promise.all(
         inbox.messages.map(async (row) => {
-          if (!row.outgoing) return { text: row.text, label: peer.name };
+          if (!row.outgoing) return { text: row.text, clock: row.clock };
           const pending = await result(store.get(row.outgoing));
-          const status = !pending
-            ? "Delivered"
+          const state = !pending
+            ? "delivered"
             : pending.custody?.receipt.expires > Date.now()
-              ? "Held by post office"
-              : "Queued on this device";
-          return { text: row.text, label: "You · " + status, own: true };
+              ? "held"
+              : "queued";
+          return { text: row.text, clock: row.clock, state, own: true };
         }),
       );
     } finally {

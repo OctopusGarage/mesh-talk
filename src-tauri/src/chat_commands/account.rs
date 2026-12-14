@@ -147,6 +147,25 @@ async fn prepare_linking_sync(
 }
 
 #[tauri::command]
+pub async fn start_phone_linking(
+    app: tauri::State<'_, AppState>,
+    state: tauri::State<'_, NodeState>,
+    password: Option<String>,
+) -> Result<String, CommandError> {
+    RuntimeAdmission::capture_current(&app, &state)?
+        .verify_identity(password, "link a phone to Mesh Talk")
+        .await?
+        .with_runtime(|rt| {
+            rt.phone_invitation().ok_or_else(|| {
+                CommandError::Validation(
+                    "Phone gateway unavailable. Configure the desktop HTTPS gateway first.".into(),
+                )
+            })
+        })
+        .await
+}
+
+#[tauri::command]
 pub async fn start_linking<R: tauri::Runtime>(
     handle: tauri::AppHandle<R>,
     app: tauri::State<'_, AppState>,

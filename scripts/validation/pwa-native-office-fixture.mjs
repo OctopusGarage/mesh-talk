@@ -191,16 +191,19 @@ export async function verifyNativeOffice({
     await page
       .getByText("Verified post office at " + local, { exact: true })
       .waitFor();
+    await page.locator("#use-office").click();
     await page.locator("#message-text").fill("Direct native office delivery");
-    await page.getByRole("button", { name: "Queue message" }).click();
+    await page.getByRole("button", { name: "Send", exact: true }).click();
     const sent = page
       .locator("#reply-list li.own")
       .filter({ hasText: "Direct native office delivery" });
     await sent.waitFor();
-    await page.getByText("Deposit pending messages", { exact: true }).click();
     await page
-      .getByText("Post office confirmed custody of 1 message(s).")
+      .locator("#reply-list li.own")
+      .filter({ hasText: "Held by post office" })
+      .last()
       .waitFor();
+    await page.locator("#settings").click();
     await readMatch(peerLines, /(Direct native office delivery)/);
     peer.stdin.write(
       "/account-msg " + account + " Direct native office reply\n",

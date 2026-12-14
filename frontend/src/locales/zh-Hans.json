@@ -1162,6 +1162,9 @@
     "copyAllText": "复制全部文字"
   },
   "linkDevice": {
+    "phone": "连接手机",
+    "phoneTarget": "连接后打开对话（可选）",
+    "scanPhone": "请在两分钟内用手机相机扫码，核对电脑地址后点“连接此设备”。请勿分享二维码。",
     "syncTitle": "在本设备上同步",
     "historySync": "消息历史",
     "historySyncDescription": "在关联设备间同步可用的消息、草稿、已读状态和文件信息。",

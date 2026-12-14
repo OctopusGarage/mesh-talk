@@ -51,6 +51,16 @@ pub(super) async fn install<R: tauri::Runtime>(
     // Subscribe before installing/launching the host producer so no
     // invalidation can fall between capturing the receiver and spawn.
     let (installed, installation) = tokio::sync::watch::channel(false);
+    // Opt in only on a machine with a trusted HTTPS reverse proxy.
+    if let (Ok(gateway), Ok(origin)) = (
+        std::env::var("MESH_TALK_PWA_URL"),
+        std::env::var("MESH_TALK_PWA_ORIGIN"),
+    ) {
+        let port =
+            std::env::var("MESH_TALK_PWA_PORT").map_or(8877, |value| value.parse().unwrap_or(0));
+        let _ =
+            runtime.attach_phone_gateway(base_dir, &gateway, &origin, port, installation.clone());
+    }
     if let Ok(cursor) = receipt_head {
         runtime.register_host_task(tokio::spawn(after_install(
             installation.clone(),

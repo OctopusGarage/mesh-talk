@@ -1,0 +1,320 @@
+//! Loopback browser API. The operator publishes this listener using trusted HTTPS.
+use crate::{
+    identity::{account::DeviceCertificate, device::PublicIdentity},
+    node::BrowserAccess,
+};
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, State},
+    http::{HeaderValue, Method, StatusCode, header},
+    routing::post,
+};
+use serde::Deserialize;
+use std::sync::Arc;
+use tower_http::cors::CorsLayer;
+
+pub fn https_origin(value: &str) -> Result<url::Url, String> {
+    let url = url::Url::parse(value).map_err(|_| "expected a gateway HTTPS origin")?;
+    if url.scheme() != "https" || url.as_str() != format!("{}/", url.origin().ascii_serialization())
+    {
+        return Err("expected a bare HTTPS origin".into());
+    }
+    Ok(url)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Enrollment {
+    device: PublicIdentity,
+    signature: String,
+}
+
+async fn enroll(
+    State(access): State<Arc<BrowserAccess>>,
+    Json(request): Json<Enrollment>,
+) -> Result<Json<DeviceCertificate>, StatusCode> {
+    let mut signature = [0u8; 64];
+    hex::decode_to_slice(request.signature, &mut signature).map_err(|_| StatusCode::BAD_REQUEST)?;
+    access
+        .enroll(request.device, signature)
+        .await
+        .map(Json)
+        .map_err(|_| StatusCode::FORBIDDEN)
+}
+
+async fn challenge(
+    State(access): State<Arc<BrowserAccess>>,
+    Json(client): Json<[u8; 32]>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    let (nonce, signature) = access
+        .challenge(&client)
+        .ok_or(StatusCode::TOO_MANY_REQUESTS)?;
+    Ok(Json(
+        serde_json::json!({ "nonce": nonce, "signature": hex::encode(signature) }),
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RecipientLookup {
+    device: PublicIdentity,
+    nonce: [u8; 32],
+    target: String,
+    signature: String,
+}
+async fn recipient(
+    State(access): State<Arc<BrowserAccess>>,
+    Json(lookup): Json<RecipientLookup>,
+) -> Result<Json<crate::discovery::Announce>, StatusCode> {
+    let mut target = [0; 16];
+    let mut signature = [0; 64];
+    hex::decode_to_slice(lookup.target, &mut target).map_err(|_| StatusCode::BAD_REQUEST)?;
+    hex::decode_to_slice(lookup.signature, &mut signature).map_err(|_| StatusCode::BAD_REQUEST)?;
+    access
+        .recipient(&lookup.device, lookup.nonce, target, signature)
+        .await
+        .map_err(|_| StatusCode::FORBIDDEN)?
+        .map(Json)
+        .ok_or(StatusCode::NOT_FOUND)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Submission {
+    author: crate::discovery::Announce,
+    nonce: [u8; 32],
+    target: String,
+    event: String,
+    signature: String,
+}
+async fn submit(
+    State(access): State<Arc<BrowserAccess>>,
+    Json(req): Json<Submission>,
+) -> Result<Json<String>, StatusCode> {
+    let mut target = [0; 16];
+    let mut signature = [0; 64];
+    hex::decode_to_slice(req.target, &mut target).map_err(|_| StatusCode::BAD_REQUEST)?;
+    hex::decode_to_slice(req.signature, &mut signature).map_err(|_| StatusCode::BAD_REQUEST)?;
+    let event = hex::decode(req.event).map_err(|_| StatusCode::BAD_REQUEST)?;
+    let receipt = tokio::time::timeout(
+        std::time::Duration::from_secs(12),
+        access.submit(req.author, req.nonce, target, &event, signature),
+    )
+    .await
+    .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
+    .map_err(|error| match error {
+        crate::node::NodeError::Authorization(_) => StatusCode::FORBIDDEN,
+        _ => StatusCode::BAD_GATEWAY,
+    })?;
+    Ok(Json(hex::encode(receipt)))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Retrieval {
+    author: crate::discovery::Announce,
+    nonce: [u8; 32],
+    target: String,
+    sequence: u64,
+    signature: String,
+}
+async fn pull(
+    State(access): State<Arc<BrowserAccess>>,
+    Json(req): Json<Retrieval>,
+) -> Result<Json<String>, StatusCode> {
+    let mut target = [0; 16];
+    let mut signature = [0; 64];
+    hex::decode_to_slice(req.target, &mut target).map_err(|_| StatusCode::BAD_REQUEST)?;
+    hex::decode_to_slice(req.signature, &mut signature).map_err(|_| StatusCode::BAD_REQUEST)?;
+
+    let receipt = tokio::time::timeout(
+        std::time::Duration::from_secs(12),
+        access.pull(req.author, req.nonce, target, req.sequence, signature),
+    )
+    .await
+    .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
+    .map_err(|error| match error {
+        crate::node::NodeError::Authorization(_) => StatusCode::FORBIDDEN,
+        _ => StatusCode::BAD_GATEWAY,
+    })?;
+    Ok(Json(hex::encode(receipt)))
+}
+
+pub fn router(access: Arc<BrowserAccess>, origin: HeaderValue) -> Router {
+    Router::new()
+        .route("/v1/enroll", post(enroll))
+        .route("/v1/pull", post(pull))
+        .route("/v1/challenge", post(challenge))
+        .route("/v1/recipient", post(recipient))
+        .layer(DefaultBodyLimit::max(2048))
+        .route(
+            "/v1/submit",
+            post(submit).layer(DefaultBodyLimit::max(32 * 1024)),
+        )
+        .layer(
+            CorsLayer::new()
+                .allow_origin(origin)
+                .allow_methods([Method::POST])
+                .allow_headers([header::CONTENT_TYPE]),
+        )
+        .with_state(access)
+}
+
+use crate::node::{Node, NodeRuntime};
+
+/// A camera can open this URL without transmitting the invitation to the PWA host.
+fn phone_url(node: &Node, app: &str, gateway: &str) -> String {
+    let announce = node.signed_announce("", 0);
+    let source = announce.public();
+    let account = announce.account_cert.expect("own signed account");
+    format!(
+        "{app}/mesh-talk/pwa/#link={}.{}.{}.{}.{}",
+        node.start_browser_linking(),
+        hex::encode(account.account_ed25519_pub),
+        hex::encode(source.ed25519_pub),
+        hex::encode(source.x25519_pub),
+        gateway
+    )
+}
+
+pub(crate) type PhoneLink = tokio::sync::watch::Receiver<Option<(String, String)>>;
+
+impl NodeRuntime {
+    /// The desktop host owns configuration and the installed-session barrier.
+    pub fn attach_phone_gateway(
+        &mut self,
+        base: &std::path::Path,
+        gateway: &str,
+        app: &str,
+        port: u16,
+        mut installed: tokio::sync::watch::Receiver<bool>,
+    ) -> Result<(), String> {
+        let gateway = https_origin(gateway)?.origin().ascii_serialization();
+        let app = https_origin(app)?.origin().ascii_serialization();
+        let origin = app.parse().map_err(|_| "Invalid PWA origin")?;
+        if port == 0 || self.phone_link.is_some() {
+            return Err("Invalid phone listener".into());
+        }
+        let directory = base
+            .join("accounts")
+            .join(self.host_account_id().ok_or("Missing desktop owner")?);
+        let password = self.restart_password().to_owned();
+        let node = self.handle();
+        let (ready, state) = tokio::sync::watch::channel(None);
+        self.phone_link = Some(state);
+        let (shutdown, mut stopped) = tokio::sync::oneshot::channel();
+        self.register_graceful_host_task(
+            shutdown,
+            tokio::spawn(async move {
+                tokio::select! {
+                    _ = &mut stopped => return,
+                    result = installed.wait_for(|v| *v) => if result.is_err() {return},
+                }
+                let Ok(listener) =
+                    tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await
+                else {
+                    return;
+                };
+                let Ok(Ok(access)) = tokio::task::spawn_blocking(move || {
+                    BrowserAccess::open(node, &directory, &password)
+                })
+                .await
+                else {
+                    return;
+                };
+                let router = router(Arc::new(access), origin);
+                ready.send_replace(Some((app, gateway)));
+                let _ = axum::serve(listener, router)
+                    .with_graceful_shutdown(async {
+                        let _ = stopped.await;
+                    })
+                    .await;
+            }),
+        );
+        Ok(())
+    }
+
+    pub fn phone_invitation(&self) -> Option<String> {
+        let state = self.phone_link.as_ref()?;
+        state.has_changed().ok()?;
+        let current = state.borrow();
+        let (app, gateway) = current.as_ref()?;
+        Some(phone_url(&self.handle(), app, gateway))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn phone_gateway_follows_desktop_installation_and_shutdown() {
+        let root = tempfile::tempdir().unwrap();
+        let mut runtime = NodeRuntime::start(
+            root.path(),
+            "owner",
+            "Desktop",
+            "test password",
+            0,
+            |_| {},
+            |_| {},
+            |_| {},
+            |_| {},
+            |_| {},
+        )
+        .await
+        .unwrap();
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let (installed, ready) = tokio::sync::watch::channel(false);
+        let app = "https://app.example";
+        assert!(
+            runtime
+                .attach_phone_gateway(root.path(), "http://pc.local", app, port, ready.clone())
+                .is_err()
+        );
+        runtime
+            .attach_phone_gateway(root.path(), "https://pc.local", app, port, ready)
+            .unwrap();
+        assert!(runtime.phone_invitation().is_none());
+        let mut listener = runtime.phone_link.clone().unwrap();
+        installed.send(true).unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(20), listener.changed())
+            .await
+            .unwrap()
+            .unwrap();
+        let url = url::Url::parse(&runtime.phone_invitation().unwrap()).unwrap();
+        assert_eq!(url.path(), "/mesh-talk/pwa/");
+        assert!(url.query().is_none());
+        let parts: Vec<_> = url
+            .fragment()
+            .unwrap()
+            .strip_prefix("link=")
+            .unwrap()
+            .splitn(5, '.')
+            .collect();
+        assert_eq!(parts[0].len(), 32);
+        assert_eq!(
+            parts[1],
+            hex::encode(
+                runtime
+                    .handle()
+                    .signed_announce("Desktop", 0)
+                    .account_cert
+                    .unwrap()
+                    .account_ed25519_pub
+            )
+        );
+        assert_eq!(parts[4], "https://pc.local");
+        let address = (std::net::Ipv4Addr::LOCALHOST, port);
+        tokio::net::TcpStream::connect(address).await.unwrap();
+        runtime.stop_linking();
+        assert_ne!(url.as_str(), runtime.phone_invitation().unwrap());
+        runtime.stop().await;
+        assert!(listener.has_changed().is_err());
+        assert!(tokio::net::TcpStream::connect(address).await.is_err());
+    }
+}

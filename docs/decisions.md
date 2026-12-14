@@ -856,6 +856,15 @@ accepted membership in the named group at each endpoint. See [call deployment](p
 
 ## Mobile browser text through a same-account node
 
+Only a signed-in desktop or interactive account node issues a phone
+invitation. Use the shared loopback gateway, with a trusted HTTPS proxy and
+one explicitly configured app origin. Keep the certificate-only code separate
+from native account export. Put it in the URL fragment, remove it on load and
+require confirmation before contacting the displayed gateway. The portable
+mailbox API accepts separately authorized LAN and hosted offices. Selecting
+one affects the current conversation only. A custody receipt and a recipient
+receipt have distinct meanings.
+
 Drive and the browser gateway recheck the peer account on the authenticated
 channel after dialing. Each feature retains its own authorization. In
 particular, a browser messaging grant cannot serve as a Nearby Posts session

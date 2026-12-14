@@ -1162,6 +1162,9 @@
     "copyAllText": "Copy all text"
   },
   "linkDevice": {
+    "phone": "Link a phone",
+    "phoneTarget": "Open a chat after linking (optional)",
+    "scanPhone": "Scan with your phone camera within two minutes. Check the computer address and tap Link this phone. Keep this code private.",
     "syncTitle": "Sync on this device",
     "historySync": "Message history",
     "historySyncDescription": "Share available messages, drafts, read state and file information across linked devices.",

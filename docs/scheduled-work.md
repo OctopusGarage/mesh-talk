@@ -177,3 +177,12 @@ focus transition with 10, 100 and 500 active registrations. Serial readers
 coalesce foreground hints in one turn and while serving an activation. A business
 invalidation during that read still requests a follow-up. Hidden attachment views
 defer file and document checks until presentation resumes.
+
+## Mobile conversation replies
+
+The open PWA conversation owns one reply timer. Start after a message exists,
+check up to eight replies per pass, and back off from 5 to 10, 20 and 30 seconds
+when unchanged. A failure waits 30 seconds. Pause while sending, waiting for a
+retry, offline, hidden, in settings or outside the conversation. No worker
+polls in the background. Verify foreground receipt without a refresh in
+`scripts/e2e-pwa-enrollment.mjs`.

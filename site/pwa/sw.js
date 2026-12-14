@@ -5,6 +5,7 @@ const cacheName = prefix + "__SHELL_REVISION__";
 const files = [
   "./",
   "app.js",
+  "chat.css",
   "device.js",
   "enroll.js",
   "recipient.js",
@@ -48,7 +49,8 @@ self.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.method !== "GET") return;
   const url =
-    request.mode === "navigate" && request.url === new URL("index.html", scope).href
+    request.mode === "navigate" &&
+    request.url === new URL("index.html", scope).href
       ? urls[0]
       : request.url;
   if (!urls.includes(url)) return;

@@ -10,6 +10,7 @@
 //! messages, and files as they arrive.
 
 use clap::Parser;
+use mesh_talk_core::browser_gateway;
 use mesh_talk_core::discovery::{Announce, PeerRecord, Roster, UserId};
 use mesh_talk_core::identity::device::DeviceIdentity;
 use mesh_talk_core::node::{
@@ -28,8 +29,6 @@ use std::sync::{Arc, Mutex};
 #[cfg(test)]
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, BufReader};
-#[path = "mesh-talk-node/browser_gateway.rs"]
-mod browser_gateway;
 #[path = "mesh-talk-node/federation_config.rs"]
 mod federation_config;
 #[path = "mesh-talk-node/federation_runtime.rs"]

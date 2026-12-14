@@ -1162,6 +1162,9 @@
     "copyAllText": "Copiar todo el texto"
   },
   "linkDevice": {
+    "phone": "Vincular un teléfono",
+    "phoneTarget": "Abrir un chat al vincular (opcional)",
+    "scanPhone": "Escanea con la cámara en dos minutos. Comprueba la dirección del ordenador y confirma el enlace. No compartas el código.",
     "syncTitle": "Sincronización en este dispositivo",
     "historySync": "Historial de mensajes",
     "historySyncDescription": "Comparte mensajes disponibles, borradores, estado de lectura e información de archivos entre dispositivos vinculados.",

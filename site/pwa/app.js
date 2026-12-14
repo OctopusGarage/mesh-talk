@@ -6,10 +6,158 @@ import {
 } from "./outbox.js";
 import { checkOffice } from "./office.js";
 import { federatedMailbox } from "./mailbox.js";
-import { hex } from "./wire.js";
+import { hex, unhex } from "./wire.js";
 import { findRecipient } from "./recipient.js";
 import { enroll } from "./enroll.js";
 import { deviceId, loadDevice, savedBinding } from "./device.js";
+
+// A scan is untrusted input. Never enroll from navigation alone.
+let scan = location.hash;
+if (scan) history.replaceState(null, "", location.pathname + location.search);
+function scannedInvitation(fragment) {
+  const fields =
+    /^#link=([0-9a-f]{32})\.([0-9a-f]{64})\.([0-9a-f]{64})\.([0-9a-f]{64})\.(https:\/\/[^/?#&]+)(?:&to=([a-f0-9]{32}))?$/.exec(
+      fragment,
+    );
+  if (!fields || new URL(fields[5]).origin !== fields[5])
+    throw Error("Invalid desktop invitation");
+  const [, code, account, ed, x, gateway] = fields;
+  return {
+    target: fields[6],
+    version: 1,
+    code,
+    gateway,
+    account: [...unhex(account, 32)],
+    source: { ed25519_pub: [...unhex(ed, 32)], x25519_pub: [...unhex(x, 32)] },
+  };
+}
+const $ = (id) => document.getElementById(id);
+const zh = /^zh/i.test(navigator.language);
+const t = (en, cn) => (zh ? cn : en);
+if (zh) {
+  document.documentElement.lang = "zh-Hans";
+  for (const element of document.querySelectorAll("[data-zh]"))
+    element.textContent = element.dataset.zh;
+  for (const [id, label] of Object.entries({
+    return: "返回",
+    settings: "连接详情",
+    close: "关闭",
+    send: "发送",
+    refresh: "检查回复",
+    "reply-list": "最近消息",
+    "message-text": "消息",
+  }))
+    $(id).setAttribute("aria-label", label);
+  $("invitation").placeholder = "粘贴完整邀请";
+  $("recipient-id").placeholder = "粘贴设备 ID 或整行设备信息";
+  $("message-text").placeholder = "输入消息";
+}
+const dialog = $("details"),
+  field = $("message-text"),
+  status = $("send-status");
+const chooser = $("recipient-id"),
+  retry = $("deliver"),
+  refresh = $("refresh");
+let recipient,
+  linked,
+  screen,
+  timer,
+  reading = false,
+  sending = false,
+  officeRoute,
+  delay = 5000;
+const timeFormat = new Intl.DateTimeFormat(navigator.language, {
+  hour: "numeric",
+  minute: "2-digit",
+});
+function viewport() {
+  const viewport = window.visualViewport;
+  if (!viewport || viewport.scale !== 1) return;
+  document.querySelector("main").style.height = viewport.height + "px";
+  document.querySelector("main").style.top = viewport.offsetTop + "px";
+}
+window.visualViewport?.addEventListener("resize", viewport);
+window.visualViewport?.addEventListener("scroll", viewport);
+viewport();
+function show(next) {
+  clearTimeout(timer);
+  screen = next;
+  for (const id of ["link", "choose", "chat"]) $(id).hidden = next !== id;
+  const chatting = next === "chat";
+  $("return").hidden = !(chatting || (next === "link" && linked));
+  $("brand").hidden = chatting;
+  $("avatar").hidden = $("subtitle").hidden = refresh.hidden = !chatting;
+  $("title").textContent = chatting ? recipient.name : "Mesh Talk";
+  $("connected").hidden = !!recipient;
+  $("recent").hidden = !recipient;
+  if (recipient) {
+    const initial = Array.from(recipient.name.trim())[0]?.toUpperCase() || "?";
+    $("avatar").textContent = $("recent").querySelector(".avatar").textContent =
+      initial;
+    $("recent").querySelector("strong").textContent = recipient.name;
+  }
+  $("peer-details").textContent = chatting
+    ? recipient.name +
+      t(" · Account ", " · 账号 ") +
+      recipient.account +
+      "\n" +
+      t("Device ", "设备 ") +
+      recipient.device
+    : "";
+  $("relink").hidden = !linked || next === "link";
+  $("office-settings").hidden = !chatting;
+  if (!chatting) $("office-settings").open = false;
+  $("recipient-status").textContent = "";
+  if (chatting) {
+    connection();
+    schedule();
+  }
+}
+function connection() {
+  $("subtitle").textContent = navigator.onLine
+    ? officeRoute
+      ? t("Via ", "通过 ") + new URL(officeRoute.url).host
+      : t("End-to-end encrypted", "端到端加密")
+    : t("Offline · messages stay here", "离线 · 消息保存在本机");
+}
+function describe(error, office = false) {
+  const reason = error.message;
+  if (office && (error instanceof TypeError || error.name === "TimeoutError"))
+    return t(
+      "Cannot reach the post office. Check its address and connection.",
+      "无法连接邮局，请检查地址及网络。",
+    );
+  if (error instanceof TypeError || error.name === "TimeoutError")
+    return t(
+      "Can't reach your computer. Check its connection and try again.",
+      "无法连接电脑，请检查网络及电脑端是否在线。",
+    );
+  if (!zh) return reason;
+  return (
+    {
+      "Post-office identity changed": "邮局身份验证失败，请核对签名公钥。",
+      "Enter an HTTPS origin for the post office":
+        "请输入邮局的 HTTPS 地址，不要包含路径。",
+      "Verify the post office first": "请先验证邮局。",
+      "Gateway identity changed": "电脑身份已变化，请核实后重新配对。",
+      "Device unavailable through this gateway":
+        "找不到该设备，请检查设备 ID 和电脑上的 /peers 列表。",
+      "Gateway declined the request": "电脑拒绝了请求，请检查授权或重新连接。",
+      "Invalid recipient delivery receipt":
+        "无法验证送达回执，消息仍保存在本机。",
+      "Invalid reply signature": "回复签名无效，未显示该消息。",
+      "Recipient signature verification failed":
+        "对方身份验证失败，请核实设备 ID。",
+      "Desktop declined pairing. Request a fresh invitation.":
+        "邀请过期或已使用，请在电脑重新生成邀请。",
+      "Message must contain 1–8192 UTF-8 bytes": "消息太长，请分开发送。",
+      "Invalid desktop invitation": "请粘贴完整的电脑端邀请。",
+    }[reason] ||
+    (reason.startsWith("Could not reach")
+      ? "无法连接电脑，请检查网络、本地网络权限及 HTTPS 证书，然后使用新邀请重试。"
+      : reason)
+  );
+}
 
 async function prepareOfflineLaunch(deviceReady) {
   const status = document.getElementById("offline-status");
@@ -26,7 +174,8 @@ async function prepareOfflineLaunch(deviceReady) {
       report();
     }
     await navigator.serviceWorker.ready;
-    if (deviceReady) status.textContent = "Ready to open offline.";
+    if (deviceReady)
+      status.textContent = t("Ready to open offline.", "可离线打开。");
   } catch {
     status.textContent =
       "Offline launch is unavailable in this browser session.";
@@ -56,155 +205,322 @@ try {
       : "Device keys unavailable. Check browser storage and reload.";
 }
 if (!deviceReady) {
+  if (zh)
+    message.textContent = t(
+      "",
+      "当前浏览器无法安全保存设备或使用所需的加密功能。请检查网站存储权限，或在新版 Safari 或 Chrome 中重新打开。",
+    );
   identity.textContent = "Unavailable";
   pair.hidden = true;
   document.getElementById("pair-intro").hidden = true;
 }
 prepareOfflineLaunch(deviceReady);
-async function showBinding() {
-  const binding = await savedBinding();
-  document.getElementById("recipient").hidden = !binding;
-  document.getElementById("deliver").hidden = !binding;
-  document.getElementById("office-settings").hidden = !binding;
-  if (binding) message.textContent = "Linked via " + binding.gateway;
+function bind(binding) {
+  linked = binding;
+  $("linked").textContent = t("Linked via ", "已连接 ") + binding.gateway;
+  show(recipient ? "chat" : "choose");
 }
+$("settings").onclick = () => {
+  clearTimeout(timer);
+  dialog.showModal();
+};
+$("close").onclick = () => dialog.close();
+dialog.onclose = () => schedule();
+$("relink").onclick = () => {
+  dialog.close();
+  message.textContent = "";
+  show("link");
+};
+$("return").onclick = () =>
+  show(screen === "link" && recipient ? "chat" : "choose");
+$("recent").onclick = () => {
+  show("chat");
+  if (retry.hidden) check();
+};
+let scanned;
+const manual = $("manual"),
+  linkButton = pair.querySelector("button");
+function displayScan() {
+  $("scan-host").hidden = !scanned;
+  $("scan-guide").hidden = manual.hidden = !!scanned;
+  linkButton.hidden = !scanned && !manual.open;
+  $("scan-host").textContent = scanned
+    ? t("Only link your own computer at ", "请确认这是你自己的电脑 ") +
+      scanned.gateway
+    : "";
+}
+manual.ontoggle = displayScan;
 pair.addEventListener("submit", async (event) => {
   event.preventDefault();
-  if (!deviceReady) return;
   const button = pair.querySelector("button");
-  button.disabled = true;
-  const field = document.getElementById("invitation");
-  const invitation = field.value.trim();
-  field.value = "";
-  message.textContent = "Verifying invitation…";
+  if (!deviceReady || button.disabled) return;
+  const target = scanned?.target;
+  let invitation = scanned
+    ? JSON.stringify(scanned)
+    : $("invitation").value.trim();
+  scanned = undefined;
+  $("invitation").value = "";
+  button.disabled = $("return").disabled = true;
+  message.textContent = t("Verifying invitation…", "正在验证邀请…");
   try {
+    if (invitation.startsWith("https://")) {
+      const url = new URL(invitation);
+      if (url.origin !== location.origin || url.pathname !== location.pathname)
+        throw Error("Invalid desktop invitation");
+      scanned = scannedInvitation(url.hash);
+      displayScan();
+      message.textContent = "";
+      return;
+    }
+    displayScan();
     await enroll(invitation);
-    await showBinding();
+    message.textContent = "";
+    bind(await savedBinding());
+    if (target) {
+      chooser.value = target;
+      $("recipient").requestSubmit();
+    }
   } catch (error) {
-    message.textContent = "Pairing failed. " + error.message;
+    message.textContent =
+      t("Pairing failed. ", "连接失败。") +
+      (error instanceof SyntaxError || error instanceof TypeError
+        ? t(
+            "Paste the full invitation from /pwa-invite.",
+            "请粘贴 /pwa-invite 生成的完整邀请。",
+          )
+        : describe(error));
   } finally {
-    button.disabled = false;
+    button.disabled = $("return").disabled = false;
   }
 });
-
 pair.querySelector("button").disabled = !deviceReady;
-
-let recipient;
-let lastReplyCheck;
-// Resume one bounded read on the route explicitly used for this conversation.
-document.addEventListener("visibilitychange", () => {
-  if (
-    document.visibilityState === "visible" &&
-    navigator.onLine &&
-    lastReplyCheck?.peer === recipient &&
-    recipient
-  ) {
-    lastReplyCheck.button.click();
-  }
-});
-const compose = document.getElementById("compose");
-const recipientForm = document.getElementById("recipient");
-recipientForm.addEventListener("submit", async (event) => {
+$("recipient").onsubmit = async (event) => {
   event.preventDefault();
-  recipient = undefined;
-  compose.hidden = true;
-  const result = document.getElementById("recipient-status");
-  const input = document.getElementById("recipient-id");
-  const button = recipientForm.querySelector("button");
-  input.readOnly = button.disabled = true;
-  result.textContent = "Checking device and account signatures…";
+  const button = event.currentTarget.querySelector("button");
+  if (button.disabled) return;
+  const info = $("recipient-status");
+  const id = chooser.value
+    .trim()
+    .match(/^(?:peer\s+([a-f0-9]{32})(?:\s+.*)?|([a-f0-9]{32}))$/i);
+  if (!id) {
+    info.textContent = t(
+      "Paste the full 32-character device ID or one line from /peers.",
+      "请粘贴完整的 32 位设备 ID 或 /peers 里的一行。",
+    );
+    return;
+  }
+  info.textContent = t("Verifying device…", "正在验证设备…");
+  chooser.readOnly =
+    button.disabled =
+    $("recent").disabled =
+    $("settings").disabled =
+      true;
   try {
-    const peer = await findRecipient(input.value.trim().toLowerCase());
-    await localPreference("last-recipient", peer);
-    recipient = peer;
-    await renderReplies(peer, false);
-    compose.hidden = false;
-    result.textContent = peer.name + " · Account " + peer.account;
+    const peer = await findRecipient((id[1] || id[2]).toLowerCase());
+    await openChat(peer);
+    chooser.value = "";
   } catch (error) {
-    result.textContent = error.message;
+    info.textContent = describe(error);
   } finally {
-    input.readOnly = button.disabled = false;
+    chooser.readOnly =
+      button.disabled =
+      $("recent").disabled =
+      $("settings").disabled =
+        false;
   }
-});
-
-document.getElementById("recipient-id").addEventListener("input", () => {
-  recipient = undefined;
-  compose.hidden = true;
-  document.getElementById("recipient-status").textContent = "";
-});
-compose.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  if (!recipient) return;
-  const target = recipient;
-  const field = document.getElementById("message-text");
-  const status = document.getElementById("send-status");
-  const button = compose.querySelector("button");
-  button.disabled = field.readOnly = true;
-  try {
-    await queueText(target, field.value);
+};
+async function openChat(peer, restore = false) {
+  const rows = await replies(peer, false);
+  if (!restore) await localPreference("last-recipient", peer);
+  if (recipient?.device !== peer.device) {
     field.value = "";
-    await renderReplies(target, false);
-    status.textContent = "Queued on this device for " + target.name + ".";
-  } catch (error) {
-    status.textContent = error.message;
-  } finally {
-    button.disabled = field.readOnly = false;
+    resize();
+    officeRoute = undefined;
+    $("grant-data").hidden = true;
+    $("grant-data").value = "";
+    $("office-status").textContent = "";
   }
-});
-
-document.getElementById("deliver").addEventListener("click", async (event) => {
-  const button = event.currentTarget;
-  const status = document.getElementById("delivery-status");
-  button.disabled = true;
-  try {
-    const count = await deliverPending();
-    if (recipient) await renderReplies(recipient, false);
-    status.textContent = count
-      ? "Recipient confirmed delivery of " + count + " message(s)."
-      : "Outbox empty.";
-  } catch (error) {
-    status.textContent = "Pending messages saved. " + error.message;
-  } finally {
-    button.disabled = false;
-  }
-});
-
-async function renderReplies(peer, refresh, office) {
-  const messages = await replies(peer, refresh, office);
-  if (recipient !== peer) return;
-  document.getElementById("reply-list").replaceChildren(
-    ...messages.map(({ text, label, own }) => {
-      const row = document.createElement("li");
-      const sender = document.createElement("small"),
-        content = document.createElement("span");
-      sender.textContent = label;
-      content.textContent = text;
-      if (own) row.className = "own";
-      row.append(sender, content);
-      return row;
-    }),
+  recipient = peer;
+  retry.hidden = !rows.some((row) => row.state === "queued");
+  status.textContent = retry.hidden
+    ? ""
+    : t("Saved messages are waiting to send.", "还有消息待发送。");
+  delay = 5000;
+  show("chat");
+  paint(rows, true);
+  if (rows.length && retry.hidden) check();
+}
+function paint(rows, bottom = false) {
+  const history = $("history"),
+    list = $("reply-list");
+  const follow =
+    bottom ||
+    history.scrollHeight - history.scrollTop - history.clientHeight < 60;
+  $("empty").hidden = !!rows.length;
+  const items = rows.map(({ text, own, state, clock }) => {
+    const row = document.createElement("li"),
+      body = document.createElement("span");
+    body.textContent = text;
+    body.dir = "auto";
+    row.append(body);
+    const time =
+      clock > 0 && clock <= 8640000000000000 ? timeFormat.format(clock) : "";
+    if (own) row.className = "own";
+    const delivery = !own
+      ? ""
+      : state === "delivered"
+        ? t("Delivered", "已送达")
+        : state === "held"
+          ? t("Held by post office", "邮局已暂存")
+          : sending
+            ? t("Sending…", "发送中…")
+            : t("Saved on this device", "待发送 · 已存本机");
+    if (time || delivery) {
+      const note = document.createElement("small");
+      note.textContent = [time, delivery].filter(Boolean).join(" · ");
+      row.append(note);
+    }
+    return row;
+  });
+  if (
+    items.length === list.children.length &&
+    items.every((node, i) => node.isEqualNode(list.children[i]))
+  )
+    return;
+  list.replaceChildren(...items);
+  if (follow) history.scrollTop = history.scrollHeight;
+}
+async function renderReplies(peer, remote, office) {
+  const rows = await replies(peer, remote, office);
+  if (recipient === peer) paint(rows);
+}
+function active() {
+  return (
+    screen === "chat" && !dialog.open && !document.hidden && navigator.onLine
   );
 }
-document.getElementById("refresh").addEventListener("click", async (event) => {
-  const button = event.currentTarget;
-  button.disabled = true;
+function schedule() {
+  clearTimeout(timer);
+  if (
+    active() &&
+    !reading &&
+    !sending &&
+    $("reply-list").children.length &&
+    retry.hidden
+  )
+    timer = setTimeout(() => check(), delay);
+}
+async function check() {
+  if (!active() || reading || sending) return;
+  clearTimeout(timer);
   const target = recipient;
-  lastReplyCheck = { peer: target, button };
+  reading = refresh.disabled = true;
+  const last = $("reply-list").lastElementChild;
   try {
-    await renderReplies(target, true);
+    await renderReplies(target, true, officeRoute);
+    if (recipient === target) {
+      delay =
+        last === $("reply-list").lastElementChild
+          ? Math.min(30000, delay * 2)
+          : 5000;
+      if (retry.hidden && !sending) status.textContent = "";
+    }
   } catch (error) {
-    document.getElementById("send-status").textContent = error.message;
+    if (recipient === target && retry.hidden && !sending)
+      status.textContent = describe(error, !!officeRoute);
+    delay = 30000;
   } finally {
-    button.disabled = false;
+    reading = refresh.disabled = false;
+    schedule();
+  }
+}
+refresh.onclick = () => check();
+document.addEventListener("visibilitychange", () => {
+  clearTimeout(timer);
+  if (active()) check();
+});
+window.addEventListener("offline", () => {
+  connection();
+  clearTimeout(timer);
+});
+window.addEventListener("online", () => {
+  connection();
+  if (active()) {
+    if (!retry.hidden) send();
+    else check();
   }
 });
-
+function resize() {
+  field.style.height = "auto";
+  field.style.height = field.scrollHeight + 2 + "px";
+  $("send").disabled = !field.value.trim() || sending;
+}
+field.oninput = resize;
+field.onkeydown = (event) => {
+  if (
+    event.key === "Enter" &&
+    !event.shiftKey &&
+    !event.isComposing &&
+    matchMedia("(pointer:fine)").matches
+  ) {
+    event.preventDefault();
+    if (!$("send").disabled) $("compose").requestSubmit();
+  }
+};
+async function send(text) {
+  if (sending || !recipient) return;
+  const target = recipient;
+  clearTimeout(timer);
+  sending =
+    $("return").disabled =
+    $("send").disabled =
+    $("settings").disabled =
+      true;
+  retry.hidden = true;
+  status.textContent = "";
+  let queued = !text;
+  try {
+    if (text) {
+      await queueText(target, text);
+      queued = true;
+      if (field.value === text) field.value = "";
+      resize();
+      paint(await replies(target, false), true);
+    }
+    if (!navigator.onLine)
+      throw Error(
+        t(
+          "Offline. We'll retry when you're back online.",
+          "当前离线，联网后会重试。",
+        ),
+      );
+    await deliverPending(officeRoute, target);
+    delay = 5000;
+  } catch (error) {
+    status.textContent = describe(error, !!officeRoute);
+    retry.hidden = !queued;
+  } finally {
+    sending = $("return").disabled = $("settings").disabled = false;
+    resize();
+    try {
+      await renderReplies(target, false);
+    } catch (error) {
+      status.textContent = describe(error, !!officeRoute);
+    }
+    schedule();
+  }
+}
+retry.onclick = () => send();
+$("compose").onsubmit = (event) => {
+  event.preventDefault();
+  if (field.value.trim()) send(field.value);
+};
+connection();
 const officeStatus = document.getElementById("office-status");
 const urlField = document.getElementById("office-url"),
   keyField = document.getElementById("office-key");
 const officePicker = document.getElementById("offices");
 async function selectOffice(office) {
-  lastReplyCheck = undefined;
   await navigator.locks.request("mesh-talk-pwa/office-settings", async () => {
     const list = (await localPreference("office-list")) ?? [];
     const next = [office, ...list.filter((o) => o.key !== office.key)].slice(
@@ -216,7 +532,21 @@ async function selectOffice(office) {
     showOffices(next, office);
   });
 }
+let selectedOffice;
+function route(office) {
+  officeRoute = office;
+  delay = 5000;
+  connection();
+  dialog.close();
+}
+$("use-office").onclick = () => route(selectedOffice);
+$("use-desktop").onclick = () => route(undefined);
 function showOffices(list, office) {
+  selectedOffice = office;
+  $("use-office").hidden = false;
+  $("use-office").textContent =
+    t("Use for this chat · ", "本次聊天使用 · ") + new URL(office.url).host;
+  $("use-desktop").hidden = false;
   officePicker.replaceChildren(
     ...list.map((row) => new Option(row.url, row.key)),
   );
@@ -238,9 +568,10 @@ document
     try {
       await checkOffice(office);
       await selectOffice(office);
-      officeStatus.textContent = "Verified post office at " + office.url;
+      officeStatus.textContent =
+        t("Verified post office at ", "已验证邮局 ") + office.url;
     } catch (error) {
-      officeStatus.textContent = error.message;
+      officeStatus.textContent = describe(error, true);
     }
   });
 for (const action of ["grant-info", "deposit", "pull-mail"]) {
@@ -262,43 +593,52 @@ for (const action of ["grant-info", "deposit", "pull-mail"]) {
         });
         field.hidden = false;
       } else {
-        const office = await localPreference("post-office");
+        const office = selectedOffice;
         if (!office) throw Error("Verify the post office first");
         if (action === "deposit") {
-          const count = await deliverPending(office);
+          const count = await deliverPending(office, recipient);
+          retry.hidden = true;
+          status.textContent = "";
           if (recipient) await renderReplies(recipient, false);
           officeStatus.textContent =
             "Post office confirmed custody of " + count + " message(s).";
         } else {
           if (!recipient) throw Error("Choose a verified recipient first");
-          lastReplyCheck = { peer: recipient, button };
+
           await renderReplies(recipient, true, office);
-          officeStatus.textContent = "Post-office check complete.";
+          officeStatus.textContent = t(
+            "Post-office check complete.",
+            "已检查邮局回复。",
+          );
         }
       }
     } catch (error) {
-      officeStatus.textContent = error.message;
+      officeStatus.textContent = describe(error, true);
     } finally {
       button.disabled = false;
     }
   });
 }
+
 if (deviceReady)
   try {
-    await showBinding();
-    const office = await localPreference("post-office");
-    if (office) {
-      showOffices((await localPreference("office-list")) ?? [office], office);
+    const binding = await savedBinding();
+    if (scan && !binding) {
+      show("link");
+      const pending = scan;
+      scan = "";
+      scanned = scannedInvitation(pending);
+      displayScan();
+    } else if (binding) {
+      scan = "";
+      bind(binding);
+      const office = await localPreference("post-office");
+      if (office)
+        showOffices((await localPreference("office-list")) ?? [office], office);
+      const peer = await localPreference("last-recipient");
+      if (peer) await openChat(peer, true);
     }
-    const peer = await localPreference("last-recipient");
-    if (peer) {
-      recipient = peer;
-      document.getElementById("recipient-id").value = peer.device;
-      document.getElementById("recipient-status").textContent =
-        peer.name + " · Previously verified account " + peer.account;
-      await renderReplies(peer, false);
-      compose.hidden = false;
-    }
-  } catch {
-    message.textContent = "Unable to read saved pairing or recipient.";
+  } catch (error) {
+    $(linked ? "recipient-status" : "pair-status").textContent =
+      describe(error);
   }
