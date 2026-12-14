@@ -2,11 +2,30 @@ fn main() {
     #[cfg(target_os = "macos")]
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         println!("cargo:rerun-if-changed=macos/MediaPicker.m");
-        cc::Build::new()
+        let mut picker = cc::Build::new();
+        picker
             .file("macos/MediaPicker.m")
             .flag("-fobjc-arc")
             .flag("-fblocks")
             .compile("mesh_media_picker");
+        // Clang lowers @available to compiler-rt calls. Rust drives the final
+        // executable link with -nodefaultlibs, so supply the matching archive.
+        let runtime = picker
+            .get_compiler()
+            .to_command()
+            .arg("--print-file-name=libclang_rt.osx.a")
+            .output()
+            .expect("query macOS Clang runtime");
+        assert!(
+            runtime.status.success(),
+            "could not locate the Clang runtime"
+        );
+        let path = std::str::from_utf8(&runtime.stdout).unwrap().trim();
+        assert!(
+            std::path::Path::new(path).is_file(),
+            "missing Clang runtime: {path}"
+        );
+        println!("cargo:rustc-link-arg={path}");
         for framework in ["ImageCaptureCore", "Photos", "ImageIO", "AVFoundation"] {
             println!("cargo:rustc-link-lib=framework={framework}");
         }
