@@ -12,6 +12,7 @@ import type { RosterTicket } from "@/lib/syncInvalidation";
 import { groupOperationObservation } from "./outgoingIntent/groupOperations";
 import { receptionKinds } from "@/lib/api/reception";
 import {
+  scheduleRefreshDeadline,
   startRecoveryRefresh,
   RECOVERY_REFRESH_MS,
 } from "@/lib/recoveryRefresh";
@@ -44,7 +45,7 @@ import {
   setPushStateSupport,
   supportsPushState,
 } from "@/lib/syncInvalidation";
-import { readWithDeadline } from "@/lib/readDeadline";
+import { NativeReadUnavailable, readWithDeadline } from "@/lib/readDeadline";
 import { releaseOutgoingMediaPreview } from "./outgoingMediaPreviews";
 import { notifyIncomingFileDismissed } from "@/lib/incomingFileDismissal";
 import { saveAttachment } from "@/lib/attachmentSave";
@@ -258,6 +259,7 @@ function applyVerifiedIdentity(
         (state.deliveryRuntime && state.deliveryRuntime === identity.runtime_id
           ? state.receptionCursor
           : null),
+      installedRuntime: identity.runtime_id ?? null,
       deliveryRuntime: identity.supports_bounded_delivery
         ? (identity.runtime_id ?? null)
         : null,
@@ -465,6 +467,8 @@ export interface ChatState
   /** Native startup ticket; distinct from the frontend run and account identity. */
   startupId: string | null;
   receptionCursor: ReceptionCursor | null;
+  /** Runtime identity exists independently of the bounded receipt protocol. */
+  installedRuntime: string | null;
   deliveryRuntime: string | null;
   rosterRequest: number;
   favoritesRequest: number;
@@ -603,6 +607,7 @@ function emptySessionData() {
     bootRequest: 0,
     startupId: null,
     receptionCursor: null,
+    installedRuntime: null,
     deliveryRuntime: null,
     statusBusy: false,
     groupOperations: {},
@@ -789,7 +794,7 @@ const refreshContactRows = createRosterRefresh({
         identity.account_id !== state.myAccountId ||
         identity.device_id !== state.myId ||
         (identity.runtime_id !== undefined &&
-          identity.runtime_id !== state.deliveryRuntime)
+          identity.runtime_id !== state.installedRuntime)
       )
         return;
       accountObservationFloor = observation;
@@ -816,6 +821,18 @@ function accountRosterProjection(peers: PeerInfo[]): string {
         JSON.stringify([user_id, account_id, name, post_office, online]),
       )
       .sort(),
+  );
+}
+
+function transientIdentityRead(error: unknown) {
+  return (
+    error instanceof NativeReadUnavailable ||
+    (typeof error === "object" &&
+      error !== null &&
+      "kind" in error &&
+      error.kind === "internal" &&
+      "message" in error &&
+      error.message === "runtime admission timed out")
   );
 }
 
@@ -853,22 +870,46 @@ async function refreshRosterSnapshot(
         if (!requestCurrent()) return;
       }
     }
-    let identity;
-    try {
-      identity =
-        observed?.identity ??
-        (await readWithDeadline(() => chat.ownerIdentity(lease.owner!)));
-    } catch {
-      if (get().rosterRequest === request && !hasPending())
-        set({ ready: false });
+    // Only a live session can tolerate a missed observation. Keep the original
+    // native permit charged and allow one fresh read in the same roster lane.
+    const canRecheck = () =>
+      requestCurrent() &&
+      get().ready &&
+      observation >= publishedIdentityObservation;
+    const readIdentity = () =>
+      readWithDeadline(() => chat.ownerIdentity(lease.owner!));
+    let identity = observed?.identity;
+    if (!identity) {
+      try {
+        identity = await readIdentity();
+      } catch (error) {
+        if (!canRecheck()) return;
+        if (!transientIdentityRead(error)) {
+          set({ ready: false });
+          return;
+        }
+        await new Promise<void>((resolve) =>
+          scheduleRefreshDeadline(BOOT_POLL_MS, resolve),
+        );
+        if (!canRecheck()) return;
+        try {
+          identity = await readIdentity();
+        } catch {
+          if (canRecheck()) set({ ready: false });
+          return;
+        }
+      }
+    }
+    if (!requestCurrent() || !get().ready) return;
+    if (identity.owner !== lease.owner) {
+      set({ ready: false });
       return;
     }
-    if (!requestCurrent()) return;
     if (
       identity.device_id !== get().myId ||
       identity.account_id !== get().myAccountId ||
       (identity.runtime_id !== undefined &&
-        identity.runtime_id !== get().deliveryRuntime)
+        identity.runtime_id !== get().installedRuntime)
     ) {
       // Runtime/account replacement can happen without a host logout. Invalidate
       // old in-flight conversation work; the run's owned ticker performs fresh boot.
@@ -1293,13 +1334,10 @@ export const useChat = create<ChatState>((rawSet, get) => ({
         waitForBootHint,
       );
       if (ok && lease.current()) void get().loadFavorites();
-      if (lease.current() && get().bootRequest === bootRequest)
-        set({ bootBusy: false });
-      // Exhausted the boot window without the node coming up — surface it so the UI can
-      // offer a retry instead of sitting on "starting…" forever. (Skip if cancelled by
-      // teardown, so a logout mid-boot doesn't flash a spurious failure.)
-      if (!ok && !cancelled && get().bootRequest === bootRequest)
-        set({ bootFailed: true });
+      // Publish one outcome so the control timer selects the right recovery
+      // interval without observing an idle, still-starting intermediate state.
+      if (!cancelled && lease.current() && get().bootRequest === bootRequest)
+        set({ bootBusy: false, bootFailed: !ok });
     })();
 
     let delivery: ReturnType<
@@ -1559,11 +1597,24 @@ export const useChat = create<ChatState>((rawSet, get) => ({
       }
     });
     observeContactDeadline();
+    let lastRecoveryHint = -Infinity;
+    const hintRecovery = () => {
+      if (
+        !lease.current() ||
+        get().ready ||
+        get().bootBusy ||
+        performance.now() - lastRecoveryHint < BOOT_RECOVERY_INTERVAL_MS
+      )
+        return;
+      lastRecoveryHint = performance.now();
+      get().retryBoot(get().bootFailed);
+    };
     const resumeReception = () => {
       if (
         typeof document === "undefined" ||
         document.visibilityState !== "hidden"
       ) {
+        hintRecovery();
         wakeReception();
         if (lease.current() && get().ready)
           void refreshGroupOperationIntents(rawSet, get);
@@ -1618,15 +1669,21 @@ export const useChat = create<ChatState>((rawSet, get) => ({
     );
     const controlObservation = groupOperationObservation(rawSet, get);
     let controlTimer: ReturnType<typeof setTimeout> | undefined;
+    let bootTimerArmed = false;
     const scheduleControl = () => {
+      // Group demand may change continuously while the node is down.
+      if (bootTimerArmed && !get().ready && !get().bootBusy) return;
+      bootTimerArmed = false;
       if (controlTimer !== undefined) clearTimeout(controlTimer);
       controlTimer = undefined;
       if (cancelled || !lease.current()) return;
       const state = get();
       if (!state.ready && state.bootBusy) return;
+      bootTimerArmed = !state.ready;
       controlTimer = setTimeout(
         () => {
           controlTimer = undefined;
+          bootTimerArmed = false;
           if (cancelled || !lease.current()) return;
           if (get().ready)
             void refreshGroupOperationIntents(rawSet, get, false);
@@ -1682,7 +1739,7 @@ export const useChat = create<ChatState>((rawSet, get) => ({
                   value.identity.device_id !== get().myId ||
                   value.identity.account_id !== get().myAccountId ||
                   (value.identity.runtime_id !== undefined &&
-                    value.identity.runtime_id !== get().deliveryRuntime)
+                    value.identity.runtime_id !== get().installedRuntime)
                 )
                   throw new Error("Roster source identity changed");
                 return value;
@@ -1728,6 +1785,7 @@ export const useChat = create<ChatState>((rawSet, get) => ({
           if (wakeBoot) wakeBoot();
           else pendingBootHint = true;
         }
+        if (scope.owner === lease.owner) hintRecovery();
         if (matchesRuntime(scope)) wakeReception();
       },
       onRosterChanged: (scope) => {

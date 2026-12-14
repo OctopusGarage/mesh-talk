@@ -104,7 +104,7 @@ test("single favorites preserve original navigation and selection resets between
   await expect(page.getByTestId("favorite-selection-toolbar")).toBeHidden();
 });
 
-test("Favorites works with keyboard entry and a narrow window", async ({
+test("Favorites and Nearby posts open independently by keyboard in a narrow window", async ({
   page,
 }, testInfo) => {
   await page.setViewportSize({ width: 760, height: 640 });
@@ -120,6 +120,16 @@ test("Favorites works with keyboard entry and a narrow window", async ({
   await page.screenshot({ path: testInfo.outputPath("favorites-narrow.png") });
   await page.keyboard.press("Escape");
   await expect(trigger).toBeFocused();
+  await page.keyboard.press("Tab");
+  const nearby = page.getByRole("button", { name: "Nearby posts" });
+  await expect(nearby).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(
+    page.getByText("No nearby posts yet.", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByTestId("message-favorites")).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(nearby).toBeFocused();
 });
 
 test("group favorites retain saved content when their original is removed", async ({

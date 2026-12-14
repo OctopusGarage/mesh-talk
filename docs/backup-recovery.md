@@ -9,6 +9,9 @@ configured build, upload it directly to your Google Drive.
 For first-use sign-in, saved credentials and the optional account-protection
 reminder, see [Keep access to your account](help/topics/first-run.md#keep-access-to-your-account).
 
+[Personal drive backups](mesh-drive.md#encrypted-backup-and-recovery) use a
+separate file and recovery key. A chat backup does not include Mesh Drive.
+
 ## Create a backup
 
 1. Open **Settings → History & backup → Create encrypted backup** and choose
@@ -60,6 +63,9 @@ and avatar overrides, together with account contact and appearance preferences.
 This includes personal stickers saved as account customization packs.
 Local-only packs and recently used sticker history stay on the source device. Machine-specific paths, OS
 permissions, saved logins, pending sends and device keys stay on the old computer.
+The migration bundle excludes Nearby Posts originals, device sharing scope and
+private reader copies (including saved posts). Authorized devices of the same
+account can receive originals through enabled sibling history synchronization.
 
 Choose **Split into 2 GiB parts** for a removable drive. Keep the selected
 `.mtbackup` and every numbered sibling (`.002`, `.003`, ...) in one folder

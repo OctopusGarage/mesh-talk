@@ -3924,6 +3924,15 @@ consumed channel to the pool. Production inbound and
 outbound sockets use `TCP_NODELAY` and best-effort TCP keepalive; application
 deadlines remain authoritative for liveness.
 
+Outbound TCP admission queues incoming mailbox drains and encrypted downloads
+that fit one storage batch separately from other dials. Only the head of each
+FIFO waits on the shared socket permits. The two-second capacity deadline
+includes queueing. The turn ends on admission, cancellation or timeout, while
+the socket retains both permits for its full lifetime. Neither queue reserves
+capacity while idle. The throttled timeout total includes a receive subtotal.
+Local capacity failures leave relay health unchanged and the operation's
+existing retry schedule remains responsible for progress.
+
 Authentication admission is separate from reusable sessions. Concurrent fresh
 handshakes for the same full peer identity, canonical candidate endpoint and
 privacy generation share a bounded admission gate. Waiting callers acquire no

@@ -4,6 +4,15 @@ Favorites is an account-owned collection of useful messages and personal notes.
 It is separate from **Message Yourself**, the self-account conversation, and from
 contact pins/aliases. [User instructions](help/topics/favorites.md) explain the UI.
 
+## Saved forum posts
+
+**Saved posts** opens the account's private post collection from Favorites or
+the nearby board. Each entry follows an author account and stable post ID.
+The post storage owner atomically retains verified versions and their media.
+A withdrawal keeps the last complete private copy. Removing an entry releases
+its retained media when the final reference disappears. See the [forum
+exchange contract](communication-channels.md#nearby-posts).
+
 ## Collection and metadata
 
 The message menu offers **Add to Favorites** and **Select messages**. Select up

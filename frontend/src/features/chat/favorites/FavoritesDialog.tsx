@@ -6,6 +6,8 @@ import {
 } from "@/lib/recoveryRefresh";
 import { FavoriteMessageText } from "./FavoriteMessageText";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { nearbyApi } from "@/lib/api/nearby";
+import { NearbySavedPanel } from "../nearby/NearbySavedPanel";
 import { Star, ChevronLeft, Pencil, Search, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
@@ -76,7 +78,7 @@ export function FavoritesDialog() {
           data-testid="open-message-favorites"
           variant="ghost"
           disabled={!ready}
-          className="mt-2 w-full justify-start gap-2 text-[13px]"
+          className="h-auto min-h-8 w-full min-w-0 justify-start gap-2.5 whitespace-normal px-2 py-1.5 text-start text-[13px] leading-5"
         >
           <Star className="h-4 w-4" aria-hidden="true" />
           {t("messageFavorites.title")}
@@ -93,6 +95,7 @@ function FavoritesContents({ onClose }: { onClose: () => void }) {
   const loading = useMessageFavorites((s) => s.loading);
   const error = useMessageFavorites((s) => s.error);
   const hasMore = useMessageFavorites((s) => s.hasMore);
+  const [posts, setPosts] = useState(false);
   const [storage, setStorage] = useState(false);
   const [query, setQuery] = useState("");
   const [offset, setOffset] = useState(0);
@@ -106,6 +109,9 @@ function FavoritesContents({ onClose }: { onClose: () => void }) {
   const [actionError, setActionError] = useState<string | null>(null);
   const [opening, setOpening] = useState(false);
   const lease = useRef(captureRuntimeOwner()).current;
+  const [forum] = useState(() =>
+    lease.owner ? nearbyApi(lease.owner, crypto.randomUUID()) : null,
+  );
   const messages = [
     ...items.flatMap((item) => item.messages),
     ...(selected?.messages ?? []),
@@ -254,7 +260,11 @@ function FavoritesContents({ onClose }: { onClose: () => void }) {
           <DialogTitle>{t("messageFavorites.title")}</DialogTitle>
           <DialogDescription>{t("messageFavorites.hint")}</DialogDescription>
         </DialogHeader>
-        {storage ? (
+        {posts && forum ? (
+          <div className="min-h-0 overflow-y-auto">
+            <NearbySavedPanel api={forum} onClose={() => setPosts(false)} />
+          </div>
+        ) : storage ? (
           <Suspense fallback={<p role="status">{t("common.loading")}</p>}>
             <FavoriteStoragePanel
               onBack={(name) => {
@@ -451,6 +461,13 @@ function FavoritesContents({ onClose }: { onClose: () => void }) {
                   placeholder={t("messageFavorites.search")}
                 />
               </label>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setPosts(true)}
+              >
+                {t("nearby.saved")}
+              </Button>
               <Button
                 variant="outline"
                 size="sm"

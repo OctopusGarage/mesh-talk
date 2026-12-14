@@ -1888,3 +1888,179 @@ it("does not admit video into a protected capture", async () => {
   expect(intake.stagedScreenshot).toBeNull();
   expect(intake.cameraOpen).toBe(true);
 });
+
+it("leaves native file drops to the open nearby board", async () => {
+  const modal = document.createElement("div");
+  modal.dataset.nearbyBoard = "";
+  document.body.append(modal);
+  try {
+    await act(async () =>
+      native.drop!({ payload: { type: "drop", paths: ["/native/forum.jpg"] } }),
+    );
+    expect(useChat.getState().sendFile).not.toHaveBeenCalled();
+  } finally {
+    modal.remove();
+  }
+});
+
+function macPicker(result: Promise<string[] | null>) {
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  vi.stubGlobal("navigator", { userAgent: "Macintosh; Mac OS X" });
+  native.invoke.mockImplementation(async (command: string) =>
+    command === "pick_mac_media" ? result : undefined,
+  );
+}
+
+it("opens filtered local files by default on Mac without consulting Photos", async () => {
+  macPicker(Promise.resolve([]));
+  native.open
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce("/native/movie.mov");
+  await act(async () => {
+    await composer.onImage!();
+  });
+  expect(useChat.getState().sendFile).not.toHaveBeenCalled();
+  await act(async () => {
+    await composer.onImage!();
+  });
+  expect(native.open).toHaveBeenCalledTimes(2);
+  expect(native.open.mock.calls[0][0].filters[0].extensions).toEqual(
+    expect.arrayContaining(["png", "mov"]),
+  );
+  expect(native.invoke).not.toHaveBeenCalledWith(
+    "pick_mac_media",
+    expect.anything(),
+  );
+  expect(useChat.getState().sendFile).toHaveBeenCalledWith(
+    "/native/movie.mov",
+    true,
+    null,
+  );
+});
+
+it("hands the Mac photo batch to the media pipeline in order without reopening Files", async () => {
+  macPicker(Promise.resolve(["/cache/a.heic", "/cache/b.mov"]));
+  await act(async () => {
+    await composer.onPhotoLibrary!();
+  });
+  expect(native.invoke).toHaveBeenCalledWith(
+    "pick_mac_media",
+    expect.objectContaining({ owner: "owner", imagesOnly: false }),
+  );
+  const labels = native.invoke.mock.calls.find(
+    ([command]) => command === "pick_mac_media",
+  )![1].labels;
+  expect(Object.keys(labels).length).toBeLessThanOrEqual(24);
+  expect(labels.clearHint).toBe(i18n.t("cameraCapture.picker.clearHint"));
+  expect(labels.recent).toBe(i18n.t("cameraCapture.picker.recent"));
+  expect(labels).not.toHaveProperty("devicePhoto");
+  expect(labels).not.toHaveProperty("camera");
+  expect(labels).not.toHaveProperty("phone");
+  expect(labels).not.toHaveProperty("connect");
+  expect(native.open).not.toHaveBeenCalled();
+  expect(
+    vi
+      .mocked(useChat.getState().sendFile)
+      .mock.calls.map((args) => args.slice(0, 2)),
+  ).toEqual([
+    ["/cache/a.heic", true],
+    ["/cache/b.mov", true],
+  ]);
+  expect(native.invoke).not.toHaveBeenCalledWith(
+    "delete_temp_file",
+    expect.anything(),
+  );
+});
+it("retires the Mac media sheet and discards all late paths on conversation replacement", async () => {
+  const pending = deferred<string[]>();
+  macPicker(pending.promise);
+  await act(async () => {
+    const choosing = composer.onPhotoLibrary!();
+    useChat.setState({ active: { kind: "account", id: "bob", name: "Bob" } });
+    pending.resolve([
+      "/cache/pasted/media-session/a.jpg",
+      "/cache/pasted/media-session/b.mov",
+    ]);
+    await choosing;
+  });
+  expect(native.invoke).toHaveBeenCalledWith(
+    "cancel_mac_media",
+    expect.objectContaining({ id: expect.any(String) }),
+  );
+  for (const path of [
+    "/cache/pasted/media-session/a.jpg",
+    "/cache/pasted/media-session/b.mov",
+  ])
+    expect(native.invoke).toHaveBeenCalledWith("delete_temp_file", { path });
+  expect(useChat.getState().sendFile).not.toHaveBeenCalled();
+});
+it("keeps handed-off paths and deletes refused and remaining imports", async () => {
+  macPicker(Promise.resolve(["/a.jpg", "/b.mov", "/c.jpg"]));
+  vi.mocked(useChat.getState().sendFile)
+    .mockResolvedValueOnce(undefined)
+    .mockRejectedValueOnce(new Error("refused"));
+  await act(async () => {
+    await composer.onPhotoLibrary!();
+  });
+  expect(
+    native.invoke.mock.calls
+      .filter(([cmd]) => cmd === "delete_temp_file")
+      .map(([, args]) => args.path),
+  ).toEqual(["/b.mov", "/c.jpg"]);
+});
+it("distinguishes cancelling the picker from explicitly browsing local files", async () => {
+  macPicker(Promise.resolve([]));
+  await act(async () => {
+    await composer.onPhotoLibrary!();
+  });
+  expect(native.open).not.toHaveBeenCalled();
+  macPicker(Promise.resolve(null));
+  native.open.mockResolvedValueOnce("/local.png");
+  await act(async () => {
+    await composer.onPhotoLibrary!();
+  });
+  expect(native.open).toHaveBeenCalledOnce();
+  expect(useChat.getState().sendFile).toHaveBeenCalledWith(
+    "/local.png",
+    true,
+    null,
+  );
+});
+
+it("admits one Mac picker at a time and allows a new attempt after import failure", async () => {
+  const pending = deferred<string[]>();
+  macPicker(pending.promise);
+  await act(async () => {
+    const choosing = composer.onPhotoLibrary!();
+    await composer.onPhotoLibrary!();
+    pending.reject(new Error("disconnected"));
+    await choosing;
+  });
+  expect(
+    native.invoke.mock.calls.filter(([cmd]) => cmd === "pick_mac_media"),
+  ).toHaveLength(1);
+  expect(useChat.getState().error).toContain(
+    i18n.t("cameraCapture.picker.failed"),
+  );
+  macPicker(Promise.resolve(["/cache/retry.jpg"]));
+  await act(async () => {
+    await composer.onPhotoLibrary!();
+  });
+  expect(useChat.getState().sendFile).toHaveBeenCalledWith(
+    "/cache/retry.jpg",
+    true,
+    null,
+  );
+});
+it("never opens a local picker for a retired Mac selection", async () => {
+  const pending = deferred<null>();
+  macPicker(pending.promise);
+  await act(async () => {
+    const choosing = composer.onPhotoLibrary!();
+    useChat.setState({ active: null });
+    pending.resolve(null);
+    await choosing;
+  });
+  expect(native.open).not.toHaveBeenCalled();
+  expect(useChat.getState().sendFile).not.toHaveBeenCalled();
+});

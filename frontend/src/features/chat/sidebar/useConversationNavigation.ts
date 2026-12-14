@@ -6,6 +6,7 @@ export function useConversationNavigation(
   pinnedCount: number,
   accountCount: number,
   listSize: number,
+  offlineCount = 0,
 ) {
   // Roving keyboard navigation across the conversation rows. Arrow Up/Down moves focus
   // between the option buttons within the list (Enter/Space already open via the native
@@ -16,6 +17,7 @@ export function useConversationNavigation(
   );
   const virtualPinnedRef = useRef<VirtuosoHandle>(null);
   const virtualAccountsRef = useRef<VirtuosoHandle>(null);
+  const virtualOfflineRef = useRef<VirtuosoHandle>(null);
   const virtualChannelsRef = useRef<VirtuosoHandle>(null);
   const pendingVirtualFocus = useRef<number | null>(null);
   const attachNav = useCallback((node: HTMLElement | null) => {
@@ -54,9 +56,14 @@ export function useConversationNavigation(
         index: next - pinnedCount - 1,
         align: "center",
       });
+    } else if (next <= pinnedCount + accountCount + offlineCount) {
+      virtualOfflineRef.current?.scrollToIndex({
+        index: next - pinnedCount - accountCount - 1,
+        align: "center",
+      });
     } else {
       virtualChannelsRef.current?.scrollToIndex({
-        index: next - pinnedCount - accountCount - 1,
+        index: next - pinnedCount - accountCount - offlineCount - 1,
         align: "center",
       });
     }
@@ -101,6 +108,7 @@ export function useConversationNavigation(
     onNavKeyDown,
     virtualPinnedRef,
     virtualAccountsRef,
+    virtualOfflineRef,
     virtualChannelsRef,
     focusVirtualRow,
     cancelPendingFocus: () => {

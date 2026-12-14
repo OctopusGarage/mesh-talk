@@ -32,6 +32,21 @@ Group recovery runs its local reception pass before the peer exchange and
 skips a second pass after a clean peer turn with no applied events. A targeted
 group wake does not reset the failure backoff of the broad repair sweep.
 
+## Desktop identity recovery
+
+[Chat](../frontend/src/store/chat.ts) retries a missed running identity observation
+once after 500 ms in the existing roster lane. Each read has a ten-second limit.
+Only local read pressure or a runtime admission timeout qualifies. The old native
+read keeps its permit until it settles. Recheck ownership and observation order
+before retrying. A second failure enters normal recovery. Authorization errors
+skip the grace period. Track the installed runtime independently of whether it
+uses bounded delivery.
+
+Keep the boot repair deadline independent of group activity. After boot failure,
+retry once every ten seconds. Foreground and owner reception hints can accelerate
+one attempt per ten seconds while idle. Only a fresh identity can restore readiness.
+Healthy sessions have no additional periodic work.
+
 ## Choose an existing owner
 
 | Work | Existing entry point or reference | When to use it |
@@ -146,7 +161,14 @@ read and `startRecoveryRefresh` for an owner that already serializes its work.
 Presentation-only registrations park on hide or minimize. Network inventory
 readers can select `connectivity` to wake on browser online/offline changes.
 Keep a visible repair deadline for SSID or interface changes that preserve
-connectivity. Retiring a registration cancels its pending wake. In-flight native
+connectivity. The sidebar checks addresses every visible minute. For unchanged
+addresses, space Wi-Fi name probes five minutes apart after a successful read
+or two misses. Keep the previous name through one miss and retry after a
+minute. Address changes retire the old name immediately. Connectivity events
+can refresh the name even if the address is reused. Keep this hint in the
+mounted sidebar and out of storage and logs.
+
+Retiring a registration cancels its pending wake. In-flight native
 reads retain their original admission and authority checks. Use `startTrackedRead`
 when a shared key or serial reader needs both the UI result and native settlement.
 Window activation batches deadline changes across all participating readers.

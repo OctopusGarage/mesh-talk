@@ -1,0 +1,457 @@
+use super::*;
+use crate::{
+    discovery::DiscoveryVisibility,
+    identity::{account::Account, device::DeviceIdentity},
+    node::test_support::node_with_files,
+};
+use std::{net::Ipv4Addr, path::Path};
+use tokio::net::TcpListener;
+
+fn participant(
+    dir: &Path,
+    identity: DeviceIdentity,
+    account: Account,
+    own: &Announce,
+    other: &Announce,
+) -> (Arc<Node>, Arc<std::sync::atomic::AtomicBool>) {
+    let (node, _, _) = node_with_files(dir, identity, account, other);
+    node.configure_privacy(
+        dir,
+        "pw",
+        own,
+        Arc::new(DiscoveryVisibility::with_inventory(true, || {
+            vec![LanInterface {
+                address: Ipv4Addr::LOCALHOST.into(),
+                prefix: 8,
+                index: Some(1),
+            }]
+        })),
+    )
+    .unwrap();
+    let unlocked = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let host = unlocked.clone();
+    node.set_forum_host_guard(move || host.load(std::sync::atomic::Ordering::Acquire));
+    (node, unlocked)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn routed_scope_edits_notify_one_registered_reader_and_revoke_live_reads() {
+    let a_socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let b_socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (ak, bk) = (DeviceIdentity::generate(), DeviceIdentity::generate());
+    let (ac, bc) = (Account::generate(), Account::generate());
+    let a = Announce::new_with_account(&ak, &ac, "a", a_socket.local_addr().unwrap().port());
+    let b = Announce::new_with_account(&bk, &bc, "b", b_socket.local_addr().unwrap().port());
+    let adir = tempfile::tempdir().unwrap();
+    let bdir = tempfile::tempdir().unwrap();
+    let (author, _) = participant(adir.path(), ak, ac, &a, &b);
+    let (reader, _) = participant(bdir.path(), bk, bc, &b, &a);
+    {
+        let mut roster = reader.roster.lock().unwrap();
+        roster.forget(&a.public());
+        let relay = SocketAddr::from((Ipv4Addr::LOCALHOST, a.tcp_port));
+        roster.update_relayed(&a, relay, &b.user_id);
+        roster.set_directory_expiry(
+            &a.user_id,
+            relay,
+            Instant::now() + Duration::from_secs(15),
+            u64::MAX,
+        );
+    }
+    assert!(reader.forum_peers().is_empty());
+    // The direct addresses have only routed-query evidence. A loopback
+    // TCP socket by itself must never be promoted to a physical LAN proof.
+    for (node, other) in [(&author, &b), (&reader, &a)] {
+        let mut roster = node.roster.lock().unwrap();
+        roster.forget(&other.public());
+        roster.update_routed(other, Ipv4Addr::LOCALHOST.into(), &node.user_id());
+    }
+    let a_server = tokio::spawn(author.clone().run_inbound_connections_for_test(a_socket));
+    let b_server = tokio::spawn(reader.clone().run_inbound_connections_for_test(b_socket));
+    let notify_node = author.clone();
+    let notifier = tokio::spawn(async move { notify_node.run_forum_catalog_notifications().await });
+    author.nearby_set_sharing_if(true, |f| f()).await.unwrap();
+    let device = a.user_id.clone();
+    assert_eq!(reader.forum_peers(), vec![device.clone()]);
+    assert!(reader.forum_connect(&device).await.unwrap().is_none());
+    author
+        .nearby_set_sharing_scope_if(ForumSharingScope::AllEligible, |f| f())
+        .await
+        .unwrap();
+    let (_, mut legacy) = reader.forum_open(&device, false).await.unwrap();
+    legacy.send(forum::PROBE).await.unwrap();
+    assert!(
+        legacy.recv().await.is_err(),
+        "v1 retains its physical LAN admission"
+    );
+    let mut hints = reader.subscribe_forum_catalog_changes();
+    let id = [31; 16];
+    author
+        .nearby_write(Some(id), Some(0), Some("initial"))
+        .unwrap();
+    reader.refresh_forum_peer(&device).await.unwrap();
+    let mut jpeg = std::io::Cursor::new(Vec::new());
+    let pixels = image::RgbImage::from_fn(256, 256, |x, y| {
+        let n = (x + y * 256).wrapping_mul(0x9e3779b9).rotate_left(y & 31);
+        image::Rgb([n as u8, (n >> 8) as u8, (n >> 16) as u8])
+    });
+    image::DynamicImage::ImageRgb8(pixels)
+        .write_to(&mut jpeg, image::ImageFormat::Jpeg)
+        .unwrap();
+    let jpeg = jpeg.into_inner();
+    assert!(jpeg.len() > forum::IMAGE_CHUNK_BYTES);
+    use sha2::Digest;
+    let digest = hex::encode(sha2::Sha256::digest(&jpeg));
+    let body = format!(
+        "{}{digest} {}\n\n![photo](mesh-image:{digest})",
+        forum::MARKDOWN_PREFIX,
+        jpeg.len()
+    );
+    author
+        .nearby_write_with_images(Some(id), Some(1), Some(&body), std::slice::from_ref(&jpeg))
+        .unwrap();
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(5), hints.recv())
+            .await
+            .unwrap()
+            .unwrap(),
+        device
+    );
+    reader.refresh_forum_peer(&device).await.unwrap();
+    reader.fetch_forum_body(&device, id).await.unwrap();
+    assert_eq!(
+        reader
+            .nearby_cached_entry(&device, id)
+            .unwrap()
+            .unwrap()
+            .body,
+        body
+    );
+    assert_eq!(
+        reader.forum_store.replica_images(&body).unwrap(),
+        vec![jpeg]
+    );
+    assert!(
+        author
+            .forum_store
+            .page_for_reader(None, false)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(author.forum_store.changed(&[(id, 1)]).unwrap().is_empty());
+    drop(hints);
+    let (_, mut channel) = reader.forum_connect(&device).await.unwrap().unwrap();
+    author
+        .nearby_set_sharing_scope_if(ForumSharingScope::Lan, |f| f())
+        .await
+        .unwrap();
+    channel
+        .send(&Request::Page { before: None }.encode().unwrap())
+        .await
+        .unwrap();
+    assert!(channel.recv().await.is_err());
+    author
+        .nearby_set_sharing_scope_if(ForumSharingScope::AllEligible, |f| f())
+        .await
+        .unwrap();
+    author.set_physical_lan_only(true).await;
+    assert!(reader.forum_connect(&device).await.unwrap().is_none());
+    reader.set_physical_lan_only(true).await;
+    assert!(reader.forum_peers().is_empty());
+    for worker in [a_server, b_server, notifier] {
+        worker.abort();
+        let _ = worker.await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn authenticated_lan_reads_recheck_authority_and_conditional_status() {
+    let author_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let reader_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let author_dir = tempfile::tempdir().unwrap();
+    let reader_dir = tempfile::tempdir().unwrap();
+    let (author_key, reader_key) = (DeviceIdentity::generate(), DeviceIdentity::generate());
+    let (author_account, reader_account) = (Account::generate(), Account::generate());
+    let author_proof = Announce::new_with_account(
+        &author_key,
+        &author_account,
+        "a",
+        author_listener.local_addr().unwrap().port(),
+    );
+    let reader_proof = Announce::new_with_account(
+        &reader_key,
+        &reader_account,
+        "b",
+        reader_listener.local_addr().unwrap().port(),
+    );
+    let (author, _) = participant(
+        author_dir.path(),
+        author_key,
+        author_account,
+        &author_proof,
+        &reader_proof,
+    );
+    let (reader, _reader_unlocked) = participant(
+        reader_dir.path(),
+        reader_key,
+        reader_account,
+        &reader_proof,
+        &author_proof,
+    );
+    author
+        .nearby_set_sharing_if(true, |commit| commit())
+        .await
+        .unwrap();
+    author.nearby_write(None, None, Some("original")).unwrap();
+    let id = author.forum_store.page(None).unwrap()[0].1.post_id;
+    let (device_secret, transport_secret) = author.identity.secret_bytes();
+    let account_secret = author.account.secret_bytes();
+    author.close_profile().unwrap();
+    let (author, author_unlocked) = participant(
+        author_dir.path(),
+        DeviceIdentity::from_secret_bytes(device_secret, transport_secret),
+        Account::from_secret_bytes(account_secret),
+        &author_proof,
+        &reader_proof,
+    );
+    let author_id = author.user_id();
+    assert_eq!(reader.forum_peers(), vec![author_id.clone()]);
+    let cold_open = Instant::now();
+    assert!(reader.nearby_page(0).unwrap().0.is_empty());
+    let cold_open = cold_open.elapsed();
+    // A peer on a previous application version sees only the opaque probe.
+    let (unsupported, ()) = tokio::join!(reader.refresh_forum_peer(&author_id), async {
+        for probe in [forum::PROBE_V2, forum::PROBE] {
+            let (stream, _) = author_listener.accept().await.unwrap();
+            let mut channel = author.privacy_accept(stream).await.unwrap();
+            assert_eq!(channel.recv().await.unwrap(), probe);
+            channel.send(b"unsupported").await.unwrap();
+            assert!(channel.recv().await.is_err());
+        }
+    });
+    assert_eq!(unsupported.unwrap(), None);
+    // A legacy LAN author rejects the v2 probe but can still serve an index
+    // over a fresh pinned v1 connection.
+    let (legacy, ()) = tokio::join!(reader.refresh_forum_peer(&author_id), async {
+        let (stream, _) = author_listener.accept().await.unwrap();
+        let mut channel = author.privacy_accept(stream).await.unwrap();
+        assert_eq!(channel.recv().await.unwrap(), forum::PROBE_V2);
+        drop(channel);
+        let (stream, _) = author_listener.accept().await.unwrap();
+        let mut channel = author.privacy_accept(stream).await.unwrap();
+        assert_eq!(channel.recv().await.unwrap(), forum::PROBE);
+        channel.send(forum::SUPPORTED).await.unwrap();
+        assert!(matches!(
+            Request::decode(&channel.recv().await.unwrap()),
+            Some(Request::Page { before: None })
+        ));
+        channel
+            .send(&Response::Page(vec![]).encode().unwrap())
+            .await
+            .unwrap();
+    });
+    assert_eq!(legacy.unwrap(), None);
+    let frames = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let bytes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let started = Instant::now();
+    let (first, ()) = tokio::join!(reader.refresh_forum_peer(&author_id), async {
+        let (stream, _) = author_listener.accept().await.unwrap();
+        let mut ch = author.privacy_accept(stream).await.unwrap();
+        let frames = frames.clone();
+        let bytes = bytes.clone();
+        ch.set_test_frame_observer(Arc::new(move |_, plaintext| {
+            frames.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            // The secure frame contributes a four-byte length and 16-byte Noise tag.
+            bytes.fetch_add(20 + plaintext.len(), std::sync::atomic::Ordering::Relaxed);
+        }));
+        author.serve_connection(ch).await;
+    });
+    assert_eq!(first.unwrap(), None);
+    assert_eq!(frames.load(std::sync::atomic::Ordering::Relaxed), 4);
+    assert_eq!(reader.forum_readers.available_permits(), 2);
+    eprintln!(
+        "forum loopback cold local snapshot {cold_open:?}, one-summary refresh {:?}, {} encrypted application bytes",
+        started.elapsed(),
+        bytes.load(std::sync::atomic::Ordering::Relaxed)
+    );
+    let server = tokio::spawn(
+        author
+            .clone()
+            .run_inbound_connections_for_test(author_listener),
+    );
+    assert!(
+        reader
+            .nearby_cached_entry(&author_id, id)
+            .unwrap()
+            .is_none()
+    );
+    reader.fetch_forum_body(&author_id, id).await.unwrap();
+    assert_eq!(
+        reader
+            .nearby_cached_entry(&author_id, id)
+            .unwrap()
+            .unwrap()
+            .body,
+        "original"
+    );
+
+    // A different device with B's verified cached copy cannot serve A's original.
+    let reader_server = tokio::spawn(
+        reader
+            .clone()
+            .run_inbound_connections_for_test(reader_listener),
+    );
+    reader
+        .nearby_set_sharing_if(true, |commit| commit())
+        .await
+        .unwrap();
+    let (link, mut to_reader) = author
+        .forum_connect(&reader.user_id())
+        .await
+        .unwrap()
+        .unwrap();
+    let expected = author.forum_store.record(id).unwrap().unwrap().0;
+    assert!(matches!(
+        author
+            .forum_request(
+                &link,
+                &mut to_reader,
+                Request::Body {
+                    id,
+                    revision: 1,
+                    digest: expected.digest
+                }
+            )
+            .await
+            .unwrap(),
+        Response::Changed
+    ));
+    drop(to_reader);
+    author
+        .nearby_write(Some(id), Some(1), Some("updated"))
+        .unwrap();
+    assert!(matches!(
+        reader.fetch_forum_body(&author_id, id).await,
+        Err(NodeError::RequestConflict)
+    ));
+    assert_eq!(
+        reader
+            .nearby_cached_entry(&author_id, id)
+            .unwrap()
+            .unwrap()
+            .body,
+        "original"
+    );
+    reader.refresh_forum_peer(&author_id).await.unwrap();
+    reader.fetch_forum_body(&author_id, id).await.unwrap();
+    assert_eq!(
+        reader
+            .nearby_cached_entry(&author_id, id)
+            .unwrap()
+            .unwrap()
+            .body,
+        "updated"
+    );
+
+    let (_, mut active) = reader.forum_connect(&author_id).await.unwrap().unwrap();
+    author
+        .nearby_set_sharing_if(false, |commit| commit())
+        .await
+        .unwrap();
+    active
+        .send(&Request::Page { before: None }.encode().unwrap())
+        .await
+        .unwrap();
+    assert!(active.recv().await.is_err());
+    assert_eq!(reader.refresh_forum_peer(&author_id).await.unwrap(), None);
+    assert!(reader.fetch_forum_body(&author_id, id).await.is_err());
+    assert_eq!(
+        reader
+            .nearby_cached_entry(&author_id, id)
+            .unwrap()
+            .unwrap()
+            .body,
+        "updated"
+    );
+    for _ in 0..PAGE_SIZE {
+        author.nearby_write(None, None, Some("newer post")).unwrap();
+    }
+    author.nearby_write(Some(id), Some(2), None).unwrap();
+    author
+        .nearby_set_sharing_if(true, |commit| commit())
+        .await
+        .unwrap();
+    reader.refresh_forum_peer(&author_id).await.unwrap();
+    assert!(
+        reader
+            .nearby_cached_entry(&author_id, id)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(reader.nearby_posts().unwrap().len(), PAGE_SIZE);
+    assert!(
+        !reader
+            .nearby_posts()
+            .unwrap()
+            .iter()
+            .any(|post| post.id == hex::encode(id))
+    );
+
+    let (_, mut active) = reader.forum_connect(&author_id).await.unwrap().unwrap();
+    author
+        .set_personal_privacy_guarded(Some(&reader.account_id()), true, |commit| commit())
+        .await
+        .unwrap();
+    active
+        .send(&Request::Page { before: None }.encode().unwrap())
+        .await
+        .unwrap();
+    assert!(active.recv().await.is_err());
+    author
+        .set_personal_privacy_guarded(Some(&reader.account_id()), false, |commit| commit())
+        .await
+        .unwrap();
+
+    let (_, mut active) = reader.forum_connect(&author_id).await.unwrap().unwrap();
+    author_unlocked.store(false, std::sync::atomic::Ordering::Release);
+    active
+        .send(&Request::Page { before: None }.encode().unwrap())
+        .await
+        .unwrap();
+    assert!(active.recv().await.is_err());
+    author_unlocked.store(true, std::sync::atomic::Ordering::Release);
+    let (_, mut active) = reader.forum_connect(&author_id).await.unwrap().unwrap();
+    author.network_changes.send_modify(|epoch| *epoch += 1);
+    active
+        .send(&Request::Page { before: None }.encode().unwrap())
+        .await
+        .unwrap();
+    assert!(active.recv().await.is_err());
+
+    let (_, mut active) = reader.forum_connect(&author_id).await.unwrap().unwrap();
+    author.roster.lock().unwrap().forget(&reader_proof.public());
+    author.roster.lock().unwrap().update_unscoped(
+        &reader_proof,
+        Ipv4Addr::LOCALHOST.into(),
+        &author_id,
+    );
+    let original = author.forum_store.page(None).unwrap().remove(0).1;
+    active
+        .send(
+            &Request::Body {
+                id: original.post_id,
+                revision: original.revision,
+                digest: original.digest,
+            }
+            .encode()
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(active.recv().await.is_err());
+    assert!(author.forum_peers().is_empty());
+    server.abort();
+    let _ = server.await;
+    reader_server.abort();
+    let _ = reader_server.await;
+}

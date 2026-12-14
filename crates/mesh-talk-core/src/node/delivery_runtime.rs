@@ -2947,7 +2947,8 @@ impl Node {
         if matches!(
             result,
             Err(SessionError::ResourceUnavailable | SessionError::Store(LogError::StaleCursor))
-        ) {
+        ) || matches!(result, Err(SessionError::Transport(error)) if super::session_pool::local_capacity_busy(error))
+        {
             return false;
         }
         let success = result.unwrap_or(false);
@@ -6619,6 +6620,9 @@ mod diagnostic_tests {
         for error in [
             crate::node::session::SessionError::ResourceUnavailable,
             crate::node::session::SessionError::Store(crate::eventlog::LogError::StaleCursor),
+            crate::node::session::SessionError::Transport(crate::transport::TransportError::Noise(
+                "TCP connection capacity busy".into(),
+            )),
         ] {
             assert!(!node.record_relay_attempt_result(&fastest.public, Err(&error)));
             assert!(node.relay_retry_due(&fastest.public));

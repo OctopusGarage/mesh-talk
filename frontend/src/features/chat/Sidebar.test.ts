@@ -23,7 +23,11 @@ const { chatState, policyState, serialPoll } = vi.hoisted(() => ({
       "account:alice": [{ text: "See you on the LAN" }],
     } as Record<
       string,
-      Array<{ id?: string; text?: string; file?: { name: string } }>
+      Array<{
+        id?: string;
+        text?: string;
+        file?: { name: string; media?: boolean };
+      }>
     >,
     open: () => {},
     accounts: [{ account_id: "alice", names: ["Alice"], device_count: 1 }],
@@ -200,7 +204,16 @@ it("folds eligible offline contacts and tracks presence, unread and session chan
     await render();
     expect(order()).toEqual(["pinned", "my-account", "bob", "retry"]);
     expect(toggle().getAttribute("aria-expanded")).toBe("false");
-    expect(toggle().textContent).toContain("Offline 2");
+    expect(toggle().textContent).toContain("2 offline contacts");
+    const group = host.querySelector<HTMLElement>(
+      `[id="${toggle().getAttribute("aria-controls")}"]`,
+    )!;
+    expect(group.hidden).toBe(true);
+    expect(
+      host
+        .querySelector('[data-testid="conversation-row-retry"]')!
+        .compareDocumentPosition(toggle()) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     expect(
       toggle().querySelector('[aria-label="2 unread messages"]'),
     ).not.toBeNull();
@@ -214,9 +227,16 @@ it("folds eligible offline contacts and tracks presence, unread and session chan
       "unknown",
     ]);
     expect(toggle().getAttribute("aria-expanded")).toBe("true");
+    expect(group.hidden).toBe(false);
+    expect(group.querySelectorAll("[data-conv-option]")).toHaveLength(2);
     expect(
       toggle().querySelector('[aria-label="2 unread messages"]'),
     ).toBeNull();
+    await act(async () => toggle().click());
+    expect(group.hidden).toBe(true);
+    expect(group.querySelector("[data-conv-option]")).toBeNull();
+    expect(order()).toEqual(["pinned", "my-account", "bob", "retry"]);
+    await act(async () => toggle().click());
     presenceState.map = {
       ...presenceState.map,
       alice: { online: true, last_seen_secs: 0 },
@@ -233,7 +253,7 @@ it("folds eligible offline contacts and tracks presence, unread and session chan
     chatState.identityEpoch++;
     await render();
     expect(order()).not.toContain("unknown");
-    expect(toggle().textContent).toBe("Offline 1");
+    expect(toggle().textContent).toBe("1 offline contact");
     policyState.contacts = { unknown: true };
     await render();
     expect(toggle()).toBeNull();
@@ -670,6 +690,27 @@ it.each(["my-account", "alice", "group"])(
     const html = renderToStaticMarkup(createElement(Sidebar));
     expectConversation(html, id, "", "[图片]");
     expect(html).not.toContain("screenshot.png");
+  },
+);
+
+it.each([
+  ["en", "[Video]"],
+  ["zh-Hans", "[视频]"],
+])(
+  "summarizes a camera clip in a pinned group in %s",
+  async (language, label) => {
+    await i18n.changeLanguage(language);
+    chatState.channels = [
+      { channel_id: "group", name: "Study", owner: "me", member_count: 3 },
+    ];
+    chatState.favorites = {
+      "channel:group": { pinned: true, custom_alias: null },
+    };
+    const name = "video-1797224700248.MOV";
+    chatState.messages = { "channel:group": [{ file: { name, media: true } }] };
+    const html = renderToStaticMarkup(createElement(Sidebar));
+    expectConversation(html, "group", "", label);
+    expect(html).not.toContain(name);
   },
 );
 

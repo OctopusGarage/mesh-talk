@@ -11,7 +11,7 @@ apt-get build-dep -y webkit2gtk
 apt-get install --no-install-recommends -y clang-18 lld-18 ninja-build curl meson python3-venv \
   flex bison libgstreamer-plugins-bad1.0-dev libnice-dev libsrtp2-dev libopus-dev \
   libvpx-dev libpulse-dev liborc-0.4-dev libssl-dev gstreamer1.0-nice \
-  gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad
+  gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-gl
 apt-get source --download-only webkit2gtk=2.52.6-0ubuntu0.24.04.2
 echo '056d410816485cd285bb88922f44bb66c58215d4e7548637eb2d6f1a6fa6c44c  webkit2gtk_2.52.6-0ubuntu0.24.04.2.dsc' | sha256sum -c
 dpkg-source -x webkit2gtk_2.52.6-0ubuntu0.24.04.2.dsc webkit2gtk-2.52.6

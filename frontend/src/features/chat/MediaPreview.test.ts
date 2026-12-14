@@ -2,6 +2,7 @@
 import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { saveAttachment } from "@/lib/attachmentSave";
 import type { FileStatus } from "@/lib/types";
 
 const state = vi.hoisted(() => ({
@@ -19,6 +20,7 @@ const state = vi.hoisted(() => ({
     ready: true,
   } as FileStatus,
   sources: vi.fn(),
+  capturePoster: vi.fn(),
   failPreview: false,
   cachedPoster: false,
   videoPoster: null as string | null,
@@ -107,7 +109,7 @@ vi.mock("@/store/fileAvailability", () => ({
   useFileStatus: () => state.status,
   markUnavailableFileError: () => false,
 }));
-vi.mock("./mediaFile", () => ({
+vi.mock("./mediaFile", async (original) => ({
   blobMime: () => "image/png",
   useFileObjectUrl: (
     _fileConv: string,
@@ -120,7 +122,7 @@ vi.mock("./mediaFile", () => ({
     },
   ) => {
     state.sources(enabled, options?.preview === true, options?.retryKey);
-    if (options?.preview)
+    if (options?.retryKey !== undefined)
       state.previewError = () =>
         options.onReadError?.(new Error("Preview failed"));
     else state.originalError = enabled ? (options?.onReadError ?? null) : null;
@@ -130,6 +132,7 @@ vi.mock("./mediaFile", () => ({
       ? state.url
       : null;
   },
+  captureVideoPoster: state.capturePoster,
   cachedVideoPoster: () =>
     state.cachedPoster
       ? { poster: "data:image/jpeg;base64,YQ==", width: 200, height: 100 }
@@ -138,7 +141,8 @@ vi.mock("./mediaFile", () => ({
     poster: state.videoPoster,
     failed: state.videoFailed,
   }),
-  withinInlineCap: () => true,
+  withinInlineCap: (await original<typeof import("./mediaFile")>())
+    .withinInlineCap,
 }));
 import { MediaPreview } from "./MediaPreview";
 import { InlineMediaScrollingContext } from "./inlineMediaScrolling";
@@ -156,6 +160,7 @@ beforeEach(() => {
       disconnect() {}
     },
   );
+  vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
   ancestorMenu.mockClear();
   document.body.addEventListener("contextmenu", ancestorMenu);
   state.failPreview = false;
@@ -1237,7 +1242,7 @@ it("reuses a video poster without reading the clip until play", async () => {
   expect(host.querySelector("video")?.getAttribute("src")).toBe("blob:clip");
 });
 
-it("offers a save action after an unsupported video decode", async () => {
+it("keeps play available without a poster and retries a real playback failure", async () => {
   state.videoFailed = true;
   await act(async () =>
     root.render(
@@ -1248,12 +1253,28 @@ it("offers a save action after an unsupported video decode", async () => {
       }),
     ),
   );
-  const fallback = host.querySelector('[data-testid="file-video-unsupported"]');
-  expect(fallback?.textContent).toContain("files.videoUnsupported");
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('button[aria-label="files.playVideo"]')!
+      .click(),
+  );
+  const player = host.querySelector("video")!;
+  expect(player.src).toContain("blob:");
+  expect(player.play).toHaveBeenCalled();
+  await act(async () => player.dispatchEvent(new Event("playing")));
+  expect(state.capturePoster).toHaveBeenCalledWith(player, "ordinary-image");
+  await act(async () => player.dispatchEvent(new Event("error")));
+  const fallback = host.querySelector(
+    '[data-testid="file-video-unsupported"]',
+  )!;
+  expect(fallback.textContent).toContain("files.videoUnsupported");
+  expect(fallback.textContent).toContain("files.openVideo");
   expect(
-    fallback?.querySelector('button[aria-label="common.save"]'),
+    host.querySelector('[data-testid="media-detail-save"]'),
   ).not.toBeNull();
-  expect(host.querySelector('button[aria-label="files.playVideo"]')).toBeNull();
+  await act(async () => fallback.querySelector("button")!.click());
+  expect(host.querySelector("video")).not.toBe(player);
+  expect(host.querySelector("video")?.src).toContain("blob:");
 });
 
 it("does not label a locally preparing video as waiting for incoming bytes", async () => {
@@ -1542,5 +1563,81 @@ it.each(["zero-width", "zero-height", "retired-preview", "retired-session"])(
     expect(
       host.querySelector<HTMLElement>("[data-media-frame]")!.style.aspectRatio,
     ).toBe("");
+  },
+);
+
+async function renderClip(size = 100) {
+  await act(async () =>
+    root.render(
+      createElement(MediaPreview, {
+        fileConv: "clip",
+        name: "clip.mp4",
+        mime: "video/mp4",
+        size,
+      }),
+    ),
+  );
+}
+async function playClip() {
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('button[aria-label="files.playVideo"]')!
+      .click(),
+  );
+}
+it("offers explicit external playback for an unsupported codec but keeps gesture-blocked playback interactive", async () => {
+  vi.mocked(HTMLMediaElement.prototype.play)
+    .mockRejectedValueOnce(new DOMException("codec", "NotSupportedError"))
+    .mockRejectedValueOnce(new DOMException("gesture", "NotAllowedError"));
+  await renderClip();
+  await playClip();
+  const fallback = host.querySelector(
+    '[data-testid="file-video-unsupported"]',
+  )!;
+  const [retry, external] = fallback.querySelectorAll("button");
+  await act(async () => external.click());
+  expect(saveAttachment).toHaveBeenCalledWith(
+    expect.objectContaining({ fileConv: "clip", media: true }),
+    expect.anything(),
+    { mode: "as", openVideo: true },
+  );
+  await act(async () => retry.click());
+  const player = host.querySelector("video")!;
+  await act(async () => player.click());
+  expect(host.querySelector("video")).toBe(player);
+  expect(player.controls).toBe(true);
+});
+it("keeps the plain save path for a video over the inline cap", async () => {
+  await renderClip(51 * 1024 * 1024);
+  expect(host.textContent).toContain("files.largeVideo");
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('[data-testid="media-fallback-save"]')!
+      .click(),
+  );
+  expect(saveAttachment).toHaveBeenLastCalledWith(
+    expect.objectContaining({ fileConv: "clip" }),
+    expect.anything(),
+    { mode: "as" },
+  );
+});
+it.each([false, true])(
+  "retries a failed video read with a cached poster of %s",
+  async (cached) => {
+    state.cachedPoster = cached;
+    state.url = null;
+    await renderClip();
+    if (cached) await playClip();
+    await act(async () => state.previewError?.());
+    expect(host.textContent).toContain("files.videoReadFailed");
+    expect(host.textContent).not.toContain("files.videoUnsupported");
+    const retry = Array.from(host.querySelectorAll("button")).find(
+      (button) => button.textContent === "contactVisibility.retry",
+    )!;
+    expect(retry).toBeDefined();
+    state.url = "blob:recovered";
+    await act(async () => retry.click());
+    if (!cached) await playClip();
+    expect(host.querySelector("video")?.src).toBe("blob:recovered");
   },
 );

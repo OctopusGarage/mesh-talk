@@ -515,6 +515,13 @@ impl SecureChannel<tokio::net::TcpStream> {
             .map(|_| ())
     }
 
+    pub(crate) fn tcp_local_addr(&self) -> std::io::Result<std::net::SocketAddr> {
+        self.stream
+            .as_ref()
+            .ok_or_else(retired_stream)?
+            .local_addr()
+    }
+
     pub(crate) fn tcp_peer_addr(&self) -> std::io::Result<std::net::SocketAddr> {
         self.stream.as_ref().ok_or_else(retired_stream)?.peer_addr()
     }

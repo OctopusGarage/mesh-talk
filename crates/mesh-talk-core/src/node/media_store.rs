@@ -44,6 +44,11 @@ pub(in crate::node) const INLINE_IMAGE_LIMIT: u64 = 16 * 1024 * 1024;
 const MAGIC: &[u8; 8] = b"MTMEDIA1";
 const CHUNK: usize = 64 * 1024;
 
+pub(super) fn encrypted_size(size: u64) -> u64 {
+    size.saturating_add(24)
+        .saturating_add(size.div_ceil(CHUNK as u64).max(1).saturating_mul(16))
+}
+
 /// Image/screenshot + video extensions treated as inline chat media. Mirrors the
 /// frontend's `isImage`/`isVideo` (`mediaFile.tsx`) so the send-side media decision and the
 /// display-side render decision agree. Manifest `mime` is not populated end-to-end today
@@ -90,6 +95,45 @@ pub fn automatic_inline_image(m: &crate::file::AnyManifest) -> bool {
                 | "image/heic"
                 | "image/heif"
         )
+}
+
+pub(super) const INLINE_VIDEO_LIMIT: u64 = 50 << 20;
+
+/// Large videos retain the file replica policy independently of local chat history.
+pub(super) fn range_video(m: &crate::file::AnyManifest) -> bool {
+    m.kind() == Some(crate::file::FileKind::Media)
+        && m.mime().starts_with("video/")
+        && m.size() > INLINE_VIDEO_LIMIT
+}
+
+/// Only explicit, bounded encrypted video offers can use the video preference.
+pub(super) fn inline_video(m: &crate::file::AnyManifest) -> bool {
+    m.kind() == Some(crate::file::FileKind::Media)
+        && m.transfer_mode().is_encrypted()
+        && m.protection().is_none()
+        && (1..=INLINE_VIDEO_LIMIT).contains(&m.size())
+        && matches!(
+            m.mime(),
+            "video/mp4" | "video/x-m4v" | "video/quicktime" | "video/webm" | "video/ogg"
+        )
+        && super::files::mime_from_name(m.name()) == m.mime()
+}
+
+pub(super) fn needs_media_prefix(m: &crate::file::AnyManifest) -> bool {
+    automatic_inline_image(m) || inline_video(m)
+}
+
+pub(super) fn media_signature_matches(mime: &str, bytes: &[u8]) -> bool {
+    match mime {
+        "video/mp4" | "video/x-m4v" => bytes.get(4..8) == Some(b"ftyp"),
+        "video/quicktime" => matches!(
+            bytes.get(4..8),
+            Some(b"ftyp" | b"moov" | b"mdat" | b"wide" | b"free")
+        ),
+        "video/webm" => bytes.starts_with(b"\x1a\x45\xdf\xa3"),
+        "video/ogg" => bytes.starts_with(b"OggS"),
+        _ => raster_signature_matches(mime, bytes),
+    }
 }
 
 /// Reject files renamed to a raster extension before they enter the automatic
@@ -487,6 +531,7 @@ impl MediaStore {
         if destination.parent() != Some(root.as_path()) {
             return Err(invalid("media location changed"));
         }
+        crate::storage::space::require(&root, encrypted_size(total))?;
         let directory = tempfile::Builder::new()
             .prefix(".pending-media-")
             .tempdir_in(root)?;
@@ -598,7 +643,35 @@ impl MediaStore {
         if Self::plaintext_source(&path, eligible)? {
             return std::io::copy(&mut std::fs::File::open(path)?, writer);
         }
-        let mut file = std::io::BufReader::new(std::fs::File::open(&path)?);
+        self.decrypt_into(file_conv, &path, writer, None)
+    }
+
+    /// Only decrypt authenticated chunks intersecting the authorized playback range.
+    pub(super) fn playback_range(
+        &self,
+        file: ConversationId,
+        size: u64,
+        range: std::ops::Range<u64>,
+    ) -> std::io::Result<Vec<u8>> {
+        if range.is_empty() || range.end > size {
+            return Err(invalid("invalid media range"));
+        }
+        let (path, _) = self
+            .selected_file(file)?
+            .ok_or_else(|| invalid("media missing"))?;
+        let mut bytes = Vec::new();
+        self.decrypt_into(file, &path, &mut bytes, Some((size, range)))?;
+        Ok(bytes)
+    }
+
+    fn decrypt_into(
+        &self,
+        file_conv: ConversationId,
+        path: &Path,
+        writer: &mut impl Write,
+        selection: Option<(u64, std::ops::Range<u64>)>,
+    ) -> std::io::Result<u64> {
+        let mut file = std::io::BufReader::new(std::fs::File::open(path)?);
         let mut magic = [0; 8];
         file.read_exact(&mut magic)?;
         if &magic != MAGIC {
@@ -611,9 +684,20 @@ impl MediaStore {
         let total = u64::from_le_bytes(size_bytes);
         let file_conv = self.context_id(file_conv, prefix)?;
         let cipher = Aes256Gcm::new(self.key.as_bytes().into());
-        let mut done = 0u64;
-        let mut index = 0u32;
-        while done < total || index == 0 {
+        let range = match selection {
+            Some((size, range)) if size == total => range,
+            Some(_) => return Err(invalid("media size mismatch")),
+            None => 0..total,
+        };
+        let mut index =
+            u32::try_from(range.start / CHUNK as u64).map_err(|_| invalid("media too large"))?;
+        if index != 0 {
+            file.seek(std::io::SeekFrom::Start(
+                24 + u64::from(index) * (CHUNK as u64 + 16),
+            ))?;
+        }
+        let mut done = u64::from(index) * CHUNK as u64;
+        while done < range.end || index == 0 {
             let len = ((total - done).min(CHUNK as u64)) as usize;
             let mut ciphertext = vec![0u8; len + 16];
             file.read_exact(&mut ciphertext)?;
@@ -630,16 +714,18 @@ impl MediaStore {
                     },
                 )
                 .map_err(|_| invalid("media authentication failed"))?;
-            writer.write_all(&plain)?;
+            let start = range.start.saturating_sub(done) as usize;
+            let end = (range.end - done).min(len as u64) as usize;
+            writer.write_all(&plain[start..end])?;
             done += plain.len() as u64;
             index = index
                 .checked_add(1)
                 .ok_or_else(|| invalid("media too large"))?;
         }
-        if file.read(&mut [0u8; 1])? != 0 {
+        if done == total && file.read(&mut [0u8; 1])? != 0 {
             return Err(invalid("trailing media bytes"));
         }
-        Ok(done)
+        Ok(range.end - range.start)
     }
 
     fn declared_size(&self, path: &Path) -> std::io::Result<u64> {
@@ -2057,6 +2143,7 @@ mod tests {
         *disk.last_mut().unwrap() ^= 1;
         std::fs::write(path, disk).unwrap();
         assert!(store.read(conv(2)).is_none());
+        assert!(store.playback_range(conv(2), 19, 1..4).is_err());
     }
 
     #[test]

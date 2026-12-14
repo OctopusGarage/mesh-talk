@@ -766,6 +766,7 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
           Object.assign(localAgentAccess, patch);
       let nativeLocked = false;
       let attachmentGlobalAuto = false;
+      let videoAuto = true;
       const attachmentContactAuto: Record<string, boolean> = {};
       const attachmentDecisions: Record<string, boolean> = {};
 
@@ -1643,6 +1644,13 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
           account_id: () => SELF.account,
 
           // roster
+          nearby_board: () => ({
+            sharing: false,
+            posts: [],
+            peers: [],
+            more: false,
+          }),
+          nearby_close: () => null,
           list_peers: () => peers.map((peer) => ({ ...peer })),
           owner_personal_conversation_states: (a) => {
             groupAccount(a);
@@ -1892,6 +1900,7 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
             })),
           attachment_receive_policy: (a) => ({
             global_auto: attachmentGlobalAuto,
+            video_auto: videoAuto,
             contact_auto:
               a.account &&
               Object.prototype.hasOwnProperty.call(
@@ -1902,7 +1911,8 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
                 : null,
           }),
           set_attachment_global_auto: (a) => {
-            attachmentGlobalAuto = Boolean(a.auto);
+            if (a.video) videoAuto = Boolean(a.auto);
+            else attachmentGlobalAuto = Boolean(a.auto);
             return null;
           },
           set_attachment_contact_auto: (a) => {
@@ -1953,6 +1963,9 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
             }
             throw new Error("no stored media for this file");
           },
+          // The browser harness exercises the local chooser on all platforms.
+          pick_mac_media: () => null,
+          cancel_mac_media: () => undefined,
           write_temp_file: (a) => {
             if (dataMode === "screenshot-write-fails")
               throw new Error("disk full");

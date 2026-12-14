@@ -34,6 +34,24 @@ A known or recently observed device is not proof of a working message path. An o
 
 For different networks, read [Connect across networks](routed-networks.md). For a known person whose messages are pending, read [Understand delivery](delivery.md).
 
+## Read nearby posts
+
+Open **Nearby Posts** in the sidebar. Write offline, use Markdown and add
+images by pasting, dropping or choosing a file. Preview the post before
+publishing. Set the sharing scope separately on each device. The LAN scope
+follows the current physical network. **All permitted reachable networks**
+also admits eligible authenticated routed peers. Pausing sharing keeps your
+originals. Authorized devices of your account can edit synchronized posts.
+If two devices edited independently, review the competing versions and save
+a merged version.
+
+Open a post to download the verified text and embedded images. **Save post**
+keeps a private offline copy under **Saved posts**. A pending save still
+needs content from a reachable author device. Updates replace the complete
+saved version when available. If the author withdraws it, a completed saved
+copy remains marked as withdrawn. **Clear browsing cache** removes ordinary
+copies and preserves favorites. Remove a saved post separately to release it.
+
 ## Further reference
 
 [Network troubleshooting](https://github.com/OctopusGarage/mesh-talk/blob/main/specifications/troubleshooting_guide.md)

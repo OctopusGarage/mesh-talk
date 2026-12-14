@@ -36,6 +36,17 @@ destination. Verify that failure removes only the operation's own temporary.
 The attachment export owner exercises both plaintext and encrypted inputs in
 the `plain_tcp_and_encrypted_16mib_loopback` regression.
 
+An explicit device choice must constrain acquisition before opening a stream.
+Do not use the default camera to discover another source or silently substitute
+one after disconnect. The camera dialog test waits for explicit retry after
+track loss. Verify the hardware indicators on a real device separately.
+
+Before an IPC staging call returns a path, the native writer owns cleanup.
+Keep the isolated directory guarded through file creation and the entire write.
+The desktop `failed_media_staging_reclaims_only_its_own_partial_write`
+regression injects both open and partial write errors alongside a successful
+same-name staging operation.
+
 Treat free-space admission as a snapshot. Check the volume that will own
 each write before accepting an offer and again at publication. Preserve the
 last durable checkpoint on write failure and surface the shortfall in the
@@ -547,6 +558,13 @@ unbounded. A generic timeout error also triggers the wrong retry/recovery path.
 Use the existing owning budget for the whole logical operation, including permit
 waits and all alternatives; carry its remaining time into subordinate work where
 needed. Distinguish observation deadlines, admission refusal and transport failure.
+Scope a failed integrity check to the independently verifiable range.
+For [Drive repair](mesh-drive.md#resumable-repair), retry a holder only after
+the verified offset advances. Transport failure retires the holder for the
+operation. The [storage loopback](../crates/mesh-talk-core/src/node/drive/stores.rs)
+checks both complementary corruption and exhaustion at one offset, including
+preservation of the destination.
+
 Preserve the owner-defined retry policy and original operation identity. Do not
 reset the overall budget on every attempt or increase it just to hide a hang.
 The [linked-adoption admission regression](../src-tauri/src/runtime_admission.rs)
@@ -621,6 +639,12 @@ depend on the refused operation reaching a later admission gate. Exercise the
 boundary with no further writes from that producer, including reopen and an
 idle check after recovery. The indexed relay regression
 `full_attachment_budget_recovers_before_another_append` covers this case.
+
+A recovery deadline must survive unrelated demand changes on a shared timer.
+[Desktop identity recovery](scheduled-work.md#desktop-identity-recovery) exercises
+this with continuous group updates in `repairs failed boot despite group churn`
+and checks transient pressure and revocation in `bounds running identity recovery`
+in [chat tests](../frontend/src/store/chat.test.ts).
 
 ### Admission and retry deadlines
 
@@ -832,6 +856,15 @@ holds a real stale checkpoint, checks quiet backoff, then drives the actual
 checkpoint owner and verifies continuation before the deadline expires.
 
 ### Shared budgets and eligibility checks
+
+Carry fairness through the last shared admission queue. The session pool's
+`short_receive_keeps_one_ordinary_turn_ahead_under_tcp_pressure` fills every
+outbound slot, queues competing callers and releases one slot at a time.
+Check cancellation and timeout before reusing the full budget. For independent
+mailbox scopes, keep verified results when another projection is stale and
+withhold quietness until the scan is complete. The group file test
+`mailbox_discovery_keeps_current_groups_when_another_projection_is_stale`
+checks the partial result and membership after repair.
 
 Bound work across owners as well as inside a page. One physical mailbox must not
 be rescanned by every outgoing attachment merely because its export conversation
@@ -1054,6 +1087,13 @@ a cursor is only a replay hint, bound checkpoint frequency while preserving
 fairness across restarts, exact owner fences and retry after checkpoint failure.
 An in-memory cursor must not acknowledge a failed required checkpoint or override
 a newer durable cursor written by another owner.
+
+For page-triggered placement, rotate on actual attempts, including failures.
+Retire unstarted jobs when navigating away, preserving the native operation
+that already owns the slot. The [drive dialog test](../frontend/src/features/chat/drive/DriveDialog.test.ts)
+holds an upload across navigation and checks that a failing first batch
+cannot starve later eligible files.
+
 Observing a completed projection must not manufacture and immediately retire
 durable work on every poll. Qualify quiet reads against the owning source and
 generation, while preserving durable demand before any preparation can mutate
@@ -1536,7 +1576,9 @@ and a retired load callback can publish stale geometry. The
 [inline media owner](module-boundaries.md#inline-media-presentation) binds both
 outcomes to the current URL and session; the replacement-source and retired-load
 regressions in [MediaPreview tests](../frontend/src/features/chat/MediaPreview.test.ts)
-exercise recovery and rejection of stale callbacks.
+exercise recovery and rejection of stale callbacks. A failed derivative
+cannot establish original playback failure. The same suite forces a missing
+poster, opens the player, dispatches a real player error and retries.
 
 **Evidence:** pause at the real commit seam; replace the session with the same
 owner, change the relevant policy revision, or remove the source; then resume.
@@ -2852,7 +2894,11 @@ Canonical channel presentation and selected metadata fields have separate bounde
 continuations. The two-full-parent control fixture in
 [channel tests](../crates/mesh-talk-core/src/node/channels.rs) completes field-query
 readiness before measuring quiet replay; one presentation turn cannot certify a
-ready field index. Preserve the measured source and control-work equality checks.
+ready field index. When setup can outlast public presence, keep signed observations
+live while the real owners converge. Stop refreshes before taking the baseline
+and require each expected peer's lease to cover the full observation window.
+The `accept_owner_slow_setup_keeps_presence_until_idle_only` regression exercises
+that boundary. Preserve the measured source and control-work equality checks.
 
 Concurrent actual-tool fixtures must own output directories, not only source
 and temporary data. A second Playwright invocation can otherwise clean a running
@@ -3400,6 +3446,14 @@ source promotion requires the existing exact main-push evidence owner plus live
 source revalidation, not a local reference, PR-only green status or a coverage
 threshold waiver. The [CI maintenance owner](ci-maintenance.md#synchronizing-an-accepted-main-source-into-dev),
 `patch-coverage.test.mjs` and `pr-main-promotion.test.mjs` own these controls.
+
+For result reuse, trace the tools called by every retained diagnostic and
+collector on both the fresh and reused paths. Compare coverage inputs per
+producer before comparing percentages. Exercise missing and malformed inputs
+and require fresh execution when evidence cannot be verified. The
+[workflow checks](../scripts/diagnostics/ci-latency.test.mjs) and
+[coverage transfer tests](../scripts/diagnostics/verified-desktop-ui.test.mjs)
+cover these dependencies.
 
 Dependency verification scope must bind identity to the actual tested merge and
 consumer boundary, not only a bot author or version label. Independently revalidate

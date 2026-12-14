@@ -289,7 +289,7 @@ impl Node {
             if let Some((event, row)) = group_offer.as_ref() {
                 self.retain_group_file_completion(event, row)?;
             }
-            let Some((automatic, account, _, _)) = self.incoming_offer_with_retained_event(
+            let Some((class, account, _, _)) = self.incoming_offer_with_retained_event(
                 file,
                 Some(manifest),
                 Some(sender),
@@ -319,16 +319,8 @@ impl Node {
             let generation = policy.generation()?;
             let explicit = policy.file_decision_snapshot(file)?;
             let action_sequence = explicit.map_or(0, |(_, sequence)| sequence);
-            let decision = if automatic {
-                ReceiveDecision::Accepted
-            } else {
-                match explicit.map(|(accepted, _)| accepted) {
-                    Some(true) => ReceiveDecision::Accepted,
-                    Some(false) => ReceiveDecision::Declined,
-                    None if policy.preference(&account)? => ReceiveDecision::Accepted,
-                    None => ReceiveDecision::Pending,
-                }
-            };
+            let decision =
+                policy.resolve(class, explicit.map(|(accepted, _)| accepted), &account)?;
             let mut store = self
                 .file_consent
                 .lock()

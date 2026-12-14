@@ -29,6 +29,7 @@ for work on bandwidth contention.
 
 | Feature intent | Entry point or owner | What the caller can rely on |
 | --- | --- | --- |
+| Read a public, personal or group share, an office publication or an encrypted replica | [Mesh Drive](mesh-drive.md), `drive_browse_scope`, `drive_download` and `drive_replica` | Direct authenticated requests check the publisher's access policy. A verified download commits a new local file. A replica receipt only records acceptance by one office. Sending an independent copy uses attachment admission. |
 | Send a durable message to another account | [DM admission](../crates/mesh-talk-core/src/node/dm.rs), `enqueue_to_account` or the applicable authorized/protected variant | One logical message ID after durable acceptance. Delivery tracks eligible devices separately. Use this for ordinary person-to-person chat even when several devices are online. |
 | React to or recall an account message | [Account reactions](../crates/mesh-talk-core/src/node/reactions.rs) and [recalls](../crates/mesh-talk-core/src/node/recall.rs) | The feature validates the target and commits its local effect. Network attempts follow successful authorization. See the compatibility behavior below. |
 | Publish a message to a group | [Group admission](../crates/mesh-talk-core/src/node/channels.rs), `enqueue_channel_message_reply_expiring_if` | Admission uses current group authority. The group delivery owner handles distribution and recovery. |
@@ -132,3 +133,40 @@ Exercise offline topology changes with the ignored `post_office_offline` and
 [browser media test](../frontend/e2e/call-media.spec.ts) alongside the
 authenticated signaling loopback. The browser harness substitutes signaling
 and supplies generated media devices.
+
+## Nearby posts
+
+An author account owns each post ID. A device can publish offline and choose
+off, physical LAN, or all policy-eligible reachable networks for its own
+serving scope. Previous opt-ins retain LAN scope. An enabled authorized
+sibling with history synchronization can receive signed originals and media,
+edit them, and serve its copy under its own scope. Concurrent edits retain
+their parent-linked versions for explicit resolution. Withdrawal dominates
+an independently edited live branch. Only author replicas serve posts.
+
+Use the existing discovery roster, direct authenticated TCP sessions and
+per-frame disclosure checks. Routed discovery and fresh publicly authenticated
+endpoints can qualify for extended scope. Directory or custody evidence alone
+does not authorize a read. The actual socket, network generation, account
+binding, privacy controls and sharing scope must still agree. V1 readers use
+their original probe and bounded exchanges. V2 readers negotiate the newer
+status, content and invalidation operations. Manual refresh remains available.
+
+Opening the board projects the encrypted local database and requests summary
+pages (32 per author) plus conditional status for known posts. A body request
+addresses one version and digest. Markdown can include two managed JPEG
+images of up to 192 KiB each, fetched in verified 16 KiB chunks. Readers
+publish a new complete offline copy only after verifying its bytes.
+The optional title is the first paragraph of the signed text (a top-level
+heading in Markdown). List and saved views derive readable summaries from
+the existing bounded signed preview, including older posts with incomplete
+image references. Browsing the index does not request image bytes.
+Rendering untrusted posts does not load external images or execute HTML.
+
+The ordinary reader cache is bounded to 2,048 entries and 16 MiB per local
+account with 30-day access expiry. Users can clear it. Saved posts have a
+separate lifetime and retain the last complete revision, including after
+author withdrawal. Missing content is reported as pending. Reachability
+changes and one-shot author invalidations trigger conditional checks. No
+per-post timer or reader-to-reader forwarding is required. Up to 256 saves
+are retained per local account. The managed image store has a 96 MiB cap.

@@ -32,12 +32,15 @@ describe("hasLink", () => {
 });
 
 describe("categorize", () => {
-  it("classifies an image file as media", () => {
-    expect(categorize(msg({ file: file("cat.PNG") }))).toBe("media");
-    expect(categorize(msg({ file: file("clip.mp4") }))).toBe("media");
-    expect(categorize(msg({ file: file("portrait.heic") }))).toBe("media");
-    expect(categorize(msg({ file: file("portrait.heif") }))).toBe("media");
-  });
+  it.each(["cat.PNG", "clip.mp4", "portrait.heic", "portrait.heif"])(
+    "separates chat media and paperclip files named %s",
+    (name) => {
+      expect(categorize(msg({ file: { ...file(name), media: true } }))).toBe(
+        "media",
+      );
+      expect(categorize(msg({ file: file(name) }))).toBe("files");
+    },
+  );
   it("classifies a non-media file as files", () => {
     expect(categorize(msg({ file: file("report.pdf") }))).toBe("files");
     expect(categorize(msg({ file: file("data.zip") }))).toBe("files");
