@@ -20,8 +20,18 @@ test("Drive isolates library listings and resumes a local object from its receip
     const initial = win.__TAURI_INTERNALS__.invoke;
     let resumed = false;
     let placed = false;
+    let shared = false;
     const key = "a".repeat(32);
     win.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+      if (cmd === "owner_drive_send_copy") {
+        if (
+          args.target !== "acc_bob_bbbb2222" ||
+          args.id !== "draft" ||
+          args.group !== false
+        )
+          throw Error("Wrong destination");
+        return {};
+      }
       if (cmd !== "owner_drive" && cmd !== "owner_drive_remote")
         return initial(cmd, args);
       const action = args.action as {
@@ -45,6 +55,13 @@ test("Drive isolates library listings and resumes a local object from its receip
         placed = true;
         return {};
       }
+      if (action.op === "grant") shared = true;
+      if (action.op === "removeGrant") shared = false;
+      if (action.op === "access")
+        return {
+          access: shared ? [["public:reachable", Number.MAX_SAFE_INTEGER]] : [],
+          more: false,
+        };
       const remote = cmd === "owner_drive_remote";
       return {
         protection: remote ? [] : [["draft", placed ? 2 : 1]],
@@ -60,6 +77,7 @@ test("Drive isolates library listings and resumes a local object from its receip
             modified: 100,
             revision: 3,
             folder: false,
+            shared,
             replicas: remote ? 0 : 2,
           },
         ],
@@ -89,7 +107,9 @@ test("Drive isolates library listings and resumes a local object from its receip
   }
   await drive.click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByText("private.pdf")).toBeVisible();
+  await expect(
+    dialog.getByRole("button", { name: /private.pdf/ }),
+  ).toBeVisible();
   await page.setViewportSize({ width: 420, height: 640 });
   const search = dialog.getByRole("button", { name: "Search", exact: true });
   const searchBox = (await search.boundingBox())!;
@@ -105,7 +125,7 @@ test("Drive isolates library listings and resumes a local object from its receip
   ).toBeVisible();
   await stores.click();
   await expect(dialog.getByText(/Auto 2\/2/)).toBeVisible();
-  await dialog.getByText("private.pdf").click();
+  await dialog.getByRole("button", { name: /private.pdf/ }).click();
   const more = dialog.locator("summary").filter({ hasText: "More actions" });
   await expect(
     dialog.getByRole("button", { name: "Grant online access", exact: true }),
@@ -121,25 +141,64 @@ test("Drive isolates library listings and resumes a local object from its receip
   await expect(
     dialog.getByRole("button", { name: "Send to chat", exact: true }),
   ).toBeDisabled();
-  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await dialog.getByRole("searchbox").fill("bob");
+  const bob = dialog.getByRole("radio", { name: /bob/i });
+  await bob.check();
+  await expect(bob).toBeChecked();
+  await test.info().attach("selected-chat", {
+    body: await dialog.screenshot(),
+    contentType: "image/png",
+  });
+  await dialog
+    .getByRole("button", { name: "Send to chat", exact: true })
+    .click();
+  await expect(
+    dialog.getByRole("status").filter({ hasText: /private.pdf.*bob/i }),
+  ).toBeVisible();
+
   const grant = dialog.getByRole("button", {
     name: "Grant online access",
     exact: true,
   });
   await grant.click();
-  const recipient = dialog.getByRole("combobox", {
-    name: "Grant online access",
+  const searchRecipients = dialog.getByRole("searchbox", {
+    name: "Search contacts and groups",
   });
-  await expect(recipient).toBeFocused();
-  await recipient.selectOption("public/public:reachable");
+  await expect(searchRecipients).toBeFocused();
+  await searchRecipients.fill("unmatched-name");
+  await expect(dialog.getByText("No matching conversations")).toBeVisible();
+  await searchRecipients.fill("");
+  await dialog
+    .getByRole("radio", { name: "Anyone on permitted reachable networks" })
+    .check();
   await dialog
     .getByRole("combobox", { name: "Access duration" })
     .selectOption("0");
   await grant.click();
   await expect(
-    dialog.getByRole("status").filter({ hasText: "Open Network shares" }),
+    dialog.getByRole("status").filter({ hasText: "Recipients can find" }),
   ).toBeVisible();
-  await dialog.getByText("private.pdf").click();
+  await expect(
+    dialog.getByRole("heading", { name: "Sharing details" }),
+  ).toBeVisible();
+  await test.info().attach("sharing-details", {
+    body: await dialog.screenshot(),
+    contentType: "image/png",
+  });
+  await expect(dialog.getByText("Until revoked")).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await page.keyboard.press("Escape");
+  await drive.click();
+  await dialog.getByRole("button", { name: "My shares", exact: true }).click();
+  await dialog.getByRole("button", { name: /private.pdf/ }).click();
+  await expect(dialog.getByText("Until revoked")).toBeVisible();
+  await dialog.getByRole("button", { name: "Revoke", exact: true }).click();
+  await expect(
+    dialog.getByText("No shares or storage replicas on this page."),
+  ).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await dialog.getByRole("button", { name: "Files", exact: true }).click();
+  await dialog.getByRole("button", { name: /private.pdf/ }).click();
   await more.focus();
   await page.keyboard.press("Enter");
   await dialog.getByRole("button", { name: "Resume from replicas" }).click();
@@ -154,4 +213,157 @@ test("Drive isolates library listings and resumes a local object from its receip
   ).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
+});
+
+test("Manage one file from import through sharing, recovery and trash", async ({
+  page,
+}) => {
+  await enterChat(page);
+  await page.evaluate(() => {
+    const bridge = (
+      window as unknown as {
+        __TAURI_INTERNALS__: {
+          invoke: (
+            cmd: string,
+            args: Record<string, unknown>,
+          ) => Promise<unknown>;
+        };
+      }
+    ).__TAURI_INTERNALS__;
+    const original = bridge.invoke;
+    let name = "",
+      trash = false,
+      linked = false;
+    bridge.invoke = async (cmd, args) => {
+      if (cmd === "plugin:dialog|open") return "/fixture/design.pdf";
+      if (cmd === "plugin:dialog|save") return "/fixture/export.pdf";
+      if (cmd !== "owner_drive") return original(cmd, args);
+      const action = args.action as {
+        op: string;
+        name: string;
+        trash: boolean;
+        recipient?: string;
+      };
+      switch (action.op) {
+        case "import":
+          name = "design.pdf";
+          return {};
+        case "list":
+          return {
+            entries:
+              name && action.trash === trash
+                ? [
+                    {
+                      name,
+                      id: "doc",
+                      size: 4096,
+                      shared: linked,
+                      revision: 1,
+                      folder: false,
+                      replicas: 0,
+                    },
+                  ]
+                : [],
+            bytes: 4096,
+            more: false,
+          };
+        case "rename":
+          name = action.name;
+          return {};
+        case "trash":
+          trash = true;
+          linked = false;
+          return {};
+        case "restore":
+          trash = false;
+          return {};
+        case "versions":
+          return { entries: [] };
+        case "createLink":
+          if (action.recipient !== "acc_carol_cccc3333")
+            throw Error("Unexpected link audience");
+          linked = true;
+          return { link: "meshdrive://fixture-only" };
+        case "access":
+          return {
+            access: linked
+              ? [["once:acc_carol_cccc3333:fixture", Date.now() + 86400000]]
+              : [],
+            more: false,
+          };
+        case "generateKey":
+          return { recovery_key: "fixture-key" };
+        case "backup":
+        case "recover":
+        case "export":
+          return {};
+        default:
+          throw Error("Unexpected drive operation " + action.op);
+      }
+    };
+  });
+  await page.getByRole("button", { name: "My drive", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  const button = (name: string) =>
+    dialog.getByRole("button", { name, exact: true });
+  const more = () => dialog.getByText("More actions", { exact: true }).click();
+  await button("Import file").click();
+  await dialog.getByRole("button", { name: /design.pdf/ }).click();
+  await more();
+  await button("Rename").click();
+  await dialog.getByRole("textbox", { name: "Rename" }).fill("review.pdf");
+  await button("Rename").click();
+  const file = dialog.getByRole("button", { name: /review.pdf/ });
+  await file.click();
+  await more();
+  await button("Version history").click();
+  await button("Upload a new version").click();
+  await button("Cancel").click();
+  await button("Cancel").click();
+  await more();
+  await button("Temporary link").click();
+  await dialog.getByRole("searchbox").fill("carol");
+  await dialog.getByRole("radio", { name: /carol/i }).check();
+  await button("Temporary link").click();
+  await expect(dialog.getByRole("textbox")).toHaveValue(
+    "meshdrive://fixture-only",
+  );
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await button("Copy link").click();
+  await expect(button("Link copied")).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    "meshdrive://fixture-only",
+  );
+  await button("Back").click();
+  await expect(
+    dialog.getByRole("heading", { name: "Sharing details" }),
+  ).toBeVisible();
+  await expect(
+    dialog.getByText(/Temporary link.*carol.*Single use/i),
+  ).toBeVisible();
+  await button("Cancel").click();
+  await button("Export to device").click();
+  await expect(dialog.getByRole("status")).toContainText("/fixture/export.pdf");
+  await file.click();
+  await more();
+  await button("Move to trash").click();
+  await expect(file).toHaveCount(0);
+  await button("Trash").click();
+  await file.click();
+  await button("Restore").click();
+  await button("Files").click();
+  await expect(file).toBeVisible();
+  await button("Backup & recovery").click();
+  await button("Back up drive").click();
+  await expect(button("Back up drive")).toBeDisabled();
+  await dialog.getByRole("checkbox").check();
+  await button("Back up drive").click();
+  await expect(dialog.getByRole("status")).toContainText(
+    "Drive operation completed",
+  );
+  await button("Backup & recovery").click();
+  await button("Restore drive").click();
+  await dialog.getByLabel("Drive recovery key").fill("fixture-key");
+  await button("Restore drive").click();
+  await expect(file).toBeVisible();
 });

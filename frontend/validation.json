@@ -37,7 +37,7 @@
     {
       "id": "frontend-drive",
       "escalation": [
-        "Run e2e/mesh-drive.spec.ts for desktop selection and replica recovery."
+        "Run e2e/mesh-drive.spec.ts for named chat selection, grant inspection after reopening, revocation and replica recovery at narrow widths."
       ],
       "paths": [
         "frontend/src/features/chat/drive/",

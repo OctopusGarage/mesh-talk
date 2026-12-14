@@ -1,3 +1,4 @@
+import { DriveAudience } from "./DriveAudience";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
@@ -16,7 +17,7 @@ interface Props {
   owner: string;
   entry?: { id: string; revision: number; name: string };
   targets: { id: string; label: string }[];
-  close: (saved: boolean) => void;
+  close: (outcome: "cancel" | "created" | "saved") => void;
 }
 export function DriveLinks({ owner, entry, targets, close }: Props) {
   const { t } = useTranslation();
@@ -24,6 +25,7 @@ export function DriveLinks({ owner, entry, targets, close }: Props) {
   const [once, setOnce] = useState(true);
   const [hours, setHours] = useState(24);
   const [recipient, setRecipient] = useState("");
+  const [copied, setCopied] = useState(false);
   const [busy, working] = useState(false);
   const [error, fail] = useState("");
   const mounted = useRef(false);
@@ -59,7 +61,7 @@ export function DriveLinks({ owner, entry, targets, close }: Props) {
           device: "",
           action: { op: "openLink", link: link.trim(), path },
         });
-        if (mounted.current) close(true);
+        if (mounted.current) close("saved");
       }
     } catch (e) {
       fail(errorMessage(e));
@@ -68,7 +70,7 @@ export function DriveLinks({ owner, entry, targets, close }: Props) {
     }
   }
   return (
-    <DialogContent>
+    <DialogContent className="max-h-[90dvh] overflow-y-auto">
       <DialogHeader>
         <DialogTitle>
           {t(entry ? "meshDrive.createLink" : "meshDrive.openLink")}
@@ -79,21 +81,16 @@ export function DriveLinks({ owner, entry, targets, close }: Props) {
         {entry && <strong className="truncate">{entry.name}</strong>}
         {entry && !link ? (
           <>
-            <select
-              className="min-w-0 rounded-md border bg-background p-2"
-              aria-label={t("meshDrive.grant")}
-              value={recipient}
-              onChange={(e) => setRecipient(e.target.value)}
-            >
-              <option value="">{t("meshDrive.bearer")}</option>
-              {targets
-                .filter((x) => x.id.startsWith("account/"))
-                .map((x) => (
-                  <option key={x.id} value={x.id.slice(8)}>
-                    {x.label} · {x.id.slice(-6)}
-                  </option>
-                ))}
-            </select>
+            <DriveAudience
+              value={recipient ? "account/" + recipient : "bearer/*"}
+              onChange={(id) =>
+                setRecipient(id.startsWith("account/") ? id.slice(8) : "")
+              }
+              choices={[
+                { id: "bearer/*", label: t("meshDrive.bearer") },
+                ...targets.filter((x) => x.id.startsWith("account/")),
+              ]}
+            />
             <label>
               {t("meshDrive.duration")}{" "}
               <select
@@ -131,6 +128,22 @@ export function DriveLinks({ owner, entry, targets, close }: Props) {
         )}
         {error && <p role="alert">{error}</p>}
         <div className="flex flex-wrap gap-2">
+          {entry && link && (
+            <Button
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(link);
+                  setCopied(true);
+                  fail("");
+                } catch {
+                  setCopied(false);
+                  fail(t("lanReview.copyFailed"));
+                }
+              }}
+            >
+              {t(copied ? "lanReview.copied" : "lanReview.copy")}
+            </Button>
+          )}
           {(!entry || !link) && (
             <Button
               disabled={!entry && !link.trim()}
@@ -139,7 +152,10 @@ export function DriveLinks({ owner, entry, targets, close }: Props) {
               {t(entry ? "meshDrive.createLink" : "meshDrive.openLink")}
             </Button>
           )}
-          <Button variant="outline" onClick={() => close(false)}>
+          <Button
+            variant="outline"
+            onClick={() => close(entry && link ? "created" : "cancel")}
+          >
             {t("meshDrive.back")}
           </Button>
         </div>

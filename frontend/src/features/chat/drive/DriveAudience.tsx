@@ -1,0 +1,105 @@
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+import { Globe, Link, Search } from "lucide-react";
+import { Input } from "@/components/ui/input";
+import { GroupAvatar } from "@/components/GroupAvatar";
+import { IdentityGlyph } from "@/components/identity";
+
+export function DriveAudience({
+  choices,
+  value,
+  onChange,
+}: {
+  choices: { id: string; label: string }[];
+  value: string;
+  onChange: (id: string) => void;
+}) {
+  const { t } = useTranslation();
+  const [query, setQuery] = useState("");
+  const term = query.trim().toLocaleLowerCase();
+  const visible = choices.filter(
+    ({ label, id }) =>
+      label.toLocaleLowerCase().includes(term) ||
+      id.split("/")[1]?.includes(term),
+  );
+  const counts = new Map<string, number>();
+  for (const { label } of choices)
+    counts.set(label, (counts.get(label) ?? 0) + 1);
+  const selected = choices.find((choice) => choice.id === value);
+  return (
+    <fieldset className="grid w-full min-w-0 gap-2">
+      <legend className="sr-only">{t("meshDrive.choose")}</legend>
+      <div className="relative">
+        <Search
+          aria-hidden
+          className="pointer-events-none absolute left-3 top-2.5 size-4 text-muted-foreground"
+        />
+        <Input
+          type="search"
+          autoFocus
+          className="pl-9"
+          aria-label={t("messageForwarding.search")}
+          placeholder={t("messageForwarding.search")}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") e.preventDefault();
+          }}
+        />
+      </div>
+      <div className="max-h-[32dvh] overflow-y-auto overscroll-contain rounded-md border">
+        {visible.map(({ id, label }) => {
+          const [kind, key] = id.split("/");
+          return (
+            <label
+              key={id}
+              className="flex cursor-pointer items-center gap-3 border-b px-3 py-2 text-sm last:border-0 hover:bg-accent has-[:checked]:bg-muted"
+            >
+              {kind === "account" ? (
+                <IdentityGlyph seed={key} size={32} />
+              ) : kind === "group" ? (
+                <GroupAvatar channelId={key} size={32} />
+              ) : (
+                <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-secondary text-primary">
+                  {kind === "public" ? <Globe size={17} /> : <Link size={17} />}
+                </span>
+              )}
+              <span className="min-w-0 flex-1 truncate" title={label}>
+                {label}
+              </span>
+              {(counts.get(label) ?? 0) > 1 && (
+                <small className="text-muted-foreground">{key.slice(-6)}</small>
+              )}
+              <input
+                type="radio"
+                className="accent-primary"
+                name="drive-audience"
+                aria-label={
+                  (counts.get(label) ?? 0) > 1
+                    ? label + " · " + key.slice(-6)
+                    : label
+                }
+                value={id}
+                checked={value === id}
+                onChange={() => onChange(id)}
+              />
+            </label>
+          );
+        })}
+        {!visible.length && (
+          <p
+            role="status"
+            className="p-4 text-center text-sm text-muted-foreground"
+          >
+            {t("messageForwarding.noRecipients")}
+          </p>
+        )}
+      </div>
+      {selected && (
+        <p className="break-words text-sm font-medium">
+          {t("messageForwarding.recipients")} · {selected.label}
+        </p>
+      )}
+    </fieldset>
+  );
+}

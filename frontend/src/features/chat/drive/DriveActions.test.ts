@@ -68,6 +68,12 @@ async function pick(index = 0) {
   )[index];
   await act(async () => row.click());
 }
+async function choose(value: string) {
+  const radio = document.querySelector<HTMLInputElement>(
+    `input[type=radio][value="${value}"]`,
+  )!;
+  await act(async () => radio.click());
+}
 async function change(name: string, value: string) {
   const field = Array.from(
     document.querySelectorAll<HTMLInputElement | HTMLSelectElement>(
@@ -123,6 +129,7 @@ beforeEach(async () => {
       { ...peer, user_id: "there", account_id: "self", post_office: false },
     ],
   });
+  const revoked = new Set<string>();
   bridge.invoke.mockImplementation(async (_, { action }) => {
     switch (action?.op) {
       case "list":
@@ -144,6 +151,9 @@ beforeEach(async () => {
         return {
           entries: [{ id: "old", revision: 3, size: 11, modified: 200 }],
         };
+      case "removeGrant":
+        revoked.add(action.account);
+        return {};
       case "access":
         return action.offset
           ? { access: [] }
@@ -155,7 +165,7 @@ beforeEach(async () => {
                 ["link:unknown:id", 456],
                 ["relay", null],
                 ["public:reachable", Number.MAX_SAFE_INTEGER],
-              ],
+              ].filter(([id]) => !revoked.has(String(id))),
               more: true,
             };
       default:
@@ -259,6 +269,12 @@ it("honors canceled file pickers and sends explicit file and directory paths", a
 it("keeps grant revocation, trash, restore and confirmed permanent deletion distinct", async () => {
   await pick();
   await click("revoke");
+  await click("cancel");
+  expect(
+    bridge.invoke.mock.calls.some(([, p]) => p.action?.op === "revoke"),
+  ).toBe(false);
+  await click("revoke");
+  await click("revoke");
   local("revoke", ref);
   await pick();
   await click("trash");
@@ -280,10 +296,8 @@ it("keeps grant revocation, trash, restore and confirmed permanent deletion dist
 it("sends an independent group copy and never offers the local account as a recipient", async () => {
   await pick();
   await click("send");
-  expect(
-    document.querySelector('form option[value="account/self"]'),
-  ).toBeNull();
-  await change("send", "group/" + group);
+  expect(document.querySelector('form input[value="account/self"]')).toBeNull();
+  await choose("group/" + group);
   await click("send");
   expect(bridge.invoke).toHaveBeenCalledWith("owner_drive_send_copy", {
     owner,
@@ -298,14 +312,14 @@ it("sends an independent group copy and never offers the local account as a reci
     }),
   );
   await click("grant");
-  await change("grant", "group/" + group);
+  await choose("group/" + group);
   await click("grant");
   local("grant", { ...ref, name: "group/" + group, account: group });
 });
 it("grants reachable readers indefinite access and shows the grant in My shares", async () => {
   await pick();
   await click("grant");
-  await change("grant", "public/public:reachable");
+  await choose("public/public:reachable");
   await change("duration", "0");
   await click("grant");
   local("grant", {
@@ -313,10 +327,11 @@ it("grants reachable readers indefinite access and shows the grant in My shares"
     account: "public:reachable",
     expires: Number.MAX_SAFE_INTEGER,
   });
+  expect(document.querySelector('span[title="public:reachable"]')).toBeTruthy();
+  await click("cancel");
   await click("myShares");
   local("sharedList", { offset: 0 });
   await pick();
-  await click("access");
   const row = document.querySelector('span[title="public:reachable"]')!;
   expect(row.textContent).toContain(key("untilRevoked"));
   expect(row.textContent).toContain(key("publicReachable"));
@@ -501,7 +516,7 @@ it("requires a recovery key, supports retry after a wrong key and clears the fie
 it("creates a short-lived reusable bearer link only after explicit selection", async () => {
   await pick();
   await click("createLink");
-  const duration = document.querySelectorAll("select")[1];
+  const duration = document.querySelector("select")!;
   await act(async () => {
     duration.value = "1";
     duration.dispatchEvent(new Event("change", { bubbles: true }));

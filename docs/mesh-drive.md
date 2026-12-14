@@ -81,15 +81,16 @@ In **Network shares**, choose an online device to request a page of files. The
 device can appear before it has shared any files. Discovery advertises devices;
 file names and content are requested over the authenticated drive connection.
 A routed discovery observation alone cannot satisfy a physical-LAN grant.
-**My shares** lists active grants across folders. Choose a file and open
-**Access and replicas** to revoke individual grants. Access without an expiry
+Search by contact or group name when sending a copy. Confirm the selected conversation before sending. After granting access, the file opens directly in **Sharing details**.
+**My shares** lists active grants across folders. Select a file to open
+**Sharing details** to revoke individual grants. Access without an expiry
 still requires the publishing device to be reachable and unlocked.
 On a contact device, select a group to restrict the list to that group's grants.
 **Save to My drive** imports an independent copy into your root folder.
 A conflicting name leaves the existing item intact. A save from a share,
 a chat import and sending a copy can stage plaintext in a private temporary
 directory. A crash can leave temporary files behind.
-Open **Access and replicas** to inspect readers, expiry dates and storage
+Open **Sharing details** to inspect readers, expiry dates and storage
 receipts. Revoke one grant or revoke all access to end future reads. A reader
 who also belongs to an authorized group retains that separate grant. Moving a file to trash removes grants.
 A downloaded copy remains under the recipient's control.
@@ -174,7 +175,7 @@ verifying the original digest. Only the original device can claim these office r
 It does not serve these copies to other members. Removing an office share
 from the configuration prevents reads but leaves its data on disk. Use
 **Delete office copy** before retiring an office or purging the local item.
-If the office is permanently unreachable, open **Access and replicas** on
+If the office is permanently unreachable, open **Sharing details** on
 the trashed file and confirm **Forget receipt** twice to allow local deletion.
 This leaves the remote ciphertext on disk and cannot recover a lost key.
 The operator is responsible for any inaccessible or abandoned storage.
@@ -265,7 +266,7 @@ The fragment carries a random 256-bit secret. The encrypted catalog stores
 its digest, scope and expiry in the existing grant budget. Links never
 appear in discovery or a recipient's file list. A single-use claim commits
 before transmission. The server checks the authenticated reader, current
-grant, expiry and object revision before each block. **Access and replicas**
+grant, expiry and object revision before each block. **Sharing details**
 shows link scope, use state and expiry. Revoke a link there, or use
 **Revoke all access** on the file. Neither operation removes copies that
 have already been saved.

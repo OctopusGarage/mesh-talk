@@ -1,3 +1,4 @@
+import { DriveAudience } from "./DriveAudience";
 import type { DrivePlacement } from "./drivePlacement";
 import { DriveLinks } from "./DriveLinks";
 import { DriveBackup } from "./DriveBackup";
@@ -34,7 +35,7 @@ import {
 } from "@/components/ui/dialog";
 import { humanSize } from "@/lib/format";
 import { errorMessage } from "@/lib/error";
-import { useChat } from "@/store/chat";
+import { displayName, useChat } from "@/store/chat";
 import type { AccountInfo, ChannelInfo } from "@/lib/types";
 
 interface Entry {
@@ -72,6 +73,7 @@ type Editor =
   | "folder"
   | "rename"
   | "send"
+  | "revoke"
   | "purge";
 export default function Contents({
   owner,
@@ -83,6 +85,7 @@ export default function Contents({
   const { t, i18n } = useTranslation();
   const [days, setDays] = useState(7);
   const peers = useChat((s) => s.peers);
+  const favorites = useChat((s) => s.favorites);
   const ownAccount = useChat((s) => s.myAccountId);
   const ownDevice = useChat((s) => s.myId);
   const [pin, setPin] = useState("");
@@ -378,7 +381,9 @@ export default function Contents({
       if (op === "move") move(undefined);
       reset();
       if (op !== "export" && op !== "save" && op !== "pin") setOffset(0);
-      if (op === "grant")
+      if (op === "grant" && item) {
+        select(item);
+        edit("access");
         notify(
           t("meshDrive.grantDone", {
             recipient: value.startsWith("public/")
@@ -391,7 +396,7 @@ export default function Contents({
                 value.split("/")[1]),
           }),
         );
-      else if (op === "import" && !archive) notify(t("meshDrive.importDone"));
+      } else if (op === "import" && !archive) notify(t("meshDrive.importDone"));
       else if (op === "export") notify(t("meshDrive.exportDone", { path }));
       else if (op === "save" || op === "pin") notify(t("meshDrive.saved"));
     } catch (e) {
@@ -400,6 +405,7 @@ export default function Contents({
       working(false);
     }
   }
+  const inspecting = editor === "access" || editor === "versions";
   const choosingRecipient = editor === "send" || editor === "grant";
   const targets = [
     ...(ownAccount
@@ -409,7 +415,7 @@ export default function Contents({
       .filter((a) => a.account_id !== ownAccount)
       .map((a) => ({
         id: "account/" + a.account_id,
-        label: a.names[0] || a.account_id,
+        label: displayName(favorites, a.account_id, a.names[0] || a.account_id),
       })),
     ...channels
       .filter(
@@ -433,10 +439,15 @@ export default function Contents({
         owner={owner}
         targets={targets}
         entry={linkMode === "create" ? selected : undefined}
-        close={(saved) => {
+        close={(outcome) => {
           setLinkMode(undefined);
-          reset();
-          if (saved) notify(t("meshDrive.saved"));
+          if (outcome === "created" && selected) {
+            edit("access");
+            reload((n) => n + 1);
+          } else if (outcome === "saved") {
+            reset();
+            notify(t("meshDrive.saved"));
+          }
         }}
       />
     );
@@ -465,32 +476,50 @@ export default function Contents({
     <DialogContent className="flex max-h-[90dvh] max-w-3xl flex-col gap-0 overflow-hidden p-0 [scrollbar-gutter:auto]">
       <DialogHeader className="shrink-0 border-b py-4 pl-5 pr-12">
         <DialogTitle className="flex items-center gap-2">
-          <HardDrive size={19} className="text-primary" />
+          {editor === "send" ? (
+            <Send size={19} className="text-primary" />
+          ) : editor === "grant" || editor === "access" ? (
+            <UsersRound size={19} className="text-primary" />
+          ) : (
+            <HardDrive size={19} className="text-primary" />
+          )}
           {t(
             editor === "send"
               ? "meshDrive.send"
               : editor === "grant"
                 ? "meshDrive.grant"
-                : "meshDrive.title",
+                : inspecting
+                  ? "meshDrive." + editor
+                  : "meshDrive.title",
           )}
         </DialogTitle>
         <DialogDescription className="break-words">
-          {choosingRecipient
-            ? selected?.name
-            : myShares
-              ? t("meshDrive.myShares")
-              : remote
-                ? t("meshDrive.incoming")
-                : archive
-                  ? t("meshDrive.archive")
-                  : trash
-                    ? t("meshDrive.bin")
-                    : [
-                        t("meshDrive.local"),
-                        page && humanSize(page.bytes).replace(/ /g, "\u00a0"),
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
+          {choosingRecipient || inspecting ? (
+            <span className="inline-flex max-w-full items-center gap-2">
+              <File className="size-4 shrink-0" />
+              <span className="truncate" title={selected?.name}>
+                {selected?.name}
+              </span>
+              {selected && (
+                <span className="shrink-0">· {humanSize(selected.size)}</span>
+              )}
+            </span>
+          ) : myShares ? (
+            t("meshDrive.myShares")
+          ) : remote ? (
+            t("meshDrive.incoming")
+          ) : archive ? (
+            t("meshDrive.archive")
+          ) : trash ? (
+            t("meshDrive.bin")
+          ) : (
+            [
+              t("meshDrive.local"),
+              page && humanSize(page.bytes).replace(/ /g, "\u00a0"),
+            ]
+              .filter(Boolean)
+              .join(" · ")
+          )}
         </DialogDescription>
       </DialogHeader>
       <div className="min-h-0 overflow-y-auto overscroll-contain px-4 py-3 sm:px-5">
@@ -518,8 +547,9 @@ export default function Contents({
         )}
         <fieldset
           disabled={busy}
+          data-inspecting={inspecting || undefined}
           data-recipient-step={choosingRecipient || undefined}
-          className="grid min-w-0 gap-3 data-[recipient-step]:[&>:not(form)]:hidden"
+          className="grid min-w-0 gap-3 data-[recipient-step]:[&>:not(form)]:hidden data-[inspecting]:[&>:not(section)]:hidden"
         >
           {" "}
           <div className="flex flex-wrap items-center gap-1 border-b pb-3">
@@ -771,7 +801,7 @@ export default function Contents({
                     return;
                   }
                   select(entry);
-                  edit(undefined);
+                  edit(myShares && !entry.folder ? "access" : undefined);
                   notify("");
                 }}
                 onDoubleClick={() => {
@@ -877,7 +907,20 @@ export default function Contents({
             </div>
           )}
           {selected && !editor && (
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/20 p-3">
+              <div className="flex basis-full min-w-0 items-center gap-2 pb-1">
+                {selected.folder ? (
+                  <Folder className="size-4 text-primary" />
+                ) : (
+                  <File className="size-4 text-primary" />
+                )}
+                <strong
+                  className="min-w-0 truncate text-sm"
+                  title={selected.name}
+                >
+                  {selected.name}
+                </strong>
+              </div>
               {archive ? (
                 <>
                   <Button size="sm" onClick={() => void run("export")}>
@@ -911,6 +954,15 @@ export default function Contents({
                 </>
               ) : trash ? (
                 <>
+                  {selected.replicas > 0 && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => begin("access")}
+                    >
+                      {t("meshDrive.access")}
+                    </Button>
+                  )}
                   <Button size="sm" onClick={() => void run("restore")}>
                     {t("meshDrive.restore")}
                   </Button>
@@ -933,11 +985,6 @@ export default function Contents({
                     </Button>
                   ) : (
                     <>
-                      {myShares && (
-                        <Button size="sm" onClick={() => begin("access")}>
-                          {t("meshDrive.access")}
-                        </Button>
-                      )}
                       <Button size="sm" onClick={() => begin("send")}>
                         <Send />
                         {t("meshDrive.send")}
@@ -949,6 +996,14 @@ export default function Contents({
                       >
                         <UsersRound />
                         {t("meshDrive.grant")}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => begin("access")}
+                      >
+                        <Users />
+                        {t("meshDrive.access")}
                       </Button>
                       <Button
                         size="sm"
@@ -967,18 +1022,6 @@ export default function Contents({
                     </summary>
                     <div className="mt-2 grid grid-cols-1 gap-1 rounded-lg border bg-muted/20 p-2 sm:grid-cols-2 [&_button]:h-auto [&_button]:min-h-8 [&_button]:justify-start [&_button]:whitespace-normal [&_button]:text-start">
                       {" "}
-                      {!myShares &&
-                        !remote &&
-                        !archive &&
-                        (selected.shared || selected.replicas > 0) && (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => begin("access")}
-                          >
-                            {t("meshDrive.access")}
-                          </Button>
-                        )}
                       {!selected.folder && (
                         <>
                           {" "}
@@ -1037,7 +1080,7 @@ export default function Contents({
                             <Button
                               size="sm"
                               variant="ghost"
-                              onClick={() => void run("revoke")}
+                              onClick={() => begin("revoke")}
                             >
                               {t("meshDrive.revoke")}
                             </Button>
@@ -1076,14 +1119,21 @@ export default function Contents({
           )}
           {editor === "access" && selected && (
             <DriveAccess
-              key={selected.id}
+              key={selected.id + "/" + refresh}
               owner={owner}
               entry={selected}
               trash={trash}
               targets={targets}
               working={working}
-              onChange={reset}
-              onClose={() => edit(undefined)}
+              onChange={() => {
+                notify("");
+                reload((n) => n + 1);
+              }}
+              onClose={() => {
+                select(page?.entries.find((entry) => entry.id === selected.id));
+                edit(undefined);
+                notify("");
+              }}
             />
           )}
           {editor === "versions" && selected && (
@@ -1115,9 +1165,14 @@ export default function Contents({
                   </p>
                 </div>
               )}
-              {editor === "purge" ? (
+              {editor === "purge" || editor === "revoke" ? (
                 <span className="max-w-full truncate">
-                  {t("meshDrive.confirm")} {selected?.name}
+                  {t(
+                    editor === "purge"
+                      ? "meshDrive.confirm"
+                      : "meshDrive.revoke",
+                  )}{" "}
+                  · {selected?.name}
                 </span>
               ) : ["retain", "repair", "release"].includes(editor) ? (
                 <select
@@ -1146,45 +1201,34 @@ export default function Contents({
                     ))}
                 </select>
               ) : editor === "send" || editor === "grant" ? (
-                <label className="grid min-w-36 flex-1 gap-1 text-xs text-muted-foreground">
-                  {t("meshDrive.choose")}
-                  <select
-                    autoFocus
-                    required
-                    className="h-9 min-w-0 w-full rounded-md border bg-background px-2 text-sm text-foreground"
-                    aria-label={t("meshDrive." + editor)}
-                    value={value}
-                    onChange={(e) => setValue(e.target.value)}
-                  >
-                    <option value="">{t("meshDrive.choose")}</option>
-                    {editor === "grant" && (
-                      <>
-                        <option value="public/public:lan">
-                          {t("meshDrive.publicLan")}
-                        </option>
-                        <option value="public/public:reachable">
-                          {t("meshDrive.publicReachable")}
-                        </option>
-                      </>
-                    )}
-                    {targets
-                      .filter((a) =>
-                        editor === "send"
-                          ? a.id !== "account/" + ownAccount
-                          : a.id.startsWith("account/") ||
-                            channels.some(
-                              (c) =>
-                                c.owner_account_id &&
-                                a.id === "group/" + c.channel_id,
-                            ),
-                      )
-                      .map((a) => (
-                        <option key={a.id} value={a.id}>
-                          {a.label} · {a.id.slice(-6)}
-                        </option>
-                      ))}
-                  </select>
-                </label>
+                <DriveAudience
+                  value={value}
+                  onChange={setValue}
+                  choices={[
+                    ...(editor === "grant"
+                      ? [
+                          {
+                            id: "public/public:lan",
+                            label: t("meshDrive.publicLan"),
+                          },
+                          {
+                            id: "public/public:reachable",
+                            label: t("meshDrive.publicReachable"),
+                          },
+                        ]
+                      : []),
+                    ...targets.filter((a) =>
+                      editor === "send"
+                        ? a.id !== "account/" + ownAccount
+                        : a.id.startsWith("account/") ||
+                          channels.some(
+                            (c) =>
+                              c.owner_account_id &&
+                              a.id === "group/" + c.channel_id,
+                          ),
+                    ),
+                  ]}
+                />
               ) : (
                 <Input
                   className="min-w-0 flex-1"
@@ -1220,7 +1264,11 @@ export default function Contents({
                 size="sm"
                 type="submit"
                 disabled={(editor === "grant" || editor === "send") && !value}
-                variant={editor === "purge" ? "destructive" : "default"}
+                variant={
+                  editor === "purge" || editor === "revoke"
+                    ? "destructive"
+                    : "default"
+                }
               >
                 {t("meshDrive." + editor)}
               </Button>
