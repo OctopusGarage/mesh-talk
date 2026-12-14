@@ -95,6 +95,11 @@ export function posterCanvasSize(width: number, height: number) {
   };
 }
 
+/** An available poster lets a remounted video skip the full IPC read until playback. */
+export function cachedVideoPoster(fileConv: string) {
+  return POSTER_CACHE.get(fileConv);
+}
+
 function rememberPoster(key: string, data: VideoPosterFrame) {
   if (POSTER_CACHE.size >= POSTER_CACHE_MAX) {
     const oldest = POSTER_CACHE.keys().next().value;

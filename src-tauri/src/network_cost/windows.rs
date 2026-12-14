@@ -3,6 +3,15 @@ use ::windows::Networking::Connectivity::{
     NetworkCostType, NetworkInformation, NetworkStatusChangedEventHandler,
 };
 
+pub(super) fn relay_power_ok() -> bool {
+    use ::windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    let mut power = SYSTEM_POWER_STATUS::default();
+    // SAFETY: the writable status buffer lives through this synchronous call.
+    unsafe { GetSystemPowerStatus(&mut power) }.is_ok()
+        && power.SystemStatusFlag == 0
+        && (power.ACLineStatus == 1 || (21..=100).contains(&power.BatteryLifePercent))
+}
+
 fn current() -> NetworkCost {
     let read = || -> ::windows::core::Result<NetworkCost> {
         let cost = NetworkInformation::GetInternetConnectionProfile()?.GetConnectionCost()?;

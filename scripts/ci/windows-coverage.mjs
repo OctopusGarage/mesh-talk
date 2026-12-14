@@ -26,7 +26,7 @@ import { fileURLToPath } from "node:url";
 
 export const versions = Object.freeze({ nextest: "0.9.150", llvmCov: "0.9.1" });
 export const windowsPartitions = Object.freeze([1, 2, 3, 4, 5, 6, 7, 8]);
-export const macosRemainingPartitions = Object.freeze([1, 2, 3, 4, 5]);
+export const macosRemainingPartitions = Object.freeze([1, 2, 3, 4]);
 export const linuxWorkspacePartitions = Object.freeze([1, 2]);
 const macArchiveTimingsEnabled = () =>
   process.env.MESH_ARCHIVE_TIMINGS === undefined ||
@@ -40,14 +40,24 @@ export function archiveProfile(name = "windows") {
   return {
     name,
     instrumented,
-    buildArgs: instrumented
-      ? ["--workspace", "--locked"]
-      : ["--workspace", "--exclude", "mesh-talk", "--locked"],
+    buildArgs: [
+      "--workspace",
+      ...(instrumented ? [] : ["--exclude", "mesh-talk"]),
+      "--locked",
+      // Both discovery and archive creation seal the same test-only override.
+      // Keep crypto dependency profiles, assertions and line tables intact.
+      "--config",
+      "profile.test.package.mesh-talk-core.opt-level=0",
+      ...(name === "macos-remaining"
+        ? ["--config", "profile.test.package.mesh-talk-core.codegen-units=8"]
+        : []),
+    ],
     partitions: name === "windows"
       ? windowsPartitions
       : name === "macos-remaining"
         ? macosRemainingPartitions
         : linuxWorkspacePartitions,
+    partition: name === "linux-workspace" ? "count" : "hash",
     testThreads: name === "windows" ? 1 : 4,
     ...(name === "linux-workspace"
       ? { targetRelative: "target/llvm-cov-target" }
@@ -219,11 +229,16 @@ export function validateMacEnvironment(env, root) {
 }
 const scheduling = (profile) => ({
   partitions: profile.partitions.length,
-  partition: "hash",
+  partition: profile.partition,
   testThreads: profile.testThreads,
   retries: 0,
   ignored: "default",
 });
+// Discovery, archive verification and execution must use identical selectors.
+const partitionArgs = (profile, shard) => [
+  "--partition",
+  `${profile.partition}:${shard}/${profile.partitions.length}`,
+];
 const nextestArgs = ["--profile", "default", "--user-config-file", "none"];
 const canonical = (value) => JSON.stringify(value);
 const digest = (data) => createHash("sha256").update(data).digest("hex");
@@ -703,17 +718,24 @@ export function macDebugSymbolPaths(binaries, root) {
   }
   return [...new Set(selected)].sort();
 }
-// Each tool owns one bundle. Drain the admitted pair before returning an error
-// so a sibling cannot keep writing after the producer reports failure.
-export async function macSymbolPairs(binaries, generate) {
+// Each worker owns one bundle at a time. Stop assigning work on the first
+// failure, but drain both workers before the producer can exit or archive.
+export async function generateMacSymbols(binaries, generate) {
   const records = [];
-  for (let index = 0; index < binaries.length; index += 2) {
-    const pair = await Promise.allSettled(binaries.slice(index, index + 2).map(generate));
-    for (const result of pair) {
-      if (result.status === "rejected") throw result.reason;
-      records.push(result.value);
+  let next = 0;
+  let failure;
+  async function worker() {
+    while (!failure && next < binaries.length) {
+      const index = next++;
+      try {
+        records[index] = await generate(binaries[index]);
+      } catch (error) {
+        failure ??= { error };
+      }
     }
   }
+  await Promise.all([worker(), worker()]);
+  if (failure) throw failure.error;
   return records;
 }
 function verifyObjectMetadata(target, paths) {
@@ -794,7 +816,7 @@ export async function produce(
   }
   if (!profile.instrumented) {
     const symbolsStarted = performance.now();
-    debugSymbols = await macSymbolPairs(macDebugSymbolPaths(selectedBinaries, process.cwd()), async binary => {
+    debugSymbols = await generateMacSymbols(macDebugSymbolPaths(selectedBinaries, process.cwd()), async binary => {
       const bundle = `${binary}.dSYM`;
       await command([binary, "-o", bundle], { binary: "dsymutil" });
       return {
@@ -858,11 +880,7 @@ export async function produce(
   const listings = [await list(reuse)];
   for (const shard of profile.partitions)
     listings.push(
-      await list([
-        ...reuse,
-        "--partition",
-        `hash:${shard}/${profile.partitions.length}`,
-      ]),
+      await list([...reuse, ...partitionArgs(profile, shard)]),
     );
   verifyTargets(listings[0], metadata, profile.name);
   const inventories = listings.map(inventory);
@@ -1112,7 +1130,7 @@ export async function prepareArchive(
   for (const index of profile.partitions)
     listings.push(
       await list(
-        [...reuse, "--partition", `hash:${index}/${profile.partitions.length}`],
+        [...reuse, ...partitionArgs(profile, index)],
         evidence(`inventory-${index}`),
       ),
     );
@@ -1169,8 +1187,7 @@ export async function consume(
       "run",
       ...nextestArgs,
       ...reuse,
-      "--partition",
-      `hash:${shard}/${profile.partitions.length}`,
+      ...partitionArgs(profile, shard),
       "--test-threads",
       String(profile.testThreads),
       "--retries",

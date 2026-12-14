@@ -1,6 +1,9 @@
 import { waitForChatShell } from "./helpers/session";
 import { selectSettingsCategory } from "./helpers/settings";
-import { openSidebarMenuAction } from "./helpers/sidebar-actions";
+import {
+  expandOfflineContacts,
+  openSidebarMenuAction,
+} from "./helpers/sidebar-actions";
 import { test, expect } from "./tauri-mock";
 import type { Page } from "@playwright/test";
 const bob = "acc_bob_bbbb2222";
@@ -44,6 +47,7 @@ test("hide requires confirmation, persists across restart and restores history",
   await page.getByTestId("login-password").fill("a strong password");
   await page.getByTestId("login-submit").click();
   await waitForChatShell(page);
+  await expandOfflineContacts(page);
   await expect(
     page.getByTestId("conversation-row-acc_carol_cccc3333"),
   ).toBeVisible();
@@ -163,6 +167,7 @@ test("offline hidden contacts can be restored from their saved identity", async 
   page,
 }) => {
   await login(page);
+  await expandOfflineContacts(page);
   await hideBob(page);
   await page.evaluate(() => {
     const ipc = (
@@ -203,6 +208,7 @@ test("contact visibility is isolated between local signed-in users", async ({
   await login(page, "other_user");
   await expect(page.getByTestId(`conversation-row-${bob}`)).toBeVisible();
   await login(page);
+  await expandOfflineContacts(page);
   await expect(
     page.getByTestId("conversation-row-acc_carol_cccc3333"),
   ).toBeVisible();
@@ -299,6 +305,7 @@ test("hiding all contacts does not misreport a disconnected network", async ({
   await page.clock.install();
   await login(page);
   await hideBob(page);
+  await expandOfflineContacts(page);
   const carol = "acc_carol_cccc3333";
   await page
     .getByTestId(`conversation-row-${carol}`)

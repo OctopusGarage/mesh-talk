@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import "@/lib/i18n";
+import * as recording from "./attachments/mediaRecording";
 import { CameraCaptureDialog } from "./CameraCaptureDialog";
 let root: Root;
 let host: HTMLDivElement;
@@ -167,8 +168,9 @@ it("prefers the built-in camera and opens Continuity Camera only after selection
       ?.getAttribute("aria-pressed"),
   ).toBe("true");
   expect(
-    document.querySelector('[data-testid="camera-device-external"]')
-      ?.textContent,
+    document
+      .querySelector('[data-testid="camera-device-external"]')
+      ?.getAttribute("aria-label"),
   ).toContain("Camera 2");
   expect(
     document.querySelector('[data-testid="camera-device-continuity"]'),
@@ -393,3 +395,192 @@ it("discards a late encoded photo after the dialog closes", async () => {
   expect(stop).toHaveBeenCalledOnce();
   expect(document.querySelector('[data-testid="camera-photo"]')).toBeNull();
 });
+
+it.each(["Labali Desk View Camera", "iPhone Desk View Camera", "桌上视角相机"])(
+  "distinguishes %s from the standard and built-in cameras without shortening names",
+  async (label) => {
+    const longName = "Labali Camera with a very long custom device name";
+    enumerateDevices.mockResolvedValue([
+      cameraDevice("builtin", "FaceTime HD Camera"),
+      cameraDevice("desk", label),
+      cameraDevice("normal", longName),
+    ]);
+    getUserMedia
+      .mockResolvedValueOnce(stream("builtin"))
+      .mockResolvedValueOnce(stream("desk"));
+    await render();
+    const icons = new Set<string | null>();
+    for (const [kind, name, hint] of [
+      ["builtin", "FaceTime HD Camera", "Built-in"],
+      ["desk", label, "Show your desk from above"],
+      ["external", longName, "Standard camera view"],
+    ]) {
+      const button = document.querySelector<HTMLButtonElement>(
+        `[data-testid="camera-device-${kind}"]`,
+      )!;
+      expect(button.textContent).toBe("");
+      expect(button.getAttribute("aria-label")).toBe(name);
+      expect(
+        document.getElementById(button.getAttribute("aria-describedby")!)
+          ?.textContent,
+      ).toContain(hint);
+      expect(button.nextElementSibling?.textContent).toContain(name);
+      icons.add(button.querySelector("svg")!.getAttribute("class"));
+    }
+    expect(icons.size).toBe(3);
+    await click("camera-device-desk");
+    expect(getUserMedia).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        audio: false,
+        video: expect.objectContaining({ deviceId: { exact: "desk" } }),
+      }),
+    );
+    expect(
+      document
+        .querySelector('[data-testid="camera-device-desk"]')
+        ?.getAttribute("aria-pressed"),
+    ).toBe("true");
+  },
+);
+
+it("omits the video switch for photo-only messages", async () => {
+  await act(async () =>
+    root.render(
+      createElement(CameraCaptureDialog, {
+        allowVideo: false,
+        onCancel: vi.fn(),
+        onConfirm: confirm,
+        onPickImage: vi.fn(),
+      }),
+    ),
+  );
+  expect(
+    document.querySelector('[data-testid="camera-mode-video"]'),
+  ).toBeNull();
+  expect(getUserMedia.mock.calls[0][0].audio).toBe(false);
+});
+
+it("requests sound only on Record, and keeps photo capture available after denial", async () => {
+  vi.stubGlobal(
+    "MediaRecorder",
+    class {
+      static isTypeSupported() {
+        return true;
+      }
+    },
+  );
+  await render();
+  await click("camera-mode-video");
+  expect(
+    getUserMedia.mock.calls[getUserMedia.mock.calls.length - 1][0],
+  ).toMatchObject({
+    audio: false,
+    video: {
+      width: { ideal: 1280 },
+      height: { ideal: 720 },
+      frameRate: { ideal: 30, max: 30 },
+    },
+  });
+  await act(async () =>
+    document.querySelector("video")!.dispatchEvent(new Event("loadeddata")),
+  );
+  getUserMedia.mockRejectedValueOnce(
+    new DOMException("denied", "NotAllowedError"),
+  );
+  await click("camera-record");
+  expect(getUserMedia).toHaveBeenLastCalledWith({ audio: true });
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+    "microphone",
+  );
+  await click("camera-mode-photo");
+  expect(
+    document.querySelector('[data-testid="camera-shutter"]'),
+  ).not.toBeNull();
+  expect(confirm).not.toHaveBeenCalled();
+});
+
+async function readyVideo() {
+  vi.stubGlobal("MediaRecorder", { isTypeSupported: () => true });
+  await render();
+  await click("camera-mode-video");
+  await click("camera-mode-video");
+  await act(async () => {
+    document.querySelector("video")!.dispatchEvent(new Event("loadeddata"));
+  });
+}
+
+it("counts recording time and waits for confirmation after stopping a clip", async () => {
+  const file = new File(["clip"], "clip.mp4", { type: "video/mp4" });
+  vi.spyOn(recording, "recordCameraClip").mockImplementationOnce(
+    (_track, _signal, started) =>
+      new Promise<File>((resolve) => started(() => resolve(file))),
+  );
+  await readyVideo();
+  vi.useFakeTimers();
+  try {
+    await click("camera-record");
+    act(() => vi.advanceTimersByTime(2000));
+    expect(
+      document.querySelector('[data-testid="camera-timer"]')?.textContent,
+    ).toContain("00:02");
+    await click("camera-stop");
+    expect(document.querySelector('[data-testid="camera-timer"]')).toBeNull();
+    expect(
+      document.querySelector('[data-testid="camera-playback"]'),
+    ).not.toBeNull();
+    expect(confirm).not.toHaveBeenCalled();
+    await click("camera-use-video");
+    expect(confirm.mock.calls[0][0]).toBe(file);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("blocks review for empty recordings and reports failed playback", async () => {
+  vi.spyOn(recording, "recordCameraClip")
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce(
+      new File(["broken"], "bad.mp4", { type: "video/mp4" }),
+    );
+  await readyVideo();
+  await click("camera-record");
+  expect(document.querySelector('[role="alert"]')).not.toBeNull();
+  expect(document.querySelector('[data-testid="camera-playback"]')).toBeNull();
+  await act(async () => root.render(null));
+  await readyVideo();
+  await click("camera-record");
+  act(() => {
+    document
+      .querySelector('[data-testid="camera-playback"]')!
+      .dispatchEvent(new Event("error"));
+  });
+  expect(document.querySelector('[role="alert"]')).not.toBeNull();
+  expect(confirm).not.toHaveBeenCalled();
+});
+
+it.each(["success", "error"])(
+  "ignores late recorder %s after closing the camera",
+  async (outcome) => {
+    let settle!: () => void;
+    const record = vi
+      .spyOn(recording, "recordCameraClip")
+      .mockImplementationOnce(
+        () =>
+          new Promise<File>((resolve, reject) => {
+            settle = () =>
+              outcome === "success"
+                ? resolve(new File(["late"], "late.mp4"))
+                : reject(new Error("closed"));
+          }),
+      );
+    await readyVideo();
+    await click("camera-record");
+    await act(async () => root.render(null));
+    expect(record.mock.calls[0][1].aborted).toBe(true);
+    await act(async () => settle());
+    expect(confirm).not.toHaveBeenCalled();
+    expect(
+      document.querySelector('[data-testid="camera-playback"]'),
+    ).toBeNull();
+  },
+);

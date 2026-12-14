@@ -47,24 +47,16 @@ import { copySensitiveText } from "@/lib/sensitiveClipboard";
 import { ImageTextResult } from "./ImageTextResult";
 import { ImageQrResult } from "./ImageQrResult";
 import { useVideoPoster } from "./mediaFile";
+import { ProgressiveMedia } from "./ProgressiveMedia";
 import { useMediaPreviewSource } from "./useMediaPreviewSource";
 import { useImageViewport } from "./useImageViewport";
-import { InlineMediaScrollingContext } from "./inlineMediaScrolling";
-
-// A live URL that has already decoded can skip replaying its preparation surface.
-type DecodedImage = {
-  fileConv: string;
-  dimensions: [number, number];
-  presentation?: { frame: ReturnType<typeof inlineImageFrame> };
-  current: () => boolean;
-};
-const decodedImages = new Map<string, DecodedImage>();
-
-function rememberDecodedImage(url: string, image: DecodedImage) {
-  if (decodedImages.size >= 64 && !decodedImages.has(url))
-    decodedImages.delete(decodedImages.keys().next().value!);
-  decodedImages.set(url, image);
-}
+import {
+  InlineMediaScrollingContext,
+  decodedImageFor,
+  forgetDecodedImage,
+  rememberDecodedImage,
+  type DecodedImage,
+} from "./inlineMediaScrolling";
 
 function useInlineImageDecode(
   fileConv: string,
@@ -87,15 +79,19 @@ function useInlineImageDecode(
   } | null>(null);
   const ownedImage = (image: DecodedImage | undefined) =>
     image?.fileConv === fileConv && image.current() ? image : undefined;
-  const canonicalImage = ownedImage(
-    decoded?.url === url ? decoded.image : decodedImages.get(url ?? ""),
-  );
+  const previousImage = decodedImageFor(fileConv);
+  const canonicalImage =
+    decoded?.url === url
+      ? ownedImage(decoded.image)
+      : previousImage?.url === url
+        ? previousImage
+        : undefined;
   const selectedImage =
     selectedPreview &&
     ownedImage(
       selectedDecoded?.url === selectedPreview.url
         ? selectedDecoded.image
-        : decodedImages.get(selectedPreview.url),
+        : decodedImageFor(fileConv, selectedPreview.url),
     );
   const imageReady = !!url && !!canonicalImage;
   const imageSource = useRef<{
@@ -121,10 +117,11 @@ function useInlineImageDecode(
     if (!url || !currentImage(event.currentTarget) || !width || !height) return;
     const image: DecodedImage = {
       fileConv,
+      url,
       dimensions: [width, height],
       current: imageLease.current,
     };
-    rememberDecodedImage(url, image);
+    rememberDecodedImage(image);
     setDecoded({ url, selected: !!selectedPreview, image });
     if (selectedPreview?.current()) selectedPreview.release();
   };
@@ -134,7 +131,7 @@ function useInlineImageDecode(
   const imgFailed = !!url && failedImageUrl === url;
   const failImage = (event: SyntheticEvent<HTMLImageElement>) => {
     if (!url || !currentImage(event.currentTarget)) return;
-    decodedImages.delete(url);
+    forgetDecodedImage(fileConv, url);
     setDecoded(null);
     setFailedImageUrl(url);
   };
@@ -153,10 +150,11 @@ function useInlineImageDecode(
       return;
     const image: DecodedImage = {
       fileConv,
+      url: selectedPreview.url,
       dimensions: [target.naturalWidth, target.naturalHeight],
       current: () => imageLease.current() && selectedPreview.current(),
     };
-    rememberDecodedImage(selectedPreview.url, image);
+    rememberDecodedImage(image, selectedPreview.url);
     setSelectedDecoded({ url: selectedPreview.url, image });
   };
   const failSelectedImage = () => {
@@ -165,6 +163,7 @@ function useInlineImageDecode(
   };
   return {
     imageReady,
+    previousFrame: previousImage?.presentation?.frame,
     decodedDimensions: canonicalImage?.dimensions ?? selectedImage?.dimensions,
     decodedImage: canonicalImage ?? selectedImage,
     rememberSelectedImage,
@@ -265,6 +264,7 @@ function OutgoingMediaPlaceholder({
  * retain a quiet status frame until the current source can display. Bytes are fetched
  * only when under the relevant size cap. */
 export function MediaPreview({
+  requestThumbnail = false,
   imageDimensions,
   fileConv,
   name,
@@ -280,6 +280,7 @@ export function MediaPreview({
   name: string;
   size: number;
   imageDimensions?: [number, number];
+  requestThumbnail?: boolean;
   /** The manifest MIME; needed so the inline <video> blob is typed (else macOS won't play). */
   mime?: string;
   /** Non-interactive: render just the image / video poster — no click-to-enlarge, no play,
@@ -302,8 +303,10 @@ export function MediaPreview({
   const motionOK = useMotionOK();
   const setError = useChat((s) => s.setError);
   const video = isVideo(name);
+  const [earlyFile, setEarlyFile] = useState<string>();
   const [qrImage, setQrImage] = useState<string | null>(null);
   const {
+    cachedPoster,
     savedPath,
     status,
     available,
@@ -312,6 +315,7 @@ export function MediaPreview({
     lightbox,
     url,
     fullUrl,
+    originalUnavailable,
     qrUrl,
     previewFailed,
     retryPreview,
@@ -323,6 +327,7 @@ export function MediaPreview({
   );
   const {
     imageReady,
+    previousFrame,
     decodedDimensions,
     decodedImage,
     rememberSelectedImage,
@@ -354,7 +359,7 @@ export function MediaPreview({
     ? undefined
     : suppliedFrame && (!decodedFrame || matchingShape)
       ? suppliedFrame
-      : decodedFrame;
+      : (decodedFrame ?? previousFrame);
   const scrolling = useContext(InlineMediaScrollingContext);
   const [settledGeometry, setSettledGeometry] = useState({
     fileConv,
@@ -432,7 +437,9 @@ export function MediaPreview({
     }
   };
   const playerRef = useRef<HTMLVideoElement>(null);
+  const [original, setOriginal] = useState<{ url: string; failed: boolean }>();
   const closeLightbox = useCallback(() => {
+    setOriginal(undefined);
     playerRef.current?.pause();
     setQrImage(null);
     setTextPng(null);
@@ -504,11 +511,8 @@ export function MediaPreview({
         setError(t("files.shareFailed"));
     }
   };
-  // Native video playback owns a composited surface. Keep it and its controls out
-  // of shared-element projection; the backdrop still supplies the entry/exit fade.
-  const layoutId =
-    motionOK && !video && imageReady ? `media-${fileConv}` : undefined;
-  const layoutTransition = { duration: motionOK ? 0.22 : 0.08, ease };
+  // A thumbnail and its original may become ready in different frames.
+  // Fade the backdrop without projecting a still-empty image into the dialog.
   const backdropTransition = { duration: motionOK ? 0.16 : 0.08, ease };
 
   // Save the media to disk. The filename/size/download live here in the detail view (not
@@ -530,8 +534,11 @@ export function MediaPreview({
     }
   };
   const reveal = () =>
-    revealSavedAttachment(fileConv, captureChatOwnership(), (error) =>
-      setError(t("files.couldntOpen", { error: errorMessage(error) })),
+    revealSavedAttachment(
+      { fileConv, name, mime, size, media: true },
+      captureChatOwnership(),
+      (error) =>
+        setError(t("files.couldntOpen", { error: errorMessage(error) })),
     );
   // The detail bar shown at the bottom of the lightbox: filename · size · download. Clicks
   // here don't dismiss the lightbox.
@@ -576,12 +583,16 @@ export function MediaPreview({
   // Capture a real (non-black) poster frame for the inline video. If the codec can't be
   // decoded (notably iPhone .mov / HEVC), the poster never arrives — treat that as
   // unsupported and show a hint instead of a dead black box.
+  const decodedPoster = useVideoPoster(
+    video && !cachedPoster ? url : null,
+    fileConv,
+  );
+  const videoFailed = !cachedPoster && decodedPoster.failed;
   const {
     poster,
     width: videoWidth,
     height: videoHeight,
-    failed: videoFailed,
-  } = useVideoPoster(video ? url : null, fileConv);
+  } = cachedPoster ?? decodedPoster;
 
   // Shared "can't preview inline" card: a hint plus a reachable Save button, so a file is
   // never a dead end (no empty bubble, no broken-image icon).
@@ -656,7 +667,7 @@ export function MediaPreview({
     );
   }
   // An image the webview couldn't decode (e.g. HEIC outside Safari).
-  if (!video && (imgFailed || (previewFailed && !url))) {
+  if (!video && (imgFailed || (previewFailed && !url && !lightbox))) {
     if (selectedArtwork)
       return (
         <div className={frameClass} {...frameProps}>
@@ -683,13 +694,7 @@ export function MediaPreview({
       "file-image-unsupported",
     );
   }
-  if (!available || !url) {
-    if (selectedArtwork)
-      return (
-        <div className={frameClass} {...frameProps}>
-          {selectedArtwork}
-        </div>
-      );
+  if (video && (!available || (!url && !cachedPoster))) {
     if (outgoing)
       return (
         <div data-media-placeholder="" className={frameClass} {...frameProps}>
@@ -698,28 +703,6 @@ export function MediaPreview({
             unavailable={status?.unavailable}
             video={video}
           />
-        </div>
-      );
-    if (!video)
-      return (
-        <div
-          {...frameProps}
-          className={`${frameClass} flex items-center justify-center p-5`}
-          title={displayName}
-        >
-          {failed ? (
-            <ImageOff
-              className="h-6 w-6 text-muted-foreground"
-              aria-label={t("message.fail.unknown")}
-            />
-          ) : (
-            <ReceiveProgress
-              status={status}
-              presentation="image"
-              size={size}
-              preparing={preparing || available}
-            />
-          )}
         </div>
       );
     if (!available)
@@ -789,11 +772,7 @@ export function MediaPreview({
           {...frameProps}
           className={`${frameClass} block`}
         >
-          <motion.div
-            layoutId={layoutId}
-            transition={layoutTransition}
-            className="relative h-full w-full"
-          >
+          <motion.div className="relative h-full w-full">
             {thumb}
             {playBadge}
           </motion.div>
@@ -821,14 +800,10 @@ export function MediaPreview({
                 <X className="h-4 w-4" />
               </button>
               {/* Stop clicks on the player from closing the lightbox (so controls work). */}
-              <motion.div
-                layoutId={layoutId}
-                transition={layoutTransition}
-                className="pointer-events-none flex h-full w-full items-center justify-center"
-              >
+              <motion.div className="pointer-events-none flex h-full w-full items-center justify-center">
                 <video
                   ref={playerRef}
-                  src={url}
+                  src={url ?? undefined}
                   poster={poster ?? undefined}
                   width={videoWidth}
                   height={videoHeight}
@@ -864,13 +839,14 @@ export function MediaPreview({
   const preparingImage = (
     <div
       aria-hidden={!!imageReady}
-      className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-lg bg-card p-5 text-card-foreground ring-1 ring-inset ring-border"
+      key="preparation"
+      className="image-preparation pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden rounded-lg bg-card text-card-foreground ring-1 ring-inset ring-border"
       style={{
         // Reveal the fully painted image beneath one dissolving surface. Fading
         // both layers would let the wallpaper bleed through halfway through.
         opacity: imageReady ? 0 : 1,
         transition:
-          replacedSelectedPreview || !motionOK
+          replacedSelectedPreview || earlyFile === fileConv || !motionOK
             ? undefined
             : "opacity 180ms cubic-bezier(0.22, 1, 0.36, 1)",
       }}
@@ -883,63 +859,87 @@ export function MediaPreview({
               unavailable={status?.unavailable}
               video={false}
             />
+          ) : failed ? (
+            <ImageOff
+              className="size-6 text-muted-foreground"
+              aria-label={t("message.fail.unknown")}
+            />
           ) : (
             <ReceiveProgress
               status={status}
               presentation="image"
               size={size}
-              preparing
+              preparing={preparing || available}
             />
           )))}
+      {!imageReady &&
+        (requestThumbnail || (available && earlyFile === fileConv)) && (
+          <ProgressiveMedia
+            key={fileConv}
+            fileConv={fileConv}
+            video={false}
+            inlineThumbnail={{
+              request: requestThumbnail,
+              onDisplay: () => setEarlyFile(fileConv),
+            }}
+          />
+        )}
     </div>
   );
 
-  // Read-only (history viewer): no click-to-enlarge, no play, no lightbox.
-  if (readOnly) {
-    return (
-      <div className={frameClass} {...frameProps}>
-        <img
-          key={url}
-          src={url}
-          alt={displayName}
-          data-testid="file-image"
-          aria-hidden={!imageReady}
-          onLoad={rememberImage}
-          onError={failImage}
-          className="absolute inset-0 m-auto h-auto max-h-full w-auto max-w-full select-none object-contain"
-          style={imageOpacity}
-        />
-        {preparingImage}
-      </div>
-    );
-  }
+  const inlineImage = url && (
+    <img
+      key={url}
+      src={url}
+      alt={displayName}
+      data-testid="file-image"
+      aria-hidden={!imageReady}
+      onLoad={rememberImage}
+      onError={failImage}
+      className="absolute inset-0 m-auto h-auto max-h-full w-auto max-w-full select-none object-contain"
+      style={imageOpacity}
+    />
+  );
+  const dialogLease = lightbox ? captureChatOwnership() : undefined;
+  const settleOriginal = (image: HTMLImageElement, failed: boolean) => {
+    if (!fullUrl || image !== imageRef.current || !dialogLease?.current())
+      return;
+    setOriginal({ url: fullUrl, failed });
+    if (!failed) reset();
+  };
+  const originalFailed =
+    originalUnavailable || (original?.url === fullUrl && original.failed);
+  const originalReady =
+    !!fullUrl &&
+    !originalFailed &&
+    (original?.url === fullUrl || (fullUrl === url && imageReady));
 
   return (
     <>
-      <div data-inline-image="" className={frameClass} {...frameProps}>
-        <button
-          type="button"
-          ref={triggerRef}
-          onClick={open}
-          title={t("files.viewFullSize")}
-          aria-label={t("files.viewFullSize")}
-          disabled={!imageReady}
-          className="block h-full w-full rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-        >
-          <motion.img
-            key={url}
-            src={url}
-            alt={displayName}
-            layoutId={layoutId}
-            transition={layoutTransition}
-            data-testid="file-image"
-            aria-hidden={!imageReady}
-            onLoad={rememberImage}
-            onError={failImage}
-            className="absolute inset-0 m-auto h-auto max-h-full w-auto max-w-full select-none object-contain"
-            style={imageOpacity}
-          />
-        </button>
+      <div
+        title={!url && !outgoing ? displayName : undefined}
+        data-inline-image={url ? "" : undefined}
+        data-media-placeholder={
+          outgoing && !url && !selectedArtwork ? "" : undefined
+        }
+        className={frameClass}
+        {...frameProps}
+      >
+        {readOnly
+          ? inlineImage
+          : url && (
+              <button
+                type="button"
+                ref={triggerRef}
+                onClick={open}
+                title={t("files.viewFullSize")}
+                aria-label={t("files.viewFullSize")}
+                disabled={!imageReady}
+                className="block h-full w-full rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              >
+                {inlineImage}
+              </button>
+            )}
         {preparingImage}
       </div>
       <AnimatePresence>
@@ -1015,6 +1015,29 @@ export function MediaPreview({
               style={{ touchAction: "none" }}
               {...stageInput}
             >
+              {!originalReady && (
+                <span
+                  role="status"
+                  className="pointer-events-none absolute bottom-3 z-10 text-xs text-white"
+                >
+                  {originalFailed ? (
+                    <span className="block rounded-full bg-black/70 px-3 py-1.5">
+                      {t(
+                        fullUrl
+                          ? "files.imageUnsupported"
+                          : "files.originalUnavailable",
+                      )}
+                    </span>
+                  ) : (
+                    <span className="image-original-wait relative block size-10 overflow-hidden rounded-full bg-black/70">
+                      <span className="sr-only">
+                        {t("transfer.imagePreparing")}
+                      </span>
+                      <ImageWaitSurface />
+                    </span>
+                  )}
+                </span>
+              )}
               <ContextMenu
                 onOpenChange={(open) => {
                   if (open)
@@ -1038,41 +1061,62 @@ export function MediaPreview({
                           : "zoom-in",
                     }}
                   >
-                    <motion.img
-                      ref={imageRef}
-                      draggable={false}
-                      onLoad={reset}
-                      src={fullUrl ?? undefined}
-                      alt={displayName}
-                      layoutId={layoutId}
-                      transition={layoutTransition}
-                      onClick={(e) => e.stopPropagation()}
-                      onCopy={
-                        nativeImageText
-                          ? (event) => {
-                              const text = window.getSelection()?.toString();
-                              if (!text) return;
-                              event.preventDefault();
-                              event.stopPropagation();
-                              const lease = captureChatOwnership();
-                              if (!lease.current()) return;
-                              void copySensitiveText(
-                                text,
-                                t("settings.confirmCopyPrompt"),
-                                (value) =>
-                                  event.clipboardData.setData(
-                                    "text/plain",
-                                    value,
-                                  ),
-                              ).catch(() => {
-                                if (lease.current())
-                                  setError(t("common.copyFailed"));
-                              });
-                            }
-                          : undefined
-                      }
-                      className={`pointer-events-auto max-h-full max-w-full rounded-lg object-contain${nativeImageText ? " select-text" : ""}`}
-                    />
+                    {!originalReady && imageReady && url && (
+                      <span
+                        aria-hidden="true"
+                        data-testid="image-preview-backdrop"
+                        className="absolute inset-0 m-auto bg-contain bg-center bg-no-repeat"
+                        style={{
+                          backgroundImage: `url("${url}")`,
+                          maxWidth: suppliedFrame && imageDimensions?.[0],
+                          maxHeight: suppliedFrame && imageDimensions?.[1],
+                        }}
+                      />
+                    )}
+                    {fullUrl && (
+                      <img
+                        key={fullUrl}
+                        ref={imageRef}
+                        draggable={false}
+                        onLoad={(event) =>
+                          settleOriginal(event.currentTarget, false)
+                        }
+                        onError={(event) =>
+                          settleOriginal(event.currentTarget, true)
+                        }
+                        style={{
+                          visibility: originalReady ? "visible" : "hidden",
+                        }}
+                        src={fullUrl}
+                        alt={displayName}
+                        onClick={(e) => e.stopPropagation()}
+                        onCopy={
+                          nativeImageText
+                            ? (event) => {
+                                const text = window.getSelection()?.toString();
+                                if (!text) return;
+                                event.preventDefault();
+                                event.stopPropagation();
+                                const lease = captureChatOwnership();
+                                if (!lease.current()) return;
+                                void copySensitiveText(
+                                  text,
+                                  t("settings.confirmCopyPrompt"),
+                                  (value) =>
+                                    event.clipboardData.setData(
+                                      "text/plain",
+                                      value,
+                                    ),
+                                ).catch(() => {
+                                  if (lease.current())
+                                    setError(t("common.copyFailed"));
+                                });
+                              }
+                            : undefined
+                        }
+                        className={`pointer-events-auto max-h-full max-w-full rounded-lg object-contain${nativeImageText ? " select-text" : ""}`}
+                      />
+                    )}
                   </div>
                 </ContextMenuTrigger>
                 <ContextMenuContent

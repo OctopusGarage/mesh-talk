@@ -3,6 +3,149 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Keep release presentation independent of editorial assistance
+
+[Release pages](updates.md#release-page-format) share one template across
+Stable and Nightly. AI may draft the reviewed version section in the
+changelog. The renderer owns channel identity, asset links and verification.
+Check new sections for consistent ordering, preserve historical sections and
+run model reviews offline from publication with simulated build identities.
+[About](updates.md#in-app-release-notes) reads that same bounded copy from
+the release body. Keep the markers outside the changelog and display upgrade
+actions and limitations even when ordinary changes are collapsed.
+
+## Trust explicit sharing declarations for optional cached files
+
+A device may limit outgoing copies of other members' group attachments to
+members who explicitly enabled sharing in that group. Reuse the latest
+accepted ChannelReplica choice. Default participation without an event does
+not count. Signing identifies the declaring device and does not prove actual
+work. Keep this filter off by default and preserve normal access checks.
+Defer verified contribution history, scheduling and abuse prevention to the
+[roadmap](roadmap.md#contribution-incentives-and-resource-priority).
+
+## Preserve the contact role when volunteering storage
+
+A trusted LAN device may store opaque private messages without becoming a
+directory, federation member or public post office. Require independent local
+sender, recipient and volunteer choices. Bind recipient permission to the
+exact endpoints and helper before uploading. Only authenticated recipient
+evidence advances delivery. See [client mailboxes](network-design-reference.md#client-mailboxes).
+
+## Separate offering help from accepting it
+
+Keep group assistance permissions local to each account on each device.
+The contribution switch preserves per-feature and group choices. It must
+never toggle discovery, post-office use, receiving help or device sync.
+Enforce the effective permissions at the node, including revocation for active
+forwarding. See [network preferences](settings.md#network-preferences-and-effective-behavior).
+
+## Stop desktop panes at their scroll boundaries
+
+Apply `overscroll-behavior: none` to each independent scroll pane, including
+the virtualized message log and dialog surfaces. The document rule only
+protects the window. Keep native momentum and nested scrolling by leaving
+wheel and touch events to the WebView.
+
+## Recover isolated hosted runner loss on PRs
+
+Allow one provider-confirmed retry of an interrupted Windows workspace shard
+or ASan archive producer. Require a current open PR and preserve the complete
+evidence chain and original failure. Keep main recovery manual and investigate
+test failures directly. See [CI maintenance](ci-maintenance.md).
+
+## Protect shared-route audio keys beyond the lifetime of signaling
+
+Use group-voice-3 for shared-route meetings. Wrap each publication key for the
+listener's temporary meeting key before sending any track grant. An archived
+relay envelope can be opened after compromise of the recipient device key.
+Keep four-device WebRTC meetings available for mixed versions. See the
+[media contract](network-design-reference.md#f-calls-live-signaling-and-separate-media).
+
+## Balance instrumented test shards by platform
+
+Replay full per-case timings before changing the partitioner. Use per-binary
+round robin on Linux and keep the shorter measured Windows tail with hashing.
+Offer longer Windows shards first without a new dependency. Keep ASan outliers
+in two exact cohorts and include the receiving hash shards in the comparison.
+See [CI maintenance](ci-maintenance.md).
+
+## Keep saved stickers independent of pack membership
+
+Preserve the original sticker ID and presentation on resend. Use the verified
+image checksum to deduplicate a user's saved items. Replacing or uninstalling
+a pack must preserve the saved bytes. Message Favorites, private sticker
+membership and delivery evidence have independent lifetimes. Keep search
+tags out of chat metadata. Share encoded ZIP payloads only when the original
+archive can be reconstructed byte for byte. See
+[personal stickers](CUSTOMIZATION_PACKS.md#personal-stickers).
+
+## Keep independent resource checks off the Linux archive path
+
+Run the current Linux idle measurement alongside archive production. Require
+its outcomes even when workspace test results are reused. Restrict Windows
+codegen overrides to the separate evaluation build and reduce concurrency
+only for verified main receipts. See [CI maintenance](ci-maintenance.md).
+
+## Size macOS test partitions by measured work and shared capacity
+
+Use per-case durations and the pinned Nextest partitioner to compare the
+slowest partition, including dispatch delays and setup. Leave capacity for
+overlapping native jobs when doing so also improves the balance of the
+complete test inventory. Keep the required collector and verify every
+receipt as described in [CI maintenance](ci-maintenance.md).
+
+## Measure Linux build capacity before reclaiming SDKs
+
+For workspace, ASan and native UI producers, skip SDK removal when the hosted
+image already has ample free space. Keep reporting actual capacity before
+cache restoration and retain cleanup on smaller images. Release and mutation
+jobs keep their existing policy. See [CI maintenance](ci-maintenance.md).
+
+## Isolate Linux subnet sweeps from routed discovery
+
+Unresolved neighbours can fill the UDP send queue before a routed query can
+leave the host. The bounded fallback sweep owns a temporary Linux sender.
+Keep routed queries on the listener so nonce replies retain their return path.
+
+## Show attachment outcomes per destination device
+
+Use the outbox and consent records for direct device rows and the existing
+signed member controls for groups. Show a shared decision only when the
+destinations agree. Keep local observation time separate from remote action
+time and post-office custody separate from receipt. See
+[attachment transfer](attachment-transfer.md).
+
+## Keep attachment admission live at the relay soft limit
+
+Use the existing indexed maintenance transaction to detect a full attachment
+budget and restore headroom. Waiting for a rejected event at the hard envelope
+can strand clients that honor an earlier capacity refusal. A capacity query
+never schedules eviction. See [relay storage](ARCHITECTURE.md).
+
+## Diagnose relay paths at the authenticated endpoint
+
+Keep the requested address for retry and protocol negotiation. Use the winning
+socket for directory introductions and gateway provenance, including pooled
+fallbacks. The client can inspect a nested hint without adding a relay to its
+roster. Keep observations in the existing scheduler for the current session.
+See [relay route diagnostics](network-design-reference.md#relay-route-diagnostics).
+
+## Bind a gateway port to the directory connection
+
+Only a direct directory endpoint supplies the host for an advertised proxy
+port. A gateway can forward a directory connection without forwarding the
+responder's other ports. Keep member introductions from such responses and
+ignore the nested proxy hint. See [network design](network-design-reference.md).
+
+## Preserve both delivery file card layouts
+
+The native delivery store reads historical encrypted file cards and cards
+carrying an explicit transfer mode from the same outbox and transaction
+journal. The authenticated frame ends at the card. Require an exact, unique
+layout match and preserve current writes. Future additions need a distinct
+record tag. See [stored data compatibility](ai-coding-reliability.md#stored-data-compatibility-and-recovery).
+
 ## Ring the account and select one answering device
 
 Fan out one call invitation to the account’s known live device routes. The
@@ -62,6 +205,13 @@ workflow and its time to rerun even when the final attempt succeeds. Use the
 [timing report](testing-feedback-loop.md) to evaluate changes against actual
 time to green. The [CI maintenance guide](ci-maintenance.md) owns failure triage.
 
+## Keep first-pass Rust evidence independent across platforms
+
+A retry on another platform may leave successful jobs in the final run under
+new IDs. Preserve those results only after the final candidate gate and the
+[original execution checks](pr-merge-flow.md) establish that the platform and
+its shared inputs never reran. Missing proof selects fresh verification.
+
 ## Reuse Linux workspace archives on partial CI reruns
 
 A Linux test shard can rerun against the successful producer from the same source
@@ -109,6 +259,13 @@ owns selection, provenance and acceptance.
 
 Use the composer’s existing tools control for protected messages and expiry.
 Show active choices beside the draft so they can be reviewed before sending.
+Keep the microphone beside Send and group picture selection and capture under
+Camera. Open in photo mode and request audio only when recording starts.
+[Video capture](help/topics/send-files.md#record-a-video) requires review and
+explicit attachment submission. Keep protected capture image-only.
+The paperclip selects a file or folder. Explain both [transfer modes](attachment-transfer.md#payload-modes)
+before opening the native picker, which can submit immediately. A less private
+choice must never become the default for the next attachment.
 Expose confirmed member copy counts in the group message’s status details.
 The [channel guide](help/topics/channels.md#understand-message-copy-status)
 describes member and post-office custody.
@@ -192,9 +349,15 @@ show an active call once a peer connection is connected. Check both independent
 browser participants for advancing inbound audio samples when changing this
 flow. For an indirect pair, keep the original devices as the WebRTC endpoints. A participating member can carry their sealed signaling and offer a scoped UDP candidate. The original offerer owns recovery of that pair. See [group voice meetings](help/topics/calls.md#group-voice-meetings).
 
+The group header has one voice action. Start automatically by device count,
+or join when invited. The start button’s context menu offers a one-call
+override for larger groups or older clients without changing future calls.
+
 Distributed meetings use a separate signaling version and per-speaker encrypted
 audio. A site delegate can subscribe once and distribute that track to local
-listeners. Member forwarding requires per-meeting consent. Legacy WebRTC rooms
+listeners. Member forwarding starts off. An account may opt in on this installation
+for future meetings or grant access once. A meeting override ends on leave.
+An offer alone never lights the forwarding indicator. Legacy WebRTC rooms
 retain their four-device contract. See [conference audio](post-office-federation.md#distribute-conference-audio-at-a-site).
 
 ## Recover an accepted account DM when its mailbox becomes available
@@ -266,10 +429,14 @@ after transaction and checkpoint costs have been measured. See the
 
 ## Show online contacts first in the sidebar
 
-Within ordinary sidebar contacts, show accounts with the same online presence
-used by the row indicator before offline or unknown accounts. Preserve source
-order within each group, the pinned section, and the position of Message
-Yourself. Reorder from the existing presence store without new lookups or timers.
+Keep pinned conversations, Message Yourself, online and reconnecting contacts
+visible. Show up to five other offline contacts by default. Always fold
+never-chatted contacts and those last seen more than ten minutes ago.
+Use the native empty-contact deadline as positive evidence of no history.
+Missing last-seen evidence alone does not establish an elapsed deadline.
+Order offline contacts by chat history first, then most recent observation,
+with unknown times last and stable ties. Summarize only folded rows and their
+unread total. Expansion is local to the signed-in session.
 
 ## Scope the first collaborative whiteboard to a direct call
 
@@ -652,7 +819,11 @@ The device participating in a direct call checkpoints a private account document
 
 ## Large attachment transfer and retention
 
-Ordinary file and folder transfers accept up to 64 GiB of encoded payload.
+Ordinary file and folder transfers accept up to 118 GiB of encoded payload.
+The bound follows the current 60 KiB MRF1 control frame. With 1 KiB
+reserved for headers and snapshot expansion, 59 KiB of bitmap can describe
+118 GiB at 256 KiB per chunk. A larger envelope needs paged availability
+and bounded index construction. Post-office quotas stay independent.
 Both endpoints check the declaration before accepting chunk work. Above the
 200,000-ID legacy inventory, a compatible original sender can serve signed
 chunks in sequence from the receiver's durable prefix. This avoids building
@@ -666,6 +837,19 @@ and restartable delivery while keeping attachment-sized BLOBs out of SQLite
 and its WAL. Keep existing inline records readable and reclaim large completed
 downloads in bounded transactions. See [attachment storage](ARCHITECTURE.md#device-local-attachment-exports).
 
+Group uploads without an event ID show progress above the composer. Only
+history events and actionable failures belong in the attachment timeline.
+Keep each send distinct by client ID while awaiting its operation result.
+This also applies to photos and folders regardless of transfer mode.
+
+On the sending device, prefer revealing the original over exporting another
+copy. Original locations belong to the [local attachment projection](ARCHITECTURE.md#device-local-attachment-exports).
+An original may have been edited since sending. Its location and the saved
+destination of the sent snapshot are independent. Never match by filename.
+Recover missing exports only on user request, using retained content or
+existing authorized download sources. Never read a sender’s original path
+as a fallback for a completed transfer.
+
 Post-office custody for attachments above 64 MiB expires three days from the
 signed file offer, capped by any earlier message expiry. Plaintext custody uses
 its signed grant. Encrypted custody separates the payload from the file card
@@ -675,9 +859,11 @@ Resume and federation preserve the deadline. See
 [offline custody](attachment-transfer.md#offline-custody-retention-and-recall).
 
 History Data measures retained transcript records and file cards. Ordinary
-attachment bytes and transfer state are excluded. New backups keep the cards for
-files, folders and inline media. Only independently retained Favorite attachments
-carry attachment contents. See [Backup and recovery](backup-recovery.md).
+attachment bytes and transfer state are excluded. Standard backups keep cards for files, folders and inline media.
+Only independently retained Favorite attachments carry contents by default.
+Explicit local migration also includes eligible attachment bytes and portable
+account documents and preferences. The destination creates a new device.
+Google Drive and standard exports retain their existing budgets and formats. See [Backup and recovery](backup-recovery.md).
 
 ## Chunk-addressed file transfer protocol (v2)
 
@@ -754,8 +940,17 @@ For ordinary encrypted attachments, amortize storage sync and round trips
 within the existing signed-chunk format. Direct sends prefer the negotiated
 original-author page on eligible transfers and retain the existing reconciliation
 fallback. Push and pull share the [receive-window contract](performance-requirements.md#outgoing-file-preparation)
-with the native attachment repository. Transfers with special visibility or
-media checks retain per-event admission.
+with the native attachment repository. Ordinary encrypted media can share
+ordered pages after the required first-image check. Retain per-event checks
+for special visibility, protected images and sticker aliases. Choose the
+[storage kind](attachment-transfer.md#chat-images-and-video) before signing a
+new offer so over-budget inline previews do not create a second media copy.
+Preserve the original digest on retries of existing group operations.
+
+Keep [partial media reads](attachment-transfer.md#preview-an-incomplete-attachment)
+ephemeral. Only the original author supplies an independent image derivative.
+Video decoders can seek using original-author signed chunks from permitted
+replicas. No preview can establish custody, completion or a verified export.
 
 Group relay dispatch settles the captured request on the first verified custody
 success and cancels alternative exchanges. Deadline ownership stays with the
@@ -809,3 +1004,12 @@ withdrawal, and the attachment worker retries known relays after route recovery 
 profile reopen. A relay preserves the withdrawal through the grant lifetime to
 prevent replay, denies further ranges, and reclaims the bytes when no grant remains.
 See [communication channels](communication-channels.md).
+
+## Retain Favorite attachments independently of downloads
+
+The local account owns encrypted Favorite files and may relocate their payloads
+without moving the profile key or changing the chat download directory. A message
+receipt reports attachment retention separately. Use the transfer size limit for
+streaming, the inline limit for preview and the archive limit for backup. Keep
+the logical capacity budget optional and never evict live files automatically.
+See [Favorite lifetime and storage](favorites.md#lifetime-and-files).

@@ -6,12 +6,12 @@ Check discovery, visibility and connectivity when someone is missing from the si
 
 1. Confirm both people are signed in and running Mesh-Talk.
 2. Confirm the computers share a reachable network. Guest Wi-Fi, client isolation and separate VLANs can prevent peer communication.
-3. Open **More → Settings → Network & delivery**. Check **Device discovery scope** and whether **Invisible mode** is enabled.
+3. Open **More → Settings → Discovery & connections**. Check **Device discovery scope** and whether **Invisible mode** is enabled.
 4. Open **More → Connection** for the connection diagnostics. Inspect local interfaces and known peers, and rescan if needed.
-5. If needed, open **Add device address…** in Network & delivery and enter the other device's reachable address.
+5. If needed, open **Add device address…** in Discovery & connections and enter the other device's reachable address.
 
 Local discovery uses signed UDP multicast on port 47474 by default. To change
-it, open **Settings → Network & delivery → Local UDP discovery port**, save, and
+it, open **Settings → Discovery & connections → Local UDP discovery port**, save, and
 restart Mesh Talk. Use the same port on devices that should discover each other
 on the LAN. If Mesh Talk cannot bind the chosen port, it tries 47474 and shows
 the active port in diagnostics.

@@ -93,7 +93,7 @@ jobs:
         id: runner_storage
         if: runner.os == 'Linux'
         shell: bash
-        run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS "$(command -v node)" scripts/ci/runner-storage.mjs --prepare | tee "$RUNNER_TEMP/runner-storage.json"
+        run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS "$(command -v node)" scripts/ci/runner-storage.mjs --prepare-if-needed | tee "$RUNNER_TEMP/runner-storage.json"
 
       - name: Preserve runner storage measurements
         if: always() && steps.runner_storage.outcome == 'success'

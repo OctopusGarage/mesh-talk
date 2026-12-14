@@ -137,6 +137,25 @@ async fn selected_source_receipt_overtakes_another_siblings_held_control_over_no
     );
     assert!(reference.channel_members(group).is_empty());
 
+    let inventory_key = crate::node::AccountDocumentKey::GroupInventory {
+        channel: hex::encode(group.as_bytes()),
+        source_device: owner.user_id(),
+    };
+    let inventory_matches = |name: &str| {
+        reference.account_document(&inventory_key).unwrap().is_some_and(|document| {
+            owner.account_document_meta(&inventory_key).as_ref() == Some(&document.meta)
+                && serde_json::from_slice::<serde_json::Value>(document.payload()).unwrap()["name"] == name
+        })
+    };
+    // A Control role page alone says nothing about the owner's Inventory.
+    // Finish the initial signed publication before holding an unrelated peer.
+    owner.publish_group_inventory_for(group);
+    super::cold_account_setup(super::observe_account_fixture_condition(|| {
+        inventory_matches("Before directory hold")
+    }))
+    .await
+    .expect("the reference must receive the original owner Inventory before the hold");
+
     let release = Arc::new(Semaphore::new(0));
     let _release_on_drop = ReleaseDirectoryOnDrop(release.clone());
     let (arrived, held) = oneshot::channel();
@@ -177,10 +196,8 @@ async fn selected_source_receipt_overtakes_another_siblings_held_control_over_no
             })
         }
     }));
-    owner.publish_group_inventory_for(group);
-    // Bootstrap may already have published this exact Inventory head. Request
-    // the exact receiver-owned pull after installing the response hook; a bare
-    // notification grants no refresh of an unchanged sibling.
+    // Request the exact receiver-owned pull after installing the response hook.
+    // A bare notification grants no refresh of an unchanged sibling.
     reference.request_sibling_pull_for_test(&other.identity.public());
     super::cold_account_setup(held)
         .await
@@ -255,23 +272,15 @@ async fn selected_source_receipt_overtakes_another_siblings_held_control_over_no
         let checkpoints = checkpoints.lock().unwrap();
         checkpoints.len() >= 2 && checkpoints[0] == checkpoints[1]
     };
-    let inventory_key = crate::node::AccountDocumentKey::GroupInventory {
-        channel: hex::encode(group.as_bytes()),
-        source_device: owner.user_id(),
-    };
-    let resumed =
-        tokio::time::timeout(Duration::from_secs(8), async {
-            loop {
-                if reference.account_document(&inventory_key).unwrap().is_some_and(|document| {
-                serde_json::from_slice::<serde_json::Value>(document.payload()).unwrap()["name"]
-                    == "After directory hold"
-            }) {
-                break;
-            }
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await;
+    let resumed = tokio::time::timeout(
+        Duration::from_secs(8),
+        super::observe_account_fixture_condition(|| inventory_matches("After directory hold")),
+    )
+    .await;
+    let revisions = [&owner, &reference].map(|node| {
+        node.account_document_meta(&inventory_key)
+            .map(|meta| meta.revision)
+    });
     let sync_snapshot = super::capture_account_sync_before_cleanup(&reference, async {
         for node in [&owner, &reference, &external, &other] {
             node.runtime_work.close();
@@ -284,7 +293,10 @@ async fn selected_source_receipt_overtakes_another_siblings_held_control_over_no
         }
     })
     .await;
-    assert!(resumed.is_ok(), "the released Inventory page must resume");
+    assert!(
+        resumed.is_ok(),
+        "the released Inventory page must resume, owner/reference revisions={revisions:?}"
+    );
     assert!(
         control_resumed.is_ok(),
         "unrelated sibling control must resume after the selected operation settles"

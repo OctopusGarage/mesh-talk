@@ -1,3 +1,4 @@
+import { BackupContents } from "@/features/recovery/BackupContents";
 import { useEffect, useRef, useState } from "react";
 import { open as openFile } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
@@ -395,20 +396,7 @@ export function RestoreBackup({
                     files: preview.file_cards,
                   })}
                 </p>
-                <p>
-                  {t("recovery.missingMedia", { count: preview.missing_media })}
-                </p>
-                <p>
-                  {t("recovery.favoriteCounts", {
-                    favorites: preview.favorites,
-                    files: preview.favorite_files,
-                  })}
-                </p>
-                <p>
-                  {t("recovery.missingFavoriteFiles", {
-                    count: preview.missing_favorite_files,
-                  })}
-                </p>
+                <BackupContents preview={preview} />
                 <p className="text-xs text-muted-foreground">
                   {t("recovery.newerMissing")}
                 </p>
@@ -511,6 +499,7 @@ export function RestoreBackup({
                   files: result.preview.file_cards,
                 })}
               </p>
+              <BackupContents preview={result.preview} />
               <Button onClick={() => setOpen(false)}>
                 {t("recovery.signInNext")}
               </Button>

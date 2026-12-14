@@ -73,8 +73,18 @@ const partitions = [1, 2, 3, 4, 5, 6, 7, 8];
 // Fixed measured outliers, not a timing database. Names must remain exact and
 // default runnable in the full archive inventory before sealing or execution.
 export const reservedCohorts = Object.freeze([
-  Object.freeze(["node::account_documents::tests::group_inventory_long_canonical_names_fit_payload_budget_and_preserve_required_members"]),
   Object.freeze([
+    "node::account_documents::tests::group_inventory_long_canonical_names_fit_payload_budget_and_preserve_required_members",
+    "node::account_documents::sync::group_control_tests::selected_row_growth_truncates_at_the_last_emitted_key",
+    "node::opaque_relay::incremental_tests::incremental_mailbox_six_scope_rotation_stays_metadata_and_network_quiet",
+    "node::account_documents::tests::inventory_causality::group_inventory_directory_normal_control_history_growth_stays_available",
+    "node::account_documents::tests::group_control_broken_obsolete_cache_does_not_downgrade_a_large_current_view",
+  ]),
+  Object.freeze([
+    "eventlog::repository::selection::sql_range_tests::sql_range_exceeds_previous_memory_admission_without_index_reservations",
+    "node::account_sync::availability::tests::continuous_same_endpoint_heartbeats_do_not_restart_history_after_original_lease",
+    "node::group_chain_tests::group_chain_crosses_three_lans_without_sender_routes_or_relays",
+    "node::account_profile_data::indexed::tests::indexed_signed_profile_wire_quota_keeps_existing_value_replaceable",
     "node::account_documents::tests::inventory_causality::group_inventory_directory_known_unavailable_source_can_be_acknowledged_by_another_source",
     "node::account_documents::tests::group_control_unavailable_obsolete_cache_cannot_orphan_a_large_negative_head",
     "node::account_documents::tests::group_control_normal_authorization_history_growth_keeps_bounded_current_heads",
@@ -90,6 +100,13 @@ export function verifyReservedInventory(full) {
 }
 const target = "x86_64-unknown-linux-gnu";
 const config = ".config/nextest-asan.toml";
+// Seal the exact Cargo arguments alongside the sanitizer and compiler identity.
+// Only the core test package changes optimization. Keep instrumented std and dependencies.
+export const asanArchiveArgs = Object.freeze([
+  "--locked", "-p", "mesh-talk-core", "--lib",
+  "--config", "profile.test.package.mesh-talk-core.opt-level=0",
+  "-Z", "build-std", "--target", target,
+]);
 const hash = value => createHash("sha256").update(value).digest("hex");
 const read = file => JSON.parse(readFileSync(file, "utf8"));
 const write = (file, value) => writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`);
@@ -182,11 +199,11 @@ async function extractArchive(archive, directory, { cargoPrefix = [], env = proc
 
 // The existing ASan owner seals compilation once; consumers retain their own
 // instrumentation controls and complete serial execution receipts.
-export async function produceArchive(directory, { buildArgs, identity, cargoPrefix = [], env = process.env, afterBuild = async () => {}, diagnostics } = {}) {
+export async function produceArchive(directory, { identity, cargoPrefix = [], env = process.env, afterBuild = async () => {}, diagnostics } = {}) {
   const archive = path.join(directory, "core.tar.zst");
   assert.ok(!existsSync(archive) && !existsSync(path.join(directory, "archive.json")), "Prior ASan archive cannot be reused");
   mkdirSync(directory, { recursive: true });
-  await runLogged([...cargoPrefix, "nextest", "archive", ...buildArgs, "--config-file", path.resolve(config), "--user-config-file", "none", "--profile", "default", "--archive-file", archive], { env, liveStdout: true, ...(diagnostics ? { receipt: path.join(diagnostics, "compile"), progress: path.join(diagnostics, "progress.jsonl"), phase: "compile" } : {}) });
+  await runLogged([...cargoPrefix, "nextest", "archive", ...identity.archiveBuildArgs, "--config-file", path.resolve(config), "--user-config-file", "none", "--profile", "default", "--archive-file", archive], { env, liveStdout: true, ...(diagnostics ? { receipt: path.join(diagnostics, "compile"), progress: path.join(diagnostics, "progress.jsonl"), phase: "compile" } : {}) });
   const probe = path.join(directory, "probe");
   try {
     const reuse = await extractArchive(archive, probe, { cargoPrefix, env });
@@ -269,7 +286,7 @@ async function expectedIdentity() {
   const inputs = ["Cargo.toml", "Cargo.lock", ".cargo/config.toml", config, "scripts/ci/asan.mjs", "scripts/ci/windows-coverage.mjs", ".github/workflows/sanitizers.yml"].map(file => [file, hash(readFileSync(file))]);
   const profileEnvironment = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.startsWith("CARGO_PROFILE_")).sort(([a], [b]) => a.localeCompare(b)));
   const archive = archiveBinding(process.env, runAttempt);
-  return { sourceSha, sourceTree, runId, runAttempt, platform: process.platform, architecture: process.arch, toolchain, rustcSha256, cargoSha256, nextest: versions.nextest, inputsSha256: digest(inputs), target, rustflags: process.env.RUSTFLAGS, rustdocflags: process.env.RUSTDOCFLAGS, asanOptions: process.env.ASAN_OPTIONS, testThreads: process.env.RUST_TEST_THREADS, profileEnvironment, archive };
+  return { sourceSha, sourceTree, runId, runAttempt, platform: process.platform, architecture: process.arch, toolchain, rustcSha256, cargoSha256, nextest: versions.nextest, inputsSha256: digest(inputs), target, rustflags: process.env.RUSTFLAGS, rustdocflags: process.env.RUSTDOCFLAGS, asanOptions: process.env.ASAN_OPTIONS, testThreads: process.env.RUST_TEST_THREADS, profileEnvironment, archiveBuildArgs: asanArchiveArgs, archive };
 }
 
 async function verifyTools(identity) {
@@ -384,7 +401,7 @@ async function main([mode, first, second, ...extra]) {
     assert.equal(process.env.CARGO_BUILD_JOBS, "2", "ASan archive producer requires two compiler jobs");
     await verifyTools(identity);
     const diagnostics = `${path.resolve(first)}-diagnostics`;
-    const archive = await observeBuild(diagnostics, () => produceArchive(path.resolve(first), { diagnostics, buildArgs: ["--locked", "-p", "mesh-talk-core", "--lib", "-Z", "build-std", "--target", target], identity, cargoPrefix: [`+${identity.toolchain}`], afterBuild: async () => { await verifyTools(identity); assert.deepEqual(await expectedIdentity(), identity, "ASan source changed during compilation"); } }));
+    const archive = await observeBuild(diagnostics, () => produceArchive(path.resolve(first), { diagnostics, identity, cargoPrefix: [`+${identity.toolchain}`], afterBuild: async () => { await verifyTools(identity); assert.deepEqual(await expectedIdentity(), identity, "ASan source changed during compilation"); } }));
     appendFileSync(process.env.GITHUB_OUTPUT, `archive_sha256=${archive.sha256}\nmanifest_sha256=${archive.manifestSha256}\n`);
     return archive;
   }

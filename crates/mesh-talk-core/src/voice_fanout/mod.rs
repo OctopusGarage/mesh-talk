@@ -29,6 +29,8 @@ const MAX_LEASE: Duration = Duration::from_secs(3600);
 static TRACKS: Semaphore = Semaphore::const_new(64);
 
 struct Subscriber {
+    report_activity: bool,
+    slow_bind: bool,
     key: Capability,
     endpoint: Option<SocketAddr>,
     challenge: Option<(SocketAddr, [u8; 16], Instant)>,
@@ -48,6 +50,8 @@ struct Track {
     subscribers: HashMap<[u8; 16], Subscriber>,
     sequences: SequenceWindow,
     window: Instant,
+    last_forward: Option<Instant>,
+    last_pressure: Option<Instant>,
     media_count: u16,
     output: Vec<u8>,
     binding_count: u16,
@@ -101,6 +105,8 @@ impl FanoutRelay {
             sequences: SequenceWindow::default(),
             window: Instant::now(),
             media_count: 0,
+            last_forward: None,
+            last_pressure: None,
             output: Vec::with_capacity(wire::MAX_PACKET),
             binding_count: 0,
         }));
@@ -191,12 +197,33 @@ impl FanoutRelay {
         track.subscribers.insert(
             key.selector(),
             Subscriber {
+                report_activity: false,
+                slow_bind: false,
                 key: key.clone(),
                 endpoint: None,
                 challenge: None,
             },
         );
         Ok(key)
+    }
+    pub(crate) fn observe_forwarding_to(&self, key: &Capability) {
+        if let Some(sub) = self
+            .track
+            .lock()
+            .expect("track lock")
+            .subscribers
+            .get_mut(&key.selector())
+        {
+            sub.report_activity = true;
+        }
+    }
+    pub(crate) fn forwarding_health(&self) -> (bool, bool) {
+        let track = self.track.lock().expect("track lock");
+        let recent = |at: Instant| at.elapsed() < Duration::from_secs(3);
+        (
+            !track.closed && track.last_forward.is_some_and(recent),
+            !track.closed && track.last_pressure.is_some_and(recent),
+        )
     }
     pub fn revoke(&self, key: &Capability) {
         let mut track = self.track.lock().expect("track lock");
@@ -325,6 +352,9 @@ impl Track {
                 && sub.bind(socket, source, packet, kind, now)
             {
                 self.binding_count += 1;
+                if sub.report_activity && std::mem::take(&mut sub.slow_bind) {
+                    self.last_pressure = Some(now);
+                }
             }
             return;
         }
@@ -368,7 +398,14 @@ impl Track {
         for (selector, sub) in &self.subscribers {
             if let Some(addr) = sub.endpoint {
                 wire::sign(&mut self.output, &sub.key, selector);
-                let _ = socket.try_send_to(&self.output, addr);
+                let sent = socket.try_send_to(&self.output, addr);
+                if sub.report_activity {
+                    if sent.is_ok() {
+                        self.last_forward = Some(now);
+                    } else {
+                        self.last_pressure = Some(now);
+                    }
+                }
             }
         }
     }
@@ -398,6 +435,10 @@ impl Subscriber {
             .challenge
             .is_some_and(|(addr, nonce, until)| addr == source && now < until && data == nonce)
         {
+            // Measure only an authenticated response to this exact challenge.
+            self.slow_bind = self.challenge.is_some_and(|(_, _, until)| {
+                until.duration_since(now) < Duration::from_millis(2700)
+            });
             self.challenge = None;
             self.endpoint = Some(source);
             let _ = socket.try_send_to(&wire::envelope(&self.key, wire::READY, &[]), source);

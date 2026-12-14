@@ -405,7 +405,7 @@ export function CallDialog() {
                   className={cn(
                     "absolute inset-0",
                     expanded && actualSize
-                      ? "overflow-auto overscroll-contain"
+                      ? "overflow-auto overscroll-none"
                       : "overflow-clip",
                   )}
                   tabIndex={expanded && actualSize ? 0 : undefined}

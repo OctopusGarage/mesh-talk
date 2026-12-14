@@ -79,6 +79,8 @@ it("shows pending group custody and historical body confirmation independently",
         media: false,
       },
     });
+    expect(html).toContain("Transfer details · Encrypted transfer");
+    expect(html).not.toMatch(/<details[^>]* open/);
     expect(html).toContain('data-testid="file-custody-confirmed"');
     expect(html).toContain('data-testid="group-file-custody-pending"');
   } finally {
@@ -111,6 +113,7 @@ it.each([
           media: false,
         },
       });
+      expect(html).toContain('aria-label="Transfer details"');
       expect(html).toContain(copy);
       expect(html).toContain('aria-valuenow="37"');
       expect(html).not.toContain("Attachment is unavailable");

@@ -782,6 +782,8 @@ test("attachment failure snapshot uses read-only IPC and excludes message bodies
   assert.equal(result.history[0].file.file_conv, "file");
   assert.deepEqual(result.account_history, { observationFailed: true });
   assert.doesNotMatch(JSON.stringify(result), /secret|private/);
+  const queued = await attachmentFailureContext({ ...c, peer: { output: "file queued for recipient\n" } }, { senderDevice: "sender", fileName: "attachment.txt", outputOffset: 0 });
+  assert.equal(queued.send.accepted, true);
   const pending = await attachmentFailureContext({ ...c, peer: { output: "file sent to recipient\n" } }, { senderDevice: "sender", fileName: "attachment.txt", outputOffset: 23 });
   assert.equal(pending.send.accepted, false, "stale CLI output cannot qualify this send");
 });

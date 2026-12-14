@@ -433,6 +433,15 @@ impl Node {
         let event = selected.ok_or_else(|| {
             NodeError::InvalidInput("attachment does not require approval or is unknown".into())
         })?;
+        if accept {
+            let manifest = self
+                .files
+                .lock()
+                .expect("files lock")
+                .manifest(file)?
+                .ok_or_else(|| NodeError::InvalidInput("attachment no longer available".into()))?;
+            self.check_attachment_space(&manifest)?;
+        }
         // One durable decision covers all identical signed offer events for this file.
         {
             use crate::transport::diagnostics;

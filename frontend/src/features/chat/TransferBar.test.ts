@@ -102,3 +102,31 @@ it("shows an ETA only during measured, incomplete progress", () => {
     expect(render()).not.toContain(" left</div>");
   }
 });
+
+it("separates approval, refusal and complete payload receipt in the file card", () => {
+  const card = () =>
+    renderToStaticMarkup(
+      createElement(TransferBar, {
+        transferKey: "file",
+        variant: "compact",
+        idleLabel: "12 KB",
+      }),
+    );
+  state.transfer = { ...transfer(0, 10), consent: "accepted" };
+  expect(card()).toContain("Accepted");
+  expect(card()).not.toContain("Received");
+  state.transfer = { ...transfer(1, 10), consent: "declined" };
+  expect(card()).toContain("Recipient declined");
+  state.transfer = { ...transfer(5, 10), consent: "mixed" };
+  expect(card()).toContain("Device statuses differ");
+  expect(card()).not.toContain("Recipient declined");
+  expect(card()).not.toContain('role="progressbar"');
+  state.transfer = { ...transfer(0, 0), delivered: true, offerOnly: true };
+  expect(card()).not.toContain("Received");
+  expect(card()).toContain("12 KB");
+  state.transfer = { ...transfer(0, 0), delivered: true };
+  expect(card()).toContain("Received");
+  state.transfer = { ...transfer(10, 10), delivered: true };
+  expect(card()).toContain("Received");
+  expect(card()).toContain("12 KB");
+});

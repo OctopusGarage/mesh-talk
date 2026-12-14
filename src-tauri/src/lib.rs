@@ -191,6 +191,10 @@ pub fn run_tauri_configured(
     }
 
     let builder = tauri::Builder::default()
+        .register_asynchronous_uri_scheme_protocol(
+            "meshvideo",
+            crate::chat_commands::video_protocol,
+        )
         // Single-instance MUST be the first plugin registered (Tauri requirement): its
         // callback runs in the already-running process when a second launch is attempted,
         // so we surface the existing window instead of spawning a duplicate that would
@@ -486,6 +490,7 @@ pub fn run_tauri_configured(
                 crate::chat_commands::send_call_signal,
                 crate::chat_commands::group_voice_member,
                 crate::chat_commands::group_voice_envelope,
+                crate::chat_commands::group_voice_fanout_status,
                 crate::chat_commands::group_voice_fanout_candidates,
                 crate::chat_commands::group_voice_fanout_open,
                 crate::chat_commands::group_voice_fanout_connect,
@@ -527,6 +532,7 @@ pub fn run_tauri_configured(
                 crate::chat_commands::dissolve_channel,
                 crate::chat_commands::channel_members,
                 crate::chat_commands::set_channel_replica_enabled,
+                crate::chat_commands::group_file_sharing_status,
                 crate::chat_commands::set_group_file_sharing_override,
                 crate::chat_commands::set_channel_history_policy,
                 crate::chat_commands::channel_metadata,
@@ -555,6 +561,10 @@ pub fn run_tauri_configured(
                 crate::chat_commands::read_file,
                 crate::chat_commands::read_media,
                 crate::chat_commands::read_media_preview,
+                crate::chat_commands::early_thumbnail,
+                crate::chat_commands::open_video_reader,
+                crate::chat_commands::activate_video_reader,
+                crate::chat_commands::close_video_reader,
                 crate::chat_commands::local_image_dimensions,
                 crate::chat_commands::react_dm,
                 crate::chat_commands::react_channel,
@@ -575,6 +585,12 @@ pub fn run_tauri_configured(
                 crate::message_favorites::owner_remove_message_favorite,
                 crate::message_favorites::owner_inspect_message_favorites,
                 crate::message_favorites::owner_favorite_file_available,
+                crate::message_favorites::owner_favorite_storage,
+                crate::message_favorites::owner_favorite_file_status,
+                crate::message_favorites::owner_retain_favorite_file,
+                crate::message_favorites::owner_favorite_progress,
+                crate::message_favorites::owner_set_favorite_budget,
+                crate::message_favorites::owner_move_favorite_storage,
                 crate::message_favorites::owner_read_favorite_file,
                 crate::message_favorites::owner_save_favorite_file,
                 crate::chat_commands::delete_message,
@@ -589,6 +605,7 @@ pub fn run_tauri_configured(
                 crate::chat_commands::probe_peer_endpoint,
                 crate::chat_commands::register_sticker_source,
                 crate::chat_commands::pending_sticker_sources,
+                crate::chat_commands::write_camera_video,
                 crate::chat_commands::write_temp_file,
                 crate::chat_commands::save_whiteboard_snapshot,
                 crate::chat_commands::nearby_board,

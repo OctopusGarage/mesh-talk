@@ -2152,6 +2152,21 @@ impl Node {
             .status(id)
     }
 
+    pub(super) fn private_attachment_decision(
+        &self,
+        id: EventId,
+        manifest: EventId,
+    ) -> Result<Option<super::ReceiveDecision>, crate::eventlog::LogError> {
+        use crate::eventlog::sync::FileConsentStatus;
+        Ok(self
+            .outgoing_file_consent_status(id, manifest)?
+            .map(|status| match status {
+                FileConsentStatus::Accepted => super::ReceiveDecision::Accepted,
+                FileConsentStatus::Pending => super::ReceiveDecision::Pending,
+                FileConsentStatus::Declined => super::ReceiveDecision::Declined,
+            }))
+    }
+
     /// Confirmed chunks across the recipient account's devices. Local staging and
     /// self-device replication are excluded from the sender's upload percentage.
     pub fn outgoing_file_progress(&self, id: EventId) -> Option<super::OutgoingFileProgress> {
@@ -2166,27 +2181,35 @@ impl Node {
         if recipients.is_empty() {
             return None;
         }
-        let acks = self
-            .outgoing_file_acks
-            .lock()
-            .expect("outgoing file progress lock not poisoned");
+        // A single device must never speak for the whole account. A settled
+        // destination or different answers leave the detail to the device page.
+        let delivered = recipients.iter().all(|d| !d.active);
+        let mut mixed_devices = !delivered && recipients.iter().any(|d| !d.active);
         let mut consent = None;
-        for destination in recipients.iter().filter(|destination| destination.active) {
-            match self.outgoing_file_consent_status(id, destination.binding.event_id) {
-                Ok(Some(crate::eventlog::sync::FileConsentStatus::Declined)) => {
-                    consent = Some(super::ReceiveDecision::Declined);
-                    break;
-                }
-                Ok(Some(crate::eventlog::sync::FileConsentStatus::Pending)) => {
-                    consent = Some(super::ReceiveDecision::Pending)
-                }
-                Ok(_) => {}
+        for (index, destination) in recipients.iter().enumerate() {
+            if !destination.active {
+                consent = None;
+                break;
+            }
+            let decision = match self.private_attachment_decision(id, destination.binding.event_id)
+            {
+                Ok(decision) => decision,
                 Err(error) => {
                     log::warn!("file progress consent observation failed: {error}");
                     return None;
                 }
+            };
+            if index > 0 && consent != decision {
+                mixed_devices = true;
+                consent = None;
+                break;
             }
+            consent = decision;
         }
+        let acks = self
+            .outgoing_file_acks
+            .lock()
+            .expect("outgoing file progress lock not poisoned");
         let total = card.chunk_count.saturating_mul(recipients.len() as u32);
         let done = recipients.iter().fold(0u32, |sum, destination| {
             let confirmed = if destination.active {
@@ -2202,7 +2225,8 @@ impl Node {
         Some(super::OutgoingFileProgress {
             done,
             total,
-            delivered: recipients.iter().all(|d| !d.active),
+            delivered,
+            mixed_devices,
             consent,
         })
     }
@@ -2837,6 +2861,15 @@ impl Node {
                 return true;
             }
         }
+        // Ordinary offices take priority. A volunteer cannot retire a queued
+        // proof or confer recipient delivery, even after durable custody.
+        if self.peer_mailbox.borrow().send {
+            let _ = tokio::time::timeout(
+                super::route_timing::MAX_CONTROL_DEADLINE,
+                self.try_peer_deposit(destination),
+            )
+            .await;
+        }
         false
     }
 
@@ -3178,6 +3211,7 @@ impl Node {
         if !offices
             .iter()
             .any(|office| self.relay_send_allowed(&office.public))
+            && !self.peer_mailbox_helper_available()
         {
             return None;
         }

@@ -38,7 +38,22 @@ I/O; OS disk events also do not measure physical NAND write amplification. CPU a
 network and actual energy where supported. Keep metrics collected in different
 windows separate. Store measurements in PR/CI artifacts, not this guide.
 
+### Camera recording
+
+Open the camera only from the composer. Request 720p at up to 30 fps for
+video and target 2.5 Mbps video and 96 kbps audio. Start the microphone and
+clock only on Record. Stop at 60 seconds and reject clips above 48 MiB.
+Pass binary data to the desktop on submission to avoid JSON byte arrays.
+Release tracks and timers on stop or dismissal, revoke discarded preview URLs
+and drop captured bytes when the draft is removed or handed off. Check peak
+memory and return to idle on packaged desktops with repeated retakes.
+
 ### Outgoing file preparation
+
+File and folder choices create no idle work. Only a confirmed folder selection
+starts packing. Within the existing staging worker, budget one temporary archive
+(up to the directory limit) alongside the staged transfer. Drop the archive on
+return or error. The same group operation must never pack an archive twice.
 
 A send stages signed chunks on a blocking worker and checks retirement
 before reading the next chunk. Opening, idling and finishing a chat
@@ -93,6 +108,30 @@ WAL. Exercise interrupted writes, verified export, cleanup and restoration of
 old inline rows separately. Logical file bytes, WAL high-water marks and
 cumulative physical disk writes are different measurements.
 
+Compare identical synthetic payloads with the ignored paired loopback probes
+`measure_media_transfer_phases` (1, 10, 30 and 50 MiB) and
+`measure_large_media_transfer_phases` (500 and 2048 MiB). Record admission,
+first observed progress, availability and verified export separately.
+Sampling bounds the first progress observation to a polling interval plus
+scheduler and query latency. Verify media copy presence independently.
+These fixtures measure transport. Use real decodable media for preview and
+playback latency. A cached poster must avoid reading the full clip on remount
+until play. No new timer or worker should remain at idle.
+
+For [incomplete media](attachment-transfer.md#preview-an-incomplete-attachment),
+start work on visible, accepted offers only. Allow one thumbnail generator,
+four concurrent desktop reads, at most two per reader, and sixteen window-bound
+readers. Bound each response to 256 KiB and speculative video reads to 2 MiB
+per reader before play. Cap a range request at ten seconds and an early
+thumbnail at five.
+An unused reader expires after four hours at most. Release the object URL
+or reader on unmount and on leaving the viewport unless playing. Test
+withdrawal, tail seeks and an offline author with
+`progressive_reads_are_ephemeral_bound_and_revocable`,
+`saved_channel_file_remains_downloadable_from_member_after_author_disconnects`
+and `video-player-layout.spec.ts`. The browser fixture checks decoding over
+multiple ranges with mocked IPC. Measure native WebView requests separately.
+
 Keep synchronous plaintext storage operations inside the owning transfer turn
 and outside the range allocation lock. On the multi-thread runtime, isolate
 these waits from unrelated file jobs. Exercise a delayed storage operation
@@ -108,6 +147,40 @@ alongside elapsed time, CPU, heap, RSS and I/O. Record the revision, build, OS,
 file size, topology and sample count. Exercise a relay-free direct path before
 testing optional custody. Test fast and slow sources together, concurrent small
 and bulk downloads, and high group fanout separately.
+
+**Encrypted CLI transfer over one LAN**
+
+On 2026-12-13 an Apple M2 running macOS 15.4.1 sent files to an Intel
+i5-5257U running macOS 12.7.6. The release builds of `mesh-talk-node` had
+SHA-256 prefixes `a42b870b6f01` (sender) and `929633456f6d` (receiver).
+The source revision was not recorded with these measurements.
+
+The test ran three passes in one session, from smallest to largest file.
+Each file repeated a fresh random 1 MiB block. Timing started at
+`/sendfile`. The receiver issued `/receive` on the first offer and stopped
+the timer when the CLI reported a successful save. All 15 saved files
+matched the source SHA-256 in a separate check after timing ended.
+
+| Size | Median time to offer | Median accept to save | Median total | Total range |
+| --- | ---: | ---: | ---: | ---: |
+| 1 MiB | 0.47 s | 1.16 s | 1.63 s | 1.39–2.80 s |
+| 10 MiB | 0.76 s | 5.10 s | 5.93 s | 3.97–6.21 s |
+| 30 MiB | 1.66 s | 14.91 s | 16.57 s | 11.66–19.75 s |
+| 50 MiB | 2.69 s | 21.08 s | 23.14 s | 22.17–23.77 s |
+| 500 MiB | 30.37 s | 214.28 s | 243.59 s | 242.02–287.46 s |
+
+A separate 2 GiB transfer on the same pair passed the SHA-256 check.
+The offer took 138.63 s and acceptance through save took 2794.94 s
+(2933.57 s total). Treat this as one sample. An earlier run exceeded a
+30-minute receive deadline. Include export time in the large-file budget
+and inspect the sustained slowdown separately from time to first frame.
+
+The phase medians need not add up to the median total. The range shows
+the fastest and slowest total for each size. Both hosts were shared,
+and the test issued control commands over SSH. These observations cover
+the full encrypted file path.
+They cannot establish an inline-media speedup, playback latency, a minimum
+throughput or performance across sites.
 
 The batch-receive revision `de6fbf9e` was measured on Apple M2, macOS 15.4.1,
 with two optimized backend processes on loopback. These are medians of three
@@ -237,6 +310,33 @@ and [event and scheduling owners](event-driven-design.md#schedule-work-by-purpos
 Record platform, binary, topology, load, sampling window and missing evidence
 alongside every result.
 
+### Device assistance settings
+
+The optional declared-sharer filter uses existing signed group preferences.
+When disabled it adds no offer lookup. When enabled, capture at most 64
+manifest scopes plus one overflow check per network view. Recheck the current
+declaration in memory before export. Suppress cached bodies on overflow.
+Do not add discovery traffic, contribution counters, polling or idle writes.
+Exercise absent, enabled and withdrawn declarations in the group chain fixture.
+
+Load permissions with the current local account settings before network launch.
+Read the effective attachment cost on opening the automatic assistance panel,
+after a temporary change or on explicit retry. Do not poll while idle. A
+changed policy reuses group reconciliation and the existing file pull wakeup.
+Keep forwarding admission bounded by the existing call limits, and retire
+revoked routes without waiting for the meeting to end.
+
+A client mailbox worker parks on settings while disabled. With no helper
+route, wait for roster changes. With a route, allow one sequential receive
+round per minute after the last round, up to 16 contacts, five seconds per
+contact and 16 responses per contact. Reuse delivery retries for uploads.
+Renew a 72-hour grant in its last day. Expire at access and sweep hourly
+while hosting. Bound storage to 32 grants per recipient, 128 live envelopes
+per recipient, 1,024 live envelopes and 16 MiB of encoded bodies per profile,
+plus 1,024 short-lived duplicate markers. The byte budget excludes database
+overhead. Exercise expiry, duplicate collection, quota refusal, restart and
+three-party loopback. Track physical LAN wakeups and battery cost separately.
+
 ### Distributed group audio
 
 Allocate a worker only for an admitted live track. Use one upstream subscription
@@ -245,6 +345,21 @@ media history. Limit the browser's outstanding encryption and playout work; only
 monitor route health while peers participate. After leave, measure closed UDP
 allocations and released capture. During an eight-device call verify all 56
 receive directions and count cross-site packets independently of listener count.
+
+Use the existing 2.5-second meeting health check for local forwarding. Allow
+one outstanding status request per room. With no peers or consent, issue none.
+Always-allow participants query activity only while hosting local tracks.
+Automatic participation reserves at most eight remote listener copies across
+speakers, counting each speaker's larger generation during replacement. The
+existing two-generation bound limits transient overlap to sixteen copies.
+Automatic participation requires five seconds of healthy observations. A
+restricted or unknown network, failed observation or low power withdraws the
+offer. After a slow authenticated bind (over 300 ms), UDP send failure, repeated
+capture queue saturation, stalled playback or more than 12% loss in a qualified
+three-second window, wait 20 seconds before qualifying again. Keep only recent
+monotonic timestamps on each bounded track. Test withdrawal during setup and
+verify that leaving stops sampling. Measure real uplink and power use separately
+on each target system before claiming improvements.
 
 ## Apply to every feature
 
@@ -1021,3 +1136,16 @@ validate signature, scope and causal parents. Missing ancestry or unsupported pe
 leave work pending. Its storage answer never settles another group effect or
 proves effective canonical preference. An unsupported reverse range export finishes
 the forward MRF/MRA exchange and reports Limited rather than cycling through More.
+
+### Retained Favorite attachments
+
+Open the encrypted volume setting with the existing profile. Do not hash the
+library at startup or on an idle timer. Only an active copy displays progress,
+sampling up to four selected file IDs per 500 ms visible turn. At most four
+local preparation jobs run on a node. A push decoder buffers two 64 KiB blocks
+between the decoder and media encryption. Sibling transfer queues hold four
+16 KiB frames. Preview retains its separate memory limit. Size summaries are
+requested by the storage view. The UI displays 20 rows per page. A configured
+budget uses logical file bytes and must never trigger automatic eviction.
+Exercise cancellation, offline storage, recovery and the large-file loopback
+in the [Favorites contract](favorites.md#ownership-and-acceptance).

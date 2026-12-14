@@ -1,3 +1,4 @@
+import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import {
   cloneElement,
@@ -52,6 +53,7 @@ export function SettingsRow({
 }) {
   const generated = useId();
   const helpId = `${id ?? generated}-help`;
+  const compact = isValidElement(control) && control.type === Switch;
   const editor = isValidElement(control)
     ? cloneElement(control as ReactElement<{ "aria-describedby"?: string }>, {
         "aria-describedby": helpId,
@@ -60,7 +62,8 @@ export function SettingsRow({
   return (
     <div
       className={cn(
-        "flex min-w-0 justify-between gap-4 border-b py-3 last:border-b-0 max-[700px]:flex-col max-[700px]:items-stretch max-[700px]:gap-2",
+        "flex min-w-0 justify-between gap-4 border-b py-3 last:border-b-0 max-[700px]:gap-2",
+        !compact && "max-[700px]:flex-col max-[700px]:items-stretch",
         controlAlignment === "start" ? "items-start" : "items-center",
       )}
     >
@@ -74,14 +77,19 @@ export function SettingsRow({
           </label>
           <div
             id={helpId}
-            className="mt-0.5 text-xs leading-[1.5] text-muted-foreground"
+            className="mt-0.5 text-xs leading-[1.5] text-muted-foreground empty:hidden"
           >
             {desc}
             {reason && <p className="mt-1 font-medium">{reason}</p>}
           </div>
         </div>
       </div>
-      <div className="min-w-0 max-w-full shrink-0 max-[700px]:self-start">
+      <div
+        className={cn(
+          "min-w-0 max-w-full shrink-0",
+          !compact && "max-[700px]:self-start",
+        )}
+      >
         {editor}
       </div>
     </div>

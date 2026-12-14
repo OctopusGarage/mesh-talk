@@ -516,3 +516,86 @@ it("does not resurrect expired detail after wall rollback and document refresh",
   expect(listReads()).toBeGreaterThan(before);
   expect(document.body.textContent).not.toContain("short-lived saved body");
 });
+
+it("keeps the query on Back and searches by filename when managing a stored copy", async () => {
+  const invoke = bridge.invoke.getMockImplementation()!;
+  const name = "📎".repeat(201) + ".png";
+  bridge.invoke.mockImplementation(async (command, ...args) => {
+    if (command === "owner_favorite_storage")
+      return {
+        path: "/private",
+        online: true,
+        offset: 0,
+        total: 1,
+        retained: 1,
+        bytes: 10,
+        files: [
+          {
+            file_conv: "retained",
+            name,
+            size: 10,
+            retained: true,
+            observed_replicas: 0,
+          },
+        ],
+      };
+    return invoke(command, ...args);
+  });
+  await textClick("Back");
+  const search = () =>
+    document.querySelector<HTMLInputElement>(
+      '[data-testid="favorites-search"]',
+    )!;
+  await act(async () => {
+    const input = search();
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!.call(input, "original");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await textClick("Favorite storage");
+  await act(async () => {
+    await import("./FavoriteStoragePanel");
+  });
+  await textClick("Back");
+  expect(search().value).toBe("original");
+  await textClick("Favorite storage");
+  await textClick("Manage");
+  expect(search().value).toBe("📎".repeat(200));
+});
+
+it("only requests attachment status for the visible detail page", async () => {
+  const messages = Array.from({ length: 21 }, (_, index) => ({
+    ...favorite.messages[0],
+    id: "m" + index,
+    file: {
+      name: "page-" + index + ".png",
+      file_conv: "file-" + index,
+      size: 100,
+      media: true,
+      mime: "image/png",
+    },
+  }));
+  const item = {
+    ...favorite,
+    messages,
+    source: { ...favorite.source, message_ids: messages.map((m) => m.id) },
+  };
+  await textClick("Back");
+  await act(async () => {
+    useMessageFavorites.setState({ items: [item] });
+  });
+  const requested = () =>
+    bridge.invoke.mock.calls
+      .filter(([cmd]) => cmd === "owner_favorite_file_status")
+      .map(([, args]) => args.fileConv);
+  await click("favorite-item");
+  expect(requested()).toHaveLength(20);
+  expect(requested()).not.toContain("file-20");
+  await textClick("2");
+  expect(requested().slice(20)).toEqual(["file-20"]);
+  expect(document.querySelector('[aria-current="page"]')?.textContent).toBe(
+    "2",
+  );
+});

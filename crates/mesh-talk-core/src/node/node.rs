@@ -352,6 +352,7 @@ pub struct Node {
         Mutex<Option<Arc<super::channel_account_maintenance::AccountChannelMaintenanceTestHook>>>,
     pub(in crate::node) privacy: Arc<super::privacy_runtime::PrivacyControl>,
     /// Host preference. Relay selection and every relay dial consult this live flag.
+    pub(in crate::node) peer_mailbox: tokio::sync::watch::Sender<super::PeerMailboxPolicy>,
     pub(in crate::node) post_office_enabled: std::sync::atomic::AtomicBool,
     pub(in crate::node) post_office_send_enabled: std::sync::atomic::AtomicBool,
     pub(in crate::node) post_office_receive_enabled: std::sync::atomic::AtomicBool,
@@ -401,6 +402,7 @@ pub struct Node {
     pub(in crate::node) account_suppression:
         Mutex<super::account_suppression::IndexedAccountSuppression>,
     pub(in crate::node) favorites: Mutex<super::favorites::FavoriteStore>,
+    pub(in crate::node) favorite_jobs: super::favorites::retention::Jobs,
     pub(in crate::node) favorite_media: super::media_store::MediaStore,
     pub(in crate::node) account_sync_policy:
         Mutex<super::account_sync_policy::DeviceSyncPolicyStore>,
@@ -1169,6 +1171,7 @@ impl Node {
         let favorite_media = favorite_media
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
             .map_err(LogError::Io)?;
+        favorite_media.load_location().map_err(LogError::Io)?;
         let account_documents = match documents {
             Some(result) => result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))?,
             None => open_documents()?,
@@ -1438,6 +1441,7 @@ impl Node {
             account_suppression: Mutex::new(account_suppression),
             favorites: Mutex::new(favorites),
             favorite_media,
+            favorite_jobs: Default::default(),
             account_sync_policy: Mutex::new(account_sync_policy),
             account_preferences: Mutex::new(account_preferences),
             account_access: Mutex::new(account_access),
@@ -1553,6 +1557,7 @@ impl Node {
                 delivery_control_ids,
             )),
             delivery_suspended: std::sync::atomic::AtomicBool::new(false),
+            peer_mailbox: tokio::sync::watch::channel(Default::default()).0,
             post_office_enabled: std::sync::atomic::AtomicBool::new(true),
             post_office_send_enabled: std::sync::atomic::AtomicBool::new(true),
             post_office_receive_enabled: std::sync::atomic::AtomicBool::new(true),
@@ -1867,6 +1872,13 @@ impl Node {
         book.state(&channel)
             .map(|s| s.members().to_vec())
             .unwrap_or_default()
+    }
+
+    pub fn channel_replica_declared(&self, channel: ConversationId, member: &str) -> bool {
+        self.channels
+            .lock()
+            .expect("channels lock")
+            .replica_declared(channel, member)
     }
 
     pub fn channel_replica_enabled(&self, channel: ConversationId, member: &str) -> bool {

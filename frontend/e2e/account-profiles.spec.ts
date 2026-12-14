@@ -1,3 +1,4 @@
+import { expandOfflineContacts } from "./helpers/sidebar-actions";
 import { waitForChatShell } from "./helpers/session";
 import { test, expect } from "./tauri-mock";
 test.use({ viewport: { width: 1100, height: 800 } });
@@ -127,6 +128,7 @@ test("updates header About from profile events and clears it when switching cont
     ),
   ).toBe(true);
   await page.setViewportSize({ width: 1100, height: 800 });
+  await expandOfflineContacts(page);
   await page.getByTestId("conversation-row-acc_carol_cccc3333").click();
   await expect(page.getByTestId("conversation-bio")).toHaveCount(0);
 });

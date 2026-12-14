@@ -758,3 +758,35 @@ impl Node {
 pub(in crate::node) use store::MAX_LOCAL_FRONTIER;
 
 pub(in crate::node) use inventory::MAX_DIRECTORY_IDS;
+
+// Only explicitly portable account data may cross an offline device boundary.
+// In particular, never install device, group authority or custody records here.
+impl AccountDocumentMeta {
+    pub(crate) fn valid_for_migration(&self, account: &[u8; 32], payload: &[u8]) -> bool {
+        matches!(
+            self.key,
+            AccountDocumentKey::Draft { .. }
+                | AccountDocumentKey::ReadReceipt { .. }
+                | AccountDocumentKey::CustomizationPack { .. }
+                | AccountDocumentKey::AvatarOverride { .. }
+        ) && self.valid(account)
+            && payload.len() == self.content_len as usize
+            && (self.tombstone || content_hash(payload) == self.content_hash)
+    }
+}
+impl Node {
+    pub(in crate::node) fn restore_portable_document(
+        &self,
+        meta: AccountDocumentMeta,
+        payload: &[u8],
+    ) -> Result<(), NodeError> {
+        if !meta.valid_for_migration(&self.account.public().ed25519_pub, payload) {
+            return Err(invalid());
+        }
+        self.account_documents
+            .lock()
+            .expect("documents mutex")
+            .merge(meta, payload)?;
+        Ok(())
+    }
+}

@@ -1,3 +1,4 @@
+import { appIconSurface } from "./model";
 import { useEffect, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import {
@@ -10,14 +11,6 @@ import {
 } from "@/lib/appIconTheme";
 
 const MAX_BYTES = 4 * 1024 * 1024;
-
-function appIconSurface(native: boolean, userAgent: string) {
-  if (!native) return null;
-  if (/Macintosh|Mac OS X/i.test(userAgent)) return "dock";
-  if (/Windows NT/i.test(userAgent)) return "shortcut";
-  if (/Linux/i.test(userAgent)) return "tray";
-  return null;
-}
 
 function pngBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {

@@ -725,3 +725,61 @@ test("a fresh LAN observation clears the routed slow hint without a thirty-secon
   await expect(profile).not.toContainText("slow connection", { timeout: 5000 });
   await expect(profile).toContainText("Online");
 });
+
+test("offline disclosure keeps the five most recently seen chats and orders the rest before new contacts", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.evaluate(() => {
+    const host = window as unknown as {
+      __mockAddPeer: (device: string, id: string, name: string) => void;
+      __mockInject: (key: string, text: string, device: string) => void;
+      __mockSetPresence: (map: PresenceMap) => void;
+    };
+    for (const seconds of [750, 60, 20, 40, 10, 30, 50]) {
+      const id = "recent_" + seconds;
+      const device = "device_" + seconds;
+      host.__mockAddPeer(device, id, id);
+      host.__mockInject("acc:" + id, "Hi", device);
+      host.__mockSetPresence({
+        [id]: { online: false, last_seen_secs: seconds },
+      });
+    }
+  });
+  await page.getByTestId("login-tab-signin").click();
+  await page.getByTestId("login-username").fill("tester");
+  await page.getByTestId("login-password").fill("password123");
+  await page.getByTestId("login-submit").click();
+  const toggle = page.getByTestId("offline-contacts-toggle");
+  const ids = () =>
+    page
+      .locator("[data-conv-option]")
+      .evaluateAll((rows) =>
+        rows.map((row) =>
+          row.getAttribute("data-testid")?.replace("conversation-row-", ""),
+        ),
+      );
+  const shown = [
+    "acc_self_aaaa1111",
+    BOB,
+    "recent_10",
+    "recent_20",
+    "recent_30",
+    "recent_40",
+    "recent_50",
+  ];
+  await expect(toggle).toHaveText("Offline 3");
+  await expect.poll(ids).toEqual([...shown, GROUP]);
+  await toggle.click();
+  await expect
+    .poll(ids)
+    .toEqual([
+      ...shown,
+      "recent_60",
+      "recent_750",
+      "acc_carol_cccc3333",
+      GROUP,
+    ]);
+  await toggle.click();
+  await expect.poll(ids).toEqual([...shown, GROUP]);
+});

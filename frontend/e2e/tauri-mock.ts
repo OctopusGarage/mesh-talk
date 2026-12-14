@@ -770,6 +770,12 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
       const attachmentDecisions: Record<string, boolean> = {};
 
       // --- Presence (account DM + channel) ----------------------------------
+      const emptyContactDeadline = Date.now() + 86_400_000;
+      const discoveredWithoutHistory = new Set(
+        accounts
+          .filter((a) => !msgs[`acc:${a.account_id}`]?.length)
+          .map((a) => a.account_id),
+      );
       const presenceMap: Record<string, PresenceInfo> = {
         [BOB.account_id]: {
           online: true,
@@ -846,7 +852,33 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
         user_id: p.user_id,
         name: p.name,
         ip: p.addr.split(":")[0],
-        tcp_port: 47100,
+        tcp_port: p.post_office ? Number(p.addr.split(":")[1]) : 47100,
+        via_gateway: p.post_office && p.addr.endsWith(":47477"),
+        relay:
+          p.post_office && p.addr.endsWith(":47477")
+            ? {
+                routes: [
+                  {
+                    endpoint: p.addr,
+                    gateway: true,
+                    cost_basis: true,
+                    cost_ms: 23,
+                    authenticated_secs: 2,
+                  },
+                ],
+                directory: {
+                  requested: p.addr,
+                  age_secs: 1,
+                  failure: null,
+                  failures: 0,
+                  retry_secs: 0,
+                  reply_endpoint: p.addr,
+                  reply_age_secs: 1,
+                  ignored_gateway: "Downstream office",
+                },
+                delivery_backoff: false,
+              }
+            : undefined,
         post_office: p.post_office,
         account_id: p.account_id,
         last_seen_secs: i === 0 ? 3 : 90,
@@ -1182,6 +1214,13 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
             if (change.kind !== "open" && change.scope !== scope)
               throw new Error("download profile changed");
             if (change.kind === "receipts") return value.paths;
+            if (change.kind === "check_saved") {
+              const { id, expected } = args.change as {
+                id: string;
+                expected: string;
+              };
+              return value.paths[id] === expected ? "present" : "changed";
+            }
             if (change.queue) value.queue = change.queue;
             localStorage.setItem(key, JSON.stringify(value));
             return change.kind === "open"
@@ -1604,6 +1643,13 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
           account_id: () => SELF.account,
 
           // roster
+          nearby_board: () => ({
+            sharing: false,
+            posts: [],
+            peers: [],
+            more: false,
+          }),
+          nearby_close: () => null,
           list_peers: () => peers.map((peer) => ({ ...peer })),
           owner_personal_conversation_states: (a) => {
             groupAccount(a);
@@ -1615,6 +1661,12 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
               .filter((account) => !deleted.includes(account.account_id))
               .map((account) => ({
                 ...account,
+                contact_expires_at_ms:
+                  !presenceMap[account.account_id]?.online &&
+                  !msgs[`acc:${account.account_id}`]?.length &&
+                  discoveredWithoutHistory.has(account.account_id)
+                    ? emptyContactDeadline
+                    : null,
                 names: [...account.names],
               }));
           },
@@ -2246,6 +2298,45 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
               ].filter((id) => source.message_ids.includes(id)),
             };
           },
+          owner_favorite_storage: (a) => {
+            const files = Object.values(
+              messageCollections[String(a.owner)] ?? {},
+            ).flatMap((item) =>
+              item.messages.flatMap((message) =>
+                message.file
+                  ? [
+                      {
+                        ...message.file,
+                        retained: retainedFileAuthorized({
+                          ...a,
+                          fileConv: message.file.file_conv,
+                        }),
+                        expires_at_ms: message.expires_at_ms,
+                        observed_replicas: 0,
+                      },
+                    ]
+                  : [],
+              ),
+            );
+            return {
+              online: true,
+              path: "/private/favorites",
+              available_bytes: 2 ** 32,
+              budget_bytes: null,
+              bytes: files.reduce(
+                (sum, file) => sum + (file.retained ? file.size : 0),
+                0,
+              ),
+              total: files.length,
+              retained: files.filter((file) => file.retained).length,
+              offset: Number(a.offset ?? 0),
+              files: files
+                .sort((a, b) => b.size - a.size)
+                .slice(Number(a.offset ?? 0), Number(a.offset ?? 0) + 20),
+            };
+          },
+          owner_favorite_file_status: (a) =>
+            retainedFileAuthorized(a) ? "retained" : "unavailable",
           owner_favorite_file_available: (a) => retainedFileAuthorized(a),
           owner_read_favorite_file: async (a) => {
             if (!retainedFileAuthorized(a))
@@ -2546,6 +2637,11 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
             });
             return localAgentAccess;
           },
+          group_file_sharing_status: () => ({
+            network_cost: "unrestricted",
+            override_enabled: false,
+            paused: false,
+          }),
           get_app_settings: () => appSettings,
           sync_screenshot_shortcuts: () => ({
             global_active: appSettings.screenshot_shortcuts.global,

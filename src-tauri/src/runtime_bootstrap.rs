@@ -85,6 +85,10 @@ pub(crate) fn spawn_node_runtime<R: tauri::Runtime>(
             .get_for_owner(&account_id)
             .unwrap_or_else(|_| crate::settings::AppSettings {
                 post_office_enabled: false,
+                assistance: mesh_talk_core::node::NetworkAssistance {
+                    enabled: false,
+                    ..Default::default()
+                },
                 ..Default::default()
             });
         // A replacement releases the retired context before reacquiring. A
@@ -115,6 +119,8 @@ pub(crate) fn spawn_node_runtime<R: tauri::Runtime>(
                 post_office_receive_enabled: relay_settings.post_office_receive_enabled,
                 physical_lan_only: relay_settings.physical_lan_only,
             })
+            .with_assistance(relay_settings.assistance)
+            .with_peer_mailbox(relay_settings.peer_mailbox.clone())
             .with_network_cost(mesh_talk_core::node::NetworkCost::Unknown);
         let startup = match discovery_socket {
             Some(socket) => startup.with_discovery_socket(socket),

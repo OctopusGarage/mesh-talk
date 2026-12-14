@@ -599,6 +599,17 @@ fn empty_favorite_file_candidates_do_not_project_canonical_history() {
                 }
             }
             favorite.revision += 1;
+            if case == "oversize" {
+                assert!(
+                    !FavoriteRecord {
+                        generation: 1,
+                        favorite: favorite.clone(),
+                        removed: false
+                    }
+                    .valid()
+                );
+                continue;
+            }
             node.favorites
                 .lock()
                 .unwrap()
@@ -1517,4 +1528,136 @@ fn lan_review_text_preserves_the_recipient_deadline() {
         .insert(id, first_seen - Duration::from_secs(2));
     assert!(node.expiry_now() < deadline);
     assert!(node.inspect_lan_review_text(&selected).is_err());
+}
+
+#[tokio::test]
+async fn retained_copy_retries_verify_bytes_enforce_budget_and_survive_migration() {
+    let dir = tempfile::tempdir().unwrap();
+    let external = tempfile::tempdir().unwrap();
+    let account = Account::generate();
+    let node = open(dir.path(), &account);
+    let input = dir.path().join("important.bin");
+    let bytes = vec![37; 130_000];
+    std::fs::write(&input, &bytes).unwrap();
+    let target = node.account_id();
+    let (id, file) = node
+        .enqueue_file_to_account(&target, &input, crate::file::FileKind::File)
+        .await
+        .unwrap();
+    let source = FavoriteSource {
+        kind: "account".into(),
+        target: target.clone(),
+        message_ids: vec![id.to_hex()],
+    };
+    node.set_favorite_budget(Some(1)).unwrap();
+    assert!(
+        node.save_message_favorite_guarded(source.clone(), Default::default(), |c| c())
+            .is_err()
+    );
+    assert!(
+        node.list_message_favorites("", 0, 10)
+            .unwrap()
+            .items
+            .is_empty()
+    );
+    node.set_favorite_budget(Some(130_000)).unwrap();
+    let n = node.clone();
+    node.favorite_media
+        .before_prepare_for_test(Box::new(move || {
+            assert_eq!(
+                n.favorite_progress(&hex::encode(file.as_bytes()), true),
+                Some(0)
+            );
+            assert!(n.favorites.try_lock().is_ok());
+        }));
+    assert!(
+        node.save_message_favorite_guarded(source.clone(), Default::default(), |c| c())
+            .is_err()
+    );
+    assert_eq!(node.favorite_progress("", false), None);
+    node.save_message_favorite_guarded(source, Default::default(), |c| c())
+        .unwrap();
+    assert_eq!(node.favorite_file_status(file), "retained");
+    node.clear_account_conversation(&target).unwrap();
+    let stored = node.favorite_media.path(file).unwrap();
+    assert_eq!(node.verify_favorite_file(file), "retained");
+    let mut damaged = std::fs::read(&stored).unwrap();
+    *damaged.last_mut().unwrap() ^= 1;
+    std::fs::write(&stored, damaged).unwrap();
+    assert_eq!(node.verify_favorite_file(file), "corrupted");
+    std::fs::write(&stored, b"broken").unwrap();
+    assert_eq!(node.favorite_file_status(file), "corrupted");
+    std::fs::remove_file(stored).unwrap();
+    assert_eq!(node.favorite_file_status(file), "unavailable");
+    std::fs::write(&input, vec![38; 130_000]).unwrap();
+    assert!(
+        node.retain_favorite_file(file, Some(&input), |c| c())
+            .is_err()
+    );
+    std::fs::write(&input, &bytes).unwrap();
+    assert!(
+        node.retain_favorite_file(file, Some(&input), |_| Err(invalid("denied")))
+            .is_err()
+    );
+    assert!(!node.favorite_file_available(file));
+    node.retain_favorite_file(file, Some(&input), |c| c())
+        .unwrap();
+    node.move_favorite_storage(external.path(), |c| c())
+        .unwrap();
+    std::fs::remove_file(input).unwrap();
+    drop(node);
+    let node = open(dir.path(), &account);
+    let usage = node.favorite_storage().unwrap();
+    assert!(usage.online);
+    assert_eq!(usage.budget_bytes, Some(130_000));
+    assert_eq!(usage.bytes, 130_000);
+    assert_eq!(node.read_favorite_file(file), Some(bytes));
+}
+
+#[tokio::test]
+async fn retained_duplicate_files_remain_independent_after_last_source_removal() {
+    let dir = tempfile::tempdir().unwrap();
+    let account = Account::generate();
+    let node = open(dir.path(), &account);
+    let target = node.account_id();
+    let mut saved = vec![];
+    for name in ["one.bin", "two.bin"] {
+        let input = dir.path().join(name);
+        std::fs::write(&input, b"identical").unwrap();
+        let (id, file) = node
+            .enqueue_file_to_account(&target, &input, crate::file::FileKind::File)
+            .await
+            .unwrap();
+        let item = node
+            .save_message_favorite_guarded(
+                FavoriteSource {
+                    kind: "account".into(),
+                    target: target.clone(),
+                    message_ids: vec![id.to_hex()],
+                },
+                Default::default(),
+                |c| c(),
+            )
+            .unwrap();
+        saved.push((item, file));
+    }
+    let (first, a) = &saved[0];
+    let b = saved[1].1;
+    assert_ne!(*a, b);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let inode = |file| {
+            std::fs::metadata(node.favorite_media.path(file).unwrap())
+                .unwrap()
+                .ino()
+        };
+        assert_eq!(inode(*a), inode(b));
+    }
+    node.remove_message_favorite_guarded(&first.id, first.revision, &first.device_id, |c| c())
+        .unwrap();
+    drop(node);
+    let node = open(dir.path(), &account);
+    assert!(!node.favorite_file_available(*a));
+    assert_eq!(node.read_favorite_file(b).unwrap(), b"identical");
 }

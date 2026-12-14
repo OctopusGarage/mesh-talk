@@ -1,3 +1,5 @@
+import { visibleRelayNotice } from "./attachmentCustody";
+import { MessageStickerActions } from "./PersonalStickerActions";
 import { decodeCodeBlock } from "@/lib/codeBlock";
 import {
   DEFAULT_CHAT_LAYOUT,
@@ -21,12 +23,18 @@ import { convKey } from "@/store/chat";
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
 import {
+  UsersRound,
+  Monitor,
+  Info,
+  Lock,
+  LockOpen,
   Star,
   Link2,
   ListChecks,
@@ -34,6 +42,7 @@ import {
   CornerUpLeft,
   Download,
   FolderOpen,
+  Save,
   RotateCw,
   Smile,
   Ellipsis,
@@ -62,7 +71,14 @@ import {
   attachmentLabel,
   isDirectoryAttachment,
 } from "@/lib/directoryAttachment";
-import { useSavedDownloadPath } from "@/lib/savedDownloads";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import {
+  useSavedDownloadPath,
+  manualRecovery,
+  useOriginals,
+  withOriginal,
+  originalLocationLabel,
+} from "@/lib/savedDownloads";
 import { errorMessage } from "@/lib/error";
 import { copySensitiveText } from "@/lib/sensitiveClipboard";
 import { formatTime, humanSize, shortId } from "@/lib/format";
@@ -81,6 +97,7 @@ import {
 } from "@/store/chat";
 import {
   useFileStatus,
+  useFileAvailability,
   refreshFileAvailability,
   markUnavailableFileError,
 } from "@/store/fileAvailability";
@@ -88,6 +105,7 @@ import { stickerSummary } from "@/lib/stickerMedia";
 import { messageSticker, messageSummary } from "@/lib/messagePresentation";
 import { MediaSticker } from "./MediaSticker";
 import { ReplyPreview } from "./ReplyPreview";
+import { ProgressiveMedia } from "./ProgressiveMedia";
 import { MediaPreview } from "./MediaPreview";
 import { DeliveryFooter } from "./DeliveryFooter";
 import { fileGlyph, withinInlineCap } from "./mediaFile";
@@ -102,34 +120,42 @@ import {
   type OutgoingMediaPreview,
 } from "@/store/outgoingMediaPreviews";
 
-function OwnedGroupAttachmentReceipts(props: {
+const detailIconClass =
+  "inline-flex size-6 cursor-pointer list-none items-center justify-center rounded-md opacity-75 hover:bg-foreground/10 hover:opacity-100 focus-visible:ring-2 focus-visible:ring-ring group-open/panel:bg-foreground/10 group-open/panel:opacity-100 [&::-webkit-details-marker]:hidden";
+
+type ReceiptProps = {
   fileConv: string;
   manifest: string;
-}) {
+  direct: boolean;
+  panelGroup?: string;
+};
+
+function OwnedAttachmentReceipts(props: ReceiptProps) {
   const generation = useAuth((state) => state.generation);
   const runEpoch = useChat((state) => state.runEpoch);
   return (
-    <GroupAttachmentReceipts
+    <AttachmentReceipts
       key={JSON.stringify([
         generation,
         runEpoch,
         props.fileConv,
         props.manifest,
+        props.direct,
       ])}
       {...props}
     />
   );
 }
 
-function GroupAttachmentReceipts({
+function AttachmentReceipts({
+  direct,
   fileConv,
   manifest,
-}: {
-  fileConv: string;
-  manifest: string;
-}) {
+  panelGroup,
+}: ReceiptProps) {
   const { t, i18n } = useTranslation();
   const [page, setPage] = useState<GroupAttachmentReceiptPage>();
+  const [checkedAt, setCheckedAt] = useState<Date>();
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -152,13 +178,14 @@ function GroupAttachmentReceipts({
         setFailed(false);
       }
       const { result, settled } = startTrackedRead(() =>
-        chat.groupAttachmentReceipts(owner, fileConv, manifest, cursor),
+        chat.groupAttachmentReceipts(owner, fileConv, manifest, cursor, direct),
       );
       try {
         const receipts = await result;
         if (lease.current()) {
           visibleCursor.current = cursor;
           setPage(receipts);
+          setCheckedAt(new Date());
         }
       } catch {
         if (!background && lease.current()) setFailed(true);
@@ -171,12 +198,12 @@ function GroupAttachmentReceipts({
         }
       }
     },
-    [fileConv, manifest],
+    [fileConv, manifest, direct],
   );
 
   let refreshInterval: number | undefined;
   if (open && page && !failed) {
-    if (!page.entries.length) refreshInterval = 10_000;
+    if (!direct && !page.entries.length) refreshInterval = 10_000;
     for (const receipt of page.entries) {
       if (
         receipt.state === "pending" ||
@@ -205,15 +232,31 @@ function GroupAttachmentReceipts({
     completed: "files.receiptCompleted",
   } as const;
 
+  const label = t(direct ? "files.recipientDevices" : "files.groupReceipts");
+  const Icon = direct ? Monitor : UsersRound;
   return (
     <details
-      className="mt-1 w-fit max-w-full break-words px-1 text-xs text-muted-foreground"
+      name={panelGroup}
+      className={cn(
+        "group/panel max-w-full break-words text-xs",
+        !panelGroup && "mt-1 text-muted-foreground",
+      )}
       onToggle={(event) => {
         setOpen(event.currentTarget.open);
         if (event.currentTarget.open) void load(null);
       }}
     >
-      <summary className="cursor-pointer">{t("files.groupReceipts")}</summary>
+      <summary
+        title={label}
+        aria-label={label}
+        className={cn(
+          detailIconClass,
+          panelGroup ? "absolute right-0 top-0" : "ml-auto flex",
+        )}
+      >
+        <Icon aria-hidden="true" className="size-4" />
+      </summary>
+      <p className="py-1 font-medium">{label}</p>
       {loading && !failed && <p role="status">{t("common.loading")}</p>}
       {failed && (
         <p role="alert">
@@ -231,7 +274,7 @@ function GroupAttachmentReceipts({
       {page && !failed && (
         <>
           {page.entries.length ? (
-            <ul className="space-y-1 py-1">
+            <ul className="divide-y divide-current/10 border-y border-current/10">
               {page.entries.map((receipt) => {
                 const name = useChat
                   .getState()
@@ -241,29 +284,50 @@ function GroupAttachmentReceipts({
                 return (
                   <li
                     key={receipt.device_id}
-                    className="flex justify-between gap-2"
+                    className="flex items-center justify-between gap-2 py-1.5"
                   >
                     <span className="truncate" title={receipt.device_id}>
                       {name && name !== receipt.device_id
                         ? `${name} (${shortId(receipt.device_id, 8)})`
                         : shortId(receipt.device_id, 12)}
                     </span>
-                    <span className="shrink-0">{t(labels[receipt.state])}</span>
-                    {receipt.progress && receipt.progress.total > 0 && (
-                      <span className="shrink-0 tabular-nums">
-                        {new Intl.NumberFormat(i18n.language, {
-                          style: "percent",
-                        }).format(
-                          receipt.progress.done / receipt.progress.total,
-                        )}
-                      </span>
-                    )}
+                    <span
+                      className={cn(
+                        "shrink-0 font-medium",
+                        receipt.state === "completed" && "text-signal",
+                        receipt.state === "declined" && "text-foreground",
+                      )}
+                    >
+                      {t(labels[receipt.state])}
+                    </span>
+                    {receipt.state === "accepted" &&
+                      receipt.progress &&
+                      receipt.progress.total > 0 && (
+                        <span className="shrink-0 tabular-nums">
+                          {new Intl.NumberFormat(i18n.language, {
+                            style: "percent",
+                          }).format(
+                            receipt.progress.done / receipt.progress.total,
+                          )}
+                        </span>
+                      )}
                   </li>
                 );
               })}
             </ul>
           ) : (
             !loading && <p>{t("files.groupReceiptsEmpty")}</p>
+          )}
+          {checkedAt && page.entries.length > 0 && (
+            <p className="mt-1 text-[11px] tabular-nums">
+              {t("files.receiptsChecked", {
+                time: checkedAt.toLocaleTimeString(i18n.language, {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                  second: "2-digit",
+                }),
+              })}
+            </p>
           )}
           {page.next_cursor && (
             <button
@@ -284,6 +348,7 @@ function GroupAttachmentReceipts({
 /** A file/media message body: inline media for images/small videos, else a file card with
  * a Save action. Reuses the shared MediaPreview (lazy bytes + revoked blob URLs). */
 function FileBubble({
+  original,
   file,
   mine,
   metadataPending,
@@ -296,6 +361,7 @@ function FileBubble({
   readOnly,
   localPreview,
 }: {
+  original?: () => void;
   file: NonNullable<ChatMessage["file"]>;
   mine: boolean;
   metadataPending?: boolean;
@@ -316,15 +382,18 @@ function FileBubble({
   );
   const available = !!savedPath || !!status?.ready;
   const transferMode = file.transferMode ?? status?.transfer_mode;
+  const detailsId = useId();
+
   const [saving, setSaving] = useState(false);
   const autoFailure = useAutomaticDownloads((s) =>
     savedPath ? undefined : s.failures[file.fileConv],
   );
-  const automatic = useChat(
-    (s) =>
-      !mine &&
-      s.incomingFiles.some((entry) => entry.fileConv === file.fileConv),
-  );
+  const automatic =
+    useChat(
+      (s) =>
+        !mine &&
+        s.incomingFiles.some((entry) => entry.fileConv === file.fileConv),
+    ) && !manualRecovery(file.fileConv);
   const directory = isDirectoryAttachment(file.mime);
   const approvalNeeded =
     !mine && (status?.consent === "pending" || status?.consent === "declined");
@@ -333,6 +402,17 @@ function FileBubble({
       ? messageId || undefined
       : undefined;
 
+  const actionLabel = original
+    ? t(originalLocationLabel())
+    : metadataPending
+      ? t("transfer.sending")
+      : savedPath
+        ? t("files.reveal")
+        : !available
+          ? t(readOnly ? "recovery.mediaUnavailable" : "transfer.waiting")
+          : automatic
+            ? t(autoFailure ? "contactVisibility.retry" : "common.loading")
+            : t(mine ? "files.saveSentCopy" : "common.save");
   const saveAs = async () => {
     const lease = captureChatOwnership();
     if (
@@ -346,7 +426,7 @@ function FileBubble({
     try {
       setSaving(true);
       await saveAttachment(file, lease, {
-        mode: directory ? "default" : "as",
+        mode: directory && !mine ? "default" : "as",
       });
     } catch (e) {
       if (lease.current() && markUnavailableFileError(file.fileConv, e)) return;
@@ -358,7 +438,7 @@ function FileBubble({
   };
 
   const reveal = () =>
-    revealSavedAttachment(file.fileConv, captureChatOwnership(), (error) =>
+    revealSavedAttachment(file, captureChatOwnership(), (error) =>
       setError(t("files.couldntOpen", { error: errorMessage(error) })),
     );
 
@@ -366,36 +446,111 @@ function FileBubble({
     captureOwnership: captureChatOwnership,
     decideAttachment: chat.decideAttachment,
     refreshAvailability: refreshFileAvailability,
+    getStatus: (id) => useFileAvailability.getState().statuses[id],
     reportError: (error) =>
       setError(t("files.approvalFailed", { error: errorMessage(error) })),
   });
   const decide = (accept: boolean) => decideAttachment(file.fileConv, accept);
 
+  const video = /\.(mp4|m4v|mov|webm)$/i.test(file.name);
+  const inline = file.media && withinInlineCap(file.name, file.size);
+  const [playingFile, setPlayingFile] = useState<string>();
+  const progressive =
+    !mine &&
+    !readOnly &&
+    !metadataPending &&
+    status?.consent === "accepted" &&
+    !status.unavailable &&
+    transferMode === "encrypted" &&
+    (video
+      ? !available || !inline || playingFile === file.fileConv
+      : !available &&
+        file.size <= 32 * 1024 * 1024 &&
+        /\.(png|jpe?g)$/i.test(file.name));
+
+  const receiptProps =
+    mine &&
+    (isChannel || !file.media) &&
+    !isPersonal &&
+    !readOnly &&
+    !metadataPending &&
+    !failed &&
+    messageId
+      ? { direct: !isChannel, fileConv: file.fileConv, manifest: messageId }
+      : undefined;
+
   // Media (image/video, sent via the media button) that is small enough to render inline:
   // Keep the filename, size and download in the lightbox. Media that is too large to preview inline falls through to the file card
   // below, so it stays visible and savable instead of rendering an empty bubble.
-  if (!approvalNeeded && file.media && withinInlineCap(file.name, file.size)) {
+  if (!approvalNeeded && inline) {
+    const preview = (
+      <MediaPreview
+        requestThumbnail={!video && progressive}
+        imageDimensions={file.imageDimensions}
+        fileConv={file.fileConv}
+        name={file.name}
+        size={file.size}
+        mime={file.mime}
+        readOnly={readOnly}
+        localPreview={localPreview}
+        preparing={!!metadataPending && mine && !failed}
+        failed={mine && failed}
+        outgoing={mine && !readOnly}
+      />
+    );
     return (
-      <div data-inline-media="" className="relative max-w-xs">
-        <MediaPreview
-          imageDimensions={file.imageDimensions}
-          fileConv={file.fileConv}
-          name={file.name}
-          size={file.size}
-          mime={file.mime}
-          readOnly={readOnly}
-          localPreview={localPreview}
-          preparing={!!metadataPending && mine && !failed}
-          failed={mine && failed}
-          outgoing={mine && !readOnly}
-        />
-      </div>
+      <>
+        <div data-inline-media="" className="relative max-w-xs">
+          {progressive && video ? (
+            <ProgressiveMedia
+              key={file.fileConv}
+              fileConv={file.fileConv}
+              video={video}
+              onPlaying={(playing) =>
+                setPlayingFile(playing ? file.fileConv : undefined)
+              }
+            >
+              {preview}
+            </ProgressiveMedia>
+          ) : (
+            preview
+          )}
+        </div>
+        {receiptProps && <OwnedAttachmentReceipts {...receiptProps} />}
+      </>
     );
   }
+
+  const custody = !readOnly && (mine || !available) ? status : undefined;
+  const activeCustody =
+    mine && !custody?.short_custody_elapsed ? custody : undefined;
+  const confirmed = activeCustody?.custody_confirmed;
+  const pending = isChannel && activeCustody?.group_custody_pending;
+  const hasDetails =
+    !!transferMode ||
+    custody?.short_custody_deadline_ms !== undefined ||
+    !!visibleRelayNotice(custody) ||
+    confirmed ||
+    pending;
+  const plaintext = transferMode === "plainTcp";
+  const ModeIcon = !transferMode ? Info : plaintext ? LockOpen : Lock;
+  const detailsLabel = transferMode
+    ? [
+        t("files.transferDetails"),
+        t(plaintext ? "files.plaintextMode" : "files.encryptedMode"),
+      ].join(" · ")
+    : t("files.transferDetails");
 
   // Attachment (or over-cap media): the file card IS the content — name + size + download.
   return (
     <div className="min-w-[12rem] max-w-xs">
+      {progressive && (
+        <ProgressiveMedia
+          key={file.fileConv}
+          fileConv={file.fileConv}
+          video={video}
+        />
+      )}
       {!readOnly &&
         !metadataPending &&
         !approvalNeeded &&
@@ -411,119 +566,153 @@ function FileBubble({
       <div className="flex items-center gap-2">
         {fileGlyph(file.name, file.mime)}
         <div className="min-w-0 flex-1">
-          <div className="truncate">
-            {attachmentLabel(file.name, file.mime, file, t("message.sticker"))}
-          </div>
-          <div className="min-h-7">
-            {mine && !failed && !readOnly ? (
-              <TransferBar
-                variant="compact"
-                transferKey={metadataPending ? sendKey : uploadKey}
-                waitingDirection={
-                  metadataPending
-                    ? "prepare"
-                    : uploadKey && sendKey
-                      ? "send"
-                      : undefined
-                }
-                idleLabel={humanSize(file.size)}
-              />
-            ) : (
-              <div className="font-mono text-[11px] tabular-nums opacity-70">
-                {failed && metadataPending
-                  ? t(
-                      failReason === "file-too-large"
-                        ? "message.fail.file-too-large"
-                        : "message.fail.unknown",
-                    )
-                  : readOnly && !available
-                    ? t("recovery.mediaUnavailable")
-                    : humanSize(file.size)}
-              </div>
-            )}
-          </div>
+          {original ? (
+            <button
+              type="button"
+              className="block max-w-full truncate text-left hover:underline"
+              onClick={() => original()}
+              title={file.name}
+            >
+              {attachmentLabel(
+                file.name,
+                file.mime,
+                file,
+                t("message.sticker"),
+              )}
+            </button>
+          ) : (
+            <div className="truncate">
+              {attachmentLabel(
+                file.name,
+                file.mime,
+                file,
+                t("message.sticker"),
+              )}
+            </div>
+          )}
         </div>
         <button
           type="button"
           onClick={() => {
-            if (savedPath) void reveal();
+            if (original) original();
+            else if (savedPath) void reveal();
             else if (automatic) retryAutomaticDownload(file.fileConv);
             else void saveAs();
           }}
           disabled={
             metadataPending ||
             !file.fileConv ||
-            (!savedPath &&
+            (!original &&
+              !savedPath &&
               (!available || saving || (automatic && !autoFailure)))
           }
           title={
-            metadataPending
-              ? t("transfer.sending")
-              : !available
-                ? t(readOnly ? "recovery.mediaUnavailable" : "transfer.waiting")
-                : savedPath
-                  ? t("files.savedTo", { path: savedPath })
-                  : t(
-                      automatic
-                        ? autoFailure
-                          ? "contactVisibility.retry"
-                          : "common.loading"
-                        : "common.save",
-                    )
+            !original && savedPath
+              ? t("files.savedTo", { path: savedPath })
+              : actionLabel
           }
           aria-label={
-            savedPath
-              ? t("files.reveal")
-              : t(
-                  automatic
-                    ? autoFailure
-                      ? "contactVisibility.retry"
-                      : "common.loading"
-                    : "common.save",
-                )
+            original || savedPath
+              ? actionLabel
+              : automatic
+                ? t(autoFailure ? "contactVisibility.retry" : "common.loading")
+                : t("common.save")
           }
           data-download-error={autoFailure || undefined}
           className={cn(
             "rounded-md p-1 transition-colors disabled:cursor-not-allowed disabled:opacity-40",
             mine
-              ? "text-primary-foreground/80 hover:bg-primary-foreground/15"
+              ? "text-foreground/80 hover:bg-foreground/10"
               : "text-muted-foreground hover:bg-accent hover:text-foreground",
           )}
         >
-          {savedPath ? (
+          {original || savedPath ? (
             <FolderOpen className="h-4 w-4" />
+          ) : mine && available ? (
+            <Save className="h-4 w-4" />
           ) : (
             <Download className="h-4 w-4" />
           )}
         </button>
       </div>
-      <AttachmentTransferModeLabel mode={transferMode} />
-      {!readOnly && (mine || !available) && (
-        <PostOfficeCustodyDeadline status={status} />
-      )}
-      {!readOnly &&
-        mine &&
-        status?.custody_confirmed &&
-        !status.short_custody_elapsed && (
-          <p
-            className="mt-1 text-[11px] opacity-80"
-            data-testid="file-custody-confirmed"
-          >
-            {t("files.custodyConfirmed")}
-          </p>
+      <div className="relative">
+        <div
+          className={cn(
+            "min-h-6 pl-6 pt-0.5",
+            hasDetails && receiptProps
+              ? "pr-14"
+              : (hasDetails || receiptProps) && "pr-7",
+          )}
+        >
+          {mine && !failed && !readOnly ? (
+            <TransferBar
+              variant="compact"
+              transferKey={metadataPending ? sendKey : uploadKey}
+              waitingDirection={
+                metadataPending
+                  ? "prepare"
+                  : uploadKey && sendKey
+                    ? "send"
+                    : undefined
+              }
+              idleLabel={humanSize(file.size)}
+            />
+          ) : (
+            <div className="font-mono text-[11px] tabular-nums opacity-70">
+              {failed && metadataPending
+                ? t(
+                    failReason === "file-too-large"
+                      ? "message.fail.file-too-large"
+                      : "message.fail.unknown",
+                  )
+                : readOnly && !available
+                  ? t("recovery.mediaUnavailable")
+                  : humanSize(file.size)}
+            </div>
+          )}
+        </div>
+        {hasDetails && (
+          <details name={detailsId} className="group/panel">
+            <summary
+              aria-label={detailsLabel}
+              title={detailsLabel}
+              className={cn(
+                detailIconClass,
+                "absolute top-0",
+                receiptProps ? "right-7" : "right-0",
+              )}
+            >
+              <ModeIcon
+                aria-hidden="true"
+                className={cn("size-3.5", plaintext && "text-destructive")}
+              />
+            </summary>
+            <div className="border-t border-current/10 pt-1">
+              <AttachmentTransferModeLabel mode={transferMode} />
+              <PostOfficeCustodyDeadline status={custody} />
+              {confirmed && (
+                <p
+                  className="mt-1 text-[11px] opacity-80"
+                  data-testid="file-custody-confirmed"
+                >
+                  {t("files.custodyConfirmed")}
+                </p>
+              )}
+              {pending && (
+                <p
+                  className="mt-1 text-[11px] opacity-80"
+                  data-testid="group-file-custody-pending"
+                >
+                  {t("files.groupCustodyPending")}
+                </p>
+              )}
+            </div>
+          </details>
         )}
-      {!readOnly &&
-        mine &&
-        isChannel &&
-        status?.group_custody_pending &&
-        !status.short_custody_elapsed && (
-          <p
-            className="mt-1 text-[11px] opacity-80"
-            data-testid="group-file-custody-pending"
-          >
-            {t("files.groupCustodyPending")}
-          </p>
+        {receiptProps && (
+          <OwnedAttachmentReceipts {...receiptProps} panelGroup={detailsId} />
         )}
+      </div>
       {autoFailure && (
         <div role="alert" className="mt-1 text-xs text-destructive">
           {t("files.couldntSave", { error: autoFailure })}
@@ -711,6 +900,46 @@ export function MessageBubble({
       : undefined,
   );
   const isSticker = !!presentation;
+  const originalId =
+    mine &&
+    !masked &&
+    !m.protection &&
+    !m.recalled &&
+    !m.metadataPending &&
+    !isSticker
+      ? m.file?.fileConv
+      : undefined;
+  const originals = useOriginals(!!originalId);
+  const original =
+    originalId && originals.has(originalId)
+      ? (copy = false) =>
+          void withOriginal(
+            originalId,
+            captureChatOwnership(),
+            async (path) => {
+              if (copy)
+                await copySensitiveText(path, t("settings.confirmCopyPrompt"));
+              else await revealItemInDir(path);
+            },
+            () => setError(t("files.originalUnavailable")),
+          )
+      : undefined;
+  const saveSentCopy = async () => {
+    if (!m.file) return;
+    const lease = captureChatOwnership();
+    try {
+      await refreshFileAvailability([m.file.fileConv]);
+      if (!lease.current()) return;
+      if (!useFileAvailability.getState().statuses[m.file.fileConv]?.ready) {
+        setError(t("files.unavailable"));
+        return;
+      }
+      await saveAttachment(m.file, lease, { mode: "as" });
+    } catch (error) {
+      if (lease.current())
+        setError(t("files.couldntSave", { error: errorMessage(error) }));
+    }
+  };
   const [pickerOpen, setPickerOpen] = useState(false);
   // Copy the message text to the clipboard. File messages have no text → no-op.
   const copyText = async () => {
@@ -999,6 +1228,7 @@ export function MessageBubble({
                   )
                 ) : isFile ? (
                   <FileBubble
+                    original={original}
                     file={m.file!}
                     mine={mine}
                     metadataPending={m.metadataPending}
@@ -1026,14 +1256,34 @@ export function MessageBubble({
             <ContextMenuContent data-testid="message-context-menu">
               {!masked && (
                 <>
-                  <ContextMenuItem
-                    data-testid="msg-copy"
-                    disabled={!m.text || !!m.protection}
-                    onSelect={() => void copyText()}
-                  >
-                    <Copy className="h-3.5 w-3.5 opacity-70" />
-                    {t("common.copy")}
-                  </ContextMenuItem>
+                  {original && (
+                    <>
+                      <ContextMenuItem onSelect={() => original()}>
+                        <FolderOpen className="size-3.5" />
+                        {t(originalLocationLabel())}
+                      </ContextMenuItem>
+                      <ContextMenuItem onSelect={() => original(true)}>
+                        <Copy className="size-3.5" />
+                        {t("files.copyOriginalPath")}
+                      </ContextMenuItem>
+                    </>
+                  )}
+                  {originalId && (
+                    <ContextMenuItem onSelect={() => void saveSentCopy()}>
+                      <Download className="size-3.5" />
+                      {t("files.saveSentCopy")}
+                    </ContextMenuItem>
+                  )}
+                  {!originalId && (
+                    <ContextMenuItem
+                      data-testid="msg-copy"
+                      disabled={!m.text || !!m.protection}
+                      onSelect={() => void copyText()}
+                    >
+                      <Copy className="h-3.5 w-3.5 opacity-70" />
+                      {t("common.copy")}
+                    </ContextMenuItem>
+                  )}
                   <ContextMenuItem
                     data-testid="msg-reply"
                     disabled={!m.id || readOnly}
@@ -1069,6 +1319,13 @@ export function MessageBubble({
                       <Ellipsis className="h-3.5 w-3.5 opacity-70" />
                       {t("message.reactionsMore")}
                     </ContextMenuItem>
+                  )}
+                  {!readOnly && (
+                    <MessageStickerActions
+                      key={m.id}
+                      message={m}
+                      legacy={sticker}
+                    />
                   )}
                   {onCollect && canCollect(m) && (
                     <ContextMenuItem
@@ -1233,24 +1490,6 @@ export function MessageBubble({
             })}
           </div>
         )}
-
-        {mine &&
-          isChannel &&
-          !isPersonal &&
-          !readOnly &&
-          !masked &&
-          !m.recalled &&
-          !m.metadataPending &&
-          !m.failed &&
-          !isSticker &&
-          !m.protection &&
-          m.id &&
-          m.file && (
-            <OwnedGroupAttachmentReceipts
-              fileConv={m.file.fileConv}
-              manifest={m.id}
-            />
-          )}
 
         <DeliveryFooter
           message={m}
