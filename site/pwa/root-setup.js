@@ -1,8 +1,8 @@
 import { hex } from "./wire.js";
 import { platformSelect, element } from "./connection.js";
 
-// The fragment and its checksum are untrusted. Require the user to compare
-// against the independent desktop display before creating a local download.
+// The fragment and its checksum are untrusted. Show the digest for visual
+// comparison with the desktop. Only the OS can grant trust.
 export async function readRoot(value, gateway) {
   if (!value) return;
   const host = new URL(gateway).hostname;
@@ -41,43 +41,45 @@ export function rootSetup(container, root, t, check) {
   container.replaceChildren();
   if (!root) return;
   const details = document.createElement("details");
-  const input = document.createElement("input");
-  input.maxLength = 8;
-  input.autocomplete = "off";
-  input.autocapitalize = "characters";
-  input.spellcheck = false;
-  input.placeholder = "XXXXXXXX";
-  const label = element(
-    "label",
-    t(
-      "Enter the first 8 characters of the root fingerprint on your computer",
-      "输入电脑上根证书指纹的前 8 位",
-    ),
-  );
-  label.append(input);
-  const result = element("p", "");
-  result.setAttribute("role", "status");
   const next = document.createElement("div");
-  next.hidden = true;
   const link = element("a", t("Download root certificate", "下载根证书"));
   link.download = "Mesh-Talk-Phone-CA.cer";
   const select = platformSelect(t);
-  const steps = element("p", "");
+  const steps = document.createElement("ol");
   select.onchange = () => {
-    steps.textContent = {
-      ios: t(
-        "Open the file in Downloads if needed. In Settings, tap Profile Downloaded → Install. Then go to General → About → Certificate Trust Settings and enable trust for this Mesh Talk CA.",
-        "如未提示安装，在「文件 → 下载项」打开证书。到「设置 → 已下载描述文件」安装，再到「通用 → 关于本机 → 证书信任设置」为这张 Mesh Talk 根证书启用完全信任。",
-      ),
-      android: t(
-        "In Settings, search for Install a certificate → CA certificate. Choose the downloaded file and confirm. Menus vary by device.",
-        "在设置中搜索「安装证书」，选择「CA 证书」，打开下载的文件并确认。不同机型菜单可能不同。",
-      ),
-      other: t(
-        "Use your system’s certificate settings to install the verified CA for HTTPS.",
-        "请在系统证书设置中安装已核对的 CA，用于 HTTPS。",
-      ),
+    const instructions = {
+      ios: [
+        t(
+          "Allow the download. If needed, open the file in Files → Downloads.",
+          "允许下载。若没有提示，在「文件 → 下载项」打开证书。",
+        ),
+        t(
+          "Go to Settings → Profile Downloaded → Install.",
+          "打开「设置 → 已下载描述文件」，点「安装」。",
+        ),
+        t(
+          "In Settings → General → About → Certificate Trust Settings, enable trust for this Mesh Talk CA.",
+          "在「设置 → 通用 → 关于本机 → 证书信任设置」中，仅为这张 Mesh Talk 根证书开启完全信任。",
+        ),
+      ],
+      android: [
+        t(
+          "In Settings, search for Install a certificate and choose CA certificate. Menus vary by device.",
+          "在设置中搜索「安装证书」，选择「CA 证书」。不同机型菜单可能不同。",
+        ),
+        t(
+          "Choose Mesh-Talk-Phone-CA.cer in Downloads and confirm.",
+          "在下载目录选 Mesh-Talk-Phone-CA.cer，确认安装。",
+        ),
+      ],
+      other: [
+        t(
+          "Install the verified CA for HTTPS in your system certificate settings.",
+          "请在系统证书设置中安装已核对的 CA，用于 HTTPS。",
+        ),
+      ],
     }[select.value];
+    steps.replaceChildren(...instructions.map((text) => element("li", text)));
   };
   select.onchange();
   next.append(
@@ -85,8 +87,8 @@ export function rootSetup(container, root, t, check) {
     element(
       "p",
       t(
-        "Compare the entire fingerprint before installing. Stop if any character differs.",
-        "安装前核对完整指纹，任何一位不符都请停止。",
+        "Compare this fingerprint with your computer. Download only if they match.",
+        "与电脑上的根证书指纹对照，一致再下载，无需输入。",
       ),
     ),
     link,
@@ -95,15 +97,12 @@ export function rootSetup(container, root, t, check) {
     element(
       "p",
       t(
-        "Return here and retry. If the two-minute code expired, scan a new one without reinstalling. Remove the CA when testing ends.",
-        "完成后返回此页重试。两分钟配对码已过期时，重新扫码即可，无需重复安装。测试结束后请移除该证书。",
+        "Return here and tap Connect after setup. If the two-minute code expired, scan a new one without reinstalling. Remove the CA when testing ends.",
+        "返回此页点「安装后连接」。两分钟配对码已过期时，重新扫码即可，无需重复安装。测试结束后请移除该证书。",
       ),
     ),
   );
-  const retry = element(
-    "button",
-    t("Check connection after setup", "安装后检查连接"),
-  );
+  const retry = element("button", t("Connect after setup", "安装后连接"));
   retry.className = "primary";
   retry.type = "button";
   const status = element("p", "");
@@ -122,22 +121,9 @@ export function rootSetup(container, root, t, check) {
     if (link.hasAttribute("href")) URL.revokeObjectURL(link.href);
     link.removeAttribute("href");
   };
-  input.oninput = () => {
-    const match = input.value.toLowerCase() === root.hash.slice(0, 8);
-    next.hidden = !match;
-    result.textContent =
-      input.value.length === 8 && !match
-        ? t(
-            "Fingerprint mismatch. Check your own computer.",
-            "指纹不匹配，请核对你自己的电脑。",
-          )
-        : "";
-    release();
-    if (match)
-      link.href = URL.createObjectURL(
-        new Blob([root.der], { type: "application/x-x509-ca-cert" }),
-      );
-  };
+  link.href = URL.createObjectURL(
+    new Blob([root.der], { type: "application/x-x509-ca-cert" }),
+  );
   details.append(
     element(
       "summary",
@@ -146,12 +132,10 @@ export function rootSetup(container, root, t, check) {
     element(
       "p",
       t(
-        "Only continue for a code on your own computer. Trusting a root can affect other sites on this device.",
-        "仅限扫描自己电脑上的二维码。信任根证书可能影响本机对其他网站的信任。",
+        "Use the same Wi-Fi and allow local network access. Only install from your own computer. A trusted root can affect other sites.",
+        "先连同一 Wi-Fi，允许本地网络访问。仅安装自己电脑的证书，信任根证书可能影响其他网站。",
       ),
     ),
-    label,
-    result,
     next,
   );
   container.append(details);

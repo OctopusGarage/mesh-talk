@@ -180,17 +180,17 @@ function describe(error, office = false) {
         "此邀请使用 HTTP，请先在电脑端配置 HTTPS，再生成二维码。",
       "Gateway identity changed": "电脑身份已变化，请核实后重新配对。",
       "Device unavailable through this gateway":
-        "找不到该设备，请检查设备 ID 和电脑上的 /peers 列表。",
+        "电脑暂时找不到对方。请确认对方在线，再从电脑选择联系人重新扫码。",
       "Gateway declined the request": "电脑拒绝了请求，请检查授权或重新连接。",
       "Invalid recipient delivery receipt":
         "无法验证送达回执，消息仍保存在本机。",
       "Invalid reply signature": "回复签名无效，未显示该消息。",
       "Recipient signature verification failed":
-        "对方身份验证失败，请核实设备 ID。",
+        "对方身份验证失败，请在电脑上核实联系人。",
       "Desktop declined pairing. Request a fresh invitation.":
         "邀请过期或已使用，请在电脑重新生成邀请。",
       "Message must contain 1–8192 UTF-8 bytes": "消息太长，请分开发送。",
-      "Invalid desktop invitation": "请粘贴完整的电脑端邀请。",
+      "Invalid desktop invitation": "邀请无效，请重新扫描电脑上的二维码。",
     }[reason] ||
     (reason.startsWith("Could not reach")
       ? "无法连接电脑，请检查网络、本地网络权限及 HTTPS 证书，然后使用新邀请重试。"
@@ -254,10 +254,10 @@ if (!deviceReady) {
   document.getElementById("pair-intro").hidden = true;
 }
 prepareOfflineLaunch(deviceReady);
-function bind(binding) {
+function bind(binding, choosing = false) {
   linked = binding;
   $("linked").textContent = t("Linked via ", "已连接 ") + binding.gateway;
-  show(recipient ? "chat" : "choose");
+  show(recipient && !choosing ? "chat" : "choose");
 }
 $("settings").onclick = () => {
   clearTimeout(timer);
@@ -286,23 +286,20 @@ function displayScan() {
     const owner = scanned;
     releaseRoot = rootSetup($("root-setup"), displayedRoot, t, async () => {
       if (!owner || owner !== scanned || linkButton.disabled) return "";
+      if (owner.invitation.code && Date.now() - owner.scannedAt < 120000) {
+        pair.requestSubmit();
+        return "";
+      }
+      owner.invitation.code = "";
+      linkButton.hidden = true;
       try {
         await gatewayChallenge(owner.invitation);
         if (scanned !== owner) return "";
         $("pair-guide").hidden = true;
         message.textContent = "";
-        if (Date.now() - owner.scannedAt >= 120000 || !owner.invitation.code) {
-          owner.invitation.code = "";
-          linkButton.hidden = true;
-          return t(
-            "Computer verified. Scan a fresh code to link. No need to reinstall.",
-            "电脑已验证。请重新扫码配对，无需重复安装证书。",
-          );
-        }
-        linkButton.textContent = t("Link this phone", "连接此设备");
         return t(
-          "Computer verified. Tap Link this phone above.",
-          "电脑已验证。请点上方「连接此设备」。",
+          "Computer verified. Scan a fresh code to link. No need to reinstall.",
+          "电脑已验证。请重新扫码配对，无需重复安装证书。",
         );
       } catch (error) {
         return describe(error);
@@ -310,12 +307,25 @@ function displayScan() {
     });
   }
   certificateHint($("gateway-certificate"), scanned?.tls, t);
-  $("scan-host").hidden = !scanned;
+  $("pair-intro").querySelector("h1").textContent =
+    linked && scanned?.target
+      ? t("Open the selected chat", "打开所选对话")
+      : t("Link your phone", "连接电脑，开始聊天");
+  $("scan-note").hidden = $("scan-host").hidden = !scanned;
+  $("scan-note").textContent = scanned?.target
+    ? t(
+        "Confirm to open the selected chat. The code works once within two minutes.",
+        "确认后打开所选对话。二维码仅用一次，两分钟有效。",
+      )
+    : t(
+        "Want to go straight to chat? Pick a contact above the code on your computer and scan again within two minutes.",
+        "想直接聊天？在电脑二维码上方选好联系人，两分钟内重新扫码。",
+      );
   $("scan-guide").hidden = manual.hidden = !!scanned;
   linkButton.hidden = !scanned && !manual.open;
   if (!scanned) linkButton.textContent = t("Link this phone", "连接此设备");
   $("scan-host").textContent = scanned
-    ? t("Only link your own computer at ", "请确认这是你自己的电脑 ") +
+    ? t("Confirm this is your computer\n", "请确认这是你自己的电脑\n") +
       scanned.invitation.gateway
     : "";
 }
@@ -325,7 +335,7 @@ pair.addEventListener("submit", async (event) => {
   const button = pair.querySelector("button");
   if (!deviceReady || button.disabled) return;
   const pending = scanned;
-  const target = scanned?.target;
+  const target = pending?.target;
   if (
     pending?.root &&
     (!pending.invitation.code || Date.now() - pending.scannedAt >= 120000)
@@ -370,10 +380,9 @@ pair.addEventListener("submit", async (event) => {
     });
     displayScan();
     message.textContent = "";
-    bind(await savedBinding());
+    bind(await savedBinding(), !!target);
     if (target) {
-      chooser.value = target;
-      $("recipient").requestSubmit();
+      await selectRecipient(target);
     }
   } catch (error) {
     if (error instanceof ConnectionProblem) {
@@ -390,8 +399,13 @@ pair.addEventListener("submit", async (event) => {
       connectionGuide($("pair-guide"), error, t, !!scanned?.root);
       if (scanned?.root && !error.status) {
         $("root-setup").querySelector("details").open = true;
+        const more = document.createElement("details");
+        const summary = document.createElement("summary");
+        summary.textContent = t("Still unable to connect?", "仍然无法连接？");
+        more.append(summary, ...$("pair-guide").childNodes);
+        $("pair-guide").append(more);
       }
-      if (scanned) {
+      if (scanned && !scanned.root) {
         const hint = document.createElement("p");
         hint.textContent = t(
           "If two minutes have passed, generate a new code on the computer and scan it again.",
@@ -418,10 +432,13 @@ pair.addEventListener("submit", async (event) => {
 pair.querySelector("button").disabled = !deviceReady;
 $("recipient").onsubmit = async (event) => {
   event.preventDefault();
-  const button = event.currentTarget.querySelector("button");
+  await selectRecipient(chooser.value);
+};
+async function selectRecipient(value) {
+  const button = $("recipient").querySelector("button");
   if (button.disabled) return;
   const info = $("recipient-status");
-  const id = chooser.value
+  const id = value
     .trim()
     .match(/^(?:peer\s+([a-f0-9]{32})(?:\s+.*)?|([a-f0-9]{32}))$/i);
   if (!id) {
@@ -441,6 +458,7 @@ $("recipient").onsubmit = async (event) => {
     const peer = await findRecipient((id[1] || id[2]).toLowerCase());
     await openChat(peer);
     chooser.value = "";
+    $("manual-recipient").open = false;
   } catch (error) {
     info.textContent = describe(error);
   } finally {
@@ -450,7 +468,7 @@ $("recipient").onsubmit = async (event) => {
       $("settings").disabled =
         false;
   }
-};
+}
 async function openChat(peer, restore = false) {
   const rows = await replies(peer, false);
   if (!restore) await localPreference("last-recipient", peer);
@@ -766,20 +784,38 @@ for (const action of ["grant-info", "deposit", "pull-mail"]) {
 if (deviceReady)
   try {
     const binding = await savedBinding();
-    if (scan && !binding) {
+    const pending = scan;
+    scan = "";
+    if (!binding && pending) {
       show("link");
-      const pending = scan;
-      scan = "";
       scanned = await scannedInvitation(pending);
       displayScan();
     } else if (binding) {
-      scan = "";
       bind(binding);
       const office = await localPreference("post-office");
       if (office)
         showOffices((await localPreference("office-list")) ?? [office], office);
-      const peer = await localPreference("last-recipient");
-      if (peer) await openChat(peer, true);
+      // A contact selected after initial pairing needs a fresh, single-use
+      // invitation from the same desktop. Never redirect an existing chat
+      // or replace its gateway merely because a URL was opened.
+      const next = pending ? await scannedInvitation(pending) : null;
+      if (next?.target) {
+        const { gateway, account, source } = next.invitation;
+        if (
+          gateway !== binding.gateway ||
+          hex(account) !== hex(binding.certificate.account_ed25519_pub) ||
+          hex(source.ed25519_pub) !== hex(binding.source.ed25519_pub) ||
+          hex(source.x25519_pub) !== hex(binding.source.x25519_pub)
+        )
+          throw Error("Gateway identity changed");
+        show("link");
+        scanned = next;
+        displayScan();
+        linkButton.textContent = t("Open chat", "打开对话");
+      } else {
+        const peer = await localPreference("last-recipient");
+        if (peer) await openChat(peer, true);
+      }
     }
   } catch (error) {
     $(linked ? "recipient-status" : "pair-status").textContent =

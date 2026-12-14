@@ -549,11 +549,12 @@ try {
   );
   httpUnavailable = true;
   await page.locator("#pair button").click();
-  await setup.locator("input").waitFor();
-  await setup.locator("input").fill("XXXXXXXX");
-  await setup.getByText(/Fingerprint mismatch/).waitFor();
-  assert.equal(await setup.locator("a").getAttribute("href"), null);
-  await setup.locator("input").fill(digest.slice(0, 8).toUpperCase());
+  await setup.locator("a").waitFor();
+  assert.equal(await setup.locator("input").count(), 0);
+  assert.equal(
+    (await setup.locator("code").innerText()).replaceAll(" ", "").toLowerCase(),
+    digest,
+  );
   assert.equal(
     await setup.locator("select").inputValue(),
     useWebKit ? "ios" : "android",
@@ -574,9 +575,10 @@ try {
     .getByText(useWebKit ? /CA certificate/ : /Profile Downloaded/)
     .first()
     .waitFor();
-  httpUnavailable = false;
   await setup.locator("button").click();
-  await setup.getByText(/Computer verified.*Tap/).waitFor();
+  await page.locator("#pair button:enabled").waitFor();
+  assert.equal(enrollRequests, countBefore);
+  httpUnavailable = false;
   await page.evaluate(() => {
     const now = Date.now();
     Date.now = () => now + 121000;
@@ -589,7 +591,7 @@ try {
   assert.equal(lanRequests.length, 0);
   requests.length = 0;
   console.log(
-    "Passed managed LAN QR, fingerprint mismatch, local DER download, OS guidance, signed recheck and expiry without enrollment.",
+    "Passed managed LAN QR, tamper rejection, no typing, local DER download, OS guidance, signed recheck and expiry without enrollment.",
   );
   await scanWith("");
   await page.locator("#scan-host:visible").waitFor();
@@ -663,6 +665,35 @@ try {
   await page.getByText("Recipient", { exact: true }).first().waitFor();
   await page.locator("#return").click();
   await capture("choose");
+  assert.ok(await page.locator("#recipient-id").isHidden());
+  const enrolled = enrollRequests;
+  await page.goto("about:blank");
+  await page.goto(
+    qr.replace(encode(source.ed25519_pub), "0".repeat(64)) +
+      "&to=" +
+      recipientId,
+  );
+  await page
+    .locator("#recipient-status")
+    .getByText("Gateway identity changed")
+    .waitFor();
+  assert.equal(enrollRequests, enrolled);
+  await scanWith("&to=" + recipientId);
+  await page.locator("#pair").getByText("Open chat").waitFor();
+  assert.equal(enrollRequests, enrolled);
+  await page.locator("#pair button").click();
+  await page.getByText(/Pairing failed.*declined/).waitFor();
+  const fresh = JSON.parse(await invite());
+  await page.goto("about:blank");
+  await page.goto(qr.replace(code, fresh.code) + "&to=" + recipientId);
+  await page.locator("#pair button").click();
+  await page.locator("#compose:visible").waitFor();
+  assert.equal(enrollRequests, enrolled + 2);
+  await page.locator("#return").click();
+  assert.ok(await page.locator("#recipient-id").isHidden());
+  console.log(
+    "Passed paired phone contact QR, replay rejection and verified chat without device ID entry.",
+  );
   assert.ok(await hint.isHidden());
   assert.ok(
     requests.length > 0 &&
@@ -682,6 +713,8 @@ try {
   async function lookup(id) {
     if (await page.locator("#chat").isVisible())
       await page.locator("#return").click();
+    if (await page.locator("#recipient-id").isHidden())
+      await page.locator("#manual-recipient summary").click();
     await page.locator("#recipient-id").fill(id);
     await page.getByRole("button", { name: "Open chat" }).click();
   }

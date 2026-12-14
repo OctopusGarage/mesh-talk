@@ -289,7 +289,7 @@ ul {
   padding: 0;
   gap: 14px;
 }
-li {
+#reply-list li {
   align-self: flex-start;
   max-width: 82%;
   min-width: 0;
@@ -458,6 +458,7 @@ li:not(.own) small {
   outline-offset: -3px;
 }
 #scan-host {
+  white-space: pre-line;
   overflow-wrap: anywhere;
 }
 #manual summary {
@@ -521,10 +522,6 @@ li:not(.own) small {
   font-size: 0.875rem;
   user-select: text;
 }
-#root-setup input {
-  text-transform: uppercase;
-  letter-spacing: 0.15em;
-}
 #root-setup a {
   justify-content: center;
   border-radius: 12px;
@@ -535,4 +532,24 @@ li:not(.own) small {
 }
 #root-setup details[open] {
   padding-bottom: 12px;
+}
+
+#root-setup ol,
+#scan-guide ol {
+  text-align: start;
+  padding-inline-start: 1.5em;
+  line-height: 1.55;
+}
+#root-setup li + li,
+#scan-guide li + li {
+  margin-top: 10px;
+}
+#root-setup li::marker,
+#scan-guide li::marker {
+  color: var(--accent);
+  font-weight: 600;
+}
+#scan-note {
+  color: var(--muted);
+  font-size: 0.9rem;
 }

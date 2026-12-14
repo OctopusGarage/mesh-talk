@@ -90,22 +90,31 @@
           </svg>
           <h1 data-zh="连接电脑，开始聊天">Link your phone</h1>
           <div id="scan-guide">
-            <p
-              data-zh="在电脑上登录 Mesh Talk，打开「关联设备」→「连接手机」。"
-            >
-              Sign in to Mesh Talk on your computer. Open Link a device → Link a
-              phone.
-            </p>
-            <p
-              data-zh="用手机相机扫码，确认后即可使用同一账号。请勿分享二维码。"
-            >
-              Scan the code with your phone camera to use the same account. Keep
-              the code private.
-            </p>
+            <ol>
+              <li
+                data-zh="电脑登录 Mesh Talk，打开「更多 → 关联设备 → 连接手机」。"
+              >
+                On your computer, sign in and open More → Link a device → Link a
+                phone.
+              </li>
+              <li
+                data-zh="在二维码上方选联系人。使用局域网时，两台设备连同一 Wi-Fi。"
+              >
+                Pick a contact above the code. For a local connection, use the
+                same Wi-Fi.
+              </li>
+              <li
+                data-zh="用相机扫码，点「连接此设备」。二维码仅用一次，两分钟有效，请勿分享。"
+              >
+                Scan with your camera and tap Link this phone. Keep the one-use
+                code private. It expires in two minutes.
+              </li>
+            </ol>
           </div>
         </div>
         <form id="pair">
           <p id="scan-host" hidden></p>
+          <p id="scan-note" hidden></p>
           <div id="gateway-certificate" hidden></div>
           <details id="manual">
             <summary data-zh="改用邀请链接">Use an invitation instead</summary>
@@ -148,27 +157,31 @@
         <p id="connected" data-zh="✓ 已连接电脑">✓ Phone linked</p>
         <h1 data-zh="新对话">New chat</h1>
         <p
-          data-zh="向对方索要 32 位设备 ID，也可粘贴电脑端命令 /peers 列出的一整行。"
+          data-zh="在电脑「更多 → 关联设备 → 连接手机」里选联系人，用相机扫描新码，点「打开对话」。没有联系人时，先在电脑添加对方。"
         >
-          Ask for their 32-character device ID or paste a line from
-          <code>/peers</code> in the desktop terminal.
+          On your computer, open More → Link a device → Link a phone. Pick a
+          contact, scan the new code and tap Open chat. If the list is empty,
+          add a contact on your computer first.
         </p>
-        <form id="recipient">
-          <label for="recipient-id" data-zh="对方的设备 ID"
-            >Recipient device ID</label
-          >
-          <input
-            id="recipient-id"
-            required
-            maxlength="512"
-            autocomplete="off"
-            autocapitalize="off"
-            spellcheck="false"
-            placeholder="Paste device ID or peer line"
-          />
-          <button class="primary" data-zh="打开对话">Open chat</button>
-          <p id="recipient-status" role="status"></p>
-        </form>
+        <details class="help" id="manual-recipient">
+          <summary data-zh="改用设备 ID">Use a device ID instead</summary>
+          <form id="recipient">
+            <label for="recipient-id" data-zh="对方的设备 ID"
+              >Recipient device ID</label
+            >
+            <input
+              id="recipient-id"
+              required
+              maxlength="512"
+              autocomplete="off"
+              autocapitalize="off"
+              spellcheck="false"
+              placeholder="Paste device ID or peer line"
+            />
+            <button class="primary" data-zh="打开对话">Open chat</button>
+          </form>
+        </details>
+        <p id="recipient-status" role="status"></p>
         <button id="recent" hidden>
           <span class="avatar"></span
           ><span

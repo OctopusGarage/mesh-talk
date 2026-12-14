@@ -140,8 +140,8 @@ specific to the browser and site where you linked them.
 
 ### Connect a phone
 
-1. In the configured desktop app, open **Link a device → Link a phone**. Verify your identity. Optionally choose a contact to open that chat after linking. Keep the QR code private.
-2. Scan it with the phone camera. Check that the site and computer address are yours. Tap **Link this phone** within two minutes. If the invitation expires or confirmation is lost, go back on the computer and generate another code.
+1. In the configured desktop app, open **Link a device → Link a phone**. Verify your identity. Pick a contact above the code to open that chat without typing an ID. If there are no contacts, add one on your computer first. Keep the QR code private.
+2. Scan it with the phone camera. Check that the site and computer address are yours. Tap **Link this phone** within two minutes. For another chat on an already linked phone, pick a contact on the same computer, scan a fresh code and tap **Open chat**. Each code can be used once. If the invitation expires or confirmation is lost, go back on the computer and generate another code.
 3. Reopen Mesh Talk in the same browser. For a separate Home Screen installation, install first and open the icon. Choose **Use an invitation instead** and paste the full scanned link there. Clearing site storage removes this phone's local keys.
 
 ### First connection to a built-in LAN gateway
@@ -151,10 +151,10 @@ check that you are on the same Wi-Fi, local network access is allowed, and
 the address matches your computer. A network failure alone cannot diagnose
 a certificate problem.
 
-1. On the phone, expand **First time? Set up the LAN certificate**. Only use a code displayed by your own signed-in computer. Enter the first eight characters of the **root** fingerprint shown there. Compare the entire SHA-256 fingerprint before continuing. Stop on any mismatch.
+1. On the phone, expand **First time? Set up the LAN certificate**. Only use a code displayed by your own signed-in computer. Compare the full **root** SHA-256 fingerprint on both screens. No typing is needed. Stop on any mismatch.
 2. Tap **Download root certificate**. The phone creates `Mesh-Talk-Phone-CA.cer` locally from the QR. A trusted root can affect other sites on the device. Do not install an unexpected certificate.
 3. On iPhone or iPad, open the downloaded file if necessary, then [install the profile](https://support.apple.com/en-us/102400) and [enable trust](https://support.apple.com/en-us/102390) for this root. On Android, search Settings for **Install a certificate**, select **CA certificate** and choose the download. Menu names and browser support vary. You can change the platform shown in the guide.
-4. Return to the same page and tap **Check connection after setup**. This checks the computer signature without enrolling. Tap **Link this phone** to confirm. After two minutes, the computer retains the root fingerprint and hides the code. Choose **Link a phone** again and scan a fresh code. You do not need to reinstall an unchanged certificate.
+4. Return to the same page and tap **Connect after setup**. This verifies the computer and links the phone if the code is still valid. After two minutes, the computer retains the root fingerprint and hides the code. Choose **Link a phone** again and scan a fresh code. You do not need to reinstall an unchanged certificate.
 
 Remove the test root from the device when testing ends. If the browser
 cannot save or open the file, use a trusted transfer from the computer
@@ -246,8 +246,9 @@ The account signing key and desktop login credentials stay on the native node.
 
 ### Send and receive text
 
-Enter the recipient's full 32-character device ID or paste one line from
-`/peers` in **Recipient device ID**. Choose **Open chat**. The computer checks
+Choose a contact on the computer before scanning to open the chat directly.
+For a CLI peer, expand **Use a device ID instead**, paste its 32-character
+device ID or a line from `/peers`, then tap **Open chat**. The computer checks
 its peer records and visibility policy. The phone verifies the signed device
 and account binding. Check the name and account in **Connection details**.
 
