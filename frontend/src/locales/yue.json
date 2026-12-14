@@ -2263,7 +2263,6 @@
     "picker": {
       "library": "相片圖庫…",
       "local": "瀏覽檔案…",
-      "devicePhoto": "用 iPhone 或 iPad 影相",
       "photoFormat": "相片格式",
       "convertPhoto": "將 HEIC 轉做 JPEG",
       "compatible": "將 HEIC 轉做 JPEG，影片轉做 MP4",

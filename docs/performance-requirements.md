@@ -40,7 +40,8 @@ windows separate. Store measurements in PR/CI artifacts, not this guide.
 
 ### Mac media selection
 
-Only opening the picker or changing its filter requests up to 48 recent
+The default file dialog does no Photos work. Only opening the Mac Photos
+library or changing its filter requests up to 48 recent
 assets sorted by capture date. Use four background operations at most per
 sheet and 256-pixel local thumbnails. Cancel queued work on dismissal or
 filter changes. Reject stale results by generation. Keep at most 24 selected

@@ -3204,7 +3204,7 @@
         "guide": "docs/help/topics/send-files.md#take-a-photo",
         "invariants": [
           {
-            "name": "Choosing media never starts a camera or a pairing flow. A disconnected camera waits for explicit retry.",
+            "name": "Choosing media opens filtered files by default. Mac Photos requires a separate action. Neither starts a camera or a pairing flow. A disconnected camera waits for explicit retry.",
             "reference": "docs/help/topics/send-files.md#take-a-photo"
           },
           {

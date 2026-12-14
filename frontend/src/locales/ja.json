@@ -2263,7 +2263,6 @@
     "picker": {
       "library": "写真ライブラリ…",
       "local": "ファイル…",
-      "devicePhoto": "iPhone または iPad で写真を撮る",
       "photoFormat": "写真の形式",
       "convertPhoto": "HEICをJPEGに変換",
       "compatible": "HEICをJPEGに、動画をMP4に変換",

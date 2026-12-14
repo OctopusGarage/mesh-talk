@@ -1269,6 +1269,7 @@ export function ConversationView() {
           allowPlainTransfer={!isPersonal}
           onAttachDirectory={attachments.attachDirectory}
           onImage={attachments.pickMedia}
+          onPhotoLibrary={attachments.pickPhotoLibrary}
           onCamera={attachments.openCamera}
           onVoice={attachments.openVoice}
           onSend={(text, protection) => {

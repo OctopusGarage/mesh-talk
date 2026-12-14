@@ -2263,7 +2263,6 @@
     "picker": {
       "library": "Fototeca…",
       "local": "Arquivos…",
-      "devicePhoto": "Tirar foto com iPhone ou iPad",
       "photoFormat": "Formato da foto",
       "convertPhoto": "Converter HEIC em JPEG",
       "compatible": "Converter HEIC em JPEG e vídeos em MP4",

@@ -96,7 +96,7 @@
           {"name": "Only selected media enters isolated temporary storage. Retired sessions and changed conversations cannot send late results.", "reference": "docs/performance-requirements.md#mac-media-selection"}
         ]
       },
-      "escalation": ["Run the hidden Mac picker fixture. Confirm device photo import waits for Send and never opens a camera stream or starts pairing. Verify a signed Mac build with Photos access allowed and denied, iCloud sync, a large catalog, cancellation, app lock, logout and Live Photo pairs."]
+      "escalation": ["Run the hidden Mac picker fixture. Confirm the picker never opens a camera stream or starts pairing. Verify a signed Mac build with Photos access allowed and denied, iCloud sync, a large catalog, cancellation, app lock, logout and Live Photo pairs."]
     },
     {
       "id": "linux-media-permissions",
