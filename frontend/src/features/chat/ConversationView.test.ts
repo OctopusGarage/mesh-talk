@@ -89,11 +89,6 @@ vi.mock("@/lib/motion", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/motion")>()),
   useMotionOK: () => false,
 }));
-vi.mock("@/lib/platform", () => ({
-  needsCustomWindowControls: () => false,
-  supportsIPhoneMirroring: () => false,
-  supportsIPhoneCamera: () => false,
-}));
 vi.mock("./DiagnosticsDialog", () => ({
   DiagnosticsDialog: () => null,
 }));
