@@ -5,12 +5,12 @@ verification when they affect future work.
 
 ## Acquire Mac chat media only on demand
 
-Keep the [Mac media picker](help/topics/send-files.md#choose-photos-and-videos-on-mac)
-separate from live camera capture. Use the system picker for the Photos library
-and start local Image Capture discovery only after an explicit USB choice.
-A conversation owns the selection until it hands each private staged path
-to the existing outgoing media queue. Do not persist a device index, add a
-background scan or change attachment consent.
+The [Mac media picker](help/topics/send-files.md#choose-photos-and-videos-on-mac)
+opens recent captures from the authorized Mac Photos library. iCloud Photos
+owns cross-device availability. Keep device discovery out of chat. Sort by
+capture date for browsing and preserve click order for sending. Keep system
+selection and local files available without broad library access. A retired
+conversation must release its selection and staged copies.
 
 ## Separate drive access from attachment delivery
 

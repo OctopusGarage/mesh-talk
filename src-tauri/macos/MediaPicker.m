@@ -1,8 +1,6 @@
-// AppKit owns one user-initiated sheet. No device browser exists outside the
-// USB choice.
+// One conversation owns the sheet and its temporary selected copies.
 #import <AVFoundation/AVFoundation.h>
 #import <Cocoa/Cocoa.h>
-#import <ImageCaptureCore/ImageCaptureCore.h>
 #import <ImageIO/ImageIO.h>
 #import <Photos/Photos.h>
 #import <PhotosUI/PhotosUI.h>
@@ -52,30 +50,225 @@ static NSURL *jpeg(NSURL *source) {
   return ok ? url : nil;
 }
 
+static PHFetchOptions *recentOptions(BOOL photos, NSInteger segment) {
+  PHFetchOptions *options = [PHFetchOptions new];
+  options.fetchLimit = 48;
+  options.sortDescriptors =
+      @[ [NSSortDescriptor sortDescriptorWithKey:@"creationDate"
+                                       ascending:NO] ];
+  options.predicate =
+      photos || segment == 2
+          ? [NSPredicate predicateWithFormat:@"mediaType == %d",
+                                             photos ? PHAssetMediaTypeImage
+                                                    : PHAssetMediaTypeVideo]
+          : [NSPredicate
+                predicateWithFormat:@"mediaType == %d OR mediaType == %d",
+                                    PHAssetMediaTypeImage,
+                                    PHAssetMediaTypeVideo];
+  return options;
+}
+
+// Resolve the chat theme once per opening. AppKit takes HSV, the web theme uses
+// HSL.
+static NSColor *themeColor(NSString *value, NSColor *fallback) {
+  double h, s, l;
+  if (!value || sscanf(value.UTF8String, "%lf %lf%% %lf%%", &h, &s, &l) != 3 ||
+      !(h >= 0 && h <= 360 && s >= 0 && s <= 100 && l >= 0 && l <= 100))
+    return fallback;
+  l /= 100;
+  double brightness = l + s / 100 * MIN(l, 1 - l);
+  return [NSColor colorWithHue:h / 360
+                    saturation:brightness ? 2 * (1 - l / brightness) : 0
+                    brightness:brightness
+                         alpha:1];
+}
+@interface MTPickerSurface : NSView
+@property(nonatomic) NSColor *fill;
+@end
+@implementation MTPickerSurface
+- (void)drawRect:(NSRect)dirty {
+  [self.fill setFill];
+  NSRectFill(dirty);
+}
+@end
+
+// A flipped grid keeps index zero at the top left, even for a partial row.
+@interface MTRecentGrid : NSView
+@end
+@implementation MTRecentGrid
+- (BOOL)isFlipped {
+  return YES;
+}
+@end
+
+// Keep native button actions, accessibility and keyboard focus. Draw the
+// enabled action in the conversation accent even on an inactive sheet.
+@interface MTSendButton : NSButton
+@property(nonatomic) NSColor *ink;
+@end
+@implementation MTSendButton
+- (void)drawRect:(NSRect)dirty {
+  if (!self.enabled ||
+      NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast) {
+    [super drawRect:dirty];
+    return;
+  }
+  NSRect rect = NSInsetRect(self.bounds, 4, 2);
+  [[self.bezelColor colorWithAlphaComponent:self.highlighted ? .76 : 1]
+      setFill];
+  [[NSBezierPath bezierPathWithRoundedRect:rect xRadius:8 yRadius:8] fill];
+  NSDictionary *style = @{
+    NSFontAttributeName : self.font,
+    NSForegroundColorAttributeName : self.ink
+  };
+  NSSize size = [self.title sizeWithAttributes:style];
+  [self.title drawAtPoint:NSMakePoint(NSMidX(rect) - size.width / 2,
+                                      NSMidY(rect) - size.height / 2)
+           withAttributes:style];
+}
+@end
+
+@interface MTPhotoTile : NSButton
+@property(nonatomic) NSInteger ordinal;
+@property(nonatomic) BOOL removable, video, hovering;
+@property(nonatomic) NSColor *accent, *ink;
+@property(nonatomic) NSString *duration;
+@end
+@implementation MTPhotoTile
+- (void)mouseEntered:(NSEvent *)event {
+  self.hovering = YES;
+  self.needsDisplay = YES;
+}
+- (void)mouseExited:(NSEvent *)event {
+  self.hovering = NO;
+  self.needsDisplay = YES;
+}
+- (void)drawRect:(NSRect)dirty {
+  NSRect rect = NSInsetRect(self.bounds, 2, 2);
+  NSBezierPath *shape = [NSBezierPath bezierPathWithRoundedRect:rect
+                                                        xRadius:9
+                                                        yRadius:9];
+  [NSGraphicsContext saveGraphicsState];
+  [shape addClip];
+  [NSColor.quaternaryLabelColor setFill];
+  [shape fill];
+  NSSize size = self.image.size;
+  if (!self.enabled && self.image) {
+    [self.image
+        drawInRect:NSMakeRect(NSMidX(rect) - 12, NSMidY(rect) - 10, 24, 20)];
+  } else if (size.width > 0 && size.height > 0) {
+    CGFloat edge = MIN(size.width, size.height);
+    [self.image drawInRect:rect
+                  fromRect:NSMakeRect((size.width - edge) / 2,
+                                      (size.height - edge) / 2, edge, edge)
+                 operation:NSCompositingOperationSourceOver
+                  fraction:self.highlighted ? .68 : 1
+            respectFlipped:YES
+                     hints:nil];
+  }
+  if (self.duration) {
+    NSDictionary *style = @{
+      NSFontAttributeName :
+          [NSFont monospacedDigitSystemFontOfSize:11 weight:NSFontWeightMedium],
+      NSForegroundColorAttributeName : NSColor.whiteColor
+    };
+    CGFloat width = [self.duration sizeWithAttributes:style].width;
+    NSRect chip = NSMakeRect(NSMaxX(rect) - width - 16, NSMaxY(rect) - 24,
+                             width + 10, 18);
+    [[NSColor.blackColor colorWithAlphaComponent:.64] setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:chip xRadius:5 yRadius:5] fill];
+    [self.duration drawAtPoint:NSMakePoint(chip.origin.x + 5, chip.origin.y + 2)
+                withAttributes:style];
+  }
+  [NSGraphicsContext restoreGraphicsState];
+  if (self.removable) {
+    if (self.hovering || self.window.firstResponder == self) {
+      [[NSColor.blackColor colorWithAlphaComponent:.35] setFill];
+      [shape fill];
+      [NSColor.keyboardFocusIndicatorColor setStroke];
+      shape.lineWidth = 2;
+      [shape stroke];
+    }
+    [[NSColor.blackColor colorWithAlphaComponent:.78] setFill];
+    CGFloat x = NSMaxX(rect) - 6;
+    [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(x - 8, 0, 16, 16)] fill];
+    NSBezierPath *cross = [NSBezierPath bezierPath];
+    [cross moveToPoint:NSMakePoint(x - 3, 5)];
+    [cross lineToPoint:NSMakePoint(x + 3, 11)];
+    [cross moveToPoint:NSMakePoint(x + 3, 5)];
+    [cross lineToPoint:NSMakePoint(x - 3, 11)];
+    cross.lineWidth = 1.6;
+    cross.lineCapStyle = NSLineCapStyleRound;
+    [NSColor.whiteColor setStroke];
+    [cross stroke];
+    if (self.video) {
+      [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(3, 20, 15, 15)] fill];
+      NSBezierPath *play = [NSBezierPath bezierPath];
+      [play moveToPoint:NSMakePoint(9, 24)];
+      [play lineToPoint:NSMakePoint(15, 27.5)];
+      [play lineToPoint:NSMakePoint(9, 31)];
+      [play closePath];
+      [NSColor.whiteColor setFill];
+      [play fill];
+    }
+  }
+  if (self.ordinal) {
+    [self.accent setStroke];
+    shape.lineWidth = 3;
+    [shape stroke];
+    NSRect badge = NSMakeRect(NSMaxX(rect) - 28, NSMinY(rect) + 6, 22, 22);
+    NSBezierPath *circle = [NSBezierPath bezierPathWithOvalInRect:badge];
+    [self.accent setFill];
+    [circle fill];
+    [NSColor.whiteColor setStroke];
+    circle.lineWidth = 1.5;
+    [circle stroke];
+    NSString *number = @(self.ordinal).stringValue;
+    NSDictionary *style = @{
+      NSFontAttributeName : [NSFont systemFontOfSize:12
+                                              weight:NSFontWeightSemibold],
+      NSForegroundColorAttributeName : self.ink
+    };
+    NSSize text = [number sizeWithAttributes:style];
+    [number drawAtPoint:NSMakePoint(NSMidX(badge) - text.width / 2,
+                                    NSMidY(badge) - text.height / 2)
+         withAttributes:style];
+  }
+}
+- (void)drawFocusRingMask {
+  [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 2, 2)
+                                   xRadius:9
+                                   yRadius:9] fill];
+}
+- (NSRect)focusRingMaskBounds {
+  return self.bounds;
+}
+@end
+
 API_AVAILABLE(macos(10.15))
 @interface MTMediaPicker
-    : NSObject <ICDeviceBrowserDelegate, ICCameraDeviceDelegate,
-                NSTableViewDataSource, NSTableViewDelegate, NSWindowDelegate,
-                PHPickerViewControllerDelegate>
+    : NSObject <NSWindowDelegate, PHPickerViewControllerDelegate>
 @property(nonatomic) NSWindow *parent;
 @property(nonatomic) NSPanel *sheet;
 @property(nonatomic) NSDictionary *labels;
 @property(nonatomic) NSString *identifier;
 @property(nonatomic) NSURL *root;
-@property(nonatomic) BOOL imagesOnly, catalogReady;
-@property(nonatomic) NSButton *compatible, *motion, *send;
+@property(nonatomic) BOOL imagesOnly;
+@property(nonatomic) NSMenuItem *compatible, *motion;
+@property(nonatomic) NSButton *send, *cancelButton, *localButton,
+    *libraryButton;
 @property(nonatomic) NSTextField *status;
-@property(nonatomic) ICDeviceBrowser *browser;
-@property(nonatomic) ICCameraDevice *phone;
-@property(nonatomic) NSTableView *table;
 @property(nonatomic) NSSegmentedControl *filter;
-@property(nonatomic) NSImageView *preview;
-@property(nonatomic) NSArray<ICCameraFile *> *items;
-@property(nonatomic) NSCache *thumbs;
-@property(nonatomic) NSMutableSet *pending;
+@property(nonatomic) NSScrollView *scroll, *strip;
+@property(nonatomic) NSMutableArray<NSImage *> *selectedImages;
+@property(nonatomic) NSOperationQueue *loader;
+@property(nonatomic) NSMutableArray<PHAsset *> *selection;
+@property(nonatomic) NSArray<PHAsset *> *assets;
+@property(nonatomic) NSUInteger generation;
 @property(nonatomic) NSMutableArray *queue;
 @property(nonatomic) NSMutableArray *files;
 @property(nonatomic) NSProgress *progress;
+@property(nonatomic) PHAssetResourceDataRequestID resourceRequest;
 @property(nonatomic) AVAssetExportSession *exporter;
 @property(nonatomic) unsigned long long bytes;
 @property(nonatomic) Reply reply;
@@ -83,35 +276,34 @@ API_AVAILABLE(macos(10.15))
 @end
 
 static MTMediaPicker *active API_AVAILABLE(macos(10.15));
-
 @implementation MTMediaPicker
-- (NSButton *)button:(NSString *)key action:(SEL)action frame:(NSRect)frame {
-  NSButton *b = [NSButton buttonWithTitle:self.labels[key] ?: key
-                                   target:self
-                                   action:action];
-  b.frame = frame;
-  [self.sheet.contentView addSubview:b];
-  return b;
+- (void)retireGrid {
+  self.generation++;
+  [self.loader cancelAllOperations];
+  self.assets = nil;
+  self.selection = nil;
+  self.selectedImages = nil;
+  self.strip = nil;
+  self.scroll.documentView = nil;
+  self.scroll = nil;
 }
 - (void)finish:(NSString *)result {
   if (!self.reply)
     return;
   Reply callback = self.reply;
   self.reply = NULL;
+  if (self.resourceRequest != PHInvalidAssetResourceDataRequestID) {
+    [PHAssetResourceManager.defaultManager
+        cancelDataRequest:self.resourceRequest];
+    self.resourceRequest = PHInvalidAssetResourceDataRequestID;
+  }
   [self.progress cancel];
   self.progress = nil;
   [self.exporter cancelExport];
   self.exporter = nil;
   self.queue = nil;
-  self.items = nil;
-  [self.thumbs removeAllObjects];
+  [self retireGrid];
   [NSNotificationCenter.defaultCenter removeObserver:self];
-  self.browser.delegate = nil;
-  self.phone.delegate = nil;
-  [self.phone requestCloseSession];
-  [self.browser stop];
-  self.table.delegate = nil;
-  self.table.dataSource = nil;
   [self.parent endSheet:self.sheet];
   [self.sheet orderOut:nil];
   void *context = self.context;
@@ -131,63 +323,485 @@ static MTMediaPicker *active API_AVAILABLE(macos(10.15));
 - (void)local:(id)sender {
   [self finish:@"null"];
 }
+
+- (NSButton *)button:(NSString *)key action:(SEL)action {
+  BOOL primary = [key isEqual:@"send"];
+  Class buttonClass = primary ? MTSendButton.class : NSButton.class;
+  NSButton *button = [buttonClass buttonWithTitle:self.labels[key]
+                                           target:self
+                                           action:action];
+  if (primary) {
+    ((MTSendButton *)button).ink =
+        themeColor(self.labels[@"ink"], NSColor.whiteColor);
+    button.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
+  }
+  [button sizeToFit];
+  [self.sheet.contentView addSubview:button];
+  return button;
+}
 - (void)page:(CGFloat)width height:(CGFloat)height {
   self.sheet.contentViewController = nil;
-  self.sheet.contentView =
-      [[NSView alloc] initWithFrame:NSMakeRect(0, 0, width, height)];
+  MTPickerSurface *surface =
+      [[MTPickerSurface alloc] initWithFrame:NSMakeRect(0, 0, width, height)];
+  surface.fill =
+      themeColor(self.labels[@"surface"], NSColor.windowBackgroundColor);
+  self.sheet.contentView = surface;
   [self.sheet setContentSize:NSMakeSize(width, height)];
-  NSButton *cancel = [self button:@"cancel"
-                           action:@selector(cancel:)
-                            frame:NSMakeRect(12, 12, 125, 34)];
+  NSButton *cancel = [self button:@"cancel" action:@selector(cancel:)];
+  self.cancelButton = cancel;
   cancel.keyEquivalent = @"\e";
-  self.status = [NSTextField wrappingLabelWithString:@""];
-  self.status.frame = NSMakeRect(20, height - 62, width - 40, 48);
+  [cancel setFrameOrigin:NSMakePoint(14, 12)];
+  self.status = [NSTextField labelWithString:@""];
+  self.status.alignment = NSTextAlignmentCenter;
+  self.status.textColor = NSColor.secondaryLabelColor;
+  self.status.font = [NSFont systemFontOfSize:13 weight:NSFontWeightMedium];
+  self.status.frame = NSMakeRect(12, height - 46, width - 24, 22);
   [self.sheet.contentView addSubview:self.status];
 }
 - (void)show {
   self.sheet = [[NSPanel alloc]
-      initWithContentRect:NSMakeRect(0, 0, 460, 300)
+      initWithContentRect:NSMakeRect(0, 0, 460, 130)
                 styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
                   backing:NSBackingStoreBuffered
                     defer:NO];
   self.sheet.delegate = self;
+  self.sheet.appearance =
+      [NSAppearance appearanceNamed:[self.labels[@"appearance"] isEqual:@"dark"]
+                                        ? NSAppearanceNameDarkAqua
+                                        : NSAppearanceNameAqua];
   self.sheet.title = self.labels[@"title"];
   self.files = [NSMutableArray array];
-  [self page:460 height:300];
-  [self button:@"library"
-        action:@selector(library:)
-         frame:NSMakeRect(30, 240, 400, 38)]
-      .enabled = [self hasLibrary];
-  [self button:@"phone"
-        action:@selector(usb:)
-         frame:NSMakeRect(30, 195, 400, 38)];
-  [self button:@"local"
-        action:@selector(local:)
-         frame:NSMakeRect(30, 150, 400, 38)];
-  self.compatible = [NSButton checkboxWithTitle:self.labels[@"compatible"]
-                                         target:nil
-                                         action:nil];
-  self.compatible.frame = NSMakeRect(40, 105, 395, 30);
-  [self.sheet.contentView addSubview:self.compatible];
-  self.motion = [NSButton checkboxWithTitle:self.labels[@"motion"]
-                                     target:nil
-                                     action:nil];
-  self.motion.frame = NSMakeRect(40, 72, 395, 30);
-  if (!self.imagesOnly)
-    [self.sheet.contentView addSubview:self.motion];
+  self.loader = [NSOperationQueue new];
+  self.loader.maxConcurrentOperationCount = 4;
+  self.loader.qualityOfService = NSQualityOfServiceUserInitiated;
   [NSNotificationCenter.defaultCenter addObserver:self
                                          selector:@selector(cancel:)
                                              name:NSWindowWillCloseNotification
                                            object:self.parent];
+  [self showRecents];
   [self.parent beginSheet:self.sheet completionHandler:nil];
 }
-- (BOOL)hasLibrary {
-  if (@available(macOS 13, *))
-    return YES;
-  return NO;
+- (void)showRecents {
+  CGFloat width = MIN(696, MAX(490, self.parent.frame.size.width - 32));
+  CGFloat height = MIN(536, MAX(330, self.parent.frame.size.height - 90));
+  [self page:width height:height];
+  self.selection = [NSMutableArray array];
+  self.selectedImages = [NSMutableArray array];
+  self.strip = [NSScrollView new];
+  self.strip.drawsBackground = NO;
+  self.strip.horizontalScrollElasticity = NSScrollElasticityAllowed;
+  [self.sheet.contentView addSubview:self.strip];
+  self.status.stringValue = self.labels[@"recent"];
+  self.status.textColor = NSColor.labelColor;
+  self.status.font = [NSFont systemFontOfSize:16 weight:NSFontWeightSemibold];
+  self.status.alignment = NSTextAlignmentLeft;
+  self.status.frame = NSMakeRect(20, height - 40, width - 40, 23);
+  if (!self.imagesOnly) {
+    self.filter = [NSSegmentedControl
+        segmentedControlWithLabels:@[
+          self.labels[@"all"], self.labels[@"photos"], self.labels[@"videos"]
+        ]
+                      trackingMode:NSSegmentSwitchTrackingSelectOne
+                            target:self
+                            action:@selector(reload:)];
+    self.filter.selectedSegment = 0;
+    [self.filter sizeToFit];
+    [self.filter
+        setFrameOrigin:NSMakePoint((width - self.filter.frame.size.width) / 2,
+                                   height - 42)];
+    [self.sheet.contentView addSubview:self.filter];
+    self.status.frame = NSMakeRect(20, height - 40,
+                                   MAX(0, self.filter.frame.origin.x - 28), 23);
+    self.status.lineBreakMode = NSLineBreakByTruncatingTail;
+  }
+  NSPopUpButton *menu = [[NSPopUpButton alloc]
+      initWithFrame:NSMakeRect(width - 60, height - 44, 44, 30)
+          pullsDown:YES];
+  NSString *options = self.labels[@"options"];
+  menu.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
+  [(NSPopUpButtonCell *)menu.cell setArrowPosition:NSPopUpNoArrow];
+  CGFloat headerEnd = NSMaxX(self.filter.frame);
+  if (self.imagesOnly) {
+    NSTextField *hint = [NSTextField labelWithString:self.labels[@"single"]];
+    hint.textColor = NSColor.secondaryLabelColor;
+    hint.font = [NSFont systemFontOfSize:12];
+    [hint sizeToFit];
+    CGFloat left = (width - hint.frame.size.width) / 2;
+    [hint setFrameOrigin:NSMakePoint(left, height - 36)];
+    self.status.frame = NSMakeRect(20, height - 40, left - 28, 23);
+    [self.sheet.contentView addSubview:hint];
+    headerEnd = NSMaxX(hint.frame);
+  }
+  CGFloat available = width - 24 - headerEnd;
+  CGFloat labelWidth =
+      ceil([options sizeWithAttributes:@{NSFontAttributeName : menu.font}]
+               .width) +
+      42;
+  BOOL compact = labelWidth > available;
+  [menu addItemWithTitle:compact ? @"" : options];
+  if (@available(macOS 11, *)) {
+    menu.itemArray.firstObject.image =
+        [NSImage imageWithSystemSymbolName:@"slider.horizontal.3"
+                  accessibilityDescription:options];
+  }
+  CGFloat menuWidth = compact ? 36 : labelWidth;
+  menu.frame = NSMakeRect(width - 14 - menuWidth, height - 44, menuWidth, 30);
+  [menu setAccessibilityLabel:self.labels[@"options"]];
+  menu.toolTip = self.labels[@"options"];
+  menu.bordered = NO;
+
+  self.compatible = [menu.menu addItemWithTitle:self.labels[@"compatible"]
+                                         action:@selector(toggle:)
+                                  keyEquivalent:@""];
+  self.compatible.target = self;
+  if (!self.imagesOnly) {
+    self.motion = [menu.menu addItemWithTitle:self.labels[@"motion"]
+                                       action:@selector(toggle:)
+                                keyEquivalent:@""];
+    self.motion.target = self;
+  }
+  [self.sheet.contentView addSubview:menu];
+  self.scroll = [[NSScrollView alloc]
+      initWithFrame:NSMakeRect(14, 58, width - 28, height - 116)];
+  self.scroll.drawsBackground = NO;
+  self.scroll.hasVerticalScroller = YES;
+  [self.sheet.contentView addSubview:self.scroll];
+  self.send = [self button:@"send" action:@selector(sendSelection:)];
+  self.send.bezelColor =
+      themeColor(self.labels[@"accent"], NSColor.controlAccentColor);
+  self.send.keyEquivalent = @"\r";
+  self.localButton = [self button:@"local" action:@selector(local:)];
+  self.localButton.bordered = NO;
+  [self.localButton sizeToFit];
+  NSButton *cancel = self.cancelButton;
+  [self.localButton setFrameOrigin:NSMakePoint(NSMaxX(cancel.frame) + 8, 17)];
+  if (@available(macOS 13, *)) {
+    self.libraryButton = [self button:@"library" action:@selector(library:)];
+    self.libraryButton.bordered = NO;
+    [self.libraryButton sizeToFit];
+    [self.libraryButton
+        setFrameOrigin:NSMakePoint(NSMaxX(self.localButton.frame) + 14, 17)];
+  }
+  [self updateSelection];
+  [self reload:nil];
+}
+- (NSUInteger)limit {
+  return self.imagesOnly ? 1 : (self.motion.state ? 12 : 24);
+}
+- (void)toggle:(NSMenuItem *)item {
+  if (item == self.motion && !item.state && self.selection.count > 12) {
+    NSBeep();
+    return;
+  }
+  item.state = item.state ? NSControlStateValueOff : NSControlStateValueOn;
+}
+- (void)updateSelection {
+  NSUInteger count = self.selection.count;
+  self.send.title =
+      count ? [NSString stringWithFormat:@"%@ (%lu)", self.labels[@"send"],
+                                         (unsigned long)count]
+            : self.labels[@"send"];
+  [self.send sizeToFit];
+  [self.send
+      setFrameOrigin:NSMakePoint(self.sheet.contentView.bounds.size.width -
+                                     self.send.frame.size.width - 14,
+                                 12)];
+  self.send.enabled = count > 0;
+  self.localButton.hidden = self.libraryButton.hidden = count > 0;
+  self.strip.hidden = !count;
+  if (count) {
+    CGFloat left = NSMaxX(self.cancelButton.frame) + 10;
+    self.strip.frame =
+        NSMakeRect(left, 10, NSMinX(self.send.frame) - left - 10, 38);
+    MTRecentGrid *row =
+        [[MTRecentGrid alloc] initWithFrame:NSMakeRect(0, 0, count * 40, 38)];
+    self.strip.documentView = row;
+    for (NSUInteger i = 0; i < count; i++) {
+      MTPhotoTile *item =
+          [[MTPhotoTile alloc] initWithFrame:NSMakeRect(i * 40, 0, 38, 38)];
+      item.bordered = NO;
+      item.tag = i;
+      item.removable = YES;
+      [item addTrackingArea:[[NSTrackingArea alloc]
+                                initWithRect:NSZeroRect
+                                     options:NSTrackingMouseEnteredAndExited |
+                                             NSTrackingActiveInKeyWindow |
+                                             NSTrackingInVisibleRect
+                                       owner:item
+                                    userInfo:nil]];
+      item.video = self.selection[i].mediaType == PHAssetMediaTypeVideo;
+      item.target = self;
+      item.action = @selector(removeSelected:);
+      item.image = self.selectedImages[i];
+      item.toolTip = [NSString
+          stringWithFormat:@"%@ · %@ · %lu", self.labels[@"remove"],
+                           self.labels[item.video ? @"videos" : @"photos"],
+                           (unsigned long)i + 1];
+      [item setAccessibilityLabel:item.toolTip];
+      item.toolTip = [item.toolTip
+          stringByAppendingFormat:@"\n%@", self.labels[@"clearHint"]];
+      [item setAccessibilityHelp:self.labels[@"clearHint"]];
+      [row addSubview:item];
+    }
+    [row scrollRectToVisible:row.subviews.lastObject.frame];
+  }
+  for (MTPhotoTile *tile in [self.scroll.documentView subviews]) {
+    if (![tile isKindOfClass:MTPhotoTile.class])
+      continue;
+    NSUInteger index = [self.selection indexOfObject:self.assets[tile.tag]];
+    tile.ordinal = index == NSNotFound ? 0 : index + 1;
+    [tile setAccessibilityValue:@(tile.ordinal)];
+    tile.needsDisplay = YES;
+  }
+}
+- (void)removeAtIndex:(NSUInteger)index {
+  [self.selection removeObjectAtIndex:index];
+  [self.selectedImages removeObjectAtIndex:index];
+  [self updateSelection];
+}
+- (void)removeSelected:(MTPhotoTile *)tile {
+  if (tile.superview == self.strip.documentView &&
+      (NSUInteger)tile.tag < self.selection.count) {
+    BOOL focused = self.sheet.firstResponder == tile;
+    [self removeAtIndex:tile.tag];
+    if (focused) {
+      NSView *next =
+          self.selection.count
+              ? [self.strip.documentView subviews]
+                    [MIN((NSUInteger)tile.tag, self.selection.count - 1)]
+              : self.localButton;
+      [next scrollRectToVisible:next.bounds];
+      [self.sheet makeFirstResponder:next];
+    }
+  }
+}
+- (void)selectTile:(MTPhotoTile *)tile {
+  if (tile.superview != self.scroll.documentView || !tile.enabled ||
+      !tile.image)
+    return;
+  PHAsset *asset = self.assets[tile.tag];
+  NSUInteger index = [self.selection indexOfObject:asset];
+  if (index != NSNotFound) {
+    [self removeAtIndex:index];
+    return;
+  }
+  if (self.imagesOnly) {
+    [self.selection removeAllObjects];
+    [self.selectedImages removeAllObjects];
+  }
+  if (self.selection.count >= self.limit) {
+    NSBeep();
+    return;
+  }
+  [self.selection addObject:asset];
+  [self.selectedImages addObject:tile.image];
+  [self updateSelection];
+}
+- (void)message:(NSString *)key {
+  NSTextField *label = [NSTextField wrappingLabelWithString:self.labels[key]];
+  label.textColor = NSColor.secondaryLabelColor;
+  label.alignment = NSTextAlignmentCenter;
+  NSSize size = self.scroll.contentSize;
+  label.frame = NSMakeRect(20, size.height / 2 - 24, size.width - 40, 48);
+  [self.scroll.documentView addSubview:label];
+}
+- (NSUInteger)resetGrid {
+  NSUInteger generation = ++self.generation;
+  [self.loader cancelAllOperations];
+  self.scroll.documentView = [[MTRecentGrid alloc]
+      initWithFrame:(NSRect){NSZeroPoint, self.scroll.contentSize}];
+  return generation;
+}
+- (void)reload:(id)sender {
+  NSUInteger generation = [self resetGrid];
+  NSInteger segment = self.filter.selectedSegment;
+  BOOL photos = self.imagesOnly || segment == 1;
+  __weak MTMediaPicker *weak = self;
+  void (^load)(PHAuthorizationStatus) = ^(PHAuthorizationStatus status) {
+    MTMediaPicker *owner = weak;
+    if (!owner.reply || generation != owner.generation)
+      return;
+    if (status != PHAuthorizationStatusAuthorized &&
+        status != PHAuthorizationStatusLimited) {
+      owner.filter.enabled = NO;
+      [owner message:@"restricted"];
+      return;
+    }
+    [owner message:@"loading"];
+    [owner.loader addOperationWithBlock:^{
+      PHFetchOptions *options = recentOptions(photos, segment);
+      PHFetchResult *result = [PHAsset fetchAssetsWithOptions:options];
+      NSArray *assets = [result
+          objectsAtIndexes:[NSIndexSet
+                               indexSetWithIndexesInRange:NSMakeRange(
+                                                              0,
+                                                              result.count)]];
+      dispatch_async(dispatch_get_main_queue(), ^{
+        MTMediaPicker *picker = weak;
+        if (picker.reply && generation == picker.generation)
+          [picker render:assets];
+      });
+    }];
+  };
+  if (@available(macOS 11, *)) {
+    PHAuthorizationStatus status = [PHPhotoLibrary
+        authorizationStatusForAccessLevel:PHAccessLevelReadWrite];
+    if (status == PHAuthorizationStatusNotDetermined) {
+      [self message:@"loading"];
+      self.filter.enabled = NO;
+      [PHPhotoLibrary
+          requestAuthorizationForAccessLevel:PHAccessLevelReadWrite
+                                     handler:^(PHAuthorizationStatus granted) {
+                                       dispatch_async(
+                                           dispatch_get_main_queue(), ^{
+                                             if (generation != weak.generation)
+                                               return;
+                                             weak.filter.enabled = YES;
+                                             [weak.scroll.documentView
+                                                 setSubviews:@[]];
+                                             load(granted);
+                                           });
+                                     }];
+    } else
+      load(status);
+  }
+}
+- (void)applyThumbnail:(NSImage *)image
+                  tile:(MTPhotoTile *)target
+            generation:(NSUInteger)generation {
+  if (!target || generation != self.generation ||
+      target.superview != self.scroll.documentView)
+    return;
+  if (image) {
+    target.image = image;
+    target.enabled = YES;
+    if (target.window.isVisible &&
+        NSIntersectsRect(target.visibleRect, target.bounds) &&
+        !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+      target.alphaValue = 0.6;
+      [NSAnimationContext
+          runAnimationGroup:^(NSAnimationContext *context) {
+            context.duration = 0.14;
+            target.animator.alphaValue = 1;
+          }
+          completionHandler:nil];
+    }
+  } else {
+    target.enabled = NO;
+    target.toolTip = self.labels[@"cloud"];
+    if (@available(macOS 11, *))
+      target.image = [NSImage imageWithSystemSymbolName:@"icloud.and.arrow.down"
+                               accessibilityDescription:target.toolTip];
+  }
+  target.needsDisplay = YES;
+}
+- (void)render:(NSArray<PHAsset *> *)assets {
+  self.assets = assets;
+  CGFloat width = self.scroll.contentSize.width;
+  NSInteger columns = width >= 620 ? 6 : 5;
+  CGFloat step = floor(width / columns);
+  NSInteger rows = (assets.count + columns - 1) / columns;
+  MTRecentGrid *grid = [[MTRecentGrid alloc]
+      initWithFrame:NSMakeRect(
+                        0, 0, width,
+                        MAX(rows * step, self.scroll.contentSize.height))];
+  self.scroll.documentView = grid;
+  [grid scrollPoint:NSZeroPoint];
+  if (!assets.count) {
+    [self message:@"empty"];
+    return;
+  }
+  NSUInteger generation = self.generation;
+  [assets enumerateObjectsUsingBlock:^(PHAsset *asset, NSUInteger index,
+                                       BOOL *stop) {
+    (void)stop;
+    MTPhotoTile *tile = [[MTPhotoTile alloc]
+        initWithFrame:NSMakeRect(index % columns * step, index / columns * step,
+                                 step, step)];
+    tile.tag = index;
+    tile.accent =
+        themeColor(self.labels[@"accent"], NSColor.controlAccentColor);
+    tile.ink = themeColor(self.labels[@"ink"], NSColor.whiteColor);
+    tile.bordered = NO;
+    tile.enabled = NO;
+    tile.title = @"";
+    tile.target = self;
+    tile.action = @selector(selectTile:);
+    BOOL video = asset.mediaType == PHAssetMediaTypeVideo;
+    NSString *date =
+        asset.creationDate
+            ? [NSDateFormatter
+                  localizedStringFromDate:asset.creationDate
+                                dateStyle:NSDateFormatterMediumStyle
+                                timeStyle:NSDateFormatterShortStyle]
+            : @"";
+    tile.toolTip = date;
+    [tile setAccessibilityLabel:
+              [NSString
+                  stringWithFormat:@"%@ %@",
+                                   self.labels[video ? @"videos" : @"photos"],
+                                   date]];
+    if (video) {
+      NSInteger seconds = lround(asset.duration);
+      tile.duration =
+          [NSString stringWithFormat:@"▶ %ld:%02ld", (long)(seconds / 60),
+                                     (long)(seconds % 60)];
+    }
+    [grid addSubview:tile];
+    __weak MTPhotoTile *weakTile = tile;
+    __weak MTMediaPicker *weak = self;
+    [self.loader addOperationWithBlock:^{
+      PHImageRequestOptions *options = [PHImageRequestOptions new];
+      options.synchronous = YES;
+      options.networkAccessAllowed = NO;
+      options.resizeMode = PHImageRequestOptionsResizeModeExact;
+      [PHImageManager.defaultManager
+          requestImageForAsset:asset
+                    targetSize:CGSizeMake(256, 256)
+                   contentMode:PHImageContentModeAspectFill
+                       options:options
+                 resultHandler:^(NSImage *image, NSDictionary *info) {
+                   (void)info;
+                   dispatch_async(dispatch_get_main_queue(), ^{
+                     [weak applyThumbnail:image
+                                     tile:weakTile
+                               generation:generation];
+                   });
+                 }];
+    }];
+  }];
+  [self updateSelection];
+}
+- (void)sendSelection:(id)sender {
+  if (!self.selection.count || !self.reply)
+    return;
+  self.queue = [NSMutableArray array];
+  for (PHAsset *asset in self.selection) {
+    BOOL video = asset.mediaType == PHAssetMediaTypeVideo;
+    PHAssetResource *still = nil, *clip = nil;
+    for (PHAssetResource *r in [PHAssetResource assetResourcesForAsset:asset]) {
+      if (r.type == (video ? PHAssetResourceTypeFullSizeVideo
+                           : PHAssetResourceTypeFullSizePhoto) ||
+          (!still && r.type == (video ? PHAssetResourceTypeVideo
+                                      : PHAssetResourceTypePhoto)))
+        still = r;
+      if (r.type == PHAssetResourceTypeFullSizePairedVideo ||
+          (!clip && r.type == PHAssetResourceTypePairedVideo))
+        clip = r;
+    }
+    if (!still) {
+      [self fail];
+      return;
+    }
+    [self.queue addObject:still];
+    if (self.motion.state && clip)
+      [self.queue addObject:clip];
+  }
+  [self beginImport];
 }
 - (void)library:(id)sender {
   if (@available(macOS 13, *)) {
+    [self retireGrid];
     PHPickerConfiguration *config = [PHPickerConfiguration new];
     config.filter =
         self.imagesOnly
@@ -226,9 +840,11 @@ static MTMediaPicker *active API_AVAILABLE(macos(10.15));
   self.status.stringValue =
       [NSString stringWithFormat:@"%@   ·   %lu", self.labels[@"library"],
                                  (unsigned long)self.queue.count];
-  [self button:@"send"
-        action:@selector(confirmLibrary:)
-         frame:NSMakeRect(295, 12, 150, 34)];
+  self.send = [self button:@"send" action:@selector(confirmLibrary:)];
+  [self.send setFrameOrigin:NSMakePoint(444 - self.send.frame.size.width, 12)];
+  self.send.bezelColor =
+      themeColor(self.labels[@"accent"], NSColor.controlAccentColor);
+  self.send.keyEquivalent = @"\r";
 }
 - (void)confirmLibrary:(id)sender {
   [self beginImport];
@@ -242,9 +858,13 @@ static MTMediaPicker *active API_AVAILABLE(macos(10.15));
   }
   [self page:460 height:140];
   self.status.stringValue = self.labels[@"importing"];
-  [self.thumbs removeAllObjects];
-  self.items = nil;
-  self.preview.image = nil;
+  [self retireGrid];
+  NSProgressIndicator *spinner =
+      [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(220, 62, 20, 20)];
+  spinner.style = NSProgressIndicatorStyleSpinning;
+  spinner.controlSize = NSControlSizeSmall;
+  [self.sheet.contentView addSubview:spinner];
+  [spinner startAnimation:nil];
   [self next];
 }
 - (NSURL *)destination:(NSString *)ext {
@@ -265,32 +885,12 @@ static MTMediaPicker *active API_AVAILABLE(macos(10.15));
                                        encoding:NSUTF8StringEncoding]];
     return;
   }
+  self.status.stringValue = [NSString
+      stringWithFormat:@"%@  %lu / %lu", self.labels[@"importing"],
+                       (unsigned long)self.files.count + 1,
+                       (unsigned long)(self.files.count + self.queue.count)];
   id item = self.queue.firstObject;
   [self.queue removeObjectAtIndex:0];
-  if ([item isKindOfClass:ICCameraFile.class]) {
-    ICCameraFile *file = item;
-    if (file.fileSize <= 0 ||
-        (unsigned long long)file.fileSize > budget - self.bytes) {
-      [self fail];
-      return;
-    }
-    NSURL *url = [self destination:file.name.pathExtension.lowercaseString];
-    self.progress =
-        [file requestDownloadWithOptions:@{
-          ICDownloadsDirectoryURL : self.root,
-          ICSaveAsFilename : url.lastPathComponent,
-          ICDeleteAfterSuccessfulDownload : @NO,
-          ICOverwrite : @NO,
-          ICDownloadSidecarFiles : @NO
-        }
-                              completion:^(NSString *name, NSError *error) {
-                                (void)name;
-                                dispatch_async(dispatch_get_main_queue(), ^{
-                                  [self imported:error ? nil : url];
-                                });
-                              }];
-    return;
-  }
   if ([item isKindOfClass:PHAssetResource.class]) {
     PHAssetResource *resource = item;
     NSURL *url = [self
@@ -298,15 +898,50 @@ static MTMediaPicker *active API_AVAILABLE(macos(10.15));
     PHAssetResourceRequestOptions *options =
         [PHAssetResourceRequestOptions new];
     options.networkAccessAllowed = YES;
-    [PHAssetResourceManager.defaultManager
-        writeDataForAssetResource:resource
-                           toFile:url
-                          options:options
-                completionHandler:^(NSError *error) {
-                  dispatch_async(dispatch_get_main_queue(), ^{
-                    [self imported:error ? nil : url];
-                  });
-                }];
+    if (!photo(url.lastPathComponent) &&
+        (self.imagesOnly || !movie(url.lastPathComponent))) {
+      [self fail];
+      return;
+    }
+    // PhotoKit serializes the data and completion callbacks. Never enqueue a
+    // whole movie on the main queue or let an over-budget cloud item fill disk.
+    __block unsigned long long remaining = budget - self.bytes;
+    __block BOOL failed = NO;
+    NSOutputStream *stream = [NSOutputStream outputStreamWithURL:url append:NO];
+    self.resourceRequest = [PHAssetResourceManager.defaultManager
+        requestDataForAssetResource:resource
+        options:options
+        dataReceivedHandler:^(NSData *data) {
+          if (failed)
+            return;
+          if (stream.streamStatus == NSStreamStatusNotOpen)
+            [stream open];
+          NSUInteger offset = 0;
+          while (offset < data.length) {
+            NSUInteger length = data.length - offset;
+            NSInteger written =
+                length > remaining
+                    ? -1
+                    : [stream write:(const uint8_t *)data.bytes + offset
+                          maxLength:length];
+            if (written <= 0) {
+              failed = YES;
+              dispatch_async(dispatch_get_main_queue(), ^{
+                [self fail];
+              });
+              return;
+            }
+            remaining -= written;
+            offset += written;
+          }
+        }
+        completionHandler:^(NSError *error) {
+          [stream close];
+          dispatch_async(dispatch_get_main_queue(), ^{
+            self.resourceRequest = PHInvalidAssetResourceDataRequestID;
+            [self imported:error || failed ? nil : url];
+          });
+        }];
     return;
   }
   NSItemProvider *provider = item;
@@ -424,260 +1059,11 @@ static MTMediaPicker *active API_AVAILABLE(macos(10.15));
   [self next];
 }
 
-// Only the visible rows and the current preview request thumbnails.
-- (void)usb:(id)sender {
-  [self page:680 height:460];
-  self.status.stringValue = self.labels[@"connect"];
-  self.filter = [NSSegmentedControl
-      segmentedControlWithLabels:@[
-        self.labels[@"all"], self.labels[@"photos"], self.labels[@"videos"]
-      ]
-                    trackingMode:NSSegmentSwitchTrackingSelectOne
-                          target:self
-                          action:@selector(reload:)];
-  self.filter.frame = NSMakeRect(16, 360, 360, 32);
-  self.filter.selectedSegment = self.imagesOnly ? 1 : 0;
-  self.filter.enabled = !self.imagesOnly;
-  [self.sheet.contentView addSubview:self.filter];
-  NSScrollView *scroll =
-      [[NSScrollView alloc] initWithFrame:NSMakeRect(20, 60, 364, 294)];
-  scroll.hasVerticalScroller = YES;
-  self.table = [[NSTableView alloc] initWithFrame:scroll.bounds];
-  NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:@"file"];
-  column.width = 340;
-  [self.table addTableColumn:column];
-  self.table.headerView = nil;
-  self.table.allowsMultipleSelection = !self.imagesOnly;
-  self.table.rowHeight = 58;
-  self.table.dataSource = self;
-  self.table.delegate = self;
-  scroll.documentView = self.table;
-  [self.sheet.contentView addSubview:scroll];
-  self.preview =
-      [[NSImageView alloc] initWithFrame:NSMakeRect(395, 60, 265, 294)];
-  self.preview.imageScaling = NSImageScaleProportionallyUpOrDown;
-  [self.sheet.contentView addSubview:self.preview];
-  self.send = [self button:@"send"
-                    action:@selector(sendSelection:)
-                     frame:NSMakeRect(515, 12, 150, 34)];
-  self.send.enabled = NO;
-  self.thumbs = [NSCache new];
-  self.thumbs.countLimit = 48;
-  self.pending = [NSMutableSet set];
-  self.browser = [ICDeviceBrowser new];
-  self.browser.delegate = self;
-  self.browser.browsedDeviceTypeMask =
-      (ICDeviceTypeMask)(ICDeviceTypeMaskCamera |
-                         (NSUInteger)ICDeviceLocationTypeMaskLocal);
-  [self.browser start];
-}
-- (void)deviceBrowser:(ICDeviceBrowser *)browser
-         didAddDevice:(ICDevice *)device
-           moreComing:(BOOL)more {
-  if (!self.reply || self.phone ||
-      ![device isKindOfClass:ICCameraDevice.class] ||
-      ![device.productKind isEqual:@"iPhone"] ||
-      ![device.transportType isEqual:ICTransportTypeUSB])
-    return;
-  self.phone = (ICCameraDevice *)device;
-  self.phone.delegate = self;
-  [self.phone requestOpenSession];
-}
-- (void)deviceBrowser:(ICDeviceBrowser *)browser
-      didRemoveDevice:(ICDevice *)device
-            moreGoing:(BOOL)more {
-  [self didRemoveDevice:device];
-}
-- (void)didRemoveDevice:(ICDevice *)device {
-  if (device == self.phone)
-    [self fail];
-}
-- (void)device:(ICDevice *)device didOpenSessionWithError:(NSError *)error {
-  if (error)
-    [self fail];
-}
-- (void)device:(ICDevice *)device didCloseSessionWithError:(NSError *)error {
-  if (device == self.phone)
-    [self fail];
-}
-- (void)deviceDidBecomeReadyWithCompleteContentCatalog:
-    (ICCameraDevice *)device {
-  self.catalogReady = YES;
-  [self reload:nil];
-}
-- (void)cameraDeviceDidRemoveAccessRestriction:(ICDevice *)device {
-  [self reload:nil];
-}
-- (void)cameraDeviceDidEnableAccessRestriction:(ICDevice *)device {
-  if (self.queue || self.items.count)
-    [self fail];
-  else
-    self.status.stringValue = self.labels[@"connect"];
-}
-- (void)cameraDevice:(ICCameraDevice *)camera didAddItems:(NSArray *)items {
-  if (self.items)
-    [self reload:nil];
-}
-- (void)cameraDevice:(ICCameraDevice *)camera didRemoveItems:(NSArray *)items {
-  if (self.items)
-    [self reload:nil];
-}
-- (void)cameraDevice:(ICCameraDevice *)camera didRenameItems:(NSArray *)items {
-  [self reload:nil];
-}
-- (void)cameraDeviceDidChangeCapability:(ICCameraDevice *)camera {
-}
-- (void)cameraDevice:(ICCameraDevice *)camera
-    didReceivePTPEvent:(NSData *)event {
-}
-- (void)cameraDevice:(ICCameraDevice *)camera
-    didReceiveThumbnail:(CGImageRef)thumb
-                forItem:(ICCameraItem *)item
-                  error:(NSError *)error {
-}
-- (void)cameraDevice:(ICCameraDevice *)camera
-    didReceiveMetadata:(NSDictionary *)data
-               forItem:(ICCameraItem *)item
-                 error:(NSError *)error {
-}
-
-- (void)reload:(id)sender {
-  if (!self.reply || self.queue || !self.phone)
-    return;
-  [self.thumbs removeAllObjects];
-  if (!self.catalogReady || self.phone.accessRestrictedAppleDevice) {
-    self.status.stringValue = self.labels[@"connect"];
-    return;
-  }
-  NSInteger filter = self.filter.selectedSegment;
-  NSMutableArray *files = [NSMutableArray array];
-  for (ICCameraItem *file in self.phone.mediaFiles) {
-    if (![file isKindOfClass:ICCameraFile.class])
-      continue;
-    if ((filter != 2 && photo(file.name)) ||
-        (!self.imagesOnly && filter != 1 && movie(file.name)))
-      [files addObject:file];
-  }
-  [files sortUsingDescriptors:@[ [NSSortDescriptor
-                                  sortDescriptorWithKey:@"creationDate"
-                                              ascending:NO] ]];
-  [self.table deselectAll:nil];
-  self.items = files;
-  self.status.stringValue =
-      [NSString stringWithFormat:@"%@   ·   %lu", self.phone.name ?: @"iPhone",
-                                 (unsigned long)files.count];
-  [self.table reloadData];
-}
-- (NSInteger)numberOfRowsInTableView:(NSTableView *)table {
-  return self.items.count;
-}
-- (void)thumbnail:(ICCameraFile *)file view:(NSImageView *)view {
-  NSValue *key = [NSValue valueWithNonretainedObject:file];
-  NSImage *cached = [self.thumbs objectForKey:key];
-  view.image = cached;
-  if (cached || [self.pending containsObject:key] || self.pending.count >= 6)
-    return;
-  [self.pending addObject:key];
-  __weak MTMediaPicker *weakSelf = self;
-  [file
-      requestThumbnailDataWithOptions:@{
-        ICImageSourceThumbnailMaxPixelSize : @512
-      }
-                           completion:^(NSData *data, NSError *error) {
-                             dispatch_async(dispatch_get_main_queue(), ^{
-                               MTMediaPicker *picker = weakSelf;
-                               if (!picker.reply || picker.queue)
-                                 return;
-                               [picker.pending removeObject:key];
-                               NSImage *image =
-                                   !error && data.length &&
-                                           data.length <= 2 * 1024 * 1024
-                                       ? [[NSImage alloc] initWithData:data]
-                                       : nil;
-                               [picker.thumbs
-                                   setObject:
-                                       image
-                                           ?: [NSImage
-                                                  imageNamed:NSImageNameCaution]
-                                      forKey:key];
-                               NSRange rows = [picker.table
-                                   rowsInRect:picker.table.visibleRect];
-                               for (NSUInteger i = rows.location;
-                                    i < NSMaxRange(rows) &&
-                                    i < picker.items.count;
-                                    i++) {
-                                 NSTableCellView *cell =
-                                     [picker.table viewAtColumn:0
-                                                            row:i
-                                                makeIfNecessary:NO];
-                                 if (cell)
-                                   [picker thumbnail:picker.items[i]
-                                                view:cell.imageView];
-                               }
-                               [picker updateSelection];
-                             });
-                           }];
-}
-- (NSView *)tableView:(NSTableView *)table
-    viewForTableColumn:(NSTableColumn *)column
-                   row:(NSInteger)row {
-  ICCameraFile *file = self.items[row];
-  NSTableCellView *cell =
-      [[NSTableCellView alloc] initWithFrame:NSMakeRect(0, 0, 340, 58)];
-  NSImageView *image =
-      [[NSImageView alloc] initWithFrame:NSMakeRect(3, 3, 65, 52)];
-  [cell addSubview:image];
-  cell.imageView = image;
-  [self thumbnail:file view:image];
-  NSString *duration =
-      movie(file.name) ? [NSString stringWithFormat:@"   %ld:%02ld",
-                                                    (long)file.duration / 60,
-                                                    (long)file.duration % 60]
-                       : @"";
-  NSTextField *name = [NSTextField
-      labelWithString:[file.name stringByAppendingString:duration]];
-  name.frame = NSMakeRect(74, 18, 258, 22);
-  [cell addSubview:name];
-  return cell;
-}
-- (void)tableViewSelectionDidChange:(NSNotification *)note {
-  [self updateSelection];
-}
-- (void)updateSelection {
-  NSInteger row = self.table.selectedRow;
-  self.send.enabled = row >= 0 && self.table.numberOfSelectedRows <= 24;
-  if (row >= 0 && row < (NSInteger)self.items.count)
-    [self thumbnail:self.items[row] view:self.preview];
-  else
-    self.preview.image = nil;
-}
-- (void)sendSelection:(id)sender {
-  self.queue = [NSMutableArray array];
-  [self.table.selectedRowIndexes
-      enumerateIndexesUsingBlock:^(NSUInteger row, BOOL *stop) {
-        if (!self.reply)
-          return;
-        if (self.queue.count > 24) {
-          *stop = YES;
-          return;
-        }
-        ICCameraFile *file = self.items[row];
-        if (![self.queue containsObject:file])
-          [self.queue addObject:file];
-        if (!self.motion.state || !photo(file.name))
-          return;
-        for (ICCameraItem *extra in file.sidecarFiles)
-          if ([extra isKindOfClass:ICCameraFile.class] && movie(extra.name) &&
-              ![self.queue containsObject:extra])
-            [self.queue addObject:extra];
-      }];
-  [self beginImport];
-}
 @end
 
 void mesh_pick_media(void *window, const char *options, void *context,
                      Reply reply) {
-  if (@available(macOS 10.15, *)) {
+  if (@available(macOS 11, *)) {
     NSWindow *parent = (__bridge NSWindow *)window;
     if (active || !parent || parent.attachedSheet) {
       reply(context, "error");
@@ -690,9 +1076,10 @@ void mesh_pick_media(void *window, const char *options, void *context,
     active = [MTMediaPicker new];
     NSDictionary *labels = config[@"labels"];
     for (NSString *key in @[
-           @"title", @"compatible", @"motion", @"connect", @"all", @"photos",
-           @"videos", @"importing", @"library", @"local", @"phone", @"cancel",
-           @"send"
+           @"clearHint", @"single",  @"remove",  @"title",   @"compatible",
+           @"motion",    @"recent",  @"options", @"loading", @"restricted",
+           @"empty",     @"cloud",   @"all",     @"photos",  @"videos",
+           @"importing", @"library", @"local",   @"cancel",  @"send"
          ])
       if (!labels[key]) {
         active = nil;

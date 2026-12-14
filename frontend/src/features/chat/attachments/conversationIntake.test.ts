@@ -1920,6 +1920,14 @@ it("hands the Mac photo batch to the media pipeline in order without reopening F
     "pick_mac_media",
     expect.objectContaining({ owner: "owner", imagesOnly: false }),
   );
+  const labels = native.invoke.mock.calls.find(
+    ([command]) => command === "pick_mac_media",
+  )![1].labels;
+  expect(Object.keys(labels).length).toBeLessThanOrEqual(24);
+  expect(labels.clearHint).toBe(i18n.t("cameraCapture.picker.clearHint"));
+  expect(labels.recent).toBe(i18n.t("cameraCapture.picker.recent"));
+  expect(labels).not.toHaveProperty("phone");
+  expect(labels).not.toHaveProperty("connect");
   expect(native.open).not.toHaveBeenCalled();
   expect(
     vi
@@ -1934,20 +1942,26 @@ it("hands the Mac photo batch to the media pipeline in order without reopening F
     expect.anything(),
   );
 });
-it("retires the iPhone sheet and discards all late paths on conversation replacement", async () => {
+it("retires the Mac media sheet and discards all late paths on conversation replacement", async () => {
   const pending = deferred<string[]>();
   macPicker(pending.promise);
   await act(async () => {
     const choosing = composer.onImage!();
     useChat.setState({ active: { kind: "account", id: "bob", name: "Bob" } });
-    pending.resolve(["/cache/a.jpg", "/cache/b.mov"]);
+    pending.resolve([
+      "/cache/pasted/media-session/a.jpg",
+      "/cache/pasted/media-session/b.mov",
+    ]);
     await choosing;
   });
   expect(native.invoke).toHaveBeenCalledWith(
     "cancel_mac_media",
     expect.objectContaining({ id: expect.any(String) }),
   );
-  for (const path of ["/cache/a.jpg", "/cache/b.mov"])
+  for (const path of [
+    "/cache/pasted/media-session/a.jpg",
+    "/cache/pasted/media-session/b.mov",
+  ])
     expect(native.invoke).toHaveBeenCalledWith("delete_temp_file", { path });
   expect(useChat.getState().sendFile).not.toHaveBeenCalled();
 });

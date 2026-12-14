@@ -175,28 +175,27 @@ Press **Escape** or use the close button to return to the conversation.
 ## Choose photos and videos on Mac
 
 Choose **Send a picture** in the message tools or **Choose photos and videos**
-in the camera. Select one of these sources.
+in the camera. On macOS 11 and later, grant Photos access to see up to 48
+recent items per filter, newest capture first. Select photos and videos in
+the order you want to send them. Numbers on the tiles show that order.
+Click a thumbnail below to remove it, or **Send** to confirm.
 
-- **Photo Library** opens the system picker on macOS 13 or later. Items stored
-  in iCloud may need a connection. Confirm your selection before sending.
-- **iPhone via USB** opens the first connected iPhone on macOS 10.15 or later.
-  Connect a data cable, unlock the phone and trust this Mac. Choose a filter,
-  preview a thumbnail, then use Command-click or Shift-click to select
-  multiple items. Choose **Send**. If disconnected, reconnect and choose again.
-- **Browse Files** uses the regular local file dialog. Older Macs and other
-  desktop platforms keep their local picker.
+For wireless access to iPhone photos, enable [iCloud Photos](https://support.apple.com/en-us/108782)
+on the iPhone and Mac with the same Apple Account. Wait for new items to sync,
+then reopen the picker. The app reads the Mac library only. Continuity Camera
+is for taking a new picture.
 
-For the library and iPhone, optionally convert HEIC images to JPEG and videos
-to MP4 for compatibility. This may change quality and metadata. Live Photos
-send as stills by default. Include motion to send a separate video when the
-source provides a paired clip. Some phones expose the clip as an independent
-video that you can select yourself.
+With nothing selected, use **Photo Library…** on macOS 13 or later to browse
+older items, download cloud-only previews or choose individual items without
+granting library access. The system controls the order in this view. **Files…**
+opens the local file dialog. Older Macs and other desktop platforms use
+the local file dialog directly.
 
-Choose up to 24 output files totaling 2 GiB. With motion enabled the system
-library allows up to 12 selections to leave room for clips. Protected messages
-accept one image up to 16 MiB. These limits do not change the receiving
-rules for large files. The app stages selected copies for sending and retry.
-It leaves originals on the phone.
+The **Send options** menu (sliders icon) offers JPEG and MP4 conversion, which may change quality and
+metadata. Live Photos send as stills by default. Include motion to send an
+additional paired video. Choose up to 24 files totaling 2 GiB or up to 12
+selections with motion enabled. Protected messages accept one image up to
+16 MiB. Only selected copies are staged for sending and retry.
 
 ## Take a photo
 

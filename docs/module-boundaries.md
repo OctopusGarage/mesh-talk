@@ -113,7 +113,7 @@ their distinct authorization contracts.
 The shared attachment intake owns the current conversation and handoff.
 `src-tauri/src/mac_media.rs` owns admission, temporary batch directories and
 path validation. `src-tauri/macos/MediaPicker.m` owns AppKit presentation,
-PhotosUI providers, USB discovery and optional conversion. Follow the
+PhotoKit recents, PhotosUI providers and optional conversion. Follow the
 [media acquisition limits](performance-requirements.md#mac-media-selection).
 
 ### Inline media presentation

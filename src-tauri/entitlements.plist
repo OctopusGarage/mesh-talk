@@ -8,7 +8,5 @@
     <true/>
     <key>com.apple.security.personal-information.photos-library</key>
     <true/>
-    <key>com.apple.security.device.usb</key>
-    <true/>
 </dict>
 </plist>

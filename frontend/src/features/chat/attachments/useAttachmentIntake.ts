@@ -225,7 +225,13 @@ export function useAttachmentIntake(
         picker.current = id;
         let paths: string[] | null;
         try {
+          const root = document.documentElement;
+          const theme = getComputedStyle(root);
           paths = await chat.pickMacMedia(owner, id, !!policy.protection, {
+            appearance: root.classList.contains("dark") ? "dark" : "light",
+            surface: theme.getPropertyValue("--popover").trim(),
+            accent: theme.getPropertyValue("--primary").trim(),
+            ink: theme.getPropertyValue("--primary-foreground").trim(),
             title: t(
               policy.protection
                 ? "cameraCapture.choosePhoto"
@@ -233,14 +239,21 @@ export function useAttachmentIntake(
             ),
             cancel: t("common.cancel"),
             send: t("composer.send"),
+            remove: t("common.remove"),
             ...Object.fromEntries(
               [
                 "library",
-                "phone",
+                "recent",
+                "options",
+                "single",
+                "clearHint",
+                "loading",
+                "restricted",
+                "empty",
+                "cloud",
                 "local",
                 "compatible",
                 "motion",
-                "connect",
                 "all",
                 "photos",
                 "videos",

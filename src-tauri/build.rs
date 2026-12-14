@@ -26,7 +26,7 @@ fn main() {
             "missing Clang runtime: {path}"
         );
         println!("cargo:rustc-link-arg={path}");
-        for framework in ["ImageCaptureCore", "Photos", "ImageIO", "AVFoundation"] {
+        for framework in ["Photos", "ImageIO", "AVFoundation"] {
             println!("cargo:rustc-link-lib=framework={framework}");
         }
         // PhotosUI is optional on older deployment targets.

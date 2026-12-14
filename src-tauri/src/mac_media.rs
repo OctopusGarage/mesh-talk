@@ -1,4 +1,4 @@
-//! A native sheet owns discovery and copying. Only the completed batch crosses IPC.
+//! A native sheet owns recent photo browsing and copying. Only the completed batch crosses IPC.
 use crate::{
     chat_commands::NodeState, commands::CommandError, runtime_admission::RuntimeAdmission,
     state::AppState,

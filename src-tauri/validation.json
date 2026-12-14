@@ -74,6 +74,7 @@
       "paths": [
         "src-tauri/src/mac_media.rs",
         "src-tauri/macos/MediaPicker.m",
+        "src-tauri/macos/MediaPickerTests.m",
         "src-tauri/build.rs",
         "src-tauri/Info.plist",
         "src-tauri/entitlements.plist"
@@ -81,11 +82,15 @@
       "rust": [
         {
           "package": "mesh-talk",
-          "filters": ["mac_media::tests::", "app_lock::"]
+          "filters": [
+            "mac_media::tests::",
+            "chat_commands::files::tests::late_media_cleanup",
+            "app_lock::"
+          ]
         }
       ],
       "capability": {
-        "summary": "Select Mac library or USB iPhone media for the current conversation.",
+        "summary": "Show recent Mac Photos captures in descending date order and send only the confirmed selection.",
         "guide": "docs/help/topics/send-files.md#choose-photos-and-videos-on-mac",
         "invariants": [
           {
@@ -95,7 +100,7 @@
         ]
       },
       "escalation": [
-        "Verify the signed Mac app with Photos, iCloud, a locked and trusted physical iPhone, cable removal, a large catalog, cancellation, app lock, logout and Live Photo pairs."
+        "Run the hidden Mac picker fixture. Verify a signed Mac build with Photos access allowed and denied, iCloud sync, a large catalog, cancellation, app lock, logout and Live Photo pairs."
       ]
     },
     {
@@ -1872,6 +1877,7 @@
             "chat_commands::files::tests::local_image_dimensions_requires_current_owner_and_reads_selected_source",
             "chat_commands::playback::tests::",
             "owner_commands::tests::registered_camera_video_stages_binary_under_the_recorded_name",
+            "chat_commands::files::tests::late_media_cleanup",
             "chat_commands::files::tests::camera_video_accepts_only_known_containers",
             "chat_commands::files::tests::video_export_requires_matching_extension_and_header",
             "owner_commands::tests::registered_video_reader_serves_only_accepted_ranges_in_the_owning_window",

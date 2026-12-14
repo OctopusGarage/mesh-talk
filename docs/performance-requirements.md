@@ -40,15 +40,16 @@ windows separate. Store measurements in PR/CI artifacts, not this guide.
 
 ### Mac media selection
 
-No startup scan or idle device subscription. Only the USB sheet retains the
-system catalog and a filtered list. Request visible thumbnails at 512 pixels,
-at most six outstanding, with a 48-entry memory cache. Import one selected
-file at a time. The 24-file, 2 GiB batch cap applies to output, with extra
-scratch space during conversion. Read media through native file providers
-and pass paths across IPC. Cancel on session loss and remove unused staged
-files. Measure catalog latency, peak memory, free space and return to idle
-on physical iPhones with large libraries. The hidden 320 × 240 conversion
-fixture only checks format conversion and dismissal.
+Only opening the picker or changing its filter requests up to 48 recent
+assets sorted by capture date. Use four background operations at most per
+sheet and 256-pixel local thumbnails. Cancel queued work on dismissal or
+filter changes. Reject stale results by generation. Keep at most 24 selected
+thumbnails across filters. No startup scan, idle subscription, thumbnail
+downloads or persisted index. Stage one chosen resource at a time with a
+24-file, 2 GiB output cap and extra scratch space during conversion.
+The hidden native fixture checks 24 locale/layout combinations using mock
+assets. Measure actual library latency, peak memory, cloud retrieval and
+return to idle separately on a signed Mac build.
 
 ### Camera recording
 
