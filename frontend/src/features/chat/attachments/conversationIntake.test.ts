@@ -1969,3 +1969,41 @@ it("distinguishes cancelling the picker from explicitly browsing local files", a
     null,
   );
 });
+
+it("admits one Mac picker at a time and allows a new attempt after import failure", async () => {
+  const pending = deferred<string[]>();
+  macPicker(pending.promise);
+  await act(async () => {
+    const choosing = composer.onImage!();
+    await composer.onImage!();
+    pending.reject(new Error("disconnected"));
+    await choosing;
+  });
+  expect(
+    native.invoke.mock.calls.filter(([cmd]) => cmd === "pick_mac_media"),
+  ).toHaveLength(1);
+  expect(useChat.getState().error).toContain(
+    i18n.t("cameraCapture.picker.failed"),
+  );
+  macPicker(Promise.resolve(["/cache/retry.jpg"]));
+  await act(async () => {
+    await composer.onImage!();
+  });
+  expect(useChat.getState().sendFile).toHaveBeenCalledWith(
+    "/cache/retry.jpg",
+    true,
+    null,
+  );
+});
+it("never opens a local picker for a retired Mac selection", async () => {
+  const pending = deferred<null>();
+  macPicker(pending.promise);
+  await act(async () => {
+    const choosing = composer.onImage!();
+    useChat.setState({ active: null });
+    pending.resolve(null);
+    await choosing;
+  });
+  expect(native.open).not.toHaveBeenCalled();
+  expect(useChat.getState().sendFile).not.toHaveBeenCalled();
+});

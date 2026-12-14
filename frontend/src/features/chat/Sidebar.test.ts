@@ -228,6 +228,11 @@ it("folds eligible offline contacts and tracks presence, unread and session chan
     expect(
       toggle().querySelector('[aria-label="2 unread messages"]'),
     ).toBeNull();
+    await act(async () => toggle().click());
+    expect(group.hidden).toBe(true);
+    expect(group.querySelector("[data-conv-option]")).toBeNull();
+    expect(order()).toEqual(["pinned", "my-account", "bob", "retry"]);
+    await act(async () => toggle().click());
     presenceState.map = {
       ...presenceState.map,
       alice: { online: true, last_seen_secs: 0 },

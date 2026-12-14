@@ -178,3 +178,23 @@ it("ignores reader failures after the file has left the conversation", async () 
   expect(mocks.activateVideoReader).not.toHaveBeenCalled();
   expect(mocks.closeVideoReader).not.toHaveBeenCalled();
 });
+
+it("ignores a late activation failure after retry replaced the reader", async () => {
+  let rejectActivation!: (reason: Error) => void;
+  const pending = new Promise<void>((_, reject) => {
+    rejectActivation = reject;
+  });
+  mocks.openVideoReader
+    .mockResolvedValueOnce("old")
+    .mockResolvedValueOnce("new");
+  mocks.activateVideoReader.mockReturnValueOnce(pending);
+  const { host, close } = await mount(true);
+  const first = host.querySelector("video")!;
+  await act(async () => first.dispatchEvent(new Event("play")));
+  await act(async () => first.dispatchEvent(new Event("error")));
+  await act(async () => host.querySelector("button")!.click());
+  await act(async () => rejectActivation(new Error("released")));
+  expect(host.querySelector("video")?.src).toContain("new");
+  expect(mocks.closeVideoReader).toHaveBeenCalledExactlyOnceWith("old");
+  await close();
+});

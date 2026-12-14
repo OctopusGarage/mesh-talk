@@ -759,3 +759,30 @@ it("keeps split migration local when switching to Drive", async () => {
   expect(mocks.save).not.toHaveBeenCalled();
   expect(host.textContent).not.toContain("recovery.portableCounts");
 });
+
+it("clears idle media previews without changing either receive preference", async () => {
+  await render(createElement(AttachmentReceiveSettings));
+  const clear = Array.from(host.querySelectorAll("button")).find(
+    (button) => button.textContent === "files.clearPreviews",
+  )!;
+  await act(async () => clear.click());
+  expect(host.querySelector('[role="status"]')?.textContent).toBe(
+    "files.previewsCleared",
+  );
+  expect(mocks.video).not.toHaveBeenCalled();
+  expect(mocks.global).not.toHaveBeenCalled();
+});
+it("discards a late video preference save after navigating back to global settings", async () => {
+  const pending = deferred<void>();
+  mocks.video.mockReturnValueOnce(pending.promise);
+  await render(createElement(AttachmentReceiveSettings));
+  await act(async () =>
+    host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(),
+  );
+  await render(createElement(AttachmentReceiveSettings, { account: "bob" }));
+  await render(createElement(AttachmentReceiveSettings));
+  await act(async () => pending.resolve());
+  expect(
+    host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked,
+  ).toBe(true);
+});
