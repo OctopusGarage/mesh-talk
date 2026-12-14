@@ -936,6 +936,7 @@ impl Node {
         drop(sent);
         drop(log);
         drop(delivery);
+        self.mark_recall_policy(conversation, account.is_some(), &mut messages)?;
         let mut recalled = HashSet::new();
         for (entry, author) in messages.iter().zip(&authors) {
             if self.message_recalled_selected(conversation, entry.id, account, author.as_deref())? {
@@ -957,9 +958,12 @@ impl Node {
         }
         self.check_history_read_source(conversation, read_source.as_ref())?;
         // Recheck after potentially slow projection and recall reads.
-        if let Some(cutoff) = self.history_hidden_through() {
-            messages.retain(|entry| entry.wall_clock > cutoff);
-        }
+        let cutoff = self.history_hidden_through();
+        let now = self.expiry_now();
+        messages.retain(|entry| {
+            cutoff.is_none_or(|floor| entry.wall_clock > floor)
+                && entry.expires_at_ms.is_none_or(|deadline| deadline > now)
+        });
         if matches!(selection, HistorySelection::Context(id) | HistorySelection::Protected(id)
             if !messages.iter().any(|entry| entry.id == id))
         {
@@ -1034,6 +1038,7 @@ impl HistoryRow<'_> {
             reply_to: body.reply_to,
             expires_at_ms: self.expires_at_ms,
             file,
+            unlimited_recall: false,
             recalled: false,
             recalled_text: None,
             sticker: body.sticker,

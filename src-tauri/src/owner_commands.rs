@@ -1485,6 +1485,8 @@ mod tests {
                     crate::chat_commands::react_account,
                     crate::chat_commands::delete_message,
                     crate::chat_commands::recall_message,
+                    crate::chat_commands::recall_policy,
+                    crate::chat_commands::change_recall_policy,
                     crate::chat_commands::clear_conversation,
                     crate::chat_commands::start_linking,
                     crate::chat_commands::stop_linking,
@@ -5851,6 +5853,21 @@ mod tests {
             cleared["announcement"]["revision"],
             saved["announcement"]["revision"]
         );
+        let rule = serde_json::json!({"owner":"alice","expectedAccount":account,"convId":channel,"isChannel":true,"decision":"enable","revision":null});
+        assert_eq!(
+            invoke("recall_policy", rule.clone()).unwrap()["enabled"],
+            false
+        );
+        invoke("change_recall_policy", rule.clone()).unwrap();
+        let mut current = invoke("recall_policy", rule.clone()).unwrap();
+        for _ in 0..128 {
+            if current["loading"] == false {
+                break;
+            }
+            current = invoke("recall_policy", rule.clone()).unwrap();
+        }
+        assert_eq!(current["enabled"], true);
+        assert!(invoke("change_recall_policy", rule.clone()).is_err());
         eprintln!(
             "metadata IPC phase=lock-start elapsed={:?}",
             started.elapsed()
@@ -5860,6 +5877,10 @@ mod tests {
             fixture.webview.state::<crate::app_lock::AppLock>(),
         )
         .unwrap();
+        assert_eq!(
+            invoke("change_recall_policy", rule).unwrap_err()["kind"],
+            "authorization"
+        );
         assert_eq!(
             invoke("channel_metadata", args).unwrap_err()["kind"],
             "authorization"

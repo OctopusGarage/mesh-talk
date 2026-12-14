@@ -1805,6 +1805,16 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
 
           // channels
           create_channel: () => "chan_new_eeee5555",
+          recall_policy: (a) => ({
+            revision: null,
+            enabled: false,
+            pending: false,
+            incoming: false,
+            confirming: false,
+            can_manage: !a.isChannel || channelOwner === SELF.device,
+            loading: false,
+            changes: [],
+          }),
           channel_metadata: (a) =>
             groupMetadata[String(a.channelId)] ?? {
               cover: null,

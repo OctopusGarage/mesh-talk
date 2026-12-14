@@ -36,10 +36,12 @@ test("recall a freshly-sent message → it becomes a placeholder", async ({
   await expect(page.getByTestId("message-context-menu")).toBeVisible();
   await page.getByTestId("msg-recall").click();
 
-  // The content is gone, replaced by the "you recalled a message" placeholder.
+  // The content is gone, replaced by a local recall notice.
   await expect(page.getByRole("log").getByText("oops typo")).toHaveCount(0);
   await expect(page.getByTestId("message-recalled")).toBeVisible();
-  await expect(page.getByText("You recalled a message")).toBeVisible();
+  await expect(
+    page.getByText("Recall requested. Others may still see the message."),
+  ).toBeVisible();
   await page.getByTestId("message-recalled").click({ button: "right" });
   await expect(page.getByTestId("msg-delete")).toHaveText(
     "Delete on this device",

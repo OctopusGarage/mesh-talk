@@ -881,6 +881,21 @@ lifetime and reuses the selected gallery's image. Keep the catalog metadata-only
 On narrow screens, wrap library choices and scroll the gallery vertically.
 Library management uses the dialog body and returns to the selected library.
 
+## Bind unlimited recall to the original send
+
+Keep the two-minute default. Private chats require a request and a matching
+acceptance from the other account. The requesting account automatically confirms
+a still-open proposal. Certified devices share these decisions even when message
+history sync is disabled. Either participant can stop future use.
+Only the current owner changes group policy. A stop preserves earlier grants
+and a later start never upgrades unmarked messages. Preserve the author check,
+expiry, membership checks and visible tombstones. The conversation shows a
+persistent warning and eligible messages keep an individual indicator.
+A local recall reports a request, without implying removal on every device.
+Filter expired results at read time, including placeholders, independently
+of scheduled cleanup.
+See [Unlimited recall](help/topics/delivery.md#unlimited-recall).
+
 ## Recall ordinary file messages
 
 An author can recall a validated attachment within the same two-minute window as

@@ -870,3 +870,42 @@ it("removes an unsent attachment by its client ID and a retained attachment by i
     vi.unstubAllGlobals();
   }
 });
+
+it("drops the old account's recall warning when switching accounts in the same chat", async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const before = useChat.getState();
+  const auth = useAuth.getState();
+  useAuth.setState({ user: { id: "me", username: "me", display_name: "Me" } });
+  useChat.setState({
+    myAccountId: "first",
+    active: { kind: "account", id: "other", name: "Other" },
+    ready: true,
+    loading: false,
+  });
+  const read = vi
+    .spyOn(chat, "recallPolicy")
+    .mockResolvedValueOnce({
+      enabled: true,
+      pending: false,
+      incoming: false,
+      loading: false,
+      can_manage: true,
+      revision: "v1",
+    })
+    .mockRejectedValueOnce(new Error("unavailable"));
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(createElement(ConversationView)));
+    expect(host.textContent).toContain("Either person");
+    await act(async () => useChat.setState({ myAccountId: "second" }));
+    expect(read).toHaveBeenLastCalledWith(
+      expect.objectContaining({ expectedAccount: "second", convId: "other" }),
+    );
+    expect(host.textContent).not.toContain("Either person");
+  } finally {
+    await act(async () => root.unmount());
+    useChat.setState(before, true);
+    useAuth.setState(auth, true);
+  }
+});

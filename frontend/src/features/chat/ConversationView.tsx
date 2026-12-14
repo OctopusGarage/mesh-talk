@@ -1,3 +1,5 @@
+import { RecallMode } from "./RecallMode";
+import { Infinity as RecallIcon } from "lucide-react";
 import { PANE_OVERSCROLL } from "@/lib/desktopScroll";
 import { useSettings } from "@/store/settings";
 import { InlineMediaScrollingContext } from "./inlineMediaScrolling";
@@ -39,6 +41,7 @@ import {
 import { useFavoriteMembership } from "./favorites/useFavoriteMembership";
 import { displayIdentity } from "@/lib/displayIdentity";
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -189,11 +192,19 @@ export function ConversationView() {
   const admitProtectedText = useChat((s) => s.admitTextAndWait);
   const retry = useChat((s) => s.retry);
   const key = active ? convKey(active) : "";
-  const conversationScope = `${owner}:${authGeneration}:${receptionScope}:${key}`;
+  const conversationScope = `${owner}:${myAccountId}:${authGeneration}:${receptionScope}:${key}`;
   const savedExpiry = useSettings((state) =>
     state.owner === owner ? (state.expiryByChat[key] ?? null) : null,
   );
   const preferenceState = useSettings((state) => state.preferenceState);
+  const [verifiedInvite, setVerifiedInvite] = useState<string | null>(null);
+  const onInvitePolicy = useCallback(
+    (ready: boolean) => {
+      setVerifiedInvite(ready ? conversationScope : null);
+    },
+    [conversationScope],
+  );
+  const [recallDialog, setRecallDialog] = useState<string | null>(null);
   const [selection, selectExpiry] = useState<{
     scope: string;
     value: number | null;
@@ -654,6 +665,18 @@ export function ConversationView() {
         ) : (
           <div className="flex-1" />
         )}
+        {!isPersonal && owner && myAccountId && !readOnly && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            title={t("recallMode.title")}
+            aria-label={t("recallMode.title")}
+            onClick={() => setRecallDialog(conversationScope)}
+          >
+            <RecallIcon className="size-4" />
+          </Button>
+        )}
         <ConversationHistoryDialog
           conversation={{ ...active, name: headerName }}
         />
@@ -680,6 +703,20 @@ export function ConversationView() {
           )
         )}
       </header>
+      {!isPersonal && owner && myAccountId && (!readOnly || pendingInvite) && (
+        <RecallMode
+          key={conversationScope}
+          owner={owner}
+          expectedAccount={myAccountId}
+          convId={active.id}
+          isChannel={isChannel}
+          onReadyChange={pendingInvite ? onInvitePolicy : undefined}
+          open={recallDialog === conversationScope}
+          onOpenChange={(open) =>
+            setRecallDialog(open ? conversationScope : null)
+          }
+        />
+      )}
       {isChannel && !sharedReference && (
         <ChannelAnnouncementStrip
           key={`${owner}:${authGeneration}:${receptionScope}:${active.id}`}
@@ -1196,7 +1233,11 @@ export function ConversationView() {
       </Dialog>
 
       {currentGroup && pendingInvite ? (
-        <PendingChannelInvite key={key} channelId={active.id} />
+        <PendingChannelInvite
+          key={key}
+          channelId={active.id}
+          policyReady={verifiedInvite === conversationScope}
+        />
       ) : readOnly ? (
         <div
           className="border-t bg-card px-5 py-4 text-sm text-muted-foreground"

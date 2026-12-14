@@ -422,3 +422,29 @@ it("only opens the sender's large chat video reader after local publication", ()
     attachmentStatus.value = undefined;
   }
 });
+
+it("keeps the recall marker on eligible history and clears it on tombstones", () => {
+  const marker = 'aria-label="The sender can recall this message at any time"';
+  const render = (content: Partial<ChatMessage>) =>
+    renderReactions([], false, undefined, "history", {
+      wallClock: 1,
+      ...content,
+    });
+  expect(render({})).not.toContain(marker);
+  expect(render({ unlimitedRecall: true })).toContain(marker);
+  expect(render({ unlimitedRecall: true, recalled: true })).not.toContain(
+    marker,
+  );
+});
+
+it("reports a recall request without claiming remote removal or exposing the original", () => {
+  const html = renderReactions([], false, undefined, "private original", {
+    fromMe: true,
+    recalled: true,
+    recalledText: "private original",
+  });
+  const notice = "Recall requested. Others may still see the message.";
+  expect(html).toContain(`aria-label="${notice}"`);
+  expect(html).toContain(`>${notice}</span>`);
+  expect(html).not.toContain("private original");
+});

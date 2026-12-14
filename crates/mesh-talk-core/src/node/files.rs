@@ -752,6 +752,8 @@ impl Node {
                 .take()
                 .ok_or_else(|| NodeError::Authorization("accept is single-use".into()))?;
 
+            let _policy = self.recall_policy_commit.lock().expect("recall policy");
+            self.ensure_manifest_recall_links(target.as_deref(), peers)?;
             let mut store = self.delivery.lock().expect("delivery lock not poisoned");
             self.recover_delivery(&mut store).map_err(NodeError::Log)?;
             let clock = super::node::now_millis();
@@ -1255,6 +1257,8 @@ impl Node {
     ) -> Result<crate::eventlog::EventId, NodeError> {
         super::expiry_policy::validate_outgoing(expires_at_ms)?;
         use super::delivery_store::OutgoingDelivery;
+        let _policy = self.recall_policy_commit.lock().expect("recall policy");
+        self.ensure_manifest_recall_links(target_account.as_deref(), peers)?;
         let mut store = self.delivery.lock().expect("delivery lock not poisoned");
         self.recover_delivery(&mut store).map_err(NodeError::Log)?;
         let clock = super::node::now_millis();
