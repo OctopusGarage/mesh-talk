@@ -1,3 +1,4 @@
+import { capturePhone } from "./pwa-capture.mjs";
 import assert from "node:assert/strict";
 import { spawn, execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -264,6 +265,8 @@ export async function verifyNativeOffice({
     await page
       .getByText("Verified post office at " + local, { exact: true })
       .waitFor();
+    await page.locator("#office-picker").scrollIntoViewIfNeeded();
+    await capturePhone(page, "office-picker");
     await page.locator("#use-backup").click();
     // Drop a real custody response and replay via the other office.
     const envelopes = [];
@@ -393,10 +396,35 @@ export async function verifyNativeOffice({
       "Computer · Backup available",
     );
     await page.locator("#close").click();
+    // Closing the sheet pops its same-document entry before reload.
+    await page.waitForFunction(() => history.state?.view === "chat");
     await page.reload();
     await page.locator("#compose:visible").waitFor();
     await page.locator("#settings").click();
     await page.locator("#office-settings > summary").click();
+    assert.equal(
+      await page.locator("#route-status").innerText(),
+      "Computer · Backup available",
+    );
+    await capturePhone(page, "backup");
+    for (const [action, expected] of [
+      ["use-office", "Post office · Loopback"],
+      ["use-desktop", "Same-account PC · Loopback"],
+      ["use-backup", "Same-account PC · Loopback"],
+    ]) {
+      await page.locator("#" + action).click();
+      await page.waitForFunction(
+        () =>
+          history.state?.view === "chat" &&
+          !document.getElementById("details").open,
+      );
+      await page.locator("#forwarding").click();
+      await page
+        .locator("#nodes li.current")
+        .getByText(expected, { exact: true })
+        .waitFor();
+      await capturePhone(page, action);
+    }
     assert.equal(
       await page.locator("#route-status").innerText(),
       "Computer · Backup available",

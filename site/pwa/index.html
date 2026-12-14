@@ -71,6 +71,16 @@
             <path d="m15 15 6 6" />
           </svg>
         </button>
+        <button
+          class="icon"
+          id="reload-contacts"
+          aria-label="Refresh contacts"
+          hidden
+        >
+          <svg aria-hidden="true">
+            <path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6" />
+          </svg>
+        </button>
         <button class="icon" id="settings" aria-label="Connection details">
           <svg><use href="#dots" /></svg>
         </button>
@@ -90,7 +100,14 @@
           <svg><path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6" /></svg>
         </button>
       </div>
+      <div id="launch" role="status" data-zh="正在打开聊天…">
+        Opening chats…
+      </div>
       <section class="setup" id="link" hidden>
+        <div id="unsupported" hidden>
+          <h1 data-zh="无法打开聊天">Can't open chats</h1>
+          <button id="retry-launch" data-zh="重新加载">Reload</button>
+        </div>
         <div id="pair-intro">
           <svg class="art" viewBox="0 0 300 142" aria-hidden="true">
             <path
@@ -131,13 +148,6 @@
           <h1 data-zh="连接电脑，开始聊天">Link your phone</h1>
           <div id="scan-guide">
             <p
-              id="install-tip"
-              data-zh="要从主屏幕使用？请先添加到主屏幕，从图标打开后再扫码。"
-            >
-              To use the app from your Home Screen, install it first and scan
-              from there.
-            </p>
-            <p
               id="standalone-tip"
               hidden
               data-zh="已在浏览器配对？主屏幕应用单独保存连接，只需在这里再扫一次。"
@@ -149,14 +159,14 @@
               <li
                 data-zh="电脑登录 Mesh Talk，打开「更多 → 关联设备 → 连接手机」。"
               >
-                On your computer, sign in and open More → Link a device → Link a
-                phone.
+                On your computer, open More → Link a device → Link a phone after
+                signing in.
               </li>
               <li
                 data-zh="局域网连接请使用同一 Wi-Fi。在这里扫码，核对电脑后点「连接此设备」。"
               >
-                For a local connection, use the same Wi-Fi. Scan here, check the
-                computer and tap Link this phone.
+                Use the same Wi-Fi for a local connection. Scan here, then
+                confirm your computer.
               </li>
             </ol>
             <button id="scan" class="primary">
@@ -168,6 +178,18 @@
               >The code works once for two minutes. Your connection stays
               saved.</small
             >
+            <details id="install-tip">
+              <summary data-zh="添加到主屏幕后再配对">
+                Using the Home Screen? Install first
+              </summary>
+              <p
+                data-zh="iPhone 和 iPad 请在 Safari 中点「分享 → 添加到主屏幕」。Android 请在 Chrome 菜单中点「添加到主屏幕」。从主屏幕打开后扫码，避免在两个地方分别配对。"
+              >
+                On iPhone or iPad, choose Share → Add to Home Screen in Safari.
+                On Android, choose Add to Home screen from Chrome’s menu. Open
+                the icon to scan so you only link once.
+              </p>
+            </details>
           </div>
         </div>
         <form id="pair">
@@ -195,15 +217,12 @@
             Link this phone
           </button>
         </form>
+        <button id="rescan" hidden data-zh="重新扫码">Scan a new code</button>
         <p id="pair-status" role="status"></p>
         <aside class="connection-guide" hidden id="root-setup"></aside>
         <aside class="connection-guide" hidden id="pair-guide"></aside>
       </section>
       <section class="setup" id="choose" hidden>
-        <div class="bar">
-          <h1 data-zh="聊天">Chats</h1>
-          <button id="reload-contacts" data-zh="刷新">Refresh</button>
-        </div>
         <div class="search-box">
           <svg aria-hidden="true" viewBox="0 0 24 24">
             <circle cx="10" cy="10" r="7" />
@@ -224,6 +243,10 @@
         >
           No matches. Try another name or keyword.
         </p>
+        <button id="clear-search" data-zh="清除搜索" hidden>
+          Clear search
+        </button>
+        <h2 id="recent-heading" data-zh="最近聊天">Recent</h2>
         <button id="recent" hidden>
           <span class="avatar"></span
           ><span
@@ -233,8 +256,8 @@
             ></span
           ><svg><use href="#back" /></svg>
         </button>
-        <p id="contact-hint" data-zh="选择联系人开始聊天">
-          Choose a contact to start chatting
+        <p id="contact-hint" role="status" data-zh="正在加载联系人…">
+          Loading contacts…
         </p>
         <div id="contacts"></div>
         <p id="recipient-status" role="status"></p>
@@ -265,9 +288,10 @@
             <div id="empty">
               <div class="avatar" id="empty-avatar"></div>
               <h1 data-zh="打个招呼吧">Say hello</h1>
-              <p data-zh="你们的消息会在这里显示。">
-                Your messages will appear here.
+              <p data-zh="在下方输入第一条消息，或点一下问候语开始编辑。">
+                Type a message below or tap a greeting to edit it.
               </p>
+              <button id="greet" data-zh="你好 👋">Hi 👋</button>
             </div>
             <ul id="reply-list" aria-label="Recent messages" role="log"></ul>
           </div>
@@ -280,7 +304,7 @@
           <span id="send-status" role="status"></span
           ><button id="deliver" hidden data-zh="重试">Retry</button>
         </div>
-        <div id="quote" hidden>
+        <div id="quote" role="status" hidden>
           <div>
             <strong data-zh="引用为文字">Quoting as text</strong
             ><span dir="auto" id="excerpt"></span>
@@ -290,6 +314,8 @@
         <form id="compose">
           <textarea
             id="message-text"
+            enterkeyhint="enter"
+            dir="auto"
             aria-label="Message"
             rows="1"
             placeholder="Message"
@@ -306,21 +332,27 @@
       <strong id="actions-title" data-zh="消息操作">Message actions</strong>
       <textarea
         id="selection"
+        tabindex="-1"
         dir="auto"
         aria-labelledby="actions-title"
         readonly
         rows="3"
       ></textarea>
       <div role="status" id="copy-result"></div>
-      <button id="quote-message" data-zh="引用回复">Quote reply</button>
+      <button id="quote-message" autofocus data-zh="引用回复">
+        Quote reply
+      </button>
       <button id="copy-message" data-zh="复制消息">Copy message</button>
       <button id="cancel-action" data-zh="取消">Cancel</button>
     </dialog>
-    <dialog id="camera">
-      <strong data-zh="将电脑二维码放入取景框"
+    <dialog id="camera" aria-labelledby="camera-title">
+      <strong id="camera-title" data-zh="将电脑二维码放入取景框"
         >Center the computer code in the frame</strong
       >
-      <video muted playsinline></video>
+      <div class="viewfinder"><video muted playsinline></video></div>
+      <small data-zh="仅扫描这台电脑上的 Mesh Talk 二维码"
+        >Scan only a Mesh Talk code from your computer</small
+      >
       <button id="stop-scan" data-zh="取消">Cancel</button>
     </dialog>
     <dialog id="details" aria-labelledby="details-title">
@@ -342,32 +374,91 @@
       </section>
       <details id="office-settings" hidden>
         <summary data-zh="邮局设置">Post-office access</summary>
+        <p id="route-status" role="status"></p>
         <div id="suggested-offices" hidden>
+          <h3 data-zh="电脑推荐的备用邮局">Suggested backup</h3>
           <p
-            data-zh="来自已配对电脑。点选后验证邮局并设为备用。电脑恢复且邮局消息已确认后，会自动切回。"
+            data-zh="来自已配对电脑。点选后验证并设为备用。通过邮局聊天时会共享在线状态。电脑恢复且邮件确认后自动切回。"
           >
-            From your paired computer. Tap to verify and use as backup. Chat
-            returns to your computer after it reconnects and pending mail is
-            confirmed.
+            Tap to verify and save a backup from your computer. Using it shares
+            your presence while chatting. Once your computer reconnects and mail
+            is confirmed, chat switches back.
           </p>
           <div id="office-options"></div>
         </div>
-        <p id="route-status" role="status"></p>
+
         <label id="office-picker" hidden
-          ><span data-zh="已保存的邮局">Use saved post office</span>
+          ><span data-zh="已保存的邮局">Saved post office</span>
           <select id="offices"></select>
         </label>
+        <div id="office-actions" hidden>
+          <h3 data-zh="此聊天的转发方式">Route for this chat</h3>
+          <p
+            data-zh="选择邮局后，此会话将使用该邮局，前台聊天时会向其目录共享在线状态。切回电脑可停止续期。"
+          >
+            Selecting an office saves this route for this chat and shares your
+            presence with its directory while chatting. Switch to the computer
+            to stop renewing it.
+          </p>
+          <button
+            id="use-office"
+            hidden
+            type="button"
+            data-zh="本次聊天通过此邮局收发"
+          >
+            Use this office for this chat
+          </button>
+          <button
+            id="use-backup"
+            hidden
+            type="button"
+            data-zh="电脑失联时自动使用此邮局"
+          >
+            Use this office if my computer is offline
+          </button>
+          <button id="use-desktop" hidden type="button" data-zh="改用我的电脑">
+            Use my computer
+          </button>
+          <h3 data-zh="手动收发">Manual transfer</h3>
+          <small id="transfer-host"></small>
+          <button id="deposit" data-zh="将待发送消息交给邮局" type="button">
+            Deposit pending messages
+          </button>
+          <button id="pull-mail" data-zh="检查邮局回复" type="button">
+            Check post-office replies
+          </button>
+        </div>
         <details id="manual-office">
           <summary data-zh="手动添加邮局">Add an office manually</summary>
           <form id="office-form">
             <label
               ><span data-zh="邮局 HTTPS 地址">HTTPS origin</span>
-              <input type="url" id="office-url" required
+              <input
+                type="url"
+                id="office-url"
+                autocomplete="off"
+                autocapitalize="off"
+                spellcheck="false"
+                placeholder="https://office.example"
+                required
             /></label>
             <label
               ><span data-zh="邮局签名公钥">Post-office signing key</span>
-              <input id="office-key" pattern="[0-9a-f]{64}" required
+              <input
+                id="office-key"
+                autocomplete="off"
+                autocapitalize="off"
+                spellcheck="false"
+                aria-describedby="key-hint"
+                pattern="[0-9a-f]{64}"
+                required
             /></label>
+            <small
+              id="key-hint"
+              data-zh="从邮局管理员处获取 64 位小写十六进制公钥。"
+              >Use the 64 lowercase hex characters from the office
+              administrator.</small
+            >
             <button data-zh="验证并保存邮局">
               Verify and save post office
             </button>
@@ -375,6 +466,13 @@
           <button id="grant-info" data-zh="查看邮箱授权信息" type="button">
             Show mailbox grant details
           </button>
+          <small
+            id="grant-help"
+            hidden
+            data-zh="此授权信息标识你的设备和本次聊天。仅分享给你信任的邮局管理员。"
+            >This identifies your device and chat. Share only with a trusted
+            office administrator.</small
+          >
           <textarea
             id="grant-data"
             readonly
@@ -382,38 +480,6 @@
             aria-label="Mailbox grant details"
           ></textarea>
         </details>
-        <p
-          data-zh="选择邮局后，此会话将使用该邮局，前台聊天时会向其目录共享在线状态。切回电脑可停止续期。"
-        >
-          Selecting an office saves this route for this chat and shares your
-          presence with its directory while chatting. Switch to the computer to
-          stop renewing it.
-        </p>
-        <button
-          id="use-office"
-          hidden
-          type="button"
-          data-zh="本次聊天通过此邮局收发"
-        >
-          Use this office for this chat
-        </button>
-        <button
-          id="use-backup"
-          hidden
-          type="button"
-          data-zh="电脑失联时自动使用此邮局"
-        >
-          Use this office if my computer is offline
-        </button>
-        <button id="use-desktop" hidden type="button" data-zh="改用我的电脑">
-          Use my computer
-        </button>
-        <button id="deposit" data-zh="将待发送消息交给邮局" type="button">
-          Deposit pending messages
-        </button>
-        <button id="pull-mail" data-zh="检查邮局回复" type="button">
-          Check post-office replies
-        </button>
         <p role="status" id="office-status"></p>
         <aside class="connection-guide" hidden id="office-guide"></aside>
       </details>

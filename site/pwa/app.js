@@ -29,6 +29,8 @@ import { deviceId, loadDevice, savedBinding } from "./device.js";
 // A scan is untrusted input. Never enroll from navigation alone.
 // Reload restores the last chat, never a stale sheet above it.
 if (history.state?.view === "details") history.replaceState(null, "");
+if (history.state?.sheet)
+  history.replaceState({ view: history.state.view }, "");
 let scan = location.hash;
 if (scan) history.replaceState(null, "", location.pathname + location.search);
 async function scannedInvitation(fragment) {
@@ -76,6 +78,8 @@ if (zh) {
     close: "关闭",
     send: "发送",
     refresh: "检查回复",
+    "reload-contacts": "刷新联系人",
+    "grant-data": "邮箱授权信息",
     "reply-list": "最近消息",
     "message-text": "消息",
   }))
@@ -111,7 +115,17 @@ let recipient,
   nextProbe = 0,
   routeEpoch = 0,
   delay = 5000;
-const tools = chatTools($, t, field);
+function rememberSheet(sheet) {
+  history.pushState({ ...history.state, sheet: sheet.id }, "");
+  sheet.addEventListener(
+    "close",
+    () => {
+      if (history.state?.sheet === sheet.id) history.back();
+    },
+    { once: true },
+  );
+}
+const tools = chatTools($, t, field, rememberSheet);
 const dayFormat = new Intl.DateTimeFormat(navigator.language, {
   dateStyle: "medium",
 });
@@ -150,10 +164,21 @@ function show(next) {
     refresh.hidden =
     $("find").hidden =
       !chatting;
-  $("title").textContent = chatting ? recipient.name : "Mesh Talk";
+  $("reload-contacts").hidden = next !== "choose";
+  $("title").textContent = chatting
+    ? recipient.name
+    : next === "choose"
+      ? t("Chats", "聊天")
+      : "Mesh Talk";
+  $("title").dir = "auto";
+  document.querySelector("main").dataset.view = next;
   contactView++;
   $("contacts").replaceChildren();
   $("recent").hidden = !recipient;
+  $("recent").classList.toggle(
+    "draft",
+    !!recipient && drafts.has(chatKey(recipient)),
+  );
   $("preview").textContent =
     next === "choose" && recipient ? previewFor(recipient) : "";
   if (recipient) {
@@ -163,6 +188,12 @@ function show(next) {
       $("recent").querySelector(".avatar").textContent =
         initial;
     $("recent").querySelector("strong").textContent = recipient.name;
+    for (const avatar of [
+      $("avatar"),
+      $("empty-avatar"),
+      $("recent").querySelector(".avatar"),
+    ])
+      avatar.dataset.tone = avatarTone(recipient);
   }
   $("peer-details").textContent = chatting
     ? recipient.name +
@@ -177,10 +208,11 @@ function show(next) {
   if (!chatting) $("office-settings").open = false;
   $("recipient-status").textContent = "";
   if (next !== "link") {
+    manual.open = false;
     scanned = undefined;
+    $("link").classList.remove("diagnosing");
     displayScan();
     $("pair-guide").hidden = true;
-    $("link").classList.remove("diagnosing");
     $("invitation").value = "";
   }
   if (chatting) {
@@ -341,7 +373,7 @@ try {
     message.textContent =
       "This browser session blocks " +
       missing.join(" and ") +
-      ". Mesh Talk needs both to save this device and exchange messages. Open this site in a browser session that supports both, then reload.";
+      ". Allow site storage and open this page in a recent version of Safari or Chrome. Then reload.";
   } else {
     identity.textContent = await deviceId(await loadDevice());
     deviceReady = true;
@@ -352,14 +384,18 @@ try {
       ? "This browser lacks a required encryption feature. Use a browser with native Ed25519 and X25519 support to link this device."
       : "Device keys unavailable. Check browser storage and reload.";
 }
+$("launch").hidden = true;
 if (!deviceReady) {
+  $("unsupported").hidden = false;
+  $("retry-launch").onclick = () => location.reload();
+  $("unsupported").append(message, $("retry-launch"));
   $("link").hidden = false;
   if (zh)
     message.textContent = t(
       "",
       "当前浏览器无法安全保存设备或使用所需的加密功能。请检查网站存储权限，或在新版 Safari 或 Chrome 中重新打开。",
     );
-  identity.textContent = "Unavailable";
+  identity.textContent = t("Unavailable", "不可用");
   pair.hidden = true;
   document.getElementById("pair-intro").hidden = true;
 }
@@ -383,13 +419,30 @@ function openDetails() {
 $("settings").onclick = $("forwarding").onclick = openDetails;
 $("close").onclick = () => dialog.close();
 dialog.onclose = () => {
+  hideGrant();
   if (history.state?.view === "details") history.back();
   schedule();
 };
 window.addEventListener("popstate", () => {
-  if ($("message-actions").open) $("message-actions").close();
+  if ($("camera").open) {
+    $("stop-scan").click();
+    return;
+  }
+  if ($("message-actions").open) {
+    $("message-actions").close();
+    return;
+  }
   if (dialog.open) {
     dialog.close();
+    return;
+  }
+  if (
+    screen === "chat" &&
+    !$("lookup").hidden &&
+    history.state?.view !== "chat"
+  ) {
+    $("end-find").click();
+    history.pushState({ view: "chat" }, "");
     return;
   }
   if (sending && screen === "chat") {
@@ -411,6 +464,7 @@ $("relink").onclick = () => {
   show("link");
 };
 $("return").onclick = () => {
+  if (!$("lookup").hidden) return $("end-find").click();
   if (screen === "link" && recipient) return show("chat");
   if (screen === "chat" && history.state?.view === "chat")
     return history.back();
@@ -429,27 +483,34 @@ function displayScan() {
     releaseRoot?.();
     displayedRoot = scanned?.root;
     const owner = scanned;
-    releaseRoot = rootSetup($("root-setup"), displayedRoot, t, async () => {
-      if (!owner || owner !== scanned || linkButton.disabled) return "";
-      if (owner.invitation.code && Date.now() - owner.scannedAt < 120000) {
-        pair.requestSubmit();
-        return "";
-      }
-      owner.invitation.code = "";
-      linkButton.hidden = true;
-      try {
-        await gatewayChallenge(owner.invitation);
-        if (scanned !== owner) return "";
-        $("pair-guide").hidden = true;
-        message.textContent = "";
-        return t(
-          "Computer verified. Scan a fresh code to link. No need to reinstall.",
-          "电脑已验证。请重新扫码配对，无需重复安装证书。",
-        );
-      } catch (error) {
-        return describe(error);
-      }
-    });
+    releaseRoot = rootSetup(
+      $("root-setup"),
+      displayedRoot,
+      t,
+      async (action) => {
+        if (!owner || owner !== scanned || linkButton.disabled) return "";
+        if (owner.invitation.code && Date.now() - owner.scannedAt < 120000) {
+          pair.requestSubmit();
+          return "";
+        }
+        owner.invitation.code = "";
+        linkButton.hidden = true;
+        try {
+          await gatewayChallenge(owner.invitation);
+          if (scanned !== owner) return "";
+          action.textContent = t("Scan a new code", "重新扫码");
+          action.onclick = () => $("rescan").click();
+          $("pair-guide").hidden = true;
+          message.textContent = "";
+          return t(
+            "Computer verified. Scan a fresh code to link. No need to reinstall.",
+            "电脑已验证。请重新扫码配对，无需重复安装证书。",
+          );
+        } catch (error) {
+          return describe(error);
+        }
+      },
+    );
   }
   certificateHint($("gateway-certificate"), scanned?.tls, t);
   $("pair-intro").querySelector("h1").textContent =
@@ -467,6 +528,8 @@ function displayScan() {
         "连接后进入聊天。请勿分享一次性二维码。",
       );
   $("scan-guide").hidden = manual.hidden = !!scanned;
+  $("rescan").hidden = !scanned && !$("link").classList.contains("diagnosing");
+  $("link").classList.toggle("confirming", !!scanned);
   linkButton.hidden = !scanned && !manual.open;
   if (!scanned) linkButton.textContent = t("Link this phone", "连接此设备");
   $("scan-host").textContent = scanned
@@ -474,7 +537,23 @@ function displayScan() {
       scanned.invitation.gateway
     : "";
 }
-manual.ontoggle = displayScan;
+manual.ontoggle = () => {
+  displayScan();
+  if (manual.open && !manual.hidden && screen === "link") {
+    message.textContent = "";
+    $("invitation").focus();
+  }
+};
+$("rescan").onclick = () => {
+  if (linkButton.disabled) return;
+  scanned = undefined;
+  manual.open = false;
+  $("invitation").value = "";
+  $("link").classList.remove("diagnosing");
+  $("pair-guide").hidden = true;
+  displayScan();
+  $("scan").click();
+};
 const standalone =
   navigator.standalone || matchMedia("(display-mode: standalone)").matches;
 $("install-tip").hidden = !!standalone;
@@ -482,7 +561,9 @@ $("standalone-tip").hidden = !standalone;
 $("scan").onclick = async () => {
   message.textContent = "";
   try {
-    const text = await scanCode($("camera"), t);
+    const scanning = scanCode($("camera"), t);
+    if ($("camera").open) rememberSheet($("camera"));
+    const text = await scanning;
     if (!text || screen !== "link") return;
     if (
       text.length > 2304 ||
@@ -523,7 +604,8 @@ pair.addEventListener("submit", async (event) => {
     : $("invitation").value.trim();
   scanned = undefined;
   $("invitation").value = "";
-  button.disabled = $("return").disabled = true;
+  button.disabled = $("rescan").disabled = $("return").disabled = true;
+  pair.setAttribute("aria-busy", "true");
   message.textContent = t("Verifying invitation…", "正在验证邀请…");
   try {
     if (invitation.startsWith("https://")) {
@@ -556,6 +638,7 @@ pair.addEventListener("submit", async (event) => {
       displayScan();
       if (scanned) linkButton.textContent = t("Retry connection", "重试连接");
       $("link").classList.add("diagnosing");
+      $("rescan").hidden = false;
       message.textContent = error.status
         ? t("Pairing paused.", "暂时无法连接。")
         : t(
@@ -592,10 +675,16 @@ pair.addEventListener("submit", async (event) => {
           )
         : describe(error));
   } finally {
-    button.disabled = $("return").disabled = false;
+    button.disabled = $("rescan").disabled = $("return").disabled = false;
+    pair.removeAttribute("aria-busy");
+    if (screen === "link" && message.textContent)
+      message.scrollIntoView({ block: "nearest" });
   }
 });
 pair.querySelector("button").disabled = !deviceReady;
+function avatarTone(peer) {
+  return String(peer.account.charCodeAt(0) % 4);
+}
 let contactView = 0;
 const contactList = $("contacts"),
   reloadContacts = $("reload-contacts");
@@ -604,6 +693,8 @@ async function loadContacts() {
   const view = ++contactView;
   contactList.replaceChildren();
   reloadContacts.disabled = true;
+  $("contacts").setAttribute("aria-busy", "true");
+  $("clear-search").hidden = $("no-results").hidden = true;
   $("recipient-status").textContent = "";
   const hint = $("contact-hint");
   hint.textContent = t("Loading contacts…", "正在加载联系人…");
@@ -640,6 +731,7 @@ async function loadContacts() {
       const row = document.createElement("button");
       const initial = document.createElement("span");
       initial.className = "avatar";
+      initial.dataset.tone = avatarTone(peer);
       initial.setAttribute("aria-hidden", "true");
       initial.textContent =
         Array.from(peer.name.trim())[0]?.toUpperCase() || "?";
@@ -651,6 +743,8 @@ async function loadContacts() {
       summary.append(name);
       if (drafts.has(chatKey(peer)) || previews.has(chatKey(peer))) {
         const preview = document.createElement("small");
+        preview.dir = "auto";
+        row.classList.toggle("draft", drafts.has(chatKey(peer)));
         preview.textContent = previewFor(peer);
         summary.append(preview);
       }
@@ -678,6 +772,7 @@ async function loadContacts() {
   } finally {
     if (view === contactView) {
       reloadContacts.disabled = false;
+      $("contacts").removeAttribute("aria-busy");
       tools.filter();
     }
   }
@@ -737,8 +832,8 @@ async function openChat(peer, restore = false) {
     officeRoute = choice?.office;
     backupOffice = choice?.backup;
     renderHints(await localPreference(hintKey()));
-    $("grant-data").hidden = true;
-    $("grant-data").value = "";
+    hideGrant();
+    $("office-guide").hidden = true;
     $("office-status").textContent = "";
   }
   recipient = peer;
@@ -843,6 +938,7 @@ function renderHints(hints = []) {
       const target = recipient,
         epoch = routeEpoch;
       button.disabled = true;
+      $("office-guide").hidden = true;
       officeStatus.textContent = t("Verifying office…", "正在验证邮局…");
       try {
         if (!target) throw Error("Choose a verified recipient first");
@@ -880,8 +976,10 @@ function renderHints(hints = []) {
           epoch === routeEpoch &&
           dialog.open &&
           button.isConnected
-        )
+        ) {
           officeStatus.textContent = describe(error, true);
+          revealOfficeStatus();
+        }
       } finally {
         button.disabled = false;
       }
@@ -1066,6 +1164,13 @@ function resize() {
   if (pinned) $("history").scrollTop = $("history").scrollHeight;
   tools.update();
 }
+$("greet").onclick = () => {
+  if (!field.value) {
+    field.value = $("greet").textContent;
+    field.oninput();
+  }
+  field.focus();
+};
 field.oninput = () => {
   if (recipient) remember(drafts, recipient, field.value);
   resize();
@@ -1161,6 +1266,10 @@ $("compose").onsubmit = (event) => {
 };
 connection();
 const officeStatus = document.getElementById("office-status");
+function revealOfficeStatus() {
+  if (dialog.open && $("office-settings").open)
+    officeStatus.scrollIntoView({ block: "nearest" });
+}
 const urlField = document.getElementById("office-url"),
   keyField = document.getElementById("office-key");
 const officePicker = document.getElementById("offices");
@@ -1229,7 +1338,10 @@ function showOffices(list, office) {
   savedOffices = list;
   updateNodes();
   $("office-guide").hidden = true;
+  officeStatus.textContent = "";
   selectedOffice = office;
+  $("office-actions").hidden = false;
+  $("transfer-host").textContent = new URL(office.url).host;
   $("use-backup").hidden = $("use-office").hidden = false;
   $("use-office").textContent =
     t("Use for this chat · ", "本次聊天使用 · ") + new URL(office.url).host;
@@ -1256,6 +1368,7 @@ document
     const guide = $("office-guide");
     guide.hidden = true;
     const submit = event.currentTarget.querySelector("button");
+    officeStatus.textContent = t("Verifying office…", "正在验证邮局…");
     officePicker.disabled =
       submit.disabled =
       urlField.readOnly =
@@ -1275,6 +1388,7 @@ document
         connectionGuide(guide, error, t);
       } else officeStatus.textContent = describe(error, true);
     } finally {
+      revealOfficeStatus();
       officePicker.disabled =
         submit.disabled =
         urlField.readOnly =
@@ -1282,6 +1396,20 @@ document
           false;
     }
   });
+function hideGrant() {
+  $("grant-data").value = "";
+  $("grant-help").hidden = $("grant-data").hidden = true;
+  $("grant-info").textContent = t(
+    "Show mailbox grant details",
+    "查看邮箱授权信息",
+  );
+}
+for (const id of ["manual-office", "office-settings", "device-settings"]) {
+  $(id).ontoggle = () => {
+    if ($(id).open && dialog.open) $(id).scrollIntoView({ block: "start" });
+    else if (id !== "device-settings") hideGrant();
+  };
+}
 for (const action of ["grant-info", "deposit", "pull-mail"]) {
   document.getElementById(action).addEventListener("click", async (event) => {
     const button = event.currentTarget;
@@ -1289,8 +1417,15 @@ for (const action of ["grant-info", "deposit", "pull-mail"]) {
     try {
       if (action === "grant-info") {
         if (!recipient) throw Error("Choose a verified recipient first");
+        if (!$("grant-data").hidden) {
+          hideGrant();
+          return;
+        }
+        const target = recipient;
         const binding = await savedBinding();
-        const box = await federatedMailbox(await loadDevice(), recipient);
+        const box = await federatedMailbox(await loadDevice(), target);
+        if (target !== recipient || !dialog.open || !$("manual-office").open)
+          return;
         const field = document.getElementById("grant-data");
         field.value = JSON.stringify({
           role: "device",
@@ -1300,7 +1435,15 @@ for (const action of ["grant-info", "deposit", "pull-mail"]) {
           mailbox: hex(box.id),
         });
         field.hidden = false;
+        $("grant-help").hidden = false;
+        button.textContent = t(
+          "Hide mailbox grant details",
+          "隐藏邮箱授权信息",
+        );
+        field.focus();
+        field.select();
       } else {
+        $("office-guide").hidden = true;
         const office = selectedOffice;
         if (!office) throw Error("Verify the post office first");
         if (action === "deposit") {
@@ -1312,8 +1455,10 @@ for (const action of ["grant-info", "deposit", "pull-mail"]) {
             status.textContent = "";
           }
           if (recipient) await renderReplies(recipient, false);
-          officeStatus.textContent =
-            "Post office confirmed custody of " + count + " message(s).";
+          officeStatus.textContent = t(
+            "Post office confirmed custody of " + count + " message(s).",
+            "邮局已确认暂存 " + count + " 条消息。",
+          );
         } else {
           if (!recipient) throw Error("Choose a verified recipient first");
 
@@ -1331,6 +1476,7 @@ for (const action of ["grant-info", "deposit", "pull-mail"]) {
     } catch (error) {
       officeStatus.textContent = describe(error, true);
     } finally {
+      if (action !== "grant-info") revealOfficeStatus();
       button.disabled = false;
     }
   });

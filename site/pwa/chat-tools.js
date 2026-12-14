@@ -1,5 +1,5 @@
 // All interaction state belongs to this tab. Only queueText persists a send.
-export function chatTools($, t, field) {
+export function chatTools($, t, field, rememberSheet) {
   const search = $("chat-search"),
     latest = $("latest"),
     scroller = $("history"),
@@ -88,10 +88,25 @@ export function chatTools($, t, field) {
     $("recent").hidden = !key || !matches($("recent"));
     const missing = contacts.every((row) => row.hidden);
     $("contact-hint").hidden = !!term && missing;
-    $("no-results").hidden =
+    $("clear-search").hidden = $("no-results").hidden =
       !term || !missing || !$("recent").hidden || $("reload-contacts").disabled;
   }
   search.oninput = filter;
+  $("clear-search").onclick = () => {
+    search.value = "";
+    filter();
+    search.focus();
+  };
+  search.onkeydown = (event) => {
+    if (event.isComposing) return;
+    if (event.key === "Escape") $("clear-search").click();
+    if (event.key === "Enter") {
+      const rows = [$("recent"), ...$("contacts").children].filter(
+        (row) => !row.hidden,
+      );
+      if (rows.length === 1) rows[0].click();
+    }
+  };
   function renderQuote() {
     const pinned = nearEnd();
     const text = quotes.get(key);
@@ -149,6 +164,7 @@ export function chatTools($, t, field) {
     selected = bubble.textContent;
     $("selection").value = selected;
     actions.showModal();
+    rememberSheet(actions);
   };
   const nearEnd = () =>
     scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 60;
@@ -169,7 +185,7 @@ export function chatTools($, t, field) {
       if (!lookup.hidden) toggle(false);
       key = nextKey;
       search.value = "";
-      $("no-results").hidden = true;
+      $("clear-search").hidden = $("no-results").hidden = true;
       $("contact-hint").hidden = false;
       renderQuote();
     },

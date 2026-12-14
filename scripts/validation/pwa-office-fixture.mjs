@@ -1,3 +1,4 @@
+import { capturePhone } from "./pwa-capture.mjs";
 // HTTPS façade over the local Workers runtime. Chromium trusts only the test
 // certificate installed by the enclosing enrollment scenario.
 import { execFile } from "node:child_process";
@@ -70,12 +71,19 @@ export async function verifyOffice(page, origin, tls, listen, native) {
   await page.locator("#compose:visible").waitFor();
   await page.locator("#settings").click();
   await page.locator("#office-settings > summary").click();
+  await capturePhone(page, "suggested");
+  assert.ok(await page.locator("#deposit").isHidden());
   await page.locator("#manual-office summary").click();
+  await page.locator("#office-url").waitFor();
+  await capturePhone(page, "office-form");
   await page.getByText("Show mailbox grant details", { exact: true }).click();
   await page.waitForFunction(
     () => document.getElementById("grant-data").value.length > 0,
   );
   const grant = JSON.parse(await page.locator("#grant-data").inputValue());
+  await capturePhone(page, "grant");
+  await page.locator("#grant-info").click();
+  assert.equal(await page.locator("#grant-data").inputValue(), "");
   const { office, key, secret } = native.endpoint;
   assert.equal(
     native.endpoint.requests,
@@ -111,6 +119,7 @@ export async function verifyOffice(page, origin, tls, listen, native) {
       .getByText("Verify and save post office", { exact: true })
       .click();
     await page.locator("#office-guide a").waitFor();
+    await capturePhone(page, "office-error");
     assert.equal(
       await page.locator("#office-guide a").getAttribute("href"),
       unavailable + "/",
@@ -126,6 +135,8 @@ export async function verifyOffice(page, origin, tls, listen, native) {
       .locator("#office-status")
       .filter({ hasText: /mailbox access.*403/ })
       .waitFor();
+    assert.ok(await page.locator("#office-guide").isHidden());
+    await capturePhone(page, "office-denied");
     const { stdout } = await promisify(execFile)(process.execPath, [
       join(root, "office-cli.mjs"),
       "keygen",
@@ -168,10 +179,12 @@ export async function verifyOffice(page, origin, tls, listen, native) {
     await page.locator("#office-settings > summary").click();
     await page.getByText("Check post-office replies", { exact: true }).click();
     await page.getByText("Post-office check complete.").waitFor();
+    await capturePhone(page, "pull");
     await page.getByText("Deposit pending messages", { exact: true }).click();
     await page
       .getByText("Post office confirmed custody of 1 message(s).")
       .waitFor();
+    await capturePhone(page, "deposit");
     if (process.env.PWA_TEST_NATIVE_OFFICE === "1") {
       const { verifyNativeOffice } =
         await import("./pwa-native-office-fixture.mjs");

@@ -250,7 +250,8 @@ The account signing key and desktop login credentials stay on the native node.
 Select a name in **Chats**. Your computer supplies recent contacts. If it is
 unreachable, the phone can reopen saved conversations. No device ID is needed.
 
-Search **Chats** by name or visible preview. In a conversation, tap the
+Search **Chats** by name or visible preview. Tap a greeting in an empty
+chat to edit it before sending. In a conversation, tap the
 magnifying glass to search up to 32 recent messages. Use the arrows to move
 between matches. Close search and tap **Latest** to return to the bottom.
 
@@ -290,6 +291,12 @@ If your computer suggests a post office, tap **Use backup** beside its
 address. The phone checks access for this chat before saving. If you see
 403, ask the operator to check mailbox access, then tap the suggestion again.
 If there is no suggestion, open **Add an office manually** for setup details.
+Share mailbox grant details only with a trusted operator. Hide the details
+when done. Closing the sheet also clears the displayed grant.
+
+Selecting a saved office identifies the target for manual transfers. Check
+the host under **Manual transfer** before depositing messages or checking
+replies. Use the route buttons to change how the chat normally sends.
 
 The phone remembers your choice for this chat. When the computer becomes
 unreachable, the phone uses the backup. Keep the chat open to switch back

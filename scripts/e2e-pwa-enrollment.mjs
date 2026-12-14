@@ -15,6 +15,7 @@ import {
   chromium,
   webkit,
 } from "../frontend/node_modules/playwright/index.mjs";
+import { capturePhone } from "./validation/pwa-capture.mjs";
 import { buildPublicSite } from "../tools/help/build-site.mjs";
 
 // Render the desktop QR at its actual CSS size and decode its pixels in
@@ -203,7 +204,10 @@ try {
         Object.defineProperty(owner, key, { value: undefined });
       }, blocked);
       const page = await restricted.newPage();
+      await page.setViewportSize({ width: 320, height: 568 });
       await page.goto(origin + "/mesh-talk/pwa/");
+      await page.locator("#retry-launch").waitFor();
+      await capturePhone(page, "blocked-" + blocked.replaceAll(" ", "-"));
       await page
         .getByText("This browser session blocks " + blocked + ".", {
           exact: false,
@@ -428,15 +432,40 @@ try {
     if (!error.message.includes("due to access control checks"))
       errors.push(error.message);
   });
-  async function capture(name) {
-    if (process.env.PWA_EVAL_DIR)
-      await page.screenshot({
-        path: join(process.env.PWA_EVAL_DIR, name + ".png"),
-      });
-  }
+  const capture = (name) => capturePhone(page, name);
   await page.locator("#pair button:enabled").waitFor({ state: "attached" });
   await capture("link");
+  await page.locator("#install-tip summary").click();
+  await capture("install");
+  await page.locator("#install-tip summary").click();
+  // Cancel before permission resolves, then exercise the denied path.
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: { getUserMedia: () => new Promise(() => {}) },
+    });
+  });
+  await page.locator("#scan").click();
+  await page.locator("#camera").waitFor();
+  await capture("camera");
+  await page.goBack();
+  await page.locator("#camera").waitFor({ state: "hidden" });
+  await page.evaluate(() =>
+    Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+      configurable: true,
+      value: async () => {
+        throw Error("denied");
+      },
+    }),
+  );
+  await page.locator("#scan").click();
+  await page.getByText(/Camera unavailable/).waitFor();
+  await capture("denied");
+  await page.evaluate(() => Reflect.deleteProperty(navigator, "mediaDevices"));
   await page.locator("#manual summary").click();
+  await page.locator("#pair button").waitFor();
+  assert.equal(await page.locator("#pair-status").textContent(), "");
+  await capture("manual");
   async function submit(text) {
     await page.locator("#invitation").fill(text);
     await page.locator("#pair button").click();
@@ -446,6 +475,7 @@ try {
   await page
     .getByText(/Could not reach the desktop gateway over HTTPS/)
     .waitFor();
+  await capture("manual-error");
   assert.equal(loseNextConfirmation, true);
   httpUnavailable = false;
   assert.equal(enrollRequests, 0);
@@ -689,6 +719,18 @@ try {
   assert.ok(await setup.locator("a").isVisible());
   assert.equal(enrollRequests, countBefore);
   assert.equal(lanRequests.length, 0);
+  await capture("expired");
+  await page.evaluate(() =>
+    Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+      configurable: true,
+      value: () => new Promise(() => {}),
+    }),
+  );
+  await setup.getByRole("button", { name: "Scan a new code" }).click();
+  await page.locator("#stop-scan").click();
+  await page.waitForFunction(() => !history.state?.sheet);
+  await page.locator("#scan").waitFor();
+  assert.ok(await setup.isHidden());
   requests.length = 0;
   console.log(
     "Passed managed LAN QR, tamper rejection, no typing, local DER download, OS guidance, signed recheck and expiry without enrollment.",
@@ -700,6 +742,7 @@ try {
   await hint.getByText(/could not read/).waitFor();
   await scanWith("&tls=1.u.1.2." + hash);
   await hint.getByText(/expired/).waitFor();
+  await capture("invalid-cert");
   await scanWith(`&tls=1.v.${end}.${end + 1}.${hash}`);
   await hint.getByText(/not valid yet/).waitFor();
   await scanWith(`&tls=1.v.${start}.${end}.${hash}`);
@@ -753,6 +796,7 @@ try {
   challengeStatus = 429;
   await page.locator("#pair button").click();
   await guide.getByText(/HTTPS responded.*429/).waitFor();
+  await capture("throttled");
   assert.equal(await guide.locator("select").count(), 0);
   assert.equal(enrollRequests, before);
   challengeStatus = 0;
@@ -780,6 +824,10 @@ try {
   await search.fill("not-a-known-contact");
   await page.locator("#no-results").waitFor();
   assert.equal(await contact.isVisible(), false);
+  await capture("no-match");
+  await page.locator("#clear-search").click();
+  assert.equal(await search.inputValue(), "");
+  await contact.waitFor();
   await search.fill("rECipi");
   await contact.waitFor();
   await search.fill("");
@@ -815,6 +863,7 @@ try {
   alteredReplies.set("/v1/contacts", () => []);
   await page.locator("#reload-contacts").click();
   await page.getByText(/No contacts available/).waitFor();
+  await capture("no-contacts");
   alteredReplies.set("/v1/contacts", (records) => {
     records[0].name += " forged";
     return records;
@@ -825,6 +874,7 @@ try {
     .getByText("Recipient signature verification failed")
     .waitFor();
   assert.equal(await page.locator("#contacts button").count(), 0);
+  await capture("forged-contact");
   alteredReplies.delete("/v1/contacts");
   await page.locator("#reload-contacts").click();
   const recipientUrl = gateway + "/v1/recipient";
@@ -900,10 +950,15 @@ try {
   await capture("routes");
   await page.locator("#device-settings summary").click();
   await page.getByText(/Recipient · Account [a-f0-9]{32}/).waitFor();
+  await capture("devices");
   await page.goBack();
   await page.locator("#details").waitFor({ state: "hidden" });
   await page.locator("#compose:visible").waitFor();
   await capture("empty");
+  await page.locator("#greet").click();
+  assert.equal(await page.locator("#message-text").inputValue(), "Hi 👋");
+  assert.equal(await page.locator("#reply-list li").count(), 0);
+  await page.locator("#message-text").fill("");
   const replay = await page.evaluate(
     async ({ url, body }) =>
       (
@@ -963,6 +1018,7 @@ try {
     await page.locator("#device-settings summary").click();
   await linked.waitFor();
   await page.locator("#relink").click();
+  await capture("relink");
   await page.locator("#manual summary").click();
   await submit(replacement);
   await page.getByText(/Pairing failed.*declined/).waitFor();
@@ -1148,6 +1204,8 @@ try {
   await page.locator("#matches").getByText("None").waitFor();
   await page.locator("#end-find").click();
   await page.locator("#history").evaluate((el) => (el.scrollTop = 0));
+  await page.locator("#latest").waitFor();
+  await capture("latest");
   await page.locator("#latest").click();
   await page.locator("#latest").waitFor({ state: "hidden" });
   await page.setViewportSize({ width: 390, height: 844 });
@@ -1156,6 +1214,10 @@ try {
     .filter({ hasText: "Got it, see you soon!" });
   await incomingBubble.click();
   await capture("actions");
+  await page.goBack();
+  await page.locator("#message-actions").waitFor({ state: "hidden" });
+  assert.ok(await page.locator("#chat").isVisible());
+  await incomingBubble.click();
   await page.evaluate(() =>
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
@@ -1168,6 +1230,7 @@ try {
   );
   await page.locator("#copy-message").click();
   await page.getByText("Select Copy from the system menu.").waitFor();
+  await capture("copy-fallback");
   assert.equal(
     await page
       .locator("#selection")
@@ -1189,6 +1252,8 @@ try {
   await page.locator("#quote-message").click();
   await page.locator("#excerpt").waitFor();
   await capture("quote");
+  await page.locator("#message-text").fill("First line\nSecond line");
+  await capture("compose");
   const oversized = "字".repeat(2730);
   await page.locator("#message-text").fill(oversized);
   await page.locator("#send").click();
@@ -1198,6 +1263,7 @@ try {
     await page.locator("#excerpt").textContent(),
     "Got it, see you soon!",
   );
+  await capture("oversize");
   await page.locator("#message-text").fill("");
   await page.locator("#discard").click();
   assert.ok(await page.locator("#quote").isHidden());
@@ -1221,10 +1287,25 @@ try {
         .locator("#title")
         .evaluate((el) => el.scrollWidth <= el.clientWidth),
     );
-    if (process.env.PWA_EVAL_DIR)
-      await translated.screenshot({
-        path: join(process.env.PWA_EVAL_DIR, "chat-zh.png"),
-      });
+    await capturePhone(translated, "chat-zh");
+    await translated.emulateMedia({
+      colorScheme: "dark",
+      reducedMotion: "reduce",
+    });
+    await translated.locator("#find").click();
+    await translated.locator("#query").fill("Got it");
+    await translated.goBack();
+    await translated.locator("#lookup").waitFor({ state: "hidden" });
+    await translated.locator("#forwarding").click();
+    await translated.locator("#office-settings summary").first().click();
+    await translated.locator("#route-status").waitFor();
+    await capturePhone(translated, "settings-zh");
+    assert.equal(
+      await translated
+        .locator("#details")
+        .evaluate((d) => d.getAnimations().length),
+      0,
+    );
   } finally {
     await translated.close();
   }

@@ -111,7 +111,7 @@ export function rootSetup(container, root, t, check) {
     retry.disabled = true;
     status.textContent = t("Checking computer identity…", "正在验证电脑身份…");
     try {
-      status.textContent = await check();
+      status.textContent = await check(retry);
     } finally {
       retry.disabled = false;
     }

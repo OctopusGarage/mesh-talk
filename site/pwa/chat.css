@@ -248,6 +248,7 @@ summary {
   transform: rotate(180deg);
 }
 #chat {
+  overflow: clip;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -555,16 +556,41 @@ main {
   margin-top: 10px;
 }
 #camera {
-  padding-top: 20px;
+  text-align: center;
+  padding: 22px 18px max(14px, env(safe-area-inset-bottom));
+  max-height: calc(100dvh - 32px);
+  background: #10211e;
+  color: #fff;
+}
+#camera small {
+  color: #cbdbd6;
+}
+.viewfinder {
+  max-width: min(100%, 52dvh);
+  margin: 18px auto;
+  position: relative;
+  overflow: hidden;
+  border-radius: 20px;
+}
+.viewfinder::after {
+  content: "";
+  position: absolute;
+  inset: 5%;
+  border: 2px solid #99f4d3;
+  border-radius: 14px;
+  box-shadow: 0 0 0 40px #02100d61;
 }
 #camera video {
   width: 100%;
   aspect-ratio: 1;
   object-fit: cover;
   display: block;
-  background: #142b29;
-  border-radius: 16px;
-  margin: 14px 0;
+  background: #182f2a;
+}
+#camera #stop-scan {
+  background: #294640;
+  color: white;
+  margin: 14px 0 0;
 }
 #reload-contacts {
   margin-left: auto;
@@ -639,12 +665,10 @@ dialog,
   flex: 1;
   min-height: 0;
 }
-#link h1,
-#choose h1 {
+#link h1 {
   letter-spacing: -0.04em;
   font-size: clamp(1.6rem, 7.8vw, 2.05rem);
 }
-#install-tip,
 #standalone-tip {
   font-size: 0.92rem;
   background: var(--soft);
@@ -675,13 +699,17 @@ dialog,
   height: 48px;
   width: 48px;
 }
-#contacts button:nth-child(3n + 2) .avatar {
+main .avatar[data-tone="1"] {
   background: #e3e3ff;
   color: #4a4786;
 }
-#contacts button:nth-child(3n + 3) .avatar {
+main .avatar[data-tone="2"] {
   background: #ffead6;
   color: #88431a;
+}
+main .avatar[data-tone="3"] {
+  background: #d7edff;
+  color: #24567b;
 }
 #contacts {
   border-radius: 0;
@@ -886,7 +914,9 @@ dialog,
   font-size: max(16px, 1rem);
 }
 @media (prefers-reduced-motion: no-preference) {
-  #details[open] {
+  #details[open],
+  #message-actions[open],
+  #camera[open] {
     animation: reveal-sheet 160ms ease-out;
   }
   @keyframes reveal-sheet {
@@ -1136,4 +1166,508 @@ dialog,
   header {
     gap: 3px;
   }
+}
+
+/* Shared touch and keyboard behavior */
+:root {
+  accent-color: var(--accent);
+  caret-color: var(--accent);
+}
+:focus-visible {
+  outline-color: var(--accent);
+}
+::selection {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+}
+button,
+summary {
+  transition: background-color 100ms ease-out;
+}
+button:disabled {
+  cursor: default;
+}
+summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  list-style: none;
+  min-height: 52px;
+}
+summary::-webkit-details-marker {
+  display: none;
+}
+summary::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(-45deg);
+  margin-right: 5px;
+  flex: none;
+}
+details[open] > summary::after {
+  transform: rotate(45deg);
+}
+dialog {
+  scroll-padding-block: 72px max(16px, env(safe-area-inset-bottom));
+  border: 0;
+}
+dialog input,
+dialog select,
+dialog textarea,
+#invitation {
+  font-size: max(1rem, 16px);
+}
+#launch,
+#unsupported {
+  text-align: center;
+  margin: auto;
+  color: var(--muted);
+  padding-block: 16vh;
+}
+#retry-launch,
+#greet,
+#clear-search {
+  border-radius: 22px;
+  padding: 10px 20px;
+  background: var(--soft);
+}
+#link #pair-intro h1 {
+  text-align: center;
+  text-wrap: balance;
+}
+#link:not(.confirming) #scan-guide ol {
+  margin: 24px 0;
+  list-style: none;
+  padding: 0;
+  counter-reset: steps;
+}
+#scan-guide li {
+  display: flex;
+  gap: 12px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+#scan-guide li::before {
+  counter-increment: steps;
+  content: counter(steps);
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+  background: var(--soft);
+  flex: none;
+  font-size: 0.9rem;
+  font-weight: 650;
+}
+#scan-guide li + li {
+  margin-top: 18px;
+}
+#install-tip,
+#manual {
+  border-top: 1px solid var(--line);
+}
+#install-tip {
+  margin-top: 22px;
+}
+#install-tip summary,
+#manual summary {
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--accent);
+}
+#manual label {
+  margin-top: 4px;
+}
+#link.confirming .art {
+  width: 112px;
+  margin: 0 auto 12px;
+}
+#link.confirming h1 {
+  font-size: 1.45rem;
+}
+#scan-host {
+  padding: 14px 16px;
+  background: var(--soft);
+  border-radius: 16px;
+  color: var(--accent);
+  font-weight: 600;
+  line-height: 1.6;
+}
+#rescan {
+  width: 100%;
+  margin-top: 4px;
+}
+#link.diagnosing .art {
+  display: none;
+}
+#link.diagnosing #scan-host {
+  margin-bottom: 0;
+}
+#link.diagnosing #scan-note {
+  display: none;
+}
+#root-setup code {
+  letter-spacing: 0.025em;
+  background: var(--bg);
+  padding: 12px;
+  border-radius: 12px;
+}
+#root-setup button {
+  width: 100%;
+  margin-block: 12px;
+}
+#pair[aria-busy="true"] button {
+  opacity: 0.65;
+}
+#pair[aria-busy="true"] + #rescan + #pair-status {
+  color: var(--muted);
+}
+/* Conversation list */
+main[data-view="choose"] header {
+  border-color: transparent;
+}
+main[data-view="choose"] #title {
+  font-size: 1.55rem;
+  letter-spacing: -0.035em;
+}
+#choose {
+  padding: 0 max(16px, 4%) calc(18px + env(safe-area-inset-bottom));
+  max-width: none;
+  scroll-padding-top: 74px;
+}
+#choose .search-box {
+  position: sticky;
+  top: 0;
+  background: var(--paper);
+  z-index: 1;
+  margin: 0;
+  padding-block: 6px 12px;
+}
+#choose .search-box svg {
+  top: 18px;
+}
+#choose #chat-search {
+  border: 0;
+  background: color-mix(in srgb, var(--line) 42%, var(--paper));
+}
+#recent-heading,
+#contact-hint {
+  font-size: 0.86rem;
+  font-weight: 600;
+  margin: 12px 0 4px;
+  color: var(--muted);
+}
+#recent-heading:has(+ #recent[hidden]) {
+  display: none;
+}
+#recent {
+  margin: 6px 0 14px;
+  border-radius: 18px;
+}
+#recent.draft #preview,
+#contacts .draft small {
+  color: var(--accent);
+  font-weight: 550;
+}
+#clear-search {
+  display: block;
+  margin: 0 auto;
+}
+#contacts button,
+#recent {
+  gap: 12px;
+}
+#contacts button {
+  padding: 12px 2px;
+}
+#contacts button strong {
+  font-size: 1.025rem;
+}
+#contacts button::after {
+  width: 7px;
+  height: 7px;
+}
+#contacts button + button {
+  border-color: color-mix(in srgb, var(--line) 75%, transparent);
+}
+#contacts button:focus-visible {
+  outline-offset: -3px;
+}
+#contacts .avatar[data-tone],
+#recent .avatar[data-tone] {
+  margin: 0;
+}
+#empty p {
+  line-height: 1.45;
+}
+#empty:has(+ ul:not(:empty)) {
+  display: none;
+}
+#history:has(#empty:not([hidden])) #reply-list {
+  display: none;
+}
+#history {
+  scroll-padding: 12px;
+}
+#reply-list li button {
+  line-height: 1.38;
+}
+#reply-list small,
+#matches,
+#nodes small {
+  font-variant-numeric: tabular-nums;
+}
+#reply-list li.own button {
+  background: #056854;
+}
+#reply-list li.own button:active {
+  background: #065644;
+}
+#reply-list li:not(.own) button:active {
+  background: var(--soft);
+}
+#message-actions #selection {
+  color: inherit;
+  user-select: text;
+  -webkit-user-select: text;
+}
+#message-actions #quote-message {
+  background: var(--accent);
+  color: var(--paper);
+}
+#message-actions #copy-result:not(:empty) {
+  margin: 12px 0;
+}
+#quote strong {
+  font-size: 0.82rem;
+}
+#quote div {
+  padding-inline: 12px;
+}
+#quote {
+  padding-top: 10px;
+}
+#send-status {
+  line-height: 1.35;
+}
+#deliver {
+  min-width: 64px;
+}
+#route-bar {
+  justify-content: space-between;
+}
+#forwarding {
+  justify-content: flex-start;
+  padding-left: 16px;
+}
+#forwarding svg:last-child {
+  margin-left: auto;
+}
+#refresh {
+  position: relative;
+}
+#refresh:before {
+  content: "";
+  position: absolute;
+  left: 0;
+  height: 18px;
+  border-left: 1px solid var(--line);
+}
+#lookup {
+  min-height: 56px;
+}
+#query::placeholder {
+  color: var(--muted);
+}
+#details summary {
+  font-weight: 600;
+}
+#details h3 {
+  font-size: 0.95rem;
+  margin: 20px 0 4px;
+}
+#details #office-settings {
+  border-bottom: 1px solid var(--line);
+  margin: 16px 0 0;
+}
+#office-settings p,
+#grant-help {
+  font-size: 0.89rem;
+  line-height: 1.45;
+}
+#route-status {
+  margin: 0 0 10px;
+  background: var(--bg);
+  padding: 12px;
+  color: inherit;
+  border-radius: 12px;
+}
+#details #manual-office {
+  border-top: 1px solid var(--line);
+  margin-top: 14px;
+}
+#manual-office summary {
+  color: var(--accent);
+}
+#details #manual-office label {
+  margin-top: 10px;
+}
+#details #office-key {
+  margin-bottom: 5px;
+}
+#details #office-status:not(:empty) {
+  background: var(--bg);
+  padding: 12px;
+  border-radius: 12px;
+}
+#details #use-office,
+#details #office-form button {
+  color: var(--paper);
+  background: var(--accent);
+}
+#details #deposit,
+#details #pull-mail,
+#details #grant-info {
+  background: var(--bg);
+  text-align: left;
+}
+#details #office-actions > button,
+#details #grant-info {
+  min-height: 48px;
+  padding-inline: 14px;
+}
+#details #grant-data {
+  min-height: 104px;
+}
+#details #device-id,
+#details #peer-details {
+  display: block;
+  background: var(--bg);
+  padding: 12px;
+  font-size: 0.87rem;
+  overflow-wrap: anywhere;
+  border-radius: 12px;
+}
+#details #peer-details:empty {
+  display: none;
+}
+#details #device-id {
+  margin: 6px 0;
+}
+#details #device-settings {
+  margin-bottom: 8px;
+}
+#details #offline-status {
+  margin: 12px 0;
+}
+@media (max-height: 540px) {
+  #link:not(.confirming) .art,
+  .confirming .art,
+  #empty-avatar {
+    display: none;
+  }
+  #empty h1 {
+    font-size: 1.1rem;
+  }
+  #empty p {
+    font-size: 0.9rem;
+  }
+  #chat:has(#lookup:not([hidden])) #compose {
+    display: none;
+  }
+  main:has(#lookup:not([hidden])) #route-bar {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  main[data-view="chat"] .timeline {
+    animation: enter-chat 0.17s cubic-bezier(0.2, 0.75, 0.35, 1);
+  }
+  @keyframes enter-chat {
+    from {
+      opacity: 0.75;
+      transform: translateY(5px);
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  button,
+  summary {
+    transition: none;
+  }
+}
+
+#link:has(#manual[open]:not([hidden])) #scan-guide,
+#link:has(#manual[open]:not([hidden])) .art {
+  display: none;
+}
+#link:has(#manual[open]:not([hidden])) #pair-intro {
+  margin-bottom: 22px;
+}
+#unsupported #pair-status {
+  color: var(--muted);
+}
+#pair-status:not(:empty) {
+  border-left: 3px solid currentColor;
+  padding-left: 12px;
+  font-size: 0.94rem;
+}
+#unsupported #pair-status:not(:empty) {
+  border: none;
+  padding: 0;
+}
+
+@media (max-width: 359px) {
+  #forwarding {
+    font-size: 0.77rem;
+    gap: 5px;
+    padding-inline: 10px 4px;
+  }
+  #refresh {
+    margin-right: 2px;
+  }
+  #latest span {
+    position: absolute;
+    clip-path: inset(50%);
+    height: 1px;
+    width: 1px;
+    overflow: hidden;
+  }
+  #latest {
+    width: 44px;
+    padding: 0;
+    justify-content: center;
+  }
+}
+
+select,
+#offices {
+  min-height: 46px;
+}
+#offices {
+  -webkit-appearance: none;
+  appearance: none;
+  font-weight: 400;
+  padding: 10px 36px 10px 12px;
+  text-overflow: ellipsis;
+}
+#office-picker {
+  position: relative;
+}
+#office-picker::after {
+  content: "";
+  position: absolute;
+  bottom: 21px;
+  right: 16px;
+  width: 8px;
+  height: 8px;
+  border: solid var(--accent);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+  pointer-events: none;
 }
