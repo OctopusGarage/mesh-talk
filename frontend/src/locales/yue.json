@@ -1,5 +1,11 @@
 {
   "nearby": {
+    "postTitle": "標題（可選）",
+    "photoPost": "圖片帖",
+    "untitled": "無標題帖文",
+    "unavailable": "暫時連唔到作者",
+    "unavailableHint": "等作者喺允許分享嘅網絡上線之後再試。",
+    "actionFailed": "操作未完成",
     "useVersion": "使用呢個版本",
     "note": "私人備註",
     "addImage": "加入圖片",

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { postSummary, titledText, splitPostTitle } from "./postPresentation";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
@@ -60,4 +61,37 @@ it("reads dimensions before decoding local files and rejects truncated headers",
   bytes.fill(0);
   bytes.set([255, 216, 255, 224, 255, 255]);
   expect(forumImageSize(bytes)).toBeNull();
+});
+
+it("presents clipped signed image tokens without exposing their name or digest", () => {
+  const token =
+    "![IMG_9366-LABALI-acrylic.png](mesh-image:" + "a".repeat(64) + ")";
+  for (let end = 2; end <= token.length; end++) {
+    expect(postSummary("hello !  " + token.slice(0, end))).toEqual({
+      title: "hello !",
+      excerpt: "",
+      image: true,
+    });
+  }
+  expect(postSummary("# Spring\n\n**New leaves**\n" + token)).toEqual({
+    title: "Spring",
+    excerpt: "New leaves",
+    image: true,
+  });
+  expect(postSummary(token).title).toBe("");
+});
+
+it("round trips optional titles through editing in both post formats", () => {
+  for (const markdown of [true, false]) {
+    const body = titledText(
+      "A body with *literal characters*",
+      "春天",
+      markdown,
+    );
+    expect(splitPostTitle(body, markdown)).toEqual({
+      title: "春天",
+      text: "A body with *literal characters*",
+    });
+    expect(titledText("Original", "", markdown)).toBe("Original");
+  }
 });

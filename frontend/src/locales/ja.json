@@ -1,5 +1,11 @@
 {
   "nearby": {
+    "postTitle": "タイトル（任意）",
+    "photoPost": "画像の投稿",
+    "untitled": "無題の投稿",
+    "unavailable": "投稿者に接続できません",
+    "unavailableHint": "許可されたネットワークで投稿者に接続できるときに再試行してください。",
+    "actionFailed": "操作を完了できませんでした",
     "useVersion": "このバージョンを使う",
     "note": "個人メモ",
     "addImage": "画像を追加",

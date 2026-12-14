@@ -65,7 +65,11 @@ test("publishes Markdown with selected and pasted images and opens its saved cop
             author: "acc_self_aaaa1111",
             owned: true,
             cached: true,
-            preview: "Image journal",
+            preview: detail.body
+              .split("\n\n")
+              .slice(1)
+              .join("\n\n")
+              .slice(0, 96),
             updated: 0,
             revision: 1,
           };
@@ -116,10 +120,11 @@ test("publishes Markdown with selected and pasted images and opens its saved cop
   await scope.selectOption("all_eligible");
   await expect(scope).toHaveValue("all_eligible");
   await dialog.getByRole("button", { name: "Write a post" }).click();
+  await dialog
+    .getByRole("textbox", { name: "Title (optional)" })
+    .fill("Image journal");
   const text = dialog.locator("textarea");
-  await text.fill(
-    "# Image journal\n**Hello**\n![remote](https://tracker.invalid/remote.png)\n",
-  );
+  await text.fill("**Hello**\n![remote](https://tracker.invalid/remote.png)\n");
   const png = await page.evaluate(() => {
     const canvas = document.createElement("canvas");
     canvas.width = 8;
@@ -167,7 +172,10 @@ test("publishes Markdown with selected and pasted images and opens its saved cop
   await preview.click();
   await expect(text).toHaveValue(/mesh-image:/);
   await dialog.getByRole("button", { name: "Publish", exact: true }).click();
-  await dialog.getByRole("button", { name: /Image journal/ }).click();
+  const entry = dialog.getByRole("button", { name: /Image journal/ });
+  await expect(entry).toContainText("Hello");
+  await expect(entry).not.toContainText("![");
+  await entry.click();
   await expect(
     dialog.getByRole("heading", { name: "Image journal" }),
   ).toBeVisible();
@@ -179,6 +187,12 @@ test("publishes Markdown with selected and pasted images and opens its saved cop
       .poll(() => image.evaluate((el) => (el as HTMLImageElement).naturalWidth))
       .toBeGreaterThan(0);
   }
+  await dialog.getByRole("button", { name: "Edit", exact: true }).click();
+  await expect(
+    dialog.getByRole("textbox", { name: "Title (optional)" }),
+  ).toHaveValue("Image journal");
+  await expect(dialog.locator("textarea")).not.toHaveValue(/# Image journal/);
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   await dialog.getByRole("button", { name: "Back to posts" }).click();
   await expect(
     dialog.getByRole("button", { name: /Image journal/ }),

@@ -1,5 +1,11 @@
 {
   "nearby": {
+    "postTitle": "标题（选填）",
+    "photoPost": "图片帖",
+    "untitled": "无标题帖子",
+    "unavailable": "暂时无法连接作者",
+    "unavailableHint": "请在允许共享的网络中重新连接作者后再试。",
+    "actionFailed": "操作未完成",
     "useVersion": "使用此版本",
     "note": "私人备注",
     "addImage": "添加图片",

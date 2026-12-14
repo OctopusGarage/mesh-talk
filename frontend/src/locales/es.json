@@ -1,5 +1,11 @@
 {
   "nearby": {
+    "postTitle": "Título (opcional)",
+    "photoPost": "Publicación con foto",
+    "untitled": "Publicación sin título",
+    "unavailable": "Autor no disponible",
+    "unavailableHint": "Inténtalo cuando el autor esté disponible en una red permitida.",
+    "actionFailed": "No se pudo completar la acción",
     "useVersion": "Usar esta versión",
     "note": "Nota privada",
     "addImage": "Añadir imagen",

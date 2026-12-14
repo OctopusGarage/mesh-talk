@@ -18,7 +18,9 @@ import {
   type ForumImage,
 } from "./forumContent";
 
+import { titledText } from "./postPresentation";
 export interface ForumDraft {
+  title: string;
   text: string;
   images: ForumImage[];
   markdown: boolean;
@@ -44,7 +46,12 @@ export function ForumEditor({
   const { t } = useTranslation();
   const [preview, setPreview] = useState(false);
   const packed =
-    preview && packForumBody(draft.text, draft.markdown, draft.images);
+    preview &&
+    packForumBody(
+      titledText(draft.text, draft.title, draft.markdown),
+      draft.markdown,
+      draft.images,
+    );
   const input = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const working = useRef(false);
@@ -128,6 +135,19 @@ export function ForumEditor({
     onChange({ ...draft, text: e.currentTarget.value });
   return (
     <>
+      {!preview && (
+        <label className="grid gap-1 text-sm font-medium">
+          {t("nearby.postTitle")}
+          <input
+            className="w-full rounded-md border bg-background px-3 py-2 font-display text-base"
+            autoFocus
+            maxLength={80}
+            value={draft.title}
+            disabled={disabled}
+            onChange={(e) => onChange({ ...draft, title: e.target.value })}
+          />
+        </label>
+      )}
       <div className="overflow-hidden rounded-lg border bg-background">
         <div className="flex items-center justify-between gap-2 border-b bg-muted/30 px-3 py-1">
           <span className="text-sm font-medium">{t("nearby.text")}</span>
@@ -156,7 +176,6 @@ export function ForumEditor({
           <span className="sr-only">{t("nearby.text")}</span>
           <textarea
             ref={input}
-            autoFocus
             disabled={disabled}
             value={draft.text}
             onChange={change}

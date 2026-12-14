@@ -451,3 +451,18 @@ it("retains the signed saved copy across a browsing cache clear and removes it e
   await click("Remove from saved posts");
   expect(document.body.textContent).toContain("No saved posts yet.");
 });
+
+it("explains an unavailable author and lets the reader dismiss the notice", async () => {
+  read = async () => {
+    throw new Error(
+      "authorization: Nearby author is unavailable or this connection is ineligible",
+    );
+  };
+  await click("Nearby posts");
+  await click(post.preview);
+  const alert = document.querySelector('[role="alert"]')!;
+  expect(alert.textContent).toContain("Author unavailable");
+  expect(alert.textContent).not.toContain("authorization:");
+  await act(async () => alert.querySelector("button")!.click());
+  expect(document.querySelector('[role="alert"]')).toBeNull();
+});

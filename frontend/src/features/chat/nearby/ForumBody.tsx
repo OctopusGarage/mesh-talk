@@ -1,11 +1,15 @@
 import { Fragment, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { unpackForumBody, type ForumImage } from "./forumContent";
+
+import { splitPostTitle } from "./postPresentation";
 
 function inline(
   text: string,
   images: ForumImage[],
   displayed: Set<string>,
+  photoLabel: string,
 ): ReactNode[] {
   const tokens =
     /(!?)\[([^\]\n]*)\]\(([^)\s]+)\)|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*|_([^_\n]+)_|`([^`\n]+)`/g;
@@ -31,7 +35,7 @@ function inline(
             className="my-2 max-h-96 max-w-full rounded object-contain"
           />
         ) : (
-          m[2] || m[0]
+          m[2] || photoLabel
         ),
       );
     } else if (m[3]) {
@@ -73,15 +77,26 @@ export function ForumBody({
   images?: string[];
   markdown?: boolean;
 }) {
+  const { t } = useTranslation();
   const doc = unpackForumBody(body, images, markdown);
-  if (!doc.markdown)
+  if (!doc.markdown) {
+    const plain = splitPostTitle(body, false);
     return (
-      <p dir="auto" className="whitespace-pre-wrap break-words">
-        {body}
-      </p>
+      <>
+        {plain.title && (
+          <h2 dir="auto" className="break-words text-xl font-semibold">
+            {plain.title}
+          </h2>
+        )}
+        <p dir="auto" className="whitespace-pre-wrap break-words">
+          {plain.text}
+        </p>
+      </>
     );
+  }
   const displayed = new Set<string>();
-  const renderInline = (text: string) => inline(text, doc.images, displayed);
+  const renderInline = (text: string) =>
+    inline(text, doc.images, displayed, t("message.image"));
   const lines = doc.text.split(/\r?\n/);
   const nodes: ReactNode[] = [];
   for (let i = 0; i < lines.length; i++) {

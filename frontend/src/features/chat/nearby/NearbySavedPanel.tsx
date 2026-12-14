@@ -4,6 +4,7 @@ import type { NearbyFavorite, nearbyApi } from "@/lib/api/nearby";
 import { ArrowLeft, Bookmark } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { errorMessage } from "@/lib/error";
+import { PostSummary } from "./PostSummary";
 import { ForumBody } from "./ForumBody";
 
 export function NearbySavedPanel({
@@ -143,9 +144,7 @@ export function NearbySavedPanel({
               disabled={busy}
               onClick={() => void action(item, false)}
             >
-              <strong className="line-clamp-2 break-words text-sm">
-                {item.post.preview || item.post.author}
-              </strong>
+              <PostSummary preview={item.post.preview} />
               <small className="text-muted-foreground">{t(status(item))}</small>
             </button>
           ))}

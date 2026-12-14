@@ -157,6 +157,10 @@ pages (32 per author) plus conditional status for known posts. A body request
 addresses one version and digest. Markdown can include two managed JPEG
 images of up to 192 KiB each, fetched in verified 16 KiB chunks. Readers
 publish a new complete offline copy only after verifying its bytes.
+The optional title is the first paragraph of the signed text (a top-level
+heading in Markdown). List and saved views derive readable summaries from
+the existing bounded signed preview, including older posts with incomplete
+image references. Browsing the index does not request image bytes.
 Rendering untrusted posts does not load external images or execute HTML.
 
 The ordinary reader cache is bounded to 2,048 entries and 16 MiB per local

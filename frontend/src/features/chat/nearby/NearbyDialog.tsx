@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
+  CircleAlert,
+  WifiOff,
+  CircleCheck,
+  X,
   Bookmark,
   Globe2,
   PenLine,
@@ -24,6 +28,7 @@ import { displayIdentity } from "@/lib/displayIdentity";
 import { shortId } from "@/lib/format";
 import { errorMessage } from "@/lib/error";
 import { captureRuntimeOwner } from "@/store/ownership";
+import { useAuth } from "@/store/auth";
 import { useChat } from "@/store/chat";
 import type { PeerInfo } from "@/lib/types";
 import { useContactPolicy } from "@/store/contactPolicy";
@@ -32,6 +37,12 @@ import { NearbySavedPanel } from "./NearbySavedPanel";
 import { NearbyConflictEditor } from "./NearbyConflictEditor";
 import { createNearbyReader } from "./nearbyReader";
 
+import { PostSummary } from "./PostSummary";
+import {
+  titledText,
+  splitPostTitle,
+  unavailableAuthor,
+} from "./postPresentation";
 import { ForumBody } from "./ForumBody";
 import { ForumEditor, type ForumDraft } from "./ForumEditor";
 import { packForumBody, unpackForumBody } from "./forumContent";
@@ -65,6 +76,8 @@ export function NearbyDialog({ ready }: { ready: boolean }) {
 }
 
 function authorName(post: NearbyPost) {
+  const { user } = useAuth.getState();
+  if (post.owned && user) return user.display_name || user.username;
   const { accounts, peers, favorites } = useChat.getState();
   return displayIdentity({
     accountId: post.author,
@@ -280,7 +293,12 @@ function NearbyContents({ onRetry }: { onRetry: () => void }) {
       (p) => p.id === selected.post.id && p.author === selected.post.author,
     );
   const packed =
-    draft && packForumBody(draft.text, draft.markdown, draft.images);
+    draft &&
+    packForumBody(
+      titledText(draft.text, draft.title, draft.markdown),
+      draft.markdown,
+      draft.images,
+    );
   const byteCount = packed ? new TextEncoder().encode(packed.body).length : 0;
   const scope = board?.scope ?? (board?.sharing ? "lan" : "off");
   const scopeLabel = t(
@@ -340,15 +358,53 @@ function NearbyContents({ onRetry }: { onRetry: () => void }) {
         key={screen}
         className="grid min-h-0 gap-4 overflow-y-auto overscroll-contain p-4 outline-none sm:p-5"
       >
-        {notice && (
-          <p role="status" className="rounded-md bg-muted px-3 py-2 text-sm">
+        {notice && !error && (
+          <p
+            role="status"
+            className="flex items-center gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-sm"
+          >
+            <CircleCheck size={16} className="shrink-0 text-primary" />
             {notice}
           </p>
         )}
         {error && (
-          <p role="alert" className="break-words text-sm text-destructive">
-            {error}
-          </p>
+          <div
+            role="alert"
+            className="flex items-start gap-3 rounded-lg border bg-muted/40 px-3 py-2.5 text-sm"
+          >
+            {unavailableAuthor(error) ? (
+              <WifiOff
+                size={17}
+                className="mt-0.5 shrink-0 text-muted-foreground"
+              />
+            ) : (
+              <CircleAlert
+                size={17}
+                className="mt-0.5 shrink-0 text-destructive"
+              />
+            )}
+            <div className="min-w-0 flex-1">
+              <strong>
+                {t(
+                  unavailableAuthor(error)
+                    ? "nearby.unavailable"
+                    : "nearby.actionFailed",
+                )}
+              </strong>
+              <p className="mt-0.5 break-words text-muted-foreground">
+                {unavailableAuthor(error) ? t("nearby.unavailableHint") : error}
+              </p>
+            </div>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-7 shrink-0"
+              aria-label={t("common.dismiss")}
+              onClick={() => setError("")}
+            >
+              <X />
+            </Button>
+          </div>
         )}
         {!board && (
           <Button disabled={refreshing} onClick={onRetry}>
@@ -496,17 +552,19 @@ function NearbyContents({ onRetry }: { onRetry: () => void }) {
                         <Button
                           variant="outline"
                           disabled={busy}
-                          onClick={() =>
+                          onClick={() => {
+                            const doc = unpackForumBody(
+                              selected.body,
+                              selected.images,
+                              selected.markdown,
+                            );
                             setDraft({
-                              ...unpackForumBody(
-                                selected.body,
-                                selected.images,
-                                selected.markdown,
-                              ),
+                              ...doc,
+                              ...splitPostTitle(doc.text, doc.markdown),
                               id: selected.post.id,
                               revision: selected.revision,
-                            })
-                          }
+                            });
+                          }}
                         >
                           {t("nearby.edit")}
                         </Button>
@@ -532,6 +590,7 @@ function NearbyContents({ onRetry }: { onRetry: () => void }) {
                     disabled={busy}
                     onClick={() =>
                       setDraft({
+                        title: "",
                         text: "",
                         markdown: true,
                         images: [],
@@ -651,7 +710,7 @@ function NearbyContents({ onRetry }: { onRetry: () => void }) {
                       </div>
                     </div>
                   </details>
-                </div>{" "}
+                </div>
                 {!board.posts.length && !board.more && (
                   <p className="grid justify-items-center gap-3 py-10 text-center text-sm text-muted-foreground">
                     <Radio
@@ -680,25 +739,23 @@ function NearbyContents({ onRetry }: { onRetry: () => void }) {
                       >
                         <Avatar id={p.author} name={authorName(p)} size={32} />
                         <span className="grid min-w-0 gap-1">
-                          <strong
-                            dir="auto"
-                            title={p.author}
-                            className="truncate text-xs font-medium text-muted-foreground"
-                          >
-                            {authorName(p)}
-                          </strong>
-                          <span
-                            dir="auto"
-                            className="line-clamp-2 break-words text-sm font-semibold leading-5"
-                          >
-                            {p.preview}
-                          </span>
-                          <span className="text-xs text-muted-foreground">
-                            {p.owned
-                              ? t("nearby.own")
-                              : p.cached
-                                ? t("nearby.cached")
-                                : t("nearby.index")}
+                          <PostSummary preview={p.preview} />
+                          <span className="flex min-w-0 flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+                            <span
+                              dir="auto"
+                              title={p.author}
+                              className="max-w-full truncate"
+                            >
+                              {p.owned
+                                ? useAuth.getState().user?.display_name ||
+                                  t("nearby.own")
+                                : authorName(p)}
+                            </span>
+                            {!p.owned && (
+                              <span>
+                                {t(p.cached ? "nearby.cached" : "nearby.index")}
+                              </span>
+                            )}
                           </span>
                         </span>
                       </button>

@@ -1,5 +1,11 @@
 {
   "nearby": {
+    "postTitle": "Title (optional)",
+    "photoPost": "Photo post",
+    "untitled": "Untitled post",
+    "unavailable": "Author unavailable",
+    "unavailableHint": "Try again when the author is reachable on a permitted network.",
+    "actionFailed": "Couldn’t complete this action",
     "useVersion": "Use this version",
     "note": "Private note",
     "addImage": "Add image",

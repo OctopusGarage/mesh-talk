@@ -1,5 +1,11 @@
 {
   "nearby": {
+    "postTitle": "標題（選填）",
+    "photoPost": "圖片貼文",
+    "untitled": "無標題貼文",
+    "unavailable": "暫時無法連線至作者",
+    "unavailableHint": "請在允許分享的網路重新連線至作者後再試。",
+    "actionFailed": "操作未完成",
     "useVersion": "使用此版本",
     "note": "私人備註",
     "addImage": "加入圖片",
