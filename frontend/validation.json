@@ -3040,6 +3040,11 @@
       "id": "frontend-unread-recovery",
       "paths": [
         "frontend/e2e/group-reception.spec.ts",
+        "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-argentina-1280x800.png",
+        "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-cat-acrylic-1280x800.png",
+        "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-light-760x620-linux.png",
+        "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-messi-1280x800.png",
+        "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-nature-1280x800.png",
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-dark-1280x800.png",
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-dark-760x620.png",
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-light-760x620.png",
@@ -3705,6 +3710,7 @@
     {
       "id": "frontend-chat-shell-acceptance",
       "paths": [
+        "frontend/e2e/message-lifecycle.spec.ts",
         "frontend/src/features/chat/ChatApp.tsx",
         "frontend/e2e/touch-targets.spec.ts"
       ],
