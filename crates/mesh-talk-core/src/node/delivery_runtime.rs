@@ -7657,15 +7657,15 @@ mod diagnostic_tests {
 
     #[tokio::test]
     async fn pending_consent_releases_file_scheduler_capacity_without_self_waking() {
-        assert_pending_consent_hold(false, super::FILE_CONSENT_RETRY).await;
+        assert_pending_consent_hold(false).await;
     }
 
     #[tokio::test]
-    async fn first_pending_plain_consent_parks_until_short_retry_deadline() {
-        assert_pending_consent_hold(true, std::time::Duration::from_millis(500)).await;
+    async fn plain_consent_before_and_after_manifest_sync_uses_distinct_deadlines() {
+        assert_pending_consent_hold(true).await;
     }
 
-    async fn assert_pending_consent_hold(plain: bool, expected_delay: std::time::Duration) {
+    async fn assert_pending_consent_hold(plain: bool) {
         use super::super::test_support::node_with_files;
         use crate::discovery::Announce;
         use crate::identity::{account::Account, device::DeviceIdentity};
@@ -7715,6 +7715,35 @@ mod diagnostic_tests {
         let server = tokio::spawn(b.run_accept_loop(listener));
         let card = a.delivery.lock().unwrap().file_card(id).unwrap().clone();
         let destination = card.destinations[0].clone();
+        let address = std::net::SocketAddr::from(([127, 0, 0, 1], bp.tcp_port));
+        if plain {
+            // Query before starting manifest sync so the peer has no signed decision yet.
+            let mut channel = a.privacy_sync_dial(address, &bp.public()).await.unwrap();
+            for delay in [
+                std::time::Duration::from_millis(500),
+                super::FILE_CONSENT_RETRY,
+            ] {
+                let reply = a
+                    .query_file_consent(
+                        &mut channel,
+                        &bp.public(),
+                        id,
+                        card.file_conversation,
+                        destination.binding.event_id,
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    reply.status,
+                    crate::eventlog::sync::FileConsentStatus::Pending
+                );
+                assert_eq!(
+                    super::consent_retry_after(&reply, card.transfer_mode),
+                    delay
+                );
+            }
+            a.recycle_sync_channel(channel);
+        }
         let mut scheduler = super::FileDeliveryScheduler::default();
         scheduler.admit(&a, vec![(card, destination)], None);
         let mut diagnostics = super::DeliveryDiagnosticThrottle::default();
@@ -7728,7 +7757,6 @@ mod diagnostic_tests {
                 break;
             }
         }
-        let address = std::net::SocketAddr::from(([127, 0, 0, 1], bp.tcp_port));
         let reusable = a
             .checkout_reusable_channel(
                 super::super::session_pool::SessionProtocol::Sync,
@@ -7753,7 +7781,10 @@ mod diagnostic_tests {
             1,
             "waiting offers need a bounded retry deadline"
         );
-        assert_eq!(scheduler.relay_cooldowns[0].until, now + expected_delay);
+        assert_eq!(
+            scheduler.relay_cooldowns[0].until,
+            now + super::FILE_CONSENT_RETRY
+        );
     }
 
     #[test]
