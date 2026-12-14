@@ -852,7 +852,11 @@ export default function Contents({
               <div className="grid min-h-32 place-content-center justify-items-center gap-2 text-sm text-muted-foreground">
                 {page && !error && <Folder size={24} aria-hidden="true" />}
                 {error
-                  ? ""
+                  ? !page && (
+                      <Button size="sm" variant="outline" onClick={reset}>
+                        {t("common.retry")}
+                      </Button>
+                    )
                   : t(
                       !page
                         ? "meshDrive.loading"

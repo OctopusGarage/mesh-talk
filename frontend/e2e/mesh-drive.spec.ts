@@ -18,6 +18,7 @@ test("Drive isolates library listings and resumes a local object from its receip
       };
     };
     const initial = win.__TAURI_INTERNALS__.invoke;
+    let offline = true;
     let resumed = false;
     let placed = false;
     let shared = false;
@@ -63,6 +64,10 @@ test("Drive isolates library listings and resumes a local object from its receip
           more: false,
         };
       const remote = cmd === "owner_drive_remote";
+      if (remote && offline && action.op === "list") {
+        offline = false;
+        throw Error("Storage node unavailable");
+      }
       return {
         protection: remote ? [] : [["draft", placed ? 2 : 1]],
         entries: [
@@ -205,6 +210,10 @@ test("Drive isolates library listings and resumes a local object from its receip
   await expect(dialog.getByText("repaired.pdf")).toBeVisible();
   const source = dialog.getByRole("combobox", { name: /Network shares/ });
   await source.selectOption("office/" + "a".repeat(32));
+  await expect(dialog.getByRole("alert")).toContainText(
+    "Storage node unavailable",
+  );
+  await dialog.getByRole("button", { name: "Retry", exact: true }).click();
   await expect(dialog.getByText("catalog.pdf")).toBeVisible();
   await expect(dialog.getByText("repaired.pdf")).toHaveCount(0);
   await dialog.getByText("catalog.pdf").click();
