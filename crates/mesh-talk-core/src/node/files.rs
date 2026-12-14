@@ -2928,6 +2928,15 @@ impl Node {
         invalidated.map_err(|err| NodeError::File(format!("invalidate retained attachment: {err}")))
     }
 
+    pub(in crate::node) fn stage_drive_attachment(
+        &self,
+        file: ConversationId,
+        path: &Path,
+    ) -> Result<(), NodeError> {
+        self.check_attachment_export(file)?;
+        self.save_file_progress_inner(file, path, |_| {}, false)
+    }
+
     fn save_file_progress_inner(
         &self,
         file_conv: ConversationId,

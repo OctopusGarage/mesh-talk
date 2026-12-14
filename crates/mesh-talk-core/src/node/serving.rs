@@ -1029,6 +1029,10 @@ impl Node {
         if is_relay && !self.relay_allowed(channel.peer_identity()) {
             return;
         }
+        if let Some(request) = first.strip_prefix(super::drive::PREFIX) {
+            self.serve_drive(&mut channel, request).await;
+            return;
+        }
         if first.starts_with(mesh_talk_protocol::mailbox::peer::PREFIX) {
             let _ = tokio::time::timeout(
                 SERVE_IDLE_TIMEOUT,

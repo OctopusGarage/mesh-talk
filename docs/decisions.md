@@ -3,6 +3,22 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Separate drive access from attachment delivery
+
+A personal grant allows an authorized reader to request a file from its
+publisher. Sending an independent copy uses ordinary attachment admission.
+Members can explicitly retain a separately encrypted group file. Each host
+checks membership per read and can remove its own copy. This permits offline
+handoff without assigning group membership authority to the post office.
+An office publication has its own explicit reader list and no mailbox
+lifetime. Standalone storage uses explicit device pins without mailbox
+discovery. Placement is opt-in per object and runs on page access.
+The sidebar rotates retries across the visible files while the native node
+owns in-flight uploads and durable receipts. A receipt confirms an earlier write and does not establish current durability.
+Repair verifies each segment independently so two partially damaged replicas
+can supply complementary ranges. Publication still requires the ordered file digest.
+See [Mesh Drive](mesh-drive.md).
+
 ## Keep release presentation independent of editorial assistance
 
 [Release pages](updates.md#release-page-format) share one template across

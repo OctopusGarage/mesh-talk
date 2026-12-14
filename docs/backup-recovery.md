@@ -9,6 +9,9 @@ configured build, upload it directly to your Google Drive.
 For first-use sign-in, saved credentials and the optional account-protection
 reminder, see [Keep access to your account](help/topics/first-run.md#keep-access-to-your-account).
 
+[Personal drive backups](mesh-drive.md#encrypted-backup-and-recovery) use a
+separate file and recovery key. A chat backup does not include Mesh Drive.
+
 ## Create a backup
 
 1. Open **Settings → History & backup → Create encrypted backup** and choose

@@ -547,6 +547,13 @@ unbounded. A generic timeout error also triggers the wrong retry/recovery path.
 Use the existing owning budget for the whole logical operation, including permit
 waits and all alternatives; carry its remaining time into subordinate work where
 needed. Distinguish observation deadlines, admission refusal and transport failure.
+Scope a failed integrity check to the independently verifiable range.
+For [Drive repair](mesh-drive.md#resumable-repair), retry a holder only after
+the verified offset advances. Transport failure retires the holder for the
+operation. The [storage loopback](../crates/mesh-talk-core/src/node/drive/stores.rs)
+checks both complementary corruption and exhaustion at one offset, including
+preservation of the destination.
+
 Preserve the owner-defined retry policy and original operation identity. Do not
 reset the overall budget on every attempt or increase it just to hide a hang.
 The [linked-adoption admission regression](../src-tauri/src/runtime_admission.rs)
@@ -1051,6 +1058,13 @@ a cursor is only a replay hint, bound checkpoint frequency while preserving
 fairness across restarts, exact owner fences and retry after checkpoint failure.
 An in-memory cursor must not acknowledge a failed required checkpoint or override
 a newer durable cursor written by another owner.
+
+For page-triggered placement, rotate on actual attempts, including failures.
+Retire unstarted jobs when navigating away, preserving the native operation
+that already owns the slot. The [drive dialog test](../frontend/src/features/chat/drive/DriveDialog.test.ts)
+holds an upload across navigation and checks that a failing first batch
+cannot starve later eligible files.
+
 Observing a completed projection must not manufacture and immediately retire
 durable work on every poll. Qualify quiet reads against the owning source and
 generation, while preserving durable demand before any preparation can mutate
@@ -2844,7 +2858,11 @@ Canonical channel presentation and selected metadata fields have separate bounde
 continuations. The two-full-parent control fixture in
 [channel tests](../crates/mesh-talk-core/src/node/channels.rs) completes field-query
 readiness before measuring quiet replay; one presentation turn cannot certify a
-ready field index. Preserve the measured source and control-work equality checks.
+ready field index. When setup can outlast public presence, keep signed observations
+live while the real owners converge. Stop refreshes before taking the baseline
+and require each expected peer's lease to cover the full observation window.
+The `accept_owner_slow_setup_keeps_presence_until_idle_only` regression exercises
+that boundary. Preserve the measured source and control-work equality checks.
 
 Concurrent actual-tool fixtures must own output directories, not only source
 and temporary data. A second Playwright invocation can otherwise clean a running

@@ -2,6 +2,35 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "frontend-drive",
+      "escalation": [
+        "Run e2e/mesh-drive.spec.ts for desktop selection and replica recovery."
+      ],
+      "paths": [
+        "frontend/src/features/chat/drive/",
+        "frontend/e2e/mesh-drive.spec.ts"
+      ],
+      "frontend": [
+        "src/features/chat/drive/DriveDialog.test.ts",
+        "src/features/chat/drive/DriveActions.test.ts",
+        "src/features/chat/Sidebar.test.ts"
+      ],
+      "capability": {
+        "summary": "Browse personal files and shared files from the desktop.",
+        "guide": "docs/mesh-drive.md",
+        "invariants": [
+          {
+            "name": "Late personal results cannot replace a remote listing.",
+            "reference": "docs/mesh-drive.md#sharing"
+          },
+          {
+            "name": "Placement attempts at most four files per visit, rotates past failures and retires superseded work without blocking navigation.",
+            "reference": "docs/mesh-drive.md#automatic-placement"
+          }
+        ]
+      }
+    },
+    {
       "id": "frontend-chat-layout",
       "paths": [
         "frontend/src/lib/chatLayout.ts",

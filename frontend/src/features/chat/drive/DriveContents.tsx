@@ -1,0 +1,1075 @@
+import type { DrivePlacement } from "./drivePlacement";
+import { DriveLinks } from "./DriveLinks";
+import { DriveBackup } from "./DriveBackup";
+import { DriveVersions } from "./DriveVersions";
+import { DriveAccess } from "./DriveAccess";
+import { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { invoke } from "@tauri-apps/api/core";
+import { open, save } from "@tauri-apps/plugin-dialog";
+import { Folder, File, ChevronLeft, ChevronRight } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import {
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { humanSize } from "@/lib/format";
+import { errorMessage } from "@/lib/error";
+import { useChat } from "@/store/chat";
+import type { AccountInfo, ChannelInfo } from "@/lib/types";
+
+interface Entry {
+  shared: boolean;
+  replicas: number;
+  id: string;
+  name: string;
+  parent: string;
+  folder: boolean;
+  size: number;
+  revision: number;
+  modified: number;
+}
+interface Page {
+  protection?: [string, number][];
+  stores?: [string, string][];
+  entries: Entry[];
+  more: boolean;
+  bytes: number;
+}
+interface Props {
+  placement: DrivePlacement;
+  uploading?: string;
+  owner: string;
+  accounts: AccountInfo[];
+  channels: ChannelInfo[];
+}
+type Editor =
+  | "versions"
+  | "access"
+  | "retain"
+  | "release"
+  | "repair"
+  | "grant"
+  | "folder"
+  | "rename"
+  | "send"
+  | "purge";
+export default function Contents({
+  owner,
+  accounts,
+  channels,
+  placement,
+  uploading,
+}: Props) {
+  const { t, i18n } = useTranslation();
+  const [days, setDays] = useState(7);
+  const peers = useChat((s) => s.peers);
+  const ownAccount = useChat((s) => s.myAccountId);
+  const ownDevice = useChat((s) => s.myId);
+  const [pin, setPin] = useState("");
+  const [linkMode, setLinkMode] = useState<"create" | "open">();
+  const [backup, setBackup] = useState(false);
+  const [archive, setArchive] = useState(false);
+  const [group, setGroup] = useState("");
+  const [remote, setRemote] = useState("");
+  const [source, device] = remote.split("/");
+  const sibling = !!remote && source === ownAccount;
+  const step = remote ? 20 : 100;
+  const [trail, setTrail] = useState<Entry[]>([]);
+  const [query, setQuery] = useState("");
+  const [search, setSearch] = useState("");
+  const [trash, setTrash] = useState(false);
+  const [offset, setOffset] = useState(0);
+  const [refresh, reload] = useState(0);
+  const [page, setPage] = useState<Page>();
+  const [stores, setStores] = useState<[string, string][]>([]);
+  const [error, fail] = useState("");
+  const [placing, setPlacing] = useState<Set<string>>();
+  const [busy, working] = useState(false);
+  const [selected, select] = useState<Entry>();
+  const [moving, move] = useState<Entry>();
+  const [editor, edit] = useState<Editor>();
+  const [value, setValue] = useState("");
+  const [notice, notify] = useState("");
+  const protectedIds = new Map(page?.protection);
+  const parent = trail[trail.length - 1]?.id ?? "";
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    let active = true;
+    let cancelWaiting: (() => void) | undefined;
+    (remote
+      ? invoke<Page>("owner_drive_remote", {
+          owner,
+          source,
+          device,
+          action: { op: "list", offset, ...(group ? { group } : {}) },
+        })
+      : invoke<Page>("owner_drive", {
+          owner,
+          action: archive
+            ? { op: "archiveList", group, offset }
+            : { op: "list", parent, query, trash, offset },
+        })
+    )
+      .then((result) => {
+        if (!active) return;
+        setPage(result);
+        if (!remote && !archive) setStores(result.stores ?? []);
+        if (remote || archive || trash || !result.protection?.length) return;
+        const jobs = placement.batch(
+          result.entries,
+          new Map(result.protection),
+        );
+        if (!jobs.length) return;
+        const reserved = new Set(jobs.map((entry) => entry.id));
+        setPlacing(reserved);
+        cancelWaiting = placement.schedule(async () => {
+          try {
+            for (const entry of jobs) {
+              if (!active) return;
+              placement.record(entry.id);
+              try {
+                await invoke("owner_drive_remote", {
+                  owner,
+                  source: "office",
+                  device: "",
+                  action: {
+                    op: "place",
+                    id: entry.id,
+                    revision: entry.revision,
+                  },
+                });
+              } catch (e) {
+                if (active) fail(errorMessage(e));
+              }
+            }
+            if (!active) return;
+            const updated = await invoke<Page>("owner_drive", {
+              owner,
+              action: { op: "list", parent, query, trash, offset },
+            });
+            if (active) setPage(updated);
+          } catch (e) {
+            if (active) fail(errorMessage(e));
+          } finally {
+            if (active) setPlacing(undefined);
+          }
+        });
+      })
+      .catch((e) => {
+        if (active) fail(errorMessage(e));
+      });
+    return () => {
+      active = false;
+      cancelWaiting?.();
+    };
+  }, [
+    placement,
+    owner,
+    parent,
+    query,
+    trash,
+    offset,
+    refresh,
+    remote,
+    source,
+    device,
+    group,
+    archive,
+  ]);
+  const reset = () => {
+    select(undefined);
+    edit(undefined);
+    setPage(undefined);
+    setPlacing(undefined);
+    fail("");
+    notify("");
+    reload((n) => n + 1);
+  };
+  const visit = (next: Entry[], bin = false, term = "") => {
+    reset();
+    setRemote("");
+    setGroup("");
+    setArchive(false);
+    setTrail(next);
+    setTrash(bin);
+    setOffset(0);
+    setQuery(term);
+    setSearch(term);
+  };
+  const begin = (mode: Editor) => {
+    edit(mode);
+    setDays(7);
+    setValue(mode === "rename" ? (selected?.name ?? "") : "");
+  };
+  async function run(op: string, item = selected, store?: string) {
+    if (busy) return;
+    working(true);
+    fail("");
+    notify("");
+    try {
+      const ref = item ? { id: item.id, revision: item.revision } : {};
+      if (op === "protect" && item) {
+        await invoke("owner_drive", {
+          owner,
+          action: { op, ...ref, enabled: !protectedIds.has(item.id) },
+        });
+        reset();
+        return;
+      }
+      if (op === "addStore" || op === "removeStore") {
+        await invoke("owner_drive", {
+          owner,
+          action:
+            op === "addStore" ? { op, pin: pin.trim() } : { op, device: store },
+        });
+        setPin("");
+        reset();
+        return;
+      }
+      if (op === "sync" && sibling && page) {
+        let failures = 0;
+        for (const entry of page.entries) {
+          if (!mounted.current) return;
+          try {
+            await invoke("owner_drive_remote", {
+              owner,
+              source,
+              device,
+              action: {
+                op: "save",
+                sync: true,
+                id: entry.id,
+                revision: entry.revision,
+                name: entry.name,
+              },
+            });
+          } catch (e) {
+            failures++;
+            fail(errorMessage(e));
+            break;
+          }
+        }
+        if (!failures) notify(t("meshDrive.syncDone"));
+        return;
+      }
+      if (op === "send") {
+        const [kind, target] = value.split("/");
+        await invoke("owner_drive_send_copy", {
+          owner,
+          ...ref,
+          group: kind === "group",
+          target,
+        });
+        edit(undefined);
+        notify(t("meshDrive.queued"));
+        return;
+      }
+      let path: string | null = null;
+      if (op === "import" || op === "directory") {
+        path = await open({ multiple: false, directory: op === "directory" });
+        op = "import";
+      }
+      if (op === "export") path = await save({ defaultPath: item?.name });
+      if (!mounted.current || ((op === "import" || op === "export") && !path))
+        return;
+      if (archive) {
+        const action =
+          op === "import"
+            ? { op: "archiveImport", group, path }
+            : op === "export"
+              ? { op: "archiveExport", group: item?.parent, id: item?.id, path }
+              : { op: "archiveRemove", group: item?.parent, id: item?.id };
+        if (!["import", "export", "purge"].includes(op)) return;
+        await invoke("owner_drive", { owner, action });
+      } else if (op === "resume") {
+        await invoke("owner_drive_remote", {
+          owner,
+          source: "office",
+          device: "",
+          action: { op, ...ref },
+        });
+      } else if (["retain", "repair", "release"].includes(op)) {
+        await invoke("owner_drive_remote", {
+          owner,
+          source: "office",
+          device: value,
+          action: { op: "replica", operation: op, ...ref },
+        });
+      } else if (remote) {
+        if (op !== "export" && op !== "save" && op !== "pin") return;
+        await invoke("owner_drive_remote", {
+          owner,
+          source,
+          device,
+          action:
+            op === "pin"
+              ? { op: "save", ...ref, name: item?.name, group }
+              : op === "save"
+                ? {
+                    op,
+                    ...ref,
+                    name: item?.name,
+                    ...(sibling ? { sync: true } : {}),
+                  }
+                : { op: "download", ...ref, path },
+        });
+      } else
+        await invoke("owner_drive", {
+          owner,
+          action: {
+            op,
+            ...ref,
+            parent,
+            name: value,
+            path,
+            account: value.split("/")[1],
+            expires: Date.now() + days * 86400000,
+          },
+        });
+      if (!mounted.current) return;
+      if (op === "move") move(undefined);
+      reset();
+      if (op === "export" || op === "save" || op === "pin")
+        notify(t("meshDrive.saved"));
+      else setOffset(0);
+    } catch (e) {
+      fail(errorMessage(e));
+    } finally {
+      working(false);
+    }
+  }
+  const targets = [
+    ...(ownAccount
+      ? [{ id: "account/" + ownAccount, label: t("meshDrive.linked") }]
+      : []),
+    ...accounts
+      .filter((a) => a.account_id !== ownAccount)
+      .map((a) => ({
+        id: "account/" + a.account_id,
+        label: a.names[0] || a.account_id,
+      })),
+    ...channels
+      .filter(
+        (c) =>
+          !c.legacy_membership &&
+          !c.previous_account &&
+          !c.shared_reference &&
+          !c.dissolved &&
+          !c.left &&
+          !c.archived &&
+          !c.pending_invite,
+      )
+      .map((c) => ({
+        id: "group/" + c.channel_id,
+        label: t("meshDrive.group") + " · " + c.name,
+      })),
+  ];
+  if (linkMode)
+    return (
+      <DriveLinks
+        owner={owner}
+        targets={targets}
+        entry={linkMode === "create" ? selected : undefined}
+        close={(saved) => {
+          setLinkMode(undefined);
+          reset();
+          if (saved) notify(t("meshDrive.saved"));
+        }}
+      />
+    );
+  if (backup)
+    return (
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{t("meshDrive.backupMenu")}</DialogTitle>
+          <DialogDescription>{t("meshDrive.title")}</DialogDescription>
+        </DialogHeader>
+        <fieldset disabled={busy}>
+          <DriveBackup
+            owner={owner}
+            working={working}
+            onClose={() => setBackup(false)}
+            onDone={() => {
+              setBackup(false);
+              visit([]);
+              notify(t("meshDrive.backupDone"));
+            }}
+          />
+        </fieldset>
+      </DialogContent>
+    );
+  return (
+    <DialogContent className="max-h-[90vh] max-w-3xl gap-3 overflow-y-auto">
+      <DialogHeader>
+        <DialogTitle>{t("meshDrive.title")}</DialogTitle>
+        <DialogDescription>
+          {remote
+            ? t("meshDrive.incoming")
+            : t("meshDrive.local") + " · " + humanSize(page?.bytes ?? 0)}
+        </DialogDescription>
+      </DialogHeader>
+      <fieldset disabled={busy} className="grid min-w-0 gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          {!moving && !remote && !archive && !trash && (
+            <Button size="sm" variant="outline" onClick={() => setBackup(true)}>
+              {t("meshDrive.backupMenu")}
+            </Button>
+          )}
+          <Button
+            size="sm"
+            variant={!trash && !remote && !archive ? "secondary" : "ghost"}
+            onClick={() => visit([])}
+          >
+            {t("meshDrive.files")}
+          </Button>
+          {!moving && (
+            <Button
+              size="sm"
+              variant={trash ? "secondary" : "ghost"}
+              onClick={() => visit([], true)}
+            >
+              {t("meshDrive.bin")}
+            </Button>
+          )}
+          {!moving && (
+            <Button
+              size="sm"
+              variant={archive ? "secondary" : "ghost"}
+              onClick={() => {
+                visit([]);
+                setArchive(true);
+              }}
+            >
+              {t("meshDrive.archive")}
+            </Button>
+          )}
+          {!moving && !remote && !archive && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setLinkMode("open")}
+            >
+              {t("meshDrive.openLink")}
+            </Button>
+          )}
+          {archive && group && (
+            <Button size="sm" onClick={() => void run("import")}>
+              {t("meshDrive.publish")}
+            </Button>
+          )}
+          {!remote && !trash && !query && !archive && (
+            <>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => begin("folder")}
+              >
+                {t("meshDrive.folder")}
+              </Button>
+              <Button size="sm" onClick={() => void run("import")}>
+                {t("meshDrive.import")}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => void run("directory")}
+              >
+                {t("meshDrive.directory")}
+              </Button>
+            </>
+          )}
+          <form
+            className="ml-auto flex gap-1"
+            hidden={!!remote || archive}
+            onSubmit={(e) => {
+              e.preventDefault();
+              visit([], trash, search.trim());
+            }}
+          >
+            <Input
+              className="h-8 w-36"
+              aria-label={t("meshDrive.search")}
+              placeholder={t("meshDrive.search")}
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+            <Button size="sm" type="submit" variant="outline">
+              {t("meshDrive.search")}
+            </Button>
+          </form>
+        </div>
+        {!moving && !archive && (
+          <select
+            aria-label={t("meshDrive.incoming")}
+            className="h-8 max-w-full rounded-md border bg-background px-2 text-sm"
+            value={remote}
+            onChange={(e) => {
+              visit([]);
+              setRemote(e.target.value);
+            }}
+          >
+            <option value="">{t("meshDrive.incoming")}</option>
+            {stores.map(([id, pin]) => (
+              <option key={id} value={"office/" + id}>
+                {pin.split("@")[1]} · {id.slice(-6)}
+              </option>
+            ))}
+            {peers
+              .filter(
+                (p) =>
+                  (p.post_office && !stores.some(([id]) => id === p.user_id)) ||
+                  (ownAccount &&
+                    p.account_id === ownAccount &&
+                    p.user_id !== ownDevice) ||
+                  (p.account_id &&
+                    accounts.some((a) => a.account_id === p.account_id)),
+              )
+              .map((p) => (
+                <option
+                  key={p.user_id}
+                  value={
+                    (p.post_office ? "office" : p.account_id) + "/" + p.user_id
+                  }
+                >
+                  {p.post_office
+                    ? "📮 "
+                    : ownAccount && p.account_id === ownAccount
+                      ? t("meshDrive.linked") + " · "
+                      : ""}
+                  {p.name} · {p.user_id.slice(-6)}
+                </option>
+              ))}
+          </select>
+        )}
+        {!remote && !archive && !moving && (
+          <fieldset disabled={!!placing || !!uploading} className="min-w-0">
+            <details className="text-sm">
+              <summary className="cursor-pointer">
+                {t("meshDrive.stores")}
+              </summary>
+              <form
+                className="flex gap-2 my-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void run("addStore");
+                }}
+              >
+                <Input
+                  required
+                  maxLength={200}
+                  aria-label={t("meshDrive.storeAddress")}
+                  placeholder={t("meshDrive.storeAddress")}
+                  value={pin}
+                  onChange={(e) => setPin(e.target.value)}
+                />
+                <Button type="submit" size="sm">
+                  {t("meshDrive.addStore")}
+                </Button>
+              </form>
+              {stores.map(([id, address]) => (
+                <div className="flex items-center gap-2" key={id}>
+                  <span className="break-all">
+                    {address.split("@")[1]} · {id}
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void run("removeStore", undefined, id)}
+                  >
+                    {t("meshDrive.removeStore")}
+                  </Button>
+                </div>
+              ))}
+            </details>
+          </fieldset>
+        )}
+        {archive && (
+          <p className="text-sm text-muted-foreground">
+            {t("meshDrive.archiveHint")}
+          </p>
+        )}
+        {sibling && (
+          <div className="flex flex-wrap gap-2 items-center">
+            <Button
+              size="sm"
+              disabled={!page?.entries.length}
+              onClick={() => void run("sync")}
+            >
+              {t("meshDrive.sync")}
+            </Button>
+            <span className="text-sm text-muted-foreground">
+              {t("meshDrive.syncHint")}
+            </span>
+          </div>
+        )}
+        {(archive || (remote && !sibling && source !== "office")) && (
+          <select
+            aria-label={t("meshDrive.group")}
+            value={group}
+            className="h-8 max-w-full rounded-md border bg-background px-2 text-sm"
+            onChange={(event) => {
+              reset();
+              setOffset(0);
+              setGroup(event.target.value);
+            }}
+          >
+            <option value="">
+              {t(archive ? "meshDrive.allGroups" : "meshDrive.incoming")}
+            </option>
+            {targets
+              .filter((target) => target.id.startsWith("group/"))
+              .map((target) => (
+                <option key={target.id} value={target.id.slice(6)}>
+                  {target.label}
+                </option>
+              ))}
+          </select>
+        )}
+        {trail.length > 0 && (
+          <div className="flex items-center gap-2 truncate">
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => visit(trail.slice(0, -1))}
+            >
+              <ChevronLeft className="size-4" />
+              {t("meshDrive.back")}
+            </Button>
+            <span className="truncate">
+              {trail.map((e) => e.name).join(" / ")}
+            </span>
+          </div>
+        )}
+        {moving && (
+          <div className="flex items-center gap-2">
+            <span className="truncate">{moving.name}</span>
+            <Button
+              size="sm"
+              disabled={!!query}
+              onClick={() => void run("move", moving)}
+            >
+              {t("meshDrive.here")}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => move(undefined)}>
+              {t("meshDrive.cancel")}
+            </Button>
+          </div>
+        )}
+        <div className="h-[36vh] min-h-32 overflow-auto rounded-lg border">
+          {page?.entries.map((entry) => (
+            <button
+              type="button"
+              key={entry.id}
+              disabled={
+                (!!moving && !entry.folder) ||
+                (!remote &&
+                  !archive &&
+                  (uploading === entry.id || placing?.has(entry.id)))
+              }
+              aria-pressed={entry.id === selected?.id}
+              className="flex w-full items-center gap-3 border-b px-3 py-2.5 text-left text-sm last:border-0 hover:bg-accent aria-pressed:bg-accent"
+              onClick={() => {
+                if (moving) {
+                  if (entry.folder) visit([...trail, entry]);
+                  return;
+                }
+                select(entry);
+                edit(undefined);
+                notify("");
+              }}
+              onDoubleClick={() => {
+                if (entry.folder && !trash) visit([...trail, entry]);
+              }}
+            >
+              {entry.folder ? (
+                <Folder className="size-4 shrink-0 text-primary" />
+              ) : (
+                <File className="size-4 shrink-0 text-muted-foreground" />
+              )}
+              <span className="min-w-0 flex-1 truncate">
+                {entry.name}
+                {(archive || remote) && entry.parent?.length === 64 && (
+                  <span>
+                    {" "}
+                    ·{" "}
+                    {targets.find((t) => t.id === "group/" + entry.parent)
+                      ?.label ?? entry.parent.slice(-8)}
+                  </span>
+                )}
+                {!remote && entry.replicas > 0 && (
+                  <span>
+                    {" "}
+                    · {t("meshDrive.copies")} {entry.replicas}
+                  </span>
+                )}
+                {!remote && protectedIds.has(entry.id) && (
+                  <span>
+                    {" "}
+                    · {t("meshDrive.automatic")} {protectedIds.get(entry.id)}/2
+                  </span>
+                )}
+                {entry.shared && !remote ? " · " + t("meshDrive.shared") : ""}
+              </span>
+              <span className="text-xs text-muted-foreground">
+                {entry.folder ? "" : humanSize(entry.size)}
+              </span>
+              <span className="text-xs text-muted-foreground">
+                {entry.modified
+                  ? new Date(entry.modified).toLocaleDateString()
+                  : ""}
+              </span>
+            </button>
+          ))}
+          {!page?.entries.length && (
+            <div className="grid h-full place-items-center text-sm text-muted-foreground">
+              {error ? "" : t(page ? "meshDrive.empty" : "meshDrive.loading")}
+            </div>
+          )}
+        </div>
+        {(offset > 0 || page?.more) && (
+          <div className="flex justify-center gap-2">
+            <Button
+              size="sm"
+              disabled={!offset}
+              aria-label={t("meshDrive.back")}
+              onClick={() => {
+                reset();
+                setOffset(offset - step);
+              }}
+            >
+              <ChevronLeft />
+            </Button>
+            <Button
+              size="sm"
+              disabled={!page?.more}
+              aria-label={t("meshDrive.next")}
+              onClick={() => {
+                reset();
+                setOffset(offset + step);
+              }}
+            >
+              <ChevronRight />
+            </Button>
+          </div>
+        )}
+        {selected && !editor && (
+          <div className="flex flex-wrap gap-2">
+            {!remote &&
+              !archive &&
+              (selected.shared || selected.replicas > 0) && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => begin("access")}
+                >
+                  {t("meshDrive.access")}
+                </Button>
+              )}
+            {archive ? (
+              <>
+                <Button size="sm" onClick={() => void run("export")}>
+                  {t("meshDrive.export")}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  onClick={() => begin("purge")}
+                >
+                  {t("meshDrive.purge")}
+                </Button>
+              </>
+            ) : remote ? (
+              <>
+                {group && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void run("pin")}
+                  >
+                    {t("meshDrive.pin")}
+                  </Button>
+                )}
+                <Button size="sm" onClick={() => void run("save")}>
+                  {t("meshDrive.saveIn")}
+                </Button>
+                <Button size="sm" onClick={() => void run("export")}>
+                  {t("meshDrive.export")}
+                </Button>
+              </>
+            ) : trash ? (
+              <>
+                <Button size="sm" onClick={() => void run("restore")}>
+                  {t("meshDrive.restore")}
+                </Button>
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  onClick={() => begin("purge")}
+                >
+                  {t("meshDrive.purge")}
+                </Button>
+              </>
+            ) : (
+              <>
+                {selected.folder ? (
+                  <Button size="sm" onClick={() => visit([...trail, selected])}>
+                    {t("meshDrive.open")}
+                  </Button>
+                ) : (
+                  <>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => begin("versions")}
+                    >
+                      {t("meshDrive.versions")}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setLinkMode("create")}
+                    >
+                      {t("meshDrive.createLink")}
+                    </Button>
+                    {(stores.length >= 2 || protectedIds.has(selected.id)) && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => void run("protect")}
+                      >
+                        {t(
+                          protectedIds.has(selected.id)
+                            ? "meshDrive.stopAuto"
+                            : "meshDrive.protect",
+                        )}
+                      </Button>
+                    )}
+                    {selected.replicas > 0 && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => void run("resume")}
+                      >
+                        {t("meshDrive.resume")}
+                      </Button>
+                    )}
+                    {(stores.length > 0 || peers.some((p) => p.post_office)) &&
+                      (["retain", "repair", "release"] as const).map((op) => (
+                        <Button
+                          key={op}
+                          size="sm"
+                          variant="outline"
+                          onClick={() => begin(op)}
+                        >
+                          {t("meshDrive." + op)}
+                        </Button>
+                      ))}
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => begin("grant")}
+                    >
+                      {t("meshDrive.grant")}
+                    </Button>
+                    {selected.shared && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => void run("revoke")}
+                      >
+                        {t("meshDrive.revoke")}
+                      </Button>
+                    )}
+                    <Button size="sm" onClick={() => void run("export")}>
+                      {t("meshDrive.export")}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => begin("send")}
+                    >
+                      {t("meshDrive.send")}
+                    </Button>
+                  </>
+                )}
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => begin("rename")}
+                >
+                  {t("meshDrive.rename")}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    move(selected);
+                    visit([]);
+                  }}
+                >
+                  {t("meshDrive.move")}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => void run("trash")}
+                >
+                  {t("meshDrive.trash")}
+                </Button>
+              </>
+            )}
+          </div>
+        )}
+        {editor === "access" && selected && (
+          <DriveAccess
+            key={selected.id}
+            owner={owner}
+            entry={selected}
+            trash={trash}
+            targets={targets}
+            working={working}
+            onChange={reset}
+            onClose={() => edit(undefined)}
+          />
+        )}
+        {editor === "versions" && selected && (
+          <DriveVersions
+            key={selected.id}
+            owner={owner}
+            entry={selected}
+            onChange={reset}
+            onClose={() => edit(undefined)}
+            working={working}
+          />
+        )}
+        {editor && editor !== "access" && editor !== "versions" && (
+          <form
+            className="flex flex-wrap items-center gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void run(editor);
+            }}
+          >
+            {editor === "purge" ? (
+              <span className="max-w-full truncate">
+                {t("meshDrive.confirm")} {selected?.name}
+              </span>
+            ) : ["retain", "repair", "release"].includes(editor) ? (
+              <select
+                required
+                className="h-9 min-w-0 flex-1 rounded-md border bg-background px-2"
+                aria-label={t("meshDrive." + editor)}
+                value={value}
+                onChange={(e) => setValue(e.target.value)}
+              >
+                <option value="">{t("meshDrive.office")}</option>
+                {stores.map(([id, pin]) => (
+                  <option key={id} value={id}>
+                    {pin.split("@")[1]} · {id.slice(-6)}
+                  </option>
+                ))}
+                {peers
+                  .filter(
+                    (p) =>
+                      p.post_office && !stores.some(([id]) => id === p.user_id),
+                  )
+                  .map((p) => (
+                    <option key={p.user_id} value={p.user_id}>
+                      {p.name} · {p.user_id.slice(-6)}
+                    </option>
+                  ))}
+              </select>
+            ) : editor === "send" || editor === "grant" ? (
+              <select
+                required
+                className="h-9 min-w-0 flex-1 rounded-md border bg-background px-2"
+                aria-label={t("meshDrive." + editor)}
+                value={value}
+                onChange={(e) => setValue(e.target.value)}
+              >
+                <option value="">{t("meshDrive.choose")}</option>
+                {targets
+                  .filter((a) =>
+                    editor === "send"
+                      ? a.id !== "account/" + ownAccount
+                      : a.id.startsWith("account/") ||
+                        channels.some(
+                          (c) =>
+                            c.owner_account_id &&
+                            a.id === "group/" + c.channel_id,
+                        ),
+                  )
+                  .map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.label} · {a.id.slice(-6)}
+                    </option>
+                  ))}
+              </select>
+            ) : (
+              <Input
+                className="min-w-0 flex-1"
+                required
+                aria-label={t("meshDrive." + editor)}
+                value={value}
+                onChange={(e) => setValue(e.target.value)}
+              />
+            )}
+            {editor === "grant" && (
+              <select
+                className="h-9 rounded-md border bg-background px-2"
+                aria-label={t("meshDrive.duration")}
+                value={days}
+                onChange={(e) => setDays(Number(e.target.value))}
+              >
+                {[1, 7, 30, 90, 365].map((n) => (
+                  <option key={n} value={n}>
+                    {new Intl.NumberFormat(i18n.language, {
+                      style: "unit",
+                      unit: "day",
+                      unitDisplay: "long",
+                    }).format(n)}
+                  </option>
+                ))}
+              </select>
+            )}
+            <Button
+              size="sm"
+              type="submit"
+              variant={editor === "purge" ? "destructive" : "default"}
+            >
+              {t("meshDrive." + editor)}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => edit(undefined)}
+            >
+              {t("meshDrive.cancel")}
+            </Button>
+          </form>
+        )}
+      </fieldset>
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+      {(busy || placing || notice) && (
+        <p role="status" className="text-sm">
+          {busy || placing ? t("meshDrive.loading") : notice}
+        </p>
+      )}
+    </DialogContent>
+  );
+}

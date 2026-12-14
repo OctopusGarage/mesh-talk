@@ -2,6 +2,30 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "desktop-drive",
+      "paths": [
+        "src-tauri/src/drive.rs"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk",
+          "filters": [
+            "drive::tests::remote_commands_cannot_dispatch_local_mutations"
+          ]
+        }
+      ],
+      "capability": {
+        "summary": "Adapt file actions under desktop runtime admission.",
+        "guide": "docs/mesh-drive.md",
+        "invariants": [
+          {
+            "name": "Remote actions cannot mutate the local drive and downloads require an exact revision.",
+            "reference": "docs/mesh-drive.md#sharing"
+          }
+        ]
+      }
+    },
+    {
       "id": "desktop-peer-mailbox",
       "paths": [
         "src-tauri/src/settings.rs",
