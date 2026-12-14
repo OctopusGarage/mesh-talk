@@ -8375,6 +8375,53 @@ it("does not advance the presentation clock when no content expires", async () =
   }
 });
 
+it("hides retained history and unread entries on the local deadline without a wire expiry", async () => {
+  const { useSettings } = await import("./settings");
+  vi.useFakeTimers();
+  const stop = useChat.getState().start();
+  const local = useSettings.getState().local;
+  try {
+    const wallClock = Date.now();
+    const row = {
+      id: "short",
+      fromMe: false,
+      who: "Friend",
+      text: "private",
+      wallClock,
+      replyTo: null,
+    };
+    useChat.setState({
+      messages: { "account:a": [row] },
+      searchTarget: {
+        key: "account:a",
+        request: 1,
+        reference: { kind: "account", target: "a", message_id: "short" },
+        context: [row, { ...row, id: "later", wallClock: wallClock + 10000 }],
+      },
+      ledger: {
+        "account:a": { short: { wallClock, seen: false, late: false } },
+      },
+    });
+    useSettings.getState().installLocal({ retention_seconds: 2 });
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(useChat.getState().messages["account:a"]).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(useChat.getState().messages["account:a"]).toEqual([]);
+    expect(useChat.getState().ledger["account:a"].short.suppressed).toBe(true);
+    expect(useChat.getState().searchTarget).toMatchObject({
+      context: [{ id: "later" }],
+    });
+    useSettings.getState().installLocal({ hidden_through_ms: wallClock });
+    useChat.setState({ messages: { "account:a": [row] } });
+    await Promise.resolve();
+    expect(useChat.getState().messages["account:a"]).toEqual([]);
+  } finally {
+    stop();
+    useSettings.setState({ local });
+    vi.useRealTimers();
+  }
+});
+
 it("expires content at its exact deadline between former polling ticks", async () => {
   vi.useFakeTimers();
   const stop = useChat.getState().start();
@@ -9009,3 +9056,122 @@ it("resends saved bytes after pack removal and records recents only on acceptanc
     usePacks.setState(previous, true);
   }
 });
+
+it("plays message alerts only for the current owner with notifications and sound enabled", async () => {
+  const { useSettings } = await import("./settings");
+  const ringtones = await import("@/lib/ringtones");
+  const play = vi.fn();
+  const stopAlert = vi.fn();
+  const factory = vi
+    .spyOn(ringtones, "createMessageAlert")
+    .mockReturnValue({ play, stop: stopAlert });
+  const previous = useSettings.getState();
+  const stop = useChat.getState().start();
+  try {
+    useSettings.setState({ owner: "host", notificationsEnabled: true });
+    useSettings
+      .getState()
+      .installLocal({ message_sound: true, message_tone: "wood" });
+    const notify = () => captured.current!.onMessageAlert(null);
+    notify();
+    expect(play).toHaveBeenCalledWith("wood");
+    useSettings.getState().installLocal({ message_sound: false });
+    notify();
+    useSettings.getState().installLocal({ message_sound: true });
+    useSettings.setState({ notificationsEnabled: false });
+    notify();
+    useSettings.setState({ owner: "other", notificationsEnabled: true });
+    notify();
+    useSettings.setState({ owner: "host" });
+    useAuth.setState({ generation: useAuth.getState().generation + 1 });
+    notify();
+    expect(play).toHaveBeenCalledTimes(1);
+    expect(stopAlert).toHaveBeenCalled();
+  } finally {
+    stop();
+    factory.mockRestore();
+    useSettings.setState(previous);
+  }
+});
+
+it.each(["deadline", "owner closure"] as const)(
+  "retires only the active temporary room on %s",
+  async (reason) => {
+    vi.useFakeTimers();
+    const stop = useChat.getState().start();
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      const now = Date.now();
+      const ordinary = {
+        channel_id: "keep",
+        name: "Keep",
+        owner: "me",
+        member_count: 1,
+      };
+      const room = {
+        ...ordinary,
+        channel_id: "temporary",
+        name: "Temporary",
+        temporary: {
+          created_at_ms: now,
+          expires_at_ms: now + 1000,
+          idle_ms: null,
+          hard_deadline_ms: now + 1000,
+        },
+      };
+      const key = "channel:temporary";
+      const message = {
+        id: "msg",
+        fromMe: true,
+        who: "me",
+        text: "note",
+        wallClock: now,
+        replyTo: null,
+      };
+      const file = {
+        fromName: "Friend",
+        name: "note.txt",
+        size: 1,
+        mime: "text/plain",
+        fileConv: "file",
+        media: false,
+      };
+      useChat.setState({
+        channels: [ordinary, room],
+        active: { kind: "channel", id: room.channel_id, name: room.name },
+        messages: { [key]: [message], "channel:keep": [message] },
+        incomingFiles: [
+          { ...file, conversationKey: key },
+          { ...file, fileConv: "keep-file", conversationKey: "channel:keep" },
+        ],
+        searchTarget: {
+          key,
+          request: 1,
+          reference: {
+            kind: "channel",
+            target: room.channel_id,
+            message_id: "msg",
+          },
+          context: [message],
+        },
+      });
+      await vi.advanceTimersByTimeAsync(999);
+      expect(useChat.getState().active?.id).toBe(room.channel_id);
+      if (reason === "deadline") await vi.advanceTimersByTimeAsync(1);
+      else
+        useChat.setState({
+          channels: [ordinary, { ...room, dissolved: true }],
+        });
+      const state = useChat.getState();
+      expect(state.active).toBeNull();
+      expect(state.searchTarget).toBeNull();
+      expect(state.messages[key] ?? []).toEqual([]);
+      expect(state.messages["channel:keep"]).toEqual([message]);
+      expect(state.channels.map((c) => c.channel_id)).toEqual(["keep"]);
+      expect(state.incomingFiles.map((f) => f.fileConv)).toEqual(["keep-file"]);
+    } finally {
+      stop();
+      vi.useRealTimers();
+    }
+  },
+);

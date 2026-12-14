@@ -1477,6 +1477,14 @@ on each demand and retain the normal committed-source discovery recovery.
 
 ## R06: Exact authority and stale completions
 
+Keep the authority of a negotiated account decision independent of the device
+that delivered it. Bind the decision to the exact proposal, make cancellation
+terminal across reordered imports and check the original grant at use. Defer
+automatic confirmation until the last page of a sibling exchange, so a
+later cancellation in that exchange takes precedence. The
+[recall policy tests](../crates/mesh-talk-core/src/node/recall/policy/tests.rs)
+exercise offline cancellation, stop and linked devices with history disabled.
+
 For scoped lookups, capture the result and its authorization scope from the
 same record under one read guard. Release the data lock before checking live
 authority for that scope. The integration service's
@@ -2512,6 +2520,11 @@ retain actual shell invocation, foreign-focus rejection, document-level release
 and observer retirement; hosted native evaluation supplies the real WebView
 acceptance. Every emitted named key must also be accepted by its platform owner.
 
+Keep open contact confirmations with the session that owns the action. A roster
+refresh can unmount a row when its contact moves between offline and visible
+sections. The [contact deletion scenario](../frontend/e2e/delete-contacts.spec.ts)
+waits for the original row to detach before checking the pending confirmation.
+
 A dismissed modal may still own its closing focus scope. Before reopening a
 confirmation or moving to another modal, wait for its trigger to regain focus as
 well as for the old content and rendered closing modal surfaces to leave the DOM. A closing overlay
@@ -3059,6 +3072,8 @@ exercise split decisions and an early card acknowledgment.
 Attachment save status follows the last successful local outcome. A receipt never proves current filesystem availability. The [shared reveal action](../frontend/src/lib/attachmentSave.ts) checks the exact destination at activation, distinguishes missing paths from access failures and rechecks ownership after confirmation. Cover deletion, remount, cancellation and a racing replacement in [save tests](../frontend/src/lib/attachmentSave.test.ts) and the registered download command. A verified saved path takes precedence over an earlier automatic-write error, including recovery through Save as. Both the conversation card and received-files view use that precedence. The [download recovery browser fixture](../frontend/e2e/download-remembered.spec.ts) covers explicit retry and saving to a different destination.
 
 Browser diagnostics fixtures must check the native command arguments. For manual discovery, the React adapter separates a user-entered endpoint into the host and optional discovery port expected by IPC. A bare IPv6 address stays intact. The [connection recovery browser scenario](../frontend/e2e/connection-recovery.spec.ts) checks the IPC payload and the query-sent state. The native diagnostics test observes the UDP query at a bound endpoint. Both boundaries are needed to validate manual discovery.
+
+When history introduces outgoing IDs during a receipt query, queue a bounded follow-up for that conversation. Repeated snapshots with the same IDs must coalesce. The [history regression](../frontend/src/store/conversationHistory.test.ts) holds the first reply until history has added a second outgoing row.
 
 Independent message kinds should have independent browser scenarios. The
 [automatic delivery fixture](../frontend/e2e/automatic-delivery.spec.ts) checks

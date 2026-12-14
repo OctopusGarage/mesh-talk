@@ -1,7 +1,11 @@
+import { isTemporaryId } from "./temporaryLifetime";
 import {
   concealmentKey,
   useConcealmentLookup,
 } from "@/store/messageConcealment";
+import { useSettings } from "@/store/settings";
+import { visibleUntil } from "@/store/chatExpiry";
+import { useFavoriteClock } from "./favorites/useFavoriteClock";
 import { HighlightedText } from "./HighlightedText";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Hash, Search, SearchX } from "lucide-react";
@@ -43,6 +47,7 @@ export function SearchDialog() {
   const { t } = useTranslation();
   const open = useChat((s) => s.open);
   const peers = useChat((s) => s.peers);
+  const channels = useChat((s) => s.channels);
   const roster = useMemo(() => rosterProjection(peers), [peers]);
   const ready = useChat((s) => s.ready);
   const runEpoch = useChat((s) => s.runEpoch);
@@ -52,12 +57,38 @@ export function SearchDialog() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [results, setHits] = useState<ReferencedSearchHit[]>([]);
+  const local = useSettings((state) => state.local);
+  const deadlines = useMemo(
+    () =>
+      results.map((hit) =>
+        visibleUntil(
+          { wallClock: hit.wall_clock, expiresAtMs: hit.expires_at_ms },
+          local,
+        ),
+      ),
+    [results, local],
+  );
+  const clock = useFavoriteClock(
+    dialogOpen ? deadlines : [],
+    false,
+    () => dialogOpen,
+  );
+  const liveResults = useMemo(() => {
+    const visible = new Set(channels?.map((c) => c.channel_id));
+    return results.filter(
+      (hit, i) =>
+        deadlines[i] > clock &&
+        (hit.reference.kind !== "channel" ||
+          !isTemporaryId(hit.reference.target) ||
+          visible.has(hit.reference.target)),
+    );
+  }, [results, deadlines, clock, channels]);
   const contacts = useContactPolicy((s) => s.contacts);
   const policyLoaded = useContactPolicy((s) => s.loaded);
   const isConcealed = useConcealmentLookup();
   const hits = useMemo(
     () =>
-      visibleSearchHits(results, peers, contacts, policyLoaded).filter(
+      visibleSearchHits(liveResults, peers, contacts, policyLoaded).filter(
         (hit) => {
           const r = hit.reference;
           const target = searchTarget(hit, roster);
@@ -67,7 +98,7 @@ export function SearchDialog() {
           );
         },
       ),
-    [results, contacts, peers, policyLoaded, isConcealed, owner, roster],
+    [liveResults, contacts, peers, policyLoaded, isConcealed, owner, roster],
   );
   const [coverage, setCoverage] = useState<RecentSearch["coverage"] | null>(
     null,

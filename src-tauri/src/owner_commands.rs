@@ -1485,6 +1485,8 @@ mod tests {
                     crate::chat_commands::react_account,
                     crate::chat_commands::delete_message,
                     crate::chat_commands::recall_message,
+                    crate::chat_commands::recall_policy,
+                    crate::chat_commands::change_recall_policy,
                     crate::chat_commands::clear_conversation,
                     crate::chat_commands::start_linking,
                     crate::chat_commands::stop_linking,
@@ -2200,6 +2202,27 @@ mod tests {
             .unwrap();
         assert_eq!(row["account_access"]["account_id"], account);
         assert_eq!(row["account_access"]["role"], "owner");
+        assert!(row["temporary"].is_null());
+        let temporary_id = fixture.invoke("owner_create_channel", serde_json::json!({
+            "owner":"alice", "expectedAccount":account, "name":"Temporary room", "memberAccountIds":[],
+            "temporary":{"mode":"duration","duration_ms":60000},
+        })).unwrap();
+        let rows = fixture
+            .invoke("list_channels", serde_json::json!({}))
+            .unwrap();
+        let room = rows
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["channel_id"] == temporary_id)
+            .unwrap();
+        let rule = &room["temporary"];
+        assert_eq!(
+            rule["expires_at_ms"].as_u64().unwrap() - rule["created_at_ms"].as_u64().unwrap(),
+            60000
+        );
+        assert_eq!(rule["hard_deadline_ms"], rule["expires_at_ms"]);
+        assert!(rule["idle_ms"].is_null());
         let count = rows.as_array().unwrap().len();
         for (owner, expected_account) in [
             ("other", account.as_str()),
@@ -5851,6 +5874,21 @@ mod tests {
             cleared["announcement"]["revision"],
             saved["announcement"]["revision"]
         );
+        let rule = serde_json::json!({"owner":"alice","expectedAccount":account,"convId":channel,"isChannel":true,"decision":"enable","revision":null});
+        assert_eq!(
+            invoke("recall_policy", rule.clone()).unwrap()["enabled"],
+            false
+        );
+        invoke("change_recall_policy", rule.clone()).unwrap();
+        let mut current = invoke("recall_policy", rule.clone()).unwrap();
+        for _ in 0..128 {
+            if current["loading"] == false {
+                break;
+            }
+            current = invoke("recall_policy", rule.clone()).unwrap();
+        }
+        assert_eq!(current["enabled"], true);
+        assert!(invoke("change_recall_policy", rule.clone()).is_err());
         eprintln!(
             "metadata IPC phase=lock-start elapsed={:?}",
             started.elapsed()
@@ -5860,6 +5898,10 @@ mod tests {
             fixture.webview.state::<crate::app_lock::AppLock>(),
         )
         .unwrap();
+        assert_eq!(
+            invoke("change_recall_policy", rule).unwrap_err()["kind"],
+            "authorization"
+        );
         assert_eq!(
             invoke("channel_metadata", args).unwrap_err()["kind"],
             "authorization"

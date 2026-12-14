@@ -51,6 +51,49 @@
         "Use PWA_EVAL_DIR for mobile captures. Verify a managed root QR at desktop size, digest mismatch rejection, local camera decoding and track release, restored binding on foreground return and reload, no ID input, signed contact list replay and forgery rejection, same-desktop contact rescans with single-use invitations, exact local DER download, post-expiry signed recheck without enrollment, legacy codes, camera link confirmation, OS guidance and retry after an unreachable gateway, rejected identity before enrollment, one-tap send, foreground replies, direct and office routes, and loss of desktop HTTP versus full shutdown.","Exercise cross-origin HTTPS pairing on the built Pages shell, including invalid proof, reuse and offline reload. Run scripts/e2e-pwa-enrollment.mjs against the built native CLI to check pinned gateway identity, signed recipient exchange keys, exact native peer lookup, one-time authorization, outbox continuity across offline reload, two-way text through an authenticated native gateway, and retry after an invalid recipient receipt. Run cargo test -p mesh-talk-core --test browser_ratchet for authenticated browser/native text, sticker fallback, protected content, malformed bodies and out-of-order replies."]
     },
     {
+      "id": "core-temporary-chats",
+      "paths": [
+        "crates/mesh-talk-core/src/channel/model.rs",
+        "crates/mesh-talk-core/src/node/temporary.rs",
+        "crates/mesh-talk-core/src/node/channel/checkpoint/replay.rs",
+        "crates/mesh-talk-core/src/node/account_group/tests.rs",
+        "crates/mesh-talk-core/src/node/expiry_policy.rs",
+        "crates/mesh-talk-core/src/node/queries.rs",
+        "crates/mesh-talk-core/src/node/lifecycle.rs",
+        "crates/mesh-talk-core/src/node/host_reception.rs",
+        "crates/mesh-talk-core/src/node/transcript_repository/mod.rs",
+        "crates/mesh-talk-core/src/node/channels.rs",
+        "crates/mesh-talk-core/src/node/account_group/operations/execution.rs",
+        "crates/mesh-talk-core/src/node/channel/projection.rs",
+        "crates/mesh-talk-core/src/node/outgoing_message.rs",
+        "crates/mesh-talk-core/src/node/files/channel_receive.rs",
+        "crates/mesh-talk-core/src/node/search.rs"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk-core",
+          "filters": [
+            "temporary_chat_",
+            "new_group_invites_one_account_and_starts_with_account_owner_authority",
+            "delete_clear_and_prune_erase_local_history"
+          ]
+        }
+      ],
+      "capability": {
+        "summary": "Create temporary account groups with a fixed policy and shared owner closure.",
+        "guide": "docs/help/topics/channels.md#temporary-chats",
+        "invariants": [
+          {
+            "name": "Inactivity follows authored messages. Fixed deadlines and owner closure cannot be extended by replay. Expired chats are hidden before cleanup.",
+            "reference": "docs/help/topics/channels.md#temporary-chats"
+          }
+        ]
+      },
+      "escalation": [
+        "Verify native account invitation, offline catch-up, file access, early closure and the creation dialog on supported clients."
+      ]
+    },
+    {
       "id": "core-nearby-posts",
       "paths": [
         "crates/mesh-talk-core/src/node/forum.rs",
@@ -421,6 +464,8 @@
       "id": "core-publication-admission",
       "paths": [
         "crates/mesh-talk-core/src/node/channels.rs",
+        "crates/mesh-talk-core/src/node/recall/policy.rs",
+        "crates/mesh-talk-core/src/node/recall/policy/tests.rs",
         "crates/mesh-talk-core/src/node/group_metadata.rs",
         "crates/mesh-talk-core/src/node/group_metadata_tests.rs",
         "crates/mesh-talk-core/src/node/profile_io.rs",
@@ -431,6 +476,10 @@
         {
           "package": "mesh-talk-core",
           "filters": [
+            "node::recall::policy::tests::",
+            "recall_mode_binds_only_messages_between_signed_owner_changes",
+            "direct_group_recall_must_respect_expiry_even_with_owner_grant",
+            "search_context_rejects_recall_and_expiry_and_scrubs_neighbor_recalled_text",
             "profile_publication_requires_host_commit",
             "skipped_group_commit_rejects_creation_and_rename",
             "signed_channel_replica_preference_survives_restart_and_ignores_outsiders",
@@ -3114,7 +3163,10 @@
       "rust": [
         {
           "package": "mesh-talk-core",
-          "filters": ["node::account_documents::"]
+          "filters": [
+            "node::account_documents::",
+            "recovery_confirms_only_still_open_accepted_requests"
+          ]
         }
       ],
       "consumers": ["desktop-private-device-hostnames"],
@@ -3331,6 +3383,10 @@
         "summary": "Publish owner-authorized encrypted shared group photos and current announcements while preserving private photo overrides and independent field revisions.",
         "guide": "docs/help/topics/channels.md",
         "invariants": [
+          {
+            "name": "Only the owner changes group recall. A matching signed grant on the original message survives a later stop without upgrading earlier messages.",
+            "reference": "docs/help/topics/delivery.md#unlimited-recall"
+          },
           {
             "name": "Only the current accepted owner account publishes; former-owner forks cannot replace transferred metadata. Current field keys reach accepted new members through retained holders independently of pre-join message history, without sharing sender chains.",
             "reference": "docs/help/topics/channels.md"
@@ -3812,6 +3868,8 @@
             "node::account_file_repository::tests::",
             "runtime_metadata_",
             "receive_retry_reuses_complete_ids_until_queue_evidence_changes",
+            "delete_clear_and_prune_erase_local_history",
+            "demand_pages_preserve_logical_identity_and_independent_autosave_ack",
             "rank_header_reuse_rechecks_finite_cutoff_and_current_order",
             "published_generation_observes_committed_source_and_retirement",
             "published_stub_checks_current_file_type_length_and_bytes",
@@ -3851,6 +3909,10 @@
         "summary": "Serve production participant history, recall, archive, and exact deletion state from profile-owned indexed stores with bounded metadata discovery and selected-body reads.",
         "guide": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets",
         "invariants": [
+          {
+            "name": "Local retention filters selection before body reads and drops expired reception content without blocking cursor progress.",
+            "reference": "docs/settings.md#retention-and-backup"
+          },
           {
             "name": "Full history generation commits candidate metadata in bounded header pages while preserving lifecycle checks and refusing unfinished rank ranges. Reopening unchanged history reuses the ready ranks without another write commit.",
             "reference": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets"

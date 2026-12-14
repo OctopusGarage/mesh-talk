@@ -12,7 +12,8 @@ use crate::{
     identity::device::PublicIdentity,
     node::{
         AccountGroupRole, MessageDestination, Node,
-        channel::{ChannelBook, SealedPayload},
+        channel::SealedPayload,
+        join_history::View,
         message_actions::{MessageActionInput, MessageActionWitness, expected_payload},
         recall::RecallMark,
     },
@@ -98,6 +99,7 @@ pub(super) fn validate_parent_view(
 ) -> Result<Vec<PublicIdentity>, LogError> {
     validate_bound(operation, request, input, witness, event, recall)?;
     let mut ancestors: HashMap<EventId, Event> = HashMap::new();
+    let mut parent_ids = HashSet::new();
     let mut pending = witness.parents.clone();
     while let Some(id) = pending.pop() {
         if ancestors.contains_key(&id) {
@@ -109,11 +111,18 @@ pub(super) fn validate_parent_view(
         if parent.conversation_id != operation.group || parent.id == event.id {
             return Err(invalid("invalid message action causal parent"));
         }
-        pending.extend(parent.parents.iter().copied());
+        pending.extend(
+            parent
+                .parents
+                .iter()
+                .copied()
+                .filter(|id| parent_ids.insert(*id)),
+        );
         ancestors.insert(id, parent);
     }
     let events: Vec<_> = ancestors.values().collect();
-    let projection = ChannelBook::project_membership(operation.group, &events);
+    let view = View::new(&events);
+    let projection = view.membership(operation.group);
     let mut source = Node::public_account_group_source(
         operation.group,
         &projection,
@@ -160,16 +169,23 @@ pub(super) fn validate_parent_view(
         .map(|parent| parent.seq)
         .max()
         .unwrap_or(0);
-    let parent_ids: HashSet<_> = events
-        .iter()
-        .flat_map(|parent| parent.parents.iter().copied())
-        .collect();
     let mut heads: Vec<_> = ancestors
         .keys()
         .copied()
         .filter(|id| !parent_ids.contains(id))
         .collect();
+    if let MessageActionInput::ExtendedRecall { target, rule } = input {
+        if !ancestors
+            .get(target)
+            .is_some_and(|message| message.parents.contains(rule))
+            || crate::node::group_metadata::saved_recall_grant(&view, *target) != Some(*rule)
+        {
+            return Err(invalid("invalid saved group recall grant"));
+        }
+        heads.push(*target);
+    }
     heads.sort();
+    heads.dedup();
     if heads != witness.parents
         || max_clock.checked_add(1) != Some(event.lamport)
         || max_seq.checked_add(1) != Some(event.seq)
@@ -187,7 +203,9 @@ mod tests {
         discovery::Announce,
         eventlog::{ConversationId, EventKind},
         identity::{account::Account, device::DeviceIdentity},
-        node::{AccountGroupOperationId, message_actions::MessageActionTarget},
+        node::{
+            AccountGroupOperationId, channel::ChannelBook, message_actions::MessageActionTarget,
+        },
     };
 
     struct Fixture {

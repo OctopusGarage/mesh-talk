@@ -301,3 +301,65 @@ it("keeps an acknowledged layout when an earlier startup read completes late", a
   await loading;
   expect(useSettings.getState().chatLayout).toEqual(selected);
 });
+
+it("keeps expiry by conversation across reload, clear and account changes", async () => {
+  let saved: Record<string, number> = {};
+  invoke.mockImplementation(async (command, args) => {
+    if (command === "set_app_settings") saved = args.patch.conversation_expiry;
+    return command === "get_app_settings"
+      ? { conversation_expiry: { ...saved } }
+      : undefined;
+  });
+  const { setChatExpiry, setOwner, load } = useSettings.getState();
+  await Promise.all([
+    setChatExpiry("channel:a", 60000),
+    setChatExpiry("account:a", 300000),
+  ]);
+  expect(saved).toEqual({ "channel:a": 60000, "account:a": 300000 });
+  setOwner("bob");
+  expect(useSettings.getState().expiryByChat).toEqual({});
+  setOwner("alice");
+  await load();
+  expect(useSettings.getState().expiryByChat).toEqual(saved);
+  invoke.mockRejectedValueOnce(new Error("disk full"));
+  await expect(setChatExpiry("account:a", null)).rejects.toThrow("disk full");
+  expect(useSettings.getState().expiryByChat["account:a"]).toBe(300000);
+  await setChatExpiry("account:a", null);
+  expect(saved).toEqual({ "channel:a": 60000 });
+});
+
+it("drops queued, reading and acknowledged send timer edits after their owner changes", async () => {
+  const { setChatExpiry, setOwner } = useSettings.getState();
+  const queued = setChatExpiry("account:a", 1000);
+  setOwner("bob");
+  await expect(queued).rejects.toThrow("Settings session changed");
+  expect(invoke).not.toHaveBeenCalled();
+  setOwner("alice");
+  let read!: (value: unknown) => void;
+  invoke.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        read = resolve;
+      }),
+  );
+  const reading = setChatExpiry("account:a", 1000);
+  await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(1));
+  setOwner("bob");
+  read({});
+  await expect(reading).rejects.toThrow("Settings session changed");
+  expect(invoke).toHaveBeenCalledTimes(1);
+  setOwner("alice");
+  let ack!: () => void;
+  invoke.mockResolvedValueOnce({}).mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        ack = resolve;
+      }),
+  );
+  const writing = setChatExpiry("account:a", 1000);
+  await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(3));
+  setOwner("bob");
+  ack();
+  await writing;
+  expect(useSettings.getState().expiryByChat).toEqual({});
+});

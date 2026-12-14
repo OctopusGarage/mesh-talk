@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   NodeIdentity,
+  TemporaryChat,
   AccountGroupControlRequest,
   AccountGroupOperationStatus,
   PersonalConversationState,
@@ -134,7 +135,33 @@ function mediaBytes(bytes: ArrayBuffer | number[]): ArrayBuffer {
   return Array.isArray(bytes) ? new Uint8Array(bytes).buffer : bytes;
 }
 
+export interface RecallPolicy {
+  changes?: [number, boolean][];
+  revision: string | null;
+  enabled: boolean;
+  pending: boolean;
+  incoming: boolean;
+  confirming?: boolean;
+  can_manage: boolean;
+  loading: boolean;
+}
+export type RecallDecision =
+  "request" | "accept" | "decline" | "cancel" | "stop" | "enable";
+export interface RecallScope {
+  owner: string;
+  expectedAccount: string;
+  convId: string;
+  isChannel: boolean;
+}
+
 export const chat = {
+  recallPolicy: (scope: RecallScope) =>
+    invoke<RecallPolicy>("recall_policy", { ...scope }),
+  changeRecallPolicy: (
+    scope: RecallScope,
+    decision: RecallDecision,
+    revision: string | null,
+  ) => invoke<void>("change_recall_policy", { ...scope, decision, revision }),
   recognizeImageText: (owner: string, png: string) =>
     invoke<string>("owner_recognize_image_text", { owner, png }),
   reactionSummaries: (
@@ -615,15 +642,25 @@ export const chat = {
     expectedAccount: string,
     name: string,
     memberAccountIds: string[],
+    temporary?: TemporaryChat,
   ) =>
     invoke<string>("owner_create_channel", {
+      ...(temporary && { temporary }),
       owner,
       expectedAccount,
       name,
       memberAccountIds,
     }),
-  createChannel: (name: string, memberAccountIds: string[]) =>
-    invoke<string>("create_channel", { name, memberAccountIds }),
+  createChannel: (
+    name: string,
+    memberAccountIds: string[],
+    temporary?: TemporaryChat,
+  ) =>
+    invoke<string>("create_channel", {
+      name,
+      memberAccountIds,
+      ...(temporary && { temporary }),
+    }),
   channelMembers: (
     channelId: string,
     options?: { includeAccountAccess: boolean },

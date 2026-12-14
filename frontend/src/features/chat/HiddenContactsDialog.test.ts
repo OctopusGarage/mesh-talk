@@ -45,6 +45,8 @@ vi.mock("@/store/contactPolicy", () => ({
 }));
 vi.mock("@/components/identity", () => ({ IdentityGlyph: () => null }));
 import {
+  ContactContextMenu,
+  SidebarContactDialogs,
   HiddenContactsDialog,
   HideContactDialog,
 } from "./HiddenContactsDialog";
@@ -125,3 +127,41 @@ it("does not close a replacement account's chat after an old hide completes", as
   expect(state.setChat).not.toHaveBeenCalled();
   expect(close).not.toHaveBeenCalled();
 });
+
+it.each(["hide", "delete"] as const)(
+  "keeps %s confirmation across row removal and retires it with its session",
+  async (kind) => {
+    const render = (scope: string, row: boolean) =>
+      act(async () => {
+        root.render(
+          createElement(SidebarContactDialogs, {
+            scope,
+            children: row
+              ? createElement(ContactContextMenu, {
+                  name: "Bob",
+                  account: "bob",
+                  children: createElement(
+                    "button",
+                    { "data-testid": "contact-trigger" },
+                    "Bob",
+                  ),
+                })
+              : null,
+          }),
+        );
+      });
+    await render("alice:1", true);
+    await act(async () => {
+      button("contact-trigger").dispatchEvent(
+        new MouseEvent("contextmenu", { bubbles: true, button: 2 }),
+      );
+    });
+    await act(async () => button(`${kind}-contact-menu-bob`).click());
+    await render("alice:1", false);
+    expect(button("contact-trigger")).toBeNull();
+    expect(button(`${kind}-contact-dialog`)?.textContent).toContain("Bob");
+    await render("alice:2", false);
+    expect(button(`${kind}-contact-dialog`)).toBeNull();
+    expect(state.policy.change).not.toHaveBeenCalled();
+  },
+);

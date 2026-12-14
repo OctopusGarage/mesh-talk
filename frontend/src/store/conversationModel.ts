@@ -53,6 +53,7 @@ export interface ChatMessage {
   failed?: boolean; // a send that errored — kept visible (not silently dropped)
   failReason?: SendFailReason; // coarse, frontend-derived cause (drives the label + help)
   clientId?: string; // stable id for an optimistic bubble (survives a concurrent reload)
+  unlimitedRecall?: boolean;
   recalled?: boolean; // true when recalled → render a placeholder, no content
   recalledText?: string | null; // our own recalled text, for "re-edit"
   sticker?: string | null; // animated-sticker id when this message is a sticker

@@ -194,7 +194,7 @@ test("browser and native dependency installation use the same Linux-only prepara
     ["reusable shards", shards],
   ]) {
     for (const section of workflow.split(/^  [a-z][\w-]*:\n/m).slice(1)) {
-      const install = section.indexOf("playwright install --with-deps");
+      const install = section.search(/playwright install --with-deps|ui-runner\.mjs --install-browser=/u);
       if (install === -1) continue;
       const fixedRunner = section.match(/^    runs-on: (.+)$/mu)?.[1].replace(/^['"]|['"]$/gu, "");
       if (/^(?:macos|windows)-/u.test(fixedRunner ?? "")) {
@@ -833,13 +833,18 @@ test("macOS archives start independently and retain the complete native Host own
   assert.doesNotMatch(consumers, /rust-cache|cargo install/u);
   assert.match(consumers, /consume-macos-remaining .*"\$MANIFEST_SHA" "\$ARCHIVE_SHA"/u);
   assert.match(linux, /^    needs: \[scope, verified-workspace, frontend\]$/mu);
+  assert.match(native, /shared-key: workspace-checks-checks/u);
+  assert.match(producer, /shared-key: macos-remaining-deps/u);
+  assert.doesNotMatch(producer, /shared-key: workspace-checks-checks/u);
   for (const block of [native, producer]) {
-    assert.match(block, /shared-key: workspace-checks-checks/u);
     assert.doesNotMatch(block, /^          key:/mu);
     const cache = block.split("uses: Swatinem/rust-cache@v2")[0];
     assert.doesNotMatch(cache, /CARGO_BUILD_JOBS|CARGO_TARGET_DIR|RUST_TEST_THREADS/u);
   }
-  assert.match(producer, /save-if: false/u);
+  const trustedPush = "github.event_name == 'push' && github.ref == 'refs/heads/main'";
+  assert.ok(producer.includes("save-if: ${{ " + trustedPush + " }}"));
+  assert.match(producer, /cache-workspace-crates: false/u);
+  assert.match(producer, /cache-bin: false/u);
   assert.match(native, /save-if: \$\{\{ github\.ref == 'refs\/heads\/main' \}\}/u);
   assert.match(collector, /name: checks \(macos-latest\)/u);
   assert.match(collector,/timeout-minutes: 15/u);

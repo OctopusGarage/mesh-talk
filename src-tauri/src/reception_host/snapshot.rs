@@ -41,6 +41,8 @@ struct Entry {
     _suppressed: bool,
     #[serde(default, rename = "mentioned")]
     _mentioned: bool,
+    #[serde(default, rename = "wallClock")]
+    _wall_clock: f64,
     #[serde(default, rename = "receivedAt")]
     _received_at: f64,
     #[serde(default, rename = "expiresAtMs")]

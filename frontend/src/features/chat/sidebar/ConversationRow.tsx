@@ -41,6 +41,7 @@ export function ConversationRow({
   conv,
   subtitle,
   prioritizeSubtitle,
+  temporary,
   channel,
   personal = false,
   pinned,
@@ -55,6 +56,7 @@ export function ConversationRow({
   conv: Conversation;
   subtitle: string;
   prioritizeSubtitle?: boolean;
+  temporary?: boolean;
   channel?: boolean;
   personal?: boolean;
   pinned: boolean;
@@ -258,6 +260,14 @@ export function ConversationRow({
                 unread || isActive ? "font-semibold" : "font-medium",
               )}
             >
+              {temporary && (
+                <span
+                  aria-label={t("temporary.title")}
+                  title={t("temporary.title")}
+                >
+                  ⏳{" "}
+                </span>
+              )}
               {conv.name}
             </span>
             {channel && <GroupVoiceInviteIndicator group={conv.id} />}

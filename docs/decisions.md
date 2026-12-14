@@ -255,6 +255,18 @@ workflow and its time to rerun even when the final attempt succeeds. Use the
 [timing report](testing-feedback-loop.md) to evaluate changes against actual
 time to green. The [CI maintenance guide](ci-maintenance.md) owns failure triage.
 
+Allow one targeted PR retry when GitHub confirms a lost runner during Linux
+archive production and the dependent tests never started. Also allow a confirmed
+macOS Host allocation failure when all archive lanes passed and only their
+collector rejected the missing Host. Keep main and
+completed test failures outside this recovery path.
+
+## Separate macOS dependency caches by compilation profile
+
+A native Host cache hit still rebuilt the archive producer’s uninstrumented
+dependencies. Give the producer its own main-push cache, excluding workspace
+outputs after publication. Keep test binaries in the sealed one-day artifact.
+
 ## Keep first-pass Rust evidence independent across platforms
 
 A retry on another platform may leave successful jobs in the final run under
@@ -304,6 +316,22 @@ Edit the local vector master and rebuild the WOFF2 offline. Preserve Unicode
 in all chat surfaces and continue using native fonts on other platforms.
 The [presentation contract](module-boundaries.md#windows-country-flag-presentation)
 owns selection, provenance and acceptance.
+
+## Keep temporary chats separate from ordinary history
+
+Create an independent account group even for two people. Bind its lifetime to
+the signed invitation and reuse owner dissolution for early closure. Enforce
+expiry on reads and sends while the existing maintenance worker reclaims
+managed history. See [temporary chats](help/topics/channels.md#temporary-chats).
+
+## Separate message timers from local retention
+
+The composer remembers a send duration per conversation in this device's
+account settings. Only the resulting message deadline travels with the send.
+Local retention controls reads and presentation at second precision while
+the existing periodic job reclaims storage. Preserve the previous cutoff when
+extending retention to avoid restoring hidden data. See
+[retention and backup](settings.md#retention-and-backup).
 
 ## Keep ordinary chat composition compact
 
@@ -957,6 +985,21 @@ localized or imported library name. The preview follows the visible card's
 lifetime and reuses the selected gallery's image. Keep the catalog metadata-only.
 On narrow screens, wrap library choices and scroll the gallery vertically.
 Library management uses the dialog body and returns to the selected library.
+
+## Bind unlimited recall to the original send
+
+Keep the two-minute default. Private chats require a request and a matching
+acceptance from the other account. The requesting account automatically confirms
+a still-open proposal. Certified devices share these decisions even when message
+history sync is disabled. Either participant can stop future use.
+Only the current owner changes group policy. A stop preserves earlier grants
+and a later start never upgrades unmarked messages. Preserve the author check,
+expiry, membership checks and visible tombstones. The conversation shows a
+persistent warning and eligible messages keep an individual indicator.
+A local recall reports a request, without implying removal on every device.
+Filter expired results at read time, including placeholders, independently
+of scheduled cleanup.
+See [Unlimited recall](help/topics/delivery.md#unlimited-recall).
 
 ## Recall ordinary file messages
 

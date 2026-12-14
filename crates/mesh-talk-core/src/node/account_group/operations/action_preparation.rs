@@ -29,15 +29,29 @@ pub(in crate::node) fn persist_action_recall_completion(
     }
 }
 
-pub(super) fn action_target_expired(target: Option<&MessageActionTarget>, now: u64) -> bool {
+pub(super) fn action_target_expired(
+    target: Option<&MessageActionTarget>,
+    now: u64,
+    rule: Option<EventId>,
+) -> bool {
     target.is_some_and(|target| {
         target.expires_at_ms.is_some_and(|deadline| deadline <= now)
-            || now.saturating_sub(target.original.wall_clock)
-                > crate::node::recall::RECALL_WINDOW_MS
+            || (rule.is_none()
+                && now.saturating_sub(target.original.wall_clock)
+                    > crate::node::recall::RECALL_WINDOW_MS)
     })
 }
 
 impl Node {
+    pub(super) fn action_recall_rule(
+        &self,
+        target: Option<&MessageActionTarget>,
+    ) -> Result<Option<EventId>, NodeError> {
+        let Some(t) = target else { return Ok(None) };
+        self.group_message_rule(t.original.conversation_id, t.original.id)
+            .map_err(NodeError::Log)
+    }
+
     /// A private original send receipt retains full source provenance even when
     /// the requester intentionally does not download public history.
     pub(super) fn account_group_original_message_author(
@@ -72,7 +86,7 @@ impl Node {
 
     /// Snapshot sidecars before the allocation log guard. The pure producer
     /// rechecks that this exact original event remains in its supplied log view.
-    pub(super) fn account_group_action_target(
+    pub(in crate::node) fn account_group_action_target(
         &self,
         group: ConversationId,
         input: &MessageActionInput,

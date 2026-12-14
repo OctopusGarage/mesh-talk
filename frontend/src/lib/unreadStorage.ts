@@ -207,6 +207,7 @@ export function loadReceptionLedger(
           ...(aliases.length ? { messageAliases: aliases } : {}),
           ...(e.mentioned === true ? { mentioned: true } : {}),
           ...(e.suppressed === true ? { suppressed: true } : {}),
+          ...(Number.isFinite(e.wallClock) ? { wallClock: e.wallClock } : {}),
           ...(Number.isFinite(e.expiresAtMs)
             ? { expiresAtMs: e.expiresAtMs }
             : {}),

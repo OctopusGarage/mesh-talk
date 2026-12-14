@@ -2,11 +2,16 @@
 import "@/lib/i18n";
 import { act, createElement, type ReactNode, type ComponentProps } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { chat } from "@/lib/api";
 import { useDrafts } from "@/store/drafts";
+import { useSettings } from "@/store/settings";
 import { useAuth } from "@/store/auth";
 import { useChat, type ChatMessage } from "@/store/chat";
+
+beforeEach(() => {
+  useSettings.setState({ preferenceState: "loaded", owner: "me" });
+});
 
 type BubbleProps = ComponentProps<
   typeof import("./MessageBubble").MessageBubble
@@ -863,5 +868,62 @@ it("removes an unsent attachment by its client ID and a retained attachment by i
     useAuth.setState(beforeAuth, true);
     host.remove();
     vi.unstubAllGlobals();
+  }
+});
+
+it("drops the old account's recall warning when switching accounts in the same chat", async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const before = useChat.getState();
+  const auth = useAuth.getState();
+  useAuth.setState({ user: { id: "me", username: "me", display_name: "Me" } });
+  useChat.setState({
+    myAccountId: "first",
+    active: { kind: "account", id: "other", name: "Other" },
+    ready: true,
+    loading: false,
+  });
+  const read = vi
+    .spyOn(chat, "recallPolicy")
+    .mockResolvedValueOnce({
+      enabled: true,
+      pending: false,
+      incoming: false,
+      loading: false,
+      can_manage: true,
+      revision: "v1",
+    })
+    .mockRejectedValueOnce(new Error("unavailable"));
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(createElement(ConversationView)));
+    expect(host.textContent).toContain("Either person");
+    const headerAction = host.querySelector<HTMLButtonElement>(
+      'button[aria-label="Unlimited recall"]',
+    )!;
+    await act(async () => headerAction.click());
+    const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
+    expect(dialog()?.textContent).toContain("Either person");
+    const close = Array.from(dialog()!.querySelectorAll("button")).find(
+      (button) => button.textContent === "Close",
+    )!;
+    await act(async () => close.click());
+    expect(dialog()).toBeNull();
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>('[data-testid="recall-mode-banner"]')!
+        .click(),
+    );
+    expect(dialog()?.textContent).toContain("Either person");
+    await act(async () => useChat.setState({ myAccountId: "second" }));
+    expect(dialog()).toBeNull();
+    expect(read).toHaveBeenLastCalledWith(
+      expect.objectContaining({ expectedAccount: "second", convId: "other" }),
+    );
+    expect(host.textContent).not.toContain("Either person");
+  } finally {
+    await act(async () => root.unmount());
+    useChat.setState(before, true);
+    useAuth.setState(auth, true);
   }
 });

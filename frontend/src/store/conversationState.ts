@@ -1,3 +1,4 @@
+import { visibleUntil, type HistoryPolicy } from "./chatExpiry";
 import type { HistoryItem, ReactionInfo } from "@/lib/types";
 import type {
   ChatMessage,
@@ -101,6 +102,7 @@ export function fromHistoryItem(h: HistoryItem): ChatMessage {
     wallClock: h.wall_clock,
     expiresAtMs: h.expires_at_ms,
     replyTo: h.reply_to,
+    ...(h.unlimited_recall && { unlimitedRecall: true }),
     recalled: h.recalled,
     recalledText: h.protection ? null : h.recalled_text,
     sticker: h.sticker,
@@ -180,9 +182,24 @@ export function completeSendIntentState(
   const existing = next?.id
     ? state.messages[key]?.find((message) => message.id === next.id)
     : undefined;
+  // A send acknowledgement cannot restore a recalled body or discard an
+  // exact event's historical grant. Keep the same projection in the intent.
+  if (next && existing?.recalled) {
+    delete intents[clientId];
+    return {
+      intents,
+      messages: {
+        ...state.messages,
+        [key]: state.messages[key].filter(
+          (message) => message === existing || message.clientId !== clientId,
+        ),
+      },
+    };
+  }
   const resolved = next
     ? {
         ...next,
+        ...(existing?.unlimitedRecall && { unlimitedRecall: true }),
         delivery:
           existing?.delivery === "delivered"
             ? ("delivered" as const)
@@ -478,16 +495,17 @@ export function messageExpired(message: ChatMessage, now: number): boolean {
 export function expireConversationMessages(
   state: ConversationCacheState,
   now: number,
+  policy?: HistoryPolicy,
 ): Partial<ConversationCacheState> {
   let messages = state.messages;
   let reactions = state.reactions;
   for (const [key, rows] of Object.entries(state.messages)) {
     const expired = new Set(
-      rows.filter((m) => messageExpired(m, now)).map((m) => m.id),
+      rows.filter((m) => visibleUntil(m, policy) <= now).map((m) => m.id),
     );
     if (!expired.size) continue;
     if (messages === state.messages) messages = { ...messages };
-    messages[key] = rows.filter((m) => !messageExpired(m, now));
+    messages[key] = rows.filter((m) => visibleUntil(m, policy) > now);
     if (reactions[key]?.some((r) => expired.has(r.target))) {
       if (reactions === state.reactions) reactions = { ...reactions };
       reactions[key] = reactions[key].filter((r) => !expired.has(r.target));

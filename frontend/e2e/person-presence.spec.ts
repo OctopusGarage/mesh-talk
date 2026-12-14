@@ -310,6 +310,14 @@ for (const variant of [
     expect(bounds.left).toBeGreaterThanOrEqual(0);
     expect(bounds.right).toBeLessThanOrEqual(0);
     expect(bounds.bottom).toBeLessThanOrEqual(variant.height);
+    const nav = page.getByTestId("conversation-nav");
+    const rowHeight = await nav
+      .locator("[data-conv-option]")
+      .first()
+      .evaluate((row) => row.getBoundingClientRect().height);
+    expect(
+      await nav.evaluate((element) => element.clientHeight),
+    ).toBeGreaterThanOrEqual(rowHeight);
     await expect(page.getByTestId("composer-input")).toBeVisible();
     await page.screenshot({
       path: testInfo.outputPath("presence-expanded.png"),

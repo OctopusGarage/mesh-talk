@@ -33,6 +33,7 @@ export const SETTINGS_CONTROLS: Record<
   },
   notifications: {
     "setting-notifications": "settings.notifications",
+    "setting-message-sound": "settings.messageSound",
     "setting-notification-preview": "settings.notificationPreview",
     "setting-calls": "settings.calls",
     "setting-ringtone": "settings.ringtone",

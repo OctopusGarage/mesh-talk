@@ -20,6 +20,7 @@ export function subscribeNodeEvents(handlers: {
   onReceptionWake?: (scope: ReceptionScope) => void;
   onIntegrationMessageAccepted?: (e: IntegrationMessageAcceptedEvent) => void;
   onStateChanged?: (e: NodeStateChangedEvent) => void;
+  onMessageAlert?: () => void;
   onDm?: (e: DmReceivedEvent) => void;
   onChannelChanged?: (e: ChannelChangedEvent) => void;
   onChannelMessage?: (e: ChannelMessageEvent) => void;
@@ -35,6 +36,8 @@ export function subscribeNodeEvents(handlers: {
   onCallSignal?: (e: CallSignalEvent) => void;
 }): () => void {
   const unlisteners: Promise<UnlistenFn>[] = [];
+  if (handlers.onMessageAlert)
+    unlisteners.push(listen("message-alert", handlers.onMessageAlert));
   if (handlers.onRosterChanged)
     unlisteners.push(
       listen<ReceptionScope>("node-roster-changed", (e) =>

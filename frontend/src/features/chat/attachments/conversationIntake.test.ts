@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import "@/lib/i18n";
 import { useChat } from "@/store/chat";
+import { useSettings } from "@/store/settings";
 import { useAuth } from "@/store/auth";
 import { useDrafts } from "@/store/drafts";
 import type { Composer } from "../Composer";
@@ -118,7 +119,12 @@ beforeEach(async () => {
   useAuth.setState({
     user: { id: "owner", username: "alice", display_name: "Alice" },
   });
-  // This fixture mounts ConversationView directly, without ChatApp's draft loader.
+  // This fixture mounts ConversationView directly, without ChatApp's loaders.
+  useSettings.setState({
+    owner: "owner",
+    preferenceState: "loaded",
+    expiryByChat: {},
+  });
   useDrafts.setState({
     owner: "owner",
     generation: useAuth.getState().generation,
@@ -884,7 +890,7 @@ it("preserves the selected expiry through picker and paste intake after merging 
       false,
       4_600_000,
     );
-    expect(composer.expiryDurationMs).toBeNull();
+    expect(composer.expiryDurationMs).toBe(3_600_000);
     await act(async () => composer.onExpiryDurationChange!(null));
     native.invoke.mockImplementation((command: string) =>
       Promise.resolve(

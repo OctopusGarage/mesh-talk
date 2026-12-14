@@ -333,7 +333,7 @@ export function Sidebar() {
       {/* Conversation title and search live above the list. The drag region and
           titlebar inset leave room for native window controls. */}
       <div
-        className="sidebar-heading border-b px-3.5 pb-3 pt-4"
+        className="sidebar-heading overflow-y-auto overscroll-contain border-b px-3.5 pb-3 pt-4"
         data-testid="self-identity"
         data-tauri-drag-region
         data-titlebar-inset="left"
@@ -367,7 +367,7 @@ export function Sidebar() {
         aria-label={t("conversation.list")}
         onKeyDown={onNavKeyDown}
         onPointerDownCapture={cancelPendingFocus}
-        className={`flex-1 overflow-y-auto ${PANE_OVERSCROLL} px-2 pb-3`}
+        className={`min-h-[min(7rem,18dvh)] flex-1 overflow-y-auto ${PANE_OVERSCROLL} px-2 pb-3`}
       >
         {pinnedRows.length > 0 && (
           <>

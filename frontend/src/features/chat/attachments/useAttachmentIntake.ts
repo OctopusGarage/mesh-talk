@@ -33,7 +33,6 @@ type ProtectionPolicy = {
 interface AttachmentSendOptions extends ProtectionPolicy {
   captureProtection?: () => ProtectionPolicy;
   expiresAtSend?: () => number | null;
-  onHandoff?: () => void;
   transferMode?: AttachmentTransferMode;
 }
 
@@ -136,7 +135,6 @@ export function useAttachmentIntake(
         );
       if (outcome === "refused")
         throw new Error(t("protectedMessage.imageNotAccepted"));
-      if (current()) policy.onHandoff?.();
       return outcome === "accepted";
     }
     const sendFile = useChat.getState().sendFile;
@@ -158,7 +156,6 @@ export function useAttachmentIntake(
     }
     localPreview = undefined;
     await sending;
-    if (current()) policy.onHandoff?.();
     return true;
   }
   async function stage(

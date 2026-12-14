@@ -277,6 +277,20 @@ impl Node {
             .map(|context| context.map_or_else(Vec::new, |context| context.messages))
     }
 
+    /// The host installs the account's policy before exposing history and on preference commits.
+    pub fn set_local_history_policy(&self, window_ms: u64, hidden_through_ms: u64) {
+        *self.local_history_policy.write().expect("history policy") =
+            (window_ms, hidden_through_ms);
+    }
+
+    pub(in crate::node) fn history_hidden_through(&self) -> Option<u64> {
+        let (window, floor) = *self.local_history_policy.read().expect("history policy");
+        let rolling = (window != 0)
+            .then(|| self.expiry_now().checked_sub(window))
+            .flatten();
+        rolling.max((floor != 0).then_some(floor))
+    }
+
     /// Canonical metadata ranks persist across ordinary reads. SQL selects the
     /// requested ranks and admits their byte cost before any transcript body load.
     pub(in crate::node) fn project_history(
@@ -293,6 +307,9 @@ impl Node {
         };
         use std::collections::{HashMap, HashSet};
         let selected_ids: Vec<EventId>;
+        if self.temporary_hidden(conversation)? {
+            return Ok(None);
+        }
         let selection = match selection {
             HistorySelection::Selected(ids) => {
                 if ids
@@ -734,13 +751,26 @@ impl Node {
                 }
             }
         };
+        let since_local = self
+            .history_hidden_through()
+            .map(|clock| clock.saturating_add(1));
         let mut selectors = Vec::new();
         let mut budget = 8 * 1024 * 1024usize;
         if let HistorySelection::Selected(ids) = selection {
             for id in ids {
                 if let Some(rank) = repository.history_rank(generation.job, *id)? {
-                    let page =
-                        repository.history_selectors(generation.job, rank, rank + 1, budget)?;
+                    let page = match since_local {
+                        Some(since) => repository.history_selectors_since(
+                            generation.job,
+                            rank,
+                            rank + 1,
+                            budget,
+                            Some(since),
+                        )?,
+                        None => {
+                            repository.history_selectors(generation.job, rank, rank + 1, budget)?
+                        }
+                    };
                     for row in page {
                         budget -= row.charged_bytes;
                         selectors.push((rank, row));
@@ -762,7 +792,7 @@ impl Node {
                     cursor,
                     page_end,
                     budget,
-                    since,
+                    since.max(since_local),
                 )?;
                 for row in page {
                     budget -= row.charged_bytes;
@@ -909,6 +939,7 @@ impl Node {
         drop(sent);
         drop(log);
         drop(delivery);
+        self.mark_recall_policy(conversation, account.is_some(), &mut messages)?;
         let mut recalled = HashSet::new();
         for (entry, author) in messages.iter().zip(&authors) {
             if self.message_recalled_selected(conversation, entry.id, account, author.as_deref())? {
@@ -929,6 +960,21 @@ impl Node {
             }
         }
         self.check_history_read_source(conversation, read_source.as_ref())?;
+        // Recheck after potentially slow projection and recall reads.
+        if self.temporary_hidden(conversation)? {
+            return Ok(None);
+        }
+        let cutoff = self.history_hidden_through();
+        let now = self.expiry_now();
+        messages.retain(|entry| {
+            cutoff.is_none_or(|floor| entry.wall_clock > floor)
+                && entry.expires_at_ms.is_none_or(|deadline| deadline > now)
+        });
+        if matches!(selection, HistorySelection::Context(id) | HistorySelection::Protected(id)
+            if !messages.iter().any(|entry| entry.id == id))
+        {
+            return Ok(None);
+        }
         Ok(Some(super::search::SearchContext {
             messages,
             newer_entries: newer,
@@ -998,6 +1044,7 @@ impl HistoryRow<'_> {
             reply_to: body.reply_to,
             expires_at_ms: self.expires_at_ms,
             file,
+            unlimited_recall: false,
             recalled: false,
             recalled_text: None,
             sticker: body.sticker,

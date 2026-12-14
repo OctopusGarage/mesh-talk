@@ -726,6 +726,9 @@ impl AccountDocumentStore {
         .cloned()
         .collect()
     }
+    pub(super) fn has_recall_agreements(&self) -> bool {
+        self.counts[AccountDocumentDomain::RecallAgreement as usize] != 0
+    }
     pub(super) fn digest(&self, domain: AccountDocumentDomain) -> [u8; 32] {
         if self.incomplete.iter().any(|key| key.domain() == domain) {
             return [0; 32];
@@ -1271,7 +1274,7 @@ impl AccountDocumentStore {
                 .saturating_add(bytes as u64)
                 <= MAX_LIVE
     }
-    pub(super) fn merge(
+    pub(in crate::node) fn merge(
         &mut self,
         meta: AccountDocumentMeta,
         payload: &[u8],
@@ -1410,6 +1413,9 @@ impl AccountDocumentStore {
                 }
                 AccountDocumentKey::ChannelCustody { .. } => {
                     super::custody::valid_payload(&meta, payload)
+                }
+                AccountDocumentKey::RecallAgreement { .. } => {
+                    crate::node::recall::policy::valid_fact(&meta, payload)
                 }
                 _ => super::controls::valid_payload(&meta, payload),
             }

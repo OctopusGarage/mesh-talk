@@ -308,6 +308,7 @@ impl Node {
         log: &crate::eventlog::PersistentEventLog,
         state: &crate::channel::ChannelState,
     ) -> Result<(DeliveryTransaction, EventId), NodeError> {
+        self.require_live_chat(channel)?;
         let wrapped = if kind == EventKind::FileManifest
             && crate::expiry::split(&wrapped).is_some_and(|(_, body)| body.starts_with(b"MFM5"))
             && !self.channel_image_frame_current(state.members())
@@ -352,6 +353,17 @@ impl Node {
                 .checked_add(1)
                 .ok_or(NodeError::Log(crate::eventlog::LogError::SequenceExhausted))?;
             events.push(event);
+        }
+        // A signed parent binds this send to the exact owner-approved rule.
+        if !self.recall_index_ready_locked(log, channel)? {
+            return Err(NodeError::Channel(
+                "group recall rules are reconciling".into(),
+            ));
+        }
+        if let Some(rule) = self.group_recall_parent(channel)?
+            && !parents.contains(&rule)
+        {
+            parents.push(rule);
         }
         let event = Event::new(
             &self.identity,

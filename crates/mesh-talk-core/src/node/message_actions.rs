@@ -29,8 +29,19 @@ pub(crate) enum MessageActionInput {
     Recall {
         target: EventId,
     },
+    // Append-only encrypted WAL variant. The signed original references the owner rule.
+    ExtendedRecall {
+        target: EventId,
+        rule: EventId,
+    },
 }
 impl MessageActionInput {
+    pub(in crate::node) fn with_rule(self, rule: Option<EventId>) -> Self {
+        match (self, rule) {
+            (Self::Recall { target }, Some(rule)) => Self::ExtendedRecall { target, rule },
+            (input, _) => input,
+        }
+    }
     pub(in crate::node) fn operation(&self) -> AccountGroupOperation {
         match self {
             Self::React {
@@ -42,7 +53,9 @@ impl MessageActionInput {
                 emoji: emoji.clone(),
                 remove: *remove,
             },
-            Self::Recall { target } => AccountGroupOperation::Recall { target: *target },
+            Self::Recall { target } | Self::ExtendedRecall { target, .. } => {
+                AccountGroupOperation::Recall { target: *target }
+            }
         }
     }
 }
@@ -75,7 +88,27 @@ pub(in crate::node) struct PreparedMessageAction {
     pub recall: Option<RecallMark>,
 }
 
+#[cfg(test)]
 fn validate_recall_target(
+    group: ConversationId,
+    author: Author,
+    target: &Event,
+    validated_file: bool,
+    expires_at_ms: Option<u64>,
+    admitted_at_ms: u64,
+) -> Result<(), &'static str> {
+    validate_recall_target_inner(
+        false,
+        group,
+        author,
+        target,
+        validated_file,
+        expires_at_ms,
+        admitted_at_ms,
+    )
+}
+fn validate_recall_target_inner(
+    unlimited: bool,
     group: ConversationId,
     author: Author,
     target: &Event,
@@ -94,7 +127,7 @@ fn validate_recall_target(
     {
         return Err("not a message");
     }
-    if admitted_at_ms.saturating_sub(target.wall_clock) > RECALL_WINDOW_MS {
+    if !unlimited && admitted_at_ms.saturating_sub(target.wall_clock) > RECALL_WINDOW_MS {
         return Err("the 2-minute recall window has passed");
     }
     if expires_at_ms.is_some_and(|deadline| deadline <= admitted_at_ms) {
@@ -132,7 +165,8 @@ pub(in crate::node) fn expected_payload(
                 None,
             ))
         }
-        MessageActionInput::Recall { target } => {
+        MessageActionInput::Recall { target }
+        | MessageActionInput::ExtendedRecall { target, .. } => {
             let source = witness.target.as_ref().ok_or_else(|| {
                 NodeError::InvalidInput("recall original event unavailable".into())
             })?;
@@ -145,7 +179,18 @@ pub(in crate::node) fn expected_payload(
                     "invalid recall original event".into(),
                 ));
             }
-            validate_recall_target(
+            let unlimited = if let MessageActionInput::ExtendedRecall { rule, .. } = input {
+                if !source.original.parents.contains(rule) || !witness.parents.contains(target) {
+                    return Err(NodeError::InvalidInput(
+                        "missing signed recall policy link".into(),
+                    ));
+                }
+                true
+            } else {
+                false
+            };
+            validate_recall_target_inner(
+                unlimited,
                 group,
                 Author::from_ed25519(witness.own.ed25519_pub),
                 &source.original,
@@ -271,6 +316,22 @@ impl Node {
                     ));
                 }
             }
+            if let ChannelControl::Recall { target, wall } = &action {
+                let now = self.expiry_now();
+                let source = self.account_group_action_target(
+                    channel,
+                    &MessageActionInput::Recall { target: *target },
+                )?;
+                if source
+                    .is_none_or(|row| row.expires_at_ms.is_some_and(|deadline| deadline <= now))
+                    || (now.saturating_sub(*wall) > RECALL_WINDOW_MS
+                        && self.group_message_rule(channel, *target)?.is_none())
+                {
+                    return Err(NodeError::Channel(
+                        "recall window or message expired".into(),
+                    ));
+                }
+            }
             self.append_event(channel, kind, sealed.encode())?;
             if let ChannelControl::Recall { target, wall } = &action {
                 self.record_my_recall(channel, *target, *wall)?;
@@ -317,7 +378,12 @@ impl Node {
                 "recall original event is reconciling".into(),
             ));
         }
-        let (parents, lamport) = log.prepare(&group).map_err(NodeError::Log)?;
+        let (mut parents, lamport) = log.prepare(&group).map_err(NodeError::Log)?;
+        if let MessageActionInput::ExtendedRecall { target, .. } = input {
+            parents.push(*target);
+            parents.sort();
+            parents.dedup();
+        }
         let witness = MessageActionWitness {
             own,
             target,

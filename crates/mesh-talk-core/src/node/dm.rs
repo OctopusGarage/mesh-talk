@@ -1,7 +1,7 @@
 //! Durable direct and account-addressed DM enqueue and compatibility send APIs.
 use super::conversation::{account_conversation_id, dm_conversation_id};
 use super::delivery_store::{DeliveryDestination, DeliveryTransaction, OutgoingDelivery};
-use super::node::{now_millis, random_msg_id};
+use super::node::now_millis;
 use super::sentlog::SentEntry;
 use super::*;
 use crate::discovery::roster::PeerRecord;
@@ -121,7 +121,13 @@ impl Node {
         let log = self.log.lock().expect("log lock not poisoned");
         for peer in peers {
             let conv = dm_conversation_id(&own, &peer.public);
-            let (parents, lamport) = log.prepare(&conv).map_err(NodeError::Log)?;
+            let (mut parents, lamport) = log.prepare(&conv).map_err(NodeError::Log)?;
+            if let Some(peer) = target_account
+                && let Some(rule) = self.manifest_recall_parent(peer, conv)?
+                && !parents.contains(&rule)
+            {
+                parents.push(rule);
+            }
             let seq = log.next_sequence(&conv, &author).map_err(NodeError::Log)?;
             let wire = crate::dm::seal(&self.identity, &peer.public.x25519_pub, plaintext)
                 .map_err(NodeError::Seal)?;
@@ -416,17 +422,30 @@ impl Node {
             self.initiate_contact_locally_if(target, &mut authorize)
                 .await?;
         }
-        let msg_id = random_msg_id();
-        let envelope =
-            DmEnvelope::new(self.account_id(), target.to_owned(), msg_id, inner).encode();
-        self.enqueue_encoded_if(
-            dests,
-            Some(target.to_owned()),
-            envelope,
-            Some(EventId::new(msg_id)),
-            &mut authorize,
-            request,
-        )
+        // Host admission -> account policy -> delivery journal. No network
+        // wait or host callback can intervene between grant selection and WAL.
+        let mut inputs = Some((dests, inner, request));
+        let mut accepted = None;
+        authorize(&mut || {
+            let (dests, inner, request) = inputs
+                .take()
+                .ok_or_else(|| NodeError::Authorization("accept is single-use".into()))?;
+            let _guard = self.recall_policy_commit.lock().expect("recall policy");
+            let msg_id = self.dm_message_id(target)?;
+            let envelope =
+                DmEnvelope::new(self.account_id(), target.to_owned(), msg_id, inner).encode();
+            accepted = Some(self.enqueue_encoded_authorized(
+                dests,
+                Some(target.to_owned()),
+                envelope,
+                Some(EventId::new(msg_id)),
+                request,
+            )?);
+            Ok(())
+        })?;
+        accepted.ok_or_else(|| {
+            NodeError::Authorization("authorization did not execute acceptance".into())
+        })
     }
 
     fn enqueue_encoded_if(

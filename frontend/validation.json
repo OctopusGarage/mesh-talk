@@ -2,6 +2,44 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "frontend-temporary-chats",
+      "paths": [
+        "frontend/src/features/chat/TemporaryChat.tsx",
+        "frontend/src/features/chat/temporaryLifetime.ts",
+        "frontend/src/features/chat/TemporaryChat.test.ts",
+        "frontend/src/features/chat/CreateChannelDialog.tsx",
+        "frontend/src/features/chat/MembersDialog.tsx",
+        "frontend/src/features/chat/SearchDialog.tsx",
+        "frontend/src/features/chat/ConversationView.tsx",
+        "frontend/src/store/chatExpiry.ts",
+        "frontend/src/store/channelActions.ts",
+        "frontend/src/store/chat.ts"
+      ],
+      "frontend": [
+        "src/store/chat.test.ts",
+        "src/features/chat/TemporaryChat.test.ts",
+        "src/features/chat/CreateChannelDialog.test.ts",
+        "src/features/chat/MembersDialog.test.ts",
+        "src/features/chat/SearchDialog.test.ts",
+        "src/features/chat/ConversationViewIdle.test.ts",
+        "src/store/rosterRefresh.test.ts",
+        "src/store/channelActions.test.ts"
+      ],
+      "capability": {
+        "summary": "Create temporary account groups with a fixed policy and shared owner closure.",
+        "guide": "docs/help/topics/channels.md#temporary-chats",
+        "invariants": [
+          {
+            "name": "Inactivity follows authored messages. Fixed deadlines and owner closure cannot be extended by replay. Expired chats are hidden before cleanup.",
+            "reference": "docs/help/topics/channels.md#temporary-chats"
+          }
+        ]
+      },
+      "escalation": [
+        "Verify native account invitation, offline catch-up, file access, early closure and the creation dialog on supported clients."
+      ]
+    },
+    {
       "id": "frontend-nearby-posts",
       "paths": [
         "frontend/src/features/chat/nearby/",
@@ -1724,6 +1762,8 @@
     {
       "id": "frontend-notification-permission",
       "paths": [
+        "frontend/src/lib/ringtones.ts",
+        "frontend/src/features/chat/settings/NotificationSettings.tsx",
         "frontend/src/lib/notify.ts",
         "frontend/src/lib/notify.test.ts",
         "frontend/src/lib/api/notifications.ts",
@@ -1733,6 +1773,7 @@
         "frontend/src/features/chat/settings/NotificationSettings.test.ts"
       ],
       "frontend": [
+        "src/lib/ringtones.test.ts",
         "src/lib/notify.test.ts",
         "src/features/chat/NotificationPermissionHelp.test.ts",
         "src/store/settings.test.ts",
@@ -1742,6 +1783,10 @@
         "summary": "Explain OS notification authorization separately from saved preferences and offer recovery in notification settings.",
         "guide": "docs/settings.md#system-notification-permission",
         "invariants": [
+          {
+            "name": "Built-in message tones play once on demand. Message alerts coalesce bursts, stop on teardown and can be disabled independently of previews and calls.",
+            "reference": "docs/help/topics/notifications.md#choose-a-message-sound"
+          },
           {
             "name": "Message submission never checks notification permission or displays authorization guidance",
             "reference": "docs/settings.md#system-notification-permission"
@@ -2481,6 +2526,7 @@
         "frontend/src/lib/settingsTranslations.test.ts",
         "frontend/e2e/helpers/settings.ts",
         "frontend/e2e/settings-categories.spec.ts",
+        "frontend/src/features/chat/settings/HistorySettings.tsx",
         "frontend/src/features/chat/settings/HistoryStorageSummary.tsx",
         "frontend/src/features/chat/settings/HistoryStorageSummary.test.ts",
         "frontend/e2e/history-storage.spec.ts",
@@ -2504,6 +2550,10 @@
         "summary": "Navigate task-based settings with one mounted category and category-owned save feedback.",
         "guide": "docs/settings.md",
         "invariants": [
+          {
+            "name": "Custom local windows require confirmation before shortening. Expired history disappears from open views without a database timer per message.",
+            "reference": "docs/settings.md#retention-and-backup"
+          },
           {
             "name": "Pausing device assistance preserves per-feature choices and incoming help remains independently selectable.",
             "reference": "docs/settings.md#network-preferences-and-effective-behavior"
@@ -2797,6 +2847,9 @@
       "paths": [
         "frontend/src/features/chat/ChannelMetadataSettings.tsx",
         "frontend/src/features/chat/ChannelMetadataSettings.test.ts",
+        "frontend/e2e/message-lifecycle.spec.ts",
+        "frontend/src/features/chat/RecallMode.tsx",
+        "frontend/src/features/chat/RecallMode.test.ts",
         "frontend/src/features/chat/ChannelAnnouncement.tsx",
         "frontend/src/lib/groupAnnouncements.ts",
         "frontend/src/lib/groupAnnouncements.test.ts",
@@ -2814,6 +2867,10 @@
         "guide": "docs/help/topics/channels.md#group-announcements",
         "invariants": [
           {
+            "name": "Private unlimited recall requires mutual consent. Only a group owner can change group policy. A persistent warning and original send grants survive ordinary view refresh. Account changes invalidate prior consent views. A local recall does not prove remote removal.",
+            "reference": "docs/help/topics/delivery.md#unlimited-recall"
+          },
+          {
             "name": "Personal group photos take priority; clearing restores shared content. Only current owner authority can publish, and stale sessions or revisions cannot overwrite newer state.",
             "reference": "docs/module-boundaries.md#shared-group-photos-and-announcements"
           },
@@ -2827,6 +2884,9 @@
         "Run group-metadata, channel-history and group avatar browser scenarios plus applicable visual regression. Native IPC and encrypted loopback/restart/capability evidence are required; browser mocks do not certify physical peer synchronization."
       ],
       "frontend": [
+        "src/features/chat/RecallMode.test.ts",
+        "src/features/chat/ConversationViewIdle.test.ts",
+        "src/features/chat/MessageBubble.test.ts",
         "src/features/chat/ChannelMetadataSettings.test.ts",
         "src/lib/groupAnnouncements.test.ts",
         "src/components/GroupAvatar.test.ts",
@@ -3019,6 +3079,11 @@
       "id": "frontend-unread-recovery",
       "paths": [
         "frontend/e2e/group-reception.spec.ts",
+        "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-argentina-1280x800.png",
+        "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-cat-acrylic-1280x800.png",
+        "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-light-760x620-linux.png",
+        "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-messi-1280x800.png",
+        "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-nature-1280x800.png",
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-dark-1280x800.png",
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-dark-760x620.png",
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-light-760x620.png",

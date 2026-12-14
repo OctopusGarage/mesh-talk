@@ -13,6 +13,17 @@ On macOS, if Mesh-Talk is missing from the system notification list, use **Allow
 
 Disabling notifications retains the saved preview preference while making it inactive. Privacy & security shows preview status and links to this same editor.
 
+## Choose a message sound
+
+In **Notifications & calls**, turn **Message sound** on or off independently of
+previews and call ringtones. It plays when the app is in the background and
+a message qualifies for a notification. Choose Chime (the default), Droplet,
+Woodblock, Glass, Bloom or Pulse and press **Preview** to listen. Selecting
+a built-in tone replaces the local copy of any imported sound. Use **Choose sound** to import a local
+MP3 or WAV up to 512 KiB and 10 seconds long. **Preview** plays up to the first
+three seconds. **Use default** removes your custom sound. This device keeps
+your choice for the signed-in account even if you move the original file.
+
 ## Mute a group
 
 Open the group conversation's action menu and choose **Mute group notifications**.

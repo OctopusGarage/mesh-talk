@@ -7,6 +7,7 @@ import "@/lib/i18n";
 const { state, dialog, input, api } = vi.hoisted(() => ({
   state: {
     hidden: {} as Record<string, unknown>,
+    channels: [] as { channel_id: string }[],
     ownerCurrent: true,
     open: vi.fn(),
   },
@@ -48,11 +49,18 @@ vi.mock("@/lib/api", () => ({ chat: api }));
 vi.mock("@/store/chat", () => ({
   useChat: (
     selector: (s: {
+      channels: typeof state.channels;
       peers: unknown[];
       ready: boolean;
       open: typeof state.open;
     }) => unknown,
-  ) => selector({ peers: [], ready: true, open: state.open }),
+  ) =>
+    selector({
+      channels: state.channels,
+      peers: [],
+      ready: true,
+      open: state.open,
+    }),
 }));
 vi.mock("@/store/contactPolicy", () => ({
   useContactPolicy: (
@@ -472,3 +480,45 @@ it.each([false, true])(
     }
   },
 );
+
+it("retires an open search hit without message expiry when its temporary channel disappears", async () => {
+  vi.useFakeTimers();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const target = "4d5454454d503031" + "00".repeat(24);
+  state.channels = [{ channel_id: target }];
+  try {
+    api.searchRecent.mockResolvedValueOnce({
+      hits: [target, "ordinary"].map((id) => ({
+        is_channel: true,
+        account_id: null,
+        target: id,
+        label: id,
+        from_me: false,
+        who: "Alice",
+        text: id === target ? "term private" : "term ordinary",
+        wall_clock: 1,
+        reference: { kind: "channel", target: id, message_id: id },
+      })),
+      coverage: {
+        scope: "recent-window",
+        per_conversation_limit: 500,
+        result_limit: 200,
+        truncated: false,
+      },
+    });
+    await act(async () => root.render(createElement(SearchDialog)));
+    await act(async () => dialog.onOpenChange?.(true));
+    await act(async () => input.onChange?.({ target: { value: "term" } }));
+    await act(async () => vi.advanceTimersByTimeAsync(250));
+    expect(container.textContent).toContain("term private");
+    state.channels = [];
+    await act(async () => root.render(createElement(SearchDialog)));
+    expect(container.textContent).not.toContain("term private");
+    expect(container.textContent).toContain("term ordinary");
+  } finally {
+    state.channels = [];
+    await act(async () => root.unmount());
+    vi.useRealTimers();
+  }
+});

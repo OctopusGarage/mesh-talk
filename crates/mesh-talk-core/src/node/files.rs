@@ -752,6 +752,8 @@ impl Node {
                 .take()
                 .ok_or_else(|| NodeError::Authorization("accept is single-use".into()))?;
 
+            let _policy = self.recall_policy_commit.lock().expect("recall policy");
+            self.ensure_manifest_recall_links(target.as_deref(), peers)?;
             let mut store = self.delivery.lock().expect("delivery lock not poisoned");
             self.recover_delivery(&mut store).map_err(NodeError::Log)?;
             let clock = super::node::now_millis();
@@ -1255,6 +1257,8 @@ impl Node {
     ) -> Result<crate::eventlog::EventId, NodeError> {
         super::expiry_policy::validate_outgoing(expires_at_ms)?;
         use super::delivery_store::OutgoingDelivery;
+        let _policy = self.recall_policy_commit.lock().expect("recall policy");
+        self.ensure_manifest_recall_links(target_account.as_deref(), peers)?;
         let mut store = self.delivery.lock().expect("delivery lock not poisoned");
         self.recover_delivery(&mut store).map_err(NodeError::Log)?;
         let clock = super::node::now_millis();
@@ -1571,6 +1575,7 @@ impl Node {
     ) -> Result<(EventId, ConversationId), NodeError> {
         authorize(&mut || Ok(()))?;
         self.await_channel_metadata(channel).await?;
+        self.require_live_chat(channel)?;
         super::expiry_policy::validate_outgoing(expires_at_ms)?;
         {
             let book = self.channels.lock().expect("channels mutex not poisoned");
@@ -2248,7 +2253,7 @@ impl Node {
                 return Err(NodeError::File("preview input budget or type".into()));
             }
             if manifest.protection().is_some()
-                || self.expired_received_file(file_conv)?
+                || self.hidden_received_file(file_conv)?
                 || matches!(
                     self.attachment_consent_status(file_conv)?,
                     Some(super::ReceiveDecision::Pending | super::ReceiveDecision::Declined)
@@ -2290,7 +2295,7 @@ impl Node {
         let Some(manifest) = self.files.lock().expect("files lock").manifest(file_conv)? else {
             return Ok(None);
         };
-        if manifest.protection().is_some() || self.expired_received_file(file_conv)? {
+        if manifest.protection().is_some() || self.hidden_received_file(file_conv)? {
             return Ok(None);
         }
         let Some(bytes) = self.media.read(file_conv) else {
@@ -2774,6 +2779,9 @@ impl Node {
     /// [`Node::save_file`], which streams to disk.
     pub fn read_file(&self, file_conv: ConversationId) -> Result<Vec<u8>, NodeError> {
         self.reject_protected_file(file_conv)?;
+        if self.history_hidden_through().is_some() && self.hidden_received_file(file_conv)? {
+            return Err(NodeError::File("file expired".into()));
+        }
         self.read_file_internal(file_conv)
     }
 

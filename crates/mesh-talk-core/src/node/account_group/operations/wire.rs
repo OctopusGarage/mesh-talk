@@ -45,6 +45,7 @@ impl ResultProjection {
                 || self.message_event.as_ref().is_none_or(|event| {
                     event.wall_clock.saturating_sub(mark.wall_clock)
                         > crate::node::recall::RECALL_WINDOW_MS
+                        && !event.parents.contains(&mark.target)
                 }))
         {
             return false;

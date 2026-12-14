@@ -5,6 +5,48 @@ Start with the audience and the evidence the caller needs to return success.
 Mesh Talk's public Node operations express these choices today. In Rust and on
 the wire, `channel` also names a group conversation. Preserve that existing meaning.
 
+## Temporary chats
+
+Temporary channels reserve the eight-byte MTTEMP01 ID prefix with 24 random
+bytes. The signed genesis uses MTCT1 followed by two big-endian u64 values
+(inactivity interval and absolute ceiling in milliseconds, zero for absent)
+and the membership snapshot. Older readers cannot decode this invitation.
+Only authorized message and file manifest headers in the channel projection
+advance the persisted deadline. An owner dissolution closes it permanently.
+Offline convergence depends on delivery of those events and device clocks.
+
+The renderer shares the chat deadline scheduler. Native expiry repair selects
+up to eight due dirty conversations by index per turn and reuses the local
+erasure path with conversation-scoped header pages. The small policy row
+survives cleanup for replay. Total work still depends on the selected chats'
+history sizes. No new idle task or periodic network traffic is required.
+
+## Recall agreements
+
+Each private agreement belongs to a pair of accounts. MTRP2 transports a
+bounded account-signed decision inside an encrypted device event. The proposer
+automatically confirms a matching acceptance. Cancellation invalidates the
+proposal, even if a delayed acceptance arrives. A stop closes the interval at
+its earliest signed end. Devices compare signed wall times, so clock skew near
+a transition can affect eligibility. An offline peer learns of a stop on sync.
+
+Certified siblings exchange the signed decisions in the mandatory account
+directory, independently of message history. These records disclose the two
+account IDs, proposal and decision times to those devices, without chat bodies.
+Older clients cannot establish this agreement. Ignore experimental MTRP1
+acceptances because they lack account signatures and confirmation. The local
+publication queue survives interrupted fanout and retries on peer reconciliation.
+
+A text ID combines the account grant prefix and a random suffix. File offers
+reference a signed event for the same grant on the destination route. A new
+device can create that reference without another consent prompt. The reference
+alone cannot authorize recall. Group controls use the owner-authorized metadata
+index and a signed parent on sends. The enabled flag is public group policy
+metadata. On-demand reads use exact grant lookups and the active conversation
+uses existing desktop invalidations. No policy heartbeat or history rewrite
+is needed. Local durable acceptance cannot prove remote application. See
+[Unlimited recall](help/topics/delivery.md#unlimited-recall).
+
 ## Choose by delivery requirements
 
 A recorded voice message and a live call can carry the same voice. The
