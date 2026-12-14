@@ -186,9 +186,13 @@ Stop capture on recognition, cancellation, backgrounding, error or timeout.
 The contact picker reads once on entry or manual refresh and discards late
 results on exit. It owns no presence timer or persistent roster.
 
-The open PWA conversation owns one reply timer. Start after a message exists,
+The open PWA conversation owns one reply timer. Start when a verified chat opens,
 check up to eight replies per pass, and back off from 5 to 10, 20 and 30 seconds
-when unchanged. A failure waits 30 seconds. Pause while sending, waiting for a
+when unchanged. With office presence enabled, cap the interval at six
+seconds during active renewal. Reuse that pass for an authorized desktop
+recovery read at most once every 30 seconds on backup, or on explicit refresh.
+Skip automatic return while any submission or receipt needs the office.
+A failure waits 30 seconds. Pause while sending, waiting for a
 retry, offline, hidden, in settings or outside the conversation. No worker
 polls in the background. Verify foreground receipt without a refresh in
 `scripts/e2e-pwa-enrollment.mjs`.

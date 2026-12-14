@@ -266,12 +266,16 @@ local HTTP grant. Revoke its grants separately at any configured post office.
 A fresh one-time invitation is required to authorize the device again.
 
 For offline custody, open **Connection details → Post-office access**.
-Verify a LAN or hosted office using its HTTPS origin and signing key. Its
-operator must grant mailbox access separately. Choose **Use this office
-for this chat** or **Use this office if my computer is offline**. The latter
-switches when the computer becomes unreachable. The phone remembers the
-route for this chat. Choose **Use my computer** to switch back. Retry an
-unconfirmed submission through its original route to avoid sending twice.
+If your computer suggests a post office, tap **Use backup** beside its
+address. The phone checks access for this chat before saving. If you see
+403, ask the operator to check mailbox access, then tap the suggestion again.
+If there is no suggestion, open **Add an office manually** for setup details.
+
+The phone remembers your choice for this chat. When the computer becomes
+unreachable, the phone uses the backup. Keep the chat open to switch back
+automatically after pending office work finishes and your computer responds.
+Tap refresh to check sooner. Retry an unconfirmed computer submission on
+the original route to avoid sending twice.
 
 While the chat is open, a compatible office can share your online status
 with its directory. Closing the chat stops renewal. **Held by post office**

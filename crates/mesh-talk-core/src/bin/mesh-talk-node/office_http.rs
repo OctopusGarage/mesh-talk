@@ -35,12 +35,16 @@ struct Grant {
     scope: Scope,
     role: String,
     certificate: Option<String>,
+    #[serde(default, rename = "acceptPaired")]
+    accept_paired: bool,
 }
 struct Office {
     identity: DeviceIdentity,
     store: IndexedPostOffice,
     grants: HashSet<Scope>,
     devices: HashSet<Scope>,
+    paired: HashSet<(String, String)>,
+    revoked: HashSet<Scope>,
     directory: Option<FederationDirectory>,
     challenges: Mutex<HashMap<String, (Scope, Instant)>>,
 }
@@ -92,24 +96,28 @@ pub(super) fn router(
     }
     let mut allowed = HashSet::new();
     let mut devices = HashSet::new();
+    let mut paired = HashSet::new();
+    let mut revoked = HashSet::new();
     for grant in rows {
-        let account = decode::<32>(&grant.scope.account).map_err(|_| invalid())?;
-        let device = decode::<32>(&grant.scope.device).map_err(|_| invalid())?;
+        decode::<32>(&grant.scope.account).map_err(|_| invalid())?;
+        decode::<32>(&grant.scope.device).map_err(|_| invalid())?;
         let mailbox = decode::<32>(&grant.scope.mailbox).map_err(|_| invalid())?;
         if !mailbox.starts_with(b"MTF3") {
             return Err(invalid());
         }
         match grant.role.as_str() {
-            "bridge" => {}
+            "bridge" => {
+                if grant.accept_paired {
+                    paired.insert((grant.scope.account.clone(), grant.scope.mailbox.clone()));
+                }
+            }
+            "revoked" => {
+                revoked.insert(grant.scope);
+                continue;
+            }
             "device" => {
                 devices.insert(grant.scope.clone());
-                let sig = decode::<64>(grant.certificate.as_deref().ok_or_else(invalid)?)
-                    .map_err(|_| invalid())?;
-                if !DeviceIdentity::verify(
-                    &account,
-                    &[b"mesh-talk-device-cert-v1".as_slice(), &account, &device].concat(),
-                    &sig,
-                ) {
+                if !valid_certificate(&grant.scope, grant.certificate.as_deref()) {
                     return Err(invalid());
                 }
             }
@@ -131,6 +139,8 @@ pub(super) fn router(
             store,
             grants: allowed,
             devices,
+            paired,
+            revoked,
             directory,
             challenges: Mutex::default(),
         })))
@@ -151,7 +161,11 @@ async fn handler(
         ));
     }
     let scope = request_scope(&body)?;
-    if !office.grants.contains(&scope) {
+    if office.revoked.contains(&scope)
+        || (!office.grants.contains(&scope)
+            && (!office.paired_mailbox(&scope)
+                || !valid_certificate(&scope, body["certificate"].as_str())))
+    {
         return Err(StatusCode::FORBIDDEN);
     }
     if action == "challenge" {
@@ -231,7 +245,26 @@ struct Lease {
     announce: mesh_talk_core::discovery::Announce,
 }
 
+fn valid_certificate(scope: &Scope, certificate: Option<&str>) -> bool {
+    let (Ok(account), Ok(device), Ok(signature)) = (
+        decode::<32>(&scope.account),
+        decode::<32>(&scope.device),
+        decode::<64>(certificate.unwrap_or_default()),
+    ) else {
+        return false;
+    };
+    DeviceIdentity::verify(
+        &account,
+        &[b"mesh-talk-device-cert-v1".as_slice(), &account, &device].concat(),
+        &signature,
+    )
+}
 impl Office {
+    fn paired_mailbox(&self, scope: &Scope) -> bool {
+        self.paired
+            .contains(&(scope.account.clone(), scope.mailbox.clone()))
+            && !self.revoked.contains(scope)
+    }
     fn presence(&self, scope: &Scope, packet: &str) -> Result<Json<Value>, Error> {
         let directory = self.directory.as_ref().ok_or(StatusCode::NOT_FOUND)?;
         if packet.len() > 8192 {
@@ -253,8 +286,9 @@ impl Office {
         let a = lease.announce;
         if scope.account != id.account
             || scope.mailbox != id.mailbox
-            || !self.devices.contains(&id)
-            || (self.devices.contains(scope) && scope != &id)
+            || self.revoked.contains(&id)
+            || (!self.devices.contains(&id) && !self.paired_mailbox(&id))
+            || (scope != &id && (!self.grants.contains(scope) || self.devices.contains(scope)))
             || lease.expires <= now
             || lease.expires > now + 15
             || decode::<16>(&lease.target).is_err()

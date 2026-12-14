@@ -9,6 +9,7 @@ import { createInterface } from "node:readline";
 import { join, resolve } from "node:path";
 import { readFile, writeFile } from "node:fs/promises";
 
+import { phoneProfiles } from "./pwa-phone-pair.mjs";
 const run = promisify(execFile);
 async function checkRepliesUntil(page, matches, advance) {
   const deadline = Date.now() + 90000;
@@ -40,30 +41,19 @@ export async function verifyNativeOffice({
   root,
   office,
   key,
-  worker,
-  admin,
+  bridgeGrant,
   peer,
   peerLines,
+  restoreGateway,
   readMatch,
   account,
   cert,
 }) {
   const cli = join(root, "office-cli.mjs"),
     configFile = join(dir, "bridge.json");
-  const { stdout } = await run(process.execPath, [
-    cli,
-    "keygen",
-    join(dir, "bridge-key"),
-  ]);
-  const bridgeGrant = { ...grant, device: stdout.trim(), role: "bridge" };
-  const response = await worker.dispatchFetch("https://office.test/v1/grant", {
-    method: "POST",
-    headers: { Authorization: admin },
-    body: JSON.stringify(bridgeGrant),
-  });
-  assert.equal(response.status, 200);
   const grants = join(dir, "grants.json");
-  await writeFile(grants, JSON.stringify([grant, bridgeGrant]));
+  const phones = await phoneProfiles(page.context().browser(), origin);
+  await writeFile(grants, JSON.stringify([bridgeGrant, ...phones.grants]));
   const listener = createServer().listen(0, "127.0.0.1");
   await once(listener, "listening");
   const http = listener.address().port;
@@ -117,7 +107,14 @@ export async function verifyNativeOffice({
         body: JSON.stringify({ client: "01".repeat(32) }),
       })
     ).json();
-    let rejectPresence = true;
+    const denied = await fetch(url + "/v1/challenge", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify({ ...grant, certificate: "00".repeat(64) }),
+    });
+    assert.equal(denied.status, 403);
+    let rejectPresence = true,
+      loseDeposit = false;
     const local = await listen(
       tlsServer(tls, async (req, res) => {
         const chunks = [];
@@ -133,6 +130,17 @@ export async function verifyNativeOffice({
             headers: req.headers,
             ...(chunks.length ? { body: Buffer.concat(chunks) } : {}),
           });
+          if (
+            loseDeposit &&
+            req.method === "POST" &&
+            req.url === "/v1/deposit" &&
+            reply.ok
+          ) {
+            loseDeposit = false;
+            await reply.arrayBuffer();
+            res.destroy();
+            return;
+          }
           res.writeHead(reply.status, Object.fromEntries(reply.headers));
           res.end(Buffer.from(await reply.arrayBuffer()));
         } catch {
@@ -246,6 +254,7 @@ export async function verifyNativeOffice({
 
     // Select the native office directly. No bridge rounds or desktop HTTP
     // requests are needed for custody, replies, or recipient confirmation.
+    await page.locator("#manual-office summary").click();
     await page.locator("#office-url").fill(local);
     await page.locator("#office-key").fill(identity.publicKey);
     await page
@@ -254,7 +263,15 @@ export async function verifyNativeOffice({
     await page
       .getByText("Verified post office at " + local, { exact: true })
       .waitFor();
-    await page.locator("#use-office").click();
+    await page.locator("#use-backup").click();
+    // Drop a real custody response and replay via the other office.
+    const envelopes = [];
+    const track = (req) => {
+      if (req.method() === "POST" && req.url().endsWith("/v1/deposit"))
+        envelopes.push([new URL(req.url()).origin, req.postDataJSON().event]);
+    };
+    page.on("request", track);
+    loseDeposit = true;
     await page.locator("#message-text").fill("Direct native office delivery");
     await page.getByRole("button", { name: "Send", exact: true }).click();
     const sent = page
@@ -262,11 +279,46 @@ export async function verifyNativeOffice({
       .filter({ hasText: "Direct native office delivery" });
     await sent.waitFor();
     await page
-      .locator("#reply-list li.own")
-      .filter({ hasText: "Held by post office" })
-      .last()
-      .waitFor();
+      .locator("#deliver:visible")
+      .waitFor({ timeout: 30000 })
+      .catch(async (error) => {
+        console.log(
+          "Custody failure check",
+          loseDeposit,
+          envelopes.map(([url]) => url),
+          await page.locator("#send-status").innerText(),
+          await sent.innerText(),
+        );
+        throw error;
+      });
+    assert.equal(loseDeposit, false);
     await page.locator("#settings").click();
+    await page.locator("#offices").selectOption(key);
+    await page.waitForFunction(
+      (key) => document.querySelector("#office-key").value === key,
+      key,
+    );
+    await page.locator("#deposit").click();
+    await page
+      .getByText("Post office confirmed custody of 1 message(s).")
+      .waitFor();
+    page.off("request", track);
+    assert.deepEqual(
+      envelopes.map(([url]) => url),
+      [local, office],
+    );
+    assert.ok(
+      // Event ID and all signed fields must match. Both offices validate
+      // signatures independently, so exclude the signature bytes themselves.
+      envelopes[0][1].slice(0, -128) === envelopes[1][1].slice(0, -128),
+      "unchanged encrypted envelope after switching offices",
+    );
+    await bridge();
+    await page.locator("#offices").selectOption(identity.publicKey);
+    await page.waitForFunction(
+      (key) => document.querySelector("#office-key").value === key,
+      identity.publicKey,
+    );
     await readMatch(peerLines, /(Direct native office delivery)/);
     peer.stdin.write(
       "/account-msg " + account + " Direct native office reply\n",
@@ -298,7 +350,32 @@ export async function verifyNativeOffice({
     console.log(
       "Passed direct browser / native post-office two-way delivery with the desktop gateway unavailable.",
     );
+    await phones.exchange({ url: local, key: identity.publicKey });
+    await restoreGateway();
+    await page.locator("#close").click();
+    await page.locator("#refresh").click();
+    await page.waitForFunction(
+      () => !document.querySelector("#refresh").disabled,
+    );
+    await page.locator("#settings").click();
+    assert.equal(
+      await page.locator("#route-status").innerText(),
+      "Computer · Backup available",
+    );
+    await page.locator("#close").click();
+    await page.reload();
+    await page.locator("#compose:visible").waitFor();
+    await page.locator("#settings").click();
+    await page.locator("#office-settings > summary").click();
+    assert.equal(
+      await page.locator("#route-status").innerText(),
+      "Computer · Backup available",
+    );
+    console.log(
+      "Passed desktop recovery after office delivery with fallback retained across reload.",
+    );
   } finally {
+    await phones.close();
     if (relay.exitCode === null && relay.signalCode === null)
       relay.kill("SIGTERM");
     await exit;

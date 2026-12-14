@@ -14,6 +14,7 @@ struct Grants {
     devices: Vec<PublicIdentity>,
 }
 pub struct BrowserAccess {
+    offices: Vec<account::OfficeHint>,
     grants: tokio::sync::RwLock<Grants>,
     node: Arc<Node>,
     last_warning: Mutex<Option<Instant>>,
@@ -34,7 +35,14 @@ impl BrowserAccess {
                 "browser grant limit exceeded".into(),
             ));
         }
+        // A host advertises only public endpoints. No office credentials
+        // or automatic consent are shared between accounts on this machine.
+        let offices = std::env::var("MESH_TALK_PWA_OFFICES")
+            .ok()
+            .and_then(|value| account::office_hints(&value))
+            .unwrap_or_default();
         Ok(Self {
+            offices,
             node,
             grants: tokio::sync::RwLock::new(Grants { file, devices }),
             last_warning: Mutex::default(),

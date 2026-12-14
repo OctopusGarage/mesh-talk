@@ -357,6 +357,12 @@ try {
   );
   let lines;
   const nextMatch = (pattern) => readMatch(lines, pattern);
+  const endpoint =
+    process.env.PWA_TEST_OFFICE === "1"
+      ? await (
+          await import("./validation/pwa-office-fixture.mjs")
+        ).prepareOffice(tls, listen)
+      : null;
   async function startGateway() {
     child = spawn(
       resolve(process.env.MESH_TALK_NODE || "target/debug/mesh-talk-node"),
@@ -376,7 +382,15 @@ try {
         "--pwa-origin",
         origin,
       ],
-      { stdio: ["pipe", "pipe", "inherit"] },
+      {
+        stdio: ["pipe", "pipe", "inherit"],
+        env: {
+          ...process.env,
+          MESH_TALK_PWA_OFFICES: JSON.stringify(
+            endpoint ? [{ url: endpoint.office, key: endpoint.key }] : [],
+          ),
+        },
+      },
     );
     exited = once(child, "exit");
     lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
@@ -481,6 +495,7 @@ try {
       "First signed message",
       "Second signed message",
       "Message queued in another tab",
+      "Direct native office delivery",
     ])
       if (line.includes(text))
         observed.set(text, (observed.get(text) || 0) + 1);
@@ -1108,15 +1123,26 @@ try {
       child.stdin.end("/quit\n");
       assert.deepEqual(await exited, [0, null]);
     }
+    const restoreGateway = async () => {
+      if (httpOnly) httpUnavailable = false;
+      else await startGateway();
+    };
     await verifyOffice(page, origin, tls, listen, {
+      endpoint,
+      restoreGateway,
       peer,
       peerLines,
       readMatch,
       account,
       cert,
     });
-    if (httpOnly) httpUnavailable = false;
-    else await startGateway();
+    if (process.env.PWA_TEST_NATIVE_OFFICE !== "1") await restoreGateway();
+    else
+      assert.equal(
+        observed.get("Direct native office delivery"),
+        1,
+        "one visible message after cross-office retry",
+      );
     console.log(
       "Passed office custody and retrieval across Worker restart with " +
         (httpOnly

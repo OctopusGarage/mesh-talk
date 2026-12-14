@@ -53,6 +53,8 @@ export async function mailRequest(
     ),
   );
   const context = { device: pub, account, mailbox };
+  if (device.certificate)
+    context.certificate = hex(device.certificate.signature);
   const { nonce } = await request(office, "challenge", context);
   unhex(nonce, 32);
   const deposit = action === "deposit";

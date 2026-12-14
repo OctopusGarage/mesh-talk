@@ -1734,6 +1734,13 @@ destination write or an existing user export remains separate evidence.
 The [attachment export regression](../crates/mesh-talk-core/src/node/files.rs)
 checks the corrupt-cache recovery and the preserved destination.
 
+A saved chat or an empty inbox does not establish who sent the first encrypted
+message. Derive the initial ratchet direction from actual message progress.
+Authenticate a first inbound event before persisting its receiver state.
+Never reset an active session after a decryption failure. Exercise first contact
+with the second device offline and verify reply and reload in the
+[paired profile regression](../scripts/validation/pwa-phone-pair.mjs).
+
 ### Choose the storage owner
 
 During design and review, trace one write from the user action to its

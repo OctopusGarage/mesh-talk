@@ -944,6 +944,14 @@ after response loss. Return only recent eligible text and delivery evidence.
 A recipient needs no browser RPC. Test with an independently built older node
 because two matching development builds can hide a protocol dependency.
 
+The pairing computer may suggest office origins and signing keys. The phone
+contacts a suggestion only after user approval and verifies access before saving.
+An operator may delegate admission to the account signing key per mailbox.
+While on backup, reuse foreground checks to probe the computer at most every
+30 seconds or on explicit refresh. Return only after an authorized chat read
+and a second check for pending submissions and receipts. A pinned office
+does not switch automatically.
+
 An office receives only opaque mail. The phone explicitly selects an office
 or approves it as a fallback per conversation. Fail over on lost connectivity
 only. Keep ambiguous submissions with their original delivery owner. Publish

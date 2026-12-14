@@ -250,9 +250,42 @@ export async function queueText(peer, text, office) {
   });
 }
 
+// The visible history is capped at 32. Check all durable submissions before
+// leaving an office, including a pending receipt outside the visible window.
+export async function hasOfficeWork(target) {
+  const binding = await savedBinding();
+  const account = await fingerprint(
+    "mesh-talk-account-v1",
+    Uint8Array.from(binding.certificate.account_ed25519_pub),
+  );
+  const db = await openDatabase();
+  try {
+    const scope = account + "/" + target.device;
+    const tx = db.transaction(["sessions", "outbox"]);
+    const [record, rows] = await Promise.all([
+      result(tx.objectStore("sessions").get(scope)),
+      result(tx.objectStore("outbox").getAll()),
+    ]);
+    if (
+      rows.some(
+        (r) =>
+          r.recipient === target.device &&
+          r.account === account &&
+          (r.route === "office" || r.custody),
+      )
+    )
+      return true;
+    if (!record) return false;
+    const session = await restore(await storageKey(db), scope, record);
+    return !!session.inbox?.pendingReceipt;
+  } finally {
+    db.close();
+  }
+}
+
 export async function deliverPending(office, target) {
   const binding = await savedBinding();
-  const device = await loadDevice();
+  const device = { ...(await loadDevice()), certificate: binding.certificate };
   const owner = await fingerprint(
     "mesh-talk-account-v1",
     Uint8Array.from(binding.certificate.account_ed25519_pub),
@@ -386,10 +419,11 @@ export async function replies(peer, refresh, office) {
             next: null,
           };
       const inbox = inboxForPeer(current, peer);
-      let presence;
+      let presence, offices;
       if (refresh && !office) {
         const answer = await accountChat(peer);
         presence = answer.online;
+        offices = answer.offices;
         // Reconcile only the desktop projection. Never discard pending drafts or
         // independently verified office messages when a desktop page changes.
         const local = inbox.messages.filter((m) => !m.native);
@@ -427,7 +461,10 @@ export async function replies(peer, refresh, office) {
         }
       }
       if (refresh && office) {
-        const device = await loadDevice();
+        const device = {
+          ...(await loadDevice()),
+          certificate: binding.certificate,
+        };
         const box = await federatedMailbox(device, peer);
         presence = await announceAtOffice(
           office,
@@ -554,12 +591,25 @@ export async function replies(peer, refresh, office) {
             inbox.cursors[office.key] = item.cursor;
           }
           if (wire) {
+            // Opening a chat can checkpoint an unused sending chain. If the
+            // peer speaks first, authenticate against our static receiver key.
+            const firstInbound =
+              current.next == null &&
+              current.state.sent === 0 &&
+              current.state.received === 0 &&
+              !current.state.incoming;
             const reply = await readReply(
               wire,
               device,
               peer,
               account,
-              current.state,
+              firstInbound
+                ? await startRatchet(
+                    device.exchange,
+                    Uint8Array.from(peer.public.x25519_pub),
+                    false,
+                  )
+                : current.state,
               sequence,
             );
             if (!inbox.messages.some((row) => row.id === reply.logicalId))
@@ -617,6 +667,7 @@ export async function replies(peer, refresh, office) {
         }),
       );
       rows.presence = presence;
+      rows.offices = offices;
       return rows;
     } finally {
       db.close();

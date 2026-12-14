@@ -3,7 +3,7 @@
   "contracts": [
     {
       "id": "public-post-office-browser-custody",
-      "paths": ["services/public-post-office/", "site/pwa/envelope.js", "site/pwa/mailbox.js", "site/pwa/office.js", "site/pwa/receipt.js", "scripts/validation/pwa-office-fixture.mjs", "scripts/validation/pwa-native-office-fixture.mjs", "crates/mesh-talk-core/src/bin/mesh-talk-node/office_http.rs"],
+      "paths": ["services/public-post-office/", "site/pwa/envelope.js", "site/pwa/mailbox.js", "site/pwa/office.js", "site/pwa/receipt.js", "scripts/validation/pwa-office-fixture.mjs", "scripts/validation/pwa-native-office-fixture.mjs", "scripts/validation/pwa-phone-pair.mjs", "crates/mesh-talk-core/src/bin/mesh-talk-node/office_http.rs"],
       "node": ["services/public-post-office/custody.test.mjs"],
       "consumers": ["browser-device-enrollment"],
       "capability": {

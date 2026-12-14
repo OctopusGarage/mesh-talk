@@ -21,6 +21,39 @@ struct SendText {
     text: String,
 }
 
+#[derive(Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct OfficeHint {
+    url: String,
+    key: String,
+}
+
+// Optional hints travel only inside the authenticated account response.
+// A malformed operator setting must not prevent ordinary desktop chat.
+pub(super) fn office_hints(value: &str) -> Option<Vec<OfficeHint>> {
+    if value.len() > 4096 {
+        return None;
+    }
+    let mut hints: Vec<OfficeHint> = serde_json::from_str(value).ok()?;
+    if hints.len() > 8 {
+        return None;
+    }
+    let mut keys = std::collections::HashSet::new();
+    for hint in &mut hints {
+        hint.url = crate::browser_gateway::https_origin(&hint.url)
+            .ok()?
+            .origin()
+            .ascii_serialization();
+        let mut raw = [0; 32];
+        hex::decode_to_slice(&hint.key, &mut raw).ok()?;
+        if !keys.insert(raw) {
+            return None;
+        }
+        hint.key = hex::encode(raw);
+    }
+    Some(hints)
+}
+
 impl BrowserAccess {
     fn authorize_target(
         &self,
@@ -129,12 +162,49 @@ impl BrowserAccess {
         let reply = serde_json::json!({
             "nonce":hex::encode(nonce),"account":command.account, "online":online,
             "accepted":accepted.map(|id| id.to_hex()), "delivered":accepted.is_some_and(delivered),
-            "messages":messages
+            "messages":messages, "offices":self.offices
         });
         let mut plaintext = DOMAIN.to_vec();
         serde_json::to_writer(&mut plaintext, &reply).map_err(|_| denied())?;
         let reply = crate::dm::seal(&self.node.identity, &device.x25519_pub, &plaintext)
             .map_err(|_| denied())?;
         Ok(hex::encode(reply))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn office_hints_are_bounded_public_https_origins() {
+        let key = "ab".repeat(32);
+        let valid = serde_json::json!({"url":"https://mail.example/","key":key});
+        let parse =
+            |rows: Vec<serde_json::Value>| office_hints(&serde_json::to_string(&rows).unwrap());
+        assert_eq!(
+            parse(vec![valid.clone()]).unwrap()[0].url,
+            "https://mail.example"
+        );
+        assert!(parse(vec![valid.clone(), valid.clone()]).is_none());
+        for url in [
+            "http://mail.example",
+            "https://secret@mail.example",
+            "https://mail.example/path",
+            "https://mail.example/?secret",
+        ] {
+            assert!(parse(vec![serde_json::json!({"url":url,"key":key})]).is_none());
+        }
+        assert!(
+            parse(vec![
+                serde_json::json!({"url":"https://mail.example","key":key,"token":"secret"})
+            ])
+            .is_none()
+        );
+        assert!(
+            parse(vec![
+                serde_json::json!({"url":"https://mail.example","key":"abcd"})
+            ])
+            .is_none()
+        );
     }
 }

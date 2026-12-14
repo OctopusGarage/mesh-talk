@@ -57,7 +57,9 @@ test("custody survives process replacement, retries and account revocation", asy
     });
   }
   async function signed(action, account, params) {
-    const challenge = await call("challenge", account);
+    const challenge = await call("challenge", account, {
+      certificate: params.certificate,
+    });
     assert.equal(challenge.status, 200);
     const { nonce } = await challenge.json();
     const payload =
@@ -143,6 +145,38 @@ test("custody survives process replacement, retries and account revocation", asy
         ),
       ),
     );
+    const bridge = { role: "bridge", device: "12".repeat(32) };
+    assert.equal((await call("grant", owner, bridge, true)).status, 200);
+    assert.equal((await call("challenge", owner, { certificate })).status, 403);
+    assert.equal(
+      (await call("grant", owner, { ...bridge, acceptPaired: true }, true))
+        .status,
+      200,
+    );
+    for (const invalid of [
+      {},
+      { certificate: "01".repeat(64) },
+      { certificate, mailbox: "4d544633" + "11".repeat(28) },
+      { certificate, device: "02".repeat(32) },
+    ])
+      assert.equal((await call("challenge", owner, invalid)).status, 403);
+    const readProof = await signed("read", owner, { certificate, after: 0 });
+    assert.equal((await call("read", owner, readProof)).status, 200);
+    const beforeRevoke = await signed("read", owner, { certificate, after: 0 });
+    assert.equal(
+      (await call("revoke", owner, { device: bridge.device }, true)).status,
+      200,
+    );
+    assert.equal((await call("read", owner, beforeRevoke)).status, 403);
+    assert.equal(
+      (await call("grant", owner, { ...bridge, acceptPaired: true }, true))
+        .status,
+      200,
+    );
+    assert.equal((await call("revoke", owner, {}, true)).status, 200);
+    await runtime.dispose();
+    runtime = start();
+    assert.equal((await call("challenge", owner, { certificate })).status, 403);
     assert.equal(
       (await call("grant", owner, { role: "device", certificate }, true))
         .status,

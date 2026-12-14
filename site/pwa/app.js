@@ -7,11 +7,12 @@ import {
 } from "./connection.js";
 import {
   deliverPending,
+  hasOfficeWork,
   queueText,
   replies,
   localPreference,
 } from "./outbox.js";
-import { checkOffice } from "./office.js";
+import { checkOffice, mailRequest } from "./office.js";
 import { federatedMailbox } from "./mailbox.js";
 import { hex, unhex } from "./wire.js";
 import {
@@ -91,6 +92,8 @@ let recipient,
   sending = false,
   officeRoute,
   backupOffice,
+  nextProbe = 0,
+  routeEpoch = 0,
   delay = 5000;
 const timeFormat = new Intl.DateTimeFormat(navigator.language, {
   hour: "numeric",
@@ -321,6 +324,7 @@ function bind(binding) {
 }
 $("settings").onclick = () => {
   clearTimeout(timer);
+  showRoute();
   dialog.showModal();
 };
 $("close").onclick = () => dialog.close();
@@ -625,8 +629,11 @@ async function openChat(peer, restore = false) {
     const choice = await localPreference(
       "route/" + peer.account + "/" + peer.device,
     );
+    routeEpoch++;
+    nextProbe = 0;
     officeRoute = choice?.office;
     backupOffice = choice?.backup;
+    renderHints(await localPreference(hintKey()));
     $("grant-data").hidden = true;
     $("grant-data").value = "";
     $("office-status").textContent = "";
@@ -683,10 +690,112 @@ function paint(rows, bottom = false) {
   list.replaceChildren(...items);
   if (follow) history.scrollTop = history.scrollHeight;
 }
+function hintKey() {
+  return (
+    "paired-offices/" +
+    hex(linked.certificate.account_ed25519_pub) +
+    "/" +
+    hex(linked.source.ed25519_pub)
+  );
+}
+let shownHints;
+function renderHints(hints = []) {
+  shownHints = JSON.stringify(hints);
+  const container = $("office-options");
+  container.replaceChildren();
+  for (const hint of hints) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent =
+      t("Use backup · ", "设为备用 · ") + new URL(hint.url).host;
+    button.onclick = async () => {
+      const target = recipient,
+        epoch = routeEpoch;
+      button.disabled = true;
+      officeStatus.textContent = t("Verifying office…", "正在验证邮局…");
+      try {
+        if (!target) throw Error("Choose a verified recipient first");
+        const device = await loadDevice();
+        const { certificate } = await savedBinding();
+        const box = await federatedMailbox(device, target);
+        // A trusted signing key alone does not grant access to this chat.
+        // Authenticate a read before saving, without advancing the inbox cursor.
+        await mailRequest(
+          hint,
+          { ...device, certificate },
+          hex(certificate.account_ed25519_pub),
+          hex(box.id),
+          "read",
+          0,
+        );
+        if (
+          target !== recipient ||
+          epoch !== routeEpoch ||
+          !dialog.open ||
+          !button.isConnected
+        )
+          return;
+        await selectOffice(hint);
+        if (
+          target === recipient &&
+          epoch === routeEpoch &&
+          dialog.open &&
+          button.isConnected
+        )
+          await route(hint, true);
+      } catch (error) {
+        if (
+          target === recipient &&
+          epoch === routeEpoch &&
+          dialog.open &&
+          button.isConnected
+        )
+          officeStatus.textContent = describe(error, true);
+      } finally {
+        button.disabled = false;
+      }
+    };
+    container.append(button);
+  }
+  $("suggested-offices").hidden = !hints.length;
+}
+function showRoute() {
+  $("route-status").textContent = officeRoute
+    ? (backupOffice
+        ? t("Using backup · ", "正在使用备用邮局 · ")
+        : t("Post office · ", "当前邮局 · ")) + new URL(officeRoute.url).host
+    : backupOffice
+      ? t("Computer · Backup available", "电脑 · 已设置备用邮局")
+      : t("Using your computer", "正在使用你的电脑");
+}
 async function renderReplies(peer, remote, office) {
   const rows = await replies(peer, remote, office);
   if (recipient === peer && (!remote || officeRoute === office)) {
     paint(rows);
+    if (
+      remote &&
+      !office &&
+      Array.isArray(rows.offices) &&
+      rows.offices.length <= 8
+    ) {
+      const hints = rows.offices.flatMap(({ url, key }) => {
+        try {
+          const parsed = new URL(url);
+          if (
+            parsed.protocol === "https:" &&
+            parsed.origin === url &&
+            /^[a-f0-9]{64}$/.test(key)
+          )
+            return [{ url, key }];
+        } catch {}
+        return [];
+      });
+      if (JSON.stringify(hints) !== shownHints) {
+        renderHints(hints);
+        await localPreference(hintKey(), hints);
+        if (recipient !== peer || officeRoute !== office) return;
+      }
+    }
     if (remote) connection();
     if (remote && active() && typeof rows.presence === "number") {
       const remaining = rows.presence - Date.now();
@@ -713,25 +822,64 @@ function schedule() {
       officeRoute?.presence ? Math.min(6000, delay) : delay,
     );
 }
-async function check() {
+async function restoreDesktop(target, via, epoch, now) {
+  if (!via || !backupOffice || (!now && Date.now() < nextProbe)) return;
+  const current = () =>
+    recipient === target &&
+    officeRoute === via &&
+    routeEpoch === epoch &&
+    active() &&
+    !sending;
+  if (!current()) return;
+  nextProbe = Date.now() + 30000;
+  if ((await hasOfficeWork(target)) || !current()) return;
+  // Only an authenticated, authorized conversation read can restore the desktop.
+  // A TLS response or an identity challenge alone is insufficient.
+  let rows;
+  try {
+    rows = await replies(target, true);
+  } catch {
+    return;
+  }
+  if (!current() || (await hasOfficeWork(target)) || !current()) return;
+  officeRoute = undefined;
+  routeEpoch++;
+  paint(rows);
+  connection();
+  await saveRoute();
+}
+async function check(now = false) {
   if (!active() || reading || sending) return;
   clearTimeout(timer);
   const target = recipient;
   const via = officeRoute;
+  const epoch = routeEpoch;
   reading = refresh.disabled = true;
   const last = $("reply-list").lastElementChild;
   try {
     try {
       await renderReplies(target, true, via);
+      await restoreDesktop(target, via, epoch, now);
     } catch (error) {
       if (
+        epoch === routeEpoch &&
+        via &&
+        backupOffice &&
+        error instanceof ConnectionProblem &&
+        !error.status
+      ) {
+        await restoreDesktop(target, via, epoch, now);
+        if (!officeRoute && recipient === target) return;
+      }
+      if (
+        epoch !== routeEpoch ||
         recipient !== target ||
         via !== officeRoute ||
         sending ||
-        !active() ||
-        !(await failover(error))
+        !active()
       )
-        throw error;
+        return;
+      if (!(await failover(error))) throw error;
       await renderReplies(target, true, officeRoute);
     }
     if (recipient === target) {
@@ -752,7 +900,7 @@ async function check() {
     schedule();
   }
 }
-refresh.onclick = () => check();
+refresh.onclick = () => check(true);
 document.addEventListener("visibilitychange", () => {
   connection();
   if (!document.hidden) resumeLink();
@@ -767,7 +915,7 @@ window.addEventListener("online", () => {
   connection();
   if (active()) {
     if (!retry.hidden) send();
-    else check();
+    else check(true);
   }
 });
 function resize() {
@@ -878,8 +1026,9 @@ function saveRoute() {
 }
 async function useBackup() {
   if (!backupOffice || officeRoute) return;
+  routeEpoch++;
+  nextProbe = Date.now() + 30000;
   officeRoute = backupOffice;
-  backupOffice = undefined;
   connection();
   await saveRoute();
 }
@@ -896,6 +1045,8 @@ async function failover(error) {
   return true;
 }
 async function route(office, backup = false) {
+  routeEpoch++;
+  nextProbe = 0;
   const selected = office && { ...office, presence: true };
   officeRoute = backup ? undefined : selected;
   backupOffice = backup ? selected : undefined;
@@ -920,6 +1071,7 @@ function showOffices(list, office) {
   $("use-office").textContent =
     t("Use for this chat · ", "本次聊天使用 · ") + new URL(office.url).host;
   $("use-desktop").hidden = false;
+  showRoute();
   officePicker.replaceChildren(
     ...list.map((row) => new Option(row.url, row.key)),
   );
@@ -990,8 +1142,10 @@ for (const action of ["grant-info", "deposit", "pull-mail"]) {
         if (!office) throw Error("Verify the post office first");
         if (action === "deposit") {
           const count = await deliverPending(office, recipient);
-          retry.hidden = true;
-          status.textContent = "";
+          if (count) {
+            retry.hidden = true;
+            status.textContent = "";
+          }
           if (recipient) await renderReplies(recipient, false);
           officeStatus.textContent =
             "Post office confirmed custody of " + count + " message(s).";

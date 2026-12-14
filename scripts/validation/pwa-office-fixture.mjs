@@ -1,5 +1,7 @@
 // HTTPS façade over the local Workers runtime. Chromium trusts only the test
 // certificate installed by the enclosing enrollment scenario.
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import assert from "node:assert/strict";
 import { createServer } from "node:https";
 import { createHash, randomUUID } from "node:crypto";
@@ -28,15 +30,8 @@ export async function officeModules() {
   return { modules, modulesRoot };
 }
 
-export async function verifyOffice(page, origin, tls, listen, native) {
-  await page.locator("#compose:visible").waitFor();
-  await page.locator("#settings").click();
-  await page.locator("#office-settings summary").click();
-  await page.getByText("Show mailbox grant details", { exact: true }).click();
-  await page.waitForFunction(
-    () => document.getElementById("grant-data").value.length > 0,
-  );
-  const grant = JSON.parse(await page.locator("#grant-data").inputValue());
+export async function prepareOffice(tls, listen) {
+  const endpoint = { requests: 0 };
   const keys = await crypto.subtle.generateKey("Ed25519", true, [
     "sign",
     "verify",
@@ -45,6 +40,48 @@ export async function verifyOffice(page, origin, tls, listen, native) {
     Buffer.from(await crypto.subtle.exportKey(format, key)).toString("hex");
   const key = await raw("raw", keys.publicKey),
     secret = await raw("pkcs8", keys.privateKey);
+  const office = await listen(
+    createServer(tls, async (req, res) => {
+      try {
+        endpoint.requests++;
+        const chunks = [];
+        for await (const chunk of req) chunks.push(chunk);
+        const body = Buffer.concat(chunks);
+        const response = await endpoint.worker.dispatchFetch(
+          "https://office.test" + req.url,
+          {
+            method: req.method,
+            headers: req.headers,
+            ...(body.length ? { body } : {}),
+          },
+        );
+        res.writeHead(response.status, Object.fromEntries(response.headers));
+        res.end(Buffer.from(await response.arrayBuffer()));
+      } catch {
+        res.writeHead(500);
+        res.end();
+      }
+    }),
+  );
+
+  return Object.assign(endpoint, { office, key, secret });
+}
+export async function verifyOffice(page, origin, tls, listen, native) {
+  await page.locator("#compose:visible").waitFor();
+  await page.locator("#settings").click();
+  await page.locator("#office-settings > summary").click();
+  await page.locator("#manual-office summary").click();
+  await page.getByText("Show mailbox grant details", { exact: true }).click();
+  await page.waitForFunction(
+    () => document.getElementById("grant-data").value.length > 0,
+  );
+  const grant = JSON.parse(await page.locator("#grant-data").inputValue());
+  const { office, key, secret } = native.endpoint;
+  assert.equal(
+    native.endpoint.requests,
+    0,
+    "suggestions do not contact offices before consent",
+  );
   const admin = "Bearer " + randomUUID();
   const root = resolve("services/public-post-office");
   const source = await officeModules();
@@ -62,36 +99,8 @@ export async function verifyOffice(page, origin, tls, listen, native) {
         NODE_SIGNING_PKCS8: secret,
       },
     });
-  let worker = start();
+  let worker = (native.endpoint.worker = start());
   try {
-    const office = await listen(
-      createServer(tls, async (req, res) => {
-        try {
-          const chunks = [];
-          for await (const chunk of req) chunks.push(chunk);
-          const body = Buffer.concat(chunks);
-          const response = await worker.dispatchFetch(
-            "https://office.test" + req.url,
-            {
-              method: req.method,
-              headers: req.headers,
-              ...(body.length ? { body } : {}),
-            },
-          );
-          res.writeHead(response.status, Object.fromEntries(response.headers));
-          res.end(Buffer.from(await response.arrayBuffer()));
-        } catch {
-          res.writeHead(500);
-          res.end();
-        }
-      }),
-    );
-    const enroll = await worker.dispatchFetch("https://office.test/v1/grant", {
-      method: "POST",
-      headers: { Authorization: admin },
-      body: JSON.stringify(grant),
-    });
-    assert.equal(enroll.status, 200);
     // Simulate an unreadable endpoint without sending any grant material.
     const unavailable = await listen(
       createServer(tls, (req, res) => req.socket.destroy()),
@@ -106,16 +115,40 @@ export async function verifyOffice(page, origin, tls, listen, native) {
       await page.locator("#office-guide a").getAttribute("href"),
       unavailable + "/",
     );
-    await page.locator("#office-url").fill(office);
-    await page.locator("#office-key").fill(key);
+    await page.locator("#manual-office summary").click();
+    const suggestion = page.locator("#office-options button");
+    assert.equal(
+      await suggestion.innerText(),
+      "Use backup · " + new URL(office).host,
+    );
+    await suggestion.click();
     await page
-      .getByText("Verify and save post office", { exact: true })
-      .click();
-    await page
-      .getByText("Verified post office at " + office, { exact: true })
+      .locator("#office-status")
+      .filter({ hasText: /mailbox access.*403/ })
       .waitFor();
-    assert.equal(await page.locator("#office-guide").isVisible(), false);
-    await page.locator("#use-backup").click();
+    const { stdout } = await promisify(execFile)(process.execPath, [
+      join(root, "office-cli.mjs"),
+      "keygen",
+      join(dir, "bridge-key"),
+    ]);
+    const bridgeGrant = {
+      account: grant.account,
+      mailbox: grant.mailbox,
+      device: stdout.trim(),
+      role: "bridge",
+      acceptPaired: true,
+    };
+    const enroll = await worker.dispatchFetch("https://office.test/v1/grant", {
+      method: "POST",
+      headers: { Authorization: admin },
+      body: JSON.stringify(bridgeGrant),
+    });
+    assert.equal(enroll.status, 200);
+    await suggestion.click();
+    await page.locator("#details").waitFor({ state: "hidden" });
+    console.log(
+      "Passed paired office setup without entering an office address or signing key.",
+    );
     await page
       .locator("#message-text")
       .fill("Offline custody via public office");
@@ -128,11 +161,11 @@ export async function verifyOffice(page, origin, tls, listen, native) {
       .waitFor();
     await page.locator("#settings").click();
     await worker.dispose();
-    worker = start();
+    worker = native.endpoint.worker = start();
     await page.reload();
     await page.locator("#compose:visible").waitFor();
     await page.locator("#settings").click();
-    await page.locator("#office-settings summary").click();
+    await page.locator("#office-settings > summary").click();
     await page.getByText("Check post-office replies", { exact: true }).click();
     await page.getByText("Post-office check complete.").waitFor();
     await page.getByText("Deposit pending messages", { exact: true }).click();
@@ -152,8 +185,7 @@ export async function verifyOffice(page, origin, tls, listen, native) {
         root,
         office,
         key,
-        worker,
-        admin,
+        bridgeGrant,
         ...native,
       });
     }

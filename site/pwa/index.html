@@ -229,21 +229,46 @@
       </button>
       <details id="office-settings" hidden>
         <summary data-zh="邮局设置">Post-office access</summary>
+        <div id="suggested-offices" hidden>
+          <p
+            data-zh="来自已配对电脑。点选后验证邮局并设为备用。电脑恢复且邮局消息已确认后，会自动切回。"
+          >
+            From your paired computer. Tap to verify and use as backup. Chat
+            returns to your computer after it reconnects and pending mail is
+            confirmed.
+          </p>
+          <div id="office-options"></div>
+        </div>
+        <p id="route-status" role="status"></p>
         <label id="office-picker" hidden
           ><span data-zh="已保存的邮局">Use saved post office</span>
           <select id="offices"></select>
         </label>
-        <form id="office-form">
-          <label
-            ><span data-zh="邮局 HTTPS 地址">HTTPS origin</span>
-            <input type="url" id="office-url" required
-          /></label>
-          <label
-            ><span data-zh="邮局签名公钥">Post-office signing key</span>
-            <input id="office-key" pattern="[0-9a-f]{64}" required
-          /></label>
-          <button data-zh="验证并保存邮局">Verify and save post office</button>
-        </form>
+        <details id="manual-office">
+          <summary data-zh="手动添加邮局">Add an office manually</summary>
+          <form id="office-form">
+            <label
+              ><span data-zh="邮局 HTTPS 地址">HTTPS origin</span>
+              <input type="url" id="office-url" required
+            /></label>
+            <label
+              ><span data-zh="邮局签名公钥">Post-office signing key</span>
+              <input id="office-key" pattern="[0-9a-f]{64}" required
+            /></label>
+            <button data-zh="验证并保存邮局">
+              Verify and save post office
+            </button>
+          </form>
+          <button id="grant-info" data-zh="查看邮箱授权信息" type="button">
+            Show mailbox grant details
+          </button>
+          <textarea
+            id="grant-data"
+            readonly
+            hidden
+            aria-label="Mailbox grant details"
+          ></textarea>
+        </details>
         <p
           data-zh="选择邮局后，此会话将使用该邮局，前台聊天时会向其目录共享在线状态。切回电脑可停止续期。"
         >
@@ -270,15 +295,6 @@
         <button id="use-desktop" hidden type="button" data-zh="改用我的电脑">
           Use my computer
         </button>
-        <button id="grant-info" data-zh="查看邮箱授权信息" type="button">
-          Show mailbox grant details
-        </button>
-        <textarea
-          id="grant-data"
-          readonly
-          hidden
-          aria-label="Mailbox grant details"
-        ></textarea>
         <button id="deposit" data-zh="将待发送消息交给邮局" type="button">
           Deposit pending messages
         </button>

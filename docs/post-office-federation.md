@@ -402,8 +402,15 @@ the destination device. Public forwarding is explicit in the mobile UI.
 
 ### Provision an office
 
+To suggest offices, set `MESH_TALK_PWA_OFFICES` on the pairing computer
+before startup. Supply a JSON array of up to eight entries (4096 bytes total)
+such as `[{"url":"https://office.example","key":"<64 hex digits>"}]`.
+Use the HTTPS origin and the office signing public key. Invalid configuration
+disables suggestions. A suggestion travels inside the authenticated account
+response. Selecting it performs a signed read without advancing the chat cursor.
+
 1. Start with a paired phone and a verified recipient. In the phone's
-   **Post-office access** panel choose **Show mailbox grant details**. The grant
+   **Post-office access → Add an office manually** panel choose **Show mailbox grant details**. The grant
    contains public keys, an account certificate, and the selected mailbox.
    Provide it privately to the operator. Keeping the selected recipient on the
    phone allows access while the desktop gateway is offline.
@@ -415,7 +422,7 @@ the destination device. Public forwarding is explicit in the mobile UI.
    `/v1/identity` on the loopback listener. Compare the returned `publicKey`
    with the key entered on the phone. Enable `--bridge` on the native office and
    bridge discovery on participating native clients for signed directory
-   introductions. Ensure the phone has a device grant on the native office
+   introductions. Ensure the phone has mailbox access on the native office
    even when a public bridge carries its signed presence.
 3. For an independently deployed public office, use
    `services/public-post-office/` in a repository checkout. The Worker bundles
@@ -451,6 +458,16 @@ for that same mailbox. POST `{"account":"…","device":"…"}` to `/v1/revoke`
 to revoke a device's grants and pending challenges. POST `{"account":"…"}`
 to `/v1/disable` to suspend that account and discard all its permissions.
 The service retains already accepted encrypted mail until its expiry deadline.
+
+By default each phone needs its own grant. An operator can include
+`"acceptPaired":true` in a bridge grant to admit any device certified by
+that account for that exact mailbox. This includes previously certified
+devices. Require individual grants if that scope is too broad. Each request
+still requires proof of possession. Revoking desktop access is independent.
+Use the public revoke endpoint for a lost phone. On native offices add
+`{"role":"revoked","account":"…","device":"…","mailbox":"…"}` for each
+affected mailbox and restart. Removing the last consenting bridge for a
+mailbox ends delegated access. Explicit grants remain independent.
 
 ### Exchange custody with a native office
 

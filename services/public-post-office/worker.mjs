@@ -140,12 +140,31 @@ export default {
   },
 };
 
+async function certified(b) {
+  return (
+    typeof b.certificate === "string" &&
+    /^[a-f0-9]{128}$/.test(b.certificate) &&
+    verify(
+      bytes(b.account, 32),
+      bytes(b.certificate, 64),
+      join(
+        text("mesh-talk-device-cert-v1"),
+        bytes(b.account, 32),
+        bytes(b.device, 32),
+      ),
+    )
+  );
+}
+
 export class AccountMail extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
     // Presence is ephemeral. Reopening an object requires a fresh signed lease.
     this.leases = new Map();
+    this.sql.exec(
+      "CREATE TABLE IF NOT EXISTS paired_access(bridge TEXT,mailbox TEXT,PRIMARY KEY(bridge,mailbox));CREATE TABLE IF NOT EXISTS revoked(device TEXT PRIMARY KEY)",
+    );
     this.sql.exec(
       "CREATE TABLE IF NOT EXISTS bridges(device TEXT, mailbox TEXT, PRIMARY KEY(device,mailbox))",
     );
@@ -158,6 +177,8 @@ export class AccountMail extends DurableObject {
     if (action === "disable") {
       this.ctx.storage.transactionSync(() => {
         this.leases.clear();
+        sql.exec("DELETE FROM paired_access");
+        sql.exec("DELETE FROM revoked");
         sql.exec("DELETE FROM bridges");
         sql.exec("DELETE FROM grants");
         sql.exec("DELETE FROM challenge");
@@ -172,6 +193,14 @@ export class AccountMail extends DurableObject {
     if (!validId(b.device)) return [400, {}];
     if (action === "revoke") {
       this.ctx.storage.transactionSync(() => {
+        // A revoked certificate must never restore access, even after restart.
+        // On exhausting the bounded deny list, suspend delegated admission.
+        if (
+          sql.exec("SELECT COUNT(*) AS n FROM revoked").one().n >= maximumRows
+        ) {
+          sql.exec("DELETE FROM paired_access");
+        } else sql.exec("INSERT OR IGNORE INTO revoked VALUES(?)", b.device);
+        sql.exec("DELETE FROM paired_access WHERE bridge=?", b.device);
         this.leases.clear();
         sql.exec("DELETE FROM bridges WHERE device=?", b.device);
         sql.exec("DELETE FROM grants WHERE device=?", b.device);
@@ -183,37 +212,40 @@ export class AccountMail extends DurableObject {
     if (!mailboxId(b.mailbox)) return [400, {}];
     if (action === "grant") {
       if (b.role !== "bridge") {
-        if (
-          b.role !== "device" ||
-          typeof b.certificate !== "string" ||
-          !/^[a-f0-9]{128}$/.test(b.certificate) ||
-          !(await verify(
-            bytes(b.account, 32),
-            bytes(b.certificate, 64),
-            join(
-              text("mesh-talk-device-cert-v1"),
-              bytes(b.account, 32),
-              bytes(b.device, 32),
-            ),
-          ))
-        )
-          return [403, {}];
+        if (b.role !== "device" || !(await certified(b))) return [403, {}];
         if (sql.exec("SELECT 1 FROM settings LIMIT 1").toArray().length)
           return [403, {}];
       }
 
       if (sql.exec("SELECT COUNT(*) AS n FROM grants").one().n >= maximumRows)
         return [429, {}];
-      if (b.role === "bridge")
+      if (b.role === "bridge") {
+        if (b.acceptPaired === true) {
+          if (
+            sql.exec("SELECT COUNT(*) AS n FROM revoked").one().n >= maximumRows
+          )
+            return [507, {}];
+          sql.exec(
+            "INSERT OR IGNORE INTO paired_access VALUES(?,?)",
+            b.device,
+            b.mailbox,
+          );
+        } else
+          sql.exec(
+            "DELETE FROM paired_access WHERE bridge=? AND mailbox=?",
+            b.device,
+            b.mailbox,
+          );
         sql.exec(
           "INSERT OR IGNORE INTO bridges VALUES(?,?)",
           b.device,
           b.mailbox,
         );
+      }
       sql.exec("INSERT OR IGNORE INTO grants VALUES(?,?)", b.device, b.mailbox);
       return [200, {}];
     }
-    const allowed = () =>
+    const explicit = () =>
       sql
         .exec(
           "SELECT 1 FROM grants WHERE device=? AND mailbox=?",
@@ -221,10 +253,28 @@ export class AccountMail extends DurableObject {
           b.mailbox,
         )
         .toArray().length === 1;
+    const delegated = () =>
+      sql
+        .exec(
+          "SELECT 1 FROM paired_access WHERE mailbox=? AND NOT EXISTS (SELECT 1 FROM revoked WHERE device=?) LIMIT 1",
+          b.mailbox,
+          b.device,
+        )
+        .toArray().length === 1;
+    const permitted = !explicit() && delegated() && (await certified(b));
+    // Check authority after crypto and again in the storage transaction.
+    const allowed = () => explicit() || (permitted && delegated());
     if (!allowed()) return [403, {}];
     const now = Date.now();
     if (action === "challenge") {
       const window = Math.floor(now / 60000);
+      sql.exec("DELETE FROM rate WHERE window<>?", window);
+      if (
+        !sql.exec("SELECT 1 FROM rate WHERE device=?", b.device).toArray()
+          .length &&
+        sql.exec("SELECT COUNT(*) AS n FROM rate").one().n >= maximumRows
+      )
+        return [429, {}];
       const count = sql
         .exec(
           "INSERT INTO rate(device,window,attempts) VALUES(?,?,1) ON CONFLICT(device) DO UPDATE SET attempts=CASE WHEN window=excluded.window THEN MIN(attempts+1,61) ELSE 1 END,window=excluded.window RETURNING attempts",
