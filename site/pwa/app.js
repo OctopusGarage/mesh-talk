@@ -354,7 +354,8 @@ function bind(binding) {
     t("Paired computer · ", "已配对电脑 · ") + binding.gateway;
   show("choose");
 }
-$("settings").onclick = () => {
+function openDetails() {
+  if (dialog.open || sending) return;
   clearTimeout(timer);
   showRoute();
   panel.refresh();
@@ -362,9 +363,9 @@ $("settings").onclick = () => {
   dialog.scrollTop = 0;
   if (history.state?.view !== "details")
     history.pushState({ view: "details" }, "");
-};
+}
+$("settings").onclick = $("forwarding").onclick = openDetails;
 $("close").onclick = () => dialog.close();
-$("forwarding").onclick = () => $("settings").click();
 dialog.onclose = () => {
   if (history.state?.view === "details") history.back();
   schedule();
@@ -378,7 +379,7 @@ window.addEventListener("popstate", () => {
     history.pushState({ view: "chat" }, "");
     return;
   }
-  if (history.state?.view === "details") return $("settings").click();
+  if (history.state?.view === "details") return openDetails();
   if (!linked || screen === "link") return;
   if (history.state?.view === "chat" && screen === "choose" && recipient)
     $("recent").click();
