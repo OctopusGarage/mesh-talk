@@ -32,6 +32,21 @@ Group recovery runs its local reception pass before the peer exchange and
 skips a second pass after a clean peer turn with no applied events. A targeted
 group wake does not reset the failure backoff of the broad repair sweep.
 
+## Desktop identity recovery
+
+[Chat](../frontend/src/store/chat.ts) retries a missed running identity observation
+once after 500 ms in the existing roster lane. Each read has a ten-second limit.
+Only local read pressure or a runtime admission timeout qualifies. The old native
+read keeps its permit until it settles. Recheck ownership and observation order
+before retrying. A second failure enters normal recovery. Authorization errors
+skip the grace period. Track the installed runtime independently of whether it
+uses bounded delivery.
+
+Keep the boot repair deadline independent of group activity. After boot failure,
+retry once every ten seconds. Foreground and owner reception hints can accelerate
+one attempt per ten seconds while idle. Only a fresh identity can restore readiness.
+Healthy sessions have no additional periodic work.
+
 ## Choose an existing owner
 
 | Work | Existing entry point or reference | When to use it |

@@ -640,6 +640,12 @@ boundary with no further writes from that producer, including reopen and an
 idle check after recovery. The indexed relay regression
 `full_attachment_budget_recovers_before_another_append` covers this case.
 
+A recovery deadline must survive unrelated demand changes on a shared timer.
+[Desktop identity recovery](scheduled-work.md#desktop-identity-recovery) exercises
+this with continuous group updates in `repairs failed boot despite group churn`
+and checks transient pressure and revocation in `bounds running identity recovery`
+in [chat tests](../frontend/src/store/chat.test.ts).
+
 ### Admission and retry deadlines
 
 When an online transition is consumed once, retain the selected device and scan

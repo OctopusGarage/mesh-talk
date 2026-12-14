@@ -1,5 +1,7 @@
 import { scheduleRefreshDeadline } from "./recoveryRefresh";
 
+export class NativeReadUnavailable extends Error {}
+
 /** UI read watchdog. Mutations must retain their acceptance/commit semantics.
  * Native work cannot be cancelled by a webview timeout: keep an explicit global
  * admission budget until the original operation settles, even after timeout. */
@@ -10,7 +12,9 @@ export function readWithDeadline<T>(
   timeoutMs = 10_000,
 ): Promise<T> {
   if (pending >= MAX_PENDING_READS)
-    return Promise.reject(new Error("Native read capacity exhausted"));
+    return Promise.reject(
+      new NativeReadUnavailable("Native read capacity exhausted"),
+    );
   pending++;
   let operation: Promise<T>;
   try {
@@ -21,7 +25,7 @@ export function readWithDeadline<T>(
   }
   return new Promise<T>((resolve, reject) => {
     const cancelDeadline = scheduleRefreshDeadline(timeoutMs, () =>
-      reject(new Error("Native read timed out")),
+      reject(new NativeReadUnavailable("Native read timed out")),
     );
     operation.then(
       (value) => {

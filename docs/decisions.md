@@ -3,6 +3,12 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Preserve verified chat state across one missed identity observation
+
+Use [desktop identity recovery](scheduled-work.md#desktop-identity-recovery)
+for transient read pressure. Keep runtime identity separate from receipt mode.
+A wake can request verification but cannot authorize a session.
+
 ## Treat the sidebar Wi-Fi name as a display hint
 
 Keep one missed name read separate from evidence that the device lost its
