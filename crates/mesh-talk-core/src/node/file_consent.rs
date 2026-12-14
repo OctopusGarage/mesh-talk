@@ -8,6 +8,20 @@ use bincode::Options;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+pub(in crate::node) struct ConsentReply {
+    pub status: crate::eventlog::sync::FileConsentStatus,
+    pub first_unconfirmed_pending: bool,
+}
+
+impl ConsentReply {
+    fn ordinary(status: crate::eventlog::sync::FileConsentStatus) -> Self {
+        Self {
+            status,
+            first_unconfirmed_pending: false,
+        }
+    }
+}
+
 const FRAME: &[u8] = b"mesh-talk-file-consent-control-v1\0\0\0\0\0\0\0\0";
 const MAX_BYTES: usize = 1024;
 
@@ -539,10 +553,11 @@ impl Node {
         card: EventId,
         file: ConversationId,
         manifest: EventId,
-    ) -> Result<crate::eventlog::sync::FileConsentStatus, super::session::SessionError> {
+    ) -> Result<ConsentReply, super::session::SessionError> {
         use super::session::{self, SessionError};
         let pending = crate::eventlog::sync::FileConsentStatus::Pending;
-        match session::request_signed_file_consent(channel, file, manifest).await {
+        let signed = session::request_signed_file_consent(channel, file, manifest).await;
+        let missing_control = match signed {
             Ok(Some(event)) => {
                 let Some(payload) = Decision::open(&event).filter(|p| {
                     p.file == file
@@ -550,13 +565,13 @@ impl Node {
                         && p.sender == self.identity.public()
                         && p.recipient == *peer
                 }) else {
-                    return Ok(pending);
+                    return Ok(ConsentReply::ordinary(pending));
                 };
                 if self
                     .accept_file_consent_control(&event, peer, true, Some((file, manifest)))
                     .is_err()
                 {
-                    return Ok(pending);
+                    return Ok(ConsentReply::ordinary(pending));
                 }
                 // Use the validated durable decision, never an unadmitted payload.
                 let answer = self
@@ -564,35 +579,48 @@ impl Node {
                     .map_err(SessionError::Store)?
                     .unwrap_or(pending);
                 if answer != status(payload.decision) {
-                    return Ok(pending);
+                    return Ok(ConsentReply::ordinary(pending));
                 }
-                return Ok(answer);
+                return Ok(ConsentReply::ordinary(answer));
             }
-            Ok(None) => {}
+            Ok(None) => true,
             Err(_) => {
                 let route = self
                     .routing_peer(&peer.user_id())
                     .filter(|route| route.public == *peer)
                     .ok_or(SessionError::UnexpectedMessage)?;
                 *channel = self.privacy_dial(route.addr, peer).await?;
+                false
             }
-        }
+        };
         let answer = session::request_file_consent(channel, file, manifest).await?;
-        if self
-            .record_outgoing_file_consent(card, manifest, answer)
-            .is_err()
-        {
-            return Ok(pending);
-        }
-        Ok(answer)
+        Ok(self.record_consent_fallback(card, manifest, answer, missing_control))
     }
 
+    pub(in crate::node) fn record_consent_fallback(
+        &self,
+        card: EventId,
+        manifest: EventId,
+        answer: crate::eventlog::sync::FileConsentStatus,
+        missing_control: bool,
+    ) -> ConsentReply {
+        let pending = crate::eventlog::sync::FileConsentStatus::Pending;
+        let Ok(first) = self.record_outgoing_file_consent(card, manifest, answer) else {
+            return ConsentReply::ordinary(pending);
+        };
+        ConsentReply {
+            status: answer,
+            first_unconfirmed_pending: missing_control && first && answer == pending,
+        }
+    }
+
+    /// Returns whether this is the first observation for this active destination.
     pub(in crate::node) fn record_outgoing_file_consent(
         &self,
         card: EventId,
         manifest: EventId,
         answer: crate::eventlog::sync::FileConsentStatus,
-    ) -> Result<(), LogError> {
+    ) -> Result<bool, LogError> {
         let decision = match answer {
             crate::eventlog::sync::FileConsentStatus::Pending => ReceiveDecision::Pending,
             crate::eventlog::sync::FileConsentStatus::Accepted => ReceiveDecision::Accepted,
@@ -611,7 +639,7 @@ impl Node {
             self.note_file_progress_change();
             self.delivery_notify.notify_one();
         }
-        Ok(())
+        Ok(previous.is_none())
     }
 
     pub(in crate::node) fn outgoing_file_consent_status(
