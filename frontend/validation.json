@@ -1308,6 +1308,42 @@
       }
     },
     {
+      "id": "frontend-chat-view-loading",
+      "paths": [
+        "frontend/src/features/chat/deferredView.tsx",
+        "frontend/src/features/chat/chatViews.ts",
+        "frontend/src/features/chat/warmChatViews.ts",
+        "frontend/src/features/chat/chatViews.test.ts",
+        "frontend/src/features/chat/ConversationView.tsx",
+        "frontend/src/features/chat/Composer.tsx",
+        "frontend/src/features/chat/MessageBubble.tsx",
+        "frontend/src/features/chat/CallConnectionNotice.tsx",
+        "frontend/src/features/chat/DeliveryRecoveryProvider.tsx",
+        "frontend/src/features/chat/ConversationStates.tsx",
+        "frontend/src/features/chat/sidebar/SidebarUtilities.tsx",
+        "frontend/src/features/chat/settings/loadSettingsPage.ts"
+      ],
+      "frontend": [
+        "src/features/chat/chatViews.test.ts",
+        "src/features/chat/SettingsDialog.test.ts",
+        "src/features/chat/ConversationViewIdle.test.ts",
+        "src/features/chat/Sidebar.test.ts"
+      ],
+      "capability": {
+        "summary": "Prepare optional chat views without starting feature work.",
+        "guide": "docs/performance-requirements.md#chat-view-loading",
+        "invariants": [
+          {
+            "name": "Only visible conversations schedule bounded idle imports. Opening shares pending work and retired views cannot mount late.",
+            "reference": "docs/performance-requirements.md#chat-view-loading"
+          }
+        ]
+      },
+      "escalation": [
+        "Compare production manifest bytes and verify cold and warm opens, keyboard focus and return to idle in a desktop WebView."
+      ]
+    },
+    {
       "id": "frontend-chat-shell",
       "paths": [
         "frontend/src/features/chat/ChatApp.tsx",
@@ -2744,6 +2780,7 @@
         "frontend/src/features/chat/attachments/whiteboardSnapshot.test.ts",
         "frontend/src/store/callWhiteboard.test.ts",
         "frontend/src/features/chat/CallWhiteboard.tsx",
+        "frontend/src/features/chat/CallWhiteboardEntry.tsx",
         "frontend/src/features/chat/CallWhiteboardCanvas.tsx",
         "frontend/src/features/chat/attachments/whiteboardSnapshot.ts",
         "frontend/src/store/callWhiteboard.ts",
@@ -4241,6 +4278,7 @@
         "frontend/src/store/calls.ts",
         "frontend/src/store/calls.test.ts",
         "frontend/src/features/chat/CallWhiteboard.tsx",
+        "frontend/src/features/chat/CallWhiteboardEntry.tsx",
         "frontend/src/features/chat/CallWhiteboardCanvas.tsx",
         "frontend/src/features/chat/attachments/whiteboardSnapshot.ts",
         "frontend/src/store/callWhiteboard.ts",

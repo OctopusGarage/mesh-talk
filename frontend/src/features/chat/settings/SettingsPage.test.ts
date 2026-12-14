@@ -4,7 +4,10 @@ import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import type { SettingsController } from "./useSettingsController";
 const { load } = vi.hoisted(() => ({ load: vi.fn() }));
-vi.mock("./loadSettingsPage", () => ({ loadSettingsPage: load }));
+vi.mock("./loadSettingsPage", () => ({
+  loadSettingsPage: load,
+  loadedSettingsPage: () => undefined,
+}));
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));

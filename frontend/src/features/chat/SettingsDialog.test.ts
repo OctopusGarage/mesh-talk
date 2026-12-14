@@ -128,6 +128,7 @@ vi.mock("./settings/loadSettingsPage", async (importOriginal) => {
   const original =
     await importOriginal<typeof import("./settings/loadSettingsPage")>();
   return {
+    ...original,
     loadSettingsPage: (
       category: Parameters<typeof original.loadSettingsPage>[0],
     ) => {
@@ -137,7 +138,7 @@ vi.mock("./settings/loadSettingsPage", async (importOriginal) => {
   };
 });
 import { SettingsDialog } from "./SettingsDialog";
-it("loads only the settings category a user opens", async () => {
+it("warms a focused settings category but mounts it only after selection", async () => {
   expect(loaded).toEqual([]);
   (
     globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -170,13 +171,15 @@ it("loads only the settings category a user opens", async () => {
       ).not.toBeNull(),
     );
     expect(loaded).toEqual(["GeneralSettings"]);
-    await act(async () => {
-      (
-        document.querySelector(
-          '[data-testid="settings-nav-appearance"]',
-        ) as HTMLButtonElement
-      ).click();
-    });
+    const appearance = document.querySelector<HTMLButtonElement>(
+      '[data-testid="settings-nav-appearance"]',
+    )!;
+    await act(async () => appearance.focus());
+    await vi.waitFor(() => expect(loaded).toContain("AppearanceSettings"));
+    expect(
+      document.querySelector('[data-testid="AppearanceSettings"]'),
+    ).toBeNull();
+    await act(async () => appearance.click());
     await vi.waitFor(() =>
       expect(
         document.querySelector('[data-testid="AppearanceSettings"]'),

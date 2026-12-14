@@ -23,7 +23,8 @@ import { useTheme } from "@/lib/theme";
 import { useAuth } from "@/store/auth";
 import { useAppLock } from "@/store/appLock";
 import { LinkDeviceDialog } from "../LinkDeviceDialog";
-import { DiagnosticsDialog } from "../DiagnosticsDialog";
+import { DiagnosticsDialog } from "../chatViews";
+import { settingsIntent } from "../settings/loadSettingsPage";
 import { SettingsDialog } from "../SettingsDialog";
 import { AboutDialog } from "../AboutDialog";
 import { HelpDialog } from "@/features/help/HelpDialog";
@@ -102,6 +103,7 @@ export function SidebarUtilities() {
               variant="ghost"
               size="sm"
               className="w-full justify-start gap-2.5 px-2"
+              {...DiagnosticsDialog.intent}
               data-testid="sidebar-nav-connection"
               onClick={() => {
                 setOpen(false);
@@ -115,6 +117,7 @@ export function SidebarUtilities() {
               variant="ghost"
               size="sm"
               className="w-full justify-start gap-2.5 px-2"
+              {...settingsIntent("general")}
               data-testid="sidebar-nav-settings"
               onClick={() => {
                 setOpen(false);
@@ -207,10 +210,13 @@ export function SidebarUtilities() {
           </div>
         </PopoverContent>
       </Popover>
-      <DiagnosticsDialog
-        open={connectionOpen}
-        onOpenChange={setConnectionOpen}
-      />
+      {connectionOpen && (
+        <DiagnosticsDialog
+          open
+          cancelLoad={() => setConnectionOpen(false)}
+          onOpenChange={setConnectionOpen}
+        />
+      )}
       <SettingsDialog
         open={settingsOpen}
         onOpenChange={setSettingsOpen}

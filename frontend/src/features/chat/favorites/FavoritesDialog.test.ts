@@ -96,7 +96,11 @@ async function click(testId: string) {
     `[data-testid="${testId}"]`,
   );
   expect(element).not.toBeNull();
-  await act(async () => element!.click());
+  await act(async () => {
+    element!.click();
+    if (testId === "open-message-favorites")
+      await import("./FavoritesContents");
+  });
 }
 async function textClick(text: string) {
   const button = [...document.querySelectorAll("button")].find(

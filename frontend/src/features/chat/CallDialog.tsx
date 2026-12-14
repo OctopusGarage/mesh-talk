@@ -27,7 +27,8 @@ import { cn } from "@/lib/utils";
 import { rosterProjection } from "@/lib/rosterProjection";
 import { ease, useMotionOK } from "@/lib/motion";
 import { useAuth } from "@/store/auth";
-import { CallWhiteboard, CallWhiteboardEntry } from "./CallWhiteboard";
+import { CallWhiteboard } from "./chatViews";
+import { CallWhiteboardEntry } from "./CallWhiteboardEntry";
 import { useCallWhiteboard } from "@/store/callWhiteboard";
 import { CallConnectionNotice } from "./CallConnectionNotice";
 
@@ -246,6 +247,9 @@ export function CallDialog() {
           ? t("call.busy")
           : t("call.failed");
 
+  useEffect(() => {
+    if (phase === "connected") void CallWhiteboard.warm();
+  }, [phase]);
   const boardPhase = useCallWhiteboard((s) => s.phase);
   const boardId = useCallWhiteboard((s) => s.boardId);
   const [collapsedBoard, setCollapsedBoard] = useState<string | null>(null);

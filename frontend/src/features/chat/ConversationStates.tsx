@@ -9,7 +9,7 @@ import { errorMessage } from "@/lib/error";
 import { useAuth } from "@/store/auth";
 import { useContactPolicy } from "@/store/contactPolicy";
 import { useChat } from "@/store/chat";
-import { DiagnosticsDialog } from "./DiagnosticsDialog";
+import { DiagnosticsDialog } from "./chatViews";
 import { HiddenContactsDialog } from "./HiddenContactsDialog";
 import { OfflineConnectDialog } from "./OfflineConnectDialog";
 
@@ -86,16 +86,20 @@ export function EmptyState() {
           </Button>
           <button
             type="button"
+            {...DiagnosticsDialog.intent}
             onClick={() => setGuideOpen(true)}
             className="rounded-md px-2 py-1 text-sm font-medium text-signal underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {t("redesign.connectionHelp")}
           </button>
-          <DiagnosticsDialog
-            open={guideOpen}
-            onOpenChange={setGuideOpen}
-            initialTab="help"
-          />
+          {guideOpen && (
+            <DiagnosticsDialog
+              open
+              cancelLoad={() => setGuideOpen(false)}
+              onOpenChange={setGuideOpen}
+              initialTab="help"
+            />
+          )}
           <OfflineConnectDialog
             open={connectOpen}
             onOpenChange={setConnectOpen}
@@ -143,16 +147,20 @@ export function UnlockingState() {
         <>
           <button
             type="button"
+            {...DiagnosticsDialog.intent}
             onClick={() => setGuideOpen(true)}
             className="rounded-md px-3 py-2 text-sm font-medium text-signal hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {t("redesign.openConnection")}
           </button>
-          <DiagnosticsDialog
-            open={guideOpen}
-            onOpenChange={setGuideOpen}
-            initialTab="help"
-          />
+          {guideOpen && (
+            <DiagnosticsDialog
+              open
+              cancelLoad={() => setGuideOpen(false)}
+              onOpenChange={setGuideOpen}
+              initialTab="help"
+            />
+          )}
         </>
       )}
     </div>
@@ -191,6 +199,7 @@ export function StartupFailureState() {
       <div className="flex flex-wrap items-center justify-center gap-2">
         <button
           type="button"
+          {...DiagnosticsDialog.intent}
           onClick={() => setGuideOpen(true)}
           className="rounded-md bg-signal px-3 py-2 text-sm font-medium text-primary-foreground hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
@@ -204,11 +213,14 @@ export function StartupFailureState() {
           {t("diagnostics.revealLogs")}
         </button>
       </div>
-      <DiagnosticsDialog
-        open={guideOpen}
-        onOpenChange={setGuideOpen}
-        initialTab="help"
-      />
+      {guideOpen && (
+        <DiagnosticsDialog
+          open
+          cancelLoad={() => setGuideOpen(false)}
+          onOpenChange={setGuideOpen}
+          initialTab="help"
+        />
+      )}
     </div>
   );
 }

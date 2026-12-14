@@ -30,6 +30,7 @@ import {
 } from "./settings/model";
 import { useSettingsController } from "./settings/useSettingsController";
 import { SettingsError } from "./settings/primitives";
+import { settingsIntent } from "./settings/loadSettingsPage";
 import { SettingsPage } from "./settings/SettingsPage";
 import { SettingsSearch } from "./settings/SettingsSearch";
 
@@ -231,6 +232,7 @@ export function SettingsDialog({
                       key={id}
                       type="button"
                       id={`settings-nav-${id}`}
+                      {...(category === id ? {} : settingsIntent(id))}
                       data-testid={`settings-nav-${id}`}
                       aria-current={category === id ? "page" : undefined}
                       aria-controls="settings-category-panel"

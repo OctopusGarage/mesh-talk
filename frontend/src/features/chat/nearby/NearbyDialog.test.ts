@@ -48,7 +48,11 @@ const button = (label: string) => {
   expect(match, label).toBeDefined();
   return match!;
 };
-const click = (label: string) => act(async () => button(label).click());
+const click = (label: string) =>
+  act(async () => {
+    button(label).click();
+    if (label === "Nearby posts") await import("./NearbyContents");
+  });
 beforeEach(async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   await i18n.changeLanguage("en");
@@ -100,6 +104,12 @@ it("opens only on demand, shows cached fallback status, closes the matching view
   expect(button("Nearby posts").getAttribute("aria-description")).toBe(
     "Experimental",
   );
+  await act(async () => {
+    button("Nearby posts").focus();
+    await import("./NearbyContents");
+  });
+  expect(invoke).not.toHaveBeenCalled();
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
   await click("Nearby posts");
   const stage = i18n.t("earlyAccess.experimental");
   expect(host.querySelector("button")?.textContent).toContain(stage);

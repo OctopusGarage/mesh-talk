@@ -3,6 +3,14 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Warm chat views without starting feature work
+
+Keep conversation input and call controls available immediately. Use the
+[chat view loading policy](performance-requirements.md#chat-view-loading)
+to prepare optional UI code on visible idle time or an existing interaction.
+Mounting remains the boundary for account reads, media access and subscriptions.
+Measure the static import graph and the warmup cost together.
+
 ## Separate feature maturity from access
 
 Use [Early access](settings.md#early-access) for capabilities that may disappear
