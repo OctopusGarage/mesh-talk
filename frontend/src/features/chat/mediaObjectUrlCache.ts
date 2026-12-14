@@ -97,6 +97,12 @@ export class MediaObjectUrlCache {
     }
   }
 
+  clearIdle() {
+    for (const [key, entry] of this.entries) {
+      if (!entry.references) this.remove(key, entry);
+    }
+  }
+
   clear() {
     for (const [key, entry] of this.entries) this.remove(key, entry);
   }

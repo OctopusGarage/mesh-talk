@@ -2,7 +2,11 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
-import { cachedVideoPoster, useVideoPoster } from "./mediaFile";
+import {
+  cachedVideoPoster,
+  captureVideoPoster,
+  useVideoPoster,
+} from "./mediaFile";
 it("bounds failed video IDs and retries an evicted negative entry", async () => {
   (
     globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -47,9 +51,52 @@ it("bounds failed video IDs and retries an evicted negative entry", async () => 
       root.render(createElement(Probe, { id: "failed-0" })),
     );
     expect(videos.length).toBe(count + 1);
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 31_000);
+    try {
+      await act(async () =>
+        root.render(createElement(Probe, { id: "failed-64" })),
+      );
+      expect(videos.length).toBe(count + 2);
+    } finally {
+      clock.mockRestore();
+    }
   } finally {
     await act(async () => root.unmount());
     spy.mockRestore();
     load.mockRestore();
+  }
+});
+
+it("recovers a bounded portrait poster from the player without failing playback on canvas errors", () => {
+  const video = document.createElement("video");
+  const id = "portrait-recovery";
+  expect(captureVideoPoster(video, id)).toBeNull();
+  Object.defineProperties(video, {
+    videoWidth: { value: 1080 },
+    videoHeight: { value: 1920 },
+  });
+  const drawImage = vi.fn();
+  const context = vi
+    .spyOn(HTMLCanvasElement.prototype, "getContext")
+    .mockReturnValue({ drawImage } as unknown as CanvasRenderingContext2D);
+  const url = vi
+    .spyOn(HTMLCanvasElement.prototype, "toDataURL")
+    .mockImplementationOnce(() => {
+      throw new Error("busy");
+    })
+    .mockReturnValue("data:image/jpeg;base64,YQ==");
+  try {
+    expect(captureVideoPoster(video, id)).toBeNull();
+    expect(cachedVideoPoster(id)).toBeUndefined();
+    captureVideoPoster(video, id);
+    expect(drawImage).toHaveBeenCalledWith(video, 0, 0, 720, 1280);
+    expect(cachedVideoPoster(id)).toEqual({
+      width: 1080,
+      height: 1920,
+      poster: "data:image/jpeg;base64,YQ==",
+    });
+  } finally {
+    context.mockRestore();
+    url.mockRestore();
   }
 });

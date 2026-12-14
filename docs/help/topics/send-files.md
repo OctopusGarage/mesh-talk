@@ -18,11 +18,21 @@ can change the result. Keep encryption on for private material.
 Both modes verify integrity and require a compatible recipient with receiving permission.
 A file card can appear in history before the contents are available locally.
 
-When you send an ordinary encrypted image larger than 16 MiB or a video
-larger than 50 MiB, the conversation shows a file card. After you accept a transfer, a thumbnail or video may appear while the
-download continues. Playback depends on the format and a reachable source.
-Wait for the download to finish before saving the original. If playback
-is unavailable, save the file and open it in another app.
+Choose the camera or media picker to send photos and videos in chat.
+Supported photos up to 16 MiB appear automatically. By default, encrypted
+chat videos up to 50 MiB arrive without approval. Click the preview to play,
+even when no cover image appears. Use the paperclip to send the same photo
+or video as a file instead.
+
+Chat photos and videos stay encrypted with your local chat history. Saving a
+copy to another folder lets you use it outside the app. Moving or deleting
+that copy leaves your chat media intact. In the conversation list, photos
+and videos show a short label. Paperclip attachments show their filenames.
+
+Larger photos and videos follow the file receiving policy.
+Once accepted, a video may play while the download continues. Items beyond the
+media transfer limit appear as files. If playback fails, retry or save the completed
+video and open it in your player.
 
 Reachable devices can transfer files directly on a local network. A post office
 is optional and can keep a copy for later pickup. An interrupted download can
@@ -107,12 +117,17 @@ A channel member can supply retained attachments when both devices have accepted
 
 Open **More → Settings → Files & downloads** to choose the default receiving policy. Individual conversations can override it through their attachment receiving settings. Review the conversation's policy when its behavior differs from the default.
 
+In **Files & downloads**, turn off **Automatically receive chat videos up to
+50 MiB** to review incoming clips. A conversation set to ask also requires
+approval. **Clear cached previews** releases unused previews on this device
+without deleting messages, originals or saved files.
+
 Receiving approval and the [download folder](download-location.md) are independent. Choosing a folder does not grant permission to receive a transfer.
 
 After an attachment is accepted, Mesh Talk waits for its complete contents and
 automatically saves it in the configured download folder, or the system Downloads
 folder when no folder is configured. You do not need to press **Save** after
-receiving it. Inline images keep their existing in-app preview behavior.
+receiving it. Chat media stays in the app until you choose to save it.
 
 ## Find received files
 
@@ -156,6 +171,32 @@ Press **Escape** or use the close button to return to the conversation.
 ## Further reference
 
 [File receiving settings](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/settings.md#receiving-and-saving-files)
+
+## Choose photos and videos on Mac
+
+Choose **Send a picture** in the message tools or **Choose photos and videos**
+in the camera. Select one of these sources.
+
+- **Photo Library** opens the system picker on macOS 13 or later. Items stored
+  in iCloud may need a connection. Confirm your selection before sending.
+- **iPhone via USB** opens the first connected iPhone on macOS 10.15 or later.
+  Connect a data cable, unlock the phone and trust this Mac. Choose a filter,
+  preview a thumbnail, then use Command-click or Shift-click to select
+  multiple items. Choose **Send**. If disconnected, reconnect and choose again.
+- **Browse Files** uses the regular local file dialog. Older Macs and other
+  desktop platforms keep their local picker.
+
+For the library and iPhone, optionally convert HEIC images to JPEG and videos
+to MP4 for compatibility. This may change quality and metadata. Live Photos
+send as stills by default. Include motion to send a separate video when the
+source provides a paired clip. Some phones expose the clip as an independent
+video that you can select yourself.
+
+Choose up to 24 output files totaling 2 GiB. With motion enabled the system
+library allows up to 12 selections to leave room for clips. Protected messages
+accept one image up to 16 MiB. These limits do not change the receiving
+rules for large files. The app stages selected copies for sending and retry.
+It leaves originals on the phone.
 
 ## Take a photo
 

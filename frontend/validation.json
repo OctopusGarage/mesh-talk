@@ -887,6 +887,32 @@
       ]
     },
     {
+      "id": "frontend-offline-contacts",
+      "paths": [
+        "frontend/src/features/chat/Sidebar.tsx",
+        "frontend/src/features/chat/Sidebar.test.ts",
+        "frontend/src/features/chat/sidebar/conversationList.ts",
+        "frontend/src/features/chat/sidebar/conversationList.test.ts",
+        "frontend/src/features/chat/sidebar/useConversationNavigation.ts",
+        "frontend/src/features/chat/sidebar/useConversationNavigation.test.ts"
+      ],
+      "frontend": [
+        "src/features/chat/Sidebar.test.ts",
+        "src/features/chat/sidebar/conversationList.test.ts",
+        "src/features/chat/sidebar/useConversationNavigation.test.ts"
+      ],
+      "capability": {
+        "summary": "Expand offline contacts below the visible direct messages.",
+        "guide": "docs/decisions.md#show-online-contacts-first-in-the-sidebar",
+        "invariants": [
+          {
+            "name": "Only folded contacts contribute to the unread summary. Opening the section preserves navigation positions across virtualized lists.",
+            "reference": "docs/decisions.md#show-online-contacts-first-in-the-sidebar"
+          }
+        ]
+      }
+    },
+    {
       "id": "frontend-presence",
       "paths": [
         "frontend/src/store/presence.ts",
@@ -2837,7 +2863,7 @@
             "reference": "docs/module-boundaries.md#inline-media-presentation"
           },
           {
-            "name": "PNG and JPEG quotes share bounded previews. Cached video posters avoid reloading the clip until play. Ordinary media reuse shares admitted reads and URLs, bounds idle Blob bytes and entries, expires idle URLs, and revokes on owner/runtime retirement; protected reveals remain ephemeral. Failed full reads retain only three short commit-race retries, then owned file/activation events and five-minute repair, with serial coalescing and no recovery timer after success. Failed bounded previews do not fall back to originals or retry automatically.",
+            "name": "Poster failure preserves video playback and only an actual player failure offers retry and external playback. PNG and JPEG quotes share bounded previews. Cached video posters avoid reloading the clip until play. Ordinary media reuse shares admitted reads and URLs, bounds idle Blob bytes and entries, expires idle URLs, and revokes on owner/runtime retirement; protected reveals remain ephemeral. Failed full reads retain only three short commit-race retries, then owned file/activation events and five-minute repair, with serial coalescing and no recovery timer after success. Failed bounded previews do not fall back to originals or retry automatically.",
             "reference": "docs/module-boundaries.md#inline-media-presentation"
           },
           {
@@ -3149,6 +3175,7 @@
         ]
       },
       "escalation": [
+        "On macOS verify both entry points, local fallback, ordered media batches and cancellation during USB import or iCloud retrieval.",
         "Run e2e/camera-capture.spec.ts and inspect wide and compact dialog captures. Verify microphone permission, recorded video playback, camera permission, device switching, track release and lock/logout in packaged desktop apps; browser mocks cannot certify OS permission behavior."
       ]
     },
@@ -3530,6 +3557,9 @@
     {
       "id": "frontend-presence-acceptance",
       "paths": [
+        "frontend/src/features/chat/sidebar/conversationList.ts",
+        "frontend/src/features/chat/sidebar/useConversationNavigation.ts",
+        "frontend/src/features/chat/sidebar/useConversationNavigation.test.ts",
         "frontend/src/store/presence.ts",
         "frontend/src/features/chat/PresenceAvailability.tsx",
         "frontend/src/features/chat/Sidebar.tsx",

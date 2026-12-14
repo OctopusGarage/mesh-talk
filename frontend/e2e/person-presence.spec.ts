@@ -768,7 +768,7 @@ test("offline disclosure keeps the five most recently seen chats and orders the 
     "recent_40",
     "recent_50",
   ];
-  await expect(toggle).toHaveText("Offline 3");
+  await expect(toggle).toHaveAccessibleName("3 offline contacts");
   await expect.poll(ids).toEqual([...shown, GROUP]);
   await toggle.click();
   await expect

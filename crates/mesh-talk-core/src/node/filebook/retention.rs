@@ -108,7 +108,9 @@ pub(super) fn record_on(
     clock: u64,
     manifest: &AnyManifest,
 ) -> Result<(), LogError> {
-    let mode = if manifest.kind() == Some(FileKind::File) {
+    let mode = if manifest.kind() == Some(FileKind::File)
+        || crate::node::media_store::range_video(manifest)
+    {
         1
     } else if crate::node::media_store::manifest_is_media(manifest) {
         2

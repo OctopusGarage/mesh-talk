@@ -38,6 +38,18 @@ I/O; OS disk events also do not measure physical NAND write amplification. CPU a
 network and actual energy where supported. Keep metrics collected in different
 windows separate. Store measurements in PR/CI artifacts, not this guide.
 
+### Mac media selection
+
+No startup scan or idle device subscription. Only the USB sheet retains the
+system catalog and a filtered list. Request visible thumbnails at 512 pixels,
+at most six outstanding, with a 48-entry memory cache. Import one selected
+file at a time. The 24-file, 2 GiB batch cap applies to output, with extra
+scratch space during conversion. Read media through native file providers
+and pass paths across IPC. Cancel on session loss and remove unused staged
+files. Measure catalog latency, peak memory, free space and return to idle
+on physical iPhones with large libraries. The hidden 320 × 240 conversion
+fixture only checks format conversion and dismissal.
+
 ### Camera recording
 
 Open the camera only from the composer. Request 720p at up to 30 fps for
@@ -117,6 +129,20 @@ scheduler and query latency. Verify media copy presence independently.
 These fixtures measure transport. Use real decodable media for preview and
 playback latency. A cached poster must avoid reading the full clip on remount
 until play. No new timer or worker should remain at idle.
+
+A new video offer up to 50 MiB uses the existing receive scheduler and disk
+admission. Changing its preference wakes the same policy scan. There is no
+new idle polling or startup payload read. The preview cache retains at most
+64 idle URLs totaling 32 MiB for 30 seconds. Manual cleanup releases idle
+URLs and clears up to 64 posters and 64 negative entries without revoking
+active players. Negative entries expire on access after 30 seconds without a
+background timer. A durable media write temporarily needs both signed chunks
+and the encrypted history copy (24 header bytes and a 16-byte tag per 64 KiB
+chunk, including one tag for empty input). Stream verification on preparation
+and completion. A 256 KiB playback range touches at most five encrypted chunks.
+Verify idle reclamation with `mediaObjectUrlCache.test.ts`
+and real codec playback separately. Measure sustained traffic and memory
+under concurrent active video rows before increasing these limits.
 
 For [incomplete media](attachment-transfer.md#preview-an-incomplete-attachment),
 start work on visible, accepted offers only. Allow one thumbnail generator,

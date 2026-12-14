@@ -48,6 +48,8 @@ mod linked_account;
 #[cfg(any(target_os = "linux", test))]
 mod linux_media_permissions;
 pub mod logger;
+#[cfg(target_os = "macos")]
+mod mac_media;
 mod marketplace;
 pub mod message_favorites;
 pub mod message_forwarding;
@@ -620,6 +622,10 @@ pub fn run_tauri_configured(
                 crate::chat_commands::probe_peer_endpoint,
                 crate::chat_commands::register_sticker_source,
                 crate::chat_commands::pending_sticker_sources,
+                #[cfg(target_os = "macos")]
+                mac_media::pick_mac_media,
+                #[cfg(target_os = "macos")]
+                mac_media::cancel_mac_media,
                 crate::chat_commands::write_camera_video,
                 crate::chat_commands::write_temp_file,
                 crate::chat_commands::save_whiteboard_snapshot,

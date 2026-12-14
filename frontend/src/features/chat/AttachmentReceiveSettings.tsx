@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { clearIdleMediaPreviews } from "./mediaFile";
 import { FileDown } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { chat } from "@/lib/api";
@@ -26,6 +27,8 @@ export function AttachmentReceiveSettings({
   const runEpoch = useChat((state) => state.runEpoch);
   const identityEpoch = useChat((state) => state.identityEpoch);
   const [mode, setMode] = useState<Mode | "">("");
+  const [cleared, setCleared] = useState(false);
+  const [videoAuto, setVideoAuto] = useState(true);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -38,6 +41,7 @@ export function AttachmentReceiveSettings({
     view.current = generation;
     savePending.current = false;
     setMode("");
+    setCleared(false);
     if (!enabled) return;
     const lease = captureChatOwnership();
     let current = true;
@@ -48,6 +52,7 @@ export function AttachmentReceiveSettings({
     void chat.attachmentReceivePolicy(account).then(
       (policy) => {
         if (!current || !generation.valid || !lease.current()) return;
+        setVideoAuto(policy.video_auto ?? true);
         setMode(
           account
             ? policy.contact_auto === null
@@ -74,7 +79,7 @@ export function AttachmentReceiveSettings({
     };
   }, [account, enabled, ownerGeneration, runEpoch, identityEpoch, reload]);
 
-  const change = async (next: Mode) => {
+  const change = async (next: Mode | "video") => {
     if (!enabled || loading || loadFailed || !mode || savePending.current)
       return;
     const generation = view.current;
@@ -84,6 +89,11 @@ export function AttachmentReceiveSettings({
     setSaving(true);
     setError(null);
     try {
+      if (next === "video") {
+        await chat.setVideoAuto(!videoAuto);
+        if (generation.valid && lease.current()) setVideoAuto(!videoAuto);
+        return;
+      }
       if (account)
         await chat.setAttachmentContactAuto(
           account,
@@ -128,6 +138,36 @@ export function AttachmentReceiveSettings({
         <option value="ask">{t("files.receiveAsk")}</option>
         <option value="auto">{t("files.receiveAuto")}</option>
       </select>
+      {!account && mode && (
+        <>
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={videoAuto}
+              disabled={!enabled || loading || loadFailed || saving}
+              onChange={() => void change("video")}
+            />
+            {t("files.autoVideo")}
+          </label>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            disabled={!enabled || loading}
+            onClick={() => {
+              clearIdleMediaPreviews();
+              setCleared(true);
+            }}
+          >
+            {t("files.clearPreviews")}
+          </Button>
+          {cleared && (
+            <p className="text-xs text-muted-foreground" role="status">
+              {t("files.previewsCleared")}
+            </p>
+          )}
+        </>
+      )}
       {error && (
         <p role="alert" className="text-xs text-destructive">
           {loadFailed ? t("files.receiveLoadFailed", { error }) : error}

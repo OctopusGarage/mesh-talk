@@ -728,6 +728,8 @@ export const chat = {
     invoke<SafetyNumber>("safety_number", { fingerprint }),
 
   // Files + search + device linking
+  saveAndOpenVideo: (fileConv: string, dest: string) =>
+    invoke<void>("save_file", { fileConv, dest, openVideo: true }),
   saveFile: (fileConv: string, dest: string) =>
     invoke<void>("save_file", { fileConv, dest }),
   fileStatuses: (fileConvs: string[]) =>
@@ -757,6 +759,8 @@ export const chat = {
     ),
   setAttachmentGlobalAuto: (auto: boolean) =>
     invoke<void>("set_attachment_global_auto", { auto }),
+  setVideoAuto: (auto: boolean) =>
+    invoke<void>("set_attachment_global_auto", { auto, video: true }),
   setAttachmentContactAuto: (account: string, auto: boolean | null) =>
     invoke<void>("set_attachment_contact_auto", { account, auto }),
   decideAttachment: (fileConv: string, accept: boolean) =>
@@ -826,6 +830,19 @@ export const chat = {
     bytes: number[],
   ) => invoke<void>("register_sticker_source", { owner, account, name, bytes }),
 
+  pickMacMedia: (
+    owner: string,
+    id: string,
+    imagesOnly: boolean,
+    labels: Record<string, string>,
+  ) =>
+    invoke<string[] | null>("pick_mac_media", {
+      owner,
+      id,
+      imagesOnly,
+      labels,
+    }),
+  cancelMacMedia: (id: string) => invoke<void>("cancel_mac_media", { id }),
   writeCameraVideo: (bytes: Uint8Array, name: string) =>
     invoke<string>("write_camera_video", bytes, {
       headers: { "x-video-name": name },

@@ -154,7 +154,6 @@ const MAX_VISIBLE_OFFLINE = 5;
 export function groupContacts(
   rows: readonly ConversationListRow[],
   presence: PresenceMap,
-  expanded = false,
 ) {
   const visible: ConversationListRow[] = [];
   const offline: ConversationListRow[] = [];
@@ -182,8 +181,10 @@ export function groupContacts(
       (seconds != null && seconds >= OFFLINE_FOLD_AGE_SECS) ||
       recentCount >= MAX_VISIBLE_OFFLINE;
     if (fold) folded.push(row);
-    else recentCount++;
-    if (expanded || !fold) visible.push(row);
+    else {
+      recentCount++;
+      visible.push(row);
+    }
   }
   return { visible, folded };
 }

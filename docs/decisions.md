@@ -3,6 +3,15 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Acquire Mac chat media only on demand
+
+Keep the [Mac media picker](help/topics/send-files.md#choose-photos-and-videos-on-mac)
+separate from live camera capture. Use the system picker for the Photos library
+and start local Image Capture discovery only after an explicit USB choice.
+A conversation owns the selection until it hands each private staged path
+to the existing outgoing media queue. Do not persist a device index, add a
+background scan or change attachment consent.
+
 ## Keep release presentation independent of editorial assistance
 
 [Release pages](updates.md#release-page-format) share one template across
@@ -436,7 +445,8 @@ Use the native empty-contact deadline as positive evidence of no history.
 Missing last-seen evidence alone does not establish an elapsed deadline.
 Order offline contacts by chat history first, then most recent observation,
 with unknown times last and stable ties. Summarize only folded rows and their
-unread total. Expansion is local to the signed-in session.
+unread total. Place the disclosure after the visible contacts so expanding
+it leaves those contacts in place. Expansion is local to the signed-in session.
 
 ## Scope the first collaborative whiteboard to a direct call
 
@@ -943,11 +953,19 @@ within the existing signed-chunk format. Direct sends prefer the negotiated
 original-author page on eligible transfers and retain the existing reconciliation
 fallback. Push and pull share the [receive-window contract](performance-requirements.md#outgoing-file-preparation)
 with the native attachment repository. Ordinary encrypted media can share
-ordered pages after the required first-image check. Retain per-event checks
+ordered pages after the required first-chunk format check. Retain per-event checks
 for special visibility, protected images and sticker aliases. Choose the
 [storage kind](attachment-transfer.md#chat-images-and-video) before signing a
-new offer so over-budget inline previews do not create a second media copy.
+new offer while keeping automatic receipt limits independent of storage.
 Preserve the original digest on retries of existing group operations.
+
+Keep the signed media intent distinct from automatic receipt, playback and
+export. The [chat media policy](attachment-transfer.md#chat-images-and-video)
+admits bounded video by default with an account-local opt-out. Preserve verified
+photos and videos in encrypted local history within the media protocol budget,
+including larger items subject to file consent. Archive the exact staged bytes
+before publication. Keep exported copies independent of chat cleanup. A poster
+failure leaves playback available.
 
 Keep [partial media reads](attachment-transfer.md#preview-an-incomplete-attachment)
 ephemeral. Only the original author supplies an independent image derivative.

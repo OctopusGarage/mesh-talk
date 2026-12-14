@@ -108,15 +108,18 @@ it.each(["pending", "declined"])(
     stop();
   },
 );
-it("waits for verified bytes and excludes inline images", async () => {
-  useChat.setState({
-    incomingFiles: [{ ...file, media: true, mime: "image/png" }],
-  });
-  const stop = startAutomaticDownloads();
-  await tick();
-  expect(mocks.save).not.toHaveBeenCalled();
-  stop();
-});
+it.each(["image/png", "video/mp4"])(
+  "excludes inline %s from automatic exports",
+  async (mime) => {
+    useChat.setState({
+      incomingFiles: [{ ...file, media: true, mime }],
+    });
+    const stop = startAutomaticDownloads();
+    await tick();
+    expect(mocks.save).not.toHaveBeenCalled();
+    stop();
+  },
+);
 it("reports failed writes once and retries only explicitly", async () => {
   mocks.save.mockRejectedValueOnce(new Error("disk full"));
   const stop = startAutomaticDownloads();
@@ -598,3 +601,21 @@ it.each(["original", "replacement"])(
     }
   },
 );
+
+it("drops queued video media from older clients without exporting it", async () => {
+  const oldClip = { ...file, media: true, name: "clip.mp4", mime: "video/mp4" };
+  vi.stubGlobal("localStorage", {
+    getItem: () => JSON.stringify([oldClip]),
+    setItem: vi.fn(),
+  });
+  useChat.setState({ incomingFiles: [] });
+  const stop = startAutomaticDownloads();
+  try {
+    await tick();
+    expect(mocks.save).not.toHaveBeenCalled();
+    expect(useChat.getState().incomingFiles).toEqual([]);
+  } finally {
+    stop();
+    vi.unstubAllGlobals();
+  }
+});

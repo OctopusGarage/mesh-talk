@@ -1,4 +1,18 @@
 fn main() {
+    #[cfg(target_os = "macos")]
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rerun-if-changed=macos/MediaPicker.m");
+        cc::Build::new()
+            .file("macos/MediaPicker.m")
+            .flag("-fobjc-arc")
+            .flag("-fblocks")
+            .compile("mesh_media_picker");
+        for framework in ["ImageCaptureCore", "Photos", "ImageIO", "AVFoundation"] {
+            println!("cargo:rustc-link-lib=framework={framework}");
+        }
+        // PhotosUI is optional on older deployment targets.
+        println!("cargo:rustc-link-arg=-Wl,-weak_framework,PhotosUI");
+    }
     println!("cargo:rerun-if-env-changed=MESH_TALK_GOOGLE_CLIENT_ID");
     println!("cargo:rerun-if-env-changed=MESH_TALK_GOOGLE_CLIENT_SECRET");
     // Tauri warns whenever this legacy variable is present, even on non-Windows

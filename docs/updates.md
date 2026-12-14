@@ -225,6 +225,13 @@ Linux release links discard ordinary ELF symbols before building the native
 installers. The producer checks the executable inside the AppImage. Preserve
 dynamic symbols and the existing DEB/AppImage code and constant comparison.
 
+The Linux DEB requests GStreamer libav and GL alongside the base, good and
+bad plugin sets. Keep the private runtime build root and plugin links aligned
+with those system dependencies. Verify both a visible poster and advancing
+playback after a pointer click under WebKitGTK with H.264/AAC, HEVC and
+VP8/Opus clips. Repeat after forcing canvas extraction to fail. A decodable
+poster alone does not prove interactive playback.
+
 For Noble amd64 native call qualification, build the private WebRTC engine in
 a fresh Ubuntu 24.04 amd64 build root with authenticated Noble source packages
 enabled. Run [build.sh](../scripts/release/linux-call-runtime/build.sh) as root

@@ -38,7 +38,7 @@ cp -a "$gstsrc"/lib/*.so.0* "$root$gst/lib/"
 cp -a "$gstsrc"/lib/gstreamer-1.0/*.so "$root$gst/lib/gstreamer-1.0/"
 install -m755 "$gstsrc/libexec/gstreamer-1.0/gst-plugin-scanner" "$root$gst/libexec/gstreamer-1.0/"
 triplet=$(dpkg-architecture -qDEB_HOST_MULTIARCH)
-for package in gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-nice; do
+for package in gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-gl gstreamer1.0-nice; do
   paths=$(dpkg-query --admindir="$sysroot/var/lib/dpkg" -L "$package")
   while IFS= read -r plugin; do
     if [[ "$plugin" == /usr/lib/"$triplet"/gstreamer-1.0/*.so && ! -e "$root$gst/lib/gstreamer-1.0/${plugin##*/}" ]]; then
