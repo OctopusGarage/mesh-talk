@@ -129,6 +129,7 @@ See [Backup and restore](backup.md) before replacing or losing access to a devic
 
 The command-line node can certify a phone's locally generated device keys.
 The mobile preview supports two-way text with a reachable native recipient running the browser forwarding protocol.
+For a built-in sticker, the phone shows the sender’s fallback emoji. Protected and expiring messages stay hidden in the preview.
 Use the account and node that should authorize the new device.
 The browser needs IndexedDB, Web Locks, and native Web Crypto support for
 Ed25519 and X25519. Safari 17.6 on macOS Monterey lacks X25519. On that

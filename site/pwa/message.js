@@ -1,4 +1,4 @@
-// Deployed bincode fixint layout for a text-only MTDE1 / MTB1 direct message.
+// Native MTDE1 direct messages use bincode fixint framing.
 import { utf8, join, unhex, hex, verify } from "./wire.js";
 import { openRatchet, sealRatchet } from "./ratchet.js";
 
@@ -132,6 +132,36 @@ export function reader(data) {
 const decodeText = (bytes) =>
   new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 
+function replyText(bytes) {
+  // Only known ordinary bodies have a text projection. In particular, never
+  // unwrap a protected or expiring message as an ordinary text fallback.
+  const unsupported = "Unsupported message type";
+  if (bytes.length < 4) return unsupported;
+  const body = reader(bytes);
+  const magic = String.fromCharCode(...body.take(4));
+  const sticker = magic === "MTB2";
+  if (sticker) {
+    if (bytes.length < 5 || body.take(1)[0] !== 1) return unsupported;
+  } else if (magic !== "MTB1") return unsupported;
+
+  // A malformed sticker must not strand later authenticated replies.
+  try {
+    const text = decodeText(body.vec());
+    const reply = body.take(1)[0];
+    if (reply === 1) body.take(32);
+    else if (reply !== 0) return unsupported;
+    if (sticker) {
+      const present = body.take(1)[0];
+      if (present === 1) decodeText(body.vec());
+      else if (present !== 0) return unsupported;
+    }
+    body.finish();
+    return text;
+  } catch {
+    return unsupported;
+  }
+}
+
 export async function readReply(wire, device, peer, account, state, sequence) {
   const { id, seq, lamport, clock, ciphertext, conversation } =
     await parseSignedMessage(wire, peer);
@@ -145,20 +175,12 @@ export async function readReply(wire, device, peer, account, state, sequence) {
     decodeText(env.vec()) !== account
   )
     throw Error("Unexpected message account");
-  const logicalId = hex(env.take(32)),
-    body = reader(env.vec());
+  const logicalId = hex(env.take(32));
+  const body = env.vec();
   env.finish();
-  let text = "Unsupported message type";
-  if (decodeText(body.take(4)) === "MTB1") {
-    text = decodeText(body.vec());
-    const flag = body.take(1)[0];
-    if (flag === 1) body.take(32);
-    else if (flag !== 0) throw Error("Invalid reply reference");
-    body.finish();
-  }
   return {
     state: opened.state,
-    text,
+    text: replyText(body),
     logicalId,
     eventId: hex(id),
     clock,

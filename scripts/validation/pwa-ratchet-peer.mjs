@@ -7,7 +7,11 @@ import {
   wrapMail,
   openMail,
 } from "../../site/pwa/mailbox.js";
-import { prepareText } from "../../site/pwa/message.js";
+import {
+  parseSignedMessage,
+  prepareText,
+  readReply,
+} from "../../site/pwa/message.js";
 import { startRatchet, openRatchet } from "../../site/pwa/ratchet.js";
 import {
   createExchangePair,
@@ -58,11 +62,31 @@ console.log(
 const [line] = await reply;
 input.close();
 const wires = JSON.parse(line).map((s) => unhex(s, s.length / 2));
-const tampered = wires[0].slice();
+const first = await parseSignedMessage(wires[0], config.peer);
+const tampered = first.ciphertext.slice();
 tampered[tampered.length - 1] ^= 1;
 await assert.rejects(openRatchet(message.state, tampered));
-const later = await openRatchet(message.state, wires[1]);
-const earlier = await openRatchet(later.state, wires[0]);
-assert.equal(new TextDecoder().decode(later.plaintext), "reply two");
-assert.equal(new TextDecoder().decode(earlier.plaintext), "reply one");
-await assert.rejects(openRatchet(earlier.state, wires[0]));
+const read = (state, sequence) =>
+  readReply(
+    wires[sequence - 1],
+    { signing, exchange },
+    config.peer,
+    config.account,
+    state,
+    sequence,
+  );
+const later = await read(message.state, 2);
+const earlier = await read(later.state, 1);
+assert.equal(later.text, "reply two");
+assert.equal(earlier.text, "😂");
+await assert.rejects(read(earlier.state, 1));
+const protectedReply = await read(earlier.state, 3);
+assert.equal(protectedReply.text, "Unsupported message type");
+const unknown = await read(protectedReply.state, 4);
+assert.equal(unknown.text, "Unsupported message type");
+const malformed = await read(unknown.state, 5);
+assert.equal(malformed.text, "Unsupported message type");
+const expiring = await read(malformed.state, 6);
+assert.equal(expiring.text, "Unsupported message type");
+const next = await read(expiring.state, 7);
+assert.equal(next.text, "next message");

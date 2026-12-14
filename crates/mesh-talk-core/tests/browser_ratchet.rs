@@ -1,11 +1,11 @@
 //! Native and browser implementations exchange fresh session keys on each run.
 use mesh_talk_core::{
-    eventlog::Event,
+    eventlog::{Event, EventKind},
     identity::{
         account::Account,
         device::{DeviceIdentity, PublicIdentity},
     },
-    node::{DmEnvelope, MessageBody},
+    node::{DmEnvelope, MessageBody, MessageProtection},
     ratchet::Header,
 };
 use std::{
@@ -69,11 +69,42 @@ fn browser_and_native_exchange_authenticated_dm_bytes() {
     assert_eq!(env.route.sender_account, account);
     assert_eq!(env.route.recipient_account, recipient);
     assert_eq!(MessageBody::decode(&env.body).text, b"hello from the phone");
-    let replies = ["reply one", "reply two"].map(|text| {
-        let (header, ct) = session.ratchet_encrypt(text.as_bytes()).unwrap();
+    let sticker = MessageBody::sticker("1f602".into(), "😂".as_bytes().to_vec()).encode();
+    let mut malformed = sticker.clone();
+    malformed.pop();
+    let mut unknown = sticker.clone();
+    unknown[4] = 99;
+    let expiring = [b"MTEX1".as_slice(), &100_u64.to_le_bytes(), &sticker].concat();
+    let bodies = [
+        sticker,
+        MessageBody::new(b"reply two".to_vec(), Some(event.id)).encode(),
+        MessageBody::protected(b"private".to_vec(), None, MessageProtection::Click).encode(),
+        unknown,
+        malformed,
+        expiring,
+        MessageBody::new(b"next message".to_vec(), None).encode(),
+    ];
+    let mut replies = Vec::new();
+    let mut parents = Vec::new();
+    for (index, body) in bodies.into_iter().enumerate() {
+        let seq = index as u64 + 1;
+        let envelope = DmEnvelope::new(recipient.clone(), account.clone(), [seq as u8; 32], body);
+        let (header, ct) = session.ratchet_encrypt(&envelope.encode()).unwrap();
         let header = header.encode();
-        hex::encode([&(header.len() as u16).to_be_bytes()[..], &header, &ct].concat())
-    });
+        let ciphertext = [&(header.len() as u16).to_be_bytes()[..], &header, &ct].concat();
+        let reply = Event::new(
+            &desktop,
+            event.conversation_id,
+            seq,
+            parents,
+            seq,
+            90,
+            EventKind::Message,
+            ciphertext,
+        );
+        parents = vec![reply.id];
+        replies.push(hex::encode(bincode::serialize(&reply).unwrap()));
+    }
     writeln!(
         child.stdin.take().unwrap(),
         "{}",

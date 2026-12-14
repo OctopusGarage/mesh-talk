@@ -805,6 +805,12 @@ accepted membership in the named group at each endpoint. See [call deployment](p
 
 ## Mobile browser text through a same-account node
 
+Keep the phone on the existing signed DM format. Display ordinary text and
+the fallback text carried by a version-one MTB2 sticker. A protected, expiring,
+unknown or malformed body gets a placeholder only after the browser verifies
+the event, opens the ratchet and checks the account route. This lets later
+replies arrive without exposing restricted content or fetching artwork.
+
 A linked browser signs and encrypts device-addressed events before HTTPS
 submission. Its same-account node verifies enrollment and forwards the signed
 event over the recipient's pinned native connection. A signed phone identity
