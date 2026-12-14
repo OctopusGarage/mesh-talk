@@ -424,6 +424,25 @@ async fn private_agreement_needs_peer_and_does_not_retroactively_change_messages
     );
     a.recall_account(&peer, rows[1].id).await.unwrap();
     assert!(a.account_history(&peer, 10).unwrap()[1].recalled);
+
+    // A device's retention cutoff also hides a negotiated recall tombstone.
+    // A saved search reference must not reopen a message past the same cutoff.
+    let reference = crate::node::search::SearchReference::Account {
+        account_id: peer.clone(),
+        message_id: Some(rows[2].id),
+    };
+    assert!(a.search_context(&reference).unwrap().is_some());
+    let through = rows.iter().map(|row| row.wall_clock).max().unwrap();
+    a.set_local_history_policy(0, through);
+    assert!(a.account_history(&peer, 10).unwrap().is_empty());
+    assert!(a.search_context(&reference).unwrap().is_none());
+    assert!(a.search_recent("after").unwrap().hits.is_empty());
+    assert!(
+        b.account_history(&a.account_id(), 10)
+            .unwrap()
+            .iter()
+            .any(|row| row.id == rows[2].id)
+    );
 }
 
 #[tokio::test]
