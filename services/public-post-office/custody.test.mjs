@@ -24,6 +24,9 @@ test("custody survives process replacement, retries and account revocation", asy
     new Uint8Array(await crypto.subtle.exportKey("raw", device.publicKey)),
   );
   const roots = [1, 2].map((n) => n.toString().padStart(64, "0"));
+  const owner = hex(
+    new Uint8Array(await crypto.subtle.exportKey("raw", nodeKeys.publicKey)),
+  );
   const mailbox = "4d544633" + "ab".repeat(28);
   const admin = crypto.randomUUID();
   const hash = hex(await digest(text("Bearer " + admin)));
@@ -37,7 +40,7 @@ test("custody survives process replacement, retries and account revocation", asy
       bindings: {
         ADMIN_TOKEN_HASH: hash,
         NODE_SIGNING_PKCS8: nodePkcs8,
-        ACCOUNT_KEYS: roots.join(","),
+        ACCOUNT_KEYS: [...roots, owner].join(","),
         PWA_ORIGIN: "https://example.org",
       },
     });
@@ -60,7 +63,9 @@ test("custody survives process replacement, retries and account revocation", asy
     const payload =
       action === "read"
         ? String(params.after)
-        : hex(await digest(bytes(params.event, params.event.length / 2)));
+        : params.packet
+          ? hex(await digest(text(params.packet)))
+          : hex(await digest(bytes(params.event, params.event.length / 2)));
     const signature = hex(
       new Uint8Array(
         await crypto.subtle.sign(
@@ -105,6 +110,66 @@ test("custody survives process replacement, retries and account revocation", asy
         (await call("grant", account, { role: "bridge" }, true)).status,
         200,
       );
+    const certificate = hex(
+      new Uint8Array(
+        await crypto.subtle.sign(
+          "Ed25519",
+          nodeKeys.privateKey,
+          join(
+            text("mesh-talk-device-cert-v1"),
+            bytes(owner, 32),
+            bytes(pub, 32),
+          ),
+        ),
+      ),
+    );
+    assert.equal(
+      (await call("grant", owner, { role: "device", certificate }, true))
+        .status,
+      200,
+    );
+    const now = Math.floor(Date.now() / 1000);
+    async function announce(account, expires, signatureOverride) {
+      const lease = JSON.stringify({ account, device: pub, mailbox, expires });
+      const signature =
+        signatureOverride ??
+        hex(
+          new Uint8Array(
+            await crypto.subtle.sign(
+              "Ed25519",
+              device.privateKey,
+              text("mesh-talk-office-presence-v1\n" + lease),
+            ),
+          ),
+        );
+      return signed("presence", account, {
+        packet: JSON.stringify({ lease, signature }),
+      });
+    }
+    const valid = await announce(owner, now + 15);
+    assert.equal((await call("presence", owner, valid)).status, 200);
+    assert.equal((await call("presence", owner, valid)).status, 403);
+    for (const invalid of [
+      await announce(owner, now - 1),
+      await announce(owner, now + 60),
+      await announce(owner, now + 14, "00".repeat(64)),
+    ])
+      assert.equal((await call("presence", owner, invalid)).status, 403);
+    assert.equal(
+      (
+        await call(
+          "presence-bridge",
+          owner,
+          await signed("presence-bridge", owner, { packet: "{}" }),
+        )
+      ).status,
+      403,
+    );
+    assert.equal(
+      (await call("presence", roots[0], await announce(roots[0], now + 14)))
+        .status,
+      403,
+    );
     const proof = await signed("deposit", roots[0], { event });
     const first = await call("deposit", roots[0], proof);
     assert.equal(first.status, 201);

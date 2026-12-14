@@ -910,21 +910,18 @@ unknown or malformed body gets a placeholder only after the browser verifies
 the event, opens the ratchet and checks the account route. This lets later
 replies arrive without exposing restricted content or fetching artwork.
 
-The following preview exchange requires a browser-aware recipient. It does
-not meet [ordinary desktop compatibility](roadmap.md#compatibility-with-ordinary-desktop-recipients).
-Keep phone-specific operations at the access node for that milestone.
+The paired desktop opens authenticated, sealed phone requests and uses its
+ordinary account outbox. Bind each request ID to the phone key and reuse it
+after response loss. Return only recent eligible text and delivery evidence.
+A recipient needs no browser RPC. Test with an independently built older node
+because two matching development builds can hide a protocol dependency.
 
-A linked browser signs and encrypts device-addressed events before HTTPS
-submission. Its same-account node verifies enrollment and forwards the signed
-event over the recipient's pinned native connection. Give authenticated
-submissions a separate [TCP admission turn](network-design-reference.md#8-resource-budgets-compatibility-and-performance)
-so background work cannot fill the queue ahead of a phone send. Local capacity
-exhaustion returns 503 and preserves the original signed event for retry. A signed phone identity
-with port zero records an account destination without advertising a dialable
-endpoint. Account replies encrypt a separate copy for that phone. The phone
-pulls replies in author-sequence order and commits its cursor with its ratchet
-checkpoint. A signature from the recipient on the accepted event ID permits
-outbox removal, including after a lost response. See [pair a phone](help/topics/link-devices.md#pair-a-phone-with-the-browser-gateway-preview).
+An office receives only opaque mail. The phone explicitly selects an office
+or approves it as a fallback per conversation. Fail over on lost connectivity
+only. Keep ambiguous submissions with their original delivery owner. Publish
+short-lived signed device presence through the approved directory while the
+conversation is active. Directory visibility, custody and delivery are
+independent. See [office setup](post-office-federation.md#browser-access-and-public-post-office).
 
 ## Keep nearby publishing in Mesh Talk
 

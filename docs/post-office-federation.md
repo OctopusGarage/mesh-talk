@@ -413,15 +413,16 @@ the destination device. Public forwarding is explicit in the mobile UI.
    loopback port. Restart after changing the file. Read its signing key on the
    office host by POSTing JSON `{"client":"<64 lowercase hex digits>"}` to
    `/v1/identity` on the loopback listener. Compare the returned `publicKey`
-   with the key entered on the phone. Native clients that exchange federated
-   mail enable bridge discovery and verify the remote device fingerprint for
-   automatic recovery.
+   with the key entered on the phone. Enable `--bridge` on the native office and
+   bridge discovery on participating native clients for signed directory
+   introductions. Ensure the phone has a device grant on the native office
+   even when a public bridge carries its signed presence.
 3. For an independently deployed public office, use
    `services/public-post-office/` in a repository checkout. The Worker bundles
    the same `site/pwa/envelope.js` used by the phone and forwarding CLI. Use Node 24.22 or another supported version
    listed by its pinned Cloudflare CLI dependency. Run `npm ci`, `npm test`
    and `npm run build`. The Worker uses a SQLite-backed Durable Object per
-   admitted account. The static GitHub Pages application and the Worker have
+   admitted account. The static PWA and the Worker have
    separate deployment lifecycles.
    For the Cloudflare development PWA, set `MESH_TALK_OFFICE_DEVELOPMENT=1`
    when building or deploying. This selects `mesh-talk-public-post-office-dev`
@@ -454,7 +455,12 @@ The service retains already accepted encrypted mail until its expiry deadline.
 ### Exchange custody with a native office
 
 The bridge initiates both HTTPS connections from a host able to reach the
-native and public offices. Create a separate key with `office-cli.mjs keygen`,
+native and public offices. Run it independently of the sender's computer.
+Set `"presence": true` in its configuration for directory exchange. Run
+non-overlapping rounds about every six seconds for a live conversation.
+The phone signs a 15-second expiry. Restart, expiry or revocation drops the
+volatile introduction. The bridge still transfers mail if presence fails.
+Create a separate key with `office-cli.mjs keygen`,
 and grant its public key the bridge role for the same account and mailbox at
 both ends. A bridge cannot derive the inner message keys. Use this local JSON
 configuration, with paths relative to the configuration file:

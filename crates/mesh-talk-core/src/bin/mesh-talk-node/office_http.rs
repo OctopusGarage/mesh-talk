@@ -9,7 +9,7 @@ use bincode::Options;
 use mesh_talk_core::{
     eventlog::{ConversationId, Event, sync::network::NetworkSyncStore},
     identity::device::DeviceIdentity,
-    postoffice::IndexedPostOffice,
+    postoffice::{IndexedPostOffice, federation::FederationDirectory},
 };
 use rand_core::{OsRng, RngCore};
 use serde::Deserialize;
@@ -40,6 +40,8 @@ struct Office {
     identity: DeviceIdentity,
     store: IndexedPostOffice,
     grants: HashSet<Scope>,
+    devices: HashSet<Scope>,
+    directory: Option<FederationDirectory>,
     challenges: Mutex<HashMap<String, (Scope, Instant)>>,
 }
 type Error = StatusCode;
@@ -73,6 +75,7 @@ pub(super) fn router(
     store: IndexedPostOffice,
     identity: DeviceIdentity,
     grants: &std::path::Path,
+    directory: Option<FederationDirectory>,
     origin: HeaderValue,
 ) -> std::io::Result<Router> {
     let mut data = Vec::new();
@@ -88,6 +91,7 @@ pub(super) fn router(
         return Err(invalid());
     }
     let mut allowed = HashSet::new();
+    let mut devices = HashSet::new();
     for grant in rows {
         let account = decode::<32>(&grant.scope.account).map_err(|_| invalid())?;
         let device = decode::<32>(&grant.scope.device).map_err(|_| invalid())?;
@@ -98,6 +102,7 @@ pub(super) fn router(
         match grant.role.as_str() {
             "bridge" => {}
             "device" => {
+                devices.insert(grant.scope.clone());
                 let sig = decode::<64>(grant.certificate.as_deref().ok_or_else(invalid)?)
                     .map_err(|_| invalid())?;
                 if !DeviceIdentity::verify(
@@ -125,6 +130,8 @@ pub(super) fn router(
             identity,
             store,
             grants: allowed,
+            devices,
+            directory,
             challenges: Mutex::default(),
         })))
 }
@@ -164,10 +171,10 @@ async fn handler(
         "deposit" => {
             Some(hex::decode(field(&body, "event")?).map_err(|_| StatusCode::BAD_REQUEST)?)
         }
-        "read" => None,
+        "read" | "presence" => None,
         _ => return Err(StatusCode::NOT_FOUND),
     };
-    let after = if wire.is_none() {
+    let after = if action == "read" {
         body["after"]
             .as_i64()
             .filter(|a| *a >= 0)
@@ -175,9 +182,12 @@ async fn handler(
     } else {
         0
     };
-    let payload = wire
-        .as_ref()
-        .map_or_else(|| after.to_string(), |w| hex::encode(Sha256::digest(w)));
+    let payload = if action == "presence" {
+        hex::encode(Sha256::digest(field(&body, "packet")?.as_bytes()))
+    } else {
+        wire.as_ref()
+            .map_or_else(|| after.to_string(), |w| hex::encode(Sha256::digest(w)))
+    };
     let nonce = field(&body, "nonce")?;
     let sig = decode::<64>(field(&body, "signature")?)?;
     let signed = [
@@ -202,12 +212,71 @@ async fn handler(
     {
         return Err(StatusCode::FORBIDDEN);
     }
+    if action == "presence" {
+        return office.presence(&scope, field(&body, "packet")?);
+    }
     tokio::task::spawn_blocking(move || office.exchange(scope, wire, after))
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Lease {
+    account: String,
+    mailbox: String,
+    device: String,
+    target: String,
+    expires: u64,
+    announce: mesh_talk_core::discovery::Announce,
+}
+
 impl Office {
+    fn presence(&self, scope: &Scope, packet: &str) -> Result<Json<Value>, Error> {
+        let directory = self.directory.as_ref().ok_or(StatusCode::NOT_FOUND)?;
+        if packet.len() > 8192 {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+        let value: Value = serde_json::from_str(packet).map_err(|_| StatusCode::BAD_REQUEST)?;
+        let raw = field(&value, "lease")?;
+        let sig = decode::<64>(field(&value, "signature")?)?;
+        let lease: Lease = serde_json::from_str(raw).map_err(|_| StatusCode::BAD_REQUEST)?;
+        let id = Scope {
+            account: lease.account,
+            device: lease.device,
+            mailbox: lease.mailbox,
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let a = lease.announce;
+        if scope.account != id.account
+            || scope.mailbox != id.mailbox
+            || !self.devices.contains(&id)
+            || (self.devices.contains(scope) && scope != &id)
+            || lease.expires <= now
+            || lease.expires > now + 15
+            || decode::<16>(&lease.target).is_err()
+            || hex::encode(a.ed25519_pub) != id.device
+            || a.post_office
+            || !a.valid_presence()
+            || !a
+                .account_cert
+                .as_ref()
+                .is_some_and(|c| hex::encode(c.account_ed25519_pub) == id.account)
+            || !DeviceIdentity::verify(
+                &a.ed25519_pub,
+                format!("mesh-talk-office-presence-v1\n{raw}").as_bytes(),
+                &sig,
+            )
+        {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        let peer = directory.register_phone(a, lease.expires, &lease.target);
+        Ok(Json(json!({"peer":peer,"expires":lease.expires})))
+    }
+
     fn exchange(
         &self,
         scope: Scope,

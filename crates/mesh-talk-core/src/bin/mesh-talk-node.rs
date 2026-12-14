@@ -794,27 +794,6 @@ async fn run_post_office(
     let signals = relay_runtime::ShutdownSignals::install()?;
     let mut background = relay_runtime::BackgroundTasks::default();
 
-    if let (Some(port), Some(grants)) = (args.office_http_port, args.office_http_grants.as_ref()) {
-        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
-        let router = office_http::router(
-            store.clone(),
-            DeviceIdentity::from_secret_bytes(ed, x),
-            grants,
-            args.pwa_origin.origin().ascii_serialization().parse()?,
-        )?;
-        let (stop, mut receiver) = tokio::sync::watch::channel(false);
-        background.office_http = Some((
-            stop,
-            tokio::spawn(async move {
-                let _ = axum::serve(listener, router)
-                    .with_graceful_shutdown(async move {
-                        let _ = receiver.wait_for(|stop| *stop).await;
-                    })
-                    .await;
-            }),
-        ));
-    }
-
     // Discovery: advertise ourselves (and harmlessly track peers) on the shared socket.
     let roster: Arc<Mutex<Roster>> = Arc::new(Mutex::new(Roster::default()));
     let socket = Arc::new(discovery_socket(args.discovery_port)?);
@@ -883,6 +862,28 @@ async fn run_post_office(
     } else {
         None
     };
+    if let (Some(port), Some(grants)) = (args.office_http_port, args.office_http_grants.as_ref()) {
+        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
+        let router = office_http::router(
+            store.clone(),
+            DeviceIdentity::from_secret_bytes(ed, x),
+            grants,
+            directory.clone(),
+            args.pwa_origin.origin().ascii_serialization().parse()?,
+        )?;
+        let (stop, mut receiver) = tokio::sync::watch::channel(false);
+        background.office_http = Some((
+            stop,
+            tokio::spawn(async move {
+                let _ = axum::serve(listener, router)
+                    .with_graceful_shutdown(async move {
+                        let _ = receiver.wait_for(|stop| *stop).await;
+                    })
+                    .await;
+            }),
+        ));
+    }
+
     let trust = network.clone().map(IndexedRelayTrust::Network).or_else(|| {
         federation_enabled.then(|| {
             IndexedRelayTrust::Pinned(Arc::new(

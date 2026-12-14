@@ -20,6 +20,7 @@
         "src-tauri/src/chat_commands/account/phone_certificate.rs",
         "src-tauri/src/runtime_bootstrap/phone_tls.rs",
         "crates/mesh-talk-core/src/node/browser_access.rs",
+        "crates/mesh-talk-core/src/node/browser_access/account.rs",
         "crates/mesh-talk-core/src/node/privacy_routing.rs",
         "crates/mesh-talk-core/src/node/serving.rs",
         "scripts/e2e-pwa-enrollment.mjs",
@@ -46,7 +47,7 @@
         ]
       },
       "escalation": [
-        "Check an unmodified 0.4.8 recipient for ordinary account DM and reply, retry deduplication, and office delivery with the sending desktop stopped. Two development builds alone cannot certify recipient compatibility.",
+        "Set PWA_TEST_RECIPIENT to an unmodified 0.4.8 mesh-talk-node binary. Check the recipient for ordinary account DM and reply, retry deduplication, and office delivery with the sending desktop stopped. Verify signed directory introduction in both directions and expiry after renewal stops. Two development builds alone cannot certify recipient compatibility.",
         "Use PWA_EVAL_DIR for mobile captures. Verify a managed root QR at desktop size, digest mismatch rejection, local camera decoding and track release, restored binding on foreground return and reload, no ID input, signed contact list replay and forgery rejection, same-desktop contact rescans with single-use invitations, exact local DER download, post-expiry signed recheck without enrollment, legacy codes, camera link confirmation, OS guidance and retry after an unreachable gateway, rejected identity before enrollment, one-tap send, foreground replies, direct and office routes, and loss of desktop HTTP versus full shutdown.","Exercise cross-origin HTTPS pairing on the built Pages shell, including invalid proof, reuse and offline reload. Run scripts/e2e-pwa-enrollment.mjs against the built native CLI to check pinned gateway identity, signed recipient exchange keys, exact native peer lookup, one-time authorization, outbox continuity across offline reload, two-way text through an authenticated native gateway, and retry after an invalid recipient receipt. Run cargo test -p mesh-talk-core --test browser_ratchet for authenticated browser/native text, sticker fallback, protected content, malformed bodies and out-of-order replies."]
     },
     {

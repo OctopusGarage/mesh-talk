@@ -272,11 +272,13 @@ try {
   let httpUnavailable = false;
   let challengeStatus = 0;
   let enrollRequests = 0;
+  let browserExchanges = 0;
   let missingRecipient = false;
   const alteredReplies = new Map();
   let loseNextConfirmation = true;
   const gateway = await listen(
     createServer(tls, (req, res) => {
+      if (["/v1/submit", "/v1/pull"].includes(req.url)) browserExchanges++;
       if (req.method === "POST" && req.url === "/v1/enroll") enrollRequests++;
       if (
         req.method === "POST" &&
@@ -296,7 +298,11 @@ try {
         res.writeHead(404, { "Access-Control-Allow-Origin": origin }).end();
         return;
       }
-      if (submitStatus && req.url === "/v1/submit" && req.method === "POST") {
+      if (
+        submitStatus &&
+        req.url === "/v1/account-chat" &&
+        req.method === "POST"
+      ) {
         res
           .writeHead(submitStatus, { "Access-Control-Allow-Origin": origin })
           .end();
@@ -449,7 +455,11 @@ try {
   const port = socket.address().port;
   await new Promise((done) => socket.close(done));
   peer = spawn(
-    resolve(process.env.MESH_TALK_NODE || "target/debug/mesh-talk-node"),
+    resolve(
+      process.env.PWA_TEST_RECIPIENT ||
+        process.env.MESH_TALK_NODE ||
+        "target/debug/mesh-talk-node",
+    ),
     [
       "--name",
       "Recipient",
@@ -464,9 +474,18 @@ try {
     { stdio: ["pipe", "pipe", "inherit"] },
   );
   peerExit = once(peer, "exit");
-  const peerLines = createInterface({ input: peer.stdout })[
-    Symbol.asyncIterator
-  ]();
+  const peerOutput = createInterface({ input: peer.stdout });
+  const observed = new Map();
+  peerOutput.on("line", (line) => {
+    for (const text of [
+      "First signed message",
+      "Second signed message",
+      "Message queued in another tab",
+    ])
+      if (line.includes(text))
+        observed.set(text, (observed.get(text) || 0) + 1);
+  });
+  const peerLines = peerOutput[Symbol.asyncIterator]();
   const recipientId = await readMatch(
     peerLines,
     /node ([0-9a-f]{32}) listening/,
@@ -929,7 +948,7 @@ try {
   assert.deepEqual(await pending(), second);
   submitStatus = 502;
   await context.setOffline(false);
-  await page.getByText(/No response from contact.*502/).waitFor();
+  await page.getByText(/could not forward the message.*502/).waitFor();
   assert.deepEqual(await pending(), second);
   for (const [code, message] of [
     [503, /computer is busy.*503/],
@@ -942,11 +961,11 @@ try {
     assert.deepEqual(await pending(), second);
   }
   submitStatus = 0;
-  alteredReplies.set("/v1/submit", () => "00".repeat(64));
+  alteredReplies.set("/v1/account-chat", () => "00".repeat(64));
   await page.locator("#deliver").click();
-  await page.getByText(/Invalid recipient delivery receipt/).waitFor();
+  await page.getByText(/Invalid desktop response/).waitFor();
   assert.deepEqual(await pending(), second);
-  alteredReplies.delete("/v1/submit");
+  alteredReplies.delete("/v1/account-chat");
   await page.locator("#deliver").click();
   await page.waitForFunction(
     () =>
@@ -955,6 +974,7 @@ try {
         el.textContent.endsWith("Delivered"),
       ),
   );
+  assert.equal(browserExchanges, 0);
   assert.deepEqual(await pending(), []);
   assert.equal(
     await page.evaluate(
@@ -976,13 +996,13 @@ try {
     peerLines,
     /(account message sent|account send failed:.*)/,
   ).then((line) => assert.equal(line, "account message sent"));
-  alteredReplies.set("/v1/pull", (wire) => {
+  alteredReplies.set("/v1/account-chat", (wire) => {
     assert.ok(wire.length > 128);
     return wire.slice(0, -2) + (wire.endsWith("00") ? "ff" : "00");
   });
   await page.getByRole("button", { name: "Check replies" }).click();
-  await page.getByText("Invalid reply signature", { exact: true }).waitFor();
-  alteredReplies.delete("/v1/pull");
+  await page.getByText("Invalid desktop response", { exact: true }).waitFor();
+  alteredReplies.delete("/v1/account-chat");
   await page.waitForFunction(
     () => !document.getElementById("refresh").disabled,
   );
@@ -1017,6 +1037,11 @@ try {
   await page
     .getByText("Got it, see you soon!", { exact: true })
     .waitFor({ timeout: 20000 });
+  assert.equal(observed.size, 3);
+  for (const count of observed.values()) assert.equal(count, 1);
+  console.log(
+    "Passed ordinary account DM, retry without duplicates and foreground reply.",
+  );
   await capture("chat");
   const translated = await context.newPage();
   try {
@@ -1102,7 +1127,7 @@ try {
   await page.getByText(/contact permissions.*403/).waitFor();
   assert.deepEqual(errors, []);
   console.log(
-    "Passed durable message queue, cross-origin HTTPS enrollment, denied proof, lost response recovery, single use, signed native recipient discovery, two-way native DM delivery, retry after a forged receipt, and offline reload.",
+    "Passed durable message queue, cross-origin HTTPS enrollment, denied proof, lost response recovery, single use, signed native recipient discovery, two-way native DM delivery, retry after a tampered desktop response, and offline reload.",
   );
 } finally {
   await browser?.close();

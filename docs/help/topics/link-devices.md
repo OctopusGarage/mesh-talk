@@ -247,28 +247,18 @@ The account signing key and desktop login credentials stay on the native node.
 
 ### Send and receive text
 
-Select a name in **Chats**. Your computer supplies up to 64 recently seen
-eligible accounts with a current native device. If the list is empty, check that
-your computer and the other person are online, then tap **Refresh**. You do not
-need a device ID or another invitation to switch chats. The phone checks the
-signed device and account again when you select a name. Check the name and
-account in **Connection details**.
+Select a name in **Chats**. Your computer supplies recent contacts. If it is
+unreachable, the phone can reopen saved conversations. No device ID is needed.
 
-Linking connects the phone to your computer. A visible contact may still
-use a version that cannot receive phone messages. For direct delivery, keep
-both computers online with builds that support phone messages. If the phone
-shows 502 or 504, check the recipient’s version and connection, then tap
-**Retry** on the saved message. For 503, your computer is busy. Wait a few
-seconds and retry. For 403, check phone and contact permissions.
+Type a message and tap **Send**. **Sent to computer** means your paired
+computer accepted the message for delivery. **Delivered** confirms receipt.
+The other person replies in the usual conversation. Keep the chat open to
+check for replies. It shows up to 32 recent messages. Reopening the same
+installed app restores the last chat.
 
-Type a message and tap **Send**. The phone saves the encrypted event and
-session together before forwarding. Up to 256 pending messages survive a
-reload. **Retry** reuses the same signed event. **Delivered** requires a
-recipient signature. After the first message introduces the phone, the other
-person can reply in the account conversation or use
-`/account-msg <phone-account-id> <text>`. Keep the conversation open for
-automatic checks. Each fetch reads up to eight replies and the phone keeps
-the latest 32 messages in the conversation. Reopening restores the last chat.
+The phone keeps up to 256 pending messages. If forwarding fails, check your
+computer's connection and tap **Retry** on the original message. A retry
+reuses its identifier. For 403, check phone and contact permissions.
 
 To revoke this gateway's access for a lost phone, enter
 `/pwa-revoke <full-phone-device-id>` on the pairing node. This removes its
@@ -277,13 +267,14 @@ A fresh one-time invitation is required to authorize the device again.
 
 For offline custody, open **Connection details → Post-office access**.
 Verify a LAN or hosted office using its HTTPS origin and signing key. Its
-operator must grant mailbox access separately. Choose **Use for this chat**
-to send and check replies through that office until you reload, switch
-recipients or choose **Use my computer**. The PWA never silently forwards
-to an unselected cloud service. Cloudflare and a self-hosted native office
-use the same browser mailbox protocol.
-Choose **Deposit pending messages** to send through the selected office and
-**Check post-office replies** to retrieve mail. The conversation distinguishes
-queued messages, signed office custody, and recipient-confirmed delivery.
+operator must grant mailbox access separately. Choose **Use this office
+for this chat** or **Use this office if my computer is offline**. The latter
+switches when the computer becomes unreachable. The phone remembers the
+route for this chat. Choose **Use my computer** to switch back. Retry an
+unconfirmed submission through its original route to avoid sending twice.
+
+While the chat is open, a compatible office can share your online status
+with its directory. Closing the chat stops renewal. **Held by post office**
+means the office has a copy and delivery is still pending.
 See [browser access and public post office](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/post-office-federation.md#browser-access-and-public-post-office)
 for operator setup.

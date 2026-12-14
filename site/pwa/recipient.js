@@ -26,7 +26,7 @@ function announcementBytes(record, ed, x, account) {
 }
 
 // Port zero binds the author's identity without advertising a dialable endpoint.
-export async function phoneAnnouncement(device, certificate) {
+export async function phoneAnnouncement(device, certificate, port = 0) {
   const publicBytes = async (key) =>
     new Uint8Array(await crypto.subtle.exportKey("raw", key.publicKey));
   const ed = await publicBytes(device.signing);
@@ -36,7 +36,7 @@ export async function phoneAnnouncement(device, certificate) {
     ed25519_pub: [...ed],
     x25519_pub: [...x],
     name: "Mesh Talk phone",
-    tcp_port: 0,
+    tcp_port: port,
     post_office: false,
     account_cert: certificate,
   };
@@ -201,57 +201,75 @@ async function lookup(target) {
   });
 }
 
-export async function submitEvent(row, peer, control = false) {
-  const id = unhex(row.eventId, 32);
-  const { binding, device, nonce, signature } = await authorized(
-    "mesh-talk-browser-submit-v1",
-    join(unhex(peer.device, 16), id),
-  );
-  const receipt = await post(binding.gateway, "/v1/submit", {
-    author:
-      binding.announcement ??
-      (await phoneAnnouncement(device, binding.certificate)),
-    target: peer.device,
-    event: hex(row.event),
-    nonce,
-    signature,
-  });
-  if (
-    !(await verify(
-      bytes(peer.public.ed25519_pub, 32),
-      unhex(receipt, 64),
-      join(
-        utf8(
-          control
-            ? "mesh-talk-browser-control-accepted-v1"
-            : "mesh-talk-browser-delivered-v1",
-        ),
-        id,
+import { sealCommand, openCommand } from "./receipt.js";
+const accountDomain = utf8("mesh-talk-phone-account-v1");
+export async function accountChat(peer, send) {
+  const binding = await savedBinding();
+  if (!binding) throw Error("Link this phone first");
+  const device = await loadDevice();
+  const { nonce, gatewayKey } = await gatewayChallenge(binding);
+  const sealed = await sealCommand(
+    device,
+    binding.source,
+    join(
+      accountDomain,
+      utf8(
+        JSON.stringify({ target: peer.device, account: peer.account, send }),
       ),
-    ))
-  ) {
-    throw Error("Invalid recipient delivery receipt");
-  }
-}
-
-export async function fetchReply(peer, sequence) {
-  const counter = new Uint8Array(8);
-  new DataView(counter.buffer).setBigUint64(0, BigInt(sequence), true);
-  const { binding, device, nonce, signature } = await authorized(
-    "mesh-talk-browser-pull-v1",
-    join(unhex(peer.device, 16), counter),
+    ),
   );
-  const event = await post(binding.gateway, "/v1/pull", {
-    author:
-      binding.announcement ??
-      (await phoneAnnouncement(device, binding.certificate)),
-    target: peer.device,
-    sequence,
-    nonce,
-    signature,
+  const signature = await crypto.subtle.sign(
+    "Ed25519",
+    device.signing.privateKey,
+    join(accountDomain, gatewayKey, nonce, sealed),
+  );
+  const raw = async (pair) => [
+    ...new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey)),
+  ];
+  const response = await post(binding.gateway, "/v1/account-chat", {
+    device: {
+      ed25519_pub: await raw(device.signing),
+      x25519_pub: await raw(device.exchange),
+    },
+    nonce: [...nonce],
+    sealed: hex(sealed),
+    signature: hex(new Uint8Array(signature)),
   });
-  if (event === "") return null;
-  if (typeof event !== "string" || event.length > 24 * 1024)
-    throw Error("Invalid reply size");
-  return unhex(event, event.length / 2);
+  try {
+    if (typeof response !== "string" || response.length > 4 * 1024 * 1024)
+      throw Error();
+    const bytes = await openCommand(
+      device,
+      binding.source,
+      unhex(response, response.length / 2),
+    );
+    if (hex(bytes.slice(0, accountDomain.length)) !== hex(accountDomain))
+      throw Error();
+    const result = JSON.parse(
+      new TextDecoder().decode(bytes.subarray(accountDomain.length)),
+    );
+    if (
+      result.nonce !== hex(nonce) ||
+      result.account !== peer.account ||
+      typeof result.online !== "boolean" ||
+      typeof result.delivered !== "boolean" ||
+      !Array.isArray(result.messages) ||
+      result.messages.length > 32
+    )
+      throw Error();
+    if (send) unhex(result.accepted, 32);
+    for (const m of result.messages) {
+      unhex(m.id, 32);
+      if (
+        typeof m.text !== "string" ||
+        typeof m.own !== "boolean" ||
+        typeof m.delivered !== "boolean" ||
+        !Number.isSafeInteger(m.clock)
+      )
+        throw Error();
+    }
+    return result;
+  } catch {
+    throw Error("Invalid desktop response");
+  }
 }

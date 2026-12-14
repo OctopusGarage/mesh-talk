@@ -90,6 +90,7 @@ let recipient,
   reading = false,
   sending = false,
   officeRoute,
+  backupOffice,
   delay = 5000;
 const timeFormat = new Intl.DateTimeFormat(navigator.language, {
   hour: "numeric",
@@ -146,7 +147,9 @@ function show(next) {
     schedule();
   }
 }
+let presenceTimer;
 function connection() {
+  clearTimeout(presenceTimer);
   $("subtitle").textContent = navigator.onLine
     ? officeRoute
       ? t("Via ", "通过 ") + new URL(officeRoute.url).host
@@ -154,7 +157,7 @@ function connection() {
     : t("Offline · messages stay here", "离线 · 消息保存在本机");
 }
 function gatewayProblem({ path, status }) {
-  const sending = path === "/v1/submit";
+  const sending = path === "/v1/submit" || path === "/v1/account-chat";
   const suffix = " (" + status + ")";
   if (status === 403)
     return (
@@ -163,7 +166,7 @@ function gatewayProblem({ path, status }) {
         "请在电脑上检查手机授权和联系人权限。",
       ) + suffix
     );
-  if (sending || path === "/v1/pull") {
+  if (sending || path === "/v1/account-chat") {
     if (status === 503)
       return (
         t(
@@ -174,8 +177,8 @@ function gatewayProblem({ path, status }) {
     if (status === 502)
       return (
         t(
-          "No response from contact. Check they’re online and using a phone-compatible version.",
-          "未收到对方响应，请确认对方在线且版本支持手机消息。",
+          "Your computer could not forward the message. Retry shortly.",
+          "电脑暂时无法转发消息，请稍后重试。",
         ) + suffix
       );
     if (status === 504)
@@ -513,9 +516,19 @@ async function loadContacts() {
   const hint = $("contact-hint");
   hint.textContent = t("Loading contacts…", "正在加载联系人…");
   try {
-    const peers = (await listContacts()).filter(
-      (peer) => peer.device !== recipient?.device,
-    );
+    let contacts,
+      cached = false;
+    try {
+      contacts = await listContacts();
+      if (view !== contactView) return;
+      await localPreference("verified-contacts", contacts);
+    } catch (error) {
+      if (!(error instanceof ConnectionProblem) || error.status) throw error;
+      contacts = await localPreference("verified-contacts");
+      if (!contacts?.length) throw error;
+      cached = true;
+    }
+    const peers = contacts.filter((peer) => peer.device !== recipient?.device);
     if (view !== contactView) return;
     hint.textContent = peers.length
       ? t("Choose a contact to start chatting", "选择联系人开始聊天")
@@ -526,6 +539,11 @@ async function loadContacts() {
             "暂无可用联系人。请保持电脑和对方在线，然后点刷新。",
           );
 
+    if (cached)
+      hint.textContent = t(
+        "Computer offline · saved contacts",
+        "电脑离线 · 已保存的联系人",
+      );
     for (const peer of peers) {
       const row = document.createElement("button");
       const initial = document.createElement("span");
@@ -547,7 +565,8 @@ async function loadContacts() {
         suffix.textContent = peer.account.slice(-6);
         row.append(suffix);
       }
-      row.onclick = () => selectRecipient(peer.device, peer);
+      row.onclick = () =>
+        cached ? openChat(peer) : selectRecipient(peer.device, peer);
       contactList.append(row);
     }
   } catch (error) {
@@ -593,7 +612,11 @@ async function openChat(peer, restore = false) {
   if (recipient?.device !== peer.device) {
     field.value = "";
     resize();
-    officeRoute = undefined;
+    const choice = await localPreference(
+      "route/" + peer.account + "/" + peer.device,
+    );
+    officeRoute = choice?.office;
+    backupOffice = choice?.backup;
     $("grant-data").hidden = true;
     $("grant-data").value = "";
     $("office-status").textContent = "";
@@ -606,7 +629,7 @@ async function openChat(peer, restore = false) {
   delay = 5000;
   show("chat");
   paint(rows, true);
-  if (rows.length && retry.hidden) check();
+  if (retry.hidden) check();
 }
 function paint(rows, bottom = false) {
   const history = $("history"),
@@ -628,11 +651,13 @@ function paint(rows, bottom = false) {
       ? ""
       : state === "delivered"
         ? t("Delivered", "已送达")
-        : state === "held"
-          ? t("Held by post office", "邮局已暂存")
-          : sending
-            ? t("Sending…", "发送中…")
-            : t("Saved on this device", "待发送 · 已存本机");
+        : state === "accepted"
+          ? t("Sent to computer", "已交给电脑")
+          : state === "held"
+            ? t("Held by post office", "邮局已暂存")
+            : sending
+              ? t("Sending…", "发送中…")
+              : t("Saved on this device", "待发送 · 已存本机");
     if (time || delivery) {
       const note = document.createElement("small");
       note.textContent = [time, delivery].filter(Boolean).join(" · ");
@@ -650,7 +675,20 @@ function paint(rows, bottom = false) {
 }
 async function renderReplies(peer, remote, office) {
   const rows = await replies(peer, remote, office);
-  if (recipient === peer) paint(rows);
+  if (recipient === peer && (!remote || officeRoute === office)) {
+    paint(rows);
+    if (remote) connection();
+    if (remote && active() && typeof rows.presence === "number") {
+      const remaining = rows.presence - Date.now();
+      if (remaining > 0) {
+        $("subtitle").textContent = t("Online", "在线");
+        presenceTimer = setTimeout(connection, remaining);
+      }
+    } else if (remote && active() && typeof rows.presence === "boolean")
+      $("subtitle").textContent = rows.presence
+        ? t("Online", "在线")
+        : t("Offline", "离线");
+  }
 }
 function active() {
   return (
@@ -659,23 +697,33 @@ function active() {
 }
 function schedule() {
   clearTimeout(timer);
-  if (
-    active() &&
-    !reading &&
-    !sending &&
-    $("reply-list").children.length &&
-    retry.hidden
-  )
-    timer = setTimeout(() => check(), delay);
+  if (active() && !reading && !sending && recipient && retry.hidden)
+    timer = setTimeout(
+      () => check(),
+      officeRoute?.presence ? Math.min(6000, delay) : delay,
+    );
 }
 async function check() {
   if (!active() || reading || sending) return;
   clearTimeout(timer);
   const target = recipient;
+  const via = officeRoute;
   reading = refresh.disabled = true;
   const last = $("reply-list").lastElementChild;
   try {
-    await renderReplies(target, true, officeRoute);
+    try {
+      await renderReplies(target, true, via);
+    } catch (error) {
+      if (
+        recipient !== target ||
+        via !== officeRoute ||
+        sending ||
+        !active() ||
+        !(await failover(error))
+      )
+        throw error;
+      await renderReplies(target, true, officeRoute);
+    }
     if (recipient === target) {
       delay =
         last === $("reply-list").lastElementChild
@@ -684,8 +732,10 @@ async function check() {
       if (retry.hidden && !sending) status.textContent = "";
     }
   } catch (error) {
-    if (recipient === target && retry.hidden && !sending)
+    if (recipient === target && retry.hidden && !sending) {
+      connection();
       status.textContent = describe(error, !!officeRoute);
+    }
     delay = 30000;
   } finally {
     reading = refresh.disabled = false;
@@ -694,6 +744,7 @@ async function check() {
 }
 refresh.onclick = () => check();
 document.addEventListener("visibilitychange", () => {
+  connection();
   if (!document.hidden) resumeLink();
   clearTimeout(timer);
   if (active()) check();
@@ -740,7 +791,16 @@ async function send(text) {
   let queued = !text;
   try {
     if (text) {
-      await queueText(target, text);
+      if (!officeRoute && backupOffice) {
+        if (!navigator.onLine) await useBackup();
+        else
+          try {
+            await gatewayChallenge(await savedBinding());
+          } catch (error) {
+            if (!(await failover(error))) throw error;
+          }
+      }
+      await queueText(target, text, officeRoute);
       queued = true;
       if (field.value === text) field.value = "";
       resize();
@@ -754,6 +814,14 @@ async function send(text) {
         ),
       );
     await deliverPending(officeRoute, target);
+    const waiting = await replies(target, false);
+    if (waiting.some((row) => row.state === "queued"))
+      throw Error(
+        t(
+          "Retry pending messages using their original route.",
+          "请切回原来的发送路径重试待发消息。",
+        ),
+      );
     delay = 5000;
   } catch (error) {
     status.textContent = describe(error, !!officeRoute);
@@ -792,18 +860,53 @@ async function selectOffice(office) {
   });
 }
 let selectedOffice;
-function route(office) {
-  officeRoute = office;
+function saveRoute() {
+  return localPreference(
+    "route/" + recipient.account + "/" + recipient.device,
+    { office: officeRoute, backup: backupOffice },
+  );
+}
+async function useBackup() {
+  if (!backupOffice || officeRoute) return;
+  officeRoute = backupOffice;
+  backupOffice = undefined;
+  connection();
+  await saveRoute();
+}
+async function failover(error) {
+  // An authorization, proof or policy failure never authorizes another path.
+  if (
+    officeRoute ||
+    !backupOffice ||
+    !(error instanceof ConnectionProblem) ||
+    error.status
+  )
+    return false;
+  await useBackup();
+  return true;
+}
+async function route(office, backup = false) {
+  const selected = office && { ...office, presence: true };
+  officeRoute = backup ? undefined : selected;
+  backupOffice = backup ? selected : undefined;
   delay = 5000;
   connection();
   dialog.close();
+  try {
+    await saveRoute();
+  } catch (error) {
+    status.textContent = describe(error);
+    return;
+  }
+  check();
 }
 $("use-office").onclick = () => route(selectedOffice);
+$("use-backup").onclick = () => route(selectedOffice, true);
 $("use-desktop").onclick = () => route(undefined);
 function showOffices(list, office) {
   $("office-guide").hidden = true;
   selectedOffice = office;
-  $("use-office").hidden = false;
+  $("use-backup").hidden = $("use-office").hidden = false;
   $("use-office").textContent =
     t("Use for this chat · ", "本次聊天使用 · ") + new URL(office.url).host;
   $("use-desktop").hidden = false;
@@ -885,7 +988,11 @@ for (const action of ["grant-info", "deposit", "pull-mail"]) {
         } else {
           if (!recipient) throw Error("Choose a verified recipient first");
 
-          await renderReplies(recipient, true, office);
+          await renderReplies(
+            recipient,
+            true,
+            officeRoute?.key === office.key ? officeRoute : office,
+          );
           officeStatus.textContent = t(
             "Post-office check complete.",
             "已检查邮局回复。",

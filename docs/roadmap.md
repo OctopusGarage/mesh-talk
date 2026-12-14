@@ -143,10 +143,10 @@ The personal feed helps people share updates with selected contacts. The [forum]
 
 ## Mobile PWA and paired communication nodes
 
-**Status:** Development preview on Cloudflare. Compatibility with unmodified
-desktop recipients remains open. The current direct path requires a browser
-exchange on the recipient and cannot complete this exchange with 0.4.8.
-The first milestone
+**Status:** Development preview on Cloudflare. The paired desktop sends
+ordinary account messages. The mixed-version CLI fixture accepts an unmodified
+0.4.8 recipient through `PWA_TEST_RECIPIENT`. Physical mobile and desktop UI
+acceptance remains separate. The first milestone
 covers phone enrollment through a same-account node, two-way text DMs, offline
 queueing and optional post-office custody. See the [pairing steps](help/topics/link-devices.md#pair-a-phone-with-the-browser-gateway-preview)
 and [public office setup](post-office-federation.md). The development PWA and

@@ -164,3 +164,43 @@ export async function openReceipt(device, peer, account, inner) {
   p.finish();
   return { conv, eventId, logicalId, clock };
 }
+
+// Reuse the native control envelope for paired-device RPCs. Domain separation
+// keeps commands distinct from receipt payloads, even with the same key pair.
+export async function sealCommand(device, source, data) {
+  const other = Uint8Array.from(source.x25519_pub);
+  const ephemeral = await crypto.subtle.generateKey("X25519", false, [
+    "deriveBits",
+  ]);
+  const eph = await raw(ephemeral);
+  return join(
+    eph,
+    vec(
+      await crypt(
+        "encrypt",
+        await dh(device.exchange.privateKey, other),
+        await dh(ephemeral.privateKey, other),
+        await raw(device.exchange),
+        other,
+        eph,
+        data,
+      ),
+    ),
+  );
+}
+export async function openCommand(device, source, data) {
+  const r = reader(data),
+    eph = r.take(32),
+    ciphertext = r.vec();
+  r.finish();
+  const other = Uint8Array.from(source.x25519_pub);
+  return crypt(
+    "decrypt",
+    await dh(device.exchange.privateKey, other),
+    await dh(device.exchange.privateKey, eph),
+    other,
+    await raw(device.exchange),
+    eph,
+    ciphertext,
+  );
+}

@@ -4,7 +4,11 @@ import { loadDevice, openDatabase, savedBinding } from "./device.js";
 import { makeReceipt, openReceipt } from "./receipt.js";
 import { federatedMailbox, wrapMail, openMail } from "./mailbox.js";
 import { mailRequest } from "./office.js";
-import { fetchReply, submitEvent } from "./recipient.js";
+import {
+  accountChat,
+  phoneAnnouncement,
+  verifyRecipient,
+} from "./recipient.js";
 import { prepareText, readReply, isReplyConversation } from "./message.js";
 import { startRatchet } from "./ratchet.js";
 import { fingerprint, hex, unhex, utf8 } from "./wire.js";
@@ -99,7 +103,66 @@ function inboxForPeer(current, peer) {
   return inbox;
 }
 
-export async function queueText(peer, text) {
+// Only a selected office may publish a short-lived directory introduction.
+// Its HTTPS port describes the ingress. No LAN address is published for a phone.
+async function announceAtOffice(office, device, binding, peer, box) {
+  if (!office.presence) return;
+  const account = hex(binding.certificate.account_ed25519_pub),
+    mailbox = hex(box.id);
+  const announce = await phoneAnnouncement(
+    device,
+    binding.certificate,
+    Number(new URL(office.url).port || 443),
+  );
+  const lease = JSON.stringify({
+    account,
+    device: hex(announce.ed25519_pub),
+    mailbox,
+    announce,
+    target: peer.device,
+    expires: Math.floor(Date.now() / 1000) + 15,
+  });
+  const signature = hex(
+    new Uint8Array(
+      await crypto.subtle.sign(
+        "Ed25519",
+        device.signing.privateKey,
+        utf8("mesh-talk-office-presence-v1\n" + lease),
+      ),
+    ),
+  );
+  const result = await mailRequest(
+    office,
+    device,
+    account,
+    mailbox,
+    "presence",
+    JSON.stringify({ lease, signature }),
+  );
+  const now = Date.now() / 1000;
+  if (
+    !Number.isSafeInteger(result.expires) ||
+    result.expires <= now ||
+    result.expires > now + 16
+  )
+    return;
+  if (!result.peer) return false;
+  const checked = await verifyRecipient(result.peer.announce, peer.device);
+  if (
+    checked.account !== peer.account ||
+    hex(checked.public.x25519_pub) !== hex(peer.public.x25519_pub) ||
+    !Number.isSafeInteger(result.peer.expires_at_secs) ||
+    result.peer.expires_at_secs > now + 16
+  )
+    return;
+  return result.peer.expires_at_secs > now
+    ? Math.min(result.peer.expires_at_secs, result.expires) * 1000
+    : false;
+}
+
+export async function queueText(peer, text, office) {
+  if (!text.length || utf8(text).length > 8192)
+    throw Error("Message must contain 1–8192 UTF-8 bytes");
   const binding = await savedBinding();
   if (!binding) throw Error("Link this phone first");
   const account = await fingerprint(
@@ -126,14 +189,22 @@ export async function queueText(peer, text) {
             next: null,
           };
       current.inbox = inboxForPeer(current, peer);
-      const prepared = await prepareText(
-        device,
-        peer,
-        current.state,
-        account,
-        text,
-        current.next,
-      );
+      const id = hex(crypto.getRandomValues(new Uint8Array(32)));
+      const prepared = !office
+        ? {
+            logicalId: id,
+            eventId: id,
+            state: current.state,
+            next: current.next,
+          }
+        : await prepareText(
+            device,
+            peer,
+            current.state,
+            account,
+            text,
+            current.next,
+          );
       current.inbox.messages.push({
         id: prepared.logicalId,
         outgoing: prepared.eventId,
@@ -168,7 +239,8 @@ export async function queueText(peer, text) {
         event: prepared.event,
         draft,
         created: Date.now(),
-        sequence: prepared.next.seq - 1,
+        sequence: office ? prepared.next.seq - 1 : Date.now(),
+        route: office ? "office" : "desktop",
       });
       await done;
       return prepared.eventId;
@@ -200,15 +272,63 @@ export async function deliverPending(office, target) {
       const key = await storageKey(db);
       for (const row of rows) {
         if (row.account !== owner || row.recipient !== target.device) continue;
-        const { peer } = await unprotect(key, row.eventId, row.draft);
+        const { peer, text } = await unprotect(key, row.eventId, row.draft);
         if (
           peer.account !== target.account ||
           hex(peer.public.x25519_pub) !== hex(target.public.x25519_pub)
         )
           throw Error("Recipient account or exchange key changed");
+        // A lost response may mean the first route has already committed.
+        // Never resubmit such a row through an independent delivery owner.
+        if (
+          (row.route === "office" && !office) ||
+          (row.route === "desktop" && office) ||
+          (row.custody && !office)
+        )
+          continue;
+        if (!office) {
+          const scope = owner + "/" + peer.device;
+          const answer = await accountChat(peer, { id: row.eventId, text });
+          await navigator.locks.request(
+            "mesh-talk-pwa/dm/" + scope,
+            async () => {
+              const last = await result(
+                db.transaction("sessions").objectStore("sessions").get(scope),
+              );
+              const current = await restore(key, scope, last);
+              const inbox = inboxForPeer(current, peer);
+              const message = inbox.messages.find(
+                (m) => m.outgoing === row.eventId,
+              );
+              if (message) {
+                delete message.outgoing;
+                message.native = answer.accepted;
+                message.own = true;
+                message.delivered = answer.delivered;
+              }
+              const saved = await checkpoint(
+                key,
+                scope,
+                current.state,
+                current.next,
+                inbox,
+              );
+              const tx = db.transaction(["sessions", "outbox"], "readwrite"),
+                done = committed(tx);
+              tx.objectStore("sessions").put(saved, scope);
+              tx.objectStore("outbox").delete(row.eventId);
+              await done;
+            },
+          );
+          delivered++;
+          continue;
+        }
         let receipt;
-        if (office) {
+        {
           const box = await federatedMailbox(device, peer);
+          await announceAtOffice(office, device, binding, peer, box).catch(
+            () => {},
+          );
           receipt = await mailRequest(
             office,
             device,
@@ -217,8 +337,6 @@ export async function deliverPending(office, target) {
             "deposit",
             await wrapMail(box, row.event),
           );
-        } else {
-          await submitEvent(row, peer);
         }
         const tx = db.transaction("outbox", "readwrite");
         const done = committed(tx);
@@ -255,13 +373,69 @@ export async function replies(peer, refresh, office) {
       const last = await result(
         db.transaction("sessions").objectStore("sessions").get(scope),
       );
-      if (!last) return [];
+      if (!last && !refresh) return [];
       const key = await storageKey(db);
-      const current = await restore(key, scope, last);
+      const current = last
+        ? await restore(key, scope, last)
+        : {
+            state: await startRatchet(
+              (await loadDevice()).exchange,
+              Uint8Array.from(peer.public.x25519_pub),
+              true,
+            ),
+            next: null,
+          };
       const inbox = inboxForPeer(current, peer);
-      if (refresh) {
+      let presence;
+      if (refresh && !office) {
+        const answer = await accountChat(peer);
+        presence = answer.online;
+        // Reconcile only the desktop projection. Never discard pending drafts or
+        // independently verified office messages when a desktop page changes.
+        const local = inbox.messages.filter((m) => !m.native);
+        const ids = new Set(local.map((m) => m.id));
+        const merged = [
+          ...local,
+          ...answer.messages
+            .filter((m) => !ids.has(m.id))
+            .map((m) => ({
+              native: m.id,
+              clock: m.clock,
+              text: m.text,
+              own: m.own,
+              delivered: m.delivered,
+            })),
+        ];
+        merged.sort((a, b) => a.clock - b.clock);
+        const messages = merged.slice(-32);
+        if (
+          !last ||
+          JSON.stringify(inbox.messages) !== JSON.stringify(messages)
+        ) {
+          inbox.messages = messages;
+          const saved = await checkpoint(
+            key,
+            scope,
+            current.state,
+            current.next,
+            inbox,
+          );
+          const tx = db.transaction("sessions", "readwrite"),
+            done = committed(tx);
+          tx.objectStore("sessions").put(saved, scope);
+          await done;
+        }
+      }
+      if (refresh && office) {
         const device = await loadDevice();
-        const box = office && (await federatedMailbox(device, peer));
+        const box = await federatedMailbox(device, peer);
+        presence = await announceAtOffice(
+          office,
+          device,
+          binding,
+          peer,
+          box,
+        ).catch(() => undefined);
         inbox.cursors ??= {};
         inbox.ahead ??= [];
         async function save(confirmed) {
@@ -284,22 +458,14 @@ export async function replies(peer, refresh, office) {
             inbox.pendingReceipt,
             inbox.pendingReceipt.length / 2,
           );
-          if (office) {
-            await mailRequest(
-              office,
-              device,
-              hex(binding.certificate.account_ed25519_pub),
-              hex(box.id),
-              "deposit",
-              await wrapMail(box, wire),
-            );
-          } else {
-            await submitEvent(
-              { eventId: hex(wire.subarray(0, 32)), event: wire },
-              peer,
-              true,
-            );
-          }
+          await mailRequest(
+            office,
+            device,
+            hex(binding.certificate.account_ed25519_pub),
+            hex(box.id),
+            "deposit",
+            await wrapMail(box, wire),
+          );
           delete inbox.pendingReceipt;
           await save();
         }
@@ -386,9 +552,6 @@ export async function replies(peer, refresh, office) {
               }
             }
             inbox.cursors[office.key] = item.cursor;
-          } else {
-            wire = await fetchReply(peer, inbox.sequence);
-            if (!wire) break;
           }
           if (wire) {
             const reply = await readReply(
@@ -423,6 +586,7 @@ export async function replies(peer, refresh, office) {
               inbox.receiptChain = receipt.next;
             }
             current.state = reply.state;
+            current.next ??= { seq: 1, lamport: 1 };
             current.next.lamport = Math.max(
               current.next.lamport,
               reply.lamport + 1,
@@ -433,8 +597,15 @@ export async function replies(peer, refresh, office) {
         }
       }
       const store = db.transaction("outbox").objectStore("outbox");
-      return await Promise.all(
+      const rows = await Promise.all(
         inbox.messages.map(async (row) => {
+          if (row.native)
+            return {
+              text: row.text,
+              clock: row.clock,
+              own: row.own,
+              state: row.delivered ? "delivered" : "accepted",
+            };
           if (!row.outgoing) return { text: row.text, clock: row.clock };
           const pending = await result(store.get(row.outgoing));
           const state = !pending
@@ -445,6 +616,8 @@ export async function replies(peer, refresh, office) {
           return { text: row.text, clock: row.clock, state, own: true };
         }),
       );
+      rows.presence = presence;
+      return rows;
     } finally {
       db.close();
     }

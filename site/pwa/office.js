@@ -56,9 +56,12 @@ export async function mailRequest(
   const { nonce } = await request(office, "challenge", context);
   unhex(nonce, 32);
   const deposit = action === "deposit";
-  const payload = deposit
-    ? hex(new Uint8Array(await crypto.subtle.digest("SHA-256", value)))
-    : String(value);
+  const presence = action === "presence" || action === "presence-bridge";
+  const payload = presence
+    ? hex(new Uint8Array(await crypto.subtle.digest("SHA-256", utf8(value))))
+    : deposit
+      ? hex(new Uint8Array(await crypto.subtle.digest("SHA-256", value)))
+      : String(value);
   const signature = hex(
     new Uint8Array(
       await crypto.subtle.sign(
@@ -82,7 +85,11 @@ export async function mailRequest(
     ...context,
     nonce,
     signature,
-    ...(deposit ? { event: hex(value) } : { after: value }),
+    ...(presence
+      ? { packet: value }
+      : deposit
+        ? { event: hex(value) }
+        : { after: value }),
   });
   if (deposit) {
     if (

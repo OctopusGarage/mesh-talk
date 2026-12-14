@@ -303,6 +303,17 @@ regression and attribute it before accepting a baseline change. Keep headless
 and post-office budgets in force. Migrations, catch-up and active media have
 their own bounded work budgets and progress evidence.
 
+### Mobile conversation checks
+
+Start a single check on opening or resuming the active chat. Back off quiet
+desktop reads from five to thirty seconds. Fetch at most 32 eligible text
+rows. An approved office conversation renews its 15-second introduction on
+a five to six second schedule after each check. Stop scheduling when hidden,
+offline or in settings. Expire the visible result even if the next read stalls.
+Keep only the latest volatile introduction per granted mailbox and discard
+expired entries on access. Verify expiry and return to idle with the native
+office fixture. Measure physical phone battery and directory load separately.
+
 ## Headless post-office nodes
 
 Apply the headless CPU and private-memory targets to the dedicated post-office

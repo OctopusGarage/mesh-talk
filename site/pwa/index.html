@@ -244,6 +244,13 @@
           /></label>
           <button data-zh="验证并保存邮局">Verify and save post office</button>
         </form>
+        <p
+          data-zh="选择邮局后，此会话将使用该邮局，前台聊天时会向其目录共享在线状态。切回电脑可停止续期。"
+        >
+          Selecting an office saves this route for this chat and shares your
+          presence with its directory while chatting. Switch to the computer to
+          stop renewing it.
+        </p>
         <button
           id="use-office"
           hidden
@@ -251,6 +258,14 @@
           data-zh="本次聊天通过此邮局收发"
         >
           Use this office for this chat
+        </button>
+        <button
+          id="use-backup"
+          hidden
+          type="button"
+          data-zh="电脑失联时自动使用此邮局"
+        >
+          Use this office if my computer is offline
         </button>
         <button id="use-desktop" hidden type="button" data-zh="改用我的电脑">
           Use my computer

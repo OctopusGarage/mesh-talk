@@ -56,6 +56,8 @@ const actions = [
   "revoke",
   "disable",
   "challenge",
+  "presence",
+  "presence-bridge",
   "deposit",
   "read",
 ];
@@ -139,6 +141,11 @@ export class AccountMail extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
+    // Presence is ephemeral. Reopening an object requires a fresh signed lease.
+    this.leases = new Map();
+    this.sql.exec(
+      "CREATE TABLE IF NOT EXISTS bridges(device TEXT, mailbox TEXT, PRIMARY KEY(device,mailbox))",
+    );
     this.sql.exec(
       "CREATE TABLE IF NOT EXISTS grants(device TEXT, mailbox TEXT, PRIMARY KEY(device,mailbox)); CREATE TABLE IF NOT EXISTS challenge(nonce TEXT PRIMARY KEY, device TEXT NOT NULL, expires INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS mail(cursor INTEGER PRIMARY KEY AUTOINCREMENT, mailbox TEXT NOT NULL, id TEXT UNIQUE NOT NULL, wire BLOB NOT NULL, expires INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS mail_page ON mail(mailbox,cursor); CREATE TABLE IF NOT EXISTS rate(device TEXT PRIMARY KEY, window INTEGER, attempts INTEGER); CREATE TABLE IF NOT EXISTS settings(disabled INTEGER NOT NULL);",
     );
@@ -147,6 +154,8 @@ export class AccountMail extends DurableObject {
     const sql = this.sql;
     if (action === "disable") {
       this.ctx.storage.transactionSync(() => {
+        this.leases.clear();
+        sql.exec("DELETE FROM bridges");
         sql.exec("DELETE FROM grants");
         sql.exec("DELETE FROM challenge");
         sql.exec("DELETE FROM rate");
@@ -160,6 +169,8 @@ export class AccountMail extends DurableObject {
     if (!validId(b.device)) return [400, {}];
     if (action === "revoke") {
       this.ctx.storage.transactionSync(() => {
+        this.leases.clear();
+        sql.exec("DELETE FROM bridges WHERE device=?", b.device);
         sql.exec("DELETE FROM grants WHERE device=?", b.device);
         sql.exec("DELETE FROM challenge WHERE device=?", b.device);
         sql.exec("DELETE FROM rate WHERE device=?", b.device);
@@ -190,6 +201,12 @@ export class AccountMail extends DurableObject {
 
       if (sql.exec("SELECT COUNT(*) AS n FROM grants").one().n >= maximumRows)
         return [429, {}];
+      if (b.role === "bridge")
+        sql.exec(
+          "INSERT OR IGNORE INTO bridges VALUES(?,?)",
+          b.device,
+          b.mailbox,
+        );
       sql.exec("INSERT OR IGNORE INTO grants VALUES(?,?)", b.device, b.mailbox);
       return [200, {}];
     }
@@ -225,8 +242,40 @@ export class AccountMail extends DurableObject {
       );
       return [200, { nonce }];
     }
-    let payload, wire;
-    if (action === "deposit") {
+    let payload, wire, packet;
+    if (action === "presence" || action === "presence-bridge") {
+      if (typeof b.packet !== "string" || b.packet.length > 8192)
+        return [400, {}];
+      try {
+        packet = JSON.parse(b.packet);
+        if (!packet || typeof packet !== "object") return [400, {}];
+        if (action === "presence") {
+          const lease = JSON.parse(packet.lease);
+          if (
+            lease.account !== b.account ||
+            lease.device !== b.device ||
+            lease.mailbox !== b.mailbox ||
+            !Number.isSafeInteger(lease.expires) ||
+            lease.expires * 1000 <= now ||
+            lease.expires * 1000 > now + 15000 ||
+            !(await verify(
+              bytes(b.device, 32),
+              bytes(packet.signature, 64),
+              text("mesh-talk-office-presence-v1\n" + packet.lease),
+            ))
+          )
+            return [403, {}];
+          packet = {
+            packet: b.packet,
+            expires: lease.expires,
+            device: b.device,
+          };
+        }
+        payload = hex(await digest(text(b.packet)));
+      } catch {
+        return [400, {}];
+      }
+    } else if (action === "deposit") {
       if (typeof b.event !== "string" || b.event.length > limit - 1024)
         return [400, {}];
       try {
@@ -281,6 +330,38 @@ export class AccountMail extends DurableObject {
           .toArray().length
       )
         return [403, {}];
+      if (packet) {
+        const bridge =
+          sql
+            .exec(
+              "SELECT 1 FROM bridges WHERE device=? AND mailbox=?",
+              b.device,
+              b.mailbox,
+            )
+            .toArray().length > 0;
+        if (bridge !== (action === "presence-bridge")) return [403, {}];
+        for (const [id, v] of this.leases)
+          if (v.expires * 1000 <= Date.now()) this.leases.delete(id);
+        const current = this.leases.get(b.mailbox);
+        if (bridge) {
+          if (!current) return [200, {}];
+          if (
+            packet.lease === current.packet &&
+            packet.result?.expires === current.expires
+          )
+            current.result = packet.result;
+          return [200, { packet: current.packet }];
+        }
+        if (packet.expires * 1000 <= Date.now()) return [403, {}];
+        if (
+          current?.device === packet.device &&
+          current.result?.expires * 1000 > Date.now()
+        )
+          packet.result = current.result;
+        if (!current || current.expires <= packet.expires)
+          this.leases.set(b.mailbox, packet);
+        return [200, packet.result ?? {}];
+      }
       sql.exec("DELETE FROM mail WHERE expires<=?", Date.now());
       if (!wire) {
         const rows = sql

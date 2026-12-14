@@ -115,7 +115,7 @@ export async function verifyOffice(page, origin, tls, listen, native) {
       .getByText("Verified post office at " + office, { exact: true })
       .waitFor();
     assert.equal(await page.locator("#office-guide").isVisible(), false);
-    await page.locator("#use-office").click();
+    await page.locator("#use-backup").click();
     await page
       .locator("#message-text")
       .fill("Offline custody via public office");

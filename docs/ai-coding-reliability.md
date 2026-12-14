@@ -14,6 +14,11 @@ Link to those owners instead of copying their changing contracts here. When code
 and a contract disagree, resolve the intended behavior rather than documenting
 the regression as the new rule.
 
+For compatibility claims, exercise the affected path against an independent
+build of the oldest supported peer. Verify the peer's normal send and reply
+entry points, including retries after lost responses. A same-build fixture
+can silently depend on a new recipient protocol.
+
 ## Verify publication across filesystem and database commits
 
 An attachment card proves the reference was captured. Require independent

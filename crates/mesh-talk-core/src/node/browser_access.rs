@@ -1,5 +1,6 @@
 //! A browser proves possession of its enrolled signing key for each lookup.
 //! Outstanding challenges belong to the lifetime of this gateway listener.
+mod account;
 use super::Node;
 use crate::discovery::Announce;
 use crate::identity::device::{DeviceIdentity, PublicIdentity};
@@ -181,7 +182,7 @@ impl BrowserAccess {
         })
     }
 
-    /// Only current native DM peers. Never export the roster's routes or
+    /// Current DM peers first, then offline accounts with history. Never export routes or
     /// addresses. Release its mutex before looking up privacy proofs.
     pub async fn contacts(
         &self,
@@ -210,6 +211,26 @@ impl BrowserAccess {
             .map(|p| (p.last_seen, p.public.clone(), p.account_id.clone()))
             .collect();
         peers.sort_unstable_by_key(|p| std::cmp::Reverse(p.0));
+        let cached = self.node.cached_routing_peers();
+        let candidates: Vec<_> = cached
+            .iter()
+            .filter_map(|p| p.account_id.clone())
+            .filter(|id| id != &own)
+            .collect();
+        if !candidates.is_empty() {
+            let previous = self.node.contact_history_account_ids(&candidates)?;
+            peers.extend(
+                cached
+                    .into_iter()
+                    .filter(|p| {
+                        !p.post_office
+                            && p.account_id
+                                .as_ref()
+                                .is_some_and(|id| id != &own && previous.contains(id))
+                    })
+                    .map(|p| (p.last_seen, p.public, p.account_id)),
+            );
+        }
         let mut accounts = std::collections::HashSet::new();
         Ok(peers
             .into_iter()

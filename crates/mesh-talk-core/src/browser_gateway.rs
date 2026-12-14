@@ -177,6 +177,37 @@ async fn pull(
     Ok(Json(hex::encode(receipt)))
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AccountCommand {
+    device: PublicIdentity,
+    nonce: [u8; 32],
+    sealed: String,
+    signature: String,
+}
+
+async fn account_command(
+    State(access): State<Arc<BrowserAccess>>,
+    Json(req): Json<AccountCommand>,
+) -> Result<Json<String>, StatusCode> {
+    let mut signature = [0; 64];
+    hex::decode_to_slice(req.signature, &mut signature).map_err(|_| StatusCode::BAD_REQUEST)?;
+    let sealed = hex::decode(req.sealed).map_err(|_| StatusCode::BAD_REQUEST)?;
+    tokio::time::timeout(
+        std::time::Duration::from_secs(12),
+        access.account_command(req.device, req.nonce, sealed, signature),
+    )
+    .await
+    .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
+    .map(Json)
+    .map_err(|e| match e {
+        crate::node::NodeError::RequestConflict => StatusCode::CONFLICT,
+        crate::node::NodeError::UnknownPeer(_) => StatusCode::NOT_FOUND,
+        crate::node::NodeError::Authorization(_) => StatusCode::FORBIDDEN,
+        _ => StatusCode::SERVICE_UNAVAILABLE,
+    })
+}
+
 pub fn router(access: Arc<BrowserAccess>, origin: HeaderValue) -> Router {
     Router::new()
         .route("/v1/enroll", post(enroll))
@@ -185,6 +216,10 @@ pub fn router(access: Arc<BrowserAccess>, origin: HeaderValue) -> Router {
         .route("/v1/contacts", post(contacts))
         .route("/v1/recipient", post(recipient))
         .layer(DefaultBodyLimit::max(2048))
+        .route(
+            "/v1/account-chat",
+            post(account_command).layer(DefaultBodyLimit::max(128 * 1024)),
+        )
         .route(
             "/v1/submit",
             post(submit).layer(DefaultBodyLimit::max(32 * 1024)),

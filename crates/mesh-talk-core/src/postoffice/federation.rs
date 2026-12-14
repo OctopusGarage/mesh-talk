@@ -211,6 +211,37 @@ impl FederationDirectory {
             .sole_import_source(before, through)
     }
 
+    /// Directory-only registration by a certified HTTPS client. Reuse federated
+    /// expiry semantics so a bridge cannot refresh a captured registration.
+    pub fn register_phone(
+        &self,
+        announce: crate::discovery::Announce,
+        expires: u64,
+        target: &str,
+    ) -> Option<FederatedPresence> {
+        let now = unix_now();
+        if expires <= now
+            || expires > now.saturating_add(15)
+            || !announce.valid_presence()
+            || announce.post_office
+            || announce.account_cert.is_none()
+        {
+            return None;
+        }
+        let mut directory = self.0.lock().expect("directory lock not poisoned");
+        directory.import_federated(
+            &[FederatedPresence {
+                announce,
+                expires_at_secs: expires,
+            }],
+            now,
+        );
+        directory
+            .export_federated(Instant::now(), now)
+            .into_iter()
+            .find(|p| p.announce.user_id == target)
+    }
+
     pub fn has_live_presence(&self) -> bool {
         self.0
             .lock()

@@ -109,9 +109,6 @@ export async function verifyNativeOffice({
     } finally {
       clearInterval(poll);
     }
-    const phoneId = (await page.locator("#device-id").innerText()).trim();
-    peer.stdin.write("/verify-peer " + phoneId + "\n");
-    await readMatch(peerLines, /(peer verified for automatic DM recovery)/);
     const url = "http://127.0.0.1:" + http;
     const identity = await (
       await fetch(url + "/v1/identity", {
@@ -141,6 +138,7 @@ export async function verifyNativeOffice({
     await writeFile(
       configFile,
       JSON.stringify({
+        presence: true,
         keyFile: "bridge-key",
         cursorFile: "cursor.json",
         account: grant.account,
@@ -149,12 +147,43 @@ export async function verifyNativeOffice({
         remote: { url: office, key },
       }),
     );
-    const bridge = () =>
-      run(process.execPath, [cli, "bridge", configFile], {
+    // Match the deployed bridge cadence. A busy loop can exhaust the
+    // per-device challenge budget before native discovery completes.
+    let nextRound = 0;
+    const bridge = async () => {
+      const wait = nextRound - Date.now();
+      if (wait > 0) await new Promise((done) => setTimeout(done, wait));
+      nextRound = Date.now() + 6000;
+      await run(process.execPath, [cli, "bridge", configFile], {
         env: { ...process.env, NODE_EXTRA_CA_CERTS: cert },
       });
+    };
+    const phoneId = (await page.locator("#device-id").innerText()).trim();
+    let sawPeer = false;
+    page.on("response", async (r) => {
+      if (
+        r.url() !== office + "/v1/presence" ||
+        r.request().method() !== "POST" ||
+        r.status() !== 200
+      )
+        return;
+      const value = await r.json().catch(() => null);
+      if (
+        value?.peer?.announce?.name === "Recipient" &&
+        value.peer.expires_at_secs > Date.now() / 1000
+      )
+        sawPeer = true;
+    });
     await bridge();
     await readMatch(peerLines, /(Offline custody via public office)/);
+    peer.stdin.write("/peers\n");
+    await readMatch(
+      peerLines,
+      new RegExp("peer (" + phoneId + ") Mesh Talk phone "),
+    );
+    console.log(
+      "Passed phone directory introduction on the ordinary recipient without manual verification.",
+    );
     peer.stdin.write(
       "/account-msg " + account + " Reply through native post office\n",
     );
@@ -167,6 +196,8 @@ export async function verifyNativeOffice({
     });
     await checkRepliesUntil(page, () => federatedReply.isVisible(), bridge);
     assert.equal(await federatedReply.count(), 1);
+    await checkRepliesUntil(page, () => sawPeer, bridge);
+    console.log("Passed native contact presence through the public office.");
     // Pull the destination receipt through the same two offices. The browser
     // retains the queued event until the receipt's immutable binding verifies.
     const received = page
@@ -223,6 +254,15 @@ export async function verifyNativeOffice({
         (await sent.innerText()).includes("Delivered"),
     );
     assert.equal(await reply.count(), 1);
+    await page.locator("#close").click();
+    await page.locator("#refresh").click();
+    const online = page.locator("#subtitle").filter({ hasText: /^Online$/ });
+    await online.waitFor({ timeout: 25000 });
+    await page.locator("#settings").click();
+    await online.waitFor({ state: "detached", timeout: 19000 });
+    console.log(
+      "Passed visible native presence and expiry while renewal is paused.",
+    );
     console.log(
       "Passed direct browser / native post-office two-way delivery with the desktop gateway unavailable.",
     );
