@@ -376,3 +376,107 @@ test("Manage one file from import through sharing, recovery and trash", async ({
   await button("Restore drive").click();
   await expect(file).toBeVisible();
 });
+
+test("Browse group files and manage storage nodes from the file library", async ({
+  page,
+}) => {
+  await enterChat(page);
+  await page.evaluate(() => {
+    const bridge = (
+      window as unknown as {
+        __TAURI_INTERNALS__: {
+          invoke: (
+            cmd: string,
+            args: Record<string, unknown>,
+          ) => Promise<unknown>;
+        };
+      }
+    ).__TAURI_INTERNALS__;
+    const original = bridge.invoke;
+    let pin = "",
+      group = "";
+    bridge.invoke = async (cmd, args) => {
+      if (cmd === "plugin:dialog|open" || cmd === "plugin:dialog|save")
+        return "/fixture/agenda.pdf";
+      if (cmd !== "owner_drive") return original(cmd, args);
+      const action = args.action as {
+        op: string;
+        pin: string;
+        group: string;
+        device: string;
+      };
+      switch (action.op) {
+        case "addStore":
+          pin = action.pin;
+          return {};
+        case "removeStore":
+          if (action.device !== "office") throw Error("Unknown storage node");
+          pin = "";
+          return {};
+        case "list":
+          return {
+            entries: [],
+            stores: pin ? [["office", pin]] : [],
+            bytes: 0,
+          };
+        case "archiveList":
+          return {
+            entries: group
+              ? [
+                  {
+                    id: "agenda",
+                    name: "agenda.pdf",
+                    size: 1024,
+                    revision: 1,
+                    parent: group,
+                  },
+                ]
+              : [],
+            bytes: 1024,
+          };
+        case "archiveImport":
+          group = action.group;
+          return {};
+        case "archiveExport":
+        case "archiveRemove":
+          if (action.group !== group) throw Error("Wrong group");
+          if (action.op === "archiveRemove") group = "";
+          return {};
+        default:
+          throw Error("Unexpected drive operation " + action.op);
+      }
+    };
+  });
+  await page.getByRole("button", { name: "My drive", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  const button = (name: string) =>
+    dialog.getByRole("button", { name, exact: true });
+  await dialog.getByText("Storage nodes", { exact: true }).click();
+  await dialog
+    .getByRole("textbox", { name: "Verified public key@IP:port" })
+    .fill("b".repeat(128) + "@192.0.2.1:47481");
+  await button("Add or update").click();
+  await expect(
+    dialog.locator("details").getByText("192.0.2.1:47481 · office"),
+  ).toBeVisible();
+  await button("Remove").click();
+  await expect(
+    dialog.locator("details").getByText("192.0.2.1:47481 · office"),
+  ).toHaveCount(0);
+  await button("Group files").click();
+  await dialog
+    .getByRole("combobox", { name: "Group", exact: true })
+    .selectOption("chan_team_dddd4444");
+  await button("Publish file to group").click();
+  const file = dialog.getByRole("button", { name: /agenda.pdf/ });
+  await file.click();
+  await button("Export to device").click();
+  await expect(dialog.getByRole("status")).toContainText("/fixture/agenda.pdf");
+  await file.click();
+  await button("Delete forever").click();
+  await button("Cancel").click();
+  await expect(file).toBeVisible();
+  await button("Delete forever").click();
+  await button("Delete forever").click();
+  await expect(file).toHaveCount(0);
+});
