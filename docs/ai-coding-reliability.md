@@ -2858,7 +2858,11 @@ Canonical channel presentation and selected metadata fields have separate bounde
 continuations. The two-full-parent control fixture in
 [channel tests](../crates/mesh-talk-core/src/node/channels.rs) completes field-query
 readiness before measuring quiet replay; one presentation turn cannot certify a
-ready field index. Preserve the measured source and control-work equality checks.
+ready field index. When setup can outlast public presence, keep signed observations
+live while the real owners converge. Stop refreshes before taking the baseline
+and require each expected peer's lease to cover the full observation window.
+The `accept_owner_slow_setup_keeps_presence_until_idle_only` regression exercises
+that boundary. Preserve the measured source and control-work equality checks.
 
 Concurrent actual-tool fixtures must own output directories, not only source
 and temporary data. A second Playwright invocation can otherwise clean a running
