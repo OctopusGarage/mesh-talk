@@ -1792,6 +1792,8 @@ impl Node {
                     });
                     let permits = if watch {
                         self.sessions.watch_outbound().await?
+                    } else if matches!(admission, super::session_pool::AuthenticationAdmission::Receive) {
+                        self.sessions.receive_outbound().await?
                     } else {
                         self.sessions.outbound().await?
                     };

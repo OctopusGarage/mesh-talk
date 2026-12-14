@@ -785,7 +785,8 @@ impl Node {
         Ok(Some(offer))
     }
 
-    pub(super) fn group_mailbox_peers(&self, proofs: &[Announce]) -> Vec<Announce> {
+    pub(super) fn group_mailbox_peers(&self, proofs: &[Announce]) -> (Vec<Announce>, bool) {
+        let mut pending = false;
         let selected = (|| -> Result<Vec<Announce>, LogError> {
             let me = self.identity.public();
             // Capture cheap candidate evidence before inspecting any group.
@@ -808,8 +809,16 @@ impl Node {
                         .into_iter()
                         .filter(|peer| known_devices.contains(&(peer.ed25519_pub, peer.x25519_pub)))
                         .collect::<Vec<_>>();
-                    if !candidates.is_empty() && self.channel_identity_is_current(state)? {
-                        members.extend(candidates);
+                    if candidates.is_empty() {
+                        continue;
+                    }
+                    // The projection owner queues stale authority for repair.
+                    // It cannot grant this group or invalidate unrelated groups.
+                    match self.channel_identity_is_current(state) {
+                        Ok(true) => members.extend(candidates),
+                        Ok(false) => {}
+                        Err(LogError::StaleCursor) => pending = true,
+                        Err(error) => return Err(error),
                     }
                 }
                 members
@@ -822,18 +831,22 @@ impl Node {
                     && let Some(proof) = self
                         .historical_author(&peer.ed25519_pub)
                         .filter(|proof| proof.public() == peer)
-                    && self.group_member(&peer)?
                 {
-                    peers.push(proof);
+                    match self.group_member(&peer) {
+                        Ok(true) => peers.push(proof),
+                        Ok(false) => {}
+                        Err(LogError::StaleCursor) => pending = true,
+                        Err(error) => return Err(error),
+                    }
                 }
             }
             Ok(peers)
         })();
         match selected {
-            Ok(peers) => peers,
+            Ok(peers) => (peers, pending),
             Err(error) => {
                 log::warn!("Group mailbox discovery deferred after storage failure: {error}");
-                Vec::new()
+                (Vec::new(), true)
             }
         }
     }

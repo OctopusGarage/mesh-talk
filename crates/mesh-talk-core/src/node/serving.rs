@@ -2253,6 +2253,11 @@ impl Node {
                     cursor,
                     inventory_limit,
                     manifest.is_some_and(|m| m.size() > crate::postoffice::LARGE_ATTACHMENT_BYTES),
+                    if job.short {
+                        super::session_pool::AuthenticationAdmission::Receive
+                    } else {
+                        super::session_pool::AuthenticationAdmission::Backpressure
+                    },
                 )
                 .await?
             }
@@ -2304,6 +2309,7 @@ impl Node {
         cursor: usize,
         inventory_limit: usize,
         short_custody: bool,
+        admission: super::session_pool::AuthenticationAdmission,
     ) -> Result<AttachmentPullStatus, NodeError> {
         use futures_util::stream::{self, StreamExt};
         if self.local_media_recovery_complete(fc)? {
@@ -2360,6 +2366,7 @@ impl Node {
                             signed_author,
                             (source_count, round),
                             range_required,
+                            admission,
                         ),
                     )
                 })
@@ -2420,9 +2427,15 @@ impl Node {
         signed_author: Option<Author>,
         lane: (u32, &ChunkRound),
         range_required: bool,
+        admission: super::session_pool::AuthenticationAdmission,
     ) {
+        let dial = || async {
+            self.privacy_sync_dial_with_admission(peer.addr, &peer.public, admission)
+                .await
+                .map(|(channel, _)| channel)
+        };
         let (source_count, _) = lane;
-        let Ok(mut channel) = self.privacy_sync_dial(peer.addr, &peer.public).await else {
+        let Ok(mut channel) = dial().await else {
             return;
         };
         if match self.attachment_consent_status(fc) {
@@ -2469,7 +2482,7 @@ impl Node {
                 .is_err()
         {
             drop(channel);
-            let Ok(reconnected) = self.privacy_sync_dial(peer.addr, &peer.public).await else {
+            let Ok(reconnected) = dial().await else {
                 return;
             };
             channel = reconnected;
@@ -2510,8 +2523,7 @@ impl Node {
                 Ok(None) => {}
                 Err(_) => {
                     drop(channel);
-                    let Ok(reconnected) = self.privacy_sync_dial(peer.addr, &peer.public).await
-                    else {
+                    let Ok(reconnected) = dial().await else {
                         return;
                     };
                     channel = reconnected;
@@ -2537,8 +2549,7 @@ impl Node {
                 Err(error) => {
                     log::debug!("signed chunk request deferred: {error}");
                     drop(channel);
-                    let Ok(reconnected) = self.privacy_sync_dial(peer.addr, &peer.public).await
-                    else {
+                    let Ok(reconnected) = dial().await else {
                         return;
                     };
                     channel = reconnected;
@@ -3856,7 +3867,7 @@ impl Node {
             return;
         }
         use futures_util::stream::{self, StreamExt};
-        let peers = self.post_office_drain_peers();
+        let (peers, _) = self.post_office_drain_peers();
         if peers.is_empty() {
             return;
         }
@@ -3871,7 +3882,7 @@ impl Node {
             .await;
     }
 
-    fn post_office_drain_peers(&self) -> Vec<crate::discovery::Announce> {
+    fn post_office_drain_peers(&self) -> (Vec<crate::discovery::Announce>, bool) {
         let proofs = self.historical_peer_proofs();
         let mut peers: Vec<_> = proofs
             .iter()
@@ -3882,10 +3893,11 @@ impl Node {
             })
             .cloned()
             .collect();
-        peers.extend(self.group_mailbox_peers(&proofs));
+        let (groups, pending) = self.group_mailbox_peers(&proofs);
+        peers.extend(groups);
         peers.sort_unstable_by_key(|peer| peer.public().user_id());
         peers.dedup_by_key(|peer| peer.public().user_id());
-        peers
+        (peers, pending)
     }
 
     async fn drain_one_post_office(
@@ -3945,6 +3957,9 @@ impl Node {
                             None,
                         );
                         log::warn!("relay group membership lookup deferred: {error}");
+                        // Preserve local backpressure if authority changed after discovery.
+                        // A later transport failure still supersedes this local result.
+                        exchange_error = Some(super::session::SessionError::Store(error));
                         success = false;
                         continue;
                     }
@@ -3953,9 +3968,14 @@ impl Node {
             let attempt = async {
                 if channel.is_none() {
                     channel = Some(
-                        self.privacy_sync_dial(po.addr, &po.public)
-                            .await
-                            .map_err(super::session::SessionError::Transport)?,
+                        self.privacy_sync_dial_with_admission(
+                            po.addr,
+                            &po.public,
+                            super::session_pool::AuthenticationAdmission::Receive,
+                        )
+                        .await
+                        .map(|(channel, _)| channel)
+                        .map_err(super::session::SessionError::Transport)?,
                     );
                 }
                 if !self.relay_receive_allowed(&po.public) {
@@ -5022,6 +5042,65 @@ mod file_recovery_tests {
         let export = target.path().join("export.bin");
         b.save_file(file, &export).unwrap();
         assert_eq!(std::fs::read(export).unwrap(), payload);
+    }
+
+    #[tokio::test]
+    async fn inline_image_pull_uses_receive_capacity_while_ordinary_dials_are_queued() {
+        use crate::node::{session_pool::MAX_DIRECTION_CONNECTIONS, test_support::node_with_files};
+        let source = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
+        let alice = DeviceIdentity::generate();
+        let bob = DeviceIdentity::generate();
+        let alice_account = Account::generate();
+        let bob_account = Account::generate();
+        let listener = super::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let ap = Announce::new_with_account(
+            &alice,
+            &alice_account,
+            "Alice",
+            listener.local_addr().unwrap().port(),
+        );
+        let bp = Announce::new_with_account(&bob, &bob_account, "Bob", 9);
+        let (a, _, _) = node_with_files(source.path(), alice, alice_account, &bp);
+        let (b, _, _) = node_with_files(target.path(), bob, bob_account, &ap);
+        b.set_post_office_enabled(false);
+        b.set_attachment_global_auto(true).unwrap();
+        b.cached_peer_snapshot_async().await.unwrap();
+        let path = source.path().join("photo.png");
+        let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+        bytes.resize(342 * 1024, 0x53);
+        std::fs::write(&path, &bytes).unwrap();
+        let (id, file) = a
+            .enqueue_file_to_account(&b.account_id(), &path, crate::file::FileKind::Media)
+            .await
+            .unwrap();
+        let offer = a.delivery.lock().unwrap().message(id).unwrap().destinations[0]
+            .event
+            .clone();
+        b.log.lock().unwrap().append_durable(offer.clone()).unwrap();
+        b.process_file_events(offer.conversation_id);
+        assert!(b.files.lock().unwrap().pending_for_test(file));
+        assert!(b.read_media_checked(file).unwrap().is_none());
+        let server = tokio::spawn(a.run_accept_loop(listener));
+        let mut held = (0..MAX_DIRECTION_CONNECTIONS)
+            .map(|_| b.sessions.try_outbound().unwrap())
+            .collect::<Vec<_>>();
+        let mut first = Box::pin(b.sessions.outbound());
+        let mut second = Box::pin(b.sessions.outbound());
+        assert!(futures_util::poll!(&mut first).is_pending());
+        assert!(futures_util::poll!(&mut second).is_pending());
+        // Leave the ordinary head unpolled after its permit is assigned.
+        // The next free socket must serve the actual encrypted download.
+        drop(held.pop().unwrap());
+        drop(held.pop().unwrap());
+        b.pull_pending_files_direct().await;
+        server.abort();
+        let _ = server.await;
+        let received = b.read_media_checked(file).unwrap().expect("image bytes");
+        assert_eq!(received.len(), bytes.len());
+        assert!(received == bytes);
+        drop(first.await.unwrap());
+        drop(second.await.unwrap());
     }
 
     #[tokio::test]

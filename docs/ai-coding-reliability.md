@@ -846,6 +846,15 @@ checkpoint owner and verifies continuation before the deadline expires.
 
 ### Shared budgets and eligibility checks
 
+Carry fairness through the last shared admission queue. The session pool's
+`short_receive_keeps_one_ordinary_turn_ahead_under_tcp_pressure` fills every
+outbound slot, queues competing callers and releases one slot at a time.
+Check cancellation and timeout before reusing the full budget. For independent
+mailbox scopes, keep verified results when another projection is stale and
+withhold quietness until the scan is complete. The group file test
+`mailbox_discovery_keeps_current_groups_when_another_projection_is_stale`
+checks the partial result and membership after repair.
+
 Bound work across owners as well as inside a page. One physical mailbox must not
 be rescanned by every outgoing attachment merely because its export conversation
 differs. The [publication regression](../crates/mesh-talk-core/src/node/group_file_authorization_tests.rs)

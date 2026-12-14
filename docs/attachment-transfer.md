@@ -217,6 +217,16 @@ completion.
 
 ## Source selection and assembly
 
+Group mailbox discovery skips groups whose signed membership projection is
+pending. Current groups still contribute independently verified peers. A
+partial scan cannot install a quiet watch. The ordinary drain deadline revisits
+the missing scopes while the checkpoint owner repairs their projections.
+
+Small encrypted pulls, including reconnects, and mailbox drains share a
+[receive queue](network-design-reference.md#8-resource-budgets-compatibility-and-performance)
+at TCP admission. A fully occupied pool still requires a real connection to
+release its permits.
+
 The durable receive queue rotates pending pages and starts files that fit one
 ordinary storage batch first within the selected page. Two file jobs can run
 concurrently. When both slots are busy with bulk work, a newly queued,

@@ -3,6 +3,13 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Preserve receive progress under connection pressure
+
+Keep the existing socket limits. Share outbound admission fairly between
+[short encrypted pulls and mailbox drains](attachment-transfer.md) and other
+work. Local contention cannot penalize a relay. A pending group projection
+blocks its own authority and prevents a partial watch from declaring quiet.
+
 ## Keep phone capture scoped to one conversation
 
 [Phone capture](help/topics/send-files.md#use-phone-camera) uses two optical
