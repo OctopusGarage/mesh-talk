@@ -127,16 +127,7 @@ fn validate_batch(
     Ok(paths)
 }
 
-#[derive(serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum MediaSource {
-    Media,
-    Mirror,
-    Iphone,
-}
-
 #[tauri::command]
-#[allow(clippy::too_many_arguments)]
 pub(crate) async fn pick_mac_media(
     window: tauri::WebviewWindow,
     session: tauri::State<'_, AppState>,
@@ -145,7 +136,6 @@ pub(crate) async fn pick_mac_media(
     id: String,
     images_only: bool,
     labels: HashMap<String, String>,
-    source: MediaSource,
 ) -> Result<Option<Vec<String>>, CommandError> {
     let mut lock = session.app_lock().subscribe_authorization()?;
     let mut account = session.session().subscribe_changes();
@@ -153,7 +143,7 @@ pub(crate) async fn pick_mac_media(
     let revision = session.app_lock().authorization_revision()?;
     if id.len() != 36
         || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
-        || labels.len() > 27
+        || labels.len() > 25
         || labels.values().any(|s| s.len() > 512)
     {
         return Err(invalid());
@@ -164,7 +154,7 @@ pub(crate) async fn pick_mac_media(
         .await
         .map_err(|_| invalid())??;
     let config = CString::new(
-        serde_json::json!({"source":source,"id":id,"root":dir.path(),"imagesOnly":images_only,"labels":labels})
+        serde_json::json!({"id":id,"root":dir.path(),"imagesOnly":images_only,"labels":labels})
             .to_string(),
     )
     .map_err(|_| invalid())?;

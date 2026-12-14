@@ -684,7 +684,6 @@
     "encryptedHint": "只有對話成員能讀取內容。",
     "plainHint": "僅用於公開資料。網路沿途的第三方和郵局可能看到內容及資料夾內的檔名。",
     "attachDirectory": "附加資料夾",
-    "image": "傳送圖片",
     "emoji": "表情符號",
     "insertEmoji": "插入 {{emoji}}",
     "couldntOpenFile": "無法開啟檔案：{{error}}",
@@ -2228,17 +2227,8 @@
     "send": "傳送語音"
   },
   "cameraCapture": {
-    "phone": {
-      "library": "iPhone 鏡像輸出",
-      "hint": "從手機「照片」拖入，確認後傳送",
-      "open": "使用 iPhone 拍攝",
-      "mac": "開啟 Mac 相機",
-      "missing": "請鎖定 iPhone 並穩定放在附近，開啟接續互通相機、Wi-Fi 和藍牙。",
-      "mirrorFailed": "iPhone 鏡像輸出需要 macOS 15 和附近相容的 iPhone。",
-      "chooseMic": "選擇麥克風",
-      "mic": "找不到相符的 iPhone 麥克風，請選擇其他相機。",
-      "timer": "拍攝倒數"
-    },
+    "shutterTimer": "拍攝倒數",
+    "missingCameraMic": "找不到相符的 iPhone 麥克風，請選擇其他相機。",
     "open": "開啟相機",
     "photo": "照片",
     "video": "影片",
@@ -2272,6 +2262,7 @@
     "picker": {
       "library": "照片圖庫…",
       "local": "瀏覽檔案…",
+      "devicePhoto": "使用 iPhone 或 iPad 拍照",
       "photoFormat": "照片格式",
       "convertPhoto": "將 HEIC 轉為 JPEG",
       "compatible": "將 HEIC 轉為 JPEG，影片轉為 MP4",
@@ -2299,7 +2290,7 @@
       "continuity": "使用 iPhone 相機",
       "external": "一般取景 · 拍攝鏡頭前的畫面"
     },
-    "disconnected": "相機已斷線。重試以使用內置相機，或選擇相片。"
+    "disconnected": "相機已中斷連線。請重新連線後再試，或選擇照片。"
   },
   "groupVoice": {
     "startHint": "發起群組語音，按右鍵查看更多選項",

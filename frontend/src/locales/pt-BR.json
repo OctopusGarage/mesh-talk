@@ -684,7 +684,6 @@
     "encryptedHint": "Só os participantes da conversa podem ler o conteúdo.",
     "plainHint": "Apenas para dados públicos. Observadores da rede e agências postais podem ver o conteúdo e os nomes dos arquivos nas pastas.",
     "attachDirectory": "Anexar uma pasta",
-    "image": "Enviar uma imagem",
     "emoji": "Emoji",
     "insertEmoji": "Inserir {{emoji}}",
     "couldntOpenFile": "Não foi possível abrir o arquivo: {{error}}",
@@ -2228,17 +2227,8 @@
     "send": "Enviar mensagem de voz"
   },
   "cameraCapture": {
-    "phone": {
-      "library": "Espelhamento do iPhone",
-      "hint": "Arraste de Fotos e confirme o envio",
-      "open": "Usar câmera do iPhone",
-      "mac": "Abrir câmera do Mac",
-      "missing": "Bloqueie e apoie o iPhone por perto. Ative a Câmera de Continuidade, o Wi-Fi e o Bluetooth.",
-      "mirrorFailed": "É necessário o macOS 15 e um iPhone compatível por perto.",
-      "chooseMic": "Escolher microfone",
-      "mic": "Nenhum microfone do iPhone associado. Escolha outra câmera.",
-      "timer": "Temporizador"
-    },
+    "shutterTimer": "Temporizador",
+    "missingCameraMic": "Nenhum microfone do iPhone associado. Escolha outra câmera.",
     "open": "Abrir câmera",
     "photo": "Foto",
     "video": "Vídeo",
@@ -2272,6 +2262,7 @@
     "picker": {
       "library": "Fototeca…",
       "local": "Arquivos…",
+      "devicePhoto": "Tirar foto com iPhone ou iPad",
       "photoFormat": "Formato da foto",
       "convertPhoto": "Converter HEIC em JPEG",
       "compatible": "Converter HEIC em JPEG e vídeos em MP4",
@@ -2299,7 +2290,7 @@
       "continuity": "Usar a câmera do iPhone",
       "external": "Visão normal da câmera"
     },
-    "disconnected": "A câmera foi desconectada. Tente novamente para usar a câmera integrada ou escolha uma foto."
+    "disconnected": "Câmera desconectada. Reconecte e tente novamente ou escolha uma foto."
   },
   "groupVoice": {
     "startHint": "Iniciar chamada em grupo · Clique com o botão direito para mais opções",

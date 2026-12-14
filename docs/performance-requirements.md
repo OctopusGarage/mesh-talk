@@ -51,14 +51,6 @@ The hidden native fixture checks 24 locale/layout combinations using mock
 assets. Measure actual library latency, peak memory, cloud retrieval and
 return to idle separately on a signed Mac build.
 
-For iPhone Mirroring accept one drop per sheet. Serialize file reads and
-validate the 24-file, 2 GiB batch before handoff. File promise providers
-control their temporary writes before validation. For iPhone capture use
-one serial session queue on demand. Stop on review, failure or dismissal.
-The hidden fixture checks file URL order and source exclusion. Measure
-provider disk usage, camera start, track release and return to idle on a
-signed Mac with a physical phone separately.
-
 ### Camera recording
 
 Open the camera only from the composer. Request 720p at up to 30 fps for

@@ -4,8 +4,6 @@
 <dict>
     <key>NSDockTilePlugIn</key>
     <string>MeshTalkTile.docktileplugin</string>
-    <key>NSCameraUseContinuityCameraDeviceType</key>
-    <true/>
     <key>NSCameraUsageDescription</key>
     <string>Mesh-Talk needs camera access for video calls and taking photos to send in chats.</string>
     <key>NSMicrophoneUsageDescription</key>

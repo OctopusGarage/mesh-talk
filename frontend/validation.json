@@ -3204,8 +3204,8 @@
         "guide": "docs/help/topics/send-files.md#take-a-photo",
         "invariants": [
           {
-            "name": "Mac-only iPhone actions request separate native sources without a browser, QR pairing or a fallback to another camera.",
-            "reference": "docs/help/topics/send-files.md#capture-with-iphone"
+            "name": "Choosing media never starts a camera or a pairing flow. A disconnected camera waits for explicit retry.",
+            "reference": "docs/help/topics/send-files.md#take-a-photo"
           },
           {
             "name": "Only Record requests audio. Clips stop at 60 seconds, reject more than 48 MiB and remain unavailable for protected messages.",

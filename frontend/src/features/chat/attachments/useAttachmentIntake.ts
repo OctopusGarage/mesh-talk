@@ -3,11 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { TFunction } from "i18next";
-import {
-  isMacOverlay,
-  supportsIPhoneMirroring,
-  supportsIPhoneCamera,
-} from "@/lib/platform";
+import { isMacOverlay } from "@/lib/platform";
 import { chat } from "@/lib/api";
 import type { AttachmentTransferMode } from "@/lib/types";
 import { useAuth } from "@/store/auth";
@@ -215,18 +211,14 @@ export function useAttachmentIntake(
     }
   }
   async function pick(
-    kind: "file" | "directory" | "media" | "iphone" | "mirror",
+    kind: "file" | "directory" | "media",
     transferMode?: AttachmentTransferMode,
   ) {
     const current = capture();
     const policy = { ...snapshot(), transferMode };
     if (!current()) return;
     try {
-      if (
-        (kind === "media" && isMacOverlay()) ||
-        kind === "iphone" ||
-        kind === "mirror"
-      ) {
+      if (kind === "media" && isMacOverlay()) {
         const owner = useAuth.getState().user?.id;
         if (!owner || picker.current) return;
         const id = crypto.randomUUID();
@@ -235,102 +227,54 @@ export function useAttachmentIntake(
         try {
           const root = document.documentElement;
           const theme = getComputedStyle(root);
-          const appearance = root.classList.contains("dark") ? "dark" : "light";
-          const labels: Record<string, string> =
-            kind === "iphone"
-              ? {
-                  appearance,
-                  title: t("cameraCapture.phone.open"),
-                  cancel: t("common.cancel"),
-                  send: t("composer.send"),
-                  mic: t("cameraCapture.phone.chooseMic"),
-                  missing: t("cameraCapture.phone.missing"),
-                  micDenied: t("cameraCapture.micDenied"),
-                  ...Object.fromEntries(
-                    [
-                      "starting",
-                      "title",
-                      "record",
-                      "stop",
-                      "retake",
-                      "denied",
-                      "recordFailed",
-                      "tooLarge",
-                      "captureFailed",
-                      "preparing",
-                      "videoHint",
-                    ].map((key) => [
-                      key === "title" ? "shutter" : key,
-                      t("cameraCapture." + key),
-                    ]),
-                  ),
-                }
-              : {
-                  options: t(
-                    policy.protection
-                      ? "cameraCapture.picker.photoFormat"
-                      : "cameraCapture.picker.options",
-                  ),
-                  compatible: t(
-                    policy.protection
-                      ? "cameraCapture.picker.convertPhoto"
-                      : "cameraCapture.picker.compatible",
-                  ),
-                  phone: t("cameraCapture.phone.library"),
-                  mirrorHint: t("cameraCapture.phone.hint"),
-                  camera: t("cameraCapture.open"),
-                  appearance,
-                  surface: theme.getPropertyValue("--popover").trim(),
-                  accent: theme.getPropertyValue("--primary").trim(),
-                  ink: theme.getPropertyValue("--primary-foreground").trim(),
-                  title: t(
-                    policy.protection
-                      ? "cameraCapture.choosePhoto"
-                      : "cameraCapture.chooseMedia",
-                  ),
-                  cancel: t("common.cancel"),
-                  send: t("composer.send"),
-                  remove: t("common.remove"),
-                  ...Object.fromEntries(
-                    [
-                      "library",
-                      "recent",
-                      "single",
-                      "clearHint",
-                      "loading",
-                      "restricted",
-                      "empty",
-                      "cloud",
-                      "local",
-                      "motion",
-                      "all",
-                      "photos",
-                      "videos",
-                      "importing",
-                    ].map((k) => [k, t(`cameraCapture.picker.${k}`)]),
-                  ),
-                };
-          paths = await chat.pickMacMedia(
-            owner,
-            id,
-            !!policy.protection,
-            labels,
-            kind,
-          );
-        } catch {
-          throw new Error(
-            t(
-              kind === "iphone"
-                ? "cameraCapture.phone.missing"
-                : kind === "mirror"
-                  ? "cameraCapture.phone.mirrorFailed"
-                  : "cameraCapture.picker.failed",
+          paths = await chat.pickMacMedia(owner, id, !!policy.protection, {
+            camera: t("cameraCapture.picker.devicePhoto"),
+            options: t(
+              policy.protection
+                ? "cameraCapture.picker.photoFormat"
+                : "cameraCapture.picker.options",
             ),
-          );
+            compatible: t(
+              policy.protection
+                ? "cameraCapture.picker.convertPhoto"
+                : "cameraCapture.picker.compatible",
+            ),
+            appearance: root.classList.contains("dark") ? "dark" : "light",
+            surface: theme.getPropertyValue("--popover").trim(),
+            accent: theme.getPropertyValue("--primary").trim(),
+            ink: theme.getPropertyValue("--primary-foreground").trim(),
+            title: t(
+              policy.protection
+                ? "cameraCapture.choosePhoto"
+                : "cameraCapture.chooseMedia",
+            ),
+            cancel: t("common.cancel"),
+            send: t("composer.send"),
+            remove: t("common.remove"),
+            ...Object.fromEntries(
+              [
+                "library",
+                "recent",
+                "single",
+                "clearHint",
+                "loading",
+                "restricted",
+                "empty",
+                "cloud",
+                "local",
+                "motion",
+                "all",
+                "photos",
+                "videos",
+                "importing",
+              ].map((k) => [k, t(`cameraCapture.picker.${k}`)]),
+            ),
+          });
+        } catch {
+          throw new Error(t("cameraCapture.picker.failed"));
         } finally {
           if (picker.current === id) picker.current = null;
         }
-        if (kind !== "media" && paths === null) return;
         // null chooses the ordinary local dialog. An empty batch is cancellation.
         if (paths !== null) {
           let next = 0;
@@ -626,10 +570,6 @@ export function useAttachmentIntake(
         return false;
       }
     },
-    openPhoneLibrary: supportsIPhoneMirroring()
-      ? () => pick("mirror")
-      : undefined,
-    openPhoneCamera: supportsIPhoneCamera() ? () => pick("iphone") : undefined,
     cameraOpen: !!camera?.current(),
     cameraVideoAllowed: !!camera && !camera.policy.protection,
     openCamera: () => {

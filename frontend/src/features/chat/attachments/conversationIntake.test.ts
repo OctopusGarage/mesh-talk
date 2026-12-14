@@ -1923,10 +1923,11 @@ it("hands the Mac photo batch to the media pipeline in order without reopening F
   const labels = native.invoke.mock.calls.find(
     ([command]) => command === "pick_mac_media",
   )![1].labels;
-  expect(Object.keys(labels).length).toBeLessThanOrEqual(27);
+  expect(Object.keys(labels).length).toBeLessThanOrEqual(25);
   expect(labels.clearHint).toBe(i18n.t("cameraCapture.picker.clearHint"));
   expect(labels.recent).toBe(i18n.t("cameraCapture.picker.recent"));
-  expect(labels.phone).toBe(i18n.t("cameraCapture.phone.library"));
+  expect(labels.camera).toBe(i18n.t("cameraCapture.picker.devicePhoto"));
+  expect(labels).not.toHaveProperty("phone");
   expect(labels).not.toHaveProperty("connect");
   expect(native.open).not.toHaveBeenCalled();
   expect(
@@ -2034,33 +2035,4 @@ it("never opens a local picker for a retired Mac selection", async () => {
   });
   expect(native.open).not.toHaveBeenCalled();
   expect(useChat.getState().sendFile).not.toHaveBeenCalled();
-});
-
-it.each(["mirror", "iphone"] as const)(
-  "opens only the explicit Mac %s source without fallback",
-  async (source) => {
-    macPicker(Promise.resolve(null));
-    await act(async () => root.render(createElement(ConversationView)));
-    const action =
-      source === "mirror" ? composer.onPhoneLibrary : composer.onPhoneCamera;
-    expect(action).toBeTypeOf("function");
-    await act(async () => {
-      await action!();
-    });
-    expect(native.invoke).toHaveBeenCalledWith(
-      "pick_mac_media",
-      expect.objectContaining({ source, owner: "owner" }),
-    );
-    expect(native.open).not.toHaveBeenCalled();
-    expect(useChat.getState().sendFile).not.toHaveBeenCalled();
-  },
-);
-
-it("hides unsupported native actions without opening a device", async () => {
-  macPicker(Promise.resolve([]));
-  vi.stubGlobal("__MESH_TALK_IPHONE_MIRROR__", false);
-  vi.stubGlobal("__MESH_TALK_IPHONE_CAMERA__", false);
-  await act(async () => root.render(createElement(ConversationView)));
-  expect(composer.onPhoneLibrary).toBeUndefined();
-  expect(composer.onPhoneCamera).toBeUndefined();
 });

@@ -684,7 +684,6 @@
     "encryptedHint": "会話の参加者だけが内容を読めます。",
     "plainHint": "公開データ専用です。通信経路上の第三者や郵便局に内容やフォルダ内のファイル名が見える場合があります。",
     "attachDirectory": "フォルダーを添付",
-    "image": "画像を送信",
     "emoji": "絵文字",
     "insertEmoji": "{{emoji}} を挿入",
     "couldntOpenFile": "ファイルを開けませんでした：{{error}}",
@@ -2228,17 +2227,8 @@
     "send": "音声メッセージを送信"
   },
   "cameraCapture": {
-    "phone": {
-      "library": "iPhone ミラーリング",
-      "hint": "「写真」からドラッグして確認後に送信",
-      "open": "iPhone で撮影",
-      "mac": "Mac のカメラを開く",
-      "missing": "iPhone をロックして近くに固定し、連係カメラ、Wi-Fi、Bluetooth をオンにしてください。",
-      "mirrorFailed": "macOS 15 と近くにある対応 iPhone が必要です。",
-      "chooseMic": "マイクを選択",
-      "mic": "対応するマイクがありません。別のカメラを選択してください。",
-      "timer": "撮影タイマー"
-    },
+    "shutterTimer": "撮影タイマー",
+    "missingCameraMic": "対応するマイクがありません。別のカメラを選択してください。",
     "open": "カメラを開く",
     "photo": "写真",
     "video": "動画",
@@ -2272,6 +2262,7 @@
     "picker": {
       "library": "写真ライブラリ…",
       "local": "ファイル…",
+      "devicePhoto": "iPhone または iPad で写真を撮る",
       "photoFormat": "写真の形式",
       "convertPhoto": "HEICをJPEGに変換",
       "compatible": "HEICをJPEGに、動画をMP4に変換",
@@ -2299,7 +2290,7 @@
       "continuity": "iPhone のカメラを使用",
       "external": "通常のカメラ映像"
     },
-    "disconnected": "カメラが切断されました。内蔵カメラを使用するには再試行するか、写真を選択してください。"
+    "disconnected": "カメラが切断されました。再接続して再試行するか、写真を選んでください。"
   },
   "groupVoice": {
     "startHint": "グループ音声通話を開始（右クリックでその他のオプション）",
