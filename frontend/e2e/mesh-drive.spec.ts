@@ -186,7 +186,7 @@ test("Drive isolates library listings and resumes a local object from its receip
     contentType: "image/png",
   });
   await expect(dialog.getByText("Until revoked")).toBeVisible();
-  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await dialog.getByRole("button", { name: "Done" }).click();
   await page.keyboard.press("Escape");
   await drive.click();
   await dialog.getByRole("button", { name: "My shares", exact: true }).click();
@@ -196,7 +196,7 @@ test("Drive isolates library listings and resumes a local object from its receip
   await expect(
     dialog.getByText("No shares or storage replicas on this page."),
   ).toBeVisible();
-  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await dialog.getByRole("button", { name: "Done" }).click();
   await dialog.getByRole("button", { name: "Files", exact: true }).click();
   await dialog.getByRole("button", { name: /private.pdf/ }).click();
   await more.focus();
@@ -341,7 +341,7 @@ test("Manage one file from import through sharing, recovery and trash", async ({
   await expect(
     dialog.getByText(/Temporary link.*carol.*Single use/i),
   ).toBeVisible();
-  await button("Cancel").click();
+  await button("Done").click();
   await button("Export to device").click();
   await expect(dialog.getByRole("status")).toContainText("/fixture/export.pdf");
   await file.click();

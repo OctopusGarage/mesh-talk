@@ -44,7 +44,8 @@ const initial = useChat.getState();
 const owner = "profile";
 const host = document.createElement("div");
 let root: ReturnType<typeof createRoot>;
-const key = (name: string) => i18n.t("meshDrive." + name);
+const key = (name: string) =>
+  i18n.t(name === "done" ? "common.done" : "meshDrive." + name);
 
 function button(name: string) {
   const buttons = Array.from(document.querySelectorAll("button"));
@@ -328,7 +329,7 @@ it("grants reachable readers indefinite access and shows the grant in My shares"
     expires: Number.MAX_SAFE_INTEGER,
   });
   expect(document.querySelector('span[title="public:reachable"]')).toBeTruthy();
-  await click("cancel");
+  await click("done");
   await click("myShares");
   local("sharedList", { offset: 0 });
   await pick();
@@ -449,7 +450,7 @@ it.each(["access", "versions"])(
     expect(document.querySelector('[role="alert"]')?.textContent).toContain(
       "gone",
     );
-    await click("cancel");
+    await click(editor === "access" ? "done" : "cancel");
     expect(document.querySelector('[role="alert"]')).toBeNull();
     expect(button(editor)).toBeTruthy();
   },
@@ -638,7 +639,7 @@ it.each(["access", "versions"])(
     await pick();
     bridge.invoke.mockReturnValueOnce(pending);
     await click(editor);
-    await click("cancel");
+    await click(editor === "access" ? "done" : "cancel");
     await click(editor);
     await act(async () => finish({ entries: [], access: [] }));
     expect(document.body.textContent).toContain(

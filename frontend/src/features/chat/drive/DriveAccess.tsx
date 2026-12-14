@@ -114,7 +114,7 @@ export function DriveAccess({
               className="flex items-center gap-3 py-3"
               key={(office ? "office" : "grant") + recipient}
             >
-              <span className="min-w-0 flex-1 break-all" title={recipient}>
+              <span className="min-w-0 flex-1 break-words" title={recipient}>
                 {office ? "📮 " : ""}
                 {kind === "public"
                   ? label
@@ -163,7 +163,7 @@ export function DriveAccess({
           </Button>
         )}
         <Button size="sm" variant="ghost" onClick={onClose}>
-          {t("meshDrive.cancel")}
+          {t("common.done")}
         </Button>
       </div>
     </section>
