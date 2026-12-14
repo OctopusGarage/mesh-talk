@@ -82,25 +82,32 @@ export function DriveAccess({
         {page?.access?.map(([recipient, expires]) => {
           const office = expires === null;
           const [kind, scope] = recipient.split(":");
-          const label = ["link", "once", "used"].includes(kind)
-            ? [
-                t("meshDrive.createLink"),
-                scope === "*"
-                  ? t("meshDrive.bearer")
-                  : (targets.find((x) => x.id === "account/" + scope)?.label ??
-                    scope),
-                kind === "used"
-                  ? t("meshDrive.used")
-                  : kind === "once"
-                    ? t("meshDrive.once")
-                    : "",
-              ]
-                .filter(Boolean)
-                .join(" · ")
-            : office
-              ? peers.find((p) => p.post_office && p.user_id === recipient)
-                  ?.name
-              : targets.find((x) => x.id.endsWith("/" + recipient))?.label;
+          const label =
+            kind === "public"
+              ? t(
+                  scope === "lan"
+                    ? "meshDrive.publicLan"
+                    : "meshDrive.publicReachable",
+                )
+              : ["link", "once", "used"].includes(kind)
+                ? [
+                    t("meshDrive.createLink"),
+                    scope === "*"
+                      ? t("meshDrive.bearer")
+                      : (targets.find((x) => x.id === "account/" + scope)
+                          ?.label ?? scope),
+                    kind === "used"
+                      ? t("meshDrive.used")
+                      : kind === "once"
+                        ? t("meshDrive.once")
+                        : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")
+                : office
+                  ? peers.find((p) => p.post_office && p.user_id === recipient)
+                      ?.name
+                  : targets.find((x) => x.id.endsWith("/" + recipient))?.label;
           return (
             <div
               className="flex items-center gap-2 py-1"
@@ -108,8 +115,14 @@ export function DriveAccess({
             >
               <span className="min-w-0 flex-1 break-all" title={recipient}>
                 {office ? "📮 " : ""}
-                {label ? label + " · " + recipient.slice(-6) : recipient}{" "}
-                {expires !== null && new Date(expires).toLocaleString()}
+                {kind === "public"
+                  ? label
+                  : label
+                    ? label + " · " + recipient.slice(-6)
+                    : recipient}{" "}
+                {expires === Number.MAX_SAFE_INTEGER
+                  ? t("meshDrive.untilRevoked")
+                  : expires !== null && new Date(expires).toLocaleString()}
               </span>
               {(!office || trash) && (
                 <Button

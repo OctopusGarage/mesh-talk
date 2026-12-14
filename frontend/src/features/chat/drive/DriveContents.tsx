@@ -20,8 +20,6 @@ import {
   Search,
   FilePlus2,
   FolderPlus,
-  ChevronDown,
-  SlidersHorizontal,
   Ellipsis,
   Trash2,
   Users,
@@ -90,6 +88,7 @@ export default function Contents({
   const [pin, setPin] = useState("");
   const [linkMode, setLinkMode] = useState<"create" | "open">();
   const [backup, setBackup] = useState(false);
+  const [myShares, setMyShares] = useState(false);
   const [archive, setArchive] = useState(false);
   const [group, setGroup] = useState("");
   const [remote, setRemote] = useState("");
@@ -135,14 +134,23 @@ export default function Contents({
           owner,
           action: archive
             ? { op: "archiveList", group, offset }
-            : { op: "list", parent, query, trash, offset },
+            : myShares
+              ? { op: "sharedList", offset }
+              : { op: "list", parent, query, trash, offset },
         })
     )
       .then((result) => {
         if (!active) return;
         setPage(result);
         if (!remote && !archive) setStores(result.stores ?? []);
-        if (remote || archive || trash || !result.protection?.length) return;
+        if (
+          remote ||
+          archive ||
+          myShares ||
+          trash ||
+          !result.protection?.length
+        )
+          return;
         const jobs = placement.batch(
           result.entries,
           new Map(result.protection),
@@ -191,6 +199,7 @@ export default function Contents({
       cancelWaiting?.();
     };
   }, [
+    myShares,
     placement,
     owner,
     parent,
@@ -215,6 +224,7 @@ export default function Contents({
   };
   const visit = (next: Entry[], bin = false, term = "") => {
     reset();
+    setMyShares(false);
     setRemote("");
     setGroup("");
     setArchive(false);
@@ -358,7 +368,10 @@ export default function Contents({
             name: value,
             path,
             account: value.split("/")[1],
-            expires: Date.now() + days * 86400000,
+            expires:
+              days === 0
+                ? Number.MAX_SAFE_INTEGER
+                : Date.now() + days * 86400000,
           },
         });
       if (!mounted.current) return;
@@ -368,9 +381,14 @@ export default function Contents({
       if (op === "grant")
         notify(
           t("meshDrive.grantDone", {
-            recipient:
-              targets.find((target) => target.id === value)?.label ??
-              value.split("/")[1],
+            recipient: value.startsWith("public/")
+              ? t(
+                  value.endsWith(":lan")
+                    ? "meshDrive.publicLan"
+                    : "meshDrive.publicReachable",
+                )
+              : (targets.find((target) => target.id === value)?.label ??
+                value.split("/")[1]),
           }),
         );
       else if (op === "import" && !archive) notify(t("meshDrive.importDone"));
@@ -459,18 +477,20 @@ export default function Contents({
         <DialogDescription className="break-words">
           {choosingRecipient
             ? selected?.name
-            : remote
-              ? t("meshDrive.incoming")
-              : archive
-                ? t("meshDrive.archive")
-                : trash
-                  ? t("meshDrive.bin")
-                  : [
-                      t("meshDrive.local"),
-                      page && humanSize(page.bytes).replace(/ /g, "\u00a0"),
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
+            : myShares
+              ? t("meshDrive.myShares")
+              : remote
+                ? t("meshDrive.incoming")
+                : archive
+                  ? t("meshDrive.archive")
+                  : trash
+                    ? t("meshDrive.bin")
+                    : [
+                        t("meshDrive.local"),
+                        page && humanSize(page.bytes).replace(/ /g, "\u00a0"),
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
         </DialogDescription>
       </DialogHeader>
       <div className="min-h-0 overflow-y-auto overscroll-contain px-4 py-3 sm:px-5">
@@ -505,13 +525,33 @@ export default function Contents({
           <div className="flex flex-wrap items-center gap-1 border-b pb-3">
             <Button
               size="sm"
-              aria-current={!trash && !remote && !archive ? "page" : undefined}
-              variant={!trash && !remote && !archive ? "secondary" : "ghost"}
+              aria-current={
+                !myShares && !trash && !remote && !archive ? "page" : undefined
+              }
+              variant={
+                !myShares && !trash && !remote && !archive
+                  ? "secondary"
+                  : "ghost"
+              }
               onClick={() => visit([])}
             >
               <Folder />
               {t("meshDrive.files")}
             </Button>
+            {!moving && (
+              <Button
+                size="sm"
+                variant={myShares ? "secondary" : "ghost"}
+                aria-current={myShares ? "page" : undefined}
+                onClick={() => {
+                  visit([]);
+                  setMyShares(true);
+                }}
+              >
+                <UsersRound />
+                {t("meshDrive.myShares")}
+              </Button>
+            )}
             {!moving && (
               <Button
                 size="sm"
@@ -561,8 +601,7 @@ export default function Contents({
                       (ownAccount &&
                         p.account_id === ownAccount &&
                         p.user_id !== ownDevice) ||
-                      (p.account_id &&
-                        accounts.some((a) => a.account_id === p.account_id)),
+                      (p.account_id && p.account_id !== ownAccount),
                   )
                   .map((p) => (
                     <option
@@ -591,7 +630,7 @@ export default function Contents({
                 {t("meshDrive.publish")}
               </Button>
             )}
-            {!remote && !trash && !query && !archive && (
+            {!myShares && !remote && !trash && !query && !archive && (
               <>
                 <Button
                   size="sm"
@@ -614,7 +653,7 @@ export default function Contents({
                 </Button>
               </>
             )}
-            {!remote && !archive && (
+            {!myShares && !remote && !archive && (
               <form
                 className="flex w-full min-w-0 items-center rounded-md border bg-background focus-within:ring-1 focus-within:ring-ring sm:ml-auto sm:w-48"
                 onSubmit={(e) => {
@@ -787,7 +826,8 @@ export default function Contents({
                   : t(
                       !page
                         ? "meshDrive.loading"
-                        : !remote &&
+                        : !myShares &&
+                            !remote &&
                             !archive &&
                             !trash &&
                             !query &&
@@ -893,6 +933,11 @@ export default function Contents({
                     </Button>
                   ) : (
                     <>
+                      {myShares && (
+                        <Button size="sm" onClick={() => begin("access")}>
+                          {t("meshDrive.access")}
+                        </Button>
+                      )}
                       <Button size="sm" onClick={() => begin("send")}>
                         <Send />
                         {t("meshDrive.send")}
@@ -922,7 +967,8 @@ export default function Contents({
                     </summary>
                     <div className="mt-2 grid grid-cols-1 gap-1 rounded-lg border bg-muted/20 p-2 sm:grid-cols-2 [&_button]:h-auto [&_button]:min-h-8 [&_button]:justify-start [&_button]:whitespace-normal [&_button]:text-start">
                       {" "}
-                      {!remote &&
+                      {!myShares &&
+                        !remote &&
                         !archive &&
                         (selected.shared || selected.replicas > 0) && (
                           <Button
@@ -1111,6 +1157,16 @@ export default function Contents({
                     onChange={(e) => setValue(e.target.value)}
                   >
                     <option value="">{t("meshDrive.choose")}</option>
+                    {editor === "grant" && (
+                      <>
+                        <option value="public/public:lan">
+                          {t("meshDrive.publicLan")}
+                        </option>
+                        <option value="public/public:reachable">
+                          {t("meshDrive.publicReachable")}
+                        </option>
+                      </>
+                    )}
                     {targets
                       .filter((a) =>
                         editor === "send"
@@ -1147,6 +1203,7 @@ export default function Contents({
                     value={days}
                     onChange={(e) => setDays(Number(e.target.value))}
                   >
+                    <option value={0}>{t("meshDrive.untilRevoked")}</option>
                     {[1, 7, 30, 90, 365].map((n) => (
                       <option key={n} value={n}>
                         {new Intl.NumberFormat(i18n.language, {
@@ -1178,83 +1235,71 @@ export default function Contents({
             </form>
           )}
           {!choosingRecipient && !moving && !remote && !archive && (
-            <details className="border-t pt-2">
-              <summary className="flex w-fit cursor-pointer list-none items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring">
-                <SlidersHorizontal size={15} />
-                {t("meshDrive.tools")}
-                <ChevronDown size={14} />
-              </summary>
-              <div className="grid gap-2 px-2 py-2">
-                <div className="flex flex-wrap gap-2">
-                  {" "}
-                  {!moving && !remote && !archive && !trash && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => setBackup(true)}
-                    >
-                      {t("meshDrive.backupMenu")}
-                    </Button>
-                  )}
-                  {!moving && !remote && !archive && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => setLinkMode("open")}
-                    >
-                      {t("meshDrive.openLink")}
-                    </Button>
-                  )}
-                </div>{" "}
-                {!remote && !archive && !moving && (
-                  <fieldset
-                    disabled={!!placing || !!uploading}
-                    className="min-w-0"
+            <div className="grid gap-2 border-t pt-2">
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setLinkMode("open")}
+                >
+                  {t("meshDrive.openLink")}
+                </Button>
+                {!trash && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setBackup(true)}
                   >
-                    <details className="text-sm">
-                      <summary className="cursor-pointer">
-                        {t("meshDrive.stores")}
-                      </summary>
-                      <form
-                        className="flex gap-2 my-2"
-                        onSubmit={(e) => {
-                          e.preventDefault();
-                          void run("addStore");
-                        }}
-                      >
-                        <Input
-                          required
-                          maxLength={200}
-                          aria-label={t("meshDrive.storeAddress")}
-                          placeholder={t("meshDrive.storeAddress")}
-                          value={pin}
-                          onChange={(e) => setPin(e.target.value)}
-                        />
-                        <Button type="submit" size="sm">
-                          {t("meshDrive.addStore")}
-                        </Button>
-                      </form>
-                      {stores.map(([id, address]) => (
-                        <div className="flex items-center gap-2" key={id}>
-                          <span className="break-all">
-                            {address.split("@")[1]} · {id}
-                          </span>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() =>
-                              void run("removeStore", undefined, id)
-                            }
-                          >
-                            {t("meshDrive.removeStore")}
-                          </Button>
-                        </div>
-                      ))}
-                    </details>
-                  </fieldset>
+                    {t("meshDrive.backupMenu")}
+                  </Button>
                 )}
               </div>
-            </details>
+              {!remote && !archive && !moving && (
+                <fieldset
+                  disabled={!!placing || !!uploading}
+                  className="min-w-0"
+                >
+                  <details className="text-sm">
+                    <summary className="cursor-pointer">
+                      {t("meshDrive.stores")}
+                    </summary>
+                    <form
+                      className="flex gap-2 my-2"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void run("addStore");
+                      }}
+                    >
+                      <Input
+                        required
+                        maxLength={200}
+                        aria-label={t("meshDrive.storeAddress")}
+                        placeholder={t("meshDrive.storeAddress")}
+                        value={pin}
+                        onChange={(e) => setPin(e.target.value)}
+                      />
+                      <Button type="submit" size="sm">
+                        {t("meshDrive.addStore")}
+                      </Button>
+                    </form>
+                    {stores.map(([id, address]) => (
+                      <div className="flex items-center gap-2" key={id}>
+                        <span className="break-all">
+                          {address.split("@")[1]} · {id}
+                        </span>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => void run("removeStore", undefined, id)}
+                        >
+                          {t("meshDrive.removeStore")}
+                        </Button>
+                      </div>
+                    ))}
+                  </details>
+                </fieldset>
+              )}
+            </div>
           )}
         </fieldset>
       </div>

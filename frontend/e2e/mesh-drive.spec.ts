@@ -99,9 +99,6 @@ test("Drive isolates library listings and resumes a local object from its receip
   );
   await search.click({ trial: true });
   const stores = dialog.getByText("Storage nodes", { exact: true });
-  const tools = dialog.locator("summary").filter({ hasText: "Drive tools" });
-  await tools.focus();
-  await page.keyboard.press("Enter");
   await stores.click();
   await expect(
     dialog.getByRole("textbox", { name: "Verified public key@IP:port" }),
@@ -134,17 +131,20 @@ test("Drive isolates library listings and resumes a local object from its receip
     name: "Grant online access",
   });
   await expect(recipient).toBeFocused();
-  await recipient.selectOption({ index: 1 });
+  await recipient.selectOption("public/public:reachable");
+  await dialog
+    .getByRole("combobox", { name: "Access duration" })
+    .selectOption("0");
   await grant.click();
   await expect(
-    dialog.getByRole("status").filter({ hasText: "under Shared with me" }),
+    dialog.getByRole("status").filter({ hasText: "Open Network shares" }),
   ).toBeVisible();
   await dialog.getByText("private.pdf").click();
   await more.focus();
   await page.keyboard.press("Enter");
   await dialog.getByRole("button", { name: "Resume from replicas" }).click();
   await expect(dialog.getByText("repaired.pdf")).toBeVisible();
-  const source = dialog.getByRole("combobox", { name: /Shared with me/ });
+  const source = dialog.getByRole("combobox", { name: /Network shares/ });
   await source.selectOption("office/" + "a".repeat(32));
   await expect(dialog.getByText("catalog.pdf")).toBeVisible();
   await expect(dialog.getByText("repaired.pdf")).toHaveCount(0);

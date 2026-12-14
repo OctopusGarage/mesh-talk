@@ -86,14 +86,24 @@ impl ForumLink {
     }
 
     pub(super) fn authorized(&self, node: &Node, serving: bool) -> bool {
-        if (serving && self.sharing_epoch != node.forum_catalog.sharing_epoch())
+        if serving && self.sharing_epoch != node.forum_catalog.sharing_epoch() {
+            return false;
+        }
+
+        let scope = match node.forum_effective_scope(serving) {
+            ForumSharingScope::AllEligible if !self.v2 => ForumSharingScope::Lan,
+            scope => scope,
+        };
+        self.permits_scope(node, scope)
+    }
+
+    pub(super) fn permits_scope(&self, node: &Node, scope: ForumSharingScope) -> bool {
+        if !node.forum_host_available()
             || *node.network_changes.borrow() != self.generation
-            || !node.forum_host_available()
             || node.runtime_work.is_closed()
         {
             return false;
         }
-
         let Some(account) = self.announce.account_id() else {
             return false;
         };
@@ -102,10 +112,6 @@ impl ForumLink {
         }
         let mut listener = self.remote;
         listener.set_port(self.announce.tcp_port);
-        let scope = match node.forum_effective_scope(serving) {
-            ForumSharingScope::AllEligible if !self.v2 => ForumSharingScope::Lan,
-            scope => scope,
-        };
         node.forum_socket_eligible(
             self.local,
             listener,

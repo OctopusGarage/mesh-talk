@@ -73,9 +73,17 @@ reclamation. The personal byte count includes trash and historical bodies.
 
 **Send to chat** queues an ordinary independent encrypted chat attachment.
 It follows [attachment delivery](attachment-transfer.md) and cannot be
-withdrawn by changing drive permissions. **Grant online access** gives a
-contact account or current account group access to a file on this device for 1, 7, 30, 90 or 365 days. The default is 7 days.
-Choose a source device in **Shared with me**. Its owner must be online.
+withdrawn by changing drive permissions. **Grant online access** lets the owner choose one account, a current group,
+any discoverable reader on the physical LAN, or readers on all permitted reachable networks.
+Choose 1, 7, 30, 90 or 365 days (default 7), or **Until revoked**. A new public scope
+replaces the previous public scope for that file. Other grants remain independent.
+In **Network shares**, choose an online device to request a page of files. The
+device can appear before it has shared any files. Discovery advertises devices;
+file names and content are requested over the authenticated drive connection.
+A routed discovery observation alone cannot satisfy a physical-LAN grant.
+**My shares** lists active grants across folders. Choose a file and open
+**Access and replicas** to revoke individual grants. Access without an expiry
+still requires the publishing device to be reachable and unlocked.
 On a contact device, select a group to restrict the list to that group's grants.
 **Save to My drive** imports an independent copy into your root folder.
 A conflicting name leaves the existing item intact. A save from a share,
@@ -98,7 +106,7 @@ Interrupted direct downloads must be restarted.
 
 In **Group files**, select a current account group and publish a regular
 file. Each participating host owns a separate encrypted copy for the group.
-In **Shared with me**, choose the online contributor and filter by group.
+In **Network shares**, choose the online contributor and filter by group.
 **Keep a copy for this group** downloads, verifies and republishes a new copy
 on your own device. Once that finishes, other members can retrieve the file
 from your device while the contributor is offline. Each transfer needs a

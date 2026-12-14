@@ -132,6 +132,8 @@ beforeEach(async () => {
           more: !action.offset,
           stores,
         };
+      case "sharedList":
+        return { entries: [file], bytes: 42 };
       case "archiveList":
         return { entries: [{ ...file, parent: group }], bytes: 42 };
       case "generateKey":
@@ -152,6 +154,7 @@ beforeEach(async () => {
                 ["used:bob:id", 345],
                 ["link:unknown:id", 456],
                 ["relay", null],
+                ["public:reachable", Number.MAX_SAFE_INTEGER],
               ],
               more: true,
             };
@@ -298,6 +301,31 @@ it("sends an independent group copy and never offers the local account as a reci
   await change("grant", "group/" + group);
   await click("grant");
   local("grant", { ...ref, name: "group/" + group, account: group });
+});
+it("grants reachable readers indefinite access and shows the grant in My shares", async () => {
+  await pick();
+  await click("grant");
+  await change("grant", "public/public:reachable");
+  await change("duration", "0");
+  await click("grant");
+  local("grant", {
+    ...ref,
+    account: "public:reachable",
+    expires: Number.MAX_SAFE_INTEGER,
+  });
+  await click("myShares");
+  local("sharedList", { offset: 0 });
+  await pick();
+  await click("access");
+  const row = document.querySelector('span[title="public:reachable"]')!;
+  expect(row.textContent).toContain(key("untilRevoked"));
+  expect(row.textContent).toContain(key("publicReachable"));
+  await act(async () => row.parentElement!.querySelector("button")!.click());
+  local("removeGrant", {
+    ...ref,
+    account: "public:reachable",
+    expires: Number.MAX_SAFE_INTEGER,
+  });
 });
 it("publishes to the selected group and exports and removes from the owning group", async () => {
   await click("archive");

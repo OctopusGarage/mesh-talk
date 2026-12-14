@@ -49,9 +49,7 @@ it("opens on demand and never shows stale personal entries over a remote listing
       root.render(
         createElement(DriveDialog, {
           owner: "me",
-          accounts: [
-            { account_id: "account", names: ["Bob"], device_count: 1 },
-          ],
+          accounts: [],
           channels: [
             {
               channel_id: "a".repeat(64),
