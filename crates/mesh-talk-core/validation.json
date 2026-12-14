@@ -38,6 +38,62 @@
       ]
     },
     {
+      "id": "core-drive",
+      "paths": [
+        "crates/mesh-talk-core/src/node/drive/",
+        "crates/mesh-talk-core/src/postoffice/drive.rs",
+        "crates/mesh-talk-core/src/postoffice/drive/"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk-core",
+          "filters": ["node::drive::", "postoffice::drive::"]
+        }
+      ],
+      "capability": {
+        "summary": "Store private files and serve selected direct shares and office publications.",
+        "guide": "docs/mesh-drive.md",
+        "invariants": [
+          {
+            "name": "A link never lists the file. Its digest, account scope, expiry, single-use claim and revocation gate access before plaintext release.",
+            "reference": "docs/mesh-drive.md#temporary-links"
+          },
+          {
+            "name": "Automatic placement fills missing receipts only for explicitly protected objects on the original registered device set.",
+            "reference": "docs/mesh-drive.md#automatic-placement"
+          },
+          {
+            "name": "Resumable repairs verify saved frames, combine complementary valid segments across damaged replicas, tolerate a lost source and preserve the original until full authenticated publication.",
+            "reference": "docs/mesh-drive.md#resumable-repair"
+          },
+          {
+            "name": "A storage-only node accepts only enrolled Drive requests. Explicit key pins do not add a mailbox route.",
+            "reference": "docs/mesh-drive.md#standalone-storage"
+          },
+          {
+            "name": "A matching account announcement without mutual certification gives no drive sync. Retry preserves each committed independent import.",
+            "reference": "docs/mesh-drive.md#selective-device-sync"
+          },
+          {
+            "name": "Drive backup recovery with a wrong key, damaged block or conflicting name cannot publish partial files.",
+            "reference": "docs/mesh-drive.md#encrypted-backup-and-recovery"
+          },
+          {
+            "name": "Version swaps verify retained bytes, invalidate grants and reject stale revisions. Purge also reclaims history.",
+            "reference": "docs/mesh-drive.md#version-history"
+          },
+          {
+            "name": "An independent host retains the contribution after the uploader disconnects. Removing a reader denies fresh group reads.",
+            "reference": "docs/mesh-drive.md#group-files"
+          },
+          {
+            "name": "Revision checks, session authority and digest verification precede publication. Revocation prevents fresh downloads.",
+            "reference": "docs/mesh-drive.md#sharing"
+          }
+        ]
+      }
+    },
+    {
       "id": "core-peer-mailbox",
       "paths": [
         "crates/mesh-talk-core/src/node/peer_mailbox.rs",
@@ -53,9 +109,7 @@
       "rust": [
         {
           "package": "mesh-talk-core",
-          "filters": [
-            "peer_mailbox"
-          ]
+          "filters": ["peer_mailbox"]
         }
       ],
       "capability": {
@@ -147,7 +201,10 @@
       "rust": [
         {
           "package": "mesh-talk-core",
-          "filters": ["request_ledger_", "outgoing_request_retries_are_durable_and_conflicts_are_rejected"]
+          "filters": [
+            "request_ledger_",
+            "outgoing_request_retries_are_durable_and_conflicts_are_rejected"
+          ]
         }
       ],
       "consumers": ["integration-service"],
@@ -172,7 +229,9 @@
       "rust": [
         {
           "package": "mesh-talk-core",
-          "filters": ["replay_across_reopen_preserves_exactly_one_copy_per_event"]
+          "filters": [
+            "replay_across_reopen_preserves_exactly_one_copy_per_event"
+          ]
         }
       ]
     },
@@ -193,7 +252,9 @@
           ]
         }
       ],
-      "escalation": ["Run scripts/channel-compat-rehearsal.sh for real pre-replica CLI compatibility evidence."]
+      "escalation": [
+        "Run scripts/channel-compat-rehearsal.sh for real pre-replica CLI compatibility evidence."
+      ]
     },
     {
       "id": "core-automatic-file-export",
@@ -379,15 +440,11 @@
     },
     {
       "id": "core-account-security",
-      "paths": [
-        "crates/mesh-talk-core/src/identity/account_security.rs"
-      ],
+      "paths": ["crates/mesh-talk-core/src/identity/account_security.rs"],
       "rust": [
         {
           "package": "mesh-talk-core",
-          "filters": [
-            "identity::account_security::"
-          ]
+          "filters": ["identity::account_security::"]
         }
       ]
     },
@@ -957,7 +1014,10 @@
       "rust": [
         {
           "package": "mesh-talk-core",
-          "filters": ["node::privacy::tests::", "personal_admission_rejects_direct_and_relay_ingress_by_author_account"]
+          "filters": [
+            "node::privacy::tests::",
+            "personal_admission_rejects_direct_and_relay_ingress_by_author_account"
+          ]
         }
       ],
       "capability": {
@@ -1817,7 +1877,10 @@
       "id": "core-discovery",
       "paths": ["crates/mesh-talk-core/src/discovery/"],
       "rust": [
-        { "package": "mesh-talk-protocol", "filters": ["discovery::"] },
+        {
+          "package": "mesh-talk-protocol",
+          "filters": ["discovery::"]
+        },
         {
           "package": "mesh-talk-core",
           "filters": [
@@ -1867,11 +1930,12 @@
     },
     {
       "id": "core-eventlog",
-      "paths": [
-        "crates/mesh-talk-core/src/eventlog/"
-      ],
+      "paths": ["crates/mesh-talk-core/src/eventlog/"],
       "rust": [
-        { "package": "mesh-talk-protocol", "filters": ["legacy_event::"] },
+        {
+          "package": "mesh-talk-protocol",
+          "filters": ["legacy_event::"]
+        },
         {
           "package": "mesh-talk-core",
           "filters": [
@@ -1970,8 +2034,8 @@
     {
       "id": "core-file",
       "paths": [
-      "crates/mesh-talk-core/src/file/",
-      "crates/mesh-talk-core/README.md"
+        "crates/mesh-talk-core/src/file/",
+        "crates/mesh-talk-core/README.md"
       ],
       "rust": [
         {
@@ -1992,7 +2056,10 @@
         "crates/mesh-talk-core/src/node/account_sync.rs"
       ],
       "rust": [
-        { "package": "mesh-talk-protocol", "filters": ["account::", "device::"] },
+        {
+          "package": "mesh-talk-protocol",
+          "filters": ["account::", "device::"]
+        },
         {
           "package": "mesh-talk-core",
           "filters": [
@@ -2049,7 +2116,10 @@
         "crates/mesh-talk-core/tests/indexed_relay_cli.rs"
       ],
       "rust": [
-        { "package": "mesh-talk-protocol", "filters": ["mailbox::"] },
+        {
+          "package": "mesh-talk-protocol",
+          "filters": ["mailbox::"]
+        },
         {
           "package": "mesh-talk-core",
           "filters": [
@@ -2131,7 +2201,7 @@
             "reference": "docs/post-office-federation.md#indexed-relay-runtime-and-resource-bounds"
           },
           {
-            "name": "One subscribed-before-inspection supervisor paces retention, digest and cleanup slices despite self wakes; idle performs no historical scan or policy write, faulted storage stops admission, and cooperative shutdown joins sessions, discovery and gateway proxies before lease release. Archive-only deferred failures retain original causes and independent 100 ms\u20135 s retry eligibility without blocking publication staging or other work classes; repeated identical diagnostics do not write again, constructor best-effort is limited to explicit deferral, and provenance/authoritative failures remain errors.",
+            "name": "One subscribed-before-inspection supervisor paces retention, digest and cleanup slices despite self wakes; idle performs no historical scan or policy write, faulted storage stops admission, and cooperative shutdown joins sessions, discovery and gateway proxies before lease release. Archive-only deferred failures retain original causes and independent 100 ms–5 s retry eligibility without blocking publication staging or other work classes; repeated identical diagnostics do not write again, constructor best-effort is limited to explicit deferral, and provenance/authoritative failures remain errors.",
             "reference": "docs/post-office-federation.md#indexed-relay-runtime-and-resource-bounds"
           },
           {
@@ -2158,7 +2228,10 @@
       "rust": [
         {
           "package": "mesh-talk-core",
-          "filters": ["ratchet::", "dm_messages_are_forward_secret_over_the_ratchet"]
+          "filters": [
+            "ratchet::",
+            "dm_messages_are_forward_secret_over_the_ratchet"
+          ]
         }
       ],
       "escalation": [
@@ -2278,9 +2351,7 @@
           }
         ]
       },
-      "paths": [
-        "crates/mesh-talk-core/src/storage/"
-      ],
+      "paths": ["crates/mesh-talk-core/src/storage/"],
       "rust": [
         {
           "package": "mesh-talk-core",
@@ -2306,9 +2377,7 @@
     },
     {
       "id": "core-transport",
-      "paths": [
-        "crates/mesh-talk-core/src/transport/"
-      ],
+      "paths": ["crates/mesh-talk-core/src/transport/"],
       "rust": [
         {
           "package": "mesh-talk-core",
@@ -3183,7 +3252,10 @@
         "crates/mesh-talk-core/src/node/channel/checkpoint/work.rs"
       ],
       "rust": [
-        { "package": "mesh-talk-protocol", "filters": ["legacy_event::"] },
+        {
+          "package": "mesh-talk-protocol",
+          "filters": ["legacy_event::"]
+        },
         {
           "package": "mesh-talk-core",
           "filters": [
@@ -3277,7 +3349,7 @@
             "legacy_plaintext_can_finish_after_the_control_idle_deadline",
             "repeated_plaintext_range_does_not_extend_the_senders_deadline",
             "slow_staged_io_yields_the_worker_to_independent_network_tasks",
-            "cancelled_native_send_retires_the_channel_and_returns_capacity",
+            "transport::channel::",
             "download_priority_snapshot_includes_new_requests_without_rotating_tickets",
             "download_demand_pages_do_not_skip_tickets_in_a_coalesced_burst",
             "successive_small_attachments_advance_and_resume_yielded_bulk",

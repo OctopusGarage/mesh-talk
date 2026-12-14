@@ -35,6 +35,7 @@ mod device_enrollment;
 mod device_profile;
 pub mod diagnostics;
 mod drafts;
+mod drive;
 mod easytier_discovery;
 pub mod events;
 pub mod favorites;
@@ -596,6 +597,9 @@ pub fn run_tauri_configured(
                 crate::message_forwarding::owner_list_forward_batches,
                 crate::message_forwarding::owner_forward_messages,
                 crate::message_forwarding::owner_export_forwarded_attachment,
+                crate::drive::owner_drive,
+                crate::drive::owner_drive_remote,
+                crate::drive::owner_drive_send_copy,
                 crate::message_favorites::owner_list_message_favorites,
                 crate::message_favorites::owner_save_message_favorite,
                 crate::message_favorites::owner_edit_message_favorite,

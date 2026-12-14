@@ -1,3 +1,4 @@
+import { DriveDialog } from "./drive/DriveDialog";
 import { useAppDisplayName } from "@/lib/appIconTheme";
 import { DeleteChatDialog } from "./DeleteChatDialog";
 import { GroupControlStatus } from "./GroupControlStatus";
@@ -367,12 +368,24 @@ export function Sidebar() {
           <SidebarBrandText />
         </div>
         <SearchDialog />
-        <div className="flex items-end gap-1">
+        <div
+          className={
+            owner ? "grid grid-cols-[auto_auto_minmax(0,1fr)]" : undefined
+          }
+        >
           <FavoritesDialog key={sessionScope} />
           <NearbyDialog
             key={`nearby:${sessionScope}`}
             ready={ready && !!owner}
           />
+          {owner && (
+            <DriveDialog
+              key={`drive-${sessionScope}`}
+              owner={owner}
+              accounts={accounts}
+              channels={channels}
+            />
+          )}
         </div>
         <ProfileDialog open={profileOpen} onOpenChange={setProfileOpen} />
       </div>

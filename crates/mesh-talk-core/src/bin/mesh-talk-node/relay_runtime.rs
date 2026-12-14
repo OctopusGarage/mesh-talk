@@ -15,6 +15,43 @@ use tokio::{
     task::{JoinHandle, JoinSet},
 };
 
+pub(super) async fn drive_only(
+    listener: TcpListener,
+    identity: DeviceIdentity,
+    service: mesh_talk_core::postoffice::DriveService,
+    mut signals: ShutdownSignals,
+) -> std::io::Result<()> {
+    let identity = Arc::new(identity);
+    let service = Arc::new(service);
+    let mut tasks = JoinSet::new();
+    let shutdown = signals.wait();
+    tokio::pin!(shutdown);
+    let result = loop {
+        tokio::select! {
+            biased;
+            result = &mut shutdown => break result,
+            Some(_) = tasks.join_next(), if !tasks.is_empty() => {},
+            incoming = accept_with_retry(|| listener.accept()), if tasks.len() < 8 => {
+                let (stream, _) = match incoming { Ok(pair) => pair, Err(e) => break Err(e) };
+                let service = service.clone();
+                let identity = identity.clone();
+                tasks.spawn(async move {
+                    let handshake = async {
+                        let mut ch = SecureChannel::accept(stream, &identity).await.ok()?;
+                        let first = ch.recv().await.ok()?;
+                        Some((ch, first))
+                    };
+                    if let Ok(Some((mut ch, first))) = tokio::time::timeout(Duration::from_secs(10), handshake).await {
+                        service.serve(&mut ch, &first).await;
+                    }
+                });
+            }
+        }
+    };
+    tasks.shutdown().await;
+    result
+}
+
 #[derive(Default)]
 pub(super) struct BackgroundTasks {
     pub handles: FuturesUnordered<JoinHandle<()>>,

@@ -3,9 +3,7 @@
   "contracts": [
     {
       "id": "desktop-nearby-posts",
-      "paths": [
-        "src-tauri/src/chat_commands/nearby.rs"
-      ],
+      "paths": ["src-tauri/src/chat_commands/nearby.rs"],
       "rust": [
         {
           "package": "mesh-talk",
@@ -27,6 +25,28 @@
       }
     },
     {
+      "id": "desktop-drive",
+      "paths": ["src-tauri/src/drive.rs"],
+      "rust": [
+        {
+          "package": "mesh-talk",
+          "filters": [
+            "drive::tests::remote_commands_cannot_dispatch_local_mutations"
+          ]
+        }
+      ],
+      "capability": {
+        "summary": "Adapt file actions under desktop runtime admission.",
+        "guide": "docs/mesh-drive.md",
+        "invariants": [
+          {
+            "name": "Remote actions cannot mutate the local drive and downloads require an exact revision.",
+            "reference": "docs/mesh-drive.md#sharing"
+          }
+        ]
+      }
+    },
+    {
       "id": "desktop-peer-mailbox",
       "paths": [
         "src-tauri/src/settings.rs",
@@ -35,9 +55,7 @@
       "rust": [
         {
           "package": "mesh-talk",
-          "filters": [
-            "peer_mailbox"
-          ]
+          "filters": ["peer_mailbox"]
         }
       ],
       "capability": {
@@ -60,25 +78,43 @@
         "src-tauri/Info.plist",
         "src-tauri/entitlements.plist"
       ],
-      "rust": [{"package": "mesh-talk", "filters": ["mac_media::tests::", "app_lock::"]}],
+      "rust": [
+        {
+          "package": "mesh-talk",
+          "filters": ["mac_media::tests::", "app_lock::"]
+        }
+      ],
       "capability": {
         "summary": "Select Mac library or USB iPhone media for the current conversation.",
         "guide": "docs/help/topics/send-files.md#choose-photos-and-videos-on-mac",
         "invariants": [
-          {"name": "Only selected media enters isolated temporary storage. Retired sessions and changed conversations cannot send late results.", "reference": "docs/performance-requirements.md#mac-media-selection"}
+          {
+            "name": "Only selected media enters isolated temporary storage. Retired sessions and changed conversations cannot send late results.",
+            "reference": "docs/performance-requirements.md#mac-media-selection"
+          }
         ]
       },
-      "escalation": ["Verify the signed Mac app with Photos, iCloud, a locked and trusted physical iPhone, cable removal, a large catalog, cancellation, app lock, logout and Live Photo pairs."]
+      "escalation": [
+        "Verify the signed Mac app with Photos, iCloud, a locked and trusted physical iPhone, cable removal, a large catalog, cancellation, app lock, logout and Live Photo pairs."
+      ]
     },
     {
       "id": "linux-media-permissions",
       "paths": ["src-tauri/src/linux_media_permissions.rs"],
-      "rust": [{"package": "mesh-talk", "filters": ["linux_media_permissions::tests::"]}],
+      "rust": [
+        {
+          "package": "mesh-talk",
+          "filters": ["linux_media_permissions::tests::"]
+        }
+      ],
       "capability": {
         "summary": "Ask for microphone and camera access in the Linux desktop webview.",
         "guide": "docs/help/topics/calls.md#check-microphone-and-camera",
         "invariants": [
-          {"name": "The trusted app document requests named devices from an unlocked session. User denial, navigation and a changed lock or session reject the pending request.", "reference": "docs/ai-coding-reliability.md"}
+          {
+            "name": "The trusted app document requests named devices from an unlocked session. User denial, navigation and a changed lock or session reject the pending request.",
+            "reference": "docs/ai-coding-reliability.md"
+          }
         ]
       }
     },
@@ -165,7 +201,10 @@
     },
     {
       "id": "desktop-group-voice-admission",
-      "paths": ["src-tauri/src/chat_commands/messaging.rs", "src-tauri/src/chat_commands/conference.rs"],
+      "paths": [
+        "src-tauri/src/chat_commands/messaging.rs",
+        "src-tauri/src/chat_commands/conference.rs"
+      ],
       "capability": {
         "summary": "Gate live group-voice device admission on the experimental calls preference and the current signed group membership.",
         "guide": "docs/help/topics/calls.md",
@@ -682,7 +721,7 @@
         "guide": "docs/help/topics/history.md#keep-an-unfinished-message",
         "invariants": [
           {
-            "name": "Idle saves submit only changed conversations; stale account/session writers cannot overwrite another device\u2019s draft",
+            "name": "Idle saves submit only changed conversations; stale account/session writers cannot overwrite another device’s draft",
             "reference": "docs/module-boundaries.md#coordinated-state-owners"
           },
           {
@@ -1104,11 +1143,27 @@
     },
     {
       "id": "desktop-app-icon",
-      "paths": ["src-tauri/Info.plist", "src-tauri/src/app_icon.rs", "src-tauri/src/legacy_icon_wait.json", "src-tauri/src/app_icon_defaults.rs", "src-tauri/macos/default-icons/", "src-tauri/examples/native-icon-eval.rs", "src-tauri/examples/native-icon-eval.js", "scripts/ci/icon-native.py"],
+      "paths": [
+        "src-tauri/Info.plist",
+        "src-tauri/src/app_icon.rs",
+        "src-tauri/src/legacy_icon_wait.json",
+        "src-tauri/src/app_icon_defaults.rs",
+        "src-tauri/macos/default-icons/",
+        "src-tauri/examples/native-icon-eval.rs",
+        "src-tauri/examples/native-icon-eval.js",
+        "scripts/ci/icon-native.py"
+      ],
       "consumers": ["frontend-app-icon"],
-      "rust": [{"package": "mesh-talk", "filters": ["app_icon::"]}],
+      "rust": [
+        {
+          "package": "mesh-talk",
+          "filters": ["app_icon::"]
+        }
+      ],
       "node": ["scripts/diagnostics/macos-icon-package.test.mjs"],
-      "escalation": ["Run the real Dock plug-in host test including repeated same-preset redraws. After clearing an imported theme, inspect the same visible Launchpad item before restarting Dock. Then visually confirm the same macOS Launchpad item switches through Classic, Glacier, Aurora, Obsidian, Sorbet and Pearl with an imported theme active and the theme bytes stay intact. Verify the Dock tile automatically uses imported artwork on launch and exit, then clear the theme and check the selected preset returns. Confirm native Dock presentation; Linux full-color tray artwork and fallback in XFCE; Windows notification area scaling, unpinned running taskbar icon switching, reset and fallback after restart; and the Windows ShellLink on real installed applications."]
+      "escalation": [
+        "Run the real Dock plug-in host test including repeated same-preset redraws. After clearing an imported theme, inspect the same visible Launchpad item before restarting Dock. Then visually confirm the same macOS Launchpad item switches through Classic, Glacier, Aurora, Obsidian, Sorbet and Pearl with an imported theme active and the theme bytes stay intact. Verify the Dock tile automatically uses imported artwork on launch and exit, then clear the theme and check the selected preset returns. Confirm native Dock presentation; Linux full-color tray artwork and fallback in XFCE; Windows notification area scaling, unpinned running taskbar icon switching, reset and fallback after restart; and the Windows ShellLink on real installed applications."
+      ]
     },
     {
       "id": "desktop-settings",
@@ -1345,7 +1400,12 @@
       "id": "desktop-marketplace-transport",
       "consumers": ["frontend-marketplaces"],
       "paths": ["src-tauri/src/marketplace.rs", "src-tauri/src/marketplace/"],
-      "rust": [{ "package": "mesh-talk", "filters": ["marketplace::"] }],
+      "rust": [
+        {
+          "package": "mesh-talk",
+          "filters": ["marketplace::"]
+        }
+      ],
       "escalation": [
         "Confirm bounded catalog and archive IPC against a real public HTTPS host in the desktop app."
       ]
@@ -1780,7 +1840,9 @@
       "rust": [
         {
           "package": "mesh-talk",
-          "filters": ["owner_commands::tests::registered_group_attachment_receipts_require_current_owner_and_valid_selection"]
+          "filters": [
+            "owner_commands::tests::registered_group_attachment_receipts_require_current_owner_and_valid_selection"
+          ]
         }
       ],
       "capability": {

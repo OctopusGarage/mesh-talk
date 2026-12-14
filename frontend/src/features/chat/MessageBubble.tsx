@@ -10,7 +10,9 @@ import { CodeBlockView } from "./CodeBlockView";
 import { canForward } from "./forwarding/selection";
 import { ForwardedRecordPreview } from "./forwarding/ForwardedRecordPreview";
 import { isForwardedRecord } from "@/lib/forwardedRecord";
-import { canCollect } from "./favorites/selection";
+import { invoke } from "@tauri-apps/api/core";
+import { HardDrive } from "lucide-react";
+import { canCollect, selectionSource } from "./favorites/selection";
 import { ProtectedMessage } from "./ProtectedMessage";
 import {
   retryAutomaticDownload,
@@ -1337,6 +1339,32 @@ export function MessageBubble({
                       {t("message.reactionsMore")}
                     </ContextMenuItem>
                   )}
+                  {conversation &&
+                    !readOnly &&
+                    m.file &&
+                    !masked &&
+                    m.expiresAtMs == null &&
+                    canCollect(m) && (
+                      <ContextMenuItem
+                        data-testid="msg-drive"
+                        onSelect={() => {
+                          const lease = captureChatOwnership();
+                          if (!lease.current() || !lease.owner) return;
+                          void invoke("owner_drive", {
+                            owner: lease.owner,
+                            action: {
+                              op: "attachment",
+                              source: selectionSource(conversation, [m]),
+                            },
+                          }).catch((e) => {
+                            if (lease.current()) setError(errorMessage(e));
+                          });
+                        }}
+                      >
+                        <HardDrive className="h-3.5 w-3.5 opacity-70" />
+                        {t("meshDrive.saveIn")}
+                      </ContextMenuItem>
+                    )}
                   {!readOnly && (
                     <MessageStickerActions
                       key={m.id}
