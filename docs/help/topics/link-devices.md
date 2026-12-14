@@ -144,6 +144,22 @@ specific to the browser and site where you linked them.
 2. Scan it with the phone camera. Check that the site and computer address are yours. Tap **Link this phone** within two minutes. If the invitation expires or confirmation is lost, go back on the computer and generate another code.
 3. Reopen Mesh Talk in the same browser. For a separate Home Screen installation, install first and open the icon. Choose **Use an invitation instead** and paste the full scanned link there. Clearing site storage removes this phone's local keys.
 
+### First connection to a built-in LAN gateway
+
+If the browser already trusts your computer, continue linking. Otherwise,
+check that you are on the same Wi-Fi, local network access is allowed, and
+the address matches your computer. A network failure alone cannot diagnose
+a certificate problem.
+
+1. On the phone, expand **First time? Set up the LAN certificate**. Only use a code displayed by your own signed-in computer. Enter the first eight characters of the **root** fingerprint shown there. Compare the entire SHA-256 fingerprint before continuing. Stop on any mismatch.
+2. Tap **Download root certificate**. The phone creates `Mesh-Talk-Phone-CA.cer` locally from the QR. A trusted root can affect other sites on the device. Do not install an unexpected certificate.
+3. On iPhone or iPad, open the downloaded file if necessary, then [install the profile](https://support.apple.com/en-us/102400) and [enable trust](https://support.apple.com/en-us/102390) for this root. On Android, search Settings for **Install a certificate**, select **CA certificate** and choose the download. Menu names and browser support vary. You can change the platform shown in the guide.
+4. Return to the same page and tap **Check connection after setup**. This checks the computer signature without enrolling. Tap **Link this phone** to confirm. After two minutes, the computer retains the root fingerprint and hides the code. Choose **Link a phone** again and scan a fresh code. You do not need to reinstall an unchanged certificate.
+
+Remove the test root from the device when testing ends. If the browser
+cannot save or open the file, use a trusted transfer from the computer
+and verify the root fingerprint again.
+
 ### If the phone cannot connect
 
 After you confirm the computer address, the phone first checks HTTPS and
@@ -188,7 +204,7 @@ If DHCP changes the address, update the bind address and restart. Leave
 the variable unset for the existing reverse proxy mode.
 
 The app provisions one identity per local hostname under
-`phone-tls/<hostname>/` in the native data directory. Transfer only
+`phone-tls/<hostname>/` in the native data directory. For manual transfer, copy only
 `Mesh-Talk-Phone-CA.cer` from your own computer over a trusted channel.
 Never transfer the directory or server key. Verify the root fingerprint
 independently before enabling trust. The server fingerprint in the QR

@@ -1164,6 +1164,8 @@
   "linkDevice": {
     "phone": "連接手機",
     "phoneTarget": "連接後開啟對話（可選）",
+    "phoneRoot": "安裝前請喺手機核對根憑證指紋",
+    "phoneExpired": "配對碼已過期。裝好憑證後，撳「連接手機」再掃碼。",
     "gatewayFingerprint": "閘道憑證指紋",
     "scanPhone": "請喺兩分鐘內用手機相機掃碼，核對電腦地址再撳連接。唔好分享 QR 碼。",
     "syncTitle": "喺呢部裝置同步",

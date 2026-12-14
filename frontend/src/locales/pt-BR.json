@@ -1164,6 +1164,8 @@
   "linkDevice": {
     "phone": "Vincular celular",
     "phoneTarget": "Abrir uma conversa ao vincular (opcional)",
+    "phoneRoot": "Confira a impressão digital da raiz no celular antes de instalar",
+    "phoneExpired": "O código expirou. Termine de instalar o certificado e vincule o celular novamente com um novo código.",
     "gatewayFingerprint": "Impressão digital do certificado do gateway",
     "scanPhone": "Escaneie com a câmera em até dois minutos. Confira o endereço do computador e confirme o vínculo. Não compartilhe o código.",
     "syncTitle": "Sincronização neste dispositivo",

@@ -163,6 +163,7 @@ function OwnedLinkDeviceDialog({
 
   const [open, setOpen] = useState(false);
   const [phoneTarget, setPhoneTarget] = useState("");
+  const [expiredRoot, setExpiredRoot] = useState<string>();
   const [phoneUrl, setPhoneUrl] = useState<string | null>(null);
   const [code, setCode] = useState<string | null>(null);
   const [joinPeer, setJoinPeer] = useState("");
@@ -317,6 +318,7 @@ function OwnedLinkDeviceDialog({
     if (!v) {
       if (code || phoneUrl) void stopLinking();
       setPhoneUrl(null);
+      setExpiredRoot(undefined);
       setCode(null);
       setMsg(null);
       setMsgIsError(false);
@@ -336,11 +338,15 @@ function OwnedLinkDeviceDialog({
     [],
   );
 
+  const rootHash = phoneUrl?.match(/&ca=([a-f0-9]{64})\./)?.[1];
   useEffect(() => {
     if (!phoneUrl) return;
-    const timer = window.setTimeout(() => setPhoneUrl(null), 120000);
+    const timer = window.setTimeout(() => {
+      setExpiredRoot(rootHash);
+      setPhoneUrl(null);
+    }, 120000);
     return () => window.clearTimeout(timer);
-  }, [phoneUrl]);
+  }, [phoneUrl, rootHash]);
 
   const showCode = async (phone = false) => {
     if (creatingCodeRef.current) return;
@@ -370,6 +376,7 @@ function OwnedLinkDeviceDialog({
           openRef.current &&
           session === dialogSession.current
         ) {
+          setExpiredRoot(undefined);
           setPhoneTarget("");
           setPhoneUrl(url);
           displayed = true;
@@ -546,8 +553,19 @@ function OwnedLinkDeviceDialog({
     }
   };
 
+  const rootInfo = (hash: string) => (
+    <div className="w-full rounded-lg bg-muted p-3 text-left text-xs">
+      <p>{t("linkDevice.phoneRoot")} · SHA-256</p>
+      <code
+        className="mt-1 block select-text text-sm leading-5"
+        data-testid="phone-root"
+      >
+        {hash.toUpperCase().match(/.{8}/g)?.join(" ")}
+      </code>
+    </div>
+  );
   const fingerprint = phoneUrl?.match(
-    /&tls=1\.[vu]\.\d+\.\d+\.([a-f0-9]{64})$/,
+    /&tls=1\.[vu]\.\d+\.\d+\.([a-f0-9]{64})(?:&|$)/,
   )?.[1];
   if (phoneUrl)
     return (
@@ -585,12 +603,13 @@ function OwnedLinkDeviceDialog({
             <QRCodeSVG
               data-testid="phone-qr"
               value={phoneTarget ? phoneUrl + "&to=" + phoneTarget : phoneUrl}
-              size={340}
-              minVersion={15}
+              size={rootHash ? 387 : 340}
+              minVersion={rootHash ? 26 : 15}
               marginSize={4}
               className="max-w-full h-auto"
             />
             <p className="text-sm">{t("linkDevice.scanPhone")}</p>
+            {rootHash && rootInfo(rootHash)}
             {fingerprint && (
               <details className="text-xs">
                 <summary className="cursor-pointer">
@@ -639,6 +658,12 @@ function OwnedLinkDeviceDialog({
           </DialogDescription>
         </DialogHeader>
 
+        {!code && expiredRoot && (
+          <>
+            <p className="text-sm">{t("linkDevice.phoneExpired")}</p>
+            {rootInfo(expiredRoot)}
+          </>
+        )}
         {!code && (
           <Button
             disabled={busy || creatingCode || syncBusy}

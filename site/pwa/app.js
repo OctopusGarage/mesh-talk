@@ -1,3 +1,4 @@
+import { readRoot, rootSetup } from "./root-setup.js";
 import {
   certificateHint,
   connectionGuide,
@@ -12,23 +13,24 @@ import {
 import { checkOffice } from "./office.js";
 import { federatedMailbox } from "./mailbox.js";
 import { hex, unhex } from "./wire.js";
-import { findRecipient } from "./recipient.js";
+import { findRecipient, gatewayChallenge } from "./recipient.js";
 import { enroll } from "./enroll.js";
 import { deviceId, loadDevice, savedBinding } from "./device.js";
 
 // A scan is untrusted input. Never enroll from navigation alone.
 let scan = location.hash;
 if (scan) history.replaceState(null, "", location.pathname + location.search);
-function scannedInvitation(fragment) {
+async function scannedInvitation(fragment) {
+  if (fragment.length > 2048) throw Error("Invalid desktop invitation");
   if (/^#link=(?:[a-f0-9]+\.){4}http:\/\//.test(fragment))
     throw Error("HTTPS required");
   const fields =
-    /^#link=([0-9a-f]{32})\.([0-9a-f]{64})\.([0-9a-f]{64})\.([0-9a-f]{64})\.(https:\/\/[^/?#&]+)(?:&tls=(none|1\.[vu]\.\d{1,12}\.\d{1,12}\.[a-f0-9]{64}))?(?:&to=([a-f0-9]{32}))?$/.exec(
+    /^#link=([0-9a-f]{32})\.([0-9a-f]{64})\.([0-9a-f]{64})\.([0-9a-f]{64})\.(https:\/\/[^/?#&]+)(?:&tls=(none|1\.[vu]\.\d{1,12}\.\d{1,12}\.[a-f0-9]{64}))?(?:&ca=([0-9a-f]{64}\.[A-Za-z0-9_-]{400,1024}))?(?:&to=([a-f0-9]{32}))?$/.exec(
       fragment,
     );
   if (!fields || new URL(fields[5]).origin !== fields[5])
     throw Error("Invalid desktop invitation");
-  const [, code, account, ed, x, gateway, tls, target] = fields;
+  const [, code, account, ed, x, gateway, tls, ca, target] = fields;
   if (tls && tls !== "none") {
     const [, , start, end] = tls.split(".");
     if (Number(start) >= Number(end)) throw Error("Invalid desktop invitation");
@@ -36,6 +38,8 @@ function scannedInvitation(fragment) {
   return {
     target,
     tls,
+    root: await readRoot(ca, gateway),
+    scannedAt: Date.now(),
     invitation: {
       version: 1,
       code,
@@ -272,10 +276,39 @@ $("recent").onclick = () => {
   show("chat");
   if (retry.hidden) check();
 };
-let scanned;
+let scanned, displayedRoot, releaseRoot;
 const manual = $("manual"),
   linkButton = pair.querySelector("button");
 function displayScan() {
+  if (displayedRoot !== scanned?.root) {
+    releaseRoot?.();
+    displayedRoot = scanned?.root;
+    const owner = scanned;
+    releaseRoot = rootSetup($("root-setup"), displayedRoot, t, async () => {
+      if (!owner || owner !== scanned || linkButton.disabled) return "";
+      try {
+        await gatewayChallenge(owner.invitation);
+        if (scanned !== owner) return "";
+        $("pair-guide").hidden = true;
+        message.textContent = "";
+        if (Date.now() - owner.scannedAt >= 120000 || !owner.invitation.code) {
+          owner.invitation.code = "";
+          linkButton.hidden = true;
+          return t(
+            "Computer verified. Scan a fresh code to link. No need to reinstall.",
+            "电脑已验证。请重新扫码配对，无需重复安装证书。",
+          );
+        }
+        linkButton.textContent = t("Link this phone", "连接此设备");
+        return t(
+          "Computer verified. Tap Link this phone above.",
+          "电脑已验证。请点上方「连接此设备」。",
+        );
+      } catch (error) {
+        return describe(error);
+      }
+    });
+  }
   certificateHint($("gateway-certificate"), scanned?.tls, t);
   $("scan-host").hidden = !scanned;
   $("scan-guide").hidden = manual.hidden = !!scanned;
@@ -293,6 +326,18 @@ pair.addEventListener("submit", async (event) => {
   if (!deviceReady || button.disabled) return;
   const pending = scanned;
   const target = scanned?.target;
+  if (
+    pending?.root &&
+    (!pending.invitation.code || Date.now() - pending.scannedAt >= 120000)
+  ) {
+    pending.invitation.code = "";
+    linkButton.hidden = true;
+    message.textContent = t(
+      "Pairing code expired. Finish setup, then scan a new code from your computer.",
+      "配对码已过期。可继续安装证书，完成后请在电脑上生成新码并重新扫描。",
+    );
+    return;
+  }
   $("pair-guide").hidden = true;
   $("link").classList.remove("diagnosing");
   linkButton.textContent = t("Link this phone", "连接此设备");
@@ -308,7 +353,7 @@ pair.addEventListener("submit", async (event) => {
       const url = new URL(invitation);
       if (url.origin !== location.origin || url.pathname !== location.pathname)
         throw Error("Invalid desktop invitation");
-      scanned = scannedInvitation(url.hash);
+      scanned = await scannedInvitation(url.hash);
       displayScan();
       message.textContent = "";
       return;
@@ -342,7 +387,10 @@ pair.addEventListener("submit", async (event) => {
             "Could not reach the desktop gateway over HTTPS. The cause is unknown.",
             "HTTPS 连接失败，请检查以下设置。",
           );
-      connectionGuide($("pair-guide"), error, t);
+      connectionGuide($("pair-guide"), error, t, !!scanned?.root);
+      if (scanned?.root && !error.status) {
+        $("root-setup").querySelector("details").open = true;
+      }
       if (scanned) {
         const hint = document.createElement("p");
         hint.textContent = t(
@@ -722,7 +770,7 @@ if (deviceReady)
       show("link");
       const pending = scan;
       scan = "";
-      scanned = scannedInvitation(pending);
+      scanned = await scannedInvitation(pending);
       displayScan();
     } else if (binding) {
       scan = "";

@@ -177,7 +177,12 @@ fn phone_url(node: &Node, app: &str, gateway: &str) -> String {
     )
 }
 
-pub(crate) type PhoneLink = tokio::sync::watch::Receiver<Option<(String, String)>>;
+pub(crate) struct PhoneEndpoint {
+    app: String,
+    gateway: String,
+    public_root: Option<Arc<[u8]>>,
+}
+pub(crate) type PhoneLink = tokio::sync::watch::Receiver<Option<PhoneEndpoint>>;
 
 impl NodeRuntime {
     /// The desktop host owns configuration and the installed-session barrier.
@@ -201,13 +206,13 @@ impl NodeRuntime {
                 let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port))
                     .await
                     .ok()?;
-                Some(async move {
+                Some((None, async move {
                     let _ = axum::serve(listener, router)
                         .with_graceful_shutdown(async {
                             let _ = stopped.await;
                         })
                         .await;
-                })
+                }))
             },
         )
     }
@@ -223,7 +228,7 @@ impl NodeRuntime {
         prepare: impl FnOnce(Router, tokio::sync::oneshot::Receiver<()>) -> Prepare + Send + 'static,
     ) -> Result<(), String>
     where
-        Prepare: Future<Output = Option<Serve>> + Send,
+        Prepare: Future<Output = Option<(Option<Arc<[u8]>>, Serve)>> + Send,
         Serve: Future<Output = ()> + Send,
     {
         let gateway = https_origin(gateway)?.origin().ascii_serialization();
@@ -255,8 +260,12 @@ impl NodeRuntime {
                     return;
                 };
                 let router = router(Arc::new(access), origin);
-                if let Some(serve) = prepare(router, stopped).await {
-                    ready.send_replace(Some((app, gateway)));
+                if let Some((public_root, serve)) = prepare(router, stopped).await {
+                    ready.send_replace(Some(PhoneEndpoint {
+                        app,
+                        gateway,
+                        public_root,
+                    }));
                     serve.await;
                 }
             }),
@@ -267,15 +276,24 @@ impl NodeRuntime {
     pub fn phone_gateway_origin(&self) -> Option<String> {
         let state = self.phone_link.as_ref()?;
         state.has_changed().ok()?;
-        state.borrow().as_ref().map(|(_, gateway)| gateway.clone())
+        state
+            .borrow()
+            .as_ref()
+            .map(|endpoint| endpoint.gateway.clone())
+    }
+
+    pub fn phone_gateway_root(&self) -> Option<Arc<[u8]>> {
+        let state = self.phone_link.as_ref()?;
+        state.has_changed().ok()?;
+        state.borrow().as_ref()?.public_root.clone()
     }
 
     pub fn phone_invitation(&self) -> Option<String> {
         let state = self.phone_link.as_ref()?;
         state.has_changed().ok()?;
         let current = state.borrow();
-        let (app, gateway) = current.as_ref()?;
-        Some(phone_url(&self.handle(), app, gateway))
+        let endpoint = current.as_ref()?;
+        Some(phone_url(&self.handle(), &endpoint.app, &endpoint.gateway))
     }
 }
 
@@ -317,6 +335,7 @@ mod tests {
             .unwrap();
         assert!(runtime.phone_gateway_origin().is_none());
         assert!(runtime.phone_invitation().is_none());
+        assert!(runtime.phone_gateway_root().is_none());
         let mut listener = runtime.phone_link.clone().unwrap();
         installed.send(true).unwrap();
         tokio::time::timeout(std::time::Duration::from_secs(20), listener.changed())
@@ -327,6 +346,7 @@ mod tests {
             runtime.phone_gateway_origin().as_deref(),
             Some("https://pc.local")
         );
+        assert!(runtime.phone_gateway_root().is_none());
         let url = url::Url::parse(&runtime.phone_invitation().unwrap()).unwrap();
         assert_eq!(url.path(), "/mesh-talk/pwa/");
         assert!(url.query().is_none());

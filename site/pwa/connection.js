@@ -40,12 +40,24 @@ function platform() {
   return "other";
 }
 
-const element = (tag, text) => {
+export const element = (tag, text) => {
   const node = document.createElement(tag);
   node.textContent = text;
   return node;
 };
-export function connectionGuide(container, problem, t) {
+export function platformSelect(t) {
+  const select = document.createElement("select");
+  select.setAttribute("aria-label", t("Operating system", "操作系统"));
+  for (const [value, label] of [
+    ["ios", "iPhone / iPad"],
+    ["android", "Android"],
+    ["other", t("Other devices", "其他设备")],
+  ])
+    select.add(new Option(label, value));
+  select.value = platform();
+  return select;
+}
+export function connectionGuide(container, problem, t, hasRoot = false) {
   container.replaceChildren();
   container.hidden = false;
   if (problem.status) {
@@ -91,16 +103,9 @@ export function connectionGuide(container, problem, t) {
       ),
     ),
   );
+  if (hasRoot) return;
   const details = document.createElement("details");
-  const select = document.createElement("select");
-  select.setAttribute("aria-label", t("Operating system", "操作系统"));
-  for (const [value, label] of [
-    ["ios", "iPhone / iPad"],
-    ["android", "Android"],
-    ["other", t("Other devices", "其他设备")],
-  ])
-    select.add(new Option(label, value));
-  select.value = platform();
+  const select = platformSelect(t);
   const steps = element("p", "");
   select.onchange = () => {
     steps.textContent = {

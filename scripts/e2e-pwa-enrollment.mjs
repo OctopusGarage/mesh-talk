@@ -23,28 +23,36 @@ async function readPhoneCode(page, link) {
   const require = createRequire(
     new URL("../frontend/package.json", import.meta.url),
   );
+  const managed = link.includes("&ca=");
+  const size = managed ? 387 : 340;
   const svg = require("react-dom/server").renderToStaticMarkup(
     require("react").createElement(require("qrcode.react").QRCodeSVG, {
       value: link,
       xmlns: "http://www.w3.org/2000/svg",
-      size: 340,
-      minVersion: 15,
+      size,
+      minVersion: managed ? 26 : 15,
       marginSize: 4,
     }),
   );
   await page.addScriptTag({ path: require.resolve("jsqr") });
-  const result = await page.evaluate(async (markup) => {
-    const image = new Image();
-    image.src =
-      "data:image/svg+xml;charset=utf-8," + encodeURIComponent(markup);
-    await image.decode();
-    const canvas = document.createElement("canvas");
-    canvas.height = canvas.width = 340;
-    const context = canvas.getContext("2d");
-    context.drawImage(image, 0, 0);
-    return window.jsQR(context.getImageData(0, 0, 340, 340).data, 340, 340)
-      ?.data;
-  }, svg);
+  const result = await page.evaluate(
+    async ({ markup, size }) => {
+      const image = new Image();
+      image.src =
+        "data:image/svg+xml;charset=utf-8," + encodeURIComponent(markup);
+      await image.decode();
+      const canvas = document.createElement("canvas");
+      canvas.height = canvas.width = size;
+      const context = canvas.getContext("2d");
+      context.drawImage(image, 0, 0);
+      return window.jsQR(
+        context.getImageData(0, 0, size, size).data,
+        size,
+        size,
+      )?.data;
+    },
+    { markup: svg, size },
+  );
   assert.ok(result === link, "Phone invitation QR could not be read");
   return result;
 }
@@ -476,6 +484,113 @@ try {
     await page.goto("about:blank");
     await page.goto(qr + suffix);
   }
+  // A separate LAN identity uses the same signed challenge as the real gateway.
+  const root = execFileSync(
+    "openssl",
+    [
+      "req",
+      "-x509",
+      "-newkey",
+      "ec",
+      "-pkeyopt",
+      "ec_paramgen_curve:P-256",
+      "-nodes",
+      "-days",
+      "1",
+      "-subj",
+      "/CN=Mesh Talk Phone CA (desktop.local)",
+      "-addext",
+      "basicConstraints=critical,CA:TRUE,pathlen:0",
+      "-addext",
+      "keyUsage=critical,keyCertSign,cRLSign",
+      "-keyout",
+      join(dir, "root.key"),
+      "-outform",
+      "DER",
+    ],
+    { stdio: ["ignore", "pipe", "ignore"] },
+  );
+  const digest = createHash("sha256").update(root).digest("hex");
+  const local = "https://desktop.local:8877";
+  const lanQR =
+    qr.replace(gateway, local) +
+    `&tls=1.u.${start}.${end}.${hash}&ca=${digest}.${root.toString("base64url")}&to=${recipientId}`;
+  const setup = page.locator("#root-setup");
+  const lanRequests = [];
+  page.on("request", (request) => {
+    if (request.url().startsWith(local + "/")) lanRequests.push(request.url());
+  });
+  const countBefore = enrollRequests;
+  await page.goto(lanQR.replace(digest, "0".repeat(64)));
+  await page
+    .locator("#pair-status")
+    .getByText(/Invalid desktop invitation/)
+    .waitFor();
+  assert.ok(await setup.isHidden());
+  await page.goto("about:blank");
+  await page.goto(await readPhoneCode(page, lanQR));
+  await setup.waitFor();
+  assert.equal(page.url(), origin + "/mesh-talk/pwa/");
+  assert.equal(lanRequests.length, 0);
+  // The isolated test node listens on localhost. Map only this document's
+  // fictitious mDNS challenge to the real HTTPS fixture, including preflight.
+  await page.evaluate(
+    ({ local, gateway }) => {
+      const send = window.fetch.bind(window);
+      window.fetch = (input, init) =>
+        send(
+          String(input) === local + "/v1/challenge"
+            ? gateway + "/v1/challenge"
+            : input,
+          init,
+        );
+    },
+    { local, gateway },
+  );
+  httpUnavailable = true;
+  await page.locator("#pair button").click();
+  await setup.locator("input").waitFor();
+  await setup.locator("input").fill("XXXXXXXX");
+  await setup.getByText(/Fingerprint mismatch/).waitFor();
+  assert.equal(await setup.locator("a").getAttribute("href"), null);
+  await setup.locator("input").fill(digest.slice(0, 8).toUpperCase());
+  assert.equal(
+    await setup.locator("select").inputValue(),
+    useWebKit ? "ios" : "android",
+  );
+  await setup
+    .getByText(useWebKit ? /Profile Downloaded/ : /CA certificate/)
+    .first()
+    .waitFor();
+  await capture("root");
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    setup.locator("a").click(),
+  ]);
+  assert.equal(download.suggestedFilename(), "Mesh-Talk-Phone-CA.cer");
+  assert.deepEqual(await readFile(await download.path()), root);
+  await setup.locator("select").selectOption(useWebKit ? "android" : "ios");
+  await setup
+    .getByText(useWebKit ? /CA certificate/ : /Profile Downloaded/)
+    .first()
+    .waitFor();
+  httpUnavailable = false;
+  await setup.locator("button").click();
+  await setup.getByText(/Computer verified.*Tap/).waitFor();
+  await page.evaluate(() => {
+    const now = Date.now();
+    Date.now = () => now + 121000;
+  });
+  await setup.locator("button").click();
+  await setup.getByText(/Scan a fresh code/).waitFor();
+  assert.ok(await page.locator("#pair button").isHidden());
+  assert.ok(await setup.locator("a").isVisible());
+  assert.equal(enrollRequests, countBefore);
+  assert.equal(lanRequests.length, 0);
+  requests.length = 0;
+  console.log(
+    "Passed managed LAN QR, fingerprint mismatch, local DER download, OS guidance, signed recheck and expiry without enrollment.",
+  );
   await scanWith("");
   await page.locator("#scan-host:visible").waitFor();
   assert.ok(await hint.isHidden());

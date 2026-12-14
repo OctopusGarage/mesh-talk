@@ -511,3 +511,28 @@ li:not(.own) small {
   font-size: 0.8125rem;
   user-select: text;
 }
+
+#root-setup {
+  margin: 12px 0;
+  padding: 4px 16px;
+}
+#root-setup code {
+  display: block;
+  font-size: 0.875rem;
+  user-select: text;
+}
+#root-setup input {
+  text-transform: uppercase;
+  letter-spacing: 0.15em;
+}
+#root-setup a {
+  justify-content: center;
+  border-radius: 12px;
+  background: var(--accent);
+  color: var(--paper);
+  text-decoration: none;
+  margin: 12px 0;
+}
+#root-setup details[open] {
+  padding-bottom: 12px;
+}

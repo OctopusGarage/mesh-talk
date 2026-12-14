@@ -59,11 +59,11 @@ pub(super) fn attach(
         installed,
         move |router, stopped| async move {
             let listener = TcpListener::bind((ip, port)).await.ok()?;
-            let tls = tokio::task::spawn_blocking(move || identity(&dir, &host))
+            let (tls, root) = tokio::task::spawn_blocking(move || identity(&dir, &host))
                 .await
                 .ok()?
                 .ok()?;
-            Some(serve(listener, tls, router, stopped))
+            Some((Some(root), serve(listener, tls, router, stopped)))
         },
     );
 }
@@ -114,7 +114,7 @@ fn provision(dir: &Path, host: &str) -> io::Result<()> {
     fs::rename(stage.path(), dir)
 }
 
-fn identity(dir: &Path, host: &str) -> io::Result<TlsAcceptor> {
+fn identity(dir: &Path, host: &str) -> io::Result<(TlsAcceptor, Arc<[u8]>)> {
     if !dir.try_exists()? {
         provision(dir, host)?;
     }
@@ -124,13 +124,46 @@ fn identity(dir: &Path, host: &str) -> io::Result<TlsAcceptor> {
     }
     let key = PrivatePkcs8KeyDer::from(fs::read(dir.join(KEY))?);
     let cert = fs::read(dir.join(LEAF))?;
+    // Only the public CA that signed this listener's leaf can enter the QR.
+    use std::io::Read;
+    let mut root = Vec::new();
+    fs::File::open(dir.join(ROOT))?
+        .take(769)
+        .read_to_end(&mut root)?;
+    if !valid_root(&root, &cert, host) {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
     let config = ServerConfig::builder_with_provider(Arc::new(ring::default_provider()))
         .with_safe_default_protocol_versions()
         .map_err(io::Error::other)?
         .with_no_client_auth()
         .with_single_cert(vec![cert.into()], key.into())
         .map_err(io::Error::other)?;
-    Ok(TlsAcceptor::from(Arc::new(config)))
+    Ok((TlsAcceptor::from(Arc::new(config)), root.into()))
+}
+
+fn valid_root(root: &[u8], cert: &[u8], host: &str) -> bool {
+    use x509_parser::parse_x509_certificate;
+    if root.len() > 768 {
+        return false;
+    }
+    let (Ok(([], ca)), Ok(([], leaf))) =
+        (parse_x509_certificate(root), parse_x509_certificate(cert))
+    else {
+        return false;
+    };
+    let expected = format!("Mesh Talk Phone CA ({host})");
+    ca.is_ca()
+        && ca.subject() == ca.issuer()
+        && ca.subject() == leaf.issuer()
+        && ca
+            .subject()
+            .iter_common_name()
+            .next()
+            .and_then(|name| name.as_str().ok())
+            == Some(expected.as_str())
+        && ca.verify_signature(None).is_ok()
+        && leaf.verify_signature(Some(ca.public_key())).is_ok()
 }
 
 async fn serve(
@@ -173,7 +206,18 @@ mod tests {
         drop(identity(&dir, "desktop.local").unwrap());
         let ca = fs::read(dir.join(ROOT)).unwrap();
         let leaf = fs::read(dir.join(LEAF)).unwrap();
-        let tls = identity(&dir, "desktop.local").unwrap();
+        let (tls, published) = identity(&dir, "desktop.local").unwrap();
+        assert_eq!(published.as_ref(), ca);
+        assert!(!valid_root(&ca, &leaf, "other.local"));
+        assert!(!valid_root(&leaf, &leaf, "desktop.local"));
+        let other = root.path().join("another");
+        provision(&other, "desktop.local").unwrap();
+        assert!(!valid_root(
+            &fs::read(other.join(ROOT)).unwrap(),
+            &leaf,
+            "desktop.local"
+        ));
+        assert!(!valid_root(&[0; 769], &leaf, "desktop.local"));
         assert_eq!(fs::read(dir.join(ROOT)).unwrap(), ca);
         assert_eq!(fs::read(dir.join(LEAF)).unwrap(), leaf);
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 3);

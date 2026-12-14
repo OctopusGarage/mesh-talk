@@ -1164,6 +1164,8 @@
   "linkDevice": {
     "phone": "Link a phone",
     "phoneTarget": "Open a chat after linking (optional)",
+    "phoneRoot": "Compare the root fingerprint on your phone before installing",
+    "phoneExpired": "Pairing code expired. Finish installing the certificate, then choose Link a phone to scan a new code.",
     "gatewayFingerprint": "Gateway certificate fingerprint",
     "scanPhone": "Scan with your phone camera within two minutes. Check the computer address and tap Link this phone. Keep this code private.",
     "syncTitle": "Sync on this device",

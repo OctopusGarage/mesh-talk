@@ -172,7 +172,17 @@ pub async fn start_phone_linking(
                 return Err(unavailable());
             }
             let invitation = rt.phone_invitation().ok_or_else(unavailable)?;
-            Ok(format!("{invitation}&tls={hint}"))
+            let mut url = format!("{invitation}&tls={hint}");
+            if let Some(root) = rt.phone_gateway_root() {
+                use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+                use sha2::{Digest, Sha256};
+                let fingerprint = hex::encode(Sha256::digest(&root));
+                url.push_str(&format!(
+                    "&ca={fingerprint}.{}",
+                    URL_SAFE_NO_PAD.encode(&root)
+                ));
+            }
+            Ok(url)
         })
         .await
 }

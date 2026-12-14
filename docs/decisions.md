@@ -872,9 +872,14 @@ receipt have distinct meanings.
 
 On an authenticated desktop QR request, probe only the configured gateway
 with one TLS handshake (three-second timeout, no HTTP request or retries).
-Recheck the session before issuing the code. Include only a transient leaf
+Recheck the session before issuing the code. Include a transient leaf
 fingerprint, validity dates and desktop verification result, or an unavailable
-marker. The optional fragment is untrusted display data. It grants no trust,
+marker. For managed LAN TLS only, include the public root that signed the
+active leaf (at most 768 DER bytes) and its SHA-256 digest. Require a separate
+comparison with the desktop before offering a local download. Release the
+download URL on replacement or dismissal. Setup and a signed connectivity
+check can outlive the two-minute invitation. Enrollment still requires a
+fresh, explicit confirmation. The untrusted fragment grants no trust,
 does not pin a rotating certificate and never enters enrollment or storage.
 The phone still requires browser TLS and the signed gateway challenge.
 

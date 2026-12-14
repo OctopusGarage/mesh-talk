@@ -1146,7 +1146,10 @@ it("issues only a phone certificate invitation and cancels it on back", async ()
     .spyOn(chat, "startPhoneLinking")
     .mockResolvedValue(
       "https://app.test/mesh-talk/pwa/#link=private&tls=1.u.1.2." +
-        "abcd".repeat(16),
+        "abcd".repeat(16) +
+        "&ca=" +
+        "cdef".repeat(16) +
+        ".privateDER",
     );
   await render();
   await open();
@@ -1159,10 +1162,35 @@ it("issues only a phone certificate invitation and cancels it on back", async ()
   expect(chat.startLinking).not.toHaveBeenCalled();
   expect(dialog()!.querySelector('[data-testid="phone-qr"]')).not.toBeNull();
   expect(dialog()!.textContent).toContain("ABCD ABCD");
+  expect(dialog()!.textContent).toContain("CDEFCDEF");
+  expect(dialog()!.textContent).not.toContain("privateDER");
   expect(dialog()!.textContent).not.toContain("#link=");
   await act(async () =>
     dialog()!.querySelector<HTMLButtonElement>("section button")!.click(),
   );
   expect(chat.stopLinking).toHaveBeenCalledOnce();
   expect(dialog()!.querySelector('[data-testid="phone-qr"]')).toBeNull();
+});
+
+it("retains only the public root fingerprint after the phone code expires", async () => {
+  vi.useFakeTimers();
+  vi.spyOn(chat, "startPhoneLinking").mockResolvedValue(
+    "https://app.test/mesh-talk/pwa/#link=secret&ca=" +
+      "ab".repeat(32) +
+      ".publicDER",
+  );
+  await render();
+  await open();
+  await act(async () =>
+    dialog()!
+      .querySelector<HTMLButtonElement>('[data-testid="link-phone"]')!
+      .click(),
+  );
+  expect(dialog()!.querySelector('[data-testid="phone-qr"]')).not.toBeNull();
+  await act(async () => vi.advanceTimersByTimeAsync(120000));
+  expect(dialog()!.querySelector('[data-testid="phone-qr"]')).toBeNull();
+  expect(
+    dialog()!.querySelector('[data-testid="phone-root"]')?.textContent,
+  ).toContain("ABABABAB");
+  expect(dialog()!.querySelector('[data-testid="link-phone"]')).not.toBeNull();
 });
