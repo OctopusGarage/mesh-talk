@@ -185,3 +185,53 @@ test("ASan recovery targets the producer only when no shard ran and the collecto
     [{ ...build, steps: [{ ...build.steps[1], status: "completed", conclusion: "failure" }] }, scope, shards, guard],
   ]) assert.equal(inspect(invalid, [lost], source).rerunJob, undefined);
 });
+
+test("Linux archive loss requires skipped consumers and only their upstream guard failure", () => {
+  const producer = { ...disconnected, name: "Linux native archive producer", labels: ["ubuntu-latest"],
+    steps: [disconnected.steps[0],
+      { name: "Produce sealed Linux workspace archive", status: "in_progress", conclusion: null },
+      { name: "Stage pinned Linux validation tools", status: "pending", conclusion: null }] };
+  const guard = { ...allocation, id: 61, name: "checks (ubuntu-latest)", conclusion: "failure",
+    steps: [{ name: "Require every actual Linux lane before collection", conclusion: "failure" }] };
+  const prerequisites = ["scope", "Shared workspace frontend", "Linux static quality checks"]
+    .map((name, i) => ({ ...allocation, id: 62 + i, name, conclusion: "success" }));
+  const consumers = ["Linux default tests (${{ matrix.shard }}/2)", "Linux ignored acceptance"]
+    .map((name, i) => ({ ...allocation, id: 65 + i, name, conclusion: "skipped" }));
+  const jobs = [producer, guard, ...prerequisites, ...consumers];
+  assert.equal(inspect(jobs, [lost]).rerunJob, producer.id);
+  for (const notes of [[], [annotation], [lost, lost]]) assert.equal(inspect(jobs, notes).rerunJob, undefined);
+  for (const invalid of [
+    ...jobs.map(job => jobs.filter(other => other !== job)),
+    ...jobs.slice(2).map(job => jobs.map(other => other === job
+      ? { ...job, conclusion: job.conclusion === "success" ? "skipped" : "success" } : other)),
+    [...jobs, { ...consumers[0], id: 99, name: "Linux default tests (1/2) / execute", conclusion: "success" }],
+    [...jobs, { ...guard, id: 99, name: "other failure" }],
+    [producer, { ...guard, steps: [{ name: "Upload coverage to Codecov", conclusion: "failure" }] }, ...jobs.slice(2)],
+    [{ ...producer, labels: ["self-hosted"] }, ...jobs.slice(1)],
+    [{ ...producer, steps: producer.steps.map(s => s.status === "in_progress"
+      ? { ...s, status: "completed", conclusion: "failure" } : s) }, ...jobs.slice(1)],
+    [{ ...producer, steps: producer.steps.map(s => s.status === "in_progress"
+      ? { ...s, name: "Prepare and verify Linux native crash evidence" } : s) }, ...jobs.slice(1)],
+  ]) assert.equal(inspect(invalid, [lost]).rerunJob, undefined);
+});
+
+test("macOS Host allocation loss requires all archive peers and only the upstream guard failure", () => {
+  const host = { ...allocation, name: "macOS native Host", labels: ["macos-latest"] };
+  const peers = ["scope", "macOS remaining archive",
+    ...macShards.map(i => `macOS remaining tests (${i}/${macShards.length})`)]
+    .map((name, i) => ({ ...allocation, id: 70 + i, name, conclusion: "success" }));
+  const guard = { ...allocation, id: 61, name: "checks (macos-latest)", conclusion: "failure",
+    steps: [{ name: "Require every actual macOS lane before collection", conclusion: "failure" }] };
+  const notes = [annotation, { annotation_level: "notice", message: "macOS arm64 capacity constraints" }];
+  const jobs = [host, ...peers, guard];
+  assert.equal(inspect(jobs, notes).rerunJob, host.id);
+  assert.equal(inspect(jobs, notes.slice(1)).rerunJob, undefined);
+  for (const invalid of [
+    [host, ...peers],
+    [host, ...peers.slice(0, -1), guard],
+    [host, ...peers, { ...guard, steps: [{ name: "Upload coverage", conclusion: "failure" }] }],
+    [{ ...host, runner_id: 1 }, ...peers, guard],
+    [{ ...host, steps: [{ name: "Test + coverage (macOS)", conclusion: "failure" }] }, ...peers, guard],
+    [...jobs, { ...guard, id: 90, name: "Linux static quality checks" }],
+  ]) assert.equal(inspect(invalid, notes).rerunJob, undefined);
+});

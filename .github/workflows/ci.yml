@@ -853,12 +853,15 @@ jobs:
         with:
           node-version: 22
       - uses: dtolnay/rust-toolchain@stable
-      # Preserve the old matrix cache cohort. Only the native lane writes it.
+      # Host runs cargo check and instrumented tests. This archive needs
+      # uninstrumented test dependencies, including vendored OpenSSL.
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: workspace-checks-checks
+          shared-key: macos-remaining-deps
+          cache-workspace-crates: false
+          cache-bin: false
           workspaces: . -> target
-          save-if: false
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@v2.90.3
         with:
           tool: cargo-nextest@0.9.150

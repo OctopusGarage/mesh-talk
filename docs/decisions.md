@@ -223,6 +223,18 @@ workflow and its time to rerun even when the final attempt succeeds. Use the
 [timing report](testing-feedback-loop.md) to evaluate changes against actual
 time to green. The [CI maintenance guide](ci-maintenance.md) owns failure triage.
 
+Allow one targeted PR retry when GitHub confirms a lost runner during Linux
+archive production and the dependent tests never started. Also allow a confirmed
+macOS Host allocation failure when all archive lanes passed and only their
+collector rejected the missing Host. Keep main and
+completed test failures outside this recovery path.
+
+## Separate macOS dependency caches by compilation profile
+
+A native Host cache hit still rebuilt the archive producer’s uninstrumented
+dependencies. Give the producer its own main-push cache, excluding workspace
+outputs after publication. Keep test binaries in the sealed one-day artifact.
+
 ## Keep first-pass Rust evidence independent across platforms
 
 A retry on another platform may leave successful jobs in the final run under
