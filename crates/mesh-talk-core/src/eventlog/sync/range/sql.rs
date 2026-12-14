@@ -110,15 +110,47 @@ impl SqlIndex {
             .revision
             .checked_add(ids.len() as u64)
             .ok_or(LogError::RepositoryCounterExhausted)?;
-        self.database.selection_work_transaction(|tx|{
+        self.database.selection_work_transaction(|tx| {
             self.validate(tx)?;
+            if ids.is_empty() {
+                return Ok(());
+            }
+            let mut insert = tx.prepare_cached(
+                "INSERT INTO participant_work.participant_sync_range_ids(view,lane,id) VALUES(?1,?2,?3)",
+            )?;
+            let mut before = tx.prepare_cached(
+                "SELECT id FROM participant_work.participant_sync_range_ids
+                 WHERE view=?1 AND lane=?2 AND id<?3 ORDER BY id DESC LIMIT 1",
+            )?;
+            let mut after = tx.prepare_cached(
+                "SELECT id FROM participant_work.participant_sync_range_ids
+                 WHERE view=?1 AND lane=?2 AND id>?3 ORDER BY id LIMIT 1",
+            )?;
+            // Only inserts can change this lane during the page transaction.
+            let mut bounds: Option<([u8; 32], [u8; 32])> = None;
             for id in ids {
-                tx.execute("INSERT INTO participant_work.participant_sync_range_ids(view,lane,id) VALUES(?1,?2,?3)",params![self.view.as_slice(),self.lane.as_slice(),id.as_slice()])?;
-                let edge=|cmp:&str,order:&str|->Result<Option<[u8;32]>,LogError>{let bytes:Option<Vec<u8>>=tx.query_row(&format!("SELECT id FROM participant_work.participant_sync_range_ids WHERE view=?1 AND lane=?2 AND id {cmp} ?3 ORDER BY id {order} LIMIT 1"),params![self.view.as_slice(),self.lane.as_slice(),id.as_slice()],|r|r.get(0)).optional()?;bytes.map(|v|v.try_into().map_err(|_|LogError::StaleCursor)).transpose()};
-                let neighbors=[edge("<","DESC")?,edge(">","ASC")?];
-                let closest=neighbors.into_iter().flatten().map(|n|Prefix::common(*id,n).bits()).max();
-                let first:[u8;32]=tx.query_row("SELECT id FROM participant_work.participant_sync_range_ids WHERE view=?1 AND lane=?2 ORDER BY id LIMIT 1",params![self.view.as_slice(),self.lane.as_slice()],|r|r.get::<_,Vec<u8>>(0))?.try_into().map_err(|_|LogError::StaleCursor)?;
-                let last:[u8;32]=tx.query_row("SELECT id FROM participant_work.participant_sync_range_ids WHERE view=?1 AND lane=?2 ORDER BY id DESC LIMIT 1",params![self.view.as_slice(),self.lane.as_slice()],|r|r.get::<_,Vec<u8>>(0))?.try_into().map_err(|_|LogError::StaleCursor)?;
+                let key = params![self.view.as_slice(), self.lane.as_slice(), id.as_slice()];
+                insert.execute(key)?;
+                let neighbor = |stmt: &mut rusqlite::Statement<'_>| -> Result<Option<[u8; 32]>, LogError> {
+                    let bytes: Option<Vec<u8>> = stmt.query_row(key, |r| r.get(0)).optional()?;
+                    bytes.map(|v| v.try_into().map_err(|_| LogError::StaleCursor)).transpose()
+                };
+                let closest = [neighbor(&mut before)?, neighbor(&mut after)?]
+                    .into_iter().flatten().map(|n| Prefix::common(*id, n).bits()).max();
+                let (first, last) = match bounds {
+                    Some((first, last)) => (first.min(*id), last.max(*id)),
+                    None => {
+                        let bound = |query: &str| -> Result<[u8; 32], LogError> {
+                            let bytes: Vec<u8> = tx.query_row(query, params![self.view.as_slice(), self.lane.as_slice()], |r| r.get(0))?;
+                            bytes.try_into().map_err(|_| LogError::StaleCursor)
+                        };
+                        (
+                            bound("SELECT id FROM participant_work.participant_sync_range_ids WHERE view=?1 AND lane=?2 ORDER BY id LIMIT 1")?,
+                            bound("SELECT id FROM participant_work.participant_sync_range_ids WHERE view=?1 AND lane=?2 ORDER BY id DESC LIMIT 1")?,
+                        )
+                    }
+                };
+                bounds = Some((first, last));
                 let shared=Prefix::common(first,last).bits();
                 let mut carry=Summary::leaf(*id);
                 self.put(tx,Prefix::new(256,*id).unwrap(),carry)?;

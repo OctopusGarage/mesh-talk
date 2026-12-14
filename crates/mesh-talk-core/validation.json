@@ -1878,6 +1878,7 @@
     {
       "id": "core-channel-control-recovery",
       "paths": [
+        "crates/mesh-talk-core/src/eventlog/sync/range/sql.rs",
         "crates/mesh-talk-core/src/node/session/range_sync.rs",
         "crates/mesh-talk-core/src/node/channel.rs",
         "crates/mesh-talk-core/src/node/channels.rs",
@@ -1888,6 +1889,7 @@
           "package": "mesh-talk-core",
           "filters": [
             "node::session::range_sync::tests::",
+            "sql_range_matches_canonical_tree_and_rolls_back_failed_pages",
             "range_production_group_turns_converge_both_directions_and_refresh_pooled_view",
             "adding_a_channel_member_lets_them_receive_new_messages",
             "node::channels::fanout_tests::accept_owner_",

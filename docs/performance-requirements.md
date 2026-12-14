@@ -1111,7 +1111,10 @@ Production authorized range indexes now live in encrypted, disk-spilling
 participant SQL scratch, using its existing 8 MiB page cache instead of a full
 Rust ID tree. Canonical compressed branching/leaf rows are bounded by 2*N-1.
 A page inserts at most 32 IDs in one transaction; failure leaves the prior root
-unchanged. Queries use indexed key/first/last/leaf seeks, not full-set scans.
+unchanged. Read the lane minimum and maximum once after the first insert in a
+nonempty page and maintain both bounds within that transaction. Neighbor and
+subtree queries still observe each inserted ID. Reuse the insert and both neighbor
+statements across the page; each execution still reads current transaction state.
 Selection retirement and failed-builder reset reclaim rows in bounded slices;
 failed builders reuse their namespace instead of accumulating orphan generations.
 The prior process-wide 32 MiB RAM index admission ceiling therefore does not apply
