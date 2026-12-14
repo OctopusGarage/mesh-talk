@@ -266,6 +266,7 @@ impl Node {
         &self,
         channel: ConversationId,
     ) -> Result<super::RecallPolicy, NodeError> {
+        self.require_live_chat(channel)?;
         let (invited, can_manage) = {
             let book = self.channels.lock().expect("channels lock");
             let state = book
@@ -318,6 +319,7 @@ impl Node {
 
     pub fn channel_metadata(&self, channel: ConversationId) -> Result<ChannelMetadata, NodeError> {
         use indexed::Progress;
+        self.require_live_chat(channel)?;
         #[cfg(test)]
         {
             let hook = self
@@ -475,6 +477,7 @@ impl Node {
                 .channel_membership_commit
                 .lock()
                 .expect("channel membership commit lock");
+            self.require_live_chat(channel)?;
             if !self.channel_can_manage(channel)? {
                 return Err(NodeError::Authorization(
                     "only the current owner can change recall policy".into(),
@@ -533,6 +536,7 @@ impl Node {
                 .channel_membership_commit
                 .lock()
                 .expect("channel membership commit lock");
+            self.require_live_chat(channel)?;
             if !self.channel_can_manage(channel)? {
                 return Err(NodeError::Authorization(
                     "only the active group owner can publish group metadata".into(),

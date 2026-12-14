@@ -2226,6 +2226,20 @@ async fn temporary_chat_rules_and_terminal_cleanup() {
             .is_empty()
     );
     assert!(owner.send_channel_message(fixed, b"late").await.is_err());
+    assert!(owner.channel_metadata(fixed).is_err());
+    assert!(owner.group_recall_policy(fixed).is_err());
+    assert!(
+        owner
+            .set_group_recall_mode_if(fixed, true, None, |commit| commit())
+            .await
+            .is_err()
+    );
+    assert!(
+        owner
+            .set_channel_announcement_if(fixed, Some("late"), None, |commit| commit())
+            .await
+            .is_err()
+    );
     assert_eq!(
         owner
             .list_channels()

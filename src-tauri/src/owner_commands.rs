@@ -2202,6 +2202,27 @@ mod tests {
             .unwrap();
         assert_eq!(row["account_access"]["account_id"], account);
         assert_eq!(row["account_access"]["role"], "owner");
+        assert!(row["temporary"].is_null());
+        let temporary_id = fixture.invoke("owner_create_channel", serde_json::json!({
+            "owner":"alice", "expectedAccount":account, "name":"Temporary room", "memberAccountIds":[],
+            "temporary":{"mode":"duration","duration_ms":60000},
+        })).unwrap();
+        let rows = fixture
+            .invoke("list_channels", serde_json::json!({}))
+            .unwrap();
+        let room = rows
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["channel_id"] == temporary_id)
+            .unwrap();
+        let rule = &room["temporary"];
+        assert_eq!(
+            rule["expires_at_ms"].as_u64().unwrap() - rule["created_at_ms"].as_u64().unwrap(),
+            60000
+        );
+        assert_eq!(rule["hard_deadline_ms"], rule["expires_at_ms"]);
+        assert!(rule["idle_ms"].is_null());
         let count = rows.as_array().unwrap().len();
         for (owner, expected_account) in [
             ("other", account.as_str()),

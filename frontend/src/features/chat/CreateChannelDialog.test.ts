@@ -179,3 +179,64 @@ it("keeps early closure visible and validates the inactivity cap before creating
     await act(async () => root.unmount());
   }
 });
+
+it("submits custom hours as a fixed duration and prevents zero-length chats", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const select = async (element: HTMLSelectElement, value: string) => {
+    await act(async () => {
+      element.value = value;
+      element.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  };
+  const fill = async (element: HTMLInputElement, value: string) => {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(element, value);
+      element.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+  try {
+    state.createChannel.mockResolvedValue(true);
+    await act(async () => root.render(createElement(CreateChannelDialog)));
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>('button[aria-pressed="false"]')!
+        .click(),
+    );
+    await fill(host.querySelector("input")!, "Short chat");
+    await act(async () =>
+      host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(),
+    );
+    await select(host.querySelector("select")!, "duration");
+    await select(host.querySelectorAll("select")[1], "custom");
+    const amount = host.querySelector<HTMLInputElement>(
+      'input[type="number"]',
+    )!;
+    const submit = [...host.querySelectorAll("button")].find(
+      (b) => b.textContent === "Create",
+    )!;
+    await fill(amount, "");
+    expect(submit.disabled).toBe(true);
+    expect(host.querySelector('[role="alert"]')).not.toBeNull();
+    await fill(amount, "2");
+    await select(host.querySelectorAll("select")[2], "60");
+    expect(submit.disabled).toBe(false);
+    await act(async () => submit.click());
+    expect(state.createChannel).toHaveBeenCalledWith(
+      "Short chat",
+      ["einstein"],
+      {
+        mode: "duration",
+        duration_ms: 7_200_000,
+      },
+    );
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    state.createChannel.mockReset();
+  }
+});
