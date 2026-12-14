@@ -3787,6 +3787,21 @@ impl Node {
             &peer.public(),
         );
         let dm = super::conversation::dm_conversation_id(&self.identity.public(), &peer.public());
+        if self
+            .recall_pending
+            .load(std::sync::atomic::Ordering::Acquire)
+            && self
+                .historical_author(&peer.ed25519_pub)
+                .is_some_and(|known| {
+                    known.public() == peer.public() && known.account_id() == peer.account_id()
+                })
+        {
+            let proof = peer.clone();
+            // Do not block ordinary traffic if the local append needs another attempt.
+            let _ = self
+                .account_blocking(move |node| node.retry_recall_publications(&proof))
+                .await;
+        }
         tokio::time::timeout(super::route_timing::MAX_CONTROL_DEADLINE, async {
             let (direct, relay) = tokio::join!(
                 async {

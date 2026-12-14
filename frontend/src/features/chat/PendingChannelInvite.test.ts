@@ -78,7 +78,12 @@ it("does not carry a decline confirmation into another invitation", async () => 
   const root = createRoot(container);
   try {
     await act(async () =>
-      root.render(createElement(PendingChannelInvite, { channelId: "first" })),
+      root.render(
+        createElement(PendingChannelInvite, {
+          policyReady: true,
+          channelId: "first",
+        }),
+      ),
     );
     await act(async () =>
       container
@@ -101,7 +106,12 @@ it("does not carry a decline confirmation into another invitation", async () => 
     );
     expect(chatState.declineChannelInvite).not.toHaveBeenCalled();
     await act(async () =>
-      root.render(createElement(PendingChannelInvite, { channelId: "second" })),
+      root.render(
+        createElement(PendingChannelInvite, {
+          policyReady: true,
+          channelId: "second",
+        }),
+      ),
     );
     expect(
       container.querySelector('[data-testid="pending-invite-decline-confirm"]'),
@@ -114,12 +124,44 @@ it("does not carry a decline confirmation into another invitation", async () => 
   }
 });
 
+it("blocks acceptance until the invitation policy is known", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    for (const policyReady of [false, true]) {
+      await act(async () =>
+        root.render(
+          createElement(PendingChannelInvite, {
+            policyReady,
+            channelId: "first",
+          }),
+        ),
+      );
+      const accept = Array.from(
+        container.querySelectorAll<HTMLButtonElement>("button"),
+      ).find((button) => button.textContent === "Accept invitation")!;
+      expect(accept.disabled).toBe(!policyReady);
+      if (!policyReady) {
+        await act(async () => accept.click());
+        expect(chatState.acceptChannelInvite).not.toHaveBeenCalled();
+      }
+    }
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
 it("accepts and declines the current invitation", async () => {
   const container = document.createElement("div");
   const root = createRoot(container);
   try {
     await act(async () =>
-      root.render(createElement(PendingChannelInvite, { channelId: "first" })),
+      root.render(
+        createElement(PendingChannelInvite, {
+          policyReady: true,
+          channelId: "first",
+        }),
+      ),
     );
     await act(async () =>
       Array.from(container.querySelectorAll<HTMLButtonElement>("button"))
@@ -166,7 +208,10 @@ it.each(["waiting_for_executor", "cancellation_requested"])(
     try {
       await act(async () =>
         root.render(
-          createElement(PendingChannelInvite, { channelId: "first" }),
+          createElement(PendingChannelInvite, {
+            policyReady: true,
+            channelId: "first",
+          }),
         ),
       );
       await act(async () =>

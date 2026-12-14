@@ -558,6 +558,7 @@ pub struct Node {
     /// Durable record of OUR OWN recalls (sealed to peers, so un-openable from our own log).
     /// `history`/`account_history` read this to tombstone our recalled messages; it survives
     /// restart (unlike own reactions).
+    pub(in crate::node) recall_pending: std::sync::atomic::AtomicBool,
     pub(in crate::node) recall_policy_commit: Mutex<()>,
     pub(in crate::node) recalls: Mutex<crate::node::recall::IndexedRecallLog>,
     /// Owns profile journals, local publication and coordinated account transitions.
@@ -1564,6 +1565,7 @@ impl Node {
             preferred_routes: Mutex::new(super::route_timing::PreferredRoutes::default()),
             received: Mutex::new(received),
             received_files: Mutex::new(received_files),
+            recall_pending: std::sync::atomic::AtomicBool::new(false),
             recall_policy_commit: Mutex::new(()),
             recalls: Mutex::new(recalls),
             reaction_queries: Mutex::default(),
@@ -1666,6 +1668,9 @@ impl Node {
                 &node.account.public(),
                 super::conversation::receives_device_pair_event,
             )?;
+        node.recover_recall_facts().map_err(|error| {
+            LogError::CorruptFile(format!("recall agreement projection: {error}"))
+        })?;
         node.bootstrap_private_dm_controls().map_err(|error| {
             LogError::CorruptFile(format!("account control projection: {error}"))
         })?;

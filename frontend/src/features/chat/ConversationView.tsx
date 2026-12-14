@@ -41,6 +41,7 @@ import {
 import { useFavoriteMembership } from "./favorites/useFavoriteMembership";
 import { displayIdentity } from "@/lib/displayIdentity";
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -196,6 +197,13 @@ export function ConversationView() {
     state.owner === owner ? (state.expiryByChat[key] ?? null) : null,
   );
   const preferenceState = useSettings((state) => state.preferenceState);
+  const [verifiedInvite, setVerifiedInvite] = useState<string | null>(null);
+  const onInvitePolicy = useCallback(
+    (ready: boolean) => {
+      setVerifiedInvite(ready ? conversationScope : null);
+    },
+    [conversationScope],
+  );
   const [recallDialog, setRecallDialog] = useState<string | null>(null);
   const [selection, selectExpiry] = useState<{
     scope: string;
@@ -702,6 +710,7 @@ export function ConversationView() {
           expectedAccount={myAccountId}
           convId={active.id}
           isChannel={isChannel}
+          onReadyChange={pendingInvite ? onInvitePolicy : undefined}
           open={recallDialog === conversationScope}
           onOpenChange={(open) =>
             setRecallDialog(open ? conversationScope : null)
@@ -1224,7 +1233,11 @@ export function ConversationView() {
       </Dialog>
 
       {currentGroup && pendingInvite ? (
-        <PendingChannelInvite key={key} channelId={active.id} />
+        <PendingChannelInvite
+          key={key}
+          channelId={active.id}
+          policyReady={verifiedInvite === conversationScope}
+        />
       ) : readOnly ? (
         <div
           className="border-t bg-card px-5 py-4 text-sm text-muted-foreground"

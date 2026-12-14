@@ -142,6 +142,7 @@ impl DocumentSyncScope {
             Self::All => (1 << DOMAINS.len()) - 1,
             Self::Mandatory => {
                 (1 << AccountDocumentDomain::GroupInventory as usize)
+                    | (1 << AccountDocumentDomain::RecallAgreement as usize)
                     | (1 << AccountDocumentDomain::DeviceHostname as usize)
                     | (1 << AccountDocumentDomain::GroupControl as usize)
             }
@@ -162,6 +163,7 @@ pub(in crate::node) struct DocumentSyncCursor {
     // optional operation probe. Its digest and continuation have a separate scope.
     operation_digest: [u8; 32],
     call_history_supported: bool,
+    recall_supported: bool,
     personal_supported: bool,
     personal_upgrade: bool,
     personal_required: bool,
@@ -202,6 +204,7 @@ impl Default for DocumentSyncCursor {
             digests: [[0; 32]; super::DOMAIN_COUNT],
             operation_digest: [0; 32],
             call_history_supported: false,
+            recall_supported: false,
             personal_supported: false,
             personal_upgrade: false,
             personal_required: false,
@@ -570,6 +573,7 @@ const DOMAINS: [AccountDocumentDomain; super::DOMAIN_COUNT] = [
     AccountDocumentDomain::PublicProfile,
     AccountDocumentDomain::GroupActivity,
     AccountDocumentDomain::CallHistory,
+    AccountDocumentDomain::RecallAgreement,
 ];
 fn category(domain: AccountDocumentDomain) -> SyncCategory {
     match domain {
@@ -592,6 +596,7 @@ fn document_enabled(domain: AccountDocumentDomain, policy: super::super::DeviceS
     matches!(
         domain,
         AccountDocumentDomain::GroupInventory
+            | AccountDocumentDomain::RecallAgreement
             | AccountDocumentDomain::DeviceHostname
             | AccountDocumentDomain::GroupControl
     ) || policy.enabled(category(domain))
@@ -652,7 +657,7 @@ impl Node {
             legacy_leave: probe.legacy_leave,
             personal: probe.personal,
         });
-        let Ok((items, digest)) = self
+        let Ok((items, digest, recall_agreement)) = self
             .account_blocking(move |node| {
                 let store = node.account_documents.lock().expect("documents mutex");
                 let digest = if enabled {
@@ -685,7 +690,7 @@ impl Node {
                         include_personal,
                     )
                 };
-                Ok((rows, digest))
+                Ok((rows, digest, store.has_recall_agreements()))
             })
             .await
         else {
@@ -830,6 +835,7 @@ impl Node {
             }
             let body = serde_json::to_vec(&DocumentComplete {
                 call_history: true,
+                recall_agreement,
                 domain,
                 next,
                 digest,
@@ -986,6 +992,8 @@ impl Node {
             }
             if (DOMAINS[cursor.domain] != AccountDocumentDomain::CallHistory
                 || cursor.call_history_supported)
+                && (DOMAINS[cursor.domain] != AccountDocumentDomain::RecallAgreement
+                    || cursor.recall_supported)
                 && document_enabled(DOMAINS[cursor.domain], policy)
             {
                 eligible = true;
@@ -1170,6 +1178,7 @@ impl Node {
         };
         let request = DocumentRequest {
             version: match domain {
+                AccountDocumentDomain::RecallAgreement => 8,
                 AccountDocumentDomain::PublicProfile | AccountDocumentDomain::GroupActivity => 6,
                 AccountDocumentDomain::DeviceHostname => 5,
                 AccountDocumentDomain::GroupInventory => 4,
@@ -1460,6 +1469,15 @@ impl Node {
                         return Err(failure());
                     }
                     cursor.call_history_supported = complete.call_history;
+                    // An empty directory needs no additional exchange. A later
+                    // publication wakes the existing mandatory refresh owner.
+                    cursor.recall_supported = complete.recall_agreement;
+                    if !cursor.recall_supported {
+                        let bit = (1 << AccountDocumentDomain::RecallAgreement as usize)
+                            & cursor.scope.mask();
+                        cursor.visited |= bit;
+                        cursor.settled |= bit;
+                    }
                     // The authenticated Noise channel and a fresh nonce bind the
                     // capability to this exact full peer and current exchange.
                     // A plain v5 response proves access support only.
@@ -1674,6 +1692,9 @@ impl Node {
                         cursor.digests[cursor.domain] = [0; 32];
                     }
                     let mut supported_mask = cursor.scope.mask();
+                    if !cursor.recall_supported {
+                        supported_mask &= !(1 << AccountDocumentDomain::RecallAgreement as usize);
+                    }
                     if !cursor.call_history_supported {
                         supported_mask &= !(1 << AccountDocumentDomain::CallHistory as usize);
                     }
@@ -1795,6 +1816,12 @@ impl Node {
                     node.delivery_status_notify.notify_waiters();
                     node.note_account_history_change();
                 }
+            }
+            // The certified account decision is durable. Release sibling
+            // admission before a possible transport append takes delivery.
+            drop(_commit);
+            if domain == AccountDocumentDomain::RecallAgreement {
+                node.import_recall_fact(&payload, true)?;
             }
             Ok(())
         })
@@ -2072,7 +2099,7 @@ mod group_control_tests {
         let mut cursor = DocumentSyncCursor::mandatory();
         // The first authenticated v5 response negotiates the personal v7 scope;
         // its extra GroupControl comparison must complete before it can settle.
-        // Later sweeps already know that scope and visit the three domains once.
+        // Empty agreement directories do not add a page to either sweep.
         for expected_pages in [4, 3] {
             assert!(cursor.begin_refresh());
             let mut pages = 0;
@@ -4488,6 +4515,7 @@ mod group_control_tests {
             if !close {
                 let complete = DocumentComplete {
                     call_history: true,
+                    recall_agreement: true,
                     enabled: true,
                     domain: AccountDocumentDomain::GroupControl,
                     next: None,
@@ -4998,7 +5026,12 @@ mod group_control_tests {
             (1 << AccountDocumentDomain::GroupInventory as usize)
                 | (1 << AccountDocumentDomain::DeviceHostname as usize)
                 | (1 << AccountDocumentDomain::GroupControl as usize)
+                | (1 << AccountDocumentDomain::RecallAgreement as usize)
         );
+        assert!(document_enabled(
+            AccountDocumentDomain::RecallAgreement,
+            policy
+        ));
         assert!(document_enabled(
             AccountDocumentDomain::DeviceHostname,
             policy

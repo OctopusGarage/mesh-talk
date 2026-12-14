@@ -505,6 +505,8 @@
     "source_unscoped": "Descubrimiento firmado (ámbito de red no determinado)"
   },
   "recallMode": {
+    "confirming": "Esperando la confirmación de ambas cuentas. Se aplica el plazo normal.",
+    "accounts": "El acuerdo cubre todos los dispositivos vinculados. Los mensajes sin conexión pueden perder la marca ∞ al sincronizarse.",
     "history": "Cambios recientes",
     "started": "Retirada ilimitada activada",
     "stopped": "Retirada ilimitada desactivada",

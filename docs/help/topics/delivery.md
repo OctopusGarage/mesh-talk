@@ -80,8 +80,13 @@ In the conversation composer, choose **Code block**, optionally set **Code langu
 Use **∞** in the conversation header to review the recall rules. Standard
 messages have a two-minute recall window. In a private chat, choose **Request
 unlimited recall**. The other person can agree or decline. The requester can
-cancel a pending request. Either person can stop an active agreement. In a
-group, only the current owner can enable or stop the mode.
+cancel a pending request. The two-minute limit stays in effect until the
+requesting account automatically confirms the agreement. Either person can
+stop it. In a group, only the current owner can enable or stop the mode.
+
+You agree once per account. Your linked devices sync the decision even when
+chat history sync is off. A device that was offline needs to reconnect to
+see the latest decision.
 
 The amber strip above the conversation remains visible while this mode is on.
 Select it to review recent changes and their times. Only the original sender

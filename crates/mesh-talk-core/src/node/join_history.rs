@@ -249,6 +249,10 @@ impl<'a> View<'a> {
             .collect();
         Self { events, by_id }
     }
+    pub(super) fn canonical_prefix(&self, target: EventId) -> Option<&[&'a Event]> {
+        let end = self.events.iter().position(|event| event.id == target)?;
+        Some(&self.events[..end])
+    }
     pub(super) fn before(&self, event: &Event) -> Option<crate::channel::ChannelState> {
         // Only ancestors establish authority; concurrent control events cannot
         // grant permission to a snapshot or release that did not observe them.

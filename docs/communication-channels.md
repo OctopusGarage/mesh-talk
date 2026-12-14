@@ -7,11 +7,24 @@ the wire, `channel` also names a group conversation. Preserve that existing mean
 
 ## Recall agreements
 
-Private recall requests and decisions use signed per-device encrypted control
-events with the bounded MTRP1 envelope and the existing control delivery owner.
-The encrypted profile retains consent rounds. A message ID binds its random
-suffix to a grant derived from the proposal and acceptance. File offers use
-the signed acceptance parent. Group controls use the owner-authorized metadata
+Each private agreement belongs to a pair of accounts. MTRP2 transports a
+bounded account-signed decision inside an encrypted device event. The proposer
+automatically confirms a matching acceptance. Cancellation invalidates the
+proposal, even if a delayed acceptance arrives. A stop closes the interval at
+its earliest signed end. Devices compare signed wall times, so clock skew near
+a transition can affect eligibility. An offline peer learns of a stop on sync.
+
+Certified siblings exchange the signed decisions in the mandatory account
+directory, independently of message history. These records disclose the two
+account IDs, proposal and decision times to those devices, without chat bodies.
+Older clients cannot establish this agreement. Ignore experimental MTRP1
+acceptances because they lack account signatures and confirmation. The local
+publication queue survives interrupted fanout and retries on peer reconciliation.
+
+A text ID combines the account grant prefix and a random suffix. File offers
+reference a signed event for the same grant on the destination route. A new
+device can create that reference without another consent prompt. The reference
+alone cannot authorize recall. Group controls use the owner-authorized metadata
 index and a signed parent on sends. The enabled flag is public group policy
 metadata. On-demand reads use exact grant lookups and the active conversation
 uses existing desktop invalidations. No policy heartbeat or history rewrite

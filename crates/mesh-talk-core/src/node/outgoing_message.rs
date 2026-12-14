@@ -354,6 +354,11 @@ impl Node {
             events.push(event);
         }
         // A signed parent binds this send to the exact owner-approved rule.
+        if !self.recall_index_ready_locked(log, channel)? {
+            return Err(NodeError::Channel(
+                "group recall rules are reconciling".into(),
+            ));
+        }
         if let Some(rule) = self.group_recall_parent(channel)?
             && !parents.contains(&rule)
         {

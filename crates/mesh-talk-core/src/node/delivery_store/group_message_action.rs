@@ -171,10 +171,11 @@ pub(super) fn validate_parent_view(
         .collect();
     if let MessageActionInput::ExtendedRecall { target, rule } = input {
         if !ancestors
-            .get(rule)
-            .is_some_and(crate::node::group_metadata::is_recall_grant)
+            .get(target)
+            .is_some_and(|message| message.parents.contains(rule))
+            || crate::node::group_metadata::saved_recall_grant(&events, *target) != Some(*rule)
         {
-            return Err(invalid("missing saved group recall grant"));
+            return Err(invalid("invalid saved group recall grant"));
         }
         heads.push(*target);
     }

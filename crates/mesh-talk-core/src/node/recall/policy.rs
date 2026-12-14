@@ -3,22 +3,38 @@
 //! can contribute one side of a private agreement.
 use super::super::{DmRoute, Node, NodeError, conversation::account_conversation_id};
 use crate::eventlog::{ConversationId, EventId, EventKind, LogError};
+use crate::identity::{account::AccountPublic, device::DeviceIdentity};
+use crate::node::account_documents::{
+    AccountDocumentDomain, AccountDocumentKey, AccountDocumentMeta,
+};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-const MAGIC: &[u8] = b"MTRP1";
+// V1 never established bilateral finality. Its unsigned, device-local
+// acceptance cache must not silently authorize a V2 conversation on upgrade.
+const MAGIC: &[u8] = b"MTRP2";
+// A device-specific file parent carries no authority on its own.
+const FILE_LINK: &[u8] = b"MTRB2";
+const MAX_CLOCK: u64 = 9_007_199_254_740_991;
 const SCHEMA:&str="
-CREATE TABLE dm_recall_rounds(host BLOB NOT NULL, round INTEGER NOT NULL, proposal BLOB NOT NULL, proposer TEXT NOT NULL, requested INTEGER NOT NULL DEFAULT 0, accepted BLOB, stopped INTEGER NOT NULL DEFAULT 0, accepted_at BLOB, stopped_at BLOB, PRIMARY KEY(host,round,proposal,proposer)) WITHOUT ROWID;
-CREATE INDEX dm_recall_current ON dm_recall_rounds(host,round,proposal,proposer) WHERE requested=1;
-CREATE INDEX dm_recall_history ON dm_recall_rounds(host,round,proposal,proposer) WHERE requested=1 AND accepted IS NOT NULL;
-CREATE UNIQUE INDEX dm_recall_grants ON dm_recall_rounds(host,accepted) WHERE accepted IS NOT NULL;
-CREATE TABLE dm_recall_parents(host BLOB NOT NULL,device BLOB NOT NULL,grant_id BLOB NOT NULL,event BLOB NOT NULL,PRIMARY KEY(host,device,grant_id)) WITHOUT ROWID;
-CREATE INDEX dm_recall_parent_event ON dm_recall_parents(host,event);
+CREATE TABLE recall_agreements(host BLOB NOT NULL,round INTEGER NOT NULL,proposal BLOB NOT NULL,proposer TEXT NOT NULL,grant_id BLOB NOT NULL,requested INTEGER NOT NULL,agreed_at INTEGER,confirmed INTEGER,stopped INTEGER,cancelled INTEGER NOT NULL,PRIMARY KEY(host,round,proposal,proposer)) WITHOUT ROWID;
+CREATE TABLE recall_stops(host BLOB NOT NULL,round INTEGER NOT NULL,wall INTEGER NOT NULL,PRIMARY KEY(host,round)) WITHOUT ROWID;
+CREATE INDEX recall_unconfirmed ON recall_agreements(proposer,host,grant_id) WHERE requested=1 AND agreed_at IS NOT NULL AND confirmed IS NULL AND stopped IS NULL;
+CREATE INDEX recall_ended ON recall_agreements(host,stopped,round) WHERE stopped IS NOT NULL;
+CREATE INDEX recall_open ON recall_agreements(host,round) WHERE stopped IS NULL;
+CREATE UNIQUE INDEX recall_grants ON recall_agreements(host,grant_id);
+CREATE INDEX recall_current ON recall_agreements(host,round,proposal,proposer) WHERE requested=1;
+CREATE INDEX recall_history ON recall_agreements(host,round,proposal,proposer) WHERE requested=1 AND agreed_at IS NOT NULL AND confirmed>=agreed_at AND cancelled=0;
+CREATE TABLE recall_links(host BLOB NOT NULL,device BLOB NOT NULL,grant_id BLOB NOT NULL,event BLOB NOT NULL,PRIMARY KEY(host,device,grant_id,event)) WITHOUT ROWID;
+CREATE INDEX recall_link_event ON recall_links(host,event);
+CREATE TABLE recall_publications(fact BLOB NOT NULL,device BLOB NOT NULL,payload BLOB NOT NULL,recipient TEXT NOT NULL,PRIMARY KEY(fact,device)) WITHOUT ROWID;
+CREATE INDEX recall_publication_peer ON recall_publications(recipient,device);
+CREATE TABLE recall_projection(id INTEGER PRIMARY KEY,digest BLOB NOT NULL);
 ";
 pub(super) fn initialize(c: &Connection) -> Result<(), LogError> {
     if !c.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='dm_recall_rounds')",
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='recall_agreements')",
         [],
         |r| r.get::<_, bool>(0),
     )? {
@@ -42,6 +58,7 @@ pub struct RecallPolicy {
     pub enabled: bool,
     pub pending: bool,
     pub incoming: bool,
+    pub confirming: bool,
     pub can_manage: bool,
     pub loading: bool,
     pub changes: Vec<(u64, bool)>,
@@ -53,7 +70,7 @@ struct Control {
     proposal: [u8; 16],
     proposer: String,
     action: RecallDecision,
-    answer: [u8; 16],
+    wall: u64,
 }
 impl Control {
     fn grant(&self) -> [u8; 16] {
@@ -62,7 +79,7 @@ impl Control {
         hash.update(self.proposer.as_bytes());
         hash.update(self.round.to_be_bytes());
         hash.update(self.proposal);
-        hash.update(self.answer);
+        hash.update(self.host().as_bytes());
         hash.finalize()[..16].try_into().expect("digest prefix")
     }
     fn valid(&self, actor: &str, own: &str) -> bool {
@@ -72,7 +89,9 @@ impl Control {
             && a != b
             && (a == own || b == own)
             && self.round > 0
-            && self.round < i64::MAX
+            && self.round < (1_i64 << 52)
+            && self.wall > 0
+            && self.wall < MAX_CLOCK
             && [a, b].iter().all(|id| {
                 id.len() == 32
                     && id
@@ -83,42 +102,123 @@ impl Control {
                 RecallDecision::Request | RecallDecision::Cancel => a == &self.proposer,
                 RecallDecision::Accept | RecallDecision::Decline => b == &self.proposer,
                 RecallDecision::Stop => a == &self.proposer || b == &self.proposer,
-                RecallDecision::Enable => false,
+                RecallDecision::Enable => a == &self.proposer,
             }
     }
     fn host(&self) -> ConversationId {
         account_conversation_id(&self.route.sender_account, &self.route.recipient_account)
     }
 }
+// The inner account signature travels unchanged between certified siblings.
+// The envelope's device signature authenticates transport, never the grant ID.
+#[derive(Serialize, Deserialize)]
+struct Fact {
+    control: Control,
+    public: [u8; 32],
+    signature: Vec<u8>,
+}
+impl Fact {
+    fn message(control: &Control) -> Vec<u8> {
+        let mut m = MAGIC.to_vec();
+        m.extend(serde_json::to_vec(control).expect("control"));
+        m
+    }
+    fn new(node: &Node, control: Control) -> Self {
+        let signature = node.account.sign(&Self::message(&control)).to_vec();
+        Self {
+            control,
+            signature,
+            public: node.account.public().ed25519_pub,
+        }
+    }
+    fn decode(bytes: &[u8], own: &str) -> Option<Self> {
+        if bytes.len() > 2048 {
+            return None;
+        }
+        let fact: Self = serde_json::from_slice(bytes).ok()?;
+        let actor = AccountPublic {
+            ed25519_pub: fact.public,
+        }
+        .account_id();
+        (fact.control.valid(&actor, own)
+            && DeviceIdentity::verify(
+                &fact.public,
+                &Self::message(&fact.control),
+                &fact.signature.as_slice().try_into().ok()?,
+            ))
+        .then_some(fact)
+    }
+    fn id(&self) -> [u8; 32] {
+        Self::decision_id(self.control.grant(), self.public, self.control.action)
+    }
+    fn decision_id(grant: [u8; 16], public: [u8; 32], action: RecallDecision) -> [u8; 32] {
+        let mut h = Sha256::new();
+        h.update(grant);
+        h.update(public);
+        h.update(serde_json::to_vec(&action).expect("decision"));
+        h.finalize().into()
+    }
+    fn key(&self) -> AccountDocumentKey {
+        AccountDocumentKey::RecallAgreement {
+            fact: hex::encode(self.id()),
+        }
+    }
+}
+pub(in crate::node) fn valid_fact(meta: &AccountDocumentMeta, bytes: &[u8]) -> bool {
+    let own = AccountPublic {
+        ed25519_pub: meta.account_public,
+    }
+    .account_id();
+    !meta.tombstone
+        && Fact::decode(bytes, &own)
+            .is_some_and(|f| f.key() == meta.key && meta.revision == MAX_CLOCK - f.control.wall)
+}
 struct Round {
     round: i64,
     proposal: [u8; 16],
     proposer: String,
     accepted: Option<[u8; 16]>,
+    agreed_at: Option<u64>,
     stopped: bool,
 }
 fn current(c: &Connection, host: ConversationId) -> Result<Option<Round>, LogError> {
-    Ok(c.query_row("SELECT round,proposal,proposer,accepted,stopped FROM dm_recall_rounds WHERE host=?1 AND requested=1 ORDER BY round DESC,proposal DESC,proposer DESC LIMIT 1",[host.as_bytes().as_slice()],|r|Ok(Round{round:r.get(0)?,proposal:r.get(1)?,proposer:r.get(2)?,accepted:r.get(3)?,stopped:r.get(4)?})).optional()?)
+    let sql = "SELECT round,proposal,proposer,
+        CASE WHEN agreed_at IS NOT NULL AND confirmed>=agreed_at AND NOT cancelled THEN grant_id END,
+        agreed_at,stopped IS NOT NULL FROM recall_agreements
+        WHERE host=?1 AND requested=1 ORDER BY round DESC,proposal DESC,proposer DESC LIMIT 1";
+    Ok(c.prepare_cached(sql)?
+        .query_row([host.as_bytes().as_slice()], |r| {
+            Ok(Round {
+                round: r.get(0)?,
+                proposal: r.get(1)?,
+                proposer: r.get(2)?,
+                accepted: r.get(3)?,
+                agreed_at: r.get::<_, Option<i64>>(4)?.map(|wall| wall as u64),
+                stopped: r.get(5)?,
+            })
+        })
+        .optional()?)
 }
 impl Round {
     fn view(&self, own: &str) -> RecallPolicy {
         let enabled = self.accepted.is_some() && !self.stopped;
-        let pending = !self.stopped && self.accepted.is_none();
+        let pending = !self.stopped && !enabled;
         RecallPolicy {
             revision: Some(format!(
-                "{}:{}:{}:{}:{}",
+                "{}:{}:{}:{}:{}:{}",
                 self.round,
                 hex::encode(self.proposal),
                 self.proposer,
+                self.agreed_at.is_some(),
                 enabled,
                 self.stopped
             )),
             enabled,
             pending,
             incoming: pending && self.proposer != own,
+            confirming: pending && self.agreed_at.is_some(),
             can_manage: true,
-            loading: false,
-            changes: Vec::new(),
+            ..Default::default()
         }
     }
 }
@@ -128,51 +228,111 @@ fn view(round: Option<&Round>, own: &str) -> RecallPolicy {
         ..Default::default()
     })
 }
-fn apply(
+// Monotone, commutative facts. A cancellation invalidates the entire proposal.
+// A stop closes the previously established interval at its earliest signed end.
+fn apply(c: &Connection, control: &Control) -> Result<bool, LogError> {
+    let host = control.host();
+    let key = host.as_bytes().as_slice();
+    let action = control.action;
+    let cancelled = matches!(action, RecallDecision::Decline | RecallDecision::Cancel);
+    // The two accounts can have multiple proposals in flight on disconnected
+    // devices. Stop closes the whole generation, including late sibling copies.
+    // Cancellation is narrower and invalidates only the matching proposal.
+    let mut closed = false;
+    if action == RecallDecision::Stop {
+        closed = c.execute(
+            "INSERT INTO recall_stops VALUES(?1,?2,?3)
+            ON CONFLICT(host,round) DO UPDATE SET wall=excluded.wall WHERE wall>excluded.wall",
+            params![key, control.round, control.wall as i64],
+        )? != 0;
+        c.execute(
+            "UPDATE recall_agreements SET stopped=?3
+            WHERE host=?1 AND round<=?2 AND stopped IS NULL",
+            params![key, control.round, control.wall as i64],
+        )?;
+        c.execute(
+            "UPDATE recall_agreements SET stopped=?3
+            WHERE host=?1 AND round<=?2 AND stopped>?3",
+            params![key, control.round, control.wall as i64],
+        )?;
+    }
+    let cutoff: Option<i64> = c
+        .prepare_cached("SELECT min(wall) FROM recall_stops WHERE host=?1 AND round>=?2")?
+        .query_row(params![key, control.round], |row| row.get(0))?;
+    let stop = if cancelled {
+        Some(control.wall as i64)
+    } else {
+        cutoff
+    };
+    let agreed_at = (action == RecallDecision::Accept).then_some(control.wall as i64);
+    let confirmed = (action == RecallDecision::Enable).then_some(control.wall as i64);
+    let changed = c.execute(
+        "INSERT INTO recall_agreements VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)
+ ON CONFLICT(host,round,proposal,proposer) DO UPDATE SET
+ requested=max(requested,excluded.requested),
+ agreed_at=CASE WHEN agreed_at IS NULL OR excluded.agreed_at<agreed_at THEN excluded.agreed_at ELSE agreed_at END,
+ confirmed=CASE WHEN confirmed IS NULL OR excluded.confirmed<confirmed THEN excluded.confirmed ELSE confirmed END,
+ stopped=CASE WHEN stopped IS NULL OR excluded.stopped<stopped THEN excluded.stopped ELSE stopped END,
+ cancelled=max(cancelled,excluded.cancelled)
+ WHERE requested<excluded.requested OR cancelled<excluded.cancelled OR
+ (excluded.agreed_at IS NOT NULL AND (agreed_at IS NULL OR agreed_at>excluded.agreed_at)) OR
+ (excluded.confirmed IS NOT NULL AND (confirmed IS NULL OR confirmed>excluded.confirmed)) OR
+ (excluded.stopped IS NOT NULL AND (stopped IS NULL OR stopped>excluded.stopped))",
+        params![
+            key, control.round, control.proposal.as_slice(), control.proposer,
+            control.grant().as_slice(), action==RecallDecision::Request,
+            agreed_at, confirmed, stop, cancelled
+        ],
+    )?;
+    Ok(changed != 0 || closed)
+}
+fn link(
     c: &Connection,
     control: &Control,
     device: ConversationId,
     event: EventId,
-    wall: u64,
-) -> Result<bool, LogError> {
-    let host = control.host();
-    let key = host.as_bytes().as_slice();
-    let grant = (control.action == RecallDecision::Accept).then(|| control.grant());
-    let requested = control.action == RecallDecision::Request;
-    let stopped = matches!(
-        control.action,
-        RecallDecision::Stop | RecallDecision::Decline | RecallDecision::Cancel
-    );
-    let changed=c.execute("INSERT INTO dm_recall_rounds VALUES(?1,?2,?3,?4,?5,?6,?7,CASE WHEN ?6 IS NOT NULL THEN ?8 END,CASE WHEN ?7 THEN ?8 END)
-        ON CONFLICT(host,round,proposal,proposer) DO UPDATE SET
-        accepted_at=coalesce(accepted_at,excluded.accepted_at),stopped_at=coalesce(stopped_at,excluded.stopped_at),requested=max(requested,excluded.requested),accepted=coalesce(accepted,excluded.accepted),stopped=max(stopped,excluded.stopped)
-        WHERE requested<excluded.requested OR (accepted IS NULL AND excluded.accepted IS NOT NULL) OR stopped<excluded.stopped",
-        params![key,control.round,control.proposal.as_slice(),control.proposer,requested,grant.as_ref().map(|v|v.as_slice()),stopped,wall.to_be_bytes().as_slice()])?;
-    if let Some(grant) = grant {
-        c.execute(
-            "INSERT OR IGNORE INTO dm_recall_parents VALUES(?1,?2,?3,?4)",
-            params![
-                key,
-                device.as_bytes().as_slice(),
-                grant.as_slice(),
-                event.as_bytes().as_slice()
-            ],
-        )?;
+) -> Result<(), LogError> {
+    if control.action == RecallDecision::Enable {
+        insert_link(c, control.host(), device, control.grant(), event)?;
     }
-    Ok(changed != 0)
+    Ok(())
+}
+fn insert_link(
+    c: &Connection,
+    host: ConversationId,
+    device: ConversationId,
+    grant: [u8; 16],
+    event: EventId,
+) -> Result<(), LogError> {
+    c.execute(
+        "INSERT OR IGNORE INTO recall_links VALUES(?1,?2,?3,?4)",
+        params![
+            host.as_bytes().as_slice(),
+            device.as_bytes().as_slice(),
+            grant.as_slice(),
+            event.as_bytes().as_slice()
+        ],
+    )?;
+    Ok(())
 }
 impl Node {
     pub fn dm_recall_policy(&self, peer: &str) -> Result<RecallPolicy, NodeError> {
         let own = self.account_id();
         let host = account_conversation_id(&own, peer);
-        Ok(self.storage.database().read(|c|{
-            let mut policy=view(current(c,host)?.as_ref(),&own);
-            if policy.revision.is_some(){
-                let mut stmt=c.prepare_cached("SELECT accepted_at,stopped_at FROM dm_recall_rounds WHERE host=?1 AND requested=1 AND accepted IS NOT NULL ORDER BY round DESC,proposal DESC,proposer DESC LIMIT 10")?;
-                let mut rows=stmt.query([host.as_bytes().as_slice()])?;
-                while let Some(row)=rows.next()?{
-                    if let Some(end)=row.get::<_,Option<[u8;8]>>(1)? {policy.changes.push((u64::from_be_bytes(end),false));}
-                    policy.changes.push((u64::from_be_bytes(row.get(0)?),true));
+        Ok(self.storage.database().read(|c| {
+            let mut policy = view(current(c, host)?.as_ref(), &own);
+            if policy.revision.is_some() {
+                let mut stmt = c.prepare_cached(
+                    "SELECT confirmed,stopped FROM recall_agreements
+                     WHERE host=?1 AND requested=1 AND agreed_at IS NOT NULL AND confirmed>=agreed_at
+                     AND cancelled=0 ORDER BY round DESC,proposal DESC,proposer DESC LIMIT 10",
+                )?;
+                let mut rows = stmt.query([host.as_bytes().as_slice()])?;
+                while let Some(row) = rows.next()? {
+                    if let Some(end) = row.get::<_, Option<i64>>(1)? {
+                        policy.changes.push((end as u64, false));
+                    }
+                    policy.changes.push((row.get::<_, i64>(0)? as u64, true));
                 }
             }
             Ok(policy)
@@ -187,13 +347,300 @@ impl Node {
         wall: u64,
     ) -> Result<bool, LogError> {
         let host = account_conversation_id(&self.account_id(), peer);
-        self.storage.database().read(|c|{
-            let row=c.prepare_cached("SELECT clock,kind FROM transcript_rows WHERE conversation=?1 AND kind IN (2,3) AND logical_id=?2
-                UNION ALL SELECT clock,kind FROM transcript_rows WHERE conversation=?1 AND kind IN (2,3) AND row_key=?2 LIMIT 1")?
-                .query_row(params![host.as_bytes().as_slice(),target.as_bytes().as_slice()],|r|Ok((u64::from_be_bytes(r.get(0)?),r.get::<_,i64>(1)?))).optional()?;
-            let Some((sent,kind))=row else{return Ok(true)};
-            Ok(wall.saturating_sub(sent)<=super::RECALL_WINDOW_MS || eligible(c,host,target,true,kind==3)?)
+        self.storage.database().read(|c| {
+            let row = c
+                .prepare_cached(
+                    "SELECT clock,kind,deadline FROM transcript_rows
+                WHERE conversation=?1 AND kind IN (1,2,3) AND logical_id=?2
+                UNION ALL SELECT clock,kind,deadline FROM transcript_rows
+                WHERE conversation=?1 AND kind IN (2,3) AND row_key=?2
+                UNION ALL SELECT t.clock,t.kind,t.deadline FROM file_identity_aliases a
+                    JOIN transcript_rows t ON t.kind=3 AND t.conversation=a.host AND t.row_key=a.manifest
+                    WHERE a.host=?1 AND a.logical=?2 LIMIT 1",
+                )?
+                .query_row(
+                    params![host.as_bytes().as_slice(), target.as_bytes().as_slice()],
+                    |r| {
+                        Ok((
+                            u64::from_be_bytes(r.get(0)?),
+                            r.get::<_, i64>(1)?,
+                            r.get::<_, Option<[u8; 8]>>(2)?.map(u64::from_be_bytes),
+                        ))
+                    },
+                )
+                .optional()?;
+            // A signed claim may arrive first. Retain it in the document store,
+            // but wait for the authenticated original before applying a tombstone.
+            let Some((sent, kind, deadline)) = row else {
+                return Ok(false);
+            };
+            if wall < sent {
+                return Ok(false);
+            }
+            if deadline.is_some_and(|end| wall >= end) {
+                return Ok(false);
+            }
+            Ok(wall.saturating_sub(sent) <= super::RECALL_WINDOW_MS
+                || eligible(c, host, target, true, kind == 3, sent)?)
         })
+    }
+    pub(in crate::node) fn import_recall_fact(
+        &self,
+        bytes: &[u8],
+        live: bool,
+    ) -> Result<(), NodeError> {
+        let Some(fact) = Fact::decode(bytes, &self.account_id()) else {
+            return Err(NodeError::RequestConflict);
+        };
+        let _guard = self.recall_policy_commit.lock().expect("recall policy");
+        if self
+            .storage
+            .database()
+            .transaction(|c| apply(c, &fact.control))?
+        {
+            self.note_ui_change();
+            if live && fact.control.proposer == self.account_id() {
+                let last = self
+                    .storage
+                    .database()
+                    .read(|c| current(c, fact.control.host()))?;
+                self.confirm_if_ready(&fact.control, last)?;
+            }
+        }
+        Ok(())
+    }
+    fn save_fact(&self, fact: &Fact, bytes: &[u8]) -> Result<(), NodeError> {
+        let meta = AccountDocumentMeta::new(
+            &self.account,
+            self.user_id(),
+            fact.key(),
+            MAX_CLOCK - fact.control.wall,
+            bytes,
+            false,
+        );
+        let changed = self
+            .account_documents
+            .lock()
+            .expect("documents")
+            .merge(meta, bytes)?;
+        if changed {
+            self.documents_changed_domain(Some(AccountDocumentDomain::RecallAgreement));
+        }
+        Ok(())
+    }
+    // Only the local account signs a decision. Queue before appending transport
+    // events, so a partial fanout or crash cannot lose the local decision.
+    fn publish_fact(
+        &self,
+        fact: &Fact,
+        targets: &[crate::discovery::roster::PeerRecord],
+    ) -> Result<Vec<(crate::discovery::roster::PeerRecord, ConversationId)>, NodeError> {
+        let payload = serde_json::to_vec(fact).expect("recall fact");
+        self.storage.database().transaction(|c| {
+            apply(c, &fact.control)?;
+            if targets.is_empty() {
+                c.execute(
+                    "INSERT OR IGNORE INTO recall_publications VALUES(?1,x'',?2,?3)",
+                    params![
+                        fact.id().as_slice(),
+                        &payload,
+                        fact.control.route.recipient_account
+                    ],
+                )?;
+            }
+            for target in targets {
+                c.execute(
+                    "INSERT OR IGNORE INTO recall_publications VALUES(?1,?2,?3,?4)",
+                    params![
+                        fact.id().as_slice(),
+                        target.public.ed25519_pub.as_slice(),
+                        &payload,
+                        fact.control.route.recipient_account
+                    ],
+                )?;
+            }
+            Ok(())
+        })?;
+        self.recall_pending
+            .store(true, std::sync::atomic::Ordering::Release);
+        self.note_ui_change();
+        self.save_fact(fact, &payload)?;
+        let mut accepted = Vec::new();
+        for target in targets {
+            if let Ok(device) = self.publish_recall_copy(fact, &payload, &target.public) {
+                accepted.push((target.clone(), device));
+            }
+        }
+        self.refresh_recall_pending()?;
+        Ok(accepted)
+    }
+    fn refresh_recall_pending(&self) -> Result<(), NodeError> {
+        let pending = self.storage.database().read(|c| {
+            Ok(c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM recall_publications)",
+                [],
+                |r| r.get::<_, bool>(0),
+            )?)
+        })?;
+        self.recall_pending
+            .store(pending, std::sync::atomic::Ordering::Release);
+        Ok(())
+    }
+    fn publish_recall_copy(
+        &self,
+        fact: &Fact,
+        bytes: &[u8],
+        target: &crate::identity::device::PublicIdentity,
+    ) -> Result<ConversationId, NodeError> {
+        let device =
+            super::super::conversation::dm_conversation_id(&self.identity.public(), target);
+        let mut wire = MAGIC.to_vec();
+        wire.extend(bytes);
+        let sealed =
+            crate::dm::seal(&self.identity, &target.x25519_pub, &wire).map_err(NodeError::Seal)?;
+        let (_, id) =
+            self.append_event_with_profile_parent(device, EventKind::React, sealed, None)?;
+        self.storage.database().transaction(|c| {
+            link(c, &fact.control, device, id)?;
+            c.execute(
+                "DELETE FROM recall_publications WHERE fact=?1 AND device IN (?2,x'')",
+                params![fact.id().as_slice(), target.ed25519_pub.as_slice()],
+            )?;
+            Ok(())
+        })?;
+        Ok(device)
+    }
+    pub(in crate::node) fn recover_recall_facts(&self) -> Result<(), NodeError> {
+        let domain = AccountDocumentDomain::RecallAgreement;
+        let mut after = None;
+        let page = self.account_documents(domain, None, 64)?;
+        let digest = page.digest;
+        let ready = self.storage.database().read(|c| {
+            Ok(c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM recall_projection WHERE id=1 AND digest=?1)",
+                [digest.as_slice()],
+                |r| r.get::<_, bool>(0),
+            )?)
+        })?;
+        if !ready {
+            loop {
+                let page = self.account_documents(domain, after.as_ref(), 64)?;
+                for meta in page.items {
+                    if let Some(doc) = self.account_document(&meta.key)? {
+                        self.import_recall_fact(doc.payload(), false)?;
+                    }
+                }
+                after = page.next;
+                if after.is_none() {
+                    break;
+                }
+            }
+            self.storage.database().transaction(|c| {
+                c.execute(
+                    "INSERT OR REPLACE INTO recall_projection VALUES(1,?1)",
+                    [digest.as_slice()],
+                )?;
+                Ok(())
+            })?;
+        }
+        // Restore the account document even if a crash interrupted local fanout.
+        let mut after = Vec::<u8>::new();
+        loop {
+            let pending = self.storage.database().read(|c| {
+                let mut stmt = c.prepare(
+                    "SELECT fact,payload FROM recall_publications
+                     WHERE fact>?1 GROUP BY fact ORDER BY fact LIMIT 64",
+                )?;
+                let rows = stmt.query_map([&after], |r| {
+                    Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?))
+                })?;
+                Ok(rows.collect::<Result<Vec<_>, _>>()?)
+            })?;
+            if pending.is_empty() {
+                break;
+            }
+            for (id, bytes) in pending {
+                after = id;
+                if let Some(fact) = Fact::decode(&bytes, &self.account_id()) {
+                    self.save_fact(&fact, &bytes)?;
+                }
+            }
+        }
+        self.resume_recall_confirmations()?;
+        self.refresh_recall_pending()
+    }
+    // Startup only. Replay all decisions before signing anything, including
+    // a cancellation received after the acceptance that interrupted startup.
+    fn resume_recall_confirmations(&self) -> Result<(), NodeError> {
+        let own = self.account_id();
+        let mut after = (Vec::<u8>::new(), Vec::<u8>::new());
+        loop {
+            let pending = self.storage.database().read(|c| {
+                let mut stmt = c.prepare_cached(
+                    "SELECT host,grant_id FROM recall_agreements
+                    WHERE proposer=?1 AND requested=1 AND agreed_at IS NOT NULL AND confirmed IS NULL
+                    AND stopped IS NULL AND (host,grant_id)>(?2,?3)
+                    ORDER BY host,grant_id LIMIT 64",
+                )?;
+                let rows = stmt.query_map(params![own, after.0, after.1], |r| {
+                    Ok((r.get::<_, [u8; 32]>(0)?, r.get::<_, [u8; 16]>(1)?))
+                })?;
+                Ok(rows.collect::<Result<Vec<_>, _>>()?)
+            })?;
+            if pending.is_empty() {
+                break;
+            }
+            for (host, grant) in pending {
+                after = (host.to_vec(), grant.to_vec());
+                let id = Fact::decision_id(
+                    grant,
+                    self.account.public().ed25519_pub,
+                    RecallDecision::Request,
+                );
+                let key = AccountDocumentKey::RecallAgreement {
+                    fact: hex::encode(id),
+                };
+                if let Some(doc) = self.account_document(&key)?
+                    && let Some(request) = Fact::decode(doc.payload(), &own)
+                {
+                    let last = self
+                        .storage
+                        .database()
+                        .read(|c| current(c, ConversationId::new(host)))?;
+                    self.confirm_if_ready(&request.control, last)?;
+                }
+            }
+        }
+        Ok(())
+    }
+    pub(in crate::node) fn retry_recall_publications(
+        &self,
+        peer: &crate::discovery::Announce,
+    ) -> Result<(), NodeError> {
+        let Some(account) = peer.account_id() else {
+            return Ok(());
+        };
+        let _guard = self.recall_policy_commit.lock().expect("recall policy");
+        let pending = self.storage.database().read(|c| {
+            let mut stmt = c.prepare_cached(
+                "SELECT payload FROM recall_publications
+                WHERE recipient=?1 AND device IN (?2,x'') LIMIT 16",
+            )?;
+            let rows = stmt.query_map(params![account, peer.ed25519_pub.as_slice()], |r| {
+                r.get::<_, Vec<u8>>(0)
+            })?;
+            Ok(rows.collect::<Result<Vec<_>, _>>()?)
+        })?;
+        for bytes in pending {
+            if let Some(fact) = Fact::decode(&bytes, &self.account_id())
+                && fact.control.route.recipient_account == account
+                && fact.control.route.sender_account == self.account_id()
+            {
+                self.save_fact(&fact, &bytes)?;
+                self.publish_recall_copy(&fact, &bytes, &peer.public())?;
+            }
+        }
+        self.refresh_recall_pending()
     }
     pub(in crate::node) fn receive_recall_policy(
         &self,
@@ -201,25 +648,78 @@ impl Node {
         bytes: &[u8],
         device: ConversationId,
         event: EventId,
-        wall: u64,
     ) -> Result<bool, NodeError> {
-        let Some(body) = bytes.strip_prefix(MAGIC) else {
-            return Ok(false);
-        };
-        if body.len() <= 1024
-            && let Ok(control) = serde_json::from_slice::<Control>(body)
-            && control.valid(actor, &self.account_id())
-        {
-            let _guard = self.recall_policy_commit.lock().expect("recall policy");
-            if self
-                .storage
-                .database()
-                .transaction(|c| apply(c, &control, device, event, wall))?
-            {
-                self.note_ui_change();
+        if let Some(raw) = bytes.strip_prefix(FILE_LINK) {
+            // The outer event and its account certificate have already been checked.
+            if let Ok(grant) = <[u8; 16]>::try_from(raw) {
+                let host = account_conversation_id(&self.account_id(), actor);
+                self.storage
+                    .database()
+                    .transaction(|c| insert_link(c, host, device, grant, event))?;
             }
+            return Ok(true);
         }
+        let Some(body) = bytes.strip_prefix(MAGIC) else {
+            return Ok(bytes.starts_with(b"MTRP1"));
+        };
+        let own = self.account_id();
+        let Some(fact) = Fact::decode(body, &own) else {
+            return Ok(true);
+        };
+        let control = &fact.control;
+        if actor != control.route.sender_account || control.route.recipient_account != own {
+            return Ok(true);
+        }
+        let _guard = self.recall_policy_commit.lock().expect("recall policy");
+        self.save_fact(&fact, body)?;
+        let last = self.storage.database().transaction(|c| {
+            apply(c, control)?;
+            link(c, control, device, event)?;
+            current(c, control.host())
+        })?;
+        self.note_ui_change();
+        self.confirm_if_ready(control, last)?;
         Ok(true)
+    }
+    // Called under recall_policy_commit. A signed acceptance may arrive on
+    // a different device before the original account request is replicated.
+    fn confirm_if_ready(&self, control: &Control, last: Option<Round>) -> Result<(), NodeError> {
+        let own = self.account_id();
+        if matches!(
+            control.action,
+            RecallDecision::Request | RecallDecision::Accept
+        ) && let Some(r) = last
+            && let Some(agreed_at) = r.agreed_at
+            && !r.stopped
+            && r.accepted.is_none()
+            && r.round == control.round
+            && r.proposal == control.proposal
+            && r.proposer == own
+            && control.proposer == own
+        {
+            let peer = if control.route.sender_account == own {
+                &control.route.recipient_account
+            } else {
+                &control.route.sender_account
+            };
+            let confirm = Control {
+                route: DmRoute {
+                    sender_account: own,
+                    recipient_account: peer.clone(),
+                },
+                action: RecallDecision::Enable,
+                wall: super::super::node::now_millis().max(agreed_at),
+                ..control.clone()
+            };
+            self.publish_fact(&Fact::new(self, confirm), &self.recall_targets(peer))?;
+        }
+        Ok(())
+    }
+    fn recall_targets(&self, peer: &str) -> Vec<crate::discovery::roster::PeerRecord> {
+        self.account_fanout_targets(peer)
+            .into_iter()
+            .filter(|p| p.account_id.as_deref() == Some(peer))
+            .collect()
     }
     pub async fn set_dm_recall_policy_if(
         self: &std::sync::Arc<Self>,
@@ -231,7 +731,7 @@ impl Node {
     ) -> Result<(), NodeError> {
         let own = self.account_id();
         let host = account_conversation_id(&own, peer);
-        let targets = self.account_fanout_targets(peer);
+        let targets = self.recall_targets(peer);
         let mut accepted = Vec::new();
         super::super::message_actions::commit_control_if(authorize, || {
             let _guard = self.recall_policy_commit.lock().expect("recall policy");
@@ -239,8 +739,16 @@ impl Node {
             let state = view(last.as_ref(), &own);
             let allowed = match action {
                 RecallDecision::Request => !state.enabled && !state.pending,
-                RecallDecision::Accept | RecallDecision::Decline => state.incoming,
-                RecallDecision::Cancel => state.pending && !state.incoming,
+                RecallDecision::Accept => state.incoming && !state.confirming,
+                RecallDecision::Decline => {
+                    state.incoming
+                        || (state.confirming && last.as_ref().is_some_and(|r| r.proposer != own))
+                }
+                RecallDecision::Cancel => {
+                    state.pending
+                        && !state.incoming
+                        && last.as_ref().is_some_and(|r| r.proposer == own)
+                }
                 RecallDecision::Stop => state.enabled,
                 RecallDecision::Enable => false,
             };
@@ -266,62 +774,27 @@ impl Node {
                 proposal,
                 proposer,
                 action,
-                answer: random[16..].try_into().unwrap(),
+                wall: super::super::node::now_millis(),
             };
             if !control.valid(&own, &own) {
                 return Err(NodeError::InvalidInput("invalid recall agreement".into()));
             }
-            let mut bytes = MAGIC.to_vec();
-            bytes.extend(
-                serde_json::to_vec(&control).map_err(|e| NodeError::InvalidInput(e.to_string()))?,
-            );
-            let mut failure = None;
-            // Publish to a real counterpart before accepting a local transition.
-            for target in targets
-                .iter()
-                .filter(|p| p.account_id.as_deref() == Some(peer))
-                .chain(
-                    targets
-                        .iter()
-                        .filter(|p| p.account_id.as_deref() != Some(peer)),
+            if targets.is_empty()
+                && !matches!(
+                    action,
+                    RecallDecision::Stop | RecallDecision::Cancel | RecallDecision::Decline
                 )
             {
-                if accepted.is_empty() && target.account_id.as_deref() != Some(peer) {
-                    break;
-                }
-                let device = super::super::conversation::dm_conversation_id(
-                    &self.identity.public(),
-                    &target.public,
-                );
-                let result = crate::dm::seal(&self.identity, &target.public.x25519_pub, &bytes)
-                    .map_err(NodeError::Seal)
-                    .and_then(|sealed| {
-                        self.append_event_with_profile_parent(
-                            device,
-                            EventKind::React,
-                            sealed,
-                            None,
-                        )
-                    });
-                match result {
-                    Ok((_, id)) => {
-                        // Each successful publication is durable, even if a later
-                        // device fails. The allocation result is a sequence number.
-                        let wall = super::super::node::now_millis();
-                        self.storage
-                            .database()
-                            .transaction(|c| apply(c, &control, device, id, wall))?;
-                        accepted.push((target.clone(), device));
-                    }
-                    Err(error) => failure = Some(error),
-                }
+                return Err(NodeError::UnknownPeer(peer.to_owned()));
             }
-            if accepted.is_empty() {
-                return Err(failure.unwrap_or_else(|| NodeError::UnknownPeer(peer.to_owned())));
-            }
-            self.note_ui_change();
+            accepted = self.publish_fact(&Fact::new(self, control), &targets)?;
             Ok(())
         })?;
+        // A second, bounded bidirectional exchange retrieves the proposer's
+        // countersignature. Offline acceptance stays pending until reconciliation.
+        if action == RecallDecision::Accept {
+            self.sync_published_device_events(accepted.clone()).await;
+        }
         self.sync_published_device_events(accepted).await;
         Ok(())
     }
@@ -335,6 +808,41 @@ impl Node {
             id[..16].copy_from_slice(&grant);
         }
         Ok(id)
+    }
+    // A linked device may know the account grant without having a local
+    // confirmation event. Add one encrypted reference before taking delivery.
+    pub(in crate::node) fn ensure_manifest_recall_links(
+        &self,
+        peer: Option<&str>,
+        targets: &[crate::discovery::PeerRecord],
+    ) -> Result<(), NodeError> {
+        let Some(peer) = peer else { return Ok(()) };
+        let host = account_conversation_id(&self.account_id(), peer);
+        let Some(grant) = self
+            .storage
+            .database()
+            .read(|c| current(c, host))?
+            .filter(|r| !r.stopped)
+            .and_then(|r| r.accepted)
+        else {
+            return Ok(());
+        };
+        let own = self.identity.public();
+        for target in targets {
+            let device = super::super::conversation::dm_conversation_id(&own, &target.public);
+            if self.manifest_recall_parent(peer, device)?.is_some() {
+                continue;
+            }
+            let wire = [FILE_LINK, grant.as_slice()].concat();
+            let sealed = crate::dm::seal(&self.identity, &target.public.x25519_pub, &wire)
+                .map_err(NodeError::Seal)?;
+            let (_, id) =
+                self.append_event_with_profile_parent(device, EventKind::React, sealed, None)?;
+            self.storage
+                .database()
+                .transaction(|c| insert_link(c, host, device, grant, id))?;
+        }
+        Ok(())
     }
     pub(in crate::node) fn manifest_recall_parent(
         &self,
@@ -350,7 +858,7 @@ impl Node {
                 return Ok(None);
             };
             Ok(c.query_row(
-                "SELECT event FROM dm_recall_parents WHERE host=?1 AND device=?2 AND grant_id=?3",
+                "SELECT event FROM recall_links WHERE host=?1 AND device=?2 AND grant_id=?3",
                 params![
                     host.as_bytes().as_slice(),
                     device.as_bytes().as_slice(),
@@ -365,9 +873,17 @@ impl Node {
         &self,
         group: ConversationId,
     ) -> Result<Option<EventId>, LogError> {
-        self.storage.database().read(|c|{
-            let rule=c.query_row("SELECT r.event,r.enabled FROM group_metadata_index m JOIN group_recall_rules r ON r.job=m.job WHERE m.channel=?1 ORDER BY r.rank DESC LIMIT 1",[group.as_bytes().as_slice()],|r|Ok((EventId::new(r.get(0)?),r.get::<_,bool>(1)?))).optional()?;
-            Ok(rule.filter(|(_,on)|*on).map(|(id,_)|id))
+        self.storage.database().read(|c| {
+            let rule = c
+                .query_row(
+                    "SELECT r.event,r.enabled FROM group_metadata_index m
+                JOIN group_recall_rules r ON r.job=m.job
+                WHERE m.channel=?1 ORDER BY r.rank DESC LIMIT 1",
+                    [group.as_bytes().as_slice()],
+                    |r| Ok((EventId::new(r.get(0)?), r.get::<_, bool>(1)?)),
+                )
+                .optional()?;
+            Ok(rule.filter(|(_, on)| *on).map(|(id, _)| id))
         })
     }
     pub(in crate::node) fn group_message_rule(
@@ -375,6 +891,9 @@ impl Node {
         host: ConversationId,
         target: EventId,
     ) -> Result<Option<EventId>, LogError> {
+        if !self.recall_index_ready(host)? {
+            return Err(LogError::StaleCursor);
+        }
         self.storage
             .database()
             .read(|c| group_rule(c, host, target))
@@ -385,10 +904,38 @@ impl Node {
         target: EventId,
         dm: bool,
         file: bool,
+        sent: u64,
     ) -> Result<bool, LogError> {
         self.storage
             .database()
-            .read(|c| eligible(c, host, target, dm, file))
+            .read(|c| eligible(c, host, target, dm, file, sent))
+    }
+    pub(in crate::node) fn recall_target_expired(
+        &self,
+        host: ConversationId,
+        target: EventId,
+        at: u64,
+    ) -> Result<bool, LogError> {
+        self.storage.database().read(|c| {
+            Ok(c.prepare_cached(
+                "SELECT EXISTS(
+                SELECT 1 FROM transcript_rows WHERE conversation=?1
+                    AND kind IN(1,2,3) AND logical_id=?2 AND deadline<=?3
+                UNION ALL SELECT 1 FROM transcript_rows WHERE conversation=?1
+                    AND kind IN(1,2,3) AND row_key=?2 AND deadline<=?3
+                UNION ALL SELECT 1 FROM file_identity_aliases a
+                    JOIN transcript_rows t ON t.kind=3 AND t.conversation=a.host AND t.row_key=a.manifest
+                    WHERE a.host=?1 AND a.logical=?2 AND t.deadline<=?3)",
+            )?
+            .query_row(
+                params![
+                    host.as_bytes().as_slice(),
+                    target.as_bytes().as_slice(),
+                    at.to_be_bytes().as_slice()
+                ],
+                |r| r.get(0),
+            )?)
+        })
     }
     pub(in crate::node) fn mark_recall_policy(
         &self,
@@ -396,36 +943,98 @@ impl Node {
         dm: bool,
         rows: &mut [super::super::HistoryEntry],
     ) -> Result<(), LogError> {
-        self.storage.database().read(|c|{
-            let table=if dm {"SELECT EXISTS(SELECT 1 FROM dm_recall_rounds WHERE host=?1)"}else{"SELECT EXISTS(SELECT 1 FROM group_metadata_index m JOIN group_recall_rules r ON r.job=m.job WHERE m.channel=?1)"};
-            if c.query_row(table,[host.as_bytes().as_slice()],|r|r.get::<_,bool>(0))? {
-                for row in rows {row.unlimited_recall=eligible(c,host,row.id,dm,row.file.is_some())?;}
+        if rows.is_empty() {
+            return Ok(());
+        }
+        self.storage.database().read(|c| {
+            let table = if dm {
+                "SELECT EXISTS(SELECT 1 FROM recall_agreements WHERE host=?1)"
+            } else {
+                "SELECT EXISTS(SELECT 1 FROM group_metadata_index m
+                    JOIN group_recall_rules r ON r.job=m.job WHERE m.channel=?1)"
+            };
+            if !c
+                .prepare_cached(table)?
+                .query_row([host.as_bytes().as_slice()], |r| r.get::<_, bool>(0))?
+            {
+                return Ok(());
+            }
+            // One bounded query per page fragment, independent of retained history size.
+            for page in rows.chunks_mut(64) {
+                use rusqlite::types::Value;
+                let mut args = vec![
+                    Value::Blob(host.as_bytes().to_vec()),
+                    Value::Blob(b"MeshPartEventsV1".to_vec()),
+                ];
+                let mut sql = String::from(
+                    "WITH bindings AS (SELECT ?1,?2), page(i,id,sent,file) AS (VALUES ",
+                );
+                for (i, row) in page.iter().enumerate() {
+                    if i > 0 {
+                        sql.push(',');
+                    }
+                    sql.push_str(&format!("({i},?,?,?)"));
+                    args.extend([
+                        Value::Blob(row.id.as_bytes().to_vec()),
+                        Value::Integer(row.wall_clock.min(i64::MAX as u64) as i64),
+                        Value::Integer(i64::from(row.file.is_some())),
+                    ]);
+                }
+                sql.push_str(") SELECT i FROM page WHERE ");
+                sql.push_str(if dm { DM_ELIGIBLE } else { GROUP_ELIGIBLE });
+                let mut stmt = c.prepare_cached(&sql)?;
+                let mut ids = stmt.query(rusqlite::params_from_iter(args))?;
+                while let Some(row) = ids.next()? {
+                    page[row.get::<_, u16>(0)? as usize].unlimited_recall = true;
+                }
             }
             Ok(())
         })
     }
 }
+// A grant identifies one account pair and proposal. A matching ID alone never
+// authorizes a later message. Signed cancellation voids even a delayed confirm.
+const DM_ELIGIBLE: &str = "EXISTS(
+    SELECT 1 FROM recall_agreements r
+    WHERE r.host=?1 AND r.requested=1 AND r.agreed_at IS NOT NULL AND r.confirmed>=r.agreed_at AND r.cancelled=0
+    AND r.confirmed<=page.sent AND (r.stopped IS NULL OR page.sent<r.stopped)
+    AND r.grant_id=CASE WHEN page.file=0 THEN substr(page.id,1,16)
+        ELSE (SELECT d.grant_id FROM retained_event_parents p
+            JOIN retained_events e ON e.domain=p.domain AND e.id=p.child
+            JOIN recall_links d ON d.host=?1 AND d.device=e.conversation AND d.event=p.parent
+            WHERE p.domain=?2 AND p.child IN (
+                SELECT page.id UNION ALL SELECT manifest FROM file_identity_aliases
+                WHERE host=?1 AND logical=page.id
+            ) LIMIT 1) END)";
+const GROUP_ELIGIBLE: &str = "EXISTS(
+    SELECT 1 FROM group_metadata_index m
+    JOIN channel_event_authority a ON a.job=m.source_job AND a.channel=m.channel AND a.event=page.id
+    JOIN group_recall_rules r ON r.job=m.job AND r.rank=(SELECT max(rank) FROM group_recall_rules WHERE job=m.job AND rank<a.rank)
+    JOIN retained_event_parents p ON p.domain=?2 AND p.child=a.event AND p.parent=r.event
+    WHERE m.channel=?1 AND r.enabled=1)";
 fn eligible(
     c: &Connection,
     host: ConversationId,
     target: EventId,
     dm: bool,
     file: bool,
+    sent: u64,
 ) -> Result<bool, LogError> {
-    let key = host.as_bytes().as_slice();
-    let id = target.as_bytes().as_slice();
-    if dm && !file {
-        return Ok(c.prepare_cached("SELECT EXISTS(SELECT 1 FROM dm_recall_rounds WHERE host=?1 AND accepted=?2 AND requested=1)")?.query_row(params![key,&id[..16]],|r|r.get(0))?);
+    if !dm {
+        return Ok(group_rule(c, host, target)?.is_some());
     }
-    if dm {
-        let sql = "SELECT EXISTS(SELECT 1 FROM retained_event_parents p JOIN dm_recall_parents d ON d.host=?1 AND d.event=p.parent JOIN dm_recall_rounds r ON r.host=d.host AND r.accepted=d.grant_id WHERE p.domain=?3 AND p.child=?2 AND r.requested=1)";
-        return Ok(c
-            .prepare_cached(sql)?
-            .query_row(params![key, id, b"MeshPartEventsV1".as_slice()], |r| {
-                r.get(0)
-            })?);
-    }
-    Ok(group_rule(c, host, target)?.is_some())
+    let sql =
+        format!("WITH page(id,sent,file) AS (VALUES(?3,?4,?5)) SELECT {DM_ELIGIBLE} FROM page");
+    Ok(c.prepare_cached(&sql)?.query_row(
+        params![
+            host.as_bytes().as_slice(),
+            b"MeshPartEventsV1".as_slice(),
+            target.as_bytes().as_slice(),
+            sent.min(i64::MAX as u64) as i64,
+            file
+        ],
+        |r| r.get(0),
+    )?)
 }
 fn group_rule(
     c: &Connection,
@@ -449,150 +1058,4 @@ fn group_rule(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{
-        discovery::Announce,
-        identity::{account::Account, device::DeviceIdentity},
-    };
-    #[test]
-    fn stopped_round_is_terminal_even_when_events_arrive_out_of_order() {
-        let connection = Connection::open_in_memory().unwrap();
-        initialize(&connection).unwrap();
-        let a = "a".repeat(32);
-        let b = "b".repeat(32);
-        let mut control = Control {
-            route: DmRoute {
-                sender_account: a.clone(),
-                recipient_account: b.clone(),
-            },
-            round: 1,
-            proposal: [1; 16],
-            proposer: a.clone(),
-            action: RecallDecision::Cancel,
-            answer: [2; 16],
-        };
-        let host = control.host();
-        let event = EventId::new([3; 32]);
-        assert!(control.valid(&a, &b));
-        assert!(!control.valid(&b, &a));
-        assert!(apply(&connection, &control, host, event, 3000).unwrap());
-        control.action = RecallDecision::Request;
-        assert!(apply(&connection, &control, host, event, 1000).unwrap());
-        assert!(!apply(&connection, &control, host, event, 1000).unwrap());
-        control.action = RecallDecision::Accept;
-        assert!(!control.valid(&a, &b));
-        control.route = DmRoute {
-            sender_account: b.clone(),
-            recipient_account: a.clone(),
-        };
-        assert!(control.valid(&b, &a));
-        apply(&connection, &control, host, event, 2000).unwrap();
-        let policy = current(&connection, host).unwrap().unwrap().view(&a);
-        assert!(!policy.enabled && !policy.pending);
-    }
-    #[tokio::test]
-    async fn private_agreement_needs_peer_and_does_not_retroactively_change_messages() {
-        let dir = tempfile::tempdir().unwrap();
-        let a = DeviceIdentity::generate();
-        let b = DeviceIdentity::generate();
-        let alice = Account::generate();
-        let bob = Account::generate();
-        let la = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let lb = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let pa = Announce::new_with_account(&a, &alice, "a", la.local_addr().unwrap().port());
-        let pb = Announce::new_with_account(&b, &bob, "b", lb.local_addr().unwrap().port());
-        let (mut a, _, _) =
-            crate::node::test_support::node_with_files(&dir.path().join("a"), a, alice, &pb);
-        std::sync::Arc::get_mut(&mut a).unwrap().expiry_clock_start = (
-            std::time::Instant::now(),
-            crate::node::node::now_millis() + 180_000,
-        );
-        let (b, _, _) =
-            crate::node::test_support::node_with_files(&dir.path().join("b"), b, bob, &pa);
-        for (n, path, p) in [(&a, "a", &pa), (&b, "b", &pb)] {
-            n.configure_privacy(
-                &dir.path().join(path),
-                "pw",
-                p,
-                std::sync::Arc::new(crate::discovery::DiscoveryVisibility::new(true)),
-            )
-            .unwrap();
-        }
-        let mut tasks = tokio::task::JoinSet::new();
-        tasks.spawn(a.clone().run_accept_loop(la));
-        tasks.spawn(b.clone().run_accept_loop(lb));
-        let peer = b.account_id();
-        let before = a.enqueue_to_account(&peer, b"before", None).await.unwrap();
-        a.flush_delivery(before).await;
-        a.set_dm_recall_policy_if(&peer, RecallDecision::Request, None, |commit| commit())
-            .await
-            .unwrap();
-        let offer = a.dm_recall_policy(&peer).unwrap();
-        assert!(offer.pending && !offer.incoming);
-        assert!(
-            a.set_dm_recall_policy_if(
-                &peer,
-                RecallDecision::Accept,
-                offer.revision.as_deref(),
-                |commit| commit()
-            )
-            .await
-            .is_err()
-        );
-        let remote = b.dm_recall_policy(&a.account_id()).unwrap();
-        assert!(remote.incoming);
-        b.set_dm_recall_policy_if(
-            &a.account_id(),
-            RecallDecision::Accept,
-            remote.revision.as_deref(),
-            |commit| commit(),
-        )
-        .await
-        .unwrap();
-        let active = a.dm_recall_policy(&peer).unwrap();
-        assert!(active.enabled);
-        let during = a.enqueue_to_account(&peer, b"during", None).await.unwrap();
-        a.flush_delivery(during).await;
-        a.set_dm_recall_policy_if(
-            &peer,
-            RecallDecision::Stop,
-            active.revision.as_deref(),
-            |commit| commit(),
-        )
-        .await
-        .unwrap();
-        let after = a.enqueue_to_account(&peer, b"after", None).await.unwrap();
-        a.flush_delivery(after).await;
-        for (node, other) in [(&a, &b), (&b, &a)] {
-            let policy = node.dm_recall_policy(&other.account_id()).unwrap();
-            assert!(!policy.enabled);
-            assert_eq!(
-                policy
-                    .changes
-                    .iter()
-                    .map(|entry| entry.1)
-                    .collect::<Vec<_>>(),
-                [false, true]
-            );
-            let rows = node.account_history(&other.account_id(), 10).unwrap();
-            assert_eq!(
-                rows.iter().map(|r| r.unlimited_recall).collect::<Vec<_>>(),
-                [false, true, false]
-            );
-        }
-        let rows = a.account_history(&peer, 10).unwrap();
-        assert!(a.recall_account(&peer, rows[0].id).await.is_err());
-        assert!(a.recall_account(&peer, rows[2].id).await.is_err());
-        assert!(
-            !b.permits_observed_recall(&a.account_id(), rows[0].id, rows[0].wall_clock + 180_000)
-                .unwrap()
-        );
-        assert!(
-            b.permits_observed_recall(&a.account_id(), rows[1].id, rows[1].wall_clock + 180_000)
-                .unwrap()
-        );
-        a.recall_account(&peer, rows[1].id).await.unwrap();
-        assert!(a.account_history(&peer, 10).unwrap()[1].recalled);
-    }
-}
+mod tests;

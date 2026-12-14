@@ -422,17 +422,30 @@ impl Node {
             self.initiate_contact_locally_if(target, &mut authorize)
                 .await?;
         }
-        let msg_id = self.dm_message_id(target)?;
-        let envelope =
-            DmEnvelope::new(self.account_id(), target.to_owned(), msg_id, inner).encode();
-        self.enqueue_encoded_if(
-            dests,
-            Some(target.to_owned()),
-            envelope,
-            Some(EventId::new(msg_id)),
-            &mut authorize,
-            request,
-        )
+        // Host admission -> account policy -> delivery journal. No network
+        // wait or host callback can intervene between grant selection and WAL.
+        let mut inputs = Some((dests, inner, request));
+        let mut accepted = None;
+        authorize(&mut || {
+            let (dests, inner, request) = inputs
+                .take()
+                .ok_or_else(|| NodeError::Authorization("accept is single-use".into()))?;
+            let _guard = self.recall_policy_commit.lock().expect("recall policy");
+            let msg_id = self.dm_message_id(target)?;
+            let envelope =
+                DmEnvelope::new(self.account_id(), target.to_owned(), msg_id, inner).encode();
+            accepted = Some(self.enqueue_encoded_authorized(
+                dests,
+                Some(target.to_owned()),
+                envelope,
+                Some(EventId::new(msg_id)),
+                request,
+            )?);
+            Ok(())
+        })?;
+        accepted.ok_or_else(|| {
+            NodeError::Authorization("authorization did not execute acceptance".into())
+        })
     }
 
     fn enqueue_encoded_if(

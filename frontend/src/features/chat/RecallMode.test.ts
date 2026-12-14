@@ -133,3 +133,136 @@ it("finishes a bounded projection and shows the recorded changes only in details
   expect(document.querySelectorAll("time")).toHaveLength(2);
   expect(select("banner")).toBeNull();
 });
+it("shows the unverified state before the first read and gates invitation acceptance", async () => {
+  let resolve!: (p: RecallPolicy) => void;
+  const ready = vi.fn();
+  vi.mocked(chat.recallPolicy).mockReturnValueOnce(
+    new Promise((r) => (resolve = r)),
+  );
+  await act(async () =>
+    root.render(
+      createElement(RecallMode, {
+        ...scope,
+        isChannel: true,
+        open: true,
+        onOpenChange: close,
+        onReadyChange: ready,
+      }),
+    ),
+  );
+  expect(document.body.textContent).not.toContain(
+    "Standard recall lasts two minutes.",
+  );
+  expect(select("banner")?.textContent).toContain("Checking recall rules");
+  expect(ready).toHaveBeenLastCalledWith(false);
+  await act(async () =>
+    resolve({ ...policy, enabled: true, can_manage: false }),
+  );
+  expect(ready).toHaveBeenLastCalledWith(true);
+  expect(select("banner")?.textContent).toContain("Members");
+});
+it("blocks repeated submission until the rejected revision has been refreshed", async () => {
+  let resolve!: (p: RecallPolicy) => void;
+  vi.mocked(chat.recallPolicy)
+    .mockResolvedValueOnce({ ...policy, enabled: true })
+    .mockReturnValue(new Promise((r) => (resolve = r)));
+  vi.mocked(chat.changeRecallPolicy).mockRejectedValue(new Error("conflict"));
+  await render();
+  await act(async () => select("stop")!.click());
+  expect(select("stop")!.disabled).toBe(true);
+  await act(async () => select("stop")!.click());
+  expect(chat.changeRecallPolicy).toHaveBeenCalledTimes(1);
+  await act(async () => resolve({ ...policy, revision: "v2" }));
+  expect(select("request")!.disabled).toBe(false);
+});
+it("does not leak late results into a different conversation", async () => {
+  let resolve!: (p: RecallPolicy) => void;
+  vi.mocked(chat.recallPolicy).mockReturnValueOnce(
+    new Promise((r) => (resolve = r)),
+  );
+  await render();
+  await act(async () =>
+    root.render(
+      createElement(RecallMode, {
+        ...scope,
+        convId: "other",
+        key: "other",
+        open: false,
+        onOpenChange: close,
+      }),
+    ),
+  );
+  await act(async () => resolve({ ...policy, enabled: true }));
+  expect(select("banner")).toBeNull();
+});
+it("keeps the existing warning during a bounded resync", async () => {
+  vi.mocked(chat.recallPolicy)
+    .mockResolvedValueOnce({ ...policy, enabled: true })
+    .mockResolvedValue({ ...policy, loading: true });
+  await render();
+  await act(async () =>
+    notifySyncInvalidation({ kind: "state", owner: scope.owner }),
+  );
+  expect(chat.recallPolicy).toHaveBeenCalledTimes(5);
+  expect(select("banner")?.textContent).toContain("Either person");
+  expect(select("stop")).toBeNull();
+});
+it("waits for account confirmation instead of asking another device to accept again", async () => {
+  vi.mocked(chat.recallPolicy).mockResolvedValue({
+    ...policy,
+    pending: true,
+    incoming: true,
+    confirming: true,
+  });
+  await render();
+  expect(select("banner")?.textContent).toContain("both accounts");
+  expect(select("accept")).toBeNull();
+  expect(select("decline")).toBeTruthy();
+});
+
+it("keeps an enabled warning when a stale read resolves during invalidation", async () => {
+  let stale!: (p: RecallPolicy) => void;
+  let latest!: (p: RecallPolicy) => void;
+  vi.mocked(chat.recallPolicy)
+    .mockResolvedValueOnce({ ...policy, enabled: true })
+    .mockReturnValueOnce(new Promise((r) => (stale = r)))
+    .mockReturnValueOnce(new Promise((r) => (latest = r)));
+  await render();
+  const invalidate = () =>
+    notifySyncInvalidation({ kind: "state", owner: scope.owner });
+  await act(async () => invalidate());
+  await act(async () => invalidate());
+  expect(select("stop")!.disabled).toBe(true);
+  await act(async () => select("stop")!.click());
+  expect(chat.changeRecallPolicy).not.toHaveBeenCalled();
+  await act(async () => stale(policy));
+  expect(select("banner")?.textContent).toContain("Either person");
+  expect(select("request")).toBeNull();
+  await act(async () => latest({ ...policy, enabled: true, revision: "v3" }));
+  expect(chat.recallPolicy).toHaveBeenCalledTimes(3);
+  expect(select("banner")?.textContent).toContain("Either person");
+});
+
+it("never closes a replacement dialog when an old mutation completes", async () => {
+  let finish!: () => void;
+  vi.mocked(chat.changeRecallPolicy).mockReturnValueOnce(
+    new Promise((r) => (finish = r)),
+  );
+  await render();
+  await act(async () => select("request")!.click());
+  await act(async () =>
+    root.render(
+      createElement(RecallMode, {
+        ...scope,
+        key: "new",
+        convId: "new",
+        open: true,
+        onOpenChange: close,
+      }),
+    ),
+  );
+  await act(async () => finish());
+  expect(close).not.toHaveBeenCalled();
+  expect(select("request")!.disabled).toBe(false);
+  expect(chat.recallPolicy).toHaveBeenCalledTimes(2);
+});

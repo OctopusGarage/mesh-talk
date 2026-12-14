@@ -98,8 +98,18 @@ fn encode(control: &Control) -> Result<Vec<u8>, NodeError> {
     }
     Ok(bytes)
 }
-pub(in crate::node) fn is_recall_grant(event: &Event) -> bool {
-    matches!(decode(event), Some(Control::RecallMode { enabled: true }))
+/// Replay the saved parent view only. A current index may already include
+/// rule changes or ownership transfers outside this committed action.
+pub(in crate::node) fn saved_recall_grant(events: &[&Event], target: EventId) -> Option<EventId> {
+    let view = super::join_history::View::new(events);
+    for event in view.canonical_prefix(target)?.iter().rev() {
+        if let Some(Control::RecallMode { enabled }) = decode(event)
+            && view.owner_authorized(event)
+        {
+            return enabled.then_some(event.id);
+        }
+    }
+    None
 }
 fn decode(event: &Event) -> Option<Control> {
     if event.kind != EventKind::ChannelMetadata || event.ciphertext.len() > MAX_CONTROL {
@@ -228,6 +238,14 @@ impl Node {
 
     pub(super) fn recall_index_ready(&self, channel: ConversationId) -> Result<bool, LogError> {
         let log = self.log.lock().expect("log lock");
+        self.recall_index_ready_locked(&log, channel)
+    }
+
+    pub(super) fn recall_index_ready_locked(
+        &self,
+        log: &crate::eventlog::PersistentEventLog,
+        channel: ConversationId,
+    ) -> Result<bool, LogError> {
         if !log.requires_channel_v5(&channel)? {
             return Ok(true);
         }

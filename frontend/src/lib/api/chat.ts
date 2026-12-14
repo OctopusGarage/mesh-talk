@@ -140,6 +140,7 @@ export interface RecallPolicy {
   enabled: boolean;
   pending: boolean;
   incoming: boolean;
+  confirming?: boolean;
   can_manage: boolean;
   loading: boolean;
 }

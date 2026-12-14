@@ -423,9 +423,7 @@ impl Node {
         else {
             return Ok(false);
         };
-        if event.kind == EventKind::React
-            && self.receive_recall_policy(&actor, &plain, conv, id, event.wall_clock)?
-        {
+        if event.kind == EventKind::React && self.receive_recall_policy(&actor, &plain, conv, id)? {
             self.log
                 .lock()
                 .expect("log mutex")

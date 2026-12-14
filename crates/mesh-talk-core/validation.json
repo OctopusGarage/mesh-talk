@@ -330,6 +330,7 @@
       "paths": [
         "crates/mesh-talk-core/src/node/channels.rs",
         "crates/mesh-talk-core/src/node/recall/policy.rs",
+        "crates/mesh-talk-core/src/node/recall/policy/tests.rs",
         "crates/mesh-talk-core/src/node/group_metadata.rs",
         "crates/mesh-talk-core/src/node/group_metadata_tests.rs",
         "crates/mesh-talk-core/src/node/profile_io.rs",
@@ -342,6 +343,7 @@
           "filters": [
             "node::recall::policy::tests::",
             "recall_mode_binds_only_messages_between_signed_owner_changes",
+            "direct_group_recall_must_respect_expiry_even_with_owner_grant",
             "profile_publication_requires_host_commit",
             "skipped_group_commit_rejects_creation_and_rename",
             "signed_channel_replica_preference_survives_restart_and_ignores_outsiders",

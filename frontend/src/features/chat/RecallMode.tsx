@@ -19,6 +19,7 @@ import { subscribeDocumentInvalidation } from "@/lib/syncInvalidation";
 
 type Props = RecallScope & {
   open: boolean;
+  onReadyChange?: (ready: boolean) => void;
   onOpenChange: (open: boolean) => void;
 };
 
@@ -30,41 +31,61 @@ export function RecallMode({
   convId,
   isChannel,
   open,
+  onReadyChange,
   onOpenChange,
 }: Props) {
   const { t } = useTranslation();
   const [policy, setPolicy] = useState<RecallPolicy>();
+  const [refreshing, setRefreshing] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const [failed, setFailed] = useState(false);
-  const lifetime = useRef<{ refresh: () => void } | null>(null);
+  const lifetime = useRef<{ refresh: () => Promise<void> } | null>(null);
   useEffect(() => {
     const scope = { owner, expectedAccount, convId, isChannel };
     let live = true,
-      reading = false,
       dirty = false;
-    const refresh = async () => {
-      dirty = true;
-      if (reading) return;
-      reading = true;
+    let reading: Promise<void> | undefined;
+    const read = async () => {
       let continuations = 0;
       try {
         do {
-          dirty = false;
-          const next = await chat.recallPolicy(scope);
           if (!live) return;
+          dirty = false;
+          let next: RecallPolicy;
+          try {
+            next = await chat.recallPolicy(scope);
+          } catch (error) {
+            if (dirty) continue;
+            throw error;
+          }
+          if (!live) return;
+          // A notification supersedes both the result and its revision.
+          if (dirty) continue;
           if (!next) throw new Error("Missing recall policy");
           if (next.loading && continuations++ < 3) dirty = true;
           setFailed(false);
+          onReadyChange?.(!next.loading && !dirty);
           setPolicy((old) =>
             next.loading && old?.enabled ? { ...old, loading: true } : next,
           );
         } while (dirty);
       } catch {
-        if (live) setFailed(true);
+        if (live) {
+          setFailed(true);
+          onReadyChange?.(false);
+        }
       } finally {
-        reading = false;
+        reading = undefined;
+        if (live) setRefreshing(false);
       }
+    };
+    const refresh = () => {
+      dirty = true;
+      setRefreshing(true);
+      onReadyChange?.(false);
+      reading ??= Promise.resolve().then(read);
+      return reading;
     };
     lifetime.current = { refresh };
     const unsubscribe = subscribeDocumentInvalidation(
@@ -75,12 +96,14 @@ export function RecallMode({
     return () => {
       live = false;
       lifetime.current = null;
+      onReadyChange?.(false);
       unsubscribe();
     };
-  }, [owner, expectedAccount, convId, isChannel]);
+  }, [owner, expectedAccount, convId, isChannel, onReadyChange]);
   const decide = async (decision: RecallDecision) => {
     const current = lifetime.current;
-    if (!policy || busy || !current || policy.loading || failed) return;
+    if (!policy || busy || refreshing || !current || policy.loading || failed)
+      return;
     setBusy(true);
     setError(false);
     try {
@@ -94,8 +117,8 @@ export function RecallMode({
       if (current === lifetime.current) setError(true);
     } finally {
       if (current === lifetime.current) {
-        current.refresh();
-        setBusy(false);
+        await current.refresh();
+        if (current === lifetime.current) setBusy(false);
       }
     }
   };
@@ -103,11 +126,13 @@ export function RecallMode({
     ? t(isChannel ? "recallMode.groupWarning" : "recallMode.privateWarning")
     : failed
       ? t("recallMode.failed")
-      : policy?.loading
+      : refreshing || !policy || policy.loading
         ? t("recallMode.syncing")
-        : policy?.pending
-          ? t(policy.incoming ? "recallMode.incoming" : "recallMode.pending")
-          : null;
+        : policy.confirming
+          ? t("recallMode.confirming")
+          : policy.pending
+            ? t(policy.incoming ? "recallMode.incoming" : "recallMode.pending")
+            : null;
   const actions: RecallDecision[] = !policy?.can_manage
     ? []
     : policy.enabled
@@ -115,7 +140,9 @@ export function RecallMode({
       : isChannel
         ? ["enable"]
         : policy.incoming
-          ? ["decline", "accept"]
+          ? policy.confirming
+            ? ["decline"]
+            : ["decline", "accept"]
           : policy.pending
             ? ["cancel"]
             : ["request"];
@@ -152,6 +179,7 @@ export function RecallMode({
           </DialogHeader>
           <p className="text-sm">
             {t(isChannel ? "recallMode.group" : "recallMode.private")}
+            {!isChannel && " " + t("recallMode.accounts")}
           </p>
           <p className="text-sm text-muted-foreground">
             {t("recallMode.details")}
@@ -191,7 +219,7 @@ export function RecallMode({
                 <Button
                   key={action}
                   data-testid={`recall-mode-${action}`}
-                  disabled={busy}
+                  disabled={busy || refreshing}
                   variant={action === "decline" ? "outline" : "default"}
                   onClick={() => void decide(action)}
                 >

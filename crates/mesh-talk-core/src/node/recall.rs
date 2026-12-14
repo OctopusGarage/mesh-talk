@@ -222,11 +222,26 @@ impl Node {
         {
             return Ok(ChannelRecallPreparation::Ignored);
         }
+        if event.wall_clock < target.wall_clock
+            || self.recall_target_expired(
+                event.conversation_id,
+                payload.target,
+                event.wall_clock,
+            )?
+        {
+            return Ok(ChannelRecallPreparation::Ignored);
+        }
         if event.wall_clock.saturating_sub(target.wall_clock) > RECALL_WINDOW_MS {
             if !self.recall_index_ready(event.conversation_id)? {
                 return Ok(ChannelRecallPreparation::Preparing);
             }
-            if !self.unlimited_recall(event.conversation_id, payload.target, false, false)? {
+            if !self.unlimited_recall(
+                event.conversation_id,
+                payload.target,
+                false,
+                false,
+                target.wall_clock,
+            )? {
                 return Ok(ChannelRecallPreparation::Ignored);
             }
         }
@@ -292,44 +307,63 @@ impl Node {
             .lock()
             .expect("recalls mutex")
             .contains(acct_conv, target)?;
-        if !already_accepted
-            && self.expiry_now().saturating_sub(wall) > RECALL_WINDOW_MS
-            && !self.unlimited_recall(acct_conv, target, true, file)?
-            && (file || !self.unlimited_recall(acct_conv, target, true, true)?)
-        {
-            return Err(NodeError::Channel(
-                "the 2-minute recall window has passed".into(),
-            ));
-        }
+        let check_window = || -> Result<(), NodeError> {
+            if already_accepted {
+                return Ok(());
+            }
+            let now = self.expiry_now();
+            if self.recall_target_expired(acct_conv, target, now)? {
+                return Err(NodeError::Channel("message expired".into()));
+            }
+            if now.saturating_sub(wall) > RECALL_WINDOW_MS
+                && !self.unlimited_recall(acct_conv, target, true, file, wall)?
+                && (file || !self.unlimited_recall(acct_conv, target, true, true, wall)?)
+            {
+                return Err(NodeError::Channel(
+                    "the 2-minute recall window has passed".into(),
+                ));
+            }
+            Ok(())
+        };
+        check_window()?;
 
         let control = super::dm::AccountControl::Recall(RecallEnvelope::new(
             my_account.clone(),
             target_account_id.to_string(),
             *target.as_bytes(),
         ));
-        self.publish_account_control(control, authorize, || {
-            {
-                let mut delivery = self.delivery.lock().expect("delivery lock not poisoned");
-                if let Some(file) = delivery.file_card(target) {
-                    let active: Vec<_> = file
-                        .destinations
-                        .iter()
-                        .filter(|destination| destination.active)
-                        .map(|destination| destination.binding.event_id)
-                        .collect();
-                    let file_conversation = file.file_conversation;
-                    let direct = !file.transfer_mode.is_encrypted();
-                    for original in active {
-                        delivery.retire_file_destination(target, original)?;
-                    }
-                    if direct {
-                        self.reclaim_inactive_raw_source(&delivery, file_conversation);
+        self.publish_account_control(
+            control,
+            |commit| {
+                authorize(&mut || {
+                    check_window()?;
+                    commit()
+                })
+            },
+            || {
+                {
+                    let mut delivery = self.delivery.lock().expect("delivery lock not poisoned");
+                    if let Some(file) = delivery.file_card(target) {
+                        let active: Vec<_> = file
+                            .destinations
+                            .iter()
+                            .filter(|destination| destination.active)
+                            .map(|destination| destination.binding.event_id)
+                            .collect();
+                        let file_conversation = file.file_conversation;
+                        let direct = !file.transfer_mode.is_encrypted();
+                        for original in active {
+                            delivery.retire_file_destination(target, original)?;
+                        }
+                        if direct {
+                            self.reclaim_inactive_raw_source(&delivery, file_conversation);
+                        }
                     }
                 }
-            }
-            self.record_my_recall(acct_conv, target, wall)?;
-            self.publish_own_account_recall(target_account_id, target, wall)
-        })
+                self.record_my_recall(acct_conv, target, wall)?;
+                self.publish_own_account_recall(target_account_id, target, wall)
+            },
+        )
         .await
     }
 
@@ -387,7 +421,7 @@ impl Node {
             event.wall_clock
         };
         if self.expiry_now().saturating_sub(wall) > RECALL_WINDOW_MS
-            && !self.unlimited_recall(channel, target, false, false)?
+            && self.group_message_rule(channel, target)?.is_none()
         {
             return Err(NodeError::Channel(
                 "the 2-minute recall window has passed".into(),
@@ -887,6 +921,13 @@ mod acceptance_tests {
             .unwrap();
             target
         };
+        // Preserve the send sidecar so the operation reaches the exhausted
+        // Lamport clock instead of failing at the earlier expiry check.
+        node.sentlog
+            .lock()
+            .unwrap()
+            .record(channel, target.seq, target.wall_clock, b"original")
+            .unwrap();
         super::super::test_support::settle_group_metadata(&node, channel);
         let other = node.create_channel("other", vec![]).await.unwrap();
         assert!(matches!(

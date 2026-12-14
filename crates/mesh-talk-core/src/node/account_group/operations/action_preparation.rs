@@ -86,7 +86,7 @@ impl Node {
 
     /// Snapshot sidecars before the allocation log guard. The pure producer
     /// rechecks that this exact original event remains in its supplied log view.
-    pub(super) fn account_group_action_target(
+    pub(in crate::node) fn account_group_action_target(
         &self,
         group: ConversationId,
         input: &MessageActionInput,

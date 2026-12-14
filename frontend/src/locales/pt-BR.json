@@ -505,6 +505,8 @@
     "source_unscoped": "Descoberta assinada (escopo de rede não especificado)"
   },
   "recallMode": {
+    "confirming": "Aguardando a confirmação das duas contas. O prazo normal continua valendo.",
+    "accounts": "O acordo vale para todos os dispositivos vinculados. Mensagens offline podem perder a marca ∞ após a sincronização.",
     "history": "Alterações recentes",
     "started": "Remoção ilimitada ativada",
     "stopped": "Remoção ilimitada desativada",

@@ -316,6 +316,22 @@ impl Node {
                     ));
                 }
             }
+            if let ChannelControl::Recall { target, wall } = &action {
+                let now = self.expiry_now();
+                let source = self.account_group_action_target(
+                    channel,
+                    &MessageActionInput::Recall { target: *target },
+                )?;
+                if source
+                    .is_none_or(|row| row.expires_at_ms.is_some_and(|deadline| deadline <= now))
+                    || (now.saturating_sub(*wall) > RECALL_WINDOW_MS
+                        && self.group_message_rule(channel, *target)?.is_none())
+                {
+                    return Err(NodeError::Channel(
+                        "recall window or message expired".into(),
+                    ));
+                }
+            }
             self.append_event(channel, kind, sealed.encode())?;
             if let ChannelControl::Recall { target, wall } = &action {
                 self.record_my_recall(channel, *target, *wall)?;

@@ -182,9 +182,24 @@ export function completeSendIntentState(
   const existing = next?.id
     ? state.messages[key]?.find((message) => message.id === next.id)
     : undefined;
+  // A send acknowledgement cannot restore a recalled body or discard an
+  // exact event's historical grant. Keep the same projection in the intent.
+  if (next && existing?.recalled) {
+    delete intents[clientId];
+    return {
+      intents,
+      messages: {
+        ...state.messages,
+        [key]: state.messages[key].filter(
+          (message) => message === existing || message.clientId !== clientId,
+        ),
+      },
+    };
+  }
   const resolved = next
     ? {
         ...next,
+        ...(existing?.unlimitedRecall && { unlimitedRecall: true }),
         delivery:
           existing?.delivery === "delivered"
             ? ("delivered" as const)

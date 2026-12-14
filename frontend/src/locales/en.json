@@ -505,6 +505,8 @@
     "source_unscoped": "Signed discovery (network scope unspecified)"
   },
   "recallMode": {
+    "confirming": "Waiting for both accounts to confirm. Standard recall still applies.",
+    "accounts": "One agreement covers all linked devices. Offline messages may lose the ∞ mark when changes sync.",
     "history": "Recent changes",
     "started": "Unlimited recall enabled",
     "stopped": "Unlimited recall stopped",

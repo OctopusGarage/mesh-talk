@@ -1338,6 +1338,7 @@ async fn recall_mode_binds_only_messages_between_signed_owner_changes() {
     node.set_group_recall_mode_if(channel, true, None, |commit| commit())
         .await
         .unwrap();
+    node.send_channel_message(channel, b"first").await.unwrap();
     let active = metadata(&node, channel);
     assert!(active.unlimited_recall);
     assert!(
@@ -1345,7 +1346,6 @@ async fn recall_mode_binds_only_messages_between_signed_owner_changes() {
             .await
             .is_err()
     );
-    node.send_channel_message(channel, b"first").await.unwrap();
     node.send_channel_message(channel, b"second").await.unwrap();
     node.set_group_recall_mode_if(
         channel,
@@ -1355,14 +1355,24 @@ async fn recall_mode_binds_only_messages_between_signed_owner_changes() {
     )
     .await
     .unwrap();
-    assert!(!metadata(&node, channel).unlimited_recall);
     node.send_channel_message(channel, b"after").await.unwrap();
-    metadata(&node, channel);
+    assert!(!metadata(&node, channel).unlimited_recall);
     let rows = node.channel_history(channel, 20).unwrap();
     assert_eq!(
         rows.iter().map(|m| m.unlimited_recall).collect::<Vec<_>>(),
         [false, true, true, false]
     );
+
+    // The recovery path sees the saved causal cut, including the stop.
+    // Only the middle two sends have a valid owner grant in that view.
+    let events = node.log.lock().unwrap().events(&channel).unwrap();
+    let saved = events.iter().collect::<Vec<_>>();
+    for row in &rows {
+        assert_eq!(
+            super::saved_recall_grant(&saved, row.id).is_some(),
+            row.unlimited_recall
+        );
+    }
 
     let account = node.account_id();
 
@@ -1382,4 +1392,30 @@ async fn recall_mode_binds_only_messages_between_signed_owner_changes() {
             .phase,
         AccountGroupOperationPhase::Committed
     );
+}
+
+#[tokio::test]
+async fn direct_group_recall_must_respect_expiry_even_with_owner_grant() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut node = node(dir.path());
+    let channel = node.create_channel("expired", vec![]).await.unwrap();
+    node.set_group_recall_mode_if(channel, true, None, |commit| commit())
+        .await
+        .unwrap();
+    metadata(&node, channel);
+    node.send_channel_message_reply_expiring(
+        channel,
+        b"expires",
+        None,
+        Some(crate::node::node::now_millis() + 60_000),
+    )
+    .await
+    .unwrap();
+    let row = node.channel_history(channel, 1).unwrap().pop().unwrap();
+    assert!(row.unlimited_recall);
+    Arc::get_mut(&mut node).unwrap().expiry_clock_start = (
+        std::time::Instant::now(),
+        crate::node::node::now_millis() + 180_000,
+    );
+    assert!(node.recall_channel(channel, row.id).await.is_err());
 }
