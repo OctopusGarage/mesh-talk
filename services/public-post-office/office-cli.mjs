@@ -66,39 +66,6 @@ async function bridge(path) {
   }
   if (state.scope !== scope)
     throw Error("Cursor belongs to another mailbox or office");
-  let presenceFailed = false;
-  if (config.presence === true) {
-    try {
-      const { packet } = await mailRequest(
-        remote,
-        device,
-        account,
-        mailbox,
-        "presence-bridge",
-        "{}",
-      );
-      if (packet) {
-        const result = await mailRequest(
-          local,
-          device,
-          account,
-          mailbox,
-          "presence",
-          packet,
-        );
-        await mailRequest(
-          remote,
-          device,
-          account,
-          mailbox,
-          "presence-bridge",
-          JSON.stringify({ lease: packet, result }),
-        );
-      }
-    } catch {
-      presenceFailed = true;
-    }
-  }
   for (const [direction, source, target] of [
     ["outbound", local, remote],
     ["inbound", remote, local],
@@ -134,8 +101,40 @@ async function bridge(path) {
       await rename(temp, statePath);
     }
   }
-  if (presenceFailed)
-    throw Error("Mail transfer completed but presence could not be refreshed");
+  if (config.presence === true) {
+    try {
+      const { packet } = await mailRequest(
+        remote,
+        device,
+        account,
+        mailbox,
+        "presence-bridge",
+        "{}",
+      );
+      if (packet) {
+        const result = await mailRequest(
+          local,
+          device,
+          account,
+          mailbox,
+          "presence",
+          packet,
+        );
+        await mailRequest(
+          remote,
+          device,
+          account,
+          mailbox,
+          "presence-bridge",
+          JSON.stringify({ lease: packet, result }),
+        );
+      }
+    } catch {
+      // The next scheduled round can renew presence. Never report the
+      // committed mailbox cursors as a failed transfer or log a lease.
+      process.stderr.write("Mail synced. Presence refresh unavailable.\n");
+    }
+  }
 }
 if (args.length !== 2 || !["keygen", "bridge"].includes(args[0]))
   throw Error(

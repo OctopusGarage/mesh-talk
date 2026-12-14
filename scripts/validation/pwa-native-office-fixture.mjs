@@ -7,7 +7,7 @@ import { createServer } from "node:net";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { join, resolve } from "node:path";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 
 const run = promisify(execFile);
 async function checkRepliesUntil(page, matches, advance) {
@@ -117,11 +117,17 @@ export async function verifyNativeOffice({
         body: JSON.stringify({ client: "01".repeat(32) }),
       })
     ).json();
+    let rejectPresence = true;
     const local = await listen(
       tlsServer(tls, async (req, res) => {
         const chunks = [];
         for await (const b of req) chunks.push(b);
         try {
+          if (rejectPresence && req.url === "/v1/presence") {
+            rejectPresence = false;
+            res.writeHead(503).end();
+            return;
+          }
           const reply = await fetch(url + req.url, {
             method: req.method,
             headers: req.headers,
@@ -154,7 +160,7 @@ export async function verifyNativeOffice({
       const wait = nextRound - Date.now();
       if (wait > 0) await new Promise((done) => setTimeout(done, wait));
       nextRound = Date.now() + 6000;
-      await run(process.execPath, [cli, "bridge", configFile], {
+      return run(process.execPath, [cli, "bridge", configFile], {
         env: { ...process.env, NODE_EXTRA_CA_CERTS: cert },
       });
     };
@@ -174,7 +180,33 @@ export async function verifyNativeOffice({
       )
         sawPeer = true;
     });
-    await bridge();
+    // Renew immediately before the first bridge round. The local office
+    // rejects presence once, but the inbound mail cursor must still advance.
+    const renew = async () => {
+      await page
+        .getByText("Check post-office replies", { exact: true })
+        .click();
+      await page.waitForFunction(
+        () => !document.getElementById("pull-mail").disabled,
+      );
+      assert.equal(
+        await page.locator("#office-status").innerText(),
+        "Post-office check complete.",
+      );
+    };
+    await renew();
+    const first = await bridge();
+    assert.equal(rejectPresence, false);
+    assert.match(first.stderr, /Mail synced. Presence refresh unavailable/);
+    assert.ok(
+      JSON.parse(await readFile(join(dir, "cursor.json"), "utf8")).inbound > 0,
+    );
+    await renew();
+    const second = await bridge();
+    assert.doesNotMatch(second.stderr, /Presence refresh unavailable/);
+    console.log(
+      "Passed mail transfer during directory outage and presence recovery.",
+    );
     await readMatch(peerLines, /(Offline custody via public office)/);
     peer.stdin.write("/peers\n");
     await readMatch(
