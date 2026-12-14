@@ -12,12 +12,14 @@ const mocks = vi.hoisted(() => ({
   request: vi.fn(),
   update: vi.fn(),
   preview: vi.fn(),
+  importTone: vi.fn(),
 }));
 vi.mock("@/lib/api/notifications", () => ({ notifications: mocks }));
 vi.mock("@/lib/ringtones", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/ringtones")>()),
   asRingtoneId: (id: string) => id,
   previewRingtone: mocks.preview,
+  importMessageTone: mocks.importTone,
   RINGTONE_IDS: ["classic", "digital"],
 }));
 const prompt = { status: "prompt", platform: "macos", can_open_settings: true };
@@ -298,4 +300,61 @@ it("selects a built-in message tone and maps the original chime to the legacy em
     expect(select.value).toBe(id);
     expect(select.options).toHaveLength(6);
   }
+});
+
+async function chooseToneFile(file: File) {
+  const input = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+  Object.defineProperty(input, "files", { configurable: true, value: [file] });
+  await act(async () =>
+    input.dispatchEvent(new Event("change", { bubbles: true })),
+  );
+  return input;
+}
+
+it("recovers from an invalid alert file and saves a valid replacement", async () => {
+  controller.settings!.notifications = true;
+  await render();
+  const file = new File(["audio"], "alert.wav");
+  mocks.importTone.mockRejectedValueOnce(new Error("Invalid duration"));
+  const input = await chooseToneFile(file);
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe(
+    i18n.t("settings.invalidTone"),
+  );
+  expect(mocks.update).not.toHaveBeenCalled();
+  expect(input.disabled).toBe(false);
+
+  const decoded = defer<string>();
+  mocks.importTone.mockReturnValueOnce(decoded.promise);
+  await chooseToneFile(file);
+  expect(input.disabled).toBe(true);
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  const tone = "data:audio/wav;base64,UklGRg==";
+  await act(async () => decoded.resolve(tone));
+  expect(mocks.update).toHaveBeenCalledWith(
+    { message_tone: tone },
+    "notifications",
+  );
+  expect(input.disabled).toBe(false);
+  controller.settings!.message_tone = tone;
+  await render();
+  const reset = Array.from(host.querySelectorAll("button")).find(
+    (button) => button.textContent === i18n.t("settings.resetTone"),
+  )!;
+  await act(async () => reset.click());
+  expect(mocks.update).toHaveBeenLastCalledWith(
+    { message_tone: "" },
+    "notifications",
+  );
+});
+
+it("discards a tone import that finishes after the account changes", async () => {
+  controller.settings!.notifications = true;
+  const decoded = defer<string>();
+  mocks.importTone.mockReturnValueOnce(decoded.promise);
+  await render();
+  await chooseToneFile(new File(["audio"], "alert.mp3"));
+  controller = { ...controller, identity: "bob:2" };
+  await render();
+  await act(async () => decoded.resolve("data:audio/mpeg;base64,AQID"));
+  expect(mocks.update).not.toHaveBeenCalled();
 });
