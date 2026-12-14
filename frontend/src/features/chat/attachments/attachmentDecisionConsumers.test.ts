@@ -13,6 +13,8 @@ const fixture = vi.hoisted(() => ({
   readSettings: vi.fn(),
   readStatuses: vi.fn(),
   reveal: vi.fn(),
+  copy: vi.fn(),
+  save: vi.fn(),
   saved: {} as Record<string, string>,
   changeTrayOpen: undefined as ((open: boolean) => void) | undefined,
   statuses: { attachment: { consent: "pending", ready: false } },
@@ -46,22 +48,45 @@ vi.mock("@/store/chat", () => ({
 }));
 vi.mock("@/store/fileAvailability", () => ({
   useFileStatus: () => fixture.statuses.attachment,
-  useFileAvailability: (
-    selector: (state: { statuses: typeof fixture.statuses }) => unknown,
-  ) =>
-    selector({
-      get statuses() {
-        fixture.readStatuses();
-        return fixture.statuses;
-      },
-    }),
+  useFileAvailability: Object.assign(
+    (selector: (state: { statuses: typeof fixture.statuses }) => unknown) =>
+      selector({
+        get statuses() {
+          fixture.readStatuses();
+          return fixture.statuses;
+        },
+      }),
+    { getState: () => ({ statuses: fixture.statuses }) },
+  ),
   refreshFileAvailability: fixture.refresh,
   watchFileAvailability: () => () => {},
 }));
 vi.mock("@/lib/savedDownloads", () => ({
+  manualRecovery: () => false,
+  useOriginals: () => new Set(["attachment"]),
+  originalLocationLabel: () => "files.originalFolder",
+  withOriginal: async (
+    _id: string,
+    _lease: unknown,
+    activate: (path: string) => Promise<void>,
+    unavailable: () => void,
+  ) => {
+    try {
+      await activate("/work/document.txt");
+    } catch {
+      unavailable();
+    }
+  },
   useSavedDownloadPath: (key: string) => fixture.saved[key],
   useSavedDownloads: () => fixture.saved,
   savedDownloadPath: (key: string) => fixture.saved[key],
+}));
+vi.mock("@/lib/sensitiveClipboard", () => ({
+  copySensitiveText: fixture.copy,
+}));
+vi.mock("@/lib/attachmentSave", async (original) => ({
+  ...(await original<typeof import("@/lib/attachmentSave")>()),
+  saveAttachment: fixture.save,
 }));
 vi.mock("@tauri-apps/plugin-opener", () => ({
   revealItemInDir: fixture.reveal,
@@ -120,7 +145,7 @@ async function render(consumer: string, open = true) {
         : createElement(MessageBubble, {
             m: {
               id: "message",
-              fromMe: false,
+              fromMe: consumer === "sender",
               who: "Alice",
               text: "",
               wallClock: 1,
@@ -283,3 +308,80 @@ it.each(["bubble", "tray"])(
     );
   },
 );
+
+it("locates the sender's original before an exported copy without checking download readiness", async () => {
+  fixture.saved.attachment = "/Downloads/document.txt";
+  await render("sender");
+  const button = host.querySelector<HTMLButtonElement>(
+    `button[aria-label="${i18n.t("files.originalFolder")}"]`,
+  )!;
+  expect(button.disabled).toBe(false);
+  await act(async () => button.click());
+  expect(fixture.reveal).toHaveBeenCalledExactlyOnceWith("/work/document.txt");
+  fixture.reveal.mockRejectedValueOnce(new Error("moved"));
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('button[title="document.txt"]')!
+      .click(),
+  );
+  expect(fixture.setError).toHaveBeenCalledWith(
+    i18n.t("files.originalUnavailable"),
+  );
+});
+
+it("separates original path actions from a verified sent copy", async () => {
+  document.body.append(host);
+  try {
+    await render("sender");
+    const select = async (key: string) => {
+      const label = host.querySelector<HTMLButtonElement>(
+        'button[title="document.txt"]',
+      )!;
+      await act(async () => {
+        label.dispatchEvent(
+          new MouseEvent("contextmenu", {
+            bubbles: true,
+            cancelable: true,
+            button: 2,
+          }),
+        );
+      });
+      const action = Array.from(
+        document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+      ).find((el) => el.textContent === i18n.t(key));
+      expect(action, key).toBeTruthy();
+      await act(async () => action!.click());
+    };
+    await select("files.originalFolder");
+    expect(fixture.reveal).toHaveBeenCalledWith("/work/document.txt");
+    await select("files.copyOriginalPath");
+    expect(fixture.copy).toHaveBeenCalledWith(
+      "/work/document.txt",
+      expect.any(String),
+    );
+    await select("files.saveSentCopy");
+    expect(fixture.setError).toHaveBeenCalledWith(i18n.t("files.unavailable"));
+    expect(fixture.save).not.toHaveBeenCalled();
+    fixture.statuses.attachment.ready = true;
+    await select("files.saveSentCopy");
+    expect(fixture.save).toHaveBeenCalledWith(
+      expect.objectContaining({ fileConv: "attachment" }),
+      expect.anything(),
+      { mode: "as" },
+    );
+    fixture.refresh.mockImplementationOnce(async () => {
+      fixture.current = false;
+    });
+    await select("files.saveSentCopy");
+    expect(fixture.save).toHaveBeenCalledOnce();
+    fixture.current = true;
+    fixture.save.mockRejectedValueOnce(new Error("denied"));
+    await select("files.saveSentCopy");
+    expect(fixture.setError).toHaveBeenLastCalledWith(
+      expect.stringContaining("denied"),
+    );
+  } finally {
+    fixture.statuses.attachment.ready = false;
+    host.remove();
+  }
+});

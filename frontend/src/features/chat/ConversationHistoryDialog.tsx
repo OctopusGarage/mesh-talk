@@ -33,7 +33,13 @@ import {
   attachmentLabel,
   isDirectoryAttachment,
 } from "@/lib/directoryAttachment";
-import { useSavedDownloads } from "@/lib/savedDownloads";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import {
+  useSavedDownloads,
+  useOriginals,
+  withOriginal,
+  originalLocationLabel,
+} from "@/lib/savedDownloads";
 import {
   useFileAvailability,
   watchFileAvailability,
@@ -42,7 +48,9 @@ import {
 import { errorMessage } from "@/lib/error";
 import { formatDay, formatTime, humanSize } from "@/lib/format";
 import { renderWithMentions } from "@/lib/mentions";
-import { messageExpired } from "@/store/conversationState";
+import { useSettings } from "@/store/settings";
+import { visibleUntil } from "@/store/chatExpiry";
+import { useFavoriteClock } from "./favorites/useFavoriteClock";
 import { categorize, matchesQuery } from "@/lib/conversationHistory";
 import {
   convKey,
@@ -131,7 +139,8 @@ export function ConversationHistoryDialog({
   const packs = usePacks((s) => s.packs);
   const ready = useChat((s) => s.ready);
   const [open, setOpen] = useState(false);
-  const expiryNow = useChat((s) => (open ? s.expiryNow : 0));
+  const chatClock = useChat((s) => (open ? s.expiryNow : 0));
+  const local = useSettings((s) => s.local);
   const [query, setQuery] = useState("");
   const [history, setHistory] = useState<{
     key: string;
@@ -200,25 +209,36 @@ export function ConversationHistoryDialog({
   const owner = useAuth((s) => s.user?.id);
   const isConcealed = useConcealmentLookup();
   const view = history?.key === key ? history : null;
+  const deadlines = useMemo(
+    () =>
+      open && view?.items
+        ? view.items.map((row) => visibleUntil(row, local))
+        : [],
+    [open, view?.items, local],
+  );
+  const deadlineClock = useFavoriteClock(deadlines, false, () => open);
+  const expiryNow = Math.max(chatClock, deadlineClock);
   const items = useMemo(
     () =>
       (view?.items ?? NO_HISTORY).filter(
         (m) =>
-          !messageExpired(m, Math.max(expiryNow, Date.now())) &&
+          visibleUntil(m, local) > expiryNow &&
           !isConcealed(concealmentKey(owner, key, m.id)),
       ),
-    [view?.items, expiryNow, owner, key, isConcealed],
+    [view?.items, expiryNow, owner, key, isConcealed, local],
   );
   useEffect(() => {
     setHistory((previous) =>
-      previous?.items.some((m) => messageExpired(m, expiryNow))
+      previous?.items.some((m) => visibleUntil(m, local) <= expiryNow)
         ? {
             ...previous,
-            items: previous.items.filter((m) => !messageExpired(m, expiryNow)),
+            items: previous.items.filter(
+              (m) => visibleUntil(m, local) > expiryNow,
+            ),
           }
         : previous,
     );
-  }, [expiryNow]);
+  }, [expiryNow, local]);
   const loading = view?.loading ?? false;
   const error = view?.error ?? null;
 
@@ -288,6 +308,21 @@ export function ConversationHistoryDialog({
   }, [items]);
   const statuses = useFileAvailability((s) => s.statuses);
   const savedPaths = useSavedDownloads(open);
+  const originals = useOriginals(open);
+  const hasOriginal = (message: ChatMessage) =>
+    message.fromMe &&
+    !message.protection &&
+    !message.recalled &&
+    !!message.file &&
+    originals.has(message.file.fileConv);
+  const showOriginal = (id: string) =>
+    withOriginal(id, captureChatOwnership(), revealItemInDir, () =>
+      setHistory((previous) =>
+        previous?.key === key
+          ? { ...previous, error: t("files.originalUnavailable") }
+          : previous,
+      ),
+    );
   const historyFileKeys = files
     .map((m) => m.file?.fileConv)
     .filter((fileConv) => fileConv && !savedPaths[fileConv])
@@ -330,8 +365,8 @@ export function ConversationHistoryDialog({
     }
   };
 
-  const revealFile = (fileConv: string) =>
-    revealSavedAttachment(fileConv, captureChatOwnership(), (error) =>
+  const revealFile = (file: NonNullable<ChatMessage["file"]>) =>
+    revealSavedAttachment(file, captureChatOwnership(), (error) =>
       setHistory((previous) =>
         previous?.key === key
           ? { ...previous, error: errorMessage(error) }
@@ -595,18 +630,23 @@ export function ConversationHistoryDialog({
                             variant="secondary"
                             className="h-7"
                             disabled={
+                              !hasOriginal(m) &&
                               !savedPaths[m.file.fileConv] &&
                               !statuses[m.file.fileConv]?.ready
                             }
                             onClick={() =>
-                              void (savedPaths[m.file!.fileConv]
-                                ? revealFile(m.file!.fileConv)
-                                : saveFile(m.file!))
+                              void (hasOriginal(m)
+                                ? showOriginal(m.file!.fileConv)
+                                : savedPaths[m.file!.fileConv]
+                                  ? revealFile(m.file!)
+                                  : saveFile(m.file!))
                             }
                           >
-                            {savedPaths[m.file.fileConv]
-                              ? t("files.reveal")
-                              : t("common.save")}
+                            {hasOriginal(m)
+                              ? t(originalLocationLabel())
+                              : savedPaths[m.file.fileConv]
+                                ? t("files.reveal")
+                                : t("common.save")}
                           </Button>
                         </div>
                       ),

@@ -2258,7 +2258,7 @@ impl Node {
         name: &str,
         members: Vec<PublicIdentity>,
     ) -> Result<ConversationId, NodeError> {
-        self.create_channel_with_consent(name, members, false, None, |commit| commit())
+        self.create_channel_with_consent(name, members, false, None, None, |commit| commit())
             .await
     }
 
@@ -2279,7 +2279,7 @@ impl Node {
         members: Vec<PublicIdentity>,
         authorize: impl FnOnce(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
     ) -> Result<ConversationId, NodeError> {
-        self.create_channel_with_consent(name, members, true, None, authorize)
+        self.create_channel_with_consent(name, members, true, None, None, authorize)
             .await
     }
 
@@ -2288,6 +2288,17 @@ impl Node {
         self: &Arc<Self>,
         name: &str,
         member_account_ids: Vec<String>,
+        authorize: impl FnOnce(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
+    ) -> Result<ConversationId, NodeError> {
+        self.create_account_chat_if(name, member_account_ids, None, authorize)
+            .await
+    }
+
+    pub async fn create_account_chat_if(
+        self: &Arc<Self>,
+        name: &str,
+        member_account_ids: Vec<String>,
+        temporary: Option<super::TemporaryChat>,
         authorize: impl FnOnce(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
     ) -> Result<ConversationId, NodeError> {
         use super::channel_account_authority::{AccountAuthorityControl, AccountGrant};
@@ -2359,7 +2370,7 @@ impl Node {
             .iter()
             .map(|proof| proof.public())
             .collect();
-        self.create_channel_with_consent(name, members, true, Some(authority), authorize)
+        self.create_channel_with_consent(name, members, true, Some(authority), temporary, authorize)
             .await
     }
 
@@ -2369,6 +2380,7 @@ impl Node {
         mut members: Vec<PublicIdentity>,
         invite: bool,
         mut authority: Option<super::channel_account_authority::AccountAuthorityControl>,
+        temporary: Option<super::TemporaryChat>,
         authorize: impl FnOnce(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
     ) -> Result<ConversationId, NodeError> {
         let (channel, members) = super::message_actions::commit_control_if(authorize, || {
@@ -2378,7 +2390,7 @@ impl Node {
                 members.push(me);
             }
             let members = canonical_members(members);
-            let channel = crate::channel::new_channel_id();
+            let wall = now_millis();
             let meta = ChannelMeta {
                 name: name.to_string(),
                 members: members.clone(),
@@ -2388,10 +2400,17 @@ impl Node {
                 owner: owner.clone(),
             };
 
-            let membership = if invite {
-                meta.encode_invitation()
+            let (channel, membership) = if let Some(rule) = temporary {
+                rule.invitation(wall, &meta)?
             } else {
-                meta.encode()
+                (
+                    crate::channel::new_channel_id(),
+                    if invite {
+                        meta.encode_invitation()
+                    } else {
+                        meta.encode()
+                    },
+                )
             };
             let history_policy = || {
                 super::join_history::encode_policy(
@@ -2405,7 +2424,6 @@ impl Node {
                 self.recover_delivery(&mut delivery)
                     .map_err(NodeError::Log)?;
                 let mut log = self.log.lock().expect("log mutex");
-                let wall = now_millis();
                 let root = crate::eventlog::Event::new(
                     &self.identity,
                     channel,
@@ -3002,6 +3020,11 @@ impl Node {
         authorize: impl FnOnce(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
     ) -> Result<(), NodeError> {
         self.await_channel_metadata(channel).await?;
+        if super::temporary::marked(channel) {
+            return Err(NodeError::Channel(
+                "temporary chat ownership is fixed".into(),
+            ));
+        }
         let mut distribution = None;
         let mut transfer = None;
         super::message_actions::commit_control_if(authorize, || {
@@ -3153,6 +3176,7 @@ impl Node {
         authorize: impl FnOnce(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
     ) -> Result<bool, NodeError> {
         self.await_channel_metadata(channel).await?;
+        self.require_live_chat(channel)?;
         let own_proof = self.own_group_proof();
         // Route collection may advance unrelated channel admission. Capture
         // bindings before serialization, then check this group's signed state.
@@ -6192,6 +6216,47 @@ mod fanout_tests {
         .await;
     }
 
+    // These two real accept loops have no discovery sender. Keep their signed
+    // observations live until both owners park, without restarting setup or
+    // leaving a heartbeat task running during the unchanged-input measurement.
+    async fn with_control_fixture_presence<T>(
+        setup: impl std::future::Future<Output = T>,
+        mut refresh: impl FnMut(),
+    ) -> Result<T, tokio::time::error::Elapsed> {
+        crate::node::account_group::functional_account_convergence(async {
+            tokio::pin!(setup);
+            loop {
+                refresh();
+                tokio::select! {
+                    result = &mut setup => return result,
+                    _ = tokio::time::sleep(crate::discovery::roster::PUBLIC_PRESENCE_TTL / 2) => {}
+                }
+            }
+        })
+        .await
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn accept_owner_slow_setup_keeps_presence_until_idle_only() {
+        let ttl = crate::discovery::roster::PUBLIC_PRESENCE_TTL;
+        let mut observations = Vec::new();
+        let start = tokio::time::Instant::now();
+        with_control_fixture_presence(tokio::time::sleep(Duration::from_secs(21)), || {
+            observations.push(start.elapsed());
+        })
+        .await
+        .unwrap();
+        assert_eq!(observations.len(), 3);
+        assert!(
+            observations.last().copied().unwrap() + ttl > start.elapsed() + Duration::from_secs(3)
+        );
+        let mut attempts = 0;
+        let timeout =
+            with_control_fixture_presence(std::future::pending::<()>(), || attempts += 1).await;
+        assert!(timeout.is_err());
+        assert!(attempts > 1);
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn two_full_accept_owners_settle_signed_controls_without_replay_feedback() {
         use crate::{
@@ -6236,7 +6301,16 @@ mod fanout_tests {
         ];
         let phase = std::cell::Cell::new("invitation setup");
         let outcome = std::panic::AssertUnwindSafe(async {
-            let group = tokio::time::timeout(Duration::from_secs(20), async {
+            let refresh = || {
+                for (index, node) in nodes.iter().enumerate() {
+                    assert!(node.roster.lock().unwrap().update(
+                        &proofs[1 - index],
+                        std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+                        &node.user_id(),
+                    ).accepted());
+                }
+            };
+            let warmup = Box::pin(async {
                 let group = nodes[0].create_channel_invited("settled duplex controls", vec![nodes[1].identity.public()]).await.unwrap();
                 settle_group_metadata(&nodes[1], group);
                 accept_fixture_invitation(&nodes[1], group).await;
@@ -6283,16 +6357,13 @@ mod fanout_tests {
                     assert!(!metadata.query_pending);
                     assert_eq!(metadata.announcement.unwrap().content.as_deref(), Some("signed metadata before observation"));
                 }
-                // Warmup may consume the original 15-second public presence
-                // lease under instrumentation. Qualify a fresh real signed
-                // observation before measuring unchanged routing inputs.
-                for (index, node) in nodes.iter().enumerate() {
-                    node.roster.lock().unwrap().update(
-                        &proofs[1 - index],
-                        std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
-                        &node.user_id(),
-                    );
-                }
+                group
+            });
+            let setup = async {
+                // The warmup keeps its own limit inside the shared convergence
+                // budget. Only the actual parents can establish simultaneous idle.
+                let group = tokio::time::timeout(Duration::from_secs(20), warmup)
+                    .await.unwrap_or_else(|_| panic!("duplex warmup timed out: phase={}", phase.get()));
                 phase.set("control owners idle observation");
                 // Observe retained CURRENT idle state, not queued historical
                 // acknowledgements. Leaving the real wait clears this state.
@@ -6317,36 +6388,39 @@ mod fanout_tests {
                         break;
                     }
                 }
-                let snapshot = || nodes.iter().zip(&probes).map(|(node, probe)| (
-                    node.log.lock().unwrap().repository().unwrap().source_revision().unwrap(),
-                    probe.scans.load(Ordering::SeqCst),
-                    probe.dispatches.load(Ordering::SeqCst),
-                )).collect::<Vec<_>>();
-                // The unchanged-input oracle is valid only while the public
-                // route evidence remains live for the entire quiet window.
-                let quiet_end = Instant::now() + Duration::from_secs(3);
-                for node in &nodes {
-                    assert!(node.roster.lock().unwrap().peers().iter().all(|peer|
-                        peer.presence_deadline(Instant::now()).is_some_and(|deadline| deadline > quiet_end)
-                    ), "quiet observation requires live public routes throughout its window");
-                }
-                phase.set("unchanged-source quiet window");
-                for probe in &probes { probe.wake_reasons.lock().unwrap().clear(); }
-                let before = snapshot();
-                assert!(before.iter().all(|(_, scans, dispatches)| *scans > 0 && *dispatches > 0), "both real control owners must have selected and completed outbound work before observation: {before:?}");
-                // No foreground preparation, manual retry, fake publisher or
-                // source mutation occurs inside this sub-repair window.
-                tokio::time::sleep(Duration::from_secs(3)).await;
-                let after = snapshot();
-                eprintln!("two full authenticated parents (source, scans, distributions): {before:?} -> {after:?}");
-                assert_eq!(before.iter().map(|row| row.0).collect::<Vec<_>>(), after.iter().map(|row| row.0).collect::<Vec<_>>(), "source movement indicates unfinished catch-up rather than a qualified unchanged-source replay regression");
-                let wake_reasons: Vec<_> = probes.iter().map(|probe| probe.wake_reasons.lock().unwrap().clone()).collect();
-                assert_eq!(after, before, "successful retained controls must settle across two full authenticated parents before sparse repair: wake_reasons={wake_reasons:?}");
                 group
-            }).await.unwrap_or_else(|_| {
+            };
+            let group = with_control_fixture_presence(setup, refresh).await.unwrap_or_else(|_| {
                 let wake_reasons: Vec<_> = probes.iter().map(|probe| probe.wake_reasons.lock().unwrap().clone()).collect();
-                panic!("real two-parent control fixture must finish within its bounded protocol window: phase={} wake_reasons={wake_reasons:?}", phase.get());
+                panic!("real two-parent control fixture must finish setup within its bounded protocol window: phase={} wake_reasons={wake_reasons:?}", phase.get());
             });
+            let snapshot = || nodes.iter().zip(&probes).map(|(node, probe)| (
+                node.log.lock().unwrap().repository().unwrap().source_revision().unwrap(),
+                probe.scans.load(Ordering::SeqCst),
+                probe.dispatches.load(Ordering::SeqCst),
+            )).collect::<Vec<_>>();
+            // The unchanged-input oracle is valid only while the public
+            // route evidence remains live for the entire quiet window.
+            let quiet_window = Duration::from_secs(3);
+            let quiet_end = Instant::now() + quiet_window;
+            for (index, node) in nodes.iter().enumerate() {
+                let deadline = node.roster.lock().unwrap()
+                    .get(&proofs[1 - index].user_id)
+                    .and_then(|peer| peer.presence_deadline(Instant::now()));
+                assert!(deadline.is_some_and(|at| at > quiet_end),
+                    "quiet observation requires a live public route on node {index}: {deadline:?} vs {quiet_end:?}");
+            }
+            for probe in &probes { probe.wake_reasons.lock().unwrap().clear(); }
+            let before = snapshot();
+            assert!(before.iter().all(|(_, scans, dispatches)| *scans > 0 && *dispatches > 0), "both real control owners must have selected and completed outbound work before observation: {before:?}");
+            // No foreground preparation, manual retry, fake publisher or
+            // source mutation occurs inside this sub-repair window.
+            tokio::time::sleep(quiet_window).await;
+            let after = snapshot();
+            eprintln!("two full authenticated parents (source, scans, distributions): {before:?} -> {after:?}");
+            assert_eq!(before.iter().map(|row| row.0).collect::<Vec<_>>(), after.iter().map(|row| row.0).collect::<Vec<_>>(), "source movement indicates unfinished catch-up rather than a qualified unchanged-source replay regression");
+            let wake_reasons: Vec<_> = probes.iter().map(|probe| probe.wake_reasons.lock().unwrap().clone()).collect();
+            assert_eq!(after, before, "successful retained controls must settle across two full authenticated parents before sparse repair: wake_reasons={wake_reasons:?}");
             // Re-enter setup after the quiet-window oracle with a committed accept.
             let signed = fixture_accept_ids(&nodes[1], group).unwrap();
             assert_eq!(signed.len(), 1);

@@ -1470,3 +1470,42 @@ it("keeps group preferences behind a separate settings view and returns to membe
     await act(async () => root.unmount());
   }
 });
+
+it("can explicitly declare a default-on replica without switching sharing off first", async () => {
+  channelApi.channelMembers.mockResolvedValue({
+    owner: "owner-device",
+    history_policy: "off",
+    members: [
+      {
+        user_id: "owner-device",
+        account_id: "owner-account",
+        name: "Me",
+        replica_enabled: true,
+        replica_declared: false,
+      },
+    ],
+  });
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(createElement(MembersDialog)));
+    await act(async () => dialog.onOpenChange?.(true));
+    await openGroupSettings(container);
+    const declare = () =>
+      Array.from(container.querySelectorAll("button")).find(
+        (button) => button.textContent === "Declare sharing",
+      );
+    expect(declare()).toBeDefined();
+    await act(async () => declare()!.click());
+    expect(channelApi.setChannelReplicaEnabled).toHaveBeenCalledWith(
+      "channel",
+      true,
+    );
+    expect(declare()).toBeUndefined();
+    expect(container.textContent).toContain(
+      "This device has declared sharing in this group.",
+    );
+  } finally {
+    await act(async () => root.unmount());
+  }
+});

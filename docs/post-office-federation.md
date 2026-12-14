@@ -394,8 +394,11 @@ records physical evidence and remaining acceptance gaps separately.
 
 ## One-to-one call deployment
 
-Enable directory participation and post-office sending and receiving on both
-clients. An upgraded office holds device-addressed signaling briefly in memory.
+Enable directory participation, calls, and post-office sending and receiving on
+both clients. In the disposable `network-acceptance` host, use `relay on`,
+`bridge on` and `relay-calls on` on both sides. Check `call-routes` for the
+target device after registration. Its two flags indicate a direct route and a
+current office signaling route respectively. Verify ringing and media separately. An upgraded office holds device-addressed signaling briefly in memory.
 A trusted adjacent office must have a current direct registration for the
 recipient. For bidirectional calls, each office needs a recently successful
 outbound federation route to the other. An inbound-only edge is insufficient. A pending
@@ -545,6 +548,14 @@ other listeners keep their streams. Each listener's grant carries a generation
 so a delayed retry can recover its current assignment. The publisher waits up to
 20 seconds for a remote allocation reply, including directory refresh on both
 legs. Listener stalls have a separate six-second threshold.
+The publisher prefers eligible offices before participating members. A member
+can opt in locally for one meeting or save an account preference on this device.
+Automatic participation uses the system network cost independently of any file
+sharing override. Withdrawing a local offer closes the affected member tracks
+and retains office grants and the device's own publication. A successful UDP
+send to another listener on someone else's track signals recent forwarding.
+It does not establish playback or end-to-end delivery.
+
 A consenting member on multiple interfaces signs a recipient-specific address
 for each directly routed device. The addresses share one UDP allocation and
 port. Only a successful authenticated binding starts delivery to that listener.

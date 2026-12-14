@@ -408,7 +408,8 @@ fn stage_action_wal(
     let group = request.reference.group;
     let log = source.log.lock().unwrap();
     let target = match &sealed_input {
-        crate::node::message_actions::MessageActionInput::Recall { target } => {
+        crate::node::message_actions::MessageActionInput::Recall { target }
+        | crate::node::message_actions::MessageActionInput::ExtendedRecall { target, .. } => {
             Some(crate::node::message_actions::MessageActionTarget {
                 original: log.get(target).unwrap().unwrap().clone(),
                 expires_at_ms: None,

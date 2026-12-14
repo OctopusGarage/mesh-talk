@@ -219,3 +219,174 @@ export function playCallTone(
 export function previewRingtone(ringtone: RingtoneId): () => void {
   return startTone(RINGTONES[ringtone], 0.18, false);
 }
+
+// A short one-shot alert. Reuse the call synthesizer's envelope and cleanup,
+// but never start the repeating call scheduler.
+const CHIME: Ring = {
+  periodMs: 350,
+  render(ctx, out, at) {
+    filteredTone(ctx, out, PHONE_BELL, [660], at, 0.12);
+    filteredTone(ctx, out, PHONE_BELL, [880], at + 0.1, 0.2);
+  },
+};
+
+// Empty is the original chime in existing account settings.
+export const MESSAGE_TONES = [
+  "",
+  "drop",
+  "wood",
+  "glass",
+  "bloom",
+  "pulse",
+] as const;
+type MessageTone = (typeof MESSAGE_TONES)[number];
+export function isMessageTone(value: string): value is MessageTone {
+  return MESSAGE_TONES.some((id) => id === value);
+}
+
+const MESSAGE_RINGS: Record<MessageTone, Ring> = {
+  "": CHIME,
+  drop: {
+    periodMs: 300,
+    render(ctx, out, at) {
+      const note = ctx.createOscillator();
+      const volume = ctx.createGain();
+      note.frequency.setValueAtTime(540, at);
+      note.frequency.exponentialRampToValueAtTime(1120, at + 0.065);
+      scheduleEnvelope(volume.gain, at, at + 0.26, {
+        peak: 0.85,
+        attack: 0.008,
+        release: 0.21,
+      });
+      note.connect(volume);
+      volume.connect(out);
+      note.start(at);
+      note.stop(at + 0.28);
+    },
+  },
+  wood: {
+    periodMs: 360,
+    render(ctx, out, at) {
+      pluck(ctx, out, 587.33, at, 0.22);
+      pluck(ctx, out, 392, at + 0.105, 0.25);
+    },
+  },
+  glass: {
+    periodMs: 720,
+    render(ctx, out, at) {
+      pluck(ctx, out, 1046.5, at, 0.72);
+      filteredTone(
+        ctx,
+        out,
+        { ...PHONE_BELL, peak: 0.22, attack: 0.006, release: undefined },
+        [2630],
+        at,
+        0.32,
+      );
+    },
+  },
+  bloom: {
+    periodMs: 760,
+    render(ctx, out, at) {
+      for (const [index, frequency] of [392, 493.88, 587.33].entries())
+        pluck(ctx, out, frequency, at + index * 0.095, 0.56);
+    },
+  },
+  pulse: {
+    periodMs: 220,
+    render(ctx, out, at) {
+      const soft = { ...PHONE_BELL, peak: 0.75, attack: 0.012, release: 0.025 };
+      for (const offset of [0, 0.115])
+        filteredTone(ctx, out, soft, [740], at + offset, 0.085);
+    },
+  },
+};
+
+export async function importMessageTone(file: File): Promise<string> {
+  if (!/\.(mp3|wav)$/i.test(file.name) || !file.size || file.size > 512 * 1024)
+    throw new Error("Invalid alert file");
+  const bytes = await file.arrayBuffer();
+  const ctx = new AudioContext();
+  try {
+    const decoded = await ctx.decodeAudioData(bytes.slice(0));
+    if (!decoded.duration || decoded.duration > 10)
+      throw new Error("Invalid duration");
+  } finally {
+    await ctx.close();
+  }
+  const type = /\.wav$/i.test(file.name) ? "wav" : "mpeg";
+  let binary = "";
+  for (let i = 0; i < bytes.byteLength; i += 8192)
+    binary += String.fromCharCode(...new Uint8Array(bytes.slice(i, i + 8192)));
+  return "data:audio/" + type + ";base64," + btoa(binary);
+}
+
+export function createMessageAlert() {
+  let last = -Infinity;
+  let cancel: (() => void) | undefined;
+  let cached: { tone: string; buffer: AudioBuffer } | undefined;
+  const stop = () => {
+    cancel?.();
+    cancel = undefined;
+    cached = undefined;
+    last = -Infinity;
+  };
+  return {
+    stop,
+    play(tone: string) {
+      const now = performance.now();
+      if (now - last < 1200) return;
+      last = now;
+      cancel?.();
+      const fallback = () => {
+        cancel = startTone(CHIME, 0.16, false);
+      };
+      if (isMessageTone(tone)) {
+        cancel = startTone(MESSAGE_RINGS[tone], 0.16, false);
+        return;
+      }
+      if (!tone.startsWith("data:audio/") || !window.AudioContext)
+        return fallback();
+      let ctx: AudioContext;
+      try {
+        ctx = new AudioContext();
+      } catch {
+        return fallback();
+      }
+      let active = true;
+      const close = () => {
+        if (!active) return;
+        active = false;
+        clearTimeout(timeout);
+        void ctx.close().catch(() => {});
+      };
+      const timeout = setTimeout(close, 3500);
+      cancel = close;
+      const play = async () => {
+        await ctx.resume();
+        if (!active) return;
+        const buffer =
+          cached?.tone === tone
+            ? cached.buffer
+            : await ctx.decodeAudioData(
+                Uint8Array.from(atob(tone.split(",")[1]), (c) =>
+                  c.charCodeAt(0),
+                ).buffer,
+              );
+        if (!active) return;
+        cached = { tone, buffer };
+        const source = ctx.createBufferSource();
+        source.buffer = buffer;
+        source.connect(master(ctx, 0.55));
+        source.onended = close;
+        source.start(0, 0, 3);
+      };
+      void play().catch(() => {
+        if (active) {
+          close();
+          fallback();
+        }
+      });
+    },
+  };
+}

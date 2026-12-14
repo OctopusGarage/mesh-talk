@@ -567,7 +567,7 @@ it("moves keyboard focus through tools, both expression tabs and screenshot choi
   expect(document.activeElement).toBe(host.querySelector("textarea"));
   await activate("composer-more-tools");
   expect(button("composer-screenshot")).not.toBeNull();
-  expect(button("composer-attachments")).not.toBeNull();
+  expect(button("composer-camera-menu")).not.toBeNull();
   await activate("composer-screenshot");
   expect(
     document.querySelector('[data-testid="screenshot-now"]'),
@@ -590,7 +590,7 @@ it("moves keyboard focus through tools, both expression tabs and screenshot choi
   );
   expect(captureScreenshot).toHaveBeenNthCalledWith(2, true);
   await restoredFocus("composer-screenshot");
-  await activate("composer-attachments");
+  await activate("composer-camera-menu");
   await vi.waitFor(() =>
     expect(
       document.querySelector('[data-testid="composer-camera"]'),
@@ -610,8 +610,8 @@ it("moves keyboard focus through tools, both expression tabs and screenshot choi
   await vi.waitFor(() =>
     expect(document.querySelector('[data-testid="composer-image"]')).toBeNull(),
   );
-  await restoredFocus("composer-attachments");
-  await activate("composer-attachments");
+  await restoredFocus("composer-camera-menu");
+  await activate("composer-camera-menu");
   await vi.waitFor(() =>
     expect(
       document.querySelector('[data-testid="composer-camera"]'),
@@ -623,7 +623,7 @@ it("moves keyboard focus through tools, both expression tabs and screenshot choi
       .click(),
   );
   expect(openCamera).toHaveBeenCalledOnce();
-  await restoredFocus("composer-attachments");
+  await restoredFocus("composer-camera-menu");
   await activate("composer-emoji");
   await key("composer-emoji-tab", "Shift");
   await key("composer-emoji-tab", "ArrowLeft");
@@ -725,6 +725,9 @@ it("keeps stickers open during IME Escape and refocuses the draft after sending"
       host.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)!;
     await act(async () => button("composer-emoji").click());
     await act(async () => button("composer-stickers").click());
+    await act(async () => {
+      await import("./StickerPicker");
+    });
     const option = button("sticker-option-pack:cats:wave");
     option.focus();
     await act(async () =>
@@ -749,4 +752,48 @@ it("keeps stickers open during IME Escape and refocuses the draft after sending"
   } finally {
     await act(async () => usePacks.setState(previous, true));
   }
+});
+
+it("keeps voice beside Send and scopes plaintext to one file or folder choice", async () => {
+  const file = vi.fn();
+  const folder = vi.fn();
+  const voice = vi.fn();
+  await act(async () =>
+    root.render(
+      createElement(Composer, {
+        onSend: send,
+        placeholder: "Message",
+        mentionNames: [],
+        onAttach: file,
+        onAttachDirectory: folder,
+        allowPlainTransfer: true,
+        onVoice: voice,
+        onCamera: vi.fn(),
+        onImage: vi.fn(),
+      }),
+    ),
+  );
+  const control = (id: string) =>
+    document.querySelector<HTMLElement>(`[data-testid="composer-${id}"]`)!;
+  const press = (id: string) => act(async () => control(id).click());
+  expect(control("voice").nextElementSibling).toBe(control("send"));
+  await press("voice");
+  expect(voice).toHaveBeenCalledOnce();
+  await press("more-tools");
+  for (const action of ["attachments", "attach-directory", "attach"]) {
+    await press("attachments");
+    expect(control("camera")).toBeNull();
+    expect(control("image")).toBeNull();
+    expect((control("mode-encrypted") as HTMLInputElement).checked).toBe(true);
+    await press("mode-plain");
+    await press(action);
+    await vi.waitFor(() =>
+      expect(document.activeElement).toBe(control("attachments")),
+    );
+  }
+  expect(folder).toHaveBeenCalledExactlyOnceWith("plainTcp");
+  expect(file).toHaveBeenCalledExactlyOnceWith("plainTcp");
+  await press("attachments");
+  await press("attach");
+  expect(file).toHaveBeenLastCalledWith();
 });

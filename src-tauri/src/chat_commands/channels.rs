@@ -58,6 +58,7 @@ impl AccountGroupAccessInfo {
 /// A channel as shown in the chat UI.
 #[derive(Serialize)]
 pub struct ChannelInfo {
+    pub temporary: Option<mesh_talk_core::node::TemporaryChatInfo>,
     pub metadata: Option<mesh_talk_core::node::ChannelMetadata>,
     pub channel_id: String, // hex
     pub name: String,
@@ -108,6 +109,7 @@ pub async fn list_channels(
                 .map(|c| {
                     let reference = node.channel_shared_reference(c.id);
                     Ok(ChannelInfo {
+                        temporary: node.temporary_chat_info(c.id)?,
                         metadata: node.channel_metadata(c.id).ok().map(|mut metadata| {
                             // The summary serves recent publication cards; detailed IPC retains the bounded history.
                             let remove = metadata.announcement_history.len().saturating_sub(20);
@@ -252,6 +254,8 @@ pub async fn channel_members(
                                 .unwrap_or_else(|| user_id.clone())
                         };
                         ChannelMemberInfo {
+                            replica_declared: (reference.is_none() && user_id == node.user_id())
+                                .then(|| node.channel_replica_declared(channel, &user_id)),
                             file_sharing: (reference.is_none() && user_id == node.user_id())
                                 .then(|| node.group_file_sharing_status()),
                             user_id,
@@ -333,6 +337,18 @@ pub async fn set_channel_replica_enabled(
                 .map_err(CommandError::from)
             })
         })
+        .await
+}
+
+/// One bounded observation when the device assistance page opens.
+#[tauri::command]
+pub async fn group_file_sharing_status(
+    app: tauri::State<'_, AppState>,
+    state: tauri::State<'_, NodeState>,
+    owner: String,
+) -> Result<mesh_talk_core::node::GroupFileSharingStatus, CommandError> {
+    RuntimeAdmission::capture(&app, &state, &owner)?
+        .with_runtime(|runtime| Ok(runtime.handle().group_file_sharing_status()))
         .await
 }
 
@@ -483,6 +499,7 @@ pub async fn create_channel(
     state: tauri::State<'_, NodeState>,
     name: String,
     member_account_ids: Vec<String>,
+    temporary: Option<mesh_talk_core::node::TemporaryChat>,
 ) -> Result<String, CommandError> {
     let admission = RuntimeAdmission::capture_current(&app, &state)?;
     admission
@@ -490,7 +507,7 @@ pub async fn create_channel(
             Box::pin(async move {
                 let node = admission.checked(runtime, || Ok(runtime.handle()))?;
                 let id = node
-                    .create_account_channel_invited_if(&name, member_account_ids, |commit| {
+                    .create_account_chat_if(&name, member_account_ids, temporary, |commit| {
                         admission.authorize_accept(runtime, commit)
                     })
                     .await

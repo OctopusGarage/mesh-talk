@@ -40,6 +40,7 @@ export function ConversationSection({
       conv={row.conv}
       subtitle={row.subtitle}
       prioritizeSubtitle={row.prioritizeSubtitle}
+      temporary={row.temporary}
       channel={row.channel}
       personal={row.personal}
       pinned={row.pinned}

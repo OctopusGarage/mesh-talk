@@ -157,6 +157,30 @@ impl super::Node {
         candidates
     }
 
+    /// Use the authenticated dial winner for cost estimation only while it is
+    /// still a roster candidate with a live timing sample. Never promote a hint.
+    pub(super) fn relay_cost_endpoint(&self, relay: &PeerRecord) -> std::net::SocketAddr {
+        if relay.routes.len() > 1 {
+            let winner = self
+                .preferred_routes
+                .lock()
+                .expect("routes lock not poisoned")
+                .get(&relay.public.user_id())
+                .copied();
+            if let Some(addr) = winner
+                && addr != relay.addr
+                && relay
+                    .routes
+                    .iter()
+                    .any(|r| r.addr == addr && r.source != RouteSource::PostOffice)
+                && self.sessions.routing_cost(&relay.public, addr).is_some()
+            {
+                return addr;
+            }
+        }
+        relay.addr
+    }
+
     fn rank_relay_candidates(
         &self,
         candidates: &mut [PeerRecord],
@@ -165,15 +189,16 @@ impl super::Node {
     ) {
         let now = std::time::Instant::now();
         prioritize_responsive_relays(candidates, preferred, |relay| {
+            let endpoint = self.relay_cost_endpoint(relay);
             let hops = recipient.and_then(|peer| {
                 peer.presence_routes(now)
                     .filter(|(route, _, _)| {
-                        route.source == RouteSource::PostOffice && route.addr == relay.addr
+                        route.source == RouteSource::PostOffice && route.addr == endpoint
                     })
                     .filter_map(|(route, _, _)| route.origin_hops)
                     .min()
             });
-            let measured = self.sessions.routing_cost(&relay.public, relay.addr);
+            let measured = self.sessions.routing_cost(&relay.public, endpoint);
             let cold = Duration::from_millis(if relay.has_lan_route() { 250 } else { 1000 });
             // The forwarding allowance is a cold topology estimate, never an end-to-end SLA.
             let forwarding = Duration::from_millis(u64::from(hops.unwrap_or(4)) * 50);

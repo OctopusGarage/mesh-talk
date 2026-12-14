@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import "@/lib/i18n";
 import { useChat } from "@/store/chat";
+import { useSettings } from "@/store/settings";
 import { useAuth } from "@/store/auth";
 import { useDrafts } from "@/store/drafts";
 import type { Composer } from "../Composer";
@@ -118,7 +119,12 @@ beforeEach(async () => {
   useAuth.setState({
     user: { id: "owner", username: "alice", display_name: "Alice" },
   });
-  // This fixture mounts ConversationView directly, without ChatApp's draft loader.
+  // This fixture mounts ConversationView directly, without ChatApp's loaders.
+  useSettings.setState({
+    owner: "owner",
+    preferenceState: "loaded",
+    expiryByChat: {},
+  });
   useDrafts.setState({
     owner: "owner",
     generation: useAuth.getState().generation,
@@ -147,47 +153,71 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-it("submits plaintext only for the explicitly selected private attachment", async () => {
-  await act(async () => {
-    useChat.setState({
-      myAccountId: "sender",
-      sendFile: useChat.getInitialState().sendFile,
-      intents: {},
-      reload: vi.fn().mockResolvedValue(undefined),
-    });
-  });
+it("cancelling a plaintext folder leaves the next file encrypted", async () => {
   native.open
-    .mockResolvedValueOnce("/native/plain.txt")
-    .mockResolvedValueOnce("/native/encrypted.txt");
-  let rejectPlain = true;
-  native.invoke.mockImplementation(
-    (command: string, args: { path?: string }) => {
-      if (command !== "owner_enqueue_file") return Promise.resolve();
-      if (args.path === "/native/plain.txt" && rejectPlain) {
-        rejectPlain = false;
-        return Promise.reject(new Error("temporarily unavailable"));
-      }
-      return Promise.resolve({ id: args.path, fileConv: args.path });
-    },
-  );
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce("/native/private.txt");
+  const sendFile = vi.fn().mockResolvedValue(undefined);
+  useChat.setState({ sendFile });
   await act(async () => {
-    await composer.onAttachPlain!();
+    await composer.onAttachDirectory!("plainTcp");
     await composer.onAttach!();
   });
-  const [failed] = Object.values(useChat.getState().intents);
-  expect(failed.message.failed).toBe(true);
-  await act(async () => {
-    await useChat.getState().retry(failed.message.clientId!);
-  });
-  const submissions = native.invoke.mock.calls
-    .filter(([command]) => command === "owner_enqueue_file")
-    .map(([, args]) => [args.path, args.transferMode]);
-  expect(submissions).toEqual([
-    ["/native/plain.txt", "plainTcp"],
-    ["/native/encrypted.txt", undefined],
-    ["/native/plain.txt", "plainTcp"],
-  ]);
+  expect(sendFile).toHaveBeenCalledOnce();
+  expect(sendFile.mock.calls[0][0]).toBe("/native/private.txt");
+  expect(sendFile.mock.calls[0][4]).toBeUndefined();
 });
+
+it.each(["onAttach", "onAttachDirectory"] as const)(
+  "limits plaintext to %s and its retry",
+  async (pick) => {
+    await act(async () => {
+      useChat.setState({
+        myAccountId: "sender",
+        sendFile: useChat.getInitialState().sendFile,
+        intents: {},
+        reload: vi.fn().mockResolvedValue(undefined),
+      });
+    });
+    native.open
+      .mockResolvedValueOnce("/native/plain.txt")
+      .mockResolvedValueOnce("/native/encrypted.txt");
+    let rejectPlain = true;
+    native.invoke.mockImplementation(
+      (command: string, args: { path?: string }) => {
+        if (command !== "owner_enqueue_file") return Promise.resolve();
+        if (args.path === "/native/plain.txt" && rejectPlain) {
+          rejectPlain = false;
+          return Promise.reject(new Error("temporarily unavailable"));
+        }
+        return Promise.resolve({ id: args.path, fileConv: args.path });
+      },
+    );
+    await act(async () => {
+      expect(composer.allowPlainTransfer).toBe(true);
+      await composer[pick]!("plainTcp");
+      expect(native.open).toHaveBeenCalledWith(
+        pick === "onAttachDirectory"
+          ? { multiple: false, directory: true }
+          : { multiple: false },
+      );
+      await composer.onAttach!();
+    });
+    const [failed] = Object.values(useChat.getState().intents);
+    expect(failed.message.failed).toBe(true);
+    await act(async () => {
+      await useChat.getState().retry(failed.message.clientId!);
+    });
+    const submissions = native.invoke.mock.calls
+      .filter(([command]) => command === "owner_enqueue_file")
+      .map(([, args]) => [args.path, args.transferMode]);
+    expect(submissions).toEqual([
+      ["/native/plain.txt", "plainTcp"],
+      ["/native/encrypted.txt", undefined],
+      ["/native/plain.txt", "plainTcp"],
+    ]);
+  },
+);
 
 it("deletes a pasted temp file when the conversation changes during staging", async () => {
   const path = deferred<string>();
@@ -860,7 +890,7 @@ it("preserves the selected expiry through picker and paste intake after merging 
       false,
       4_600_000,
     );
-    expect(composer.expiryDurationMs).toBeNull();
+    expect(composer.expiryDurationMs).toBe(3_600_000);
     await act(async () => composer.onExpiryDurationChange!(null));
     native.invoke.mockImplementation((command: string) =>
       Promise.resolve(
@@ -1818,4 +1848,225 @@ it("retains failed voice capture for retry and rejects stale submissions", async
   await act(async () => intake.openVoice());
   await act(async () => intake.cancelVoice());
   expect(intake.voiceOpen).toBe(false);
+});
+
+it("keeps confirmed videos in the draft and submits the binary payload as media", async () => {
+  let intake!: ReturnType<typeof useAttachmentIntake>;
+  function Probe() {
+    intake = useAttachmentIntake(i18n.t);
+    return null;
+  }
+  await act(async () => root.render(createElement(Probe)));
+  await act(async () => intake.openCamera());
+  expect(intake.cameraVideoAllowed).toBe(true);
+  const video = file("video-1.mp4", "video/mp4");
+  await act(async () => intake.confirmCamera(video));
+  expect(intake.stagedScreenshot).toBe(video);
+  await act(async () => intake.consumeCapture(video));
+  expect(intake.stagedScreenshot).toBeNull();
+  expect(intake.captureActive).toBe(true);
+  expect(useChat.getState().sendFile).not.toHaveBeenCalled();
+  native.invoke.mockResolvedValueOnce("/cache/video-1.mp4");
+  await act(async () => {
+    await intake.pasteFiles([video]);
+  });
+  expect(native.invoke).toHaveBeenCalledWith(
+    "write_camera_video",
+    new Uint8Array([1, 2]),
+    { headers: { "x-video-name": "video-1.mp4" } },
+  );
+  expect(useChat.getState().sendFile).toHaveBeenCalledWith(
+    "/cache/video-1.mp4",
+    true,
+  );
+});
+
+it("does not admit video into a protected capture", async () => {
+  let intake!: ReturnType<typeof useAttachmentIntake>;
+  function Probe() {
+    intake = useAttachmentIntake(i18n.t, { protection: "authenticate" });
+    return null;
+  }
+  await act(async () => root.render(createElement(Probe)));
+  await act(async () => intake.openCamera());
+  expect(intake.cameraVideoAllowed).toBe(false);
+  await act(async () => intake.confirmCamera(file("video-1.mp4", "video/mp4")));
+  expect(intake.stagedScreenshot).toBeNull();
+  expect(intake.cameraOpen).toBe(true);
+});
+
+it("leaves native file drops to the open nearby board", async () => {
+  const modal = document.createElement("div");
+  modal.dataset.nearbyBoard = "";
+  document.body.append(modal);
+  try {
+    await act(async () =>
+      native.drop!({ payload: { type: "drop", paths: ["/native/forum.jpg"] } }),
+    );
+    expect(useChat.getState().sendFile).not.toHaveBeenCalled();
+  } finally {
+    modal.remove();
+  }
+});
+
+function macPicker(result: Promise<string[] | null>) {
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  vi.stubGlobal("navigator", { userAgent: "Macintosh; Mac OS X" });
+  native.invoke.mockImplementation(async (command: string) =>
+    command === "pick_mac_media" ? result : undefined,
+  );
+}
+
+it("opens filtered local files by default on Mac without consulting Photos", async () => {
+  macPicker(Promise.resolve([]));
+  native.open
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce("/native/movie.mov");
+  await act(async () => {
+    await composer.onImage!();
+  });
+  expect(useChat.getState().sendFile).not.toHaveBeenCalled();
+  await act(async () => {
+    await composer.onImage!();
+  });
+  expect(native.open).toHaveBeenCalledTimes(2);
+  expect(native.open.mock.calls[0][0].filters[0].extensions).toEqual(
+    expect.arrayContaining(["png", "mov"]),
+  );
+  expect(native.invoke).not.toHaveBeenCalledWith(
+    "pick_mac_media",
+    expect.anything(),
+  );
+  expect(useChat.getState().sendFile).toHaveBeenCalledWith(
+    "/native/movie.mov",
+    true,
+    null,
+  );
+});
+
+it("hands the Mac photo batch to the media pipeline in order without reopening Files", async () => {
+  macPicker(Promise.resolve(["/cache/a.heic", "/cache/b.mov"]));
+  await act(async () => {
+    await composer.onPhotoLibrary!();
+  });
+  expect(native.invoke).toHaveBeenCalledWith(
+    "pick_mac_media",
+    expect.objectContaining({ owner: "owner", imagesOnly: false }),
+  );
+  const labels = native.invoke.mock.calls.find(
+    ([command]) => command === "pick_mac_media",
+  )![1].labels;
+  expect(Object.keys(labels).length).toBeLessThanOrEqual(24);
+  expect(labels.clearHint).toBe(i18n.t("cameraCapture.picker.clearHint"));
+  expect(labels.recent).toBe(i18n.t("cameraCapture.picker.recent"));
+  expect(labels).not.toHaveProperty("devicePhoto");
+  expect(labels).not.toHaveProperty("camera");
+  expect(labels).not.toHaveProperty("phone");
+  expect(labels).not.toHaveProperty("connect");
+  expect(native.open).not.toHaveBeenCalled();
+  expect(
+    vi
+      .mocked(useChat.getState().sendFile)
+      .mock.calls.map((args) => args.slice(0, 2)),
+  ).toEqual([
+    ["/cache/a.heic", true],
+    ["/cache/b.mov", true],
+  ]);
+  expect(native.invoke).not.toHaveBeenCalledWith(
+    "delete_temp_file",
+    expect.anything(),
+  );
+});
+it("retires the Mac media sheet and discards all late paths on conversation replacement", async () => {
+  const pending = deferred<string[]>();
+  macPicker(pending.promise);
+  await act(async () => {
+    const choosing = composer.onPhotoLibrary!();
+    useChat.setState({ active: { kind: "account", id: "bob", name: "Bob" } });
+    pending.resolve([
+      "/cache/pasted/media-session/a.jpg",
+      "/cache/pasted/media-session/b.mov",
+    ]);
+    await choosing;
+  });
+  expect(native.invoke).toHaveBeenCalledWith(
+    "cancel_mac_media",
+    expect.objectContaining({ id: expect.any(String) }),
+  );
+  for (const path of [
+    "/cache/pasted/media-session/a.jpg",
+    "/cache/pasted/media-session/b.mov",
+  ])
+    expect(native.invoke).toHaveBeenCalledWith("delete_temp_file", { path });
+  expect(useChat.getState().sendFile).not.toHaveBeenCalled();
+});
+it("keeps handed-off paths and deletes refused and remaining imports", async () => {
+  macPicker(Promise.resolve(["/a.jpg", "/b.mov", "/c.jpg"]));
+  vi.mocked(useChat.getState().sendFile)
+    .mockResolvedValueOnce(undefined)
+    .mockRejectedValueOnce(new Error("refused"));
+  await act(async () => {
+    await composer.onPhotoLibrary!();
+  });
+  expect(
+    native.invoke.mock.calls
+      .filter(([cmd]) => cmd === "delete_temp_file")
+      .map(([, args]) => args.path),
+  ).toEqual(["/b.mov", "/c.jpg"]);
+});
+it("distinguishes cancelling the picker from explicitly browsing local files", async () => {
+  macPicker(Promise.resolve([]));
+  await act(async () => {
+    await composer.onPhotoLibrary!();
+  });
+  expect(native.open).not.toHaveBeenCalled();
+  macPicker(Promise.resolve(null));
+  native.open.mockResolvedValueOnce("/local.png");
+  await act(async () => {
+    await composer.onPhotoLibrary!();
+  });
+  expect(native.open).toHaveBeenCalledOnce();
+  expect(useChat.getState().sendFile).toHaveBeenCalledWith(
+    "/local.png",
+    true,
+    null,
+  );
+});
+
+it("admits one Mac picker at a time and allows a new attempt after import failure", async () => {
+  const pending = deferred<string[]>();
+  macPicker(pending.promise);
+  await act(async () => {
+    const choosing = composer.onPhotoLibrary!();
+    await composer.onPhotoLibrary!();
+    pending.reject(new Error("disconnected"));
+    await choosing;
+  });
+  expect(
+    native.invoke.mock.calls.filter(([cmd]) => cmd === "pick_mac_media"),
+  ).toHaveLength(1);
+  expect(useChat.getState().error).toContain(
+    i18n.t("cameraCapture.picker.failed"),
+  );
+  macPicker(Promise.resolve(["/cache/retry.jpg"]));
+  await act(async () => {
+    await composer.onPhotoLibrary!();
+  });
+  expect(useChat.getState().sendFile).toHaveBeenCalledWith(
+    "/cache/retry.jpg",
+    true,
+    null,
+  );
+});
+it("never opens a local picker for a retired Mac selection", async () => {
+  const pending = deferred<null>();
+  macPicker(pending.promise);
+  await act(async () => {
+    const choosing = composer.onPhotoLibrary!();
+    useChat.setState({ active: null });
+    pending.resolve(null);
+    await choosing;
+  });
+  expect(native.open).not.toHaveBeenCalled();
+  expect(useChat.getState().sendFile).not.toHaveBeenCalled();
 });

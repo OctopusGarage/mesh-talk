@@ -830,7 +830,14 @@ html[data-os="macos"] [data-titlebar-inset] {
   }
 }
 
-/* The image frame owns layout throughout transfer and decode. */
+/* Keep the same base through the reveal, even after the indicator unmounts. */
+.image-preparation {
+  background-image: linear-gradient(
+    135deg,
+    hsl(var(--muted) / 0.92),
+    hsl(var(--muted) / 0.48)
+  );
+}
 .image-wait-surface {
   position: absolute;
   inset: 0;
@@ -839,17 +846,34 @@ html[data-os="macos"] [data-titlebar-inset] {
   pointer-events: none;
   overflow: hidden;
   color: hsl(var(--muted-foreground) / 0.68);
-  background: linear-gradient(135deg, hsl(var(--muted) / 0.7), transparent);
 }
 .image-wait-surface svg {
   position: relative;
   max-width: 60%;
   max-height: 60%;
 }
+.image-original-wait .image-wait-surface {
+  color: white;
+  background: none;
+}
 .image-wait-surface[data-themed] svg {
   filter: drop-shadow(0 0 1px hsl(var(--foreground) / 0.65));
 }
 @media (prefers-reduced-motion: no-preference) {
+  /* Fast cache hits finish before the loading mark appears. */
+  .image-original-wait,
+  .image-preparation .image-wait-dots {
+    animation: image-wait-appear 160ms ease-out 160ms backwards;
+  }
+  .image-wait-dots circle {
+    animation: image-wait-pulse 1.2s ease-in-out 180ms 3;
+  }
+  .image-wait-dots circle:nth-child(2) {
+    animation-delay: 320ms;
+  }
+  .image-wait-dots circle:nth-child(3) {
+    animation-delay: 460ms;
+  }
   .image-wait-surface[data-themed] .image-wait-trace {
     stroke-dasharray: 1;
     animation: image-wait-trace ease-in-out 180ms 2 backwards;
@@ -866,6 +890,21 @@ html[data-os="macos"] [data-titlebar-inset] {
     );
     transform: translateX(-100%);
     animation: image-wait-light 1.6s ease-in-out 180ms 2;
+  }
+}
+@keyframes image-wait-appear {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes image-wait-pulse {
+  30% {
+    opacity: 0.3;
+    transform: translateY(-2px);
+  }
+  60% {
+    opacity: 1;
+    transform: translateY(0);
   }
 }
 @keyframes image-wait-trace {

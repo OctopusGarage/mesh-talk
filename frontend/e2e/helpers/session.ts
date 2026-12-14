@@ -57,9 +57,14 @@ export async function revealComposerTools(page: Page) {
   }
 }
 
-export async function revealComposerAttachments(page: Page) {
+export const revealComposerAttachments = (page: Page) =>
+  revealComposerMenu(page, "composer-attachments");
+export const revealComposerCamera = (page: Page) =>
+  revealComposerMenu(page, "composer-camera-menu");
+
+async function revealComposerMenu(page: Page, id: string) {
   await revealComposerTools(page);
-  const trigger = page.getByTestId("composer-attachments");
+  const trigger = page.getByTestId(id);
   if ((await trigger.getAttribute("aria-expanded")) !== "true") {
     await trigger.click();
   }

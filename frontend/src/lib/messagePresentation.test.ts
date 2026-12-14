@@ -6,6 +6,7 @@ import type { CustomizationPack } from "./pack";
 const t = (key: string) =>
   ({
     "message.sticker": "[表情]",
+    "message.video": "视频",
     "message.image": "图片",
     "message.recalledSummary": "[消息已撤回]",
     "protectedMessage.label": "Protected message",
@@ -90,7 +91,23 @@ it.each(["screenshot.png", "PHOTO.JPG", "animation.gif", "IMG_0001.HEIC"])(
   "summarizes image %s with a localized label instead of its filename",
   (name) => {
     expect(
-      messageSummary({ file: { name, mime: "", size: 42, media: false } }, t),
+      messageSummary({ file: { name, mime: "", size: 42, media: true } }, t),
     ).toBe("[图片]");
   },
 );
+
+it.each([
+  "video-1797224700248.MOV",
+  "clip.mp4",
+  "clip.webm",
+  "clip.m4v",
+  "clip.ogv",
+])("distinguishes chat video %s from named attachments", (name) => {
+  const video = { name, mime: "video/mp4", size: 60 << 20, media: true };
+  expect(messageSummary({ file: video }, t)).toBe("[视频]");
+  expect(messageSummary({ file: video, text: "caption" }, t)).toBe("caption");
+  expect(messageSummary({ file: { ...video, media: false } }, t)).toBe(name);
+  expect(
+    messageSummary({ file: { ...video, name: "photo.jpg", media: false } }, t),
+  ).toBe("photo.jpg");
+});

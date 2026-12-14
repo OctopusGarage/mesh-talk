@@ -13,13 +13,24 @@ own regression budgets and measurement requirements.
 1. **Stage and offer.** The sender prepares a profile-owned source and sends a
    signed manifest bound to the conversation and exact file revision. The manifest
    binds the transfer mode, byte length, chunk layout and whole-file checksum.
-   Ordinary files and encoded folder payloads have a 64 GiB limit.
+   Ordinary files and encoded folder payloads have a 118 GiB limit.
 2. **Authorize and check capacity.** The recipient's persisted decision is scoped
    to the offer and revision. A retry rechecks current entitlement. A capacity
    preview can influence route selection, while the storage owner makes the final
    admission decision. Plaintext receivers and post offices reserve space for native
    payloads. Signed transfers estimate remaining payload and record overhead, then
    check admission as records arrive. Both modes charge the post office's shared budget.
+   Check the participant volume before committing manual acceptance. Reuse
+   preallocated native files and account for missing signed records, the bitmap
+   and a 4 MiB writer margin. The existing status batch samples free space once
+   for visible incoming work. A shortfall pauses further admission and keeps
+   durable checkpoints. Publication checks the destination independently,
+   including simultaneous archive and extracted bytes for folders.
+   A plaintext relay can reserve the signed index and a whole-chunk prefix
+   limited to one eighth of the shared budget when full admission fails.
+   Recipient grants share one charge and expire independently. Only a
+   verified complete copy warrants full custody. Identical prefixes from
+   multiple relays cannot replace a source for the remaining ranges.
 3. **Transfer and recover.** The same durable receive queue admits bounded work and
    selects the reader for the manifest mode. It observes retained progress through a
    shared interface. Each reader persists the evidence it can validate after restart.
@@ -38,12 +49,91 @@ Foreground and scheduled delivery have separate handshake and retry orchestratio
 Payload framing, durable checkpoint formats, multisource scheduling and custody
 storage follow their respective transport paths.
 
+The CLI reports `file queued for` when `/sendfile` accepts the local outbox
+entry. Older builds used `file sent to` at the same point. Neither line proves
+recipient consent, delivery or export. Check the receiver's saved path and
+digest when validating a transfer.
+
+## Chat images and video
+
+Explicit files keep file consent and export behavior regardless of extension.
+For ordinary encrypted media, supported raster images up to 16 MiB and
+explicit, matching video offers up to 50 MiB can arrive inline. Videos use a
+separate account-local preference, enabled by default. A contact set to ask
+can require approval. An exact decline survives preference changes. The
+participant database owns the video preference and advances the same policy
+generation as attachment decisions. Clearing WebView state preserves it.
+Protected images and stickers retain their existing admission rules.
+
+The first signed chunk of eligible inline media must pass a decrypted format
+signature check before later ordered windows can batch. Check the filename,
+MIME, encrypted mode and explicit kind before admitting video. Neither
+playback nor receipt silently exports media to Downloads.
+
+The inline limits control display and automatic receipt. Within the signed
+media chunk-count limit, larger photos and videos keep their media kind and
+follow file consent. Beyond the protocol limit a new send uses the file kind.
+Existing offers retain their signed kind.
+
+The native participant profile owns chat media under its encrypted `media/`
+directory. Before publication the sender streams the staged chunks through
+the same verification and encryption path as the recipient. A failed archive
+aborts staging. The receiver publishes verified bytes before media completion.
+Deleting the camera source, exported file or WebView cache leaves this copy
+intact. Deleting the last local reference permits its removal. An ordinary
+paperclip attachment keeps its filename and download policy. Compact summaries
+use localized photo and video labels for chat media.
+
+For a published local video or an accepted incoming video the desktop reader
+can seek directly into encrypted history. Authenticate each intersecting
+64 KiB chunk, check the declared size and revalidate the offer before returning
+bytes. The incomplete incoming path retains its existing authorization checks.
+Playback never needs to export a plaintext copy first.
+
+A PNG or JPEG quote can reuse the conversation thumbnail. Once a video poster
+is cached, scrolling the row back into view can display it without loading
+the full video again.
+
+### Preview an incomplete attachment
+
+An accepted, visible encrypted offer can show a preview before completion.
+Protected messages, stickers, raw transfers and snapshots are excluded.
+Neither a preview nor a playable range advances the receipt or save cursor.
+
+- A receiver can ask the original device for a PNG over a fresh authenticated
+  connection. The optional `MT-THUMB-1` request binds the file, exact offer
+  event and transfer fingerprint. The author checks export selection for its
+  first signed chunk and validates the selection again after generating the
+  derivative. It reads at most 32 MiB of JPEG or static PNG input, checks the
+  original checksum, applies orientation and sends at most 48 KiB at 96 pixels
+  per side. The receiver checks the echoed binding, bounds and re-encodes the
+  image, then rechecks the offer. This trusts the authenticated author's
+  depiction. It cannot prove what the completed original will look like.
+- A WebView video reader serves bounded byte ranges for MP4, M4V, MOV and
+  WebM. The decoder can request tail metadata independently of earlier bytes.
+  Locally retained signed chunks take priority. For gaps the reader rotates
+  the existing recovery sources by range, including eligible group replicas,
+  and tries another on failure. The peer serves through normal export policy.
+  Each chunk must match the offer author, file, position, signature, integrity,
+  authenticated decryption and expected length. Playback does not append
+  events. Overlap with ongoing downloads can cost duplicate traffic.
+- The opaque reader token is scoped to the window, node and app-lock revision.
+  Each read checks the live offer and the result is withheld after closure or
+  authority loss. Reader data is never written to a preview cache. A missing
+  route, incompatible peer, unsupported codec or exhausted budget leaves the
+  normal attachment path available. Revocation prevents new access. A frame
+  already delivered to a decoder cannot be recalled.
+See [measurement requirements](performance-requirements.md#outgoing-file-preparation).
+
 ## Payload modes
 
-Both modes are available for ordinary files in private and group conversations.
-The plaintext menu action selects a single file. Folder packaging uses the
-encrypted attachment path. Encryption is the default. A plaintext selection
-applies to one send and its retries. The signed manifest fixes the transfer mode.
+Ordinary files and folders in private and group conversations share one
+per-picker mode. Each opening defaults to encryption. A retry keeps the signed
+manifest's mode. Both paths use the bounded directory packer once before staging
+and restore the archive name and directory MIME type. Extraction uses the original
+archive length, excluding snapshot padding. A plaintext folder can expose entry
+names as well as file contents. Camera, voice, protected images and personal
+attachments have no plaintext selector.
 
 | Aspect | Encrypted | Plaintext (`PlainTcp`) |
 | --- | --- | --- |
@@ -93,6 +183,21 @@ partition lease.
 Direct LAN delivery works without a post office. If no authorized source is
 reachable, the transfer waits and can resume when one returns.
 
+In chat, the device or group icon opens attachment receipts. On a file card
+it sits beside the transfer details icon when both are available. Only one
+panel opens at a time per card. Viewing transfer details must not query
+recipient devices. A device receipt does not indicate that a person read
+the message.
+
+The direct sender opens **Recipient devices** for a local page of up to 16
+external device bindings from the exact retained outbox card and file pair.
+Exclude linked copies, incoming cards, erased offers and recalls. The approval
+lookup uses each destination's manifest. A mixed result directs the user to
+individual rows. Only final payload confirmation settles a visible destination.
+A card receipt, relay acknowledgment or full chunk counter alone cannot do so.
+The page uses existing visible receipt refresh and reads no attachment bytes.
+No new durable projection is written. Last checked is the local observation time.
+
 The originating group sender can open a bounded page of signed recipient-device
 receipts for the exact retained offer. Opening a page reads retained controls
 and asks reachable group member devices over authenticated connections, up to
@@ -111,6 +216,16 @@ and records that evidence. Progress samples do not substitute for that signed
 completion.
 
 ## Source selection and assembly
+
+Group mailbox discovery skips groups whose signed membership projection is
+pending. Current groups still contribute independently verified peers. A
+partial scan cannot install a quiet watch. The ordinary drain deadline revisits
+the missing scopes while the checkpoint owner repairs their projections.
+
+Small encrypted pulls, including reconnects, and mailbox drains share a
+[receive queue](network-design-reference.md#8-resource-budgets-compatibility-and-performance)
+at TCP admission. A fully occupied pool still requires a real connection to
+release its permits.
 
 The durable receive queue rotates pending pages and starts files that fit one
 ordinary storage batch first within the selected page. Two file jobs can run
@@ -265,8 +380,11 @@ pressure can evict custody sooner.
 Encrypted short custody needs a compatible sender, recipient, and admitting
 post office. Direct transfer stays available. Grants and unmarked ciphertext
 from earlier versions remain subject to their original rules. The desktop file
-card displays the signed transfer mode and derives the policy deadline from
-retained offer metadata. It refreshes with the existing visible-file snapshot.
+card uses a closed or open lock for encrypted or plaintext transfers. In chat,
+expand transfer details for the mode label, custody deadline derived from retained
+offer metadata, and relay observations. An information icon opens those details
+when the mode is unknown. Progress, errors and consent controls stay visible.
+The card refreshes with the existing visible-file snapshot.
 A displayed body confirmation describes an earlier relay acknowledgment for
 a recipient. Group pending state describes a local dispatch awaiting confirmation.
 See

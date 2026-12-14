@@ -24,7 +24,9 @@ an accessible horizontal navigation strip.
 | Privacy & data          | Privacy & security    | Privacy preset, lock/sign-in, clipboard protection, hidden contacts and related permission summaries.         |
 | Privacy & data          | Files & downloads     | Attachment receiving defaults and download destination; conversation-specific overrides remain available.     |
 | Privacy & data          | History & backup      | Local retention, encrypted backup, last-backup metadata and restore guidance.                                 |
-| Connection & extensions | Network & delivery    | Visibility/reply permissions, device and cross-network discovery, offline delivery and preferred post office. |
+| Connection & extensions | Discovery & connections | Visibility, reply permissions, device discovery and routed networks. |
+| Connection & extensions | Messaging & delivery | Post offices and help received from other group members. |
+| Connection & extensions | Network assistance | Group history, cached attachments and call forwarding offered by this device. |
 | Connection & extensions | Agent access          | Scoped local agent access, allowed conversations, grant duration, activity and setup instructions.            |
 
 Privacy has separate preset, locking/sign-in and clipboard sections. Notification
@@ -33,8 +35,15 @@ summaries and links from privacy. Network controls distinguish device discovery,
 cross-network discovery and offline delivery; dependencies and saved preferences
 retain their existing behavior.
 
-Internal category IDs and stored preference keys remain stable; `shortcuts` is the
-new category. `settings/model.ts` owns groups, order and control-to-category routes.
+Search matches translated category, control and subitem labels in the current
+language. It reads no saved values and mounts no additional pages. Select a result
+with a click or the arrow keys and Enter. Escape clears a search before closing
+the dialog. Advanced delivery controls expand on navigation. Options that
+require calls first lead to the call switch when calls are disabled.
+Search never changes a permission.
+
+Internal category IDs and stored preference keys remain stable.
+`settings/model.ts` owns groups, order, labels and control-to-category routes.
 Moved control links resolve through that mapping, including language, screenshots
 and agent access. Save/error feedback belongs to the page that contains the editor.
 
@@ -49,7 +58,8 @@ Custom themes, stickers, avatars and their validated assets use versioned privat
 account documents. Contact remarks, pins and private contact/group photos share
 account scope; they do not change a contact's public signed nickname.
 
-Local history retention, download destinations, autostart, close-to-tray,
+Message alert sounds, per-conversation send timers, local history retention,
+download destinations, autostart, close-to-tray,
 stay-signed-in, update channel, OS authorization, local-agent grants, screenshot
 shortcuts and device sync selection remain local. [Chat layout](help/topics/appearance.md#adjust-chat-layout)
 uses the native profile on this device for message side, spacing and text size.
@@ -196,6 +206,14 @@ restoration. Those remain packaged native acceptance boundaries on each platform
 
 ## System notification permission
 
+A successful background notification submission can also request one local
+message sound. The main window receives a content-free event after the existing
+notification policy accepts the alert. The app plays this through its audio
+output, so OS banner delivery and Focus behavior can differ. The independent
+sound switch never changes call ringtones or preview privacy. Bursts within
+1.2 seconds share an alert. The account stores at most one imported clip on
+this device. [Notification settings](help/topics/notifications.md) lists limits.
+
 The notification switch saves the signed-in account's shared preference;
 it does not override operating-system authorization. While enabled, its row shows
 current system permission separately. Turning the switch on checks permission and
@@ -306,6 +324,44 @@ retention, compatibility and file-size limits.
 
 ## Network preferences and effective behavior
 
+**Local mailbox** is optional and off by default. Under Delivery, choose
+whether to send or receive private messages, select a trusted device, and
+add the other person's device. Both people must choose the same helper. In
+Network assistance on the helper, enable temporary storage and approve both
+devices. Select devices while they are visible on the LAN. Compare the device
+ID with the owner before granting access. A dedicated post office is optional.
+
+The recipient must connect once to authorize deposits before going offline.
+Keep the helper running and unlocked during deposit and collection. The
+sender and recipient need not overlap. The helper can see device identifiers
+and traffic timing. The authorization expires within 72 hours and may renew
+while connected. Removing a contact stops local use immediately and requests
+revocation if reachable. An unreachable helper can keep the previous grant
+until expiry. Disabling hosting clears its queue. Pausing assistance blocks
+access while keeping unexpired items. A stored copy does not mean delivered.
+
+**Help other members** controls contributions from this account on this device.
+Turning it off preserves the selected options and group permissions. Your own
+sends and linked-device sync keep their separate permissions. Other devices do
+not inherit this choice through account sync. Existing installations keep
+sharing history where permitted, sharing cached files automatically and using
+their saved voice preference. New voice forwarding permission defaults to off.
+
+- **Share group history** lets members catch up on messages written by others.
+  A group's sharing restriction still takes precedence.
+- **Share cached attachments** offers Off, Automatic and Always. Automatic
+  pauses on restricted or unknown networks. A temporary exception ends on
+  network-cost change or sign-out. Always permits metered use across sessions
+  and never overrides a group restriction. There is no daily quota.
+- **Group call assistance** appears when calls are enabled. Compatibility calls
+  require a standing forwarding preference. A meeting-specific permission in
+  shared-route calls cannot override the device switch.
+- **Help from other members** in Messaging & delivery controls incoming history,
+  attachment sources and member call routes independently. Disabling a source
+  can leave gaps until the original sender or another allowed source returns.
+  A file still requires normal download approval. Post-office delivery has
+  separate controls under **Advanced delivery settings**.
+
 Saved preferences and current permission are separate facts. Disabling post
 offices retains send/receive, discovery and preferred-relay choices. Dependent
 controls are disabled with the reason shown; re-enabling the parent restores the
@@ -333,9 +389,28 @@ See the [network architecture](network-design-reference.md#4-settings-and-deploy
 for the complete protocol boundary. Visibility, content admission and physical
 reachability remain distinct.
 
+### Declared group sharing
+
+In **Network assistance**, turn on **Only share cached files with declared
+sharers** to limit copies of other people's group attachments. The default
+is off. This choice applies to the current account on this device. It does
+not filter original sends, ordinary messages, calls or client mailboxes.
+
+In the group's settings, **Declare sharing** tells members this device is
+willing to share in that group. Merely leaving sharing at its default does
+not make a declaration. **Stop sharing** withdraws the offer. **Resume
+sharing** publishes it again. Other members apply changes when they receive
+the group update. Declaring in one group does not qualify another device or
+another group. Clients without a declaration can still receive the original
+sender's files.
+
+This is an honor system. Local pauses and network cost limits can prevent
+sharing without withdrawing the declaration. No upload history is measured.
+Normal membership, file permissions and download consent still apply.
+
 ## Device privacy
 
-Choose a preset in **Privacy & security**, read its effect description, then
+Choose a different preset in **Privacy & security** to reveal its effects and confirmation button, then
 choose **Apply preset**. The backend supplies the resulting canonical values;
 the UI does not implement a second preset normalization policy. The preset
 changes message previews, idle lock, hidden-window lock, sensitive-copy
@@ -379,6 +454,20 @@ its record. Distinct deleted messages can increase metadata storage, which is
 included in the profile's logical size. See [backup recovery](backup-recovery.md)
 for which backup formats preserve these records across restore.
 
+History visibility uses the message timestamp and the earlier of its own
+expiry and the local retention deadline. Whole days use the existing day
+field. Custom windows can be as short as one second. Zero in both fields
+means forever. The desktop installs the policy before publishing the runtime.
+History, search and reception omit expired content, and open views use the
+shared deadline scheduler. Background reclamation keeps the existing hourly
+cadence while the account is running. Sleep or shutdown can delay it. This
+does not guarantee secure erasure or affect independently saved copies.
+
+When extending a window, the native writer commits the previous cutoff with
+the new preference. Messages through that timestamp stay hidden even on late
+arrival, restart or failed cleanup. This local cutoff never changes a signed
+message or its delivery deadline.
+
 History retention belongs to the signed-in account on this device. Changing it
 does not change another linked device's retention or delete its history. Older
 shared retention values and removals are ignored; existing local values stay
@@ -390,6 +479,10 @@ deleted immediately; increasing the limit later does not restore that history.
 Cancel leaves the old value. **Create a backup first** opens the existing backup
 workflow without saving the shorter retention window. Increasing retention or
 selecting Forever does not require a destructive-change confirmation.
+
+**Move to another computer** and optional 2 GiB volume splitting apply only
+to the current local export. A new dialog starts with the standard scope.
+See [migration contents and limits](backup-recovery.md#move-to-another-computer).
 
 Last-backup status is available without preparing a recovery key. First-time
 backup setup asks the user to save and acknowledge one reusable recovery key;

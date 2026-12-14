@@ -2,6 +2,175 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "core-temporary-chats",
+      "paths": [
+        "crates/mesh-talk-core/src/channel/model.rs",
+        "crates/mesh-talk-core/src/node/temporary.rs",
+        "crates/mesh-talk-core/src/node/channel/checkpoint/replay.rs",
+        "crates/mesh-talk-core/src/node/account_group/tests.rs",
+        "crates/mesh-talk-core/src/node/expiry_policy.rs",
+        "crates/mesh-talk-core/src/node/queries.rs",
+        "crates/mesh-talk-core/src/node/lifecycle.rs",
+        "crates/mesh-talk-core/src/node/host_reception.rs",
+        "crates/mesh-talk-core/src/node/transcript_repository/mod.rs",
+        "crates/mesh-talk-core/src/node/channels.rs",
+        "crates/mesh-talk-core/src/node/account_group/operations/execution.rs",
+        "crates/mesh-talk-core/src/node/channel/projection.rs",
+        "crates/mesh-talk-core/src/node/outgoing_message.rs",
+        "crates/mesh-talk-core/src/node/files/channel_receive.rs",
+        "crates/mesh-talk-core/src/node/search.rs"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk-core",
+          "filters": [
+            "temporary_chat_",
+            "new_group_invites_one_account_and_starts_with_account_owner_authority",
+            "delete_clear_and_prune_erase_local_history"
+          ]
+        }
+      ],
+      "capability": {
+        "summary": "Create temporary account groups with a fixed policy and shared owner closure.",
+        "guide": "docs/help/topics/channels.md#temporary-chats",
+        "invariants": [
+          {
+            "name": "Inactivity follows authored messages. Fixed deadlines and owner closure cannot be extended by replay. Expired chats are hidden before cleanup.",
+            "reference": "docs/help/topics/channels.md#temporary-chats"
+          }
+        ]
+      },
+      "escalation": [
+        "Verify native account invitation, offline catch-up, file access, early closure and the creation dialog on supported clients."
+      ]
+    },
+    {
+      "id": "core-nearby-posts",
+      "paths": [
+        "crates/mesh-talk-core/src/node/forum.rs",
+        "crates/mesh-talk-core/src/node/forum/",
+        "crates/mesh-talk-core/src/node/forum_local.rs",
+        "crates/mesh-talk-core/src/node/forum_store.rs",
+        "crates/mesh-talk-core/src/node/forum_store/",
+        "crates/mesh-talk-core/src/node/forum_catalog.rs",
+        "crates/mesh-talk-core/src/node/forum_saved_sync.rs",
+        "crates/mesh-talk-core/src/node/account_sync/forum.rs"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk-core",
+          "filters": [
+            "node::forum::tests::",
+            "node::forum_store::tests::",
+            "node::account_sync::forum::tests::"
+          ]
+        }
+      ],
+      "capability": {
+        "summary": "Publish account-owned posts and preserve verified offline revisions across permitted networks.",
+        "guide": "docs/communication-channels.md#nearby-posts",
+        "invariants": [
+          {
+            "name": "Only a currently eligible direct author session serves originals; stale revisions and reader copies cannot become new publications.",
+            "reference": "docs/communication-channels.md#nearby-posts"
+          }
+        ]
+      },
+      "escalation": [
+        "Exercise two physical LAN devices and a routed-only peer, then pause sharing, move networks and verify cached reads after restart."
+      ]
+    },
+    {
+      "id": "core-drive",
+      "paths": [
+        "crates/mesh-talk-core/src/node/drive/",
+        "crates/mesh-talk-core/src/postoffice/drive.rs",
+        "crates/mesh-talk-core/src/postoffice/drive/"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk-core",
+          "filters": ["node::drive::", "postoffice::drive::"]
+        }
+      ],
+      "capability": {
+        "summary": "Store private files and serve selected direct shares and office publications.",
+        "guide": "docs/mesh-drive.md",
+        "invariants": [
+          {
+            "name": "Public file reads require a live discovery-eligible connection matching the stored scope. Revoking access invalidates stale downloads.",
+            "reference": "docs/mesh-drive.md#sharing"
+          },
+          {
+            "name": "A link never lists the file. Its digest, account scope, expiry, single-use claim and revocation gate access before plaintext release.",
+            "reference": "docs/mesh-drive.md#temporary-links"
+          },
+          {
+            "name": "Automatic placement fills missing receipts only for explicitly protected objects on the original registered device set.",
+            "reference": "docs/mesh-drive.md#automatic-placement"
+          },
+          {
+            "name": "Resumable repairs verify saved frames, combine complementary valid segments across damaged replicas, tolerate a lost source and preserve the original until full authenticated publication.",
+            "reference": "docs/mesh-drive.md#resumable-repair"
+          },
+          {
+            "name": "A storage-only node accepts only enrolled Drive requests. Explicit key pins do not add a mailbox route.",
+            "reference": "docs/mesh-drive.md#standalone-storage"
+          },
+          {
+            "name": "A matching account announcement without mutual certification gives no drive sync. Retry preserves each committed independent import.",
+            "reference": "docs/mesh-drive.md#selective-device-sync"
+          },
+          {
+            "name": "Drive backup recovery with a wrong key, damaged block or conflicting name cannot publish partial files.",
+            "reference": "docs/mesh-drive.md#encrypted-backup-and-recovery"
+          },
+          {
+            "name": "Version swaps verify retained bytes, invalidate grants and reject stale revisions. Purge also reclaims history.",
+            "reference": "docs/mesh-drive.md#version-history"
+          },
+          {
+            "name": "An independent host retains the contribution after the uploader disconnects. Removing a reader denies fresh group reads.",
+            "reference": "docs/mesh-drive.md#group-files"
+          },
+          {
+            "name": "Revision checks, session authority and digest verification precede publication. Revocation prevents fresh downloads.",
+            "reference": "docs/mesh-drive.md#sharing"
+          }
+        ]
+      }
+    },
+    {
+      "id": "core-peer-mailbox",
+      "paths": [
+        "crates/mesh-talk-core/src/node/peer_mailbox.rs",
+        "crates/mesh-talk-core/src/node/peer_mailbox/",
+        "crates/mesh-talk-core/src/node/delivery_runtime.rs",
+        "crates/mesh-talk-core/src/node/delivery_runtime_tests.rs",
+        "crates/mesh-talk-core/src/node/serving.rs",
+        "crates/mesh-talk-core/src/node/participant_runtime.rs",
+        "crates/mesh-talk-core/src/node/runtime_startup.rs",
+        "crates/mesh-talk-core/src/node/runtime.rs",
+        "crates/mesh-talk-protocol/src/mailbox/peer.rs"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk-core",
+          "filters": ["peer_mailbox"]
+        }
+      ],
+      "capability": {
+        "summary": "Deliver private messages through an explicitly approved LAN device.",
+        "guide": "docs/network-design-reference.md#client-mailboxes",
+        "invariants": [
+          {
+            "name": "Require a signed recipient grant and separate local consent for each role. Volunteer storage cannot confirm recipient delivery.",
+            "reference": "docs/network-design-reference.md#client-mailboxes"
+          }
+        ]
+      }
+    },
+    {
       "id": "core-live-relay-calls",
       "paths": [
         "crates/mesh-talk-core/src/voice_fanout/mod.rs",
@@ -35,6 +204,9 @@
             "node::call::relayed::",
             "node::call::member_media::",
             "member_udp_path_needs_both_ice_grants",
+            "conference_tickets_bind_the_publisher",
+            "network_assistance_revokes_hosted_conference",
+            "network_assistance_revokes_active_member_udp_path",
             "group_voice_member_requires_the_exact_accepted_device",
             "group_voice_relay_call_checks_membership_at_both_sites",
             "directory_only_devices_exchange_ephemeral_calls",
@@ -51,7 +223,7 @@
             "reference": "docs/post-office-federation.md#distribute-conference-audio-at-a-site"
           },
           {
-            "name": "Relayed group meeting signals require current accepted membership at both endpoints, including when the recipient has only a federated directory route. Unknown group operations and missing membership at either site fail admission.",
+            "name": "Only group-voice-3 admits distributed track controls over either relay path. Relayed group meeting signals require current accepted membership at both endpoints, including when the recipient has only a federated directory route. Unknown group operations and missing membership at either site fail admission.",
             "reference": "docs/help/topics/calls.md#group-voice-meetings"
           },
           {
@@ -76,7 +248,10 @@
       "rust": [
         {
           "package": "mesh-talk-core",
-          "filters": ["request_ledger_", "outgoing_request_retries_are_durable_and_conflicts_are_rejected"]
+          "filters": [
+            "request_ledger_",
+            "outgoing_request_retries_are_durable_and_conflicts_are_rejected"
+          ]
         }
       ],
       "consumers": ["integration-service"],
@@ -101,7 +276,9 @@
       "rust": [
         {
           "package": "mesh-talk-core",
-          "filters": ["replay_across_reopen_preserves_exactly_one_copy_per_event"]
+          "filters": [
+            "replay_across_reopen_preserves_exactly_one_copy_per_event"
+          ]
         }
       ]
     },
@@ -123,7 +300,9 @@
           ]
         }
       ],
-      "escalation": ["Run scripts/channel-compat-rehearsal.sh for real pre-replica CLI compatibility evidence."]
+      "escalation": [
+        "Run scripts/channel-compat-rehearsal.sh for real pre-replica CLI compatibility evidence."
+      ]
     },
     {
       "id": "core-automatic-file-export",
@@ -152,6 +331,10 @@
         "summary": "Recover attachment exports across filesystem publication and native receipt commit, preserving one-time manual overwrite authority.",
         "guide": "docs/ARCHITECTURE.md#device-local-attachment-exports",
         "invariants": [
+          {
+            "name": "Recovery retires only the missing export receipt and preserves consent. A retained source can supply bytes again after completion.",
+            "reference": "docs/ARCHITECTURE.md#device-local-attachment-exports"
+          },
           {
             "name": "An interrupted manual export restores a receipt only for its verified publication. Recovery preserves the selected destination and keeps transfer inputs until the receipt commits. Owner and device changes isolate queued work and receipts.",
             "reference": "docs/ARCHITECTURE.md#device-local-attachment-exports"
@@ -232,6 +415,8 @@
       "id": "core-publication-admission",
       "paths": [
         "crates/mesh-talk-core/src/node/channels.rs",
+        "crates/mesh-talk-core/src/node/recall/policy.rs",
+        "crates/mesh-talk-core/src/node/recall/policy/tests.rs",
         "crates/mesh-talk-core/src/node/group_metadata.rs",
         "crates/mesh-talk-core/src/node/group_metadata_tests.rs",
         "crates/mesh-talk-core/src/node/profile_io.rs",
@@ -242,6 +427,10 @@
         {
           "package": "mesh-talk-core",
           "filters": [
+            "node::recall::policy::tests::",
+            "recall_mode_binds_only_messages_between_signed_owner_changes",
+            "direct_group_recall_must_respect_expiry_even_with_owner_grant",
+            "search_context_rejects_recall_and_expiry_and_scrubs_neighbor_recalled_text",
             "profile_publication_requires_host_commit",
             "skipped_group_commit_rejects_creation_and_rename",
             "signed_channel_replica_preference_survives_restart_and_ignores_outsiders",
@@ -305,15 +494,11 @@
     },
     {
       "id": "core-account-security",
-      "paths": [
-        "crates/mesh-talk-core/src/identity/account_security.rs"
-      ],
+      "paths": ["crates/mesh-talk-core/src/identity/account_security.rs"],
       "rust": [
         {
           "package": "mesh-talk-core",
-          "filters": [
-            "identity::account_security::"
-          ]
+          "filters": ["identity::account_security::"]
         }
       ]
     },
@@ -883,7 +1068,10 @@
       "rust": [
         {
           "package": "mesh-talk-core",
-          "filters": ["node::privacy::tests::", "personal_admission_rejects_direct_and_relay_ingress_by_author_account"]
+          "filters": [
+            "node::privacy::tests::",
+            "personal_admission_rejects_direct_and_relay_ingress_by_author_account"
+          ]
         }
       ],
       "capability": {
@@ -1489,7 +1677,8 @@
       "paths": [
         "crates/mesh-talk-core/src/node/favorites.rs",
         "crates/mesh-talk-core/src/node/favorites/",
-        "crates/mesh-talk-core/src/node/account_sync/favorites.rs"
+        "crates/mesh-talk-core/src/node/account_sync/favorites.rs",
+        "crates/mesh-talk-core/src/node/account_sync/favorite_attachment.rs"
       ],
       "rust": [
         {
@@ -1517,6 +1706,10 @@
           {
             "name": "Protected text and images are excluded atomically from capture; retained canonical protection also blocks snapshot presentation, file reads/exports, certified-sibling exchange and portable Favorites export without changing the Favorites wire layout",
             "reference": "docs/privacy-controls.md#protected-messages"
+          },
+          {
+            "name": "File cards do not assert retained bytes. Authorized copies stream and verify before publication, honor the selected volume and logical budget, and survive transcript cleanup",
+            "reference": "docs/favorites.md#lifetime-and-files"
           },
           {
             "name": "Canonical source resolution and atomic grouped capture never accept caller-claimed source plaintext; ordinary retention does not erase favorites",
@@ -1738,7 +1931,10 @@
       "id": "core-discovery",
       "paths": ["crates/mesh-talk-core/src/discovery/"],
       "rust": [
-        { "package": "mesh-talk-protocol", "filters": ["discovery::"] },
+        {
+          "package": "mesh-talk-protocol",
+          "filters": ["discovery::"]
+        },
         {
           "package": "mesh-talk-core",
           "filters": [
@@ -1751,6 +1947,7 @@
         }
       ],
       "escalation": [
+        "On Linux exercise fallback_sweep_leaves_linux_routed_sender_independent and verify that routed discovery remains usable while a sparse subnet sweep encounters send backpressure.",
         "Discovery fixture completion requires this invocation's nonce and exact endpoint plus an actually accepted device/account binding, not a warm cached row alone. Preserve its original deadline and probe cadence/count. Run real warm-cache stopped-target/restart controls and UDP witness acceptance/rejection, bound, instance isolation, disabled formatting and joined listener retirement. Explicit-endpoint fixtures retire three named ambient producers before first poll through their participant owner, retaining real listener/public-policy/certificates/TCP/delivery. Verify normal-startup rejection, zero first polls, all actual joins and cleanup-before-failure reporting; production still launches all four tasks. Test-only traces remain opt-in; fixture isolation does not resolve production socket pressure or establish an unobserved historical cause. See docs/ci-maintenance.md.",
         "Public core API, crypto, wire or persisted storage changes require affected consumer review and focused loopback/restart or compatibility evidence; development library selectors do not certify integration or native acceptance.",
         "Pinned gateway queries must recover when another loopback client consumes the existing per-source UDP reply quota. Preserve the absolute four-second deadline, at most four datagrams, exact endpoint and signed pinned-identity validation, and cancellation ownership. Run the real responder quota regression and existing gateway lifecycle/security tests; repeat bridge_cross_lan and channel_peer_recovery against the production CLI."
@@ -1787,11 +1984,12 @@
     },
     {
       "id": "core-eventlog",
-      "paths": [
-        "crates/mesh-talk-core/src/eventlog/"
-      ],
+      "paths": ["crates/mesh-talk-core/src/eventlog/"],
       "rust": [
-        { "package": "mesh-talk-protocol", "filters": ["legacy_event::"] },
+        {
+          "package": "mesh-talk-protocol",
+          "filters": ["legacy_event::"]
+        },
         {
           "package": "mesh-talk-core",
           "filters": [
@@ -1890,8 +2088,8 @@
     {
       "id": "core-file",
       "paths": [
-      "crates/mesh-talk-core/src/file/",
-      "crates/mesh-talk-core/README.md"
+        "crates/mesh-talk-core/src/file/",
+        "crates/mesh-talk-core/README.md"
       ],
       "rust": [
         {
@@ -1912,7 +2110,10 @@
         "crates/mesh-talk-core/src/node/account_sync.rs"
       ],
       "rust": [
-        { "package": "mesh-talk-protocol", "filters": ["account::", "device::"] },
+        {
+          "package": "mesh-talk-protocol",
+          "filters": ["account::", "device::"]
+        },
         {
           "package": "mesh-talk-core",
           "filters": [
@@ -1969,7 +2170,10 @@
         "crates/mesh-talk-core/tests/indexed_relay_cli.rs"
       ],
       "rust": [
-        { "package": "mesh-talk-protocol", "filters": ["mailbox::"] },
+        {
+          "package": "mesh-talk-protocol",
+          "filters": ["mailbox::"]
+        },
         {
           "package": "mesh-talk-core",
           "filters": [
@@ -1981,6 +2185,7 @@
         }
       ],
       "escalation": [
+        "Relay capacity changes must exercise full_attachment_budget_recovers_before_another_append and plain_reservations_reduce_space_without_creating_futile_retirements. Verify read-only capacity queries, bounded retirement across restart, and successful recipient export on a previously full relay.",
         "Run the ignored large_encrypted_group_file_recovers_from_short_custody_after_sender_stops loopback test when changing short attachment custody or its federation horizon. The fixture uses a production-sized body and two indexed relays.",
         "Validate the append-tail comparison against full fallback, same-key legacy peers, divergent or retired proofs, paged transfer and a populated 512-mailbox single arrival. Measure SQLite row changes and write commits for both federated and local-only arrivals.",
         "Run postoffice::federation::indexed::reusable::tests:: and node::bridge_client::tests:: for negotiated relay transport. Connection reuse must demonstrate multiple completed rounds on one authenticated TCP connection, bounded idle retention, retirement after failures, and interoperability with one-shot peers. Federation continuation cadence changes require cargo test -p mesh-talk-core --bin mesh-talk-node federation_runtime:: in addition to library metadata, paging and admission regressions. CLI scheduling and test-observer seam changes also require the Unix indexed_relay_cli integration target, including its architecture assertion. That assertion must isolate the explicit test module rather than truncate at an inline cfg(test) attribute. The notification fixture must observe initial empty-round quiescence, disable fallback only for its invocation and require a new dirty turn, full batch, drained continuation and all twenty exact IDs; removing mail-change scheduling must fail. Mixed indexed/legacy TCP fixtures preserve both complete 1501-event inventories and both directions under one shared sixty-second exchange watchdog after durable preparation; retain phase timing, durable Have assertions and joined server cleanup before profile release.",
@@ -2050,7 +2255,7 @@
             "reference": "docs/post-office-federation.md#indexed-relay-runtime-and-resource-bounds"
           },
           {
-            "name": "One subscribed-before-inspection supervisor paces retention, digest and cleanup slices despite self wakes; idle performs no historical scan or policy write, faulted storage stops admission, and cooperative shutdown joins sessions, discovery and gateway proxies before lease release. Archive-only deferred failures retain original causes and independent 100 ms\u20135 s retry eligibility without blocking publication staging or other work classes; repeated identical diagnostics do not write again, constructor best-effort is limited to explicit deferral, and provenance/authoritative failures remain errors.",
+            "name": "One subscribed-before-inspection supervisor paces retention, digest and cleanup slices despite self wakes; idle performs no historical scan or policy write, faulted storage stops admission, and cooperative shutdown joins sessions, discovery and gateway proxies before lease release. Archive-only deferred failures retain original causes and independent 100 ms–5 s retry eligibility without blocking publication staging or other work classes; repeated identical diagnostics do not write again, constructor best-effort is limited to explicit deferral, and provenance/authoritative failures remain errors.",
             "reference": "docs/post-office-federation.md#indexed-relay-runtime-and-resource-bounds"
           },
           {
@@ -2077,7 +2282,10 @@
       "rust": [
         {
           "package": "mesh-talk-core",
-          "filters": ["ratchet::", "dm_messages_are_forward_secret_over_the_ratchet"]
+          "filters": [
+            "ratchet::",
+            "dm_messages_are_forward_secret_over_the_ratchet"
+          ]
         }
       ],
       "escalation": [
@@ -2115,7 +2323,7 @@
             "reference": "docs/backup-recovery.md#snapshot-compatibility"
           },
           {
-            "name": "New backups retain visible chat file, folder, photo and video cards without transfer chunks or cached contents. Peer avatars, independently retained Favorite contents and earlier snapshot formats remain recoverable.",
+            "name": "Standard backups retain visible chat file, folder, photo and video cards without transfer chunks or cached contents. Local migration additionally verifies eligible attachment bytes, signed portable documents and contact and appearance preferences. Both modes preserve peer avatars and independently retained Favorite contents, including files also present in chat. Earlier formats remain recoverable.",
             "reference": "docs/backup-recovery.md#snapshot-compatibility"
           },
           {
@@ -2197,9 +2405,7 @@
           }
         ]
       },
-      "paths": [
-        "crates/mesh-talk-core/src/storage/"
-      ],
+      "paths": ["crates/mesh-talk-core/src/storage/"],
       "rust": [
         {
           "package": "mesh-talk-core",
@@ -2225,9 +2431,7 @@
     },
     {
       "id": "core-transport",
-      "paths": [
-        "crates/mesh-talk-core/src/transport/"
-      ],
+      "paths": ["crates/mesh-talk-core/src/transport/"],
       "rust": [
         {
           "package": "mesh-talk-core",
@@ -2736,6 +2940,8 @@
     {
       "id": "core-group-file-network-cost",
       "paths": [
+        "crates/mesh-talk-core/src/node/channel.rs",
+        "crates/mesh-talk-core/src/node/group_file_delivery.rs",
         "crates/mesh-talk-core/src/node/network_cost.rs",
         "crates/mesh-talk-core/src/node/files.rs",
         "crates/mesh-talk-core/src/node/files/chunks.rs",
@@ -2757,6 +2963,8 @@
           "package": "mesh-talk-core",
           "filters": [
             "node::network_cost::tests::",
+            "node::group_chain_tests::network_assistance_revokes_replication_but_preserves_incoming_and_signed_intent",
+            "node::group_chain_tests::sharers_only_requires_explicit_group_declaration_and_honors_revocation",
             "node::group_chain_tests::metered_group_file_replica_pauses_both_directions_without_losing_history_or_chunks",
             "node::group_chain_tests::metered_group_file_replica_preserves_explicit_attachment_consent",
             "startup_network_options_precede_discovery_and_delivery_launch",
@@ -2905,7 +3113,10 @@
       "rust": [
         {
           "package": "mesh-talk-core",
-          "filters": ["node::account_documents::"]
+          "filters": [
+            "node::account_documents::",
+            "recovery_confirms_only_still_open_accepted_requests"
+          ]
         }
       ],
       "consumers": ["desktop-private-device-hostnames"],
@@ -3098,7 +3309,10 @@
         "crates/mesh-talk-core/src/node/channel/checkpoint/work.rs"
       ],
       "rust": [
-        { "package": "mesh-talk-protocol", "filters": ["legacy_event::"] },
+        {
+          "package": "mesh-talk-protocol",
+          "filters": ["legacy_event::"]
+        },
         {
           "package": "mesh-talk-core",
           "filters": [
@@ -3119,6 +3333,10 @@
         "summary": "Publish owner-authorized encrypted shared group photos and current announcements while preserving private photo overrides and independent field revisions.",
         "guide": "docs/help/topics/channels.md",
         "invariants": [
+          {
+            "name": "Only the owner changes group recall. A matching signed grant on the original message survives a later stop without upgrading earlier messages.",
+            "reference": "docs/help/topics/delivery.md#unlimited-recall"
+          },
           {
             "name": "Only the current accepted owner account publishes; former-owner forks cannot replace transferred metadata. Current field keys reach accepted new members through retained holders independently of pre-join message history, without sharing sender chains.",
             "reference": "docs/help/topics/channels.md"
@@ -3141,6 +3359,9 @@
     {
       "id": "core-group-file-relay",
       "paths": [
+        "crates/mesh-talk-core/src/file/directory.rs",
+        "crates/mesh-talk-core/src/node/account_group/operations/file_preparation.rs",
+        "crates/mesh-talk-core/src/node/account_sync/selection_tests.rs",
         "crates/mesh-talk-core/src/node/group_file_delivery.rs",
         "crates/mesh-talk-core/src/node/group_file_authorization_tests.rs",
         "crates/mesh-talk-core/src/node/group_file_delivery_tests.rs",
@@ -3163,6 +3384,8 @@
         "crates/mesh-talk-core/src/node/session/raw_file/parallel.rs",
         "crates/mesh-talk-core/src/transport/plain_file.rs",
         "crates/mesh-talk-core/src/transport/plain_file/windows.rs",
+        "crates/mesh-talk-core/src/storage/space.rs",
+        "crates/mesh-talk-core/src/postoffice/plain_custody.rs",
         "crates/mesh-talk-core/src/node/raw_receive_store.rs",
         "crates/mesh-talk-core/src/node/privacy_sync/network/linear_file.rs",
         "crates/mesh-talk-core/src/node/participant_runtime.rs",
@@ -3185,14 +3408,20 @@
             "node::session::raw_file::deadline_tests::",
             "plaintext_verification_can_finish_after_the_control_idle_deadline",
             "legacy_plaintext_can_finish_after_the_control_idle_deadline",
+            "repeated_plaintext_range_does_not_extend_the_senders_deadline",
             "slow_staged_io_yields_the_worker_to_independent_network_tasks",
-            "cancelled_native_send_retires_the_channel_and_returns_capacity",
+            "transport::channel::",
             "download_priority_snapshot_includes_new_requests_without_rotating_tickets",
             "download_demand_pages_do_not_skip_tickets_in_a_coalesced_burst",
             "successive_small_attachments_advance_and_resume_yielded_bulk",
+            "storage::space::tests::",
+            "postoffice::plain_custody::tests::",
+            "largest_snapshot_partial_offer_fits_one_control_frame",
             "node::raw_receive_store::tests::",
             "node::files::export_publication_tests::",
             "corrupt_plain_export_requeues_download_without_overwriting_destination",
+            "account_plain_",
+            "file::directory::tests::",
             "checkpoint_window_tracks_measured_rate_with_legacy_bounds",
             "large_plain_custody_grants_expire_after_three_days",
             "private_file_restart_reconnects_after_a_partial_chunk_round_timeout",
@@ -3209,6 +3438,8 @@
             "indexed_file_payload_tests",
             "node::delivery_runtime_tests::accepted_channel_file_sidecar_failure_recovers_same_identity_and_protection",
             "node::delivery_runtime_tests::channel_file_authorization_rejects_before_staging_or_wal_acceptance",
+            "node::delivery_runtime_tests::private_attachment_receipts_isolate_devices_and_exact_card",
+            "node::delivery_runtime_tests::file_post_office_waits_for_recipient_consent_after_early_card_ack",
             "node::delivery_runtime_tests::consented_file_chunks_fall_back_to_live_relay_before_recipient_reconnects",
             "node::opaque_relay::",
             "retained_relay_file_exchange_rechecks_signed_consent_and_relay_role",
@@ -3299,6 +3530,7 @@
       },
       "consumers": ["desktop-chat"],
       "escalation": [
+        "On Windows verify that pending native sends retain admission after the peer sees bytes. Join the sender through that gate before advancing the plaintext control clock. Preserve real cancellation, legacy confirmation and replay deadline checks.",
         "Run real loopback two-relay federation with unavailable direct client endpoints, pre-approval custody, sender shutdown, recipient approval/save and exact completion; include independent-recipient replay/compaction and revoke/expiry evidence. Installed Mac-to-Mac acceptance and deployed relay capacity/retention remain separate native requirements."
       ]
     },
@@ -3586,6 +3818,8 @@
             "node::account_file_repository::tests::",
             "runtime_metadata_",
             "receive_retry_reuses_complete_ids_until_queue_evidence_changes",
+            "delete_clear_and_prune_erase_local_history",
+            "demand_pages_preserve_logical_identity_and_independent_autosave_ack",
             "rank_header_reuse_rechecks_finite_cutoff_and_current_order",
             "published_generation_observes_committed_source_and_retirement",
             "published_stub_checks_current_file_type_length_and_bytes",
@@ -3625,6 +3859,10 @@
         "summary": "Serve production participant history, recall, archive, and exact deletion state from profile-owned indexed stores with bounded metadata discovery and selected-body reads.",
         "guide": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets",
         "invariants": [
+          {
+            "name": "Local retention filters selection before body reads and drops expired reception content without blocking cursor progress.",
+            "reference": "docs/settings.md#retention-and-backup"
+          },
           {
             "name": "Full history generation commits candidate metadata in bounded header pages while preserving lifecycle checks and refusing unfinished rank ranges. Reopening unchanged history reuses the ready ranks without another write commit.",
             "reference": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets"
@@ -3719,6 +3957,12 @@
     {
       "id": "core-large-directory-enqueue",
       "paths": [
+        "crates/mesh-talk-core/src/node/serving/progressive.rs",
+        "crates/mesh-talk-core/src/node/serving.rs",
+        "crates/mesh-talk-core/src/node/session.rs",
+        "crates/mesh-talk-core/src/node/media_store.rs",
+        "crates/mesh-talk-core/src/node/privacy_sync.rs",
+        "crates/mesh-talk-core/src/node/account_group/operations/file_preparation.rs",
         "crates/mesh-talk-core/tests/large_directory_enqueue.rs",
         "crates/mesh-talk-core/src/eventlog/repository/attachment_payload.rs",
         "crates/mesh-talk-core/src/node/session/linear_file.rs",
@@ -3731,6 +3975,10 @@
         {
           "package": "mesh-talk-core",
           "filters": [
+            "node::serving::progressive::tests::",
+            "encrypted_media_",
+            "protected_image_loopback_retains_policy_and_blocks_ordinary_receive_reads",
+            "media_lands_in_durable_store_survives_prune_and_restart",
             "node::delivery_runtime_tests::large_manifest_uses_compact_wire_format_before_staging_chunks",
             "large_file_range_resumes_verified_export_over_loopback",
             "reordered_page_releases_only_contiguous_chunks",
@@ -3756,6 +4004,10 @@
         "summary": "Stage a real 110 MiB directory and persist its exact enqueued compact V4 manifest without exceeding the event frame limit.",
         "guide": "docs/testing-feedback-loop.md#ci-ownership-and-browser-sharding",
         "invariants": [
+          {
+            "name": "Encrypted media resumes from an authorized original prefix, verifies automatic image headers before batching and preserves verified chat media independently of exports and attachment retention.",
+            "reference": "docs/attachment-transfer.md#chat-images-and-video"
+          },
           {
             "name": "The returned event ID resolves in the persisted event log after the writer stops; recipient decryption yields V4 with the matching file conversation, directory name/MIME and more than 2,000 chunks.",
             "reference": "docs/testing-feedback-loop.md#ci-ownership-and-browser-sharding"
@@ -3893,6 +4145,11 @@
             "displaced_file_dispatch_preserves_only_a_current_relay_and_source_prefix",
             "node::session::mailbox_watch::",
             "node::serving::mailbox_watch::",
+            "mailbox_discovery_keeps_current_groups_when_another_projection_is_stale",
+            "short_receive_keeps_one_ordinary_turn_ahead_under_tcp_pressure",
+            "inline_image_pull_uses_receive_capacity_while_ordinary_dials_are_queued",
+            "receive_admission_cancellation_and_timeout_release_both_queues",
+            "bounded_relay_batches_eventually_visit_a_healthy_tail_after_four_failures",
             "node::serving::post_office_drain_schedule_tests::",
             "profile_publisher_",
             "profile_republish_actual_relay_scope_preserves_heartbeats_and_admits_recovery",
@@ -3993,6 +4250,11 @@
     {
       "id": "core-inline-media-preview",
       "paths": [
+        "crates/mesh-talk-core/src/node/attachment_consent.rs",
+        "crates/mesh-talk-core/src/node/attachment_consent/indexed.rs",
+        "crates/mesh-talk-core/src/node/file_consent.rs",
+        "crates/mesh-talk-core/src/node/media_store.rs",
+        "crates/mesh-talk-core/src/node/privacy_sync.rs",
         "crates/mesh-talk-core/src/node/files.rs",
         "crates/mesh-talk-core/src/node/files/image_frame.rs",
         "crates/mesh-talk-core/src/file/manifest.rs"
@@ -4001,6 +4263,15 @@
         {
           "package": "mesh-talk-core",
           "filters": [
+            "encrypted_media_windows_keep_first_image_admission_and_consent",
+            "encrypted_media_storage_boundaries",
+            "camera_media_",
+            "failed_media_persistence_remains_pending_until_storage_recovers",
+            "encrypted_media_oversized_group_offer_reuses_history_copy",
+            "progressive_reads_are_ephemeral_bound_and_revocable",
+            "indexed_attachment_policy_preserves_accounts_and_stale_generations",
+            "attachment_offer_waits_for_exact_recipient_approval",
+            "encrypted_media_resumes_verified_export_over_loopback",
             "media_lands_in_durable_store_survives_prune_and_restart",
             "two_nodes_transfer_a_file_in_a_channel",
             "node::files::image_frame::tests::",
@@ -4014,6 +4285,10 @@
         "summary": "Derive bounded ordinary static thumbnails without changing stored originals or receive authority.",
         "guide": "docs/module-boundaries.md#inline-media-presentation",
         "invariants": [
+          {
+            "name": "Bounded encrypted chat video respects contact and exact decisions and validates the first decrypted container header. File selection keeps file consent.",
+            "reference": "docs/attachment-transfer.md#chat-images-and-video"
+          },
           {
             "name": "Ordinary static previews are bounded derived images with current consent, expiry and immutable-source rechecks; originals and protected reveals retain independent access paths.",
             "reference": "docs/module-boundaries.md#inline-media-presentation"

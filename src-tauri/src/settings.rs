@@ -15,6 +15,16 @@ use crate::{commands::CommandError, runtime_admission::RuntimeAdmission};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
 
+/// Account-local permission on this installation. Excluded from portable preferences.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VoiceRelay {
+    #[default]
+    Off,
+    Auto,
+    Always,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PrivacyLevel {
@@ -85,16 +95,31 @@ pub struct AppSettings {
     /// while `stay_signed_in` and a successful login has happened; cleared on sign-out.
     #[serde(default)]
     pub last_user: Option<String>,
-    /// Chat-history retention: keep messages for at most this many days; older ones are
-    /// erased from this device (a background prune + an immediate prune on change). `0`
-    /// means keep forever. New field → `#[serde(default)]` for forward-compat.
+    /// Whole-day windows retain the legacy field. A custom sub-day window uses
+    /// retention_seconds instead. Both zero means keep future history indefinitely.
     #[serde(default)]
     pub retention_days: u32,
+    #[serde(default)]
+    pub message_tone: std::sync::Arc<str>,
+    #[serde(default = "default_true")]
+    pub message_sound: bool,
+    #[serde(default)]
+    pub conversation_expiry: Arc<std::collections::BTreeMap<String, u64>>,
+    #[serde(default)]
+    pub hidden_through_ms: u64,
+    #[serde(default)]
+    pub retention_seconds: u32,
     /// Voice/video calls (experimental, 1:1, LAN-only). Default OFF — the feature is not yet
     /// reliable, so it is opt-in. `#[serde(default)]` makes a bool default to `false`, which
     /// is exactly the off-by-default we want, and keeps older `settings.json` forward-compat.
     #[serde(default)]
     pub calls_enabled: bool,
+    #[serde(default)]
+    pub voice_relay: VoiceRelay,
+    #[serde(default)]
+    pub assistance: mesh_talk_core::node::NetworkAssistance,
+    #[serde(default)]
+    pub peer_mailbox: mesh_talk_core::node::PeerMailboxPolicy,
     /// Whether this account uses discovered post-office relays. Defaults on for existing users.
     #[serde(default = "default_true")]
     pub post_office_enabled: bool,
@@ -165,7 +190,15 @@ impl Default for AppSettings {
             startup_verification: true,
             last_user: None,
             retention_days: 0,
+            message_tone: "".into(),
+            message_sound: true,
+            conversation_expiry: Default::default(),
+            hidden_through_ms: 0,
+            retention_seconds: 0,
             calls_enabled: false,
+            voice_relay: VoiceRelay::Off,
+            assistance: Default::default(),
+            peer_mailbox: Default::default(),
             post_office_enabled: true,
             post_office_send_enabled: true,
             post_office_receive_enabled: true,
@@ -236,7 +269,15 @@ struct AccountSettings {
     notifications: bool,
     download_dir: String,
     retention_days: u32,
+    message_tone: std::sync::Arc<str>,
+    message_sound: bool,
+    conversation_expiry: Arc<std::collections::BTreeMap<String, u64>>,
+    hidden_through_ms: u64,
+    retention_seconds: u32,
     calls_enabled: bool,
+    voice_relay: VoiceRelay,
+    assistance: mesh_talk_core::node::NetworkAssistance,
+    peer_mailbox: mesh_talk_core::node::PeerMailboxPolicy,
     post_office_enabled: bool,
     post_office_send_enabled: bool,
     post_office_receive_enabled: bool,
@@ -271,7 +312,15 @@ impl From<&AppSettings> for AccountSettings {
             notifications: value.notifications,
             download_dir: value.download_dir.clone(),
             retention_days: value.retention_days,
+            message_tone: value.message_tone.clone(),
+            message_sound: value.message_sound,
+            conversation_expiry: value.conversation_expiry.clone(),
+            hidden_through_ms: value.hidden_through_ms,
+            retention_seconds: value.retention_seconds,
             calls_enabled: value.calls_enabled,
+            voice_relay: value.voice_relay,
+            assistance: value.assistance,
+            peer_mailbox: value.peer_mailbox.clone(),
             post_office_enabled: value.post_office_enabled,
             post_office_send_enabled: value.post_office_send_enabled,
             post_office_receive_enabled: value.post_office_receive_enabled,
@@ -305,7 +354,15 @@ impl AccountSettings {
             startup_verification: global.startup_verification,
             last_user: global.last_user.clone(),
             retention_days: self.retention_days,
+            message_tone: self.message_tone.clone(),
+            message_sound: self.message_sound,
+            conversation_expiry: self.conversation_expiry.clone(),
+            hidden_through_ms: self.hidden_through_ms,
+            retention_seconds: self.retention_seconds,
             calls_enabled: self.calls_enabled,
+            voice_relay: self.voice_relay,
+            assistance: self.assistance,
+            peer_mailbox: self.peer_mailbox.clone(),
             post_office_enabled: self.post_office_enabled,
             post_office_send_enabled: self.post_office_send_enabled,
             post_office_receive_enabled: self.post_office_receive_enabled,
@@ -361,17 +418,65 @@ impl AppSettings {
     }
 }
 
-/// The cutoff timestamp (ms since epoch) for a retention window of `days`, or `None` when
-/// `days == 0` (keep forever). Messages with `wall_clock < cutoff` are eligible for prune.
-pub fn retention_cutoff_ms(days: u32) -> Option<u64> {
-    if days == 0 {
-        return None;
+impl AppSettings {
+    fn window_ms(&self) -> u64 {
+        if self.retention_seconds > 0 {
+            u64::from(self.retention_seconds) * 1000
+        } else {
+            u64::from(self.retention_days) * 86_400_000
+        }
     }
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
-    Some(now.saturating_sub(days as u64 * 24 * 60 * 60 * 1000))
+    fn relaxes(&self, old: &Self) -> bool {
+        old.window_ms() != 0 && (self.window_ms() == 0 || self.window_ms() > old.window_ms())
+    }
+    // prune_older_than uses an exclusive upper bound.
+    fn prune_cutoff(&self) -> Option<u64> {
+        let window = self.window_ms();
+        if window == 0 && self.hidden_through_ms == 0 {
+            return None;
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+        let rolling = if window == 0 {
+            0
+        } else {
+            now.saturating_sub(window)
+        };
+        Some(self.hidden_through_ms.max(rolling).saturating_add(1))
+    }
+    pub(crate) fn install_history(&self, node: &mesh_talk_core::node::Node) {
+        node.set_local_history_policy(self.window_ms(), self.hidden_through_ms);
+    }
+    fn validate_local(&self) -> Result<(), CommandError> {
+        let valid_tone = matches!(
+            self.message_tone.as_ref(),
+            "" | "drop" | "wood" | "glass" | "bloom" | "pulse"
+        ) || ["data:audio/mpeg;base64,", "data:audio/wav;base64,"]
+            .iter()
+            .any(|prefix| {
+                self.message_tone.strip_prefix(prefix).is_some_and(|data| {
+                    !data.is_empty()
+                        && data.len() <= 699_052
+                        && data.len().is_multiple_of(4)
+                        && data
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
+                })
+            });
+        let valid_expiry = self.conversation_expiry.len() <= 4096 && self.conversation_expiry.iter().all(|(key, duration)| {
+            key.len() <= 256 && !key.chars().any(char::is_control)
+                && matches!(key.split_once(':'), Some(("account" | "channel", id)) if !id.is_empty())
+                && matches!(duration, 60_000 | 300_000 | 3_600_000 | 86_400_000)
+        });
+        if !valid_tone || !valid_expiry || (self.retention_seconds > 0 && self.retention_days > 0) {
+            return Err(CommandError::InvalidInput(
+                "Invalid local chat preferences".into(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 struct AppliedSettings {
@@ -561,7 +666,9 @@ impl SettingsState {
         let account: AccountSettings = config_store::read_account(path)?;
         let mut inner = self.0.lock().unwrap();
         inner.revision += 1;
-        inner.current = account.with_global(&inner.global);
+        let loaded = account.with_global(&inner.global);
+        loaded.validate_local()?;
+        inner.current = loaded;
         inner.owner = Some(owner.to_owned());
         Ok(())
     }
@@ -807,6 +914,10 @@ async fn apply_relay_settings(
     settings: &AppSettings,
 ) -> Result<(), CommandError> {
     let node = runtime.handle();
+    state.commit_current(owner, revision, || {
+        settings.install_history(&node);
+        Ok(())
+    })?;
     node.set_physical_lan_only_if(settings.physical_lan_only, |commit| {
         admission.authorize_io(runtime, &mut || {
             state
@@ -840,6 +951,12 @@ async fn apply_relay_settings(
                 (!settings.bridge_hub_id.is_empty()).then_some(settings.bridge_hub_id.as_str()),
             )
             .map_err(|error| CommandError::InvalidInput(error.into()))?;
+            node.set_network_assistance(settings.assistance);
+            node.set_peer_mailbox(settings.peer_mailbox.clone());
+            node.set_member_media_policy(
+                settings.voice_relay != VoiceRelay::Off,
+                settings.voice_relay == VoiceRelay::Auto,
+            );
             node.set_relay_calls_enabled(settings.calls_enabled);
             node.set_bridge_discovery_enabled(settings.bridge_discovery_enabled);
             Ok(())
@@ -921,7 +1038,7 @@ async fn apply_running_settings(
             })
         })
         .await?;
-    let Some(cutoff) = retention_cutoff_ms(prune_settings.retention_days) else {
+    let Some(cutoff) = prune_settings.prune_cutoff() else {
         let _serialization = serialization;
         return prune_admission
             .with_runtime(|runtime| {
@@ -965,7 +1082,10 @@ pub(crate) async fn prune_running_settings(
     let Ok((revision, settings)) = state.snapshot(&owner) else {
         return;
     };
-    let Some(cutoff) = retention_cutoff_ms(settings.retention_days) else {
+    if settings.window_ms() == 0 {
+        return;
+    }
+    let Some(cutoff) = settings.prune_cutoff() else {
         return;
     };
     let state = state.clone();
@@ -1090,6 +1210,8 @@ fn require_settings_account(
 }
 
 fn normalize_settings(mut settings: AppSettings) -> Result<AppSettings, CommandError> {
+    settings.validate_local()?;
+    settings.peer_mailbox.normalize();
     settings.screenshot_shortcuts.validate()?;
     if settings.muted_groups.len() > 4096
         || settings
@@ -1119,6 +1241,9 @@ fn normalize_settings(mut settings: AppSettings) -> Result<AppSettings, CommandE
 /// Keep each existing protection while still importing stronger and routine values.
 fn protect_imported_settings(previous: &AppSettings, mut next: AppSettings) -> AppSettings {
     next.discovery_port = previous.discovery_port;
+    next.voice_relay = previous.voice_relay;
+    next.assistance = previous.assistance;
+    next.peer_mailbox = previous.peer_mailbox.clone();
     let level = next.privacy_level;
     next = next.with_privacy_level(level);
     let longer_or_disabled = |old: u32, new: u32| old > 0 && (new == 0 || new > old);
@@ -1154,10 +1279,12 @@ fn protect_imported_settings(previous: &AppSettings, mut next: AppSettings) -> A
             next.clipboard_clear_seconds
         )
     );
-    keep!(
-        retention_days,
-        longer_or_disabled(previous.retention_days, next.retention_days)
-    );
+    if next.relaxes(previous) {
+        next.retention_days = previous.retention_days;
+        next.retention_seconds = previous.retention_seconds;
+        preserved = true;
+    }
+    next.hidden_through_ms = previous.hidden_through_ms;
     if preserved {
         next.privacy_level = PrivacyLevel::Custom;
     }
@@ -1175,7 +1302,7 @@ fn requires_identity_verification(previous: &AppSettings, next: &AppSettings) ->
             previous.clipboard_clear_seconds,
             next.clipboard_clear_seconds,
         )
-        || longer_or_disabled(previous.retention_days, next.retention_days)
+        || next.relaxes(previous)
 }
 
 /// Reading controls affect only the renderer. Stage the account file without
@@ -1194,6 +1321,7 @@ async fn save_chat_reading(
             let owner = admission.lease().owner();
             let (revision, previous) = state.snapshot(owner)?;
             let next = shared::patch(&previous, &patch)?;
+            next.validate_local()?;
             if previous == next {
                 return Ok(());
             }
@@ -1210,6 +1338,9 @@ async fn save_chat_reading(
                 inner.current.chat_message_side = next.chat_message_side;
                 inner.current.chat_message_spacing = next.chat_message_spacing;
                 inner.current.chat_text_size = next.chat_text_size;
+                inner.current.conversation_expiry = next.conversation_expiry;
+                inner.current.message_sound = next.message_sound;
+                inner.current.message_tone = next.message_tone;
                 Ok(())
             })
         })
@@ -1428,7 +1559,19 @@ pub async fn set_app_settings<R: tauri::Runtime>(
                         None => settings.clone(),
                     };
                     let settings = normalize_settings(settings)?;
-                    let (settings, clear_user) = preserve_login_bookkeeping(settings, &previous);
+                    let (mut settings, clear_user) =
+                        preserve_login_bookkeeping(settings, &previous);
+                    // Persist the old visibility boundary atomically with a longer window.
+                    // Delayed cleanup or restart must never resurrect already hidden history.
+                    settings.hidden_through_ms = previous.hidden_through_ms;
+                    if settings.relaxes(&previous) {
+                        settings.hidden_through_ms = previous.hidden_through_ms.max(
+                            runtime
+                                .handle()
+                                .expiry_now()
+                                .saturating_sub(previous.window_ms()),
+                        );
+                    }
                     let path = state.account_path(owner)?;
                     let account = config_store::prepare_account_write(
                         &path,
@@ -1467,6 +1610,7 @@ pub async fn set_app_settings<R: tauri::Runtime>(
                         }
                         return Err(error);
                     }
+                    settings.install_history(&runtime.handle());
                     state.update_for_owner(owner, settings)?;
                     Ok(clear_user)
                 })
@@ -2736,6 +2880,43 @@ mod tests {
     }
 
     #[test]
+    fn local_chat_preferences_are_bounded_private_and_backward_compatible() {
+        let old = AppSettings {
+            retention_days: 1,
+            ..Default::default()
+        };
+        assert_eq!(old.window_ms(), 86_400_000);
+        let mut new = AppSettings {
+            retention_seconds: 30,
+            message_sound: false,
+            message_tone: "data:audio/wav;base64,UklGRg==".into(),
+            conversation_expiry: Arc::new([("account:a".into(), 60_000)].into()),
+            ..Default::default()
+        };
+        assert!(requires_identity_verification(&new, &old));
+        assert!(!requires_identity_verification(&old, &new));
+        assert!(shared::changed(&old, &new).is_empty());
+        let bytes = serde_json::to_vec(&AccountSettings::from(&new)).unwrap();
+        let restored: AccountSettings = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(restored.with_global(&GlobalSettings::from(&new)), new);
+        new.validate_local().unwrap();
+        for id in ["", "drop", "wood", "glass", "bloom", "pulse"] {
+            new.message_tone = id.into();
+            new.validate_local().unwrap();
+            let bytes = serde_json::to_vec(&AccountSettings::from(&new)).unwrap();
+            let restored: AccountSettings = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(restored.message_tone.as_ref(), id);
+        }
+        new.message_tone = "unknown".into();
+        assert!(new.validate_local().is_err());
+        new.message_tone = "https://invalid/track.mp3".into();
+        assert!(new.validate_local().is_err());
+        new.message_tone = "".into();
+        Arc::make_mut(&mut new.conversation_expiry).insert("account:a".into(), 1);
+        assert!(new.validate_local().is_err());
+    }
+
+    #[test]
     fn old_settings_json_without_the_new_fields_loads_with_defaults() {
         // A settings.json written by a build BEFORE calls_enabled/ringtone existed must still
         // load — the missing fields fall back to their defaults rather than failing the whole
@@ -2823,6 +3004,62 @@ mod tests {
                 .with_global(&GlobalSettings::default())
                 .post_office_enabled
         );
+    }
+
+    #[test]
+    fn peer_mailbox_consent_is_local_and_off_for_legacy_profiles() {
+        let old: AccountSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(old.peer_mailbox, Default::default());
+        let mut current = AppSettings::default();
+        current.peer_mailbox.host = true;
+        current.peer_mailbox.clients = vec!["a".repeat(32)];
+        let stored = serde_json::to_vec(&AccountSettings::from(&current)).unwrap();
+        let saved: AccountSettings = serde_json::from_slice(&stored).unwrap();
+        assert_eq!(
+            saved.with_global(&GlobalSettings::default()).peer_mailbox,
+            current.peer_mailbox
+        );
+        assert!(!shared::values(&current).contains_key("settings.peer_mailbox"));
+        assert_eq!(
+            protect_imported_settings(&AppSettings::default(), current).peer_mailbox,
+            Default::default()
+        );
+    }
+
+    #[test]
+    fn network_assistance_is_device_local_and_survives_reopen() {
+        let legacy: AccountSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(legacy.assistance, Default::default());
+        let mut current = AppSettings::default();
+        current.assistance.enabled = false;
+        current.assistance.receive_files = false;
+        current.assistance.sharers_only = true;
+        let stored = serde_json::to_vec(&AccountSettings::from(&current)).unwrap();
+        let saved: AccountSettings = serde_json::from_slice(&stored).unwrap();
+        assert_eq!(
+            saved.with_global(&GlobalSettings::default()).assistance,
+            current.assistance
+        );
+        assert!(!shared::values(&current).contains_key("settings.assistance"));
+        assert_eq!(
+            protect_imported_settings(&current, AppSettings::default()).assistance,
+            current.assistance
+        );
+    }
+
+    #[test]
+    fn voice_relay_consent_is_local_and_must_be_explicit() {
+        let legacy: AccountSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(legacy.voice_relay, VoiceRelay::Off);
+        let current = AppSettings::default();
+        let next = shared::patch(&current, &serde_json::json!({"voice_relay":"auto"})).unwrap();
+        assert_eq!(AccountSettings::from(&next).voice_relay, VoiceRelay::Auto);
+        assert!(!shared::values(&next).contains_key("settings.voice_relay"));
+        assert_eq!(
+            protect_imported_settings(&current, next).voice_relay,
+            VoiceRelay::Off
+        );
+        assert!(shared::patch(&current, &serde_json::json!({"voice_relay":"yes"})).is_err());
     }
 
     #[test]

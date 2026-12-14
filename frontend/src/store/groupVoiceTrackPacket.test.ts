@@ -5,18 +5,27 @@ import { parseTrackControl } from "./groupVoiceTrackPacket";
 const alice = "a".repeat(32);
 const bob = "b".repeat(32);
 const stream = alice + ".cd10b510-9275-4dc3-87fe-ea0698016b00";
+const receiverKey = "04" + "c".repeat(128);
 const receive = {
   op: "receive",
   stream,
   generation: 1,
   ticket: "subscriber",
-  secret: "a".repeat(64),
+  senderKey: receiverKey,
+  wrappedKey: "a".repeat(80),
   publicKey: "04" + "b".repeat(128),
 };
 
 it("accepts current distribution controls and ignores stale retry metadata on ordinary demand", () => {
   for (const packet of [
-    { op: "want", hosts: [alice], retry: true, degraded: true, generation: 3 },
+    {
+      op: "want",
+      receiverKey,
+      hosts: [alice],
+      retry: true,
+      degraded: true,
+      generation: 3,
+    },
     {
       op: "allocate",
       stream,
@@ -36,15 +45,21 @@ it("accepts current distribution controls and ignores stale retry metadata on or
   ])
     expect(parseTrackControl(packet)).toEqual(packet);
   expect(
-    parseTrackControl({ op: "want", hosts: [], degraded: true, generation: 1 }),
-  ).toEqual({ op: "want", hosts: [] });
+    parseTrackControl({
+      op: "want",
+      receiverKey,
+      hosts: [],
+      degraded: true,
+      generation: 1,
+    }),
+  ).toEqual({ op: "want", receiverKey, hosts: [] });
 });
 
 it.each([
   null,
   3,
-  { op: "want", hosts: [alice, alice] },
-  { op: "want", hosts: ["not a device"] },
+  { op: "want", receiverKey, hosts: [alice, alice] },
+  { op: "want", receiverKey, hosts: ["not a device"] },
   { op: "allocate", stream, host: bob, devices: [] },
   { op: "allocate", stream, host: bob, devices: [alice], upstream: "" },
   { op: "allocated", stream, publisher: "ticket", subscribers: [] },
@@ -56,7 +71,11 @@ it.each([
   },
   { op: "release", stream: alice + ".not-a-uuid" },
   { ...receive, generation: 0 },
-  { ...receive, secret: "bad" },
+  { op: "want", hosts: [] },
+  { op: "want", receiverKey: "bad", hosts: [] },
+  { ...receive, secret: "a".repeat(64) },
+  { ...receive, wrappedKey: "a".repeat(64) },
+  { ...receive, senderKey: "bad" },
   { ...receive, publicKey: "03" + receive.publicKey.slice(2) },
   { op: "unknown", stream },
 ])("rejects malformed distributed controls (%j)", (packet) => {
@@ -65,12 +84,15 @@ it.each([
 
 it("keeps track controls exclusive to the distributed protocol and validates its packet limit", () => {
   const track = {
-    protocol: "group-voice-2",
+    protocol: "group-voice-3",
     group: "g",
     meeting: "m",
     kind: "track",
     control: receive,
   };
+  expect(
+    parseGroupVoice(JSON.stringify({ ...track, protocol: "group-voice-2" })),
+  ).toBeNull();
   expect(parseGroupVoice(JSON.stringify(track))).toMatchObject({
     extended: true,
     control: receive,

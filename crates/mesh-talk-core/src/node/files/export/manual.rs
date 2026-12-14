@@ -756,7 +756,7 @@ impl Node {
                     let revoked = if op.favorite {
                         !self.favorite_file_available(op.file)
                     } else {
-                        self.file_is_protected(op.file)? || self.expired_received_file(op.file)?
+                        self.file_is_protected(op.file)? || self.hidden_received_file(op.file)?
                     };
                     let retained = if op.favorite {
                         !revoked

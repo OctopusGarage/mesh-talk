@@ -56,7 +56,9 @@ use document_comparisons::{ControlInputs, ControlPairCredit, DocumentComparisons
 mod attachment_selection;
 mod availability;
 mod fanout;
+mod favorite_attachment;
 mod favorites;
+pub(in crate::node) mod forum;
 mod local_maintenance;
 mod wake;
 pub(in crate::node) use wake::AccountWake;
@@ -124,6 +126,7 @@ pub struct DeviceSyncStatus {
 struct PeerCursor {
     history_retry_at: Option<std::time::Instant>,
     history_failures: u8,
+    forum_pending: bool,
     favorite_next: Option<String>,
     favorite_digest: [u8; 32],
     favorite_sweep_digest: [u8; 32],
@@ -3579,6 +3582,17 @@ impl Node {
                     if result.is_ok() && history_exchange_expected {
                         node.renew_sibling_availability(&peer.public, availability_scope);
                     }
+                    state.forum_pending = false;
+                    if result.is_ok()
+                        && node.forum_host_available()
+                        && node.device_sync_policy().history
+                    {
+                        state.forum_pending = matches!(
+                            tokio::time::timeout(READ_TIMEOUT, node.pull_forum_replica(&peer))
+                                .await,
+                            Ok(Ok(true))
+                        );
+                    }
                     state.favorite_error = None;
                     if result.is_ok() && node.device_sync_policy().history {
                         if state
@@ -4004,7 +4018,7 @@ impl Node {
                             let favorites_waiting = state.favorite_retry_at.is_some_and(|at|at > std::time::Instant::now());
                             let favorites_pending = (state.favorite_next.is_some() || (state.favorites_supported && state.favorite_digest==[0;32] && state.favorite_error.is_none()))
                                 && !favorites_waiting;
-                            let mut continuation = favorites_pending;
+                            let mut continuation = favorites_pending || state.forum_pending;
                             let source_ready = result.is_ok();
                             if !source_ready {
                                 status.pending_attachments = self.account_sync_status.lock().expect("account sync status mutex").get(&id).map_or(0, |old| old.pending_attachments);
@@ -4018,7 +4032,7 @@ impl Node {
                                     if history_complete {
                                         self.trace_account_client(&peer.public, || format!("history_sweep_committed revision={revision}"));
                                     }
-                                    if history_complete && !favorites_pending && !favorites_waiting { status.phase = SyncPhase::UpToDate; }
+                                    if history_complete && !favorites_pending && !favorites_waiting && !state.forum_pending { status.phase = SyncPhase::UpToDate; }
                                     else { continuation |= !history_complete; }
                                     if let Some(error) = &state.favorite_error {
                                         status.phase = SyncPhase::Error;
@@ -4026,7 +4040,7 @@ impl Node {
                                         // A favorites failure alone must not request another turn.
                                         // Preserve unfinished history and the coalesced refresh below;
                                         // consuming that wake before clearing continuation loses work.
-                                        continuation = !history_complete;
+                                        continuation = !history_complete || state.forum_pending;
                                     }
                                     // Finish retained history/favorite pages before consuming
                                     // one coalesced wake as a fresh comparison sweep.

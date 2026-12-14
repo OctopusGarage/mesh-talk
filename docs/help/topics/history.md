@@ -127,9 +127,14 @@ the current window and offers **Retry**.
 ## Change retention
 
 1. Open **More → Settings → History & backup**.
-2. Choose how long this device keeps eligible history: forever (the default), 7 days, 30 days or 90 days.
+2. Choose **Forever**, 1, 7, 30 or 90 days, or **Custom**. For a custom window, enter a positive whole number, choose seconds, minutes, hours or days and save.
 3. Before shortening retention, read the confirmation: eligible history is deleted immediately.
 4. Choose **Create a backup first** if you want to preserve a recoverable copy before changing it.
+
+Time starts at the message timestamp, including for messages received late.
+Messages disappear from local history and search when their time runs out.
+The app removes expired data in periodic batches. Stored data can remain until
+cleanup runs, especially while the app is closed. This is not secure erasure.
 
 Cancel keeps the previous retention value. Increasing retention later cannot restore deleted history. Other devices keep their own retained data; changing this setting does not guarantee remote deletion.
 

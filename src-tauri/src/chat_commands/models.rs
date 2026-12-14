@@ -91,9 +91,10 @@ pub struct HistoryItem {
     pub wall_clock: u64,
     pub reply_to: Option<String>, // hex EventId of the parent message, if any
     pub file: Option<HistoryFileInfo>, // present when this line is a file/media message
-    pub recalled: bool,           // true when the message was recalled → render a placeholder
+    pub unlimited_recall: bool,
+    pub recalled: bool, // true when the message was recalled → render a placeholder
     pub recalled_text: Option<String>, // our own recalled text, for "re-edit" (None otherwise)
-    pub sticker: Option<String>,  // animated-sticker id when this message is a sticker
+    pub sticker: Option<String>, // animated-sticker id when this message is a sticker
 }
 
 impl HistoryItem {
@@ -158,6 +159,7 @@ impl HistoryItem {
                     expires_at_ms: None,
                     reply_to: None,
                     file: None,
+                    unlimited_recall: false,
                     recalled: false,
                     recalled_text: None,
                     sticker: None,
@@ -212,6 +214,7 @@ impl From<mesh_talk_core::node::HistoryEntry> for HistoryItem {
                 mime: f.mime,
                 media: f.media,
             }),
+            unlimited_recall: h.unlimited_recall,
             recalled: h.recalled,
             recalled_text: if h.protection.is_some() {
                 None
@@ -232,6 +235,8 @@ pub struct ChannelMemberInfo {
     pub account_id: Option<String>,
     pub pending: bool,
     pub replica_enabled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replica_declared: Option<bool>,
     /// This exact local device only; remote members' network cost is private.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file_sharing: Option<mesh_talk_core::node::GroupFileSharingStatus>,
@@ -423,6 +428,7 @@ mod protected_projection_tests {
                 wall_clock: 1,
                 reply_to: None,
                 file: None,
+                unlimited_recall: false,
                 recalled: false,
                 recalled_text: None,
                 sticker: None,
@@ -454,6 +460,7 @@ mod protected_projection_tests {
                 mime: "image/png".into(),
                 media: true,
             }),
+            unlimited_recall: false,
             recalled: true,
             recalled_text: Some(b"protected secret".to_vec()),
             sticker: None,

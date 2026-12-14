@@ -1,0 +1,410 @@
+//! Ephemeral reads. No event admission, download cursor, custody or delivery receipt.
+use super::*;
+use crate::file::AnyManifest;
+use crate::identity::device::PublicIdentity;
+use crate::node::files::{file_transfer_fingerprint, mime_from_name, static_preview_at};
+
+pub(super) const THUMBNAIL: &[u8] = b"MT-THUMB-1";
+const EDGE: u32 = 96;
+const INPUT: usize = 32 * 1024 * 1024;
+const RESPONSE: usize = 48 * 1024;
+const RANGE: u64 = 256 * 1024;
+
+fn unavailable() -> NodeError {
+    NodeError::Authorization("media preview unavailable".into())
+}
+
+fn eligible(m: &AnyManifest) -> bool {
+    m.transfer_mode().is_encrypted()
+        && m.protection().is_none()
+        && m.snapshot_layout().is_none()
+        && !m.uses_verified_ranges()
+        && !crate::file::sticker::is_sticker_name(m.name())
+        && m.chunk_size() == Some(crate::file::CHUNK_SIZE as u32)
+        && m.size() > 0
+}
+
+fn thumbnail_request(m: &AnyManifest, offer: EventId) -> Option<Vec<u8>> {
+    if !eligible(m)
+        || m.size() > INPUT as u64
+        || !matches!(
+            mime_from_name(m.name()).as_str(),
+            "image/jpeg" | "image/png"
+        )
+    {
+        return None;
+    }
+    let mut request = THUMBNAIL.to_vec();
+    request
+        .extend(bincode::serialize(&(m.file_conv(), offer, file_transfer_fingerprint(m)?)).ok()?);
+    Some(request)
+}
+
+impl Node {
+    fn preview_offer(
+        &self,
+        file: ConversationId,
+    ) -> Result<(AnyManifest, EventId, PublicIdentity), NodeError> {
+        let manifest = self
+            .active_attachment_manifest(file)?
+            .filter(eligible)
+            .ok_or_else(unavailable)?;
+        let (_, _, offer, peer) = self
+            .incoming_offer(file, None, None)?
+            .ok_or_else(unavailable)?;
+        if !self.attachment_chunk_author_allowed(file, &peer.ed25519_pub)? {
+            return Err(unavailable());
+        }
+        let parent = self
+            .log
+            .lock()
+            .expect("log lock")
+            .event_conversation(&offer)?
+            .ok_or_else(unavailable)?;
+        if parent != super::super::conversation::dm_conversation_id(&self.identity.public(), &peer)
+        {
+            let channels = self.channels.lock().expect("channels lock");
+            let state = channels.state(&parent).ok_or_else(unavailable)?;
+            if state.is_dissolved()
+                || !state.is_accepted_member(&self.user_id())
+                || !state.is_accepted_member(&peer.user_id())
+            {
+                return Err(unavailable());
+            }
+        } else if !self.known_account_allowed(&peer) {
+            return Err(unavailable());
+        }
+        Ok((manifest, offer, peer))
+    }
+
+    pub(super) async fn thumbnail_response<S: crate::eventlog::sync::network::NetworkSyncStore>(
+        self: &Arc<Self>,
+        store: &std::sync::Mutex<S>,
+        request: &[u8],
+    ) -> Option<Vec<u8>> {
+        static SLOT: Semaphore = Semaphore::const_new(1);
+        let slot = SLOT.try_acquire().ok()?;
+        let (file, offer, _): (ConversationId, EventId, [u8; 32]) =
+            bincode::deserialize(request.strip_prefix(THUMBNAIL)?).ok()?;
+        let author = Author::from_ed25519(self.identity.public().ed25519_pub);
+        let current = || {
+            let m = self.active_attachment_manifest(file).ok()??;
+            if thumbnail_request(&m, offer)? != request
+                || !self
+                    .manifest_scopes(file)
+                    .any(|s| s.is_ok_and(|s| s.author == author && s.event == offer))
+            {
+                return None;
+            }
+            Some(())
+        };
+        current()?;
+        let node = self.clone();
+        let permit = self.runtime_work.admit()?;
+        let png = super::super::session::authorized_thumbnail(store, file, author, async move {
+            permit
+                .spawn_blocking(move || {
+                    let _slot = slot;
+                    let bytes = node.read_file(file).ok()?;
+                    static_preview_at(&bytes, EDGE, INPUT).ok()
+                })
+                .await
+                .ok()?
+                .into_inner()
+        })
+        .await?;
+        current()?;
+        if png.len() > RESPONSE {
+            return None;
+        }
+        Some([request, png.as_slice()].concat())
+    }
+
+    /// One optional direct author exchange. Old peers simply close the session.
+    pub async fn early_thumbnail(&self, file: ConversationId) -> Result<Vec<u8>, NodeError> {
+        let (m, offer, peer) = self.preview_offer(file)?;
+        let request = thumbnail_request(&m, offer).ok_or_else(unavailable)?;
+        let route = self
+            .routing_peers()
+            .into_iter()
+            .find(|r| r.public == peer && !r.post_office)
+            .ok_or_else(unavailable)?;
+        let mut channel = self
+            .privacy_sync_dial(route.addr, &peer)
+            .await
+            .map_err(|_| unavailable())?;
+        channel.send(&request).await.map_err(|_| unavailable())?;
+        let reply = channel.recv().await.map_err(|_| unavailable())?;
+        let png = reply
+            .strip_prefix(request.as_slice())
+            .filter(|p| p.len() <= RESPONSE && p.starts_with(b"\x89PNG\r\n\x1a\n"))
+            .ok_or_else(unavailable)?;
+        let dimensions = png.get(16..24).ok_or_else(unavailable)?;
+        if !dimensions
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|&n| (1..=EDGE).contains(&u32::from_be_bytes(n)))
+        {
+            return Err(unavailable());
+        }
+        let bytes = static_preview_at(png, EDGE, RESPONSE)?;
+        let (latest, id, source) = self.preview_offer(file)?;
+        if peer != source || thumbnail_request(&latest, id).as_ref() != Some(&request) {
+            return Err(unavailable());
+        }
+        Ok(bytes)
+    }
+
+    /// The offer ID is the reader's authority for the lifetime of a playback.
+    pub fn video_offer(&self, file: ConversationId) -> Result<(EventId, u64, String), NodeError> {
+        let m = self
+            .active_attachment_manifest(file)?
+            .filter(eligible)
+            .ok_or_else(unavailable)?;
+        let local = if m.kind() == Some(crate::file::FileKind::Media) && self.media.contains(file) {
+            let author = Author::from_ed25519(self.identity.public().ed25519_pub);
+            let row = self
+                .files
+                .lock()
+                .expect("files lock")
+                .offers(Some(file), Some(author))
+                .next()
+                .transpose()?;
+            row.filter(|row| {
+                !self
+                    .delivery
+                    .lock()
+                    .expect("delivery lock")
+                    .manifest_event_erased(row.event)
+            })
+        } else {
+            None
+        };
+        let offer = match local {
+            Some(row) => row.event,
+            None => self.preview_offer(file)?.1,
+        };
+        let mime = mime_from_name(m.name());
+        if !matches!(
+            mime.as_str(),
+            "video/mp4" | "video/webm" | "video/quicktime" | "video/x-m4v" | "video/ogg"
+        ) {
+            return Err(unavailable());
+        }
+        Ok((offer, m.size(), mime))
+    }
+
+    pub async fn video_range(
+        &self,
+        file: ConversationId,
+        offer: EventId,
+        start: u64,
+        len: u64,
+    ) -> Result<Vec<u8>, NodeError> {
+        let binding = self.video_offer(file)?;
+        if binding.0 != offer
+            || !(1..=RANGE).contains(&len)
+            || start.checked_add(len).is_none_or(|end| end > binding.1)
+        {
+            return Err(unavailable());
+        }
+        if self.media.contains(file) {
+            let store = self.media.clone();
+            let permit = self.runtime_work.admit().ok_or_else(unavailable)?;
+            let read = permit
+                .spawn_blocking(move || store.playback_range(file, binding.1, start..start + len))
+                .await
+                .map_err(|_| unavailable())?
+                .into_inner();
+            if self.video_offer(file)? != binding {
+                return Err(unavailable());
+            }
+            if let Ok(bytes) = read {
+                return Ok(bytes);
+            }
+        }
+        let (m, id, peer) = self.preview_offer(file)?;
+        if id != offer {
+            return Err(unavailable());
+        }
+        let author = Author::from_ed25519(peer.ed25519_pub);
+        let stride = crate::file::CHUNK_SIZE as u64;
+        let mut output = Vec::with_capacity(len as usize);
+        let mut connection = None;
+        let mut sources = None;
+        for index in start / stride..=(start + len - 1) / stride {
+            let idx = u32::try_from(index).map_err(|_| unavailable())?;
+            let open = |e: Event| {
+                if e.conversation_id != file
+                    || e.author != author
+                    || e.seq != index + 1
+                    || e.kind != EventKind::Message
+                    || !e.verify_integrity()
+                    || !e.verify_signature()
+                {
+                    return None;
+                }
+                crate::file::open_chunk_for(&m, idx, &e.ciphertext)
+                    .ok()
+                    .filter(|bytes| bytes.len() as u64 == stride.min(m.size() - index * stride))
+            };
+            let mut body = self
+                .log
+                .lock()
+                .expect("log lock")
+                .repository()?
+                .authored_file_chunk(&file, author, idx, 4 * 57 * 1024)?
+                .and_then(open);
+            while body.is_none() {
+                if connection.is_none() {
+                    if sources.is_none() {
+                        sources = Some(
+                            self.file_recovery_sources(
+                                file,
+                                (start / RANGE) as usize,
+                                Some(&peer),
+                            )?
+                            .into_iter(),
+                        );
+                    }
+                    let route = sources.as_mut().unwrap().next().ok_or_else(unavailable)?;
+                    connection = tokio::time::timeout(
+                        Duration::from_secs(2),
+                        self.privacy_sync_dial(route.addr, &route.public),
+                    )
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .map(|c| (route.public, c));
+                    continue;
+                }
+                let (source, channel) = connection.as_mut().unwrap();
+                if !self.attachment_chunk_author_allowed(file, &peer.ed25519_pub)? {
+                    return Err(unavailable());
+                }
+                body = tokio::time::timeout(
+                    Duration::from_secs(2),
+                    super::super::session::request_signed_chunk(channel, file, author, idx),
+                )
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .flatten()
+                .and_then(open);
+                if body.is_none() {
+                    connection = None;
+                } else if !self
+                    .file_recovery_sources(file, (start / RANGE) as usize, Some(&peer))?
+                    .iter()
+                    .any(|r| r.public == *source)
+                {
+                    return Err(unavailable());
+                }
+            }
+            let bytes = body.unwrap();
+            let from = start.saturating_sub(index * stride) as usize;
+            let to = bytes.len().min((start + len - index * stride) as usize);
+            output.extend_from_slice(&bytes[from..to]);
+        }
+        if self.video_offer(file)? != binding {
+            return Err(unavailable());
+        }
+        Ok(output)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        discovery::Announce,
+        file::{CHUNK_SIZE, FileKind},
+        identity::{account::Account, device::DeviceIdentity},
+        node::test_support::node_with_files,
+    };
+
+    #[tokio::test]
+    async fn progressive_reads_are_ephemeral_bound_and_revocable() {
+        let source = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
+        let alice = DeviceIdentity::generate();
+        let bob = DeviceIdentity::generate();
+        let aa = Account::generate();
+        let bob_account = Account::generate();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let ap = Announce::new_with_account(&alice, &aa, "Alice", address.port());
+        let bp = Announce::new_with_account(&bob, &bob_account, "Bob", 9);
+        let (a, _, _) = node_with_files(source.path(), alice, aa, &bp);
+        let (b, _, _) = node_with_files(target.path(), bob, bob_account, &ap);
+        let server = tokio::spawn(a.clone().run_accept_loop(listener));
+        b.set_attachment_global_auto(false).unwrap();
+        let bytes: Vec<_> = (0..CHUNK_SIZE * 4 + 37).map(|i| (i % 251) as u8).collect();
+        for name in ["clip.mp4", "photo.png"] {
+            let path = source.path().join(name);
+            if name == "clip.mp4" {
+                std::fs::write(&path, &bytes).unwrap();
+            } else {
+                image::DynamicImage::new_rgb8(384, 192).save(&path).unwrap();
+            }
+            let (id, file) = a
+                .enqueue_file_to_account(&b.account_id(), &path, FileKind::File)
+                .await
+                .unwrap();
+            let offer = a.delivery.lock().unwrap().message(id).unwrap().destinations[0]
+                .event
+                .clone();
+            b.log.lock().unwrap().append_durable(offer.clone()).unwrap();
+            b.process_file_events(offer.conversation_id);
+            assert!(b.video_offer(file).is_err());
+            assert!(b.early_thumbnail(file).await.is_err());
+            b.decide_attachment(file, true).unwrap();
+            if name == "clip.mp4" {
+                let (event, size, _) = b.video_offer(file).unwrap();
+                assert_eq!(size, bytes.len() as u64);
+                assert!(b.video_range(file, event, size, 1).await.is_err());
+                assert!(b.video_range(file, event, 0, RANGE + 1).await.is_err());
+                assert!(
+                    b.video_range(file, EventId::new([0; 32]), 0, 1)
+                        .await
+                        .is_err()
+                );
+                for (start, len) in [(size - 17, 17), (CHUNK_SIZE as u64 - 5, 245), (0, 20)] {
+                    assert_eq!(
+                        b.video_range(file, event, start, len).await.unwrap(),
+                        bytes[start as usize..(start + len) as usize]
+                    );
+                }
+            } else {
+                let png = b.early_thumbnail(file).await.unwrap();
+                let preview = image::load_from_memory(&png).unwrap();
+                assert_eq!((preview.width(), preview.height()), (96, 48));
+            }
+            assert_eq!(b.file_progress(file).unwrap().unwrap().done, 0);
+            assert!(!b.file_ready_to_save(file).unwrap());
+            b.decide_attachment(file, false).unwrap();
+            assert!(b.video_range(file, offer.id, 0, 1).await.is_err());
+            assert!(b.early_thumbnail(file).await.is_err());
+        }
+        server.abort();
+        let camera = source.path().join("camera.MOV");
+        std::fs::write(&camera, &bytes).unwrap();
+        let (_, local) = a
+            .enqueue_file_to_account(&b.account_id(), &camera, FileKind::Media)
+            .await
+            .unwrap();
+        std::fs::remove_file(camera).unwrap();
+        let (event, size, _) = a.video_offer(local).unwrap();
+        assert_eq!(size, bytes.len() as u64);
+        assert_eq!(
+            a.video_range(local, event, 65530, 37).await.unwrap(),
+            bytes[65530..65567]
+        );
+        assert_eq!(
+            a.video_range(local, event, size - 9, 9).await.unwrap(),
+            bytes[bytes.len() - 9..]
+        );
+        assert!(a.video_range(local, event, size, 1).await.is_err());
+    }
+}

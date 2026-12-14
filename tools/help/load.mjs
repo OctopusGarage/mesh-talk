@@ -18,6 +18,8 @@ const settings = [
   "shortcuts",
   "integrations",
   "connection",
+  "delivery",
+  "assistance",
   "privacy",
   "files",
   "history",

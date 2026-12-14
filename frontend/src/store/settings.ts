@@ -3,6 +3,7 @@ import {
   readChatLayout,
   type ChatLayout,
 } from "@/lib/chatLayout";
+import type { AppSettings, NetworkAssistance, VoiceRelay } from "@/lib/types";
 import { create } from "zustand";
 import { settings as settingsApi } from "@/lib/api";
 import {
@@ -35,7 +36,22 @@ const emptyRegistration = (): ScreenshotRegistration => ({
 });
 let registrationRequest = 0;
 let layoutRevision = 0;
+let relayRevision = 0;
 let muteRevision = 0;
+let expiryRevision = 0;
+let preferenceRevision = 0;
+let expiryUpdate: Promise<void> = Promise.resolve();
+
+function localPreferences(settings: Partial<AppSettings>) {
+  return {
+    windowMs:
+      (settings.retention_seconds || (settings.retention_days ?? 0) * 86400) *
+      1000,
+    hiddenThrough: settings.hidden_through_ms ?? 0,
+    sound: settings.message_sound ?? true,
+    tone: settings.message_tone ?? "",
+  };
+}
 let muteUpdate: Promise<void> = Promise.resolve();
 
 /** App-setting flags the UI needs reactively (most settings are read in Rust, but a few —
@@ -55,6 +71,13 @@ interface SettingsStore {
   setOwner: (owner: string | null) => void;
   /** Experimental voice/video calls — off by default, opt-in via the Settings dialog. */
   callsEnabled: boolean;
+  voiceRelay: VoiceRelay;
+  assistance?: NetworkAssistance;
+  local: ReturnType<typeof localPreferences>;
+  installLocal: (settings: Partial<AppSettings>) => void;
+  preferenceState: "loading" | "loaded" | "failed";
+  expiryByChat: Record<string, number>;
+  setChatExpiry: (key: string, value: number | null) => Promise<void>;
   mutedGroups: string[];
   setGroupMuted: (id: string, muted: boolean) => Promise<void>;
   notificationsEnabled: boolean | null;
@@ -65,7 +88,11 @@ interface SettingsStore {
   /** Load the persisted flags (called once at app start). */
   load: () => Promise<void>;
   /** Reflect a just-saved toggle without a round-trip. */
-  setCallsEnabled: (on: boolean) => void;
+  setCallsEnabled: (
+    on: boolean,
+    relay?: VoiceRelay,
+    assistance?: NetworkAssistance,
+  ) => void;
   /** Reflect a just-saved ringtone choice without a round-trip. */
   setRingtone: (id: RingtoneId) => void;
   setPrivacy: (value: SettingsStore["privacy"]) => void;
@@ -85,6 +112,33 @@ export const useSettings = create<SettingsStore>((set, get) => ({
       previous.chat_text_size !== layout.chat_text_size
     )
       set({ chatLayout: layout });
+  },
+  local: localPreferences({}),
+  installLocal: (settings) => {
+    preferenceRevision++;
+    set({ local: localPreferences(settings) });
+  },
+  preferenceState: "loading",
+  expiryByChat: {},
+  setChatExpiry: (key, value) => {
+    const lease = captureRuntimeOwner();
+    const current = () =>
+      lease.owner !== null && lease.current() && get().owner === lease.owner;
+    const task = expiryUpdate.then(async () => {
+      if (!current()) throw new Error("Settings session changed");
+      const persisted = await readWithDeadline(() => settingsApi.get());
+      if (!current()) throw new Error("Settings session changed");
+      const next = { ...persisted.conversation_expiry };
+      if (value === null) delete next[key];
+      else next[key] = value;
+      await settingsApi.update({ conversation_expiry: next });
+      if (current()) {
+        expiryRevision++;
+        set({ expiryByChat: next });
+      }
+    });
+    expiryUpdate = task.catch(() => {});
+    return task;
   },
   mutedGroups: [],
   setGroupMuted: (id, muted) => {
@@ -123,13 +177,19 @@ export const useSettings = create<SettingsStore>((set, get) => ({
       owner,
       chatLayout: DEFAULT_CHAT_LAYOUT,
       callsEnabled: false,
+      voiceRelay: "off",
+      assistance: undefined,
       mutedGroups: [],
+      preferenceState: "loading",
+      expiryByChat: {},
+      local: localPreferences({}),
       notificationsEnabled: null,
       ringtone: DEFAULT_RINGTONE,
       privacy: balancedPrivacy,
     });
   },
   callsEnabled: false,
+  voiceRelay: "off",
   screenshotShortcuts: { ...DEFAULT_SCREENSHOT_SHORTCUTS },
   screenshotShortcutsLoaded: false,
   screenshotRegistration: emptyRegistration(),
@@ -185,6 +245,9 @@ export const useSettings = create<SettingsStore>((set, get) => ({
     const lease = captureRuntimeOwner();
     if (!lease.owner || !lease.current() || get().owner !== lease.owner) return;
     const revision = muteRevision;
+    const expiryAtStart = expiryRevision;
+    const preferencesAtStart = preferenceRevision;
+    const relayAtStart = relayRevision;
     const layoutAtStart = layoutRevision;
     try {
       const s = await readWithDeadline(() => settingsApi.get());
@@ -192,24 +255,46 @@ export const useSettings = create<SettingsStore>((set, get) => ({
       if (layoutAtStart === layoutRevision)
         get().setChatLayout(readChatLayout(s));
       set({
+        preferenceState: "loaded",
         screenshotShortcuts: s.screenshot_shortcuts ?? {
           ...DEFAULT_SCREENSHOT_SHORTCUTS,
         },
         screenshotShortcutsLoaded: true,
         callsEnabled: s.calls_enabled,
+        ...(relayAtStart === relayRevision
+          ? { voiceRelay: s.voice_relay ?? "off", assistance: s.assistance }
+          : {}),
         ...(revision === muteRevision
           ? { mutedGroups: s.muted_groups ?? [] }
+          : {}),
+        ...(expiryAtStart === expiryRevision
+          ? { expiryByChat: s.conversation_expiry ?? {} }
+          : {}),
+        ...(preferencesAtStart === preferenceRevision
+          ? { local: localPreferences(s) }
           : {}),
         notificationsEnabled: s.notifications,
         ringtone: asRingtoneId(s.ringtone),
         privacy: privacyFromSettings(s),
       });
     } catch {
-      // Settings unavailable (node not up yet) — keep the safe defaults.
+      // Never silently send permanent messages when saved expiry choices are unavailable.
+      if (
+        lease.current() &&
+        get().owner === lease.owner &&
+        get().preferenceState !== "loaded"
+      )
+        set({ preferenceState: "failed" });
     }
   },
   setNotificationsEnabled: (on) => set({ notificationsEnabled: on }),
-  setCallsEnabled: (on) => set({ callsEnabled: on }),
+  setCallsEnabled: (on, relay, assistance) => {
+    if (relay !== undefined) relayRevision++;
+    set({
+      callsEnabled: on,
+      ...(relay === undefined ? {} : { voiceRelay: relay, assistance }),
+    });
+  },
   setRingtone: (id) => set({ ringtone: id }),
   setPrivacy: (value) => set({ privacy: value }),
 }));

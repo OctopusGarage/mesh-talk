@@ -282,6 +282,7 @@ pub fn lock_status(
 #[tauri::command]
 pub async fn unlock_app(
     password: Option<String>,
+    node: tauri::State<'_, crate::chat_commands::NodeState>,
     app: tauri::State<'_, AppState>,
     state: tauri::State<'_, AppLock>,
 ) -> Result<(), CommandError> {
@@ -295,7 +296,13 @@ pub async fn unlock_app(
     verify_session_identity(&app, &lease, password, "unlock Mesh-Talk").await?;
     app.session()
         .matching(&lease, |_| state.unlock(&lease))
-        .map_err(CommandError::Authorization)?
+        .map_err(CommandError::Authorization)??;
+    if let Ok(slot) = node.0.try_read()
+        && let Some(runtime) = slot.as_ref()
+    {
+        runtime.handle().notify_forum_reader_unlocked();
+    }
+    Ok(())
 }
 
 /// A proof belongs only to the operation that requested it and to the exact

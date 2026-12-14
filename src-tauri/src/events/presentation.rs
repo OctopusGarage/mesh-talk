@@ -311,6 +311,7 @@ mod tests {
         let app = tauri::test::mock_app();
         let aliases = std::collections::HashMap::from([("account".into(), "My colleague".into())]);
         let dm = HostReception::DirectMessage(ReceivedDm {
+            authored_at: 1,
             received_via: None,
             message_id: None,
             from_account: Some("account".into()),

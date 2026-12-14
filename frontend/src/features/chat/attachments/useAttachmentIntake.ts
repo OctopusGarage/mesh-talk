@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { TFunction } from "i18next";
+import { isMacOverlay } from "@/lib/platform";
 import { chat } from "@/lib/api";
 import type { AttachmentTransferMode } from "@/lib/types";
 import { useAuth } from "@/store/auth";
@@ -32,7 +33,6 @@ type ProtectionPolicy = {
 interface AttachmentSendOptions extends ProtectionPolicy {
   captureProtection?: () => ProtectionPolicy;
   expiresAtSend?: () => number | null;
-  onHandoff?: () => void;
   transferMode?: AttachmentTransferMode;
 }
 
@@ -55,6 +55,12 @@ export function useAttachmentIntake(
   }, [sendOptions]);
   const mounted = useRef(false);
   const conversationEpoch = useRef(0);
+  const picker = useRef<string | null>(null);
+  function cancelPicker() {
+    const id = picker.current;
+    picker.current = null;
+    if (id) void chat.cancelMacMedia(id).catch(() => {});
+  }
   const capturing = useRef(false);
   const captureGeneration = useRef(0);
   const [dragOver, setDragOver] = useState(false);
@@ -67,7 +73,7 @@ export function useAttachmentIntake(
   } | null>(null);
 
   const [stagedScreenshot, setStagedScreenshot] = useState<{
-    file: File;
+    file: File | null;
     current: Current;
   } | null>(null);
 
@@ -129,7 +135,6 @@ export function useAttachmentIntake(
         );
       if (outcome === "refused")
         throw new Error(t("protectedMessage.imageNotAccepted"));
-      if (current()) policy.onHandoff?.();
       return outcome === "accepted";
     }
     const sendFile = useChat.getState().sendFile;
@@ -151,7 +156,6 @@ export function useAttachmentIntake(
     }
     localPreview = undefined;
     await sending;
-    if (current()) policy.onHandoff?.();
     return true;
   }
   async function stage(
@@ -162,13 +166,17 @@ export function useAttachmentIntake(
     current: Current,
     policy: AttachmentSendOptions,
     mime?: string,
+    cameraVideo = false,
   ) {
     if (!current()) return;
     if (policy.protection && bytes.byteLength > IMAGE_INLINE_CAP)
       throw new Error(t("protectedMessage.imageTooLarge"));
     if (bytes.byteLength > BYTE_LIMIT)
       throw new Error("Copied file exceeds 64 MB; use Attach instead");
-    const path = await chat.writeTempFile(Array.from(bytes), ext, name);
+    const path =
+      cameraVideo && name
+        ? await chat.writeCameraVideo(bytes, name)
+        : await chat.writeTempFile(Array.from(bytes), ext, name);
     if (!current()) {
       await chat.deleteTempFile(path).catch(() => {});
       return;
@@ -200,17 +208,91 @@ export function useAttachmentIntake(
     }
   }
   async function pick(
-    kind: "file" | "directory" | "media",
+    kind: "file" | "directory" | "media" | "library",
     transferMode?: AttachmentTransferMode,
   ) {
     const current = capture();
     const policy = { ...snapshot(), transferMode };
     if (!current()) return;
     try {
+      if (kind === "library" && isMacOverlay()) {
+        const owner = useAuth.getState().user?.id;
+        if (!owner || picker.current) return;
+        const id = crypto.randomUUID();
+        picker.current = id;
+        let paths: string[] | null;
+        try {
+          const root = document.documentElement;
+          const theme = getComputedStyle(root);
+          paths = await chat.pickMacMedia(owner, id, !!policy.protection, {
+            options: t(
+              policy.protection
+                ? "cameraCapture.picker.photoFormat"
+                : "cameraCapture.picker.options",
+            ),
+            compatible: t(
+              policy.protection
+                ? "cameraCapture.picker.convertPhoto"
+                : "cameraCapture.picker.compatible",
+            ),
+            appearance: root.classList.contains("dark") ? "dark" : "light",
+            surface: theme.getPropertyValue("--popover").trim(),
+            accent: theme.getPropertyValue("--primary").trim(),
+            ink: theme.getPropertyValue("--primary-foreground").trim(),
+            title: t(
+              policy.protection
+                ? "cameraCapture.choosePhoto"
+                : "cameraCapture.chooseMedia",
+            ),
+            cancel: t("common.cancel"),
+            send: t("composer.send"),
+            remove: t("common.remove"),
+            ...Object.fromEntries(
+              [
+                "library",
+                "recent",
+                "single",
+                "clearHint",
+                "loading",
+                "restricted",
+                "empty",
+                "cloud",
+                "local",
+                "motion",
+                "all",
+                "photos",
+                "videos",
+                "importing",
+              ].map((k) => [k, t(`cameraCapture.picker.${k}`)]),
+            ),
+          });
+        } catch {
+          throw new Error(t("cameraCapture.picker.failed"));
+        } finally {
+          if (picker.current === id) picker.current = null;
+        }
+        // null chooses the ordinary local dialog. An empty batch is cancellation.
+        if (paths !== null) {
+          let next = 0;
+          try {
+            while (next < paths.length && current()) {
+              await handoff(paths[next], true, current, policy);
+              next++;
+            }
+          } finally {
+            await Promise.allSettled(
+              paths.slice(next).map((path) => chat.deleteTempFile(path)),
+            );
+          }
+          return;
+        }
+        if (!current()) return;
+      }
+      const media = kind === "media" || kind === "library";
       const path = await openFileDialog({
         multiple: false,
         ...(kind === "directory" ? { directory: true } : {}),
-        ...(kind === "media"
+        ...(media
           ? {
               filters: [
                 {
@@ -224,7 +306,7 @@ export function useAttachmentIntake(
           : {}),
       });
       if (current() && typeof path === "string")
-        await handoff(path, kind === "media", current, policy);
+        await handoff(path, media, current, policy);
     } catch (error) {
       report(error, current);
     }
@@ -278,6 +360,8 @@ export function useAttachmentIntake(
           () => current() && sourceCurrent(),
           policy,
           file.type,
+          screenshotPolicies.current.has(file) &&
+            file.type.startsWith("video/"),
         );
         if (accepted === undefined) return;
         handedOffCount++;
@@ -355,6 +439,7 @@ export function useAttachmentIntake(
         state.identityEpoch !== previous.identityEpoch ||
         (writable(previous) && !writable(state))
       ) {
+        cancelPicker();
         conversationEpoch.current++;
         setScreenshot(null);
         setCamera(null);
@@ -368,6 +453,7 @@ export function useAttachmentIntake(
         state.generation !== previous.generation ||
         state.user?.id !== previous.user?.id
       ) {
+        cancelPicker();
         conversationEpoch.current++;
         setScreenshot(null);
         setCamera(null);
@@ -385,6 +471,7 @@ export function useAttachmentIntake(
       },
     );
     return () => {
+      cancelPicker();
       mounted.current = false;
       available = false;
       unsubscribe();
@@ -395,7 +482,7 @@ export function useAttachmentIntake(
     let listening = true;
     const current = capture();
     const unlisten = getCurrentWebview().onDragDropEvent((event) => {
-      if (!listening) return;
+      if (!listening || document.querySelector("[data-nearby-board]")) return;
       const payload = event.payload;
       if (payload.type === "over") setDragOver(writable());
       else if (payload.type === "leave") setDragOver(false);
@@ -481,27 +568,39 @@ export function useAttachmentIntake(
       }
     },
     cameraOpen: !!camera?.current(),
+    cameraVideoAllowed: !!camera && !camera.policy.protection,
     openCamera: () => {
       const current = capture();
       if (current()) setCamera({ current, policy: snapshot() });
     },
     cancelCamera: () => setCamera(null),
     confirmCamera: (file: File) => {
-      if (!camera?.current()) return;
+      if (
+        !camera?.current() ||
+        (camera.policy.protection && !isProtectedImage(file.name))
+      )
+        return;
       screenshotPolicies.current.set(file, camera.policy);
       setStagedScreenshot({ file, current: camera.current });
       setCamera(null);
     },
     dragOver,
+    captureActive: !!stagedScreenshot?.current(),
+    consumeCapture: (file: File) => {
+      // Only the composer should retain the bytes after handoff.
+      setStagedScreenshot((value) =>
+        value?.file === file ? { ...value, file: null } : value,
+      );
+    },
     stagedScreenshot: stagedScreenshot?.current()
       ? stagedScreenshot.file
       : null,
     screenshotAvailable,
     screenshotBytes: screenshot?.current() ? screenshot.bytes : null,
-    attachFile: () => pick("file"),
-    attachPlainFile: () => pick("file", "plainTcp"),
-    attachDirectory: () => pick("directory"),
+    attachFile: (mode?: AttachmentTransferMode) => pick("file", mode),
+    attachDirectory: (mode?: AttachmentTransferMode) => pick("directory", mode),
     pickMedia: () => pick("media"),
+    pickPhotoLibrary: () => pick("library"),
     pasteFiles,
     captureScreenshot,
     sendScreenshot,

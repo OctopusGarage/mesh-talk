@@ -6,12 +6,12 @@ Check discovery, visibility and connectivity when someone is missing from the si
 
 1. Confirm both people are signed in and running Mesh-Talk.
 2. Confirm the computers share a reachable network. Guest Wi-Fi, client isolation and separate VLANs can prevent peer communication.
-3. Open **More → Settings → Network & delivery**. Check **Device discovery scope** and whether **Invisible mode** is enabled.
+3. Open **More → Settings → Discovery & connections**. Check **Device discovery scope** and whether **Invisible mode** is enabled.
 4. Open **More → Connection** for the connection diagnostics. Inspect local interfaces and known peers, and rescan if needed.
-5. If needed, open **Add device address…** in Network & delivery and enter the other device's reachable address.
+5. If needed, open **Add device address…** in Discovery & connections and enter the other device's reachable address.
 
 Local discovery uses signed UDP multicast on port 47474 by default. To change
-it, open **Settings → Network & delivery → Local UDP discovery port**, save, and
+it, open **Settings → Discovery & connections → Local UDP discovery port**, save, and
 restart Mesh Talk. Use the same port on devices that should discover each other
 on the LAN. If Mesh Talk cannot bind the chosen port, it tries 47474 and shows
 the active port in diagnostics.
@@ -33,6 +33,24 @@ message.
 A known or recently observed device is not proof of a working message path. An offline contact can remain in your list. Invisible mode and reply permissions can affect public discovery and admission independently of IP reachability.
 
 For different networks, read [Connect across networks](routed-networks.md). For a known person whose messages are pending, read [Understand delivery](delivery.md).
+
+## Read nearby posts
+
+Open **Nearby Posts** in the sidebar. Write offline, use Markdown and add
+images by pasting, dropping or choosing a file. Preview the post before
+publishing. Set the sharing scope separately on each device. The LAN scope
+follows the current physical network. **All permitted reachable networks**
+also admits eligible authenticated routed peers. Pausing sharing keeps your
+originals. Authorized devices of your account can edit synchronized posts.
+If two devices edited independently, review the competing versions and save
+a merged version.
+
+Open a post to download the verified text and embedded images. **Save post**
+keeps a private offline copy under **Saved posts**. A pending save still
+needs content from a reachable author device. Updates replace the complete
+saved version when available. If the author withdraws it, a completed saved
+copy remains marked as withdrawn. **Clear browsing cache** removes ordinary
+copies and preserves favorites. Remove a saved post separately to release it.
 
 ## Further reference
 

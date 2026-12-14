@@ -129,6 +129,8 @@ impl AuthenticationWaiter {
 #[derive(Clone, Copy)]
 pub(in crate::node) enum AuthenticationAdmission {
     Backpressure,
+    /// Bounded small attachment pulls and incoming mailbox drains.
+    Receive,
     RouteProgress,
     /// Direct DM and receipt delivery only uses endpoints with current evidence.
     RecipientDelivery,
@@ -171,20 +173,34 @@ impl Drop for ExpiryTask {
     }
 }
 
+#[derive(Clone, Copy)]
+enum TcpQueue {
+    Inbound,
+    Ordinary,
+    Receive,
+}
+
 #[derive(Default)]
 struct CapacityDiagnostics {
     next_report: Option<Instant>,
     timeouts: u64,
+    receive_timeouts: u64,
 }
 
 impl CapacityDiagnostics {
-    fn timed_out(&mut self, now: Instant) -> Option<u64> {
+    fn timed_out(&mut self, now: Instant, receive: bool) -> Option<(u64, u64)> {
+        if receive {
+            self.receive_timeouts = self.receive_timeouts.saturating_add(1);
+        }
         self.timeouts = self.timeouts.saturating_add(1);
         if self.next_report.is_some_and(|next| now < next) {
             return None;
         }
         self.next_report = Some(now + CAPACITY_REPORT_INTERVAL);
-        Some(std::mem::take(&mut self.timeouts))
+        Some((
+            std::mem::take(&mut self.timeouts),
+            std::mem::take(&mut self.receive_timeouts),
+        ))
     }
 }
 
@@ -326,6 +342,8 @@ pub(in crate::node) struct SessionPool {
     slow_authentication_diagnostics: Mutex<SlowAuthenticationDiagnostics>,
     total: Arc<Semaphore>,
     outbound: Arc<Semaphore>,
+    ordinary_turn: tokio::sync::Mutex<()>,
+    receive_turn: tokio::sync::Mutex<()>,
     watches: Arc<Semaphore>,
     conference_controls: Arc<Semaphore>,
     historical: Arc<Semaphore>,
@@ -353,6 +371,8 @@ impl Default for SessionPool {
             slow_authentication_diagnostics: Mutex::new(SlowAuthenticationDiagnostics::default()),
             total: Arc::new(Semaphore::new(MAX_TCP_CONNECTIONS)),
             outbound: Arc::new(Semaphore::new(MAX_DIRECTION_CONNECTIONS)),
+            ordinary_turn: Default::default(),
+            receive_turn: Default::default(),
             watches: Arc::new(Semaphore::new(MAX_WATCH_CONNECTIONS)),
             conference_controls: Arc::new(Semaphore::new(MAX_CONFERENCE_CONTROLS)),
             historical: Arc::new(Semaphore::new(2)),
@@ -484,7 +504,9 @@ impl SessionPool {
         admission: AuthenticationAdmission,
     ) -> Result<AuthenticationLease, TransportError> {
         let admission_wait = match admission {
-            AuthenticationAdmission::Backpressure => CAPACITY_WAIT,
+            AuthenticationAdmission::Backpressure | AuthenticationAdmission::Receive => {
+                CAPACITY_WAIT
+            }
             AuthenticationAdmission::RouteProgress | AuthenticationAdmission::RecipientDelivery => {
                 CAPACITY_WAIT + self.authentication_timeout(&key.identity, key.address)
             }
@@ -730,26 +752,31 @@ impl SessionPool {
         }
     }
 
-    fn report_outbound_capacity_timeout(&self, waiting_since: Instant) {
+    fn report_outbound_capacity_timeout(&self, waiting_since: Instant, receive: bool) {
         let count = self
             .capacity_diagnostics
             .lock()
             .unwrap()
-            .timed_out(Instant::now());
-        if let Some(count) = count {
+            .timed_out(Instant::now(), receive);
+        if let Some((count, receive_count)) = count {
             log::warn!(target: "mesh_talk::delivery",
-                "outbound TCP capacity wait exhausted wait_ms={} shared_available={} outbound_available={} timeouts_since_report={}",
+                "outbound TCP capacity wait exhausted wait_ms={} shared_available={} outbound_available={} timeouts_since_report={} receive_timeouts_since_report={}",
                 waiting_since.elapsed().as_millis(), self.total.available_permits(),
-                self.outbound.available_permits(), count);
+                self.outbound.available_permits(), count, receive_count);
         }
     }
 
-    async fn acquire(
-        &self,
-        direction: &Arc<Semaphore>,
-    ) -> Result<Vec<OwnedSemaphorePermit>, TransportError> {
+    async fn acquire(&self, queue: TcpQueue) -> Result<Vec<OwnedSemaphorePermit>, TransportError> {
         let waiting_since = Instant::now();
         tokio::time::timeout(CAPACITY_WAIT, async {
+            // Only each FIFO's head joins the physical permit queues. A burst
+            // cannot bury the other class, and neither class reserves an idle
+            // socket. Drop the turn before dialing, including on cancellation.
+            let (direction, _turn) = match queue {
+                TcpQueue::Receive => (&self.outbound, Some(self.receive_turn.lock().await)),
+                TcpQueue::Ordinary => (&self.outbound, Some(self.ordinary_turn.lock().await)),
+                TcpQueue::Inbound => (&self.inbound, None),
+            };
             // Keep the same semaphore futures queued while eligibility changes.
             // An active connection can become idle after the initial capacity
             // check; only its actual owner can release the TCP permits.
@@ -781,8 +808,11 @@ impl SessionPool {
         })
         .await
         .map_err(|_| {
-            if Arc::ptr_eq(direction, &self.outbound) {
-                self.report_outbound_capacity_timeout(waiting_since);
+            if !matches!(queue, TcpQueue::Inbound) {
+                self.report_outbound_capacity_timeout(
+                    waiting_since,
+                    matches!(queue, TcpQueue::Receive),
+                );
             }
             TransportError::Noise("TCP connection capacity busy".into())
         })?
@@ -791,10 +821,13 @@ impl SessionPool {
     pub(in crate::node) async fn outbound(
         &self,
     ) -> Result<Vec<OwnedSemaphorePermit>, TransportError> {
-        if let Some(permits) = self.try_outbound() {
-            return Ok(permits);
-        }
-        self.acquire(&self.outbound).await
+        self.acquire(TcpQueue::Ordinary).await
+    }
+
+    pub(in crate::node) async fn receive_outbound(
+        &self,
+    ) -> Result<Vec<OwnedSemaphorePermit>, TransportError> {
+        self.acquire(TcpQueue::Receive).await
     }
 
     /// After Noise authentication a parked conference control connection owns
@@ -816,8 +849,8 @@ impl SessionPool {
         Ok(vec![permit])
     }
 
-    /// An alternate route gets its own socket permits. Racing addresses must
-    /// not turn one logical dial into unaccounted TCP connections.
+    /// Fill the real budgets synchronously in saturation fixtures.
+    #[cfg(test)]
     pub(in crate::node) fn try_outbound(&self) -> Option<Vec<OwnedSemaphorePermit>> {
         self.prepare_capacity(&self.outbound);
         let directional = self.outbound.clone().try_acquire_owned().ok()?;
@@ -843,7 +876,7 @@ impl SessionPool {
     pub(in crate::node) async fn inbound(
         &self,
     ) -> Result<Vec<OwnedSemaphorePermit>, TransportError> {
-        self.acquire(&self.inbound).await
+        self.acquire(TcpQueue::Inbound).await
     }
 
     fn checkout(
@@ -1826,24 +1859,76 @@ mod tests {
     fn capacity_diagnostic_throttle_counts_timeouts_without_sliding_its_deadline() {
         let now = Instant::now();
         let mut diagnostics = CapacityDiagnostics::default();
-        assert_eq!(diagnostics.timed_out(now), Some(1));
+        assert_eq!(diagnostics.timed_out(now, false), Some((1, 0)));
         for seconds in [0, 1, 15, 29] {
             assert_eq!(
-                diagnostics.timed_out(now + Duration::from_secs(seconds)),
+                diagnostics.timed_out(now + Duration::from_secs(seconds), true),
                 None
             );
         }
         assert_eq!(
-            diagnostics.timed_out(now + CAPACITY_REPORT_INTERVAL),
-            Some(5)
+            diagnostics.timed_out(now + CAPACITY_REPORT_INTERVAL, false),
+            Some((5, 4))
         );
-        assert_eq!(diagnostics.timed_out(now + Duration::from_secs(59)), None);
         assert_eq!(
-            diagnostics.timed_out(now + CAPACITY_REPORT_INTERVAL * 2),
-            Some(2)
+            diagnostics.timed_out(now + Duration::from_secs(59), false),
+            None
+        );
+        assert_eq!(
+            diagnostics.timed_out(now + CAPACITY_REPORT_INTERVAL * 2, false),
+            Some((2, 0))
         );
         let mut independent_pool = CapacityDiagnostics::default();
-        assert_eq!(independent_pool.timed_out(now), Some(1));
+        assert_eq!(independent_pool.timed_out(now, false), Some((1, 0)));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn short_receive_keeps_one_ordinary_turn_ahead_under_tcp_pressure() {
+        let pool = SessionPool::default();
+        let mut active = (0..MAX_DIRECTION_CONNECTIONS)
+            .map(|_| pool.try_outbound().unwrap())
+            .collect::<Vec<_>>();
+        let mut first = std::pin::pin!(pool.outbound());
+        let mut next = std::pin::pin!(pool.outbound());
+        let mut short = std::pin::pin!(pool.receive_outbound());
+        assert!(futures_util::poll!(&mut first).is_pending());
+        assert!(futures_util::poll!(&mut next).is_pending());
+        assert!(futures_util::poll!(&mut short).is_pending());
+        drop(active.pop().unwrap());
+        let permits = first.await.unwrap();
+        assert!(futures_util::poll!(&mut short).is_pending());
+        assert!(futures_util::poll!(&mut next).is_pending());
+        drop(permits);
+        let permits = short.await.unwrap();
+        assert!(futures_util::poll!(&mut next).is_pending());
+        drop(permits);
+        drop(next.await.unwrap());
+        drop(active);
+        assert_eq!(pool.total.available_permits(), MAX_TCP_CONNECTIONS);
+        assert_eq!(pool.outbound.available_permits(), MAX_DIRECTION_CONNECTIONS);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn receive_admission_cancellation_and_timeout_release_both_queues() {
+        let pool = SessionPool::default();
+        let mut active = Vec::new();
+        for _ in 0..MAX_DIRECTION_CONNECTIONS {
+            active.push(pool.outbound().await.unwrap());
+        }
+        let mut cancelled = Box::pin(pool.receive_outbound());
+        let mut waiting = Box::pin(pool.receive_outbound());
+        assert!(futures_util::poll!(&mut cancelled).is_pending());
+        assert!(futures_util::poll!(&mut waiting).is_pending());
+        drop(cancelled);
+        drop(active.pop());
+        active.push(waiting.await.unwrap());
+        let (ordinary, receive) = tokio::join!(pool.outbound(), pool.receive_outbound());
+        assert!(ordinary.is_err() && receive.is_err());
+        drop(active);
+        let (ordinary, receive) = tokio::join!(pool.outbound(), pool.receive_outbound());
+        drop((ordinary.unwrap(), receive.unwrap()));
+        assert_eq!(pool.total.available_permits(), MAX_TCP_CONNECTIONS);
+        assert_eq!(pool.outbound.available_permits(), MAX_DIRECTION_CONNECTIONS);
     }
 
     #[tokio::test(start_paused = true)]

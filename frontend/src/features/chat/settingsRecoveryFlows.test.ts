@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   driveConnections: [] as string[],
   policy: vi.fn(),
   global: vi.fn(),
+  video: vi.fn(),
   contact: vi.fn(),
   prepare: vi.fn(),
   setup: vi.fn(),
@@ -26,6 +27,7 @@ vi.mock("@/lib/api", () => ({
   chat: {
     attachmentReceivePolicy: mocks.policy,
     setAttachmentGlobalAuto: mocks.global,
+    setVideoAuto: mocks.video,
     setAttachmentContactAuto: mocks.contact,
   },
   recovery: {
@@ -191,6 +193,19 @@ it("keeps receive policy unknown while loading and allows retry after failure", 
   await act(async () => retry!.click());
   expect(select().value).toBe("ask");
   expect(select().disabled).toBe(false);
+});
+it("persists video reception separately and preserves the preference on failure", async () => {
+  await render(createElement(AttachmentReceiveSettings));
+  const video = host.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+  expect(video.checked).toBe(true);
+  await act(async () => video.click());
+  expect(mocks.video).toHaveBeenCalledWith(false);
+  expect(video.checked).toBe(false);
+  mocks.video.mockRejectedValueOnce(new Error("offline"));
+  await act(async () => video.click());
+  expect(video.checked).toBe(false);
+  expect(select().value).toBe("ask");
+  expect(mocks.global).not.toHaveBeenCalled();
 });
 it("ignores contact save completions across an account ABA transition", async () => {
   const pending = deferred<void>();
@@ -681,4 +696,93 @@ it("requires reconnection after explicitly disconnecting the backup destination"
   expect(mocks.driveCreate).not.toHaveBeenCalled();
   await click("connect-drive");
   expect(exportButton().disabled).toBe(false);
+});
+
+it.each(["migration", "split_migration"] as const)(
+  "includes local attachment contents only by explicit request (%s)",
+  async (mode) => {
+    mocks.save.mockResolvedValue("/tmp/move.mtbackup");
+    mocks.create.mockResolvedValue({
+      archive_bytes: 128,
+      parts: mode === "split_migration" ? 3 : 1,
+      preview: {
+        migration: true,
+        messages: 1,
+        media_files: 1,
+        missing_media: 1,
+        missing_favorite_files: 1,
+      },
+    });
+    await openBackup();
+    const option = host.querySelector<HTMLInputElement>(
+      'input[type="checkbox"]:not([data-testid])',
+    )!;
+    expect(option.checked).toBe(false);
+    await act(async () => option.click());
+    const split = host.querySelectorAll<HTMLInputElement>(
+      'input[type="checkbox"]:not([data-testid])',
+    )[1];
+    expect(split.checked).toBe(false);
+    if (mode === "split_migration") await act(async () => split.click());
+    await act(async () => exportButton().click());
+    expect(mocks.create).toHaveBeenCalledWith(
+      "/tmp/move.mtbackup",
+      undefined,
+      mode,
+    );
+    expect(host.textContent).toContain("recovery.missingMedia");
+    expect(host.textContent).toContain("recovery.missingFavoriteFiles");
+    expect(host.textContent).toContain("recovery.portableCounts");
+    expect(host.textContent?.includes("recovery.parts")).toBe(
+      mode === "split_migration",
+    );
+  },
+);
+
+it("keeps split migration local when switching to Drive", async () => {
+  mocks.driveCreate.mockResolvedValue({
+    archive_bytes: 2048,
+    preview: { messages: 4 },
+  });
+  await openBackup();
+  const options = () =>
+    host.querySelectorAll<HTMLInputElement>(
+      'input[type="checkbox"]:not([data-testid])',
+    );
+  await act(async () => options()[0].click());
+  await act(async () => options()[1].click());
+  await chooseDrive();
+  expect(host.textContent).not.toContain("recovery.migrationHint");
+  await act(async () => exportButton().click());
+  expect(mocks.driveCreate).toHaveBeenCalledWith(expect.any(String));
+  expect(mocks.create).not.toHaveBeenCalled();
+  expect(mocks.save).not.toHaveBeenCalled();
+  expect(host.textContent).not.toContain("recovery.portableCounts");
+});
+
+it("clears idle media previews without changing either receive preference", async () => {
+  await render(createElement(AttachmentReceiveSettings));
+  const clear = Array.from(host.querySelectorAll("button")).find(
+    (button) => button.textContent === "files.clearPreviews",
+  )!;
+  await act(async () => clear.click());
+  expect(host.querySelector('[role="status"]')?.textContent).toBe(
+    "files.previewsCleared",
+  );
+  expect(mocks.video).not.toHaveBeenCalled();
+  expect(mocks.global).not.toHaveBeenCalled();
+});
+it("discards a late video preference save after navigating back to global settings", async () => {
+  const pending = deferred<void>();
+  mocks.video.mockReturnValueOnce(pending.promise);
+  await render(createElement(AttachmentReceiveSettings));
+  await act(async () =>
+    host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(),
+  );
+  await render(createElement(AttachmentReceiveSettings, { account: "bob" }));
+  await render(createElement(AttachmentReceiveSettings));
+  await act(async () => pending.resolve());
+  expect(
+    host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked,
+  ).toBe(true);
 });

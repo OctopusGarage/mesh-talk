@@ -10,7 +10,7 @@ pub(in crate::node) use channel_receive::ChannelFileTurn;
 pub(in crate::node) use image_frame::{
     IMAGE_FRAME_PROBE, IMAGE_FRAME_SUPPORTED, ImageFrameCapabilities,
 };
-mod chunks;
+pub(in crate::node) mod chunks;
 mod export;
 mod receipts;
 mod reception;
@@ -117,6 +117,31 @@ impl Write for ChecksumWriter<'_> {
     fn flush(&mut self) -> std::io::Result<()> {
         self.output.flush()
     }
+}
+
+/// Only new encrypted sends choose a storage class. Existing signed offers
+/// keep their original kind for recovery, forwarding and export.
+pub(in crate::node) fn encrypted_send_kind(kind: FileKind, mime: &str, size: u64) -> FileKind {
+    if kind == FileKind::Media
+        && (mime.starts_with("image/") || mime.starts_with("video/"))
+        && size > super::session::MAX_HAVE_IDS_TOTAL as u64 * CHUNK_SIZE as u64
+    {
+        FileKind::File
+    } else {
+        kind
+    }
+}
+
+/// Both ends of an ordered page must agree on eligibility. Stickers have
+/// independent alias and content admission. Legacy offers keep reconciliation.
+pub(in crate::node) fn ordered_payload(m: &AnyManifest) -> bool {
+    m.transfer_mode().is_encrypted()
+        && m.protection().is_none()
+        && match m.kind() {
+            Some(FileKind::File) => true,
+            Some(FileKind::Media) => !crate::file::sticker::is_sticker_name(m.name()),
+            None => false,
+        }
 }
 
 pub(in crate::node) fn check_file_size(size: u64, kind: FileKind) -> Result<(), NodeError> {
@@ -506,6 +531,8 @@ pub struct AttachmentCardStatus {
     pub custody_confirmed: bool,
     pub group_custody_pending: bool,
     pub relay_notice: Option<AttachmentRelayNotice>,
+    /// Additional bytes needed on the participant volume, excluding exports.
+    pub receive_bytes_needed: u64,
 }
 
 /// Source authority for an interactive export.
@@ -530,6 +557,7 @@ pub struct OutgoingFileProgress {
     pub total: u32,
     pub delivered: bool,
     pub consent: Option<crate::node::ReceiveDecision>,
+    pub mixed_devices: bool,
 }
 
 impl Node {
@@ -724,6 +752,8 @@ impl Node {
                 .take()
                 .ok_or_else(|| NodeError::Authorization("accept is single-use".into()))?;
 
+            let _policy = self.recall_policy_commit.lock().expect("recall policy");
+            self.ensure_manifest_recall_links(target.as_deref(), peers)?;
             let mut store = self.delivery.lock().expect("delivery lock not poisoned");
             self.recover_delivery(&mut store).map_err(NodeError::Log)?;
             let clock = super::node::now_millis();
@@ -1227,6 +1257,8 @@ impl Node {
     ) -> Result<crate::eventlog::EventId, NodeError> {
         super::expiry_policy::validate_outgoing(expires_at_ms)?;
         use super::delivery_store::OutgoingDelivery;
+        let _policy = self.recall_policy_commit.lock().expect("recall policy");
+        self.ensure_manifest_recall_links(target_account.as_deref(), peers)?;
         let mut store = self.delivery.lock().expect("delivery lock not poisoned");
         self.recover_delivery(&mut store).map_err(NodeError::Log)?;
         let clock = super::node::now_millis();
@@ -1543,6 +1575,7 @@ impl Node {
     ) -> Result<(EventId, ConversationId), NodeError> {
         authorize(&mut || Ok(()))?;
         self.await_channel_metadata(channel).await?;
+        self.require_live_chat(channel)?;
         super::expiry_policy::validate_outgoing(expires_at_ms)?;
         {
             let book = self.channels.lock().expect("channels mutex not poisoned");
@@ -1724,17 +1757,37 @@ impl Node {
         mode: crate::file::TransferMode,
         mut on_progress: impl FnMut(FileProgress),
     ) -> Result<(FileManifestV3, ConversationId, StagedRaw), NodeError> {
-        let file = std::fs::File::open(path).map_err(|e| NodeError::File(format!("open: {e}")))?;
+        // Group sends already supply their packed source. Direct sends still
+        // own the selected directory here, inside the bounded staging worker.
+        let archive = if mode == crate::file::TransferMode::PlainTcp
+            && kind == FileKind::File
+            && path.is_dir()
+        {
+            Some(crate::file::directory::pack(path)?)
+        } else {
+            None
+        };
+        let source = archive.as_ref().map_or(path, |temp| temp.path());
+        let file =
+            std::fs::File::open(source).map_err(|e| NodeError::File(format!("open: {e}")))?;
         let size = file
             .metadata()
             .map_err(|e| NodeError::File(format!("stat file: {e}")))?
             .len();
         check_file_size(size, kind)?;
-        let name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "file".to_string());
-        let mime = mime_from_name(&name);
+        let (name, mime) = if archive.is_some() {
+            (
+                crate::file::directory::archive_name(path)?,
+                crate::file::directory::MIME.to_owned(),
+            )
+        } else {
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "file".to_string());
+            let mime = mime_from_name(&name);
+            (name, mime)
+        };
 
         // Raw mode still carries a key/nonce in the manifest for wire compatibility,
         // but they are never used to encrypt chunk data.
@@ -1801,7 +1854,7 @@ impl Node {
             let plain = &buf[..n];
             if index == 0
                 && kind == FileKind::Media
-                && size <= 16 * 1024 * 1024
+                && size <= super::media_store::INLINE_IMAGE_LIMIT
                 && !crate::file::sticker::is_sticker_name(&name)
             {
                 image_dimensions = image_frame::display_dimensions(plain, &mime);
@@ -1964,7 +2017,6 @@ impl Node {
             .metadata()
             .map_err(|e| NodeError::File(format!("stat file: {e}")))?
             .len();
-        check_file_size(size, kind)?;
         let name = directory.as_ref().map_or_else(
             || {
                 path.file_name()
@@ -1974,6 +2026,9 @@ impl Node {
             |(name, _)| name.clone(),
         );
         let mime = directory.map_or_else(|| mime_from_name(&name), |(_, mime)| mime.to_string());
+
+        let kind = encrypted_send_kind(kind, &mime, size);
+        check_file_size(size, kind)?;
 
         // MFM3 carries one hash per chunk. Its existing positional wire format
         // must fit a sync frame, even when the declared file size is supported.
@@ -2030,7 +2085,7 @@ impl Node {
                     let plain = &buf[..n];
                     if index == 0
                         && kind == FileKind::Media
-                        && size <= 16 * 1024 * 1024
+                        && size <= super::media_store::INLINE_IMAGE_LIMIT
                         && !crate::file::sticker::is_sticker_name(&name)
                     {
                         image_dimensions = image_frame::display_dimensions(plain, &mime);
@@ -2111,16 +2166,6 @@ impl Node {
             delivery.remember_staged_chain(file_conv, staged_chain, &log)?;
         }
 
-        // MEDIA vs ATTACHMENT split (storage side) — now driven by the sender's INTENT, not
-        // the file extension: only a file sent via the media button is copied into the
-        // durable chat-media store (for the inline preview, surviving chunk prune + restart).
-        // An attachment keeps the chunks + manual-save flow even if it's an image/video.
-        if kind == FileKind::Media {
-            // Best-effort: a media-store write failure must not fail the send (the chunked
-            // transfer is the source of truth on the wire); we just lose the durable preview.
-            let _ = self.media.store_from_path(file_conv, &name, path);
-        }
-
         let manifest = FileManifestV3 {
             image_dimensions,
             v2: FileManifestV2 {
@@ -2137,6 +2182,14 @@ impl Node {
             },
             kind,
         };
+        if kind == FileKind::Media {
+            // The camera/import path may already have changed. Archive the exact
+            // staged bytes before publishing the card or releasing its source.
+            let prepared = self.prepare_chat_media(&outgoing_manifest(&manifest))?;
+            self.media
+                .publish_prepared(prepared)
+                .map_err(|error| NodeError::File(format!("publish media: {error}")))?;
+        }
         unpublished.retain();
         Ok((manifest, file_conv))
     }
@@ -2194,13 +2247,13 @@ impl Node {
                 .expect("files lock")
                 .manifest(file_conv)?
                 .ok_or_else(|| NodeError::File("unknown preview file".into()))?;
-            if manifest.size() > 16 * 1024 * 1024
+            if manifest.size() > super::media_store::INLINE_IMAGE_LIMIT
                 || crate::file::sticker::is_sticker_name(manifest.name())
             {
                 return Err(NodeError::File("preview input budget or type".into()));
             }
             if manifest.protection().is_some()
-                || self.expired_received_file(file_conv)?
+                || self.hidden_received_file(file_conv)?
                 || matches!(
                     self.attachment_consent_status(file_conv)?,
                     Some(super::ReceiveDecision::Pending | super::ReceiveDecision::Declined)
@@ -2242,7 +2295,7 @@ impl Node {
         let Some(manifest) = self.files.lock().expect("files lock").manifest(file_conv)? else {
             return Ok(None);
         };
-        if manifest.protection().is_some() || self.expired_received_file(file_conv)? {
+        if manifest.protection().is_some() || self.hidden_received_file(file_conv)? {
             return Ok(None);
         }
         let Some(bytes) = self.media.read(file_conv) else {
@@ -2341,6 +2394,27 @@ impl Node {
         true
     }
 
+    fn prepare_chat_media(
+        &self,
+        manifest: &AnyManifest,
+    ) -> Result<super::media_store::PreparedMediaWrite, NodeError> {
+        let file = manifest.file_conv();
+        let mut reader = chunks::PlaintextChunks::new(self, manifest)?;
+        let prepared = self
+            .media
+            .prepare_from_reader_if(file, manifest.name(), &mut reader, manifest.size(), || {
+                if self.runtime_work.is_closed() {
+                    return Err(std::io::Error::other("participant runtime is stopping"));
+                }
+                Ok(())
+            })
+            .map_err(|error| NodeError::File(format!("prepare media: {error}")))?;
+        reader
+            .finish()
+            .map_err(|error| NodeError::File(format!("verify media: {error}")))?;
+        Ok(prepared)
+    }
+
     fn store_received_media(&self, manifest: &AnyManifest) -> Result<(), NodeError> {
         let file = manifest.file_conv();
         if self.expired_received_file(file)? {
@@ -2351,16 +2425,7 @@ impl Node {
             // Preserve that decoded-format check before publication.
             self.read_file_internal(file)?;
         }
-        let mut reader = chunks::PlaintextChunks::new(self, manifest)?;
-        let prepared = self
-            .media
-            .prepare_from_reader_if(file, manifest.name(), &mut reader, manifest.size(), || {
-                Ok(())
-            })
-            .map_err(|error| NodeError::File(format!("prepare media: {error}")))?;
-        reader
-            .finish()
-            .map_err(|error| NodeError::File(format!("verify media: {error}")))?;
+        let prepared = self.prepare_chat_media(manifest)?;
         // File-row deletion and media maintenance use this same reference lock.
         // A changed/deleted accepted manifest cannot publish prepared bytes.
         let _rows = self.received_files.lock().expect("received files lock");
@@ -2472,7 +2537,13 @@ impl Node {
         let author = Author::from_ed25519(self.identity.public().ed25519_pub);
         let (custody_confirmed, outgoing) = book.custody_dispatch_status(file, &author)?;
         let group_custody_pending = outgoing.is_some_and(|offer| self.group_custody_pending(offer));
+        let receive_bytes_needed = if ready || outgoing.is_some() {
+            0
+        } else {
+            self.receive_bytes_needed(&manifest, progress.done)
+        };
         Ok(Some(AttachmentCardStatus {
+            receive_bytes_needed,
             progress,
             ready: ready && manifest.protection().is_none(),
             transfer_mode,
@@ -2556,6 +2627,61 @@ impl Node {
         Ok(FileProgress { done, total })
     }
 
+    pub(in crate::node) fn migration_attachment_available(
+        &self,
+        card: &AnyManifest,
+    ) -> Result<bool, NodeError> {
+        let file = card.file_conv();
+        if self.expired_received_file(file)?
+            || matches!(
+                self.attachment_consent_status(file)?,
+                Some(super::ReceiveDecision::Pending | super::ReceiveDecision::Declined)
+            )
+        {
+            return Ok(false);
+        }
+        let Some(active) = self.active_attachment_manifest(file)? else {
+            return Ok(false);
+        };
+        if active.protection().is_some() || !same_file_transfer(card, &active) {
+            return Ok(false);
+        }
+        self.file_ready_to_save(file)
+    }
+
+    /// The stopped profile owns these sources. Never commit a download or reclaim
+    /// chunks during export. SnapshotWriter verifies the original length and hash.
+    pub(in crate::node) fn copy_migration_attachment(
+        &self,
+        card: &AnyManifest,
+        sink: &mut impl Write,
+    ) -> Result<(), NodeError> {
+        let file = card.file_conv();
+        let io = |error: std::io::Error| NodeError::File(error.to_string());
+        if !card.transfer_mode().is_encrypted()
+            && let Some(path) =
+                super::raw_receive_store::NodeRawReceiveStore::new(self.storage.clone())
+                    .completed_cache_path(&self.raw_receive_claims, file)
+        {
+            let mut input = std::fs::File::open(path).map_err(io)?;
+            if let Some(layout) = card.snapshot_layout() {
+                layout.restore(&mut input, sink, || Ok(())).map_err(io)?;
+            } else {
+                std::io::copy(&mut input, sink).map_err(io)?;
+            }
+            return Ok(());
+        }
+        let chunks = self.chunk_ids(file)?;
+        if chunks.total != u64::from(card.chunk_count()) {
+            self.media.copy_decrypted(file, sink).map_err(io)?;
+            return Ok(());
+        }
+        let mut source = chunks::PlaintextChunks::new(self, card)?;
+        std::io::copy(&mut source, sink).map_err(io)?;
+        source.finish().map_err(io)?;
+        Ok(())
+    }
+
     /// Whether a save can attempt current chunks or a retained managed-media copy.
     /// Historical exports alone do not imply that this node still holds the bytes.
     /// This bounded metadata/path check does not read content: save verifies the
@@ -2574,29 +2700,8 @@ impl Node {
                 .is_some())
     }
 
-    /// Gate encrypted reception before requesting chunks. The database still
-    /// owns per-write admission because other work can consume disk space
-    /// after this estimate. Plain TCP reserves its native part file directly.
-    pub(in crate::node) fn encrypted_attachment_receive_available(
-        &self,
-        file: ConversationId,
-    ) -> Result<bool, LogError> {
-        let manifest = self.files.lock().expect("files lock").manifest(file)?;
-        let Some(manifest) = manifest else {
-            return Ok(false);
-        };
-        if !manifest.transfer_mode().is_encrypted() {
-            return Ok(true);
-        }
-        let received = self
-            .log
-            .lock()
-            .expect("log lock")
-            .count_kind(&file, EventKind::Message)?;
-        let remaining = u64::from(manifest.chunk_count()).saturating_sub(received);
-        if remaining == 0 {
-            return Ok(true);
-        }
+    /// Sample once per visible batch, never once per chunk or completed card.
+    pub fn attachment_volume_available(&self) -> Result<u64, LogError> {
         let missing_volume = || {
             std::io::Error::new(
                 std::io::ErrorKind::NotFound,
@@ -2608,16 +2713,64 @@ impl Node {
             .participant_database()
             .ok_or_else(missing_volume)?;
         let directory = storage.storage_path().parent().ok_or_else(missing_volume)?;
-        let available = crate::storage::space::available_bytes(directory)?;
-        let payload = remaining
-            .saturating_mul(u64::from(
-                manifest.chunk_size().unwrap_or(CHUNK_SIZE as u32),
-            ))
-            .min(manifest.size());
-        // Reserve margin for the event headers, indexes and a bounded writer turn.
-        let required =
-            estimated_signed_attachment_storage(payload, remaining).saturating_add(4 * 1024 * 1024);
-        Ok(available >= required)
+        Ok(crate::storage::space::available_bytes(directory)?)
+    }
+
+    fn receive_bytes_needed(&self, manifest: &AnyManifest, done: u32) -> u64 {
+        let remaining = u64::from(manifest.chunk_count().saturating_sub(done));
+        if remaining == 0 {
+            return 0;
+        }
+        let required = if manifest.transfer_mode().is_encrypted() {
+            let payload = remaining
+                .saturating_mul(u64::from(
+                    manifest.chunk_size().unwrap_or(CHUNK_SIZE as u32),
+                ))
+                .min(manifest.size());
+            let signed = estimated_signed_attachment_storage(payload, remaining);
+            if super::media_store::manifest_is_media(manifest) {
+                signed.saturating_add(super::media_store::encrypted_size(manifest.size()))
+            } else {
+                signed
+            }
+        } else {
+            let store = super::raw_receive_store::NodeRawReceiveStore::new(self.storage.clone());
+            store
+                .unreserved_bytes(manifest)
+                .saturating_add(u64::from(manifest.chunk_count()).div_ceil(8))
+        };
+        required.saturating_add(4 * 1024 * 1024)
+    }
+
+    /// Never hold consent or file book locks across filesystem I/O.
+    pub(super) fn check_attachment_space(&self, manifest: &AnyManifest) -> Result<(), LogError> {
+        let progress = self.retained_attachment_progress(manifest)?;
+        let needed = self.receive_bytes_needed(manifest, progress.done);
+        if needed > 0
+            && let Err(error) =
+                crate::storage::space::check(self.attachment_volume_available()?, needed)
+        {
+            self.note_file_progress_change();
+            return Err(error.into());
+        }
+        Ok(())
+    }
+
+    pub(in crate::node) fn encrypted_attachment_receive_available(
+        &self,
+        file: ConversationId,
+    ) -> Result<bool, LogError> {
+        let manifest = self.files.lock().expect("files lock").manifest(file)?;
+        let Some(manifest) = manifest else {
+            return Ok(false);
+        };
+        if !manifest.transfer_mode().is_encrypted() {
+            return Ok(true);
+        }
+        match self.check_attachment_space(&manifest) {
+            Err(LogError::Io(e)) if e.kind() == std::io::ErrorKind::StorageFull => Ok(false),
+            result => result.map(|()| true),
+        }
     }
 
     /// Reassemble + verify a received file into its decrypted bytes (whole, in memory
@@ -2626,6 +2779,9 @@ impl Node {
     /// [`Node::save_file`], which streams to disk.
     pub fn read_file(&self, file_conv: ConversationId) -> Result<Vec<u8>, NodeError> {
         self.reject_protected_file(file_conv)?;
+        if self.history_hidden_through().is_some() && self.hidden_received_file(file_conv)? {
+            return Err(NodeError::File("file expired".into()));
+        }
         self.read_file_internal(file_conv)
     }
 
@@ -2798,6 +2954,15 @@ impl Node {
         invalidated.map_err(|err| NodeError::File(format!("invalidate retained attachment: {err}")))
     }
 
+    pub(in crate::node) fn stage_drive_attachment(
+        &self,
+        file: ConversationId,
+        path: &Path,
+    ) -> Result<(), NodeError> {
+        self.check_attachment_export(file)?;
+        self.save_file_progress_inner(file, path, |_| {}, false)
+    }
+
     fn save_file_progress_inner(
         &self,
         file_conv: ConversationId,
@@ -2834,7 +2999,7 @@ impl Node {
                                 e.kind(),
                                 std::io::ErrorKind::InvalidData | std::io::ErrorKind::UnexpectedEof
                             );
-                            NodeError::File(format!("restore attachment: {e}"))
+                            export_io_error("restore attachment", e)
                         });
                 }
                 let length = std::fs::metadata(&source)
@@ -2844,8 +3009,7 @@ impl Node {
                     checksum_mismatch = true;
                     return Err(NodeError::File("raw file checksum mismatch".into()));
                 }
-                std::fs::copy(&source, part)
-                    .map_err(|e| NodeError::File(format!("copy attachment: {e}")))?;
+                std::fs::copy(&source, part).map_err(|e| export_io_error("copy attachment", e))?;
                 let mut file = std::fs::File::open(part)
                     .map_err(|e| NodeError::File(format!("open staged attachment: {e}")))?;
                 let mut checksum = Sha256::new();
@@ -2885,9 +3049,9 @@ impl Node {
                 .managed_media_for_export(file_conv, &manifest)?
                 .is_some()
             {
-                publish_attachment_export(dest, manifest.size(), |part| {
+                publish_attachment_export(dest, manifest.original_size(), |part| {
                     let mut output = std::fs::File::create(part)
-                        .map_err(|e| NodeError::File(format!("create staged attachment: {e}")))?;
+                        .map_err(|e| export_io_error("create staged attachment", e))?;
                     let mut checksum = Sha256::new();
                     let mut sink = ChecksumWriter {
                         output: &mut output,
@@ -2897,7 +3061,7 @@ impl Node {
                         .copy_decrypted(file_conv, &mut sink)
                         .map_err(|e| NodeError::File(format!("decrypt media: {e}")))?;
                     let actual: [u8; 32] = checksum.finalize().into();
-                    if actual != manifest.checksum() {
+                    if actual != manifest.original_checksum() {
                         return Err(NodeError::File("media checksum mismatch".into()));
                     }
                     Ok(())
@@ -2917,7 +3081,7 @@ impl Node {
                 mesh_blob::BlobVerifier::new(total, manifest.size(), manifest.checksum())
                     .map_err(|error| NodeError::File(error.to_string()))?;
             let f = std::fs::File::create(part)
-                .map_err(|e| NodeError::File(format!("create staged attachment: {e}")))?;
+                .map_err(|e| export_io_error("create staged attachment", e))?;
             let mut writer = std::io::BufWriter::new(f);
             for (i, id) in chunk_ids.enumerate() {
                 // file_event checks the retained content address and signature.
@@ -2938,7 +3102,7 @@ impl Node {
                     .map_err(|error| NodeError::File(error.to_string()))?;
                 writer
                     .write_all(&plain)
-                    .map_err(|e| NodeError::File(format!("write chunk {i}: {e}")))?;
+                    .map_err(|e| export_io_error(&format!("write chunk {i}"), e))?;
                 on_progress(FileProgress {
                     done: i as u32 + 1,
                     total,
@@ -2947,9 +3111,7 @@ impl Node {
             verifier
                 .finish()
                 .map_err(|error| NodeError::File(error.to_string()))?;
-            writer
-                .flush()
-                .map_err(|e| NodeError::File(format!("flush: {e}")))?;
+            writer.flush().map_err(|e| export_io_error("flush", e))?;
             Ok(())
         })?;
         let personal_host =
@@ -2970,8 +3132,12 @@ impl Node {
                 .store_from_path(file_conv, manifest.name(), dest)
                 .map_err(|e| NodeError::File(format!("preserve personal file: {e}")))?;
         }
-        // The file is fully reassembled + verified on disk: reclaim its chunk events.
-        if commit_completion && !legacy {
+        // An export can race history publication. Only the media completion
+        // owner may retire chunks while the encrypted archive is missing.
+        if commit_completion
+            && !legacy
+            && (!super::media_store::manifest_is_media(&manifest) || self.media.contains(file_conv))
+        {
             let candidates = chain
                 .map(|proof| self.file_chain_candidates(cards, &proof))
                 .unwrap_or_default();
@@ -3033,6 +3199,15 @@ fn read_full<R: Read>(reader: &mut R, buf: &mut [u8]) -> std::io::Result<usize> 
     Ok(filled)
 }
 
+/// Keep disk exhaustion distinguishable through IPC, including after admission.
+pub(crate) fn export_io_error(action: &str, error: std::io::Error) -> NodeError {
+    if error.kind() == std::io::ErrorKind::StorageFull {
+        LogError::from(error).into()
+    } else {
+        NodeError::File(format!("{action}: {error}"))
+    }
+}
+
 /// Publish verified bytes without borrowing or removing a sibling path chosen
 /// by the caller. A failed adapter or publication drops only its own staging file.
 fn publish_attachment_export(
@@ -3044,10 +3219,11 @@ fn publish_attachment_export(
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
+    crate::storage::space::require(directory, size).map_err(LogError::from)?;
     let part = tempfile::Builder::new()
         .prefix(".mesh-file-export-")
         .tempfile_in(directory)
-        .map_err(|e| NodeError::File(format!("reserve staged attachment: {e}")))?
+        .map_err(|e| export_io_error("reserve staged attachment", e))?
         .into_temp_path();
     write_verified(&part)?;
     let staged = std::fs::OpenOptions::new()
@@ -3064,7 +3240,7 @@ fn publish_attachment_export(
     }
     staged
         .sync_all()
-        .map_err(|e| NodeError::File(format!("sync staged attachment: {e}")))?;
+        .map_err(|e| export_io_error("sync staged attachment", e))?;
     drop(staged);
     #[cfg(windows)]
     let published = {
@@ -3073,9 +3249,8 @@ fn publish_attachment_export(
     };
     #[cfg(not(windows))]
     let published = part.persist(dest).map_err(|e| e.error);
-    published.map_err(|e| NodeError::File(format!("publish attachment: {e}")))?;
-    super::media_store::sync_parent(dest)
-        .map_err(|e| NodeError::File(format!("sync directory: {e}")))
+    published.map_err(|e| export_io_error("publish attachment", e))?;
+    super::media_store::sync_parent(dest).map_err(|e| export_io_error("sync directory", e))
 }
 
 /// Best-effort MIME from a file name's extension, for the manifest. The UI also has its own
@@ -3108,6 +3283,22 @@ mod mime_tests {
     use super::mime_from_name;
 
     #[test]
+    fn encrypted_media_storage_boundaries() {
+        use super::{
+            FileKind::{File, Media},
+            check_file_size, encrypted_send_kind,
+        };
+        for (mime, limit) in [("image/jpeg", 16_u64 << 20), ("video/mp4", 50_u64 << 20)] {
+            assert_eq!(encrypted_send_kind(Media, mime, limit), Media);
+            assert_eq!(encrypted_send_kind(Media, mime, limit + 1), Media);
+            assert_eq!(encrypted_send_kind(File, mime, limit), File);
+            let large = 20_u64 << 30;
+            assert!(check_file_size(large, encrypted_send_kind(Media, mime, large)).is_ok());
+            assert!(check_file_size(super::MAX_FILE_SIZE + 1, File).is_err());
+        }
+    }
+
+    #[test]
     fn maps_known_extensions_and_falls_back() {
         assert_eq!(mime_from_name("clip.mp4"), "video/mp4");
         assert_eq!(mime_from_name("IMG_0001.MOV"), "video/quicktime"); // case-insensitive
@@ -3122,6 +3313,26 @@ mod mime_tests {
 #[cfg(test)]
 mod export_publication_tests {
     use super::{NodeError, publish_attachment_export};
+
+    #[test]
+    fn disk_full_during_export_preserves_previous_copy_and_error_kind() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("saved");
+        std::fs::write(&dest, b"old").unwrap();
+        let error = publish_attachment_export(&dest, 6, |part| {
+            std::fs::write(part, b"new").unwrap();
+            Err(super::export_io_error(
+                "write",
+                std::io::ErrorKind::StorageFull.into(),
+            ))
+        })
+        .unwrap_err();
+        assert!(
+            matches!(error,NodeError::Log(super::LogError::Io(e)) if e.kind()==std::io::ErrorKind::StorageFull)
+        );
+        assert_eq!(std::fs::read(dest).unwrap(), b"old");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
 
     #[cfg(windows)]
     #[test]
@@ -3261,6 +3472,37 @@ mod indexed_file_payload_tests {
             CHUNK_SIZE as u64 * u64::from(count),
             count,
         )
+    }
+
+    #[test]
+    fn camera_media_archives_staged_bytes_even_if_source_changes() {
+        let directory = tempfile::tempdir().unwrap();
+        let (node, _) = retained_file(directory.path(), 1);
+        let path = directory.path().join("video-1797224700248.MOV");
+        let bytes = vec![7; CHUNK_SIZE];
+        std::fs::write(&path, &bytes).unwrap();
+        let (_, file) = node
+            .stage_file(&path, FileKind::Media, |_| {
+                std::fs::write(&path, vec![9; CHUNK_SIZE]).unwrap();
+            })
+            .unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(node.media.read(file).unwrap(), bytes);
+    }
+
+    #[test]
+    fn camera_media_rejects_unavailable_history_before_publication() {
+        let directory = tempfile::tempdir().unwrap();
+        let (node, _) = retained_file(directory.path(), 1);
+        let path = directory.path().join("camera.mp4");
+        std::fs::write(&path, [7; 128]).unwrap();
+        let root = node.media.root();
+        std::fs::rename(&root, root.with_extension("offline")).unwrap();
+        let before = node.log.lock().unwrap().conversations().unwrap();
+        assert!(node.stage_file(&path, FileKind::Media, |_| {}).is_err());
+        assert_eq!(node.log.lock().unwrap().conversations().unwrap(), before);
+        let (_, file) = node.stage_file(&path, FileKind::File, |_| {}).unwrap();
+        assert!(!node.media.contains(file));
     }
 
     #[test]
@@ -4541,9 +4783,17 @@ fn preview_pixel_budget(width: u32, height: u32) -> Result<(), NodeError> {
 }
 
 fn bounded_static_preview(bytes: &[u8]) -> Result<Vec<u8>, NodeError> {
+    static_preview_at(bytes, 768, 16 * 1024 * 1024)
+}
+
+pub(in crate::node) fn static_preview_at(
+    bytes: &[u8],
+    edge: u32,
+    limit: usize,
+) -> Result<Vec<u8>, NodeError> {
     use image::ImageDecoder;
     let failed = |error: image::ImageError| NodeError::File(format!("preview decode: {error}"));
-    if bytes.len() > 16 * 1024 * 1024 {
+    if bytes.len() > limit {
         return Err(NodeError::File("preview input budget".into()));
     }
     let format = image::guess_format(bytes).map_err(failed)?;
@@ -4580,7 +4830,7 @@ fn bounded_static_preview(bytes: &[u8]) -> Result<Vec<u8>, NodeError> {
     let mut decoded = image::DynamicImage::from_decoder(decoder).map_err(failed)?;
     decoded.apply_orientation(orientation);
     let thumbnail = decoded
-        .thumbnail(decoded.width().min(768), decoded.height().min(768))
+        .thumbnail(decoded.width().min(edge), decoded.height().min(edge))
         .to_rgba8();
     let mut output = std::io::Cursor::new(Vec::new());
     image::DynamicImage::ImageRgba8(thumbnail)

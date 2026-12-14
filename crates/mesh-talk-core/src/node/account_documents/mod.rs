@@ -19,7 +19,7 @@ pub use inventory::{GroupInventoryMember, GroupInventoryReference};
 pub(super) mod store;
 pub(super) mod sync;
 #[cfg(test)]
-mod tests;
+pub(in crate::node) mod tests;
 pub(super) mod wire;
 
 #[derive(Deserialize, Serialize)]
@@ -66,8 +66,9 @@ pub enum AccountDocumentDomain {
     PublicProfile,
     GroupActivity,
     CallHistory,
+    RecallAgreement,
 }
-const DOMAIN_COUNT: usize = AccountDocumentDomain::CallHistory as usize + 1;
+const DOMAIN_COUNT: usize = AccountDocumentDomain::RecallAgreement as usize + 1;
 impl AccountDocumentDomain {
     /// Hostname and group-control domains independently shipped digest byte8.
     /// Preserve those opaque, explicitly domain-scoped hints independently of
@@ -155,6 +156,9 @@ pub enum AccountDocumentKey {
         conversation: DocumentConversation,
         action_id: String,
     },
+    RecallAgreement {
+        fact: String,
+    },
 }
 impl DocumentConversation {
     fn valid(&self) -> bool {
@@ -174,6 +178,7 @@ impl AccountDocumentKey {
     pub fn domain(&self) -> AccountDocumentDomain {
         match self {
             Self::CallHistory { .. } => AccountDocumentDomain::CallHistory,
+            Self::RecallAgreement { .. } => AccountDocumentDomain::RecallAgreement,
             Self::ConversationPersonal { .. } => AccountDocumentDomain::GroupControl,
             Self::PublicProfile { .. } => AccountDocumentDomain::PublicProfile,
             Self::GroupActivity { .. } => AccountDocumentDomain::GroupActivity,
@@ -193,6 +198,7 @@ impl AccountDocumentKey {
     }
     fn valid(&self) -> bool {
         match self {
+            Self::RecallAgreement { fact } => hex(fact, 64),
             Self::CallHistory {
                 peer_account,
                 call_id,
@@ -286,6 +292,7 @@ impl AccountDocumentKey {
     fn limit(&self) -> usize {
         match self {
             Self::CallHistory { .. } => 512,
+            Self::RecallAgreement { .. } => 2048,
             Self::ConversationPersonal { .. } => 64 * 1024,
             Self::PublicProfile { .. } => 1024 * 1024,
             Self::GroupActivity { .. } => 8 * 1024,
@@ -309,6 +316,7 @@ impl AccountDocumentKey {
                 | Self::GroupActivity { .. }
                 | Self::DmReaction { .. }
                 | Self::DmRecall { .. }
+                | Self::RecallAgreement { .. }
                 | Self::ChannelCustody { .. }
                 | Self::GroupInventory { .. }
                 | Self::GroupControl { .. }
@@ -319,6 +327,7 @@ impl AccountDocumentKey {
     }
     fn protocol_version(&self) -> u8 {
         match self {
+            Self::RecallAgreement { .. } => 8,
             Self::ConversationPersonal { .. } => 7,
             Self::PublicProfile { .. } | Self::GroupActivity { .. } => 6,
             Self::DeviceHostname { .. } => 5,
@@ -403,7 +412,7 @@ impl AccountDocumentMeta {
             && <[u8; 64]>::try_from(self.signature.as_slice())
                 .is_ok_and(|s| DeviceIdentity::verify(account, &self.message(), &s))
     }
-    fn new(
+    pub(in crate::node) fn new(
         account: &Account,
         writer: String,
         key: AccountDocumentKey,
@@ -532,7 +541,7 @@ impl Node {
     fn documents_changed(&self) {
         self.documents_changed_domain(None);
     }
-    fn documents_changed_domain(&self, domain: Option<AccountDocumentDomain>) {
+    pub(in crate::node) fn documents_changed_domain(&self, domain: Option<AccountDocumentDomain>) {
         self.documents_imported_domain(domain);
         self.note_account_local_change();
     }
@@ -558,6 +567,7 @@ impl Node {
             Some(
                 AccountDocumentDomain::Draft
                     | AccountDocumentDomain::CallHistory
+                    | AccountDocumentDomain::RecallAgreement
                     | AccountDocumentDomain::ReadReceipt
                     | AccountDocumentDomain::CustomizationPack
                     | AccountDocumentDomain::AvatarOverride
@@ -758,3 +768,35 @@ impl Node {
 pub(in crate::node) use store::MAX_LOCAL_FRONTIER;
 
 pub(in crate::node) use inventory::MAX_DIRECTORY_IDS;
+
+// Only explicitly portable account data may cross an offline device boundary.
+// In particular, never install device, group authority or custody records here.
+impl AccountDocumentMeta {
+    pub(crate) fn valid_for_migration(&self, account: &[u8; 32], payload: &[u8]) -> bool {
+        matches!(
+            self.key,
+            AccountDocumentKey::Draft { .. }
+                | AccountDocumentKey::ReadReceipt { .. }
+                | AccountDocumentKey::CustomizationPack { .. }
+                | AccountDocumentKey::AvatarOverride { .. }
+        ) && self.valid(account)
+            && payload.len() == self.content_len as usize
+            && (self.tombstone || content_hash(payload) == self.content_hash)
+    }
+}
+impl Node {
+    pub(in crate::node) fn restore_portable_document(
+        &self,
+        meta: AccountDocumentMeta,
+        payload: &[u8],
+    ) -> Result<(), NodeError> {
+        if !meta.valid_for_migration(&self.account.public().ed25519_pub, payload) {
+            return Err(invalid());
+        }
+        self.account_documents
+            .lock()
+            .expect("documents mutex")
+            .merge(meta, payload)?;
+        Ok(())
+    }
+}

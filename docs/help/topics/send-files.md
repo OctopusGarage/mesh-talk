@@ -4,17 +4,35 @@ Attach a file in a conversation and control whether incoming transfers require a
 
 ## Send a file
 
-1. Open the intended direct conversation or channel.
-2. Use the composer's attachment control to choose a file. Expand the composer tools if they are collapsed.
-3. Review the file card and any transfer status shown in the conversation.
+1. Open the intended direct conversation or channel. Expand the composer tools and choose the paperclip.
+2. Leave **Encrypted transfer** selected for private material. Only conversation participants can read the contents. For public material, **Unencrypted transfer** allows network observers and post offices to read parts of the payload, which can include names inside a folder.
+3. Choose **Attach a file** or **Attach a folder**. Confirming the system picker starts the transfer. The next picker defaults to encryption, even if you cancelled. Retrying the same attachment keeps its original mode.
 
-An attachment card and completed local file bytes are separate things. A file can be visible in history while its contents are not available locally.
+The lightning icon marks a potential speed benefit for large public files.
+In a direct loopback test on one Apple M2 Mac, a 16 MiB file took 3.21 seconds
+encrypted and 0.95 seconds unencrypted. A 64 MiB file took 12.80 and 2.60
+seconds respectively. These medians cover four transfers per mode and size
+from send through verified save. Devices, network limits and relay paths
+can change the result. Keep encryption on for private material.
 
-Files are encrypted by default. In a direct conversation or channel, choose
-**Send unencrypted** from the attachment tools when you want to send a single
-file as plaintext. The file contents are readable on the network path and by
-any post office that stores the attachment. The transfer still requires
-receiving permission and a compatible endpoint.
+Both modes verify integrity and require a compatible recipient with receiving permission.
+A file card can appear in history before the contents are available locally.
+
+Choose the camera or media picker to send photos and videos in chat.
+Supported photos up to 16 MiB appear automatically. By default, encrypted
+chat videos up to 50 MiB arrive without approval. Click the preview to play,
+even when no cover image appears. Use the paperclip to send the same photo
+or video as a file instead.
+
+Chat photos and videos stay encrypted with your local chat history. Saving a
+copy to another folder lets you use it outside the app. Moving or deleting
+that copy leaves your chat media intact. In the conversation list, photos
+and videos show a short label. Paperclip attachments show their filenames.
+
+Larger photos and videos follow the file receiving policy.
+Once accepted, a video may play while the download continues. Items beyond the
+media transfer limit appear as files. If playback fails, retry or save the completed
+video and open it in your player.
 
 Reachable devices can transfer files directly on a local network. A post office
 is optional and can keep a copy for later pickup. An interrupted download can
@@ -32,19 +50,53 @@ A recent relay reply can report insufficient space, missing short-custody
 support, or an unspecified plaintext rejection. An alternate source may
 remain available while this notice is visible.
 
+On a sent direct file or folder, expand **Recipient devices** to see the
+latest results known to this sender. If one device declines and another
+accepts, check the individual rows. **Accepted** allows the download.
+**Received** confirms the complete payload on that device. It does not show
+whether someone opened it or saved a separate copy. **Last checked** is when
+this client read the status. An offline device may have changed since then.
+
 On a sent group attachment, expand **Member device receipts** to check
 reachable group devices and see their latest signed receipts. Compatible
 devices show download progress while they report it. **Received** means the
 device has verified the complete attachment. An offline device can still show
 its most recent signed receipt.
 
+## Find a file you sent
+
+On the computer you sent from, click the folder icon on a file card to
+select the original file or folder in your file manager. Right-click the
+card to copy its path or choose **Save sent copy as…** to export the version
+you sent, if still available. Editing the original does not change that copy.
+
+Other computers do not receive your path. Older messages, pasted items and
+attachments whose originals are missing may offer only the saved copy or a
+save action. If the original moved, Mesh Talk does not search for another
+file with the same name.
+
+## Recover a missing download
+
+Click **Reveal** on the file or folder. If the saved item is gone, choose
+**Get another copy**. If this device still has the contents, choose a new
+destination. Otherwise, an accepted transfer can resume from an authorized
+source. When the contents are ready, choose **Save**. A sender, sharing
+member or post office may have already discarded its copy. Reconnect a
+detached drive before retrying if the original download is still on it.
+
 ## Attach a folder
 
-Choose **Attach a folder** from the composer tools. Folder transfers use encrypted offers and chunks. The receiving policy applies to the specific offer. Seeing the folder card in a conversation does not establish that its contents have finished downloading.
+Choose **Attach a folder** from the composer tools. Encrypted transfer is the default. Where available, unencrypted transfer can be faster for large folders. Use it only for public data because network observers and post offices may see contents and file names. The receiving policy applies to the specific offer. Seeing the folder card in a conversation does not establish that its contents have finished downloading.
 
-Ordinary files and packed folders can be up to 64 GiB each. Use **Attach a
+Ordinary files and packed folders can be up to 118 GiB each. Use **Attach a
 file** or **Attach a folder** for large items. Transfers above the legacy
 inventory size in encrypted mode (about 9.16 GiB) need compatible endpoints.
+For items above 64 GiB, update both endpoints first. If disk space runs low
+during reception, the attachment shows the saved percentage and how much
+space to free on this device. An accepted download retries automatically
+when space and a source are available. For a pending offer, free space and
+choose **Receive**. If saving the completed item fails, free space on the
+destination or choose another location.
 Allow space for retained transfer data as well as the download. Saving a folder temporarily
 requires space for both its archive and extracted contents. A post office uses its
 own custody quota. Use a reachable compatible peer for files beyond that quota.
@@ -65,12 +117,17 @@ A channel member can supply retained attachments when both devices have accepted
 
 Open **More → Settings → Files & downloads** to choose the default receiving policy. Individual conversations can override it through their attachment receiving settings. Review the conversation's policy when its behavior differs from the default.
 
+In **Files & downloads**, turn off **Automatically receive chat videos up to
+50 MiB** to review incoming clips. A conversation set to ask also requires
+approval. **Clear cached previews** releases unused previews on this device
+without deleting messages, originals or saved files.
+
 Receiving approval and the [download folder](download-location.md) are independent. Choosing a folder does not grant permission to receive a transfer.
 
 After an attachment is accepted, Mesh Talk waits for its complete contents and
 automatically saves it in the configured download folder, or the system Downloads
 folder when no folder is configured. You do not need to press **Save** after
-receiving it. Inline images keep their existing in-app preview behavior.
+receiving it. Chat media stays in the app until you choose to save it.
 
 ## Find received files
 
@@ -115,10 +172,42 @@ Press **Escape** or use the close button to return to the conversation.
 
 [File receiving settings](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/settings.md#receiving-and-saving-files)
 
+## Choose photos and videos on Mac
+
+Select **Choose photos and videos** from the camera menu or the camera preview
+to open the system file dialog. It filters for supported media and does not
+request access to Photos. To send a picture or video stored only on your
+iPhone or iPad, AirDrop it to your Mac first. No iCloud Photos sync is required.
+
+To browse recent captures on macOS 11 or later, select **Photo Library…**
+from the camera menu. Grant access to the Mac Photos library to see up to 48
+recent items per filter, newest capture first. Select photos and videos in
+the order you want to send them. Numbers on the tiles show that order.
+Click a thumbnail below to remove it, or **Send** to confirm.
+
+With nothing selected, use **Photo Library…** on macOS 13 or later to browse
+older items, download cloud-only previews or choose individual items without
+granting library access. The system controls the order in this view. **Files…**
+opens the local file dialog. Older Macs and other desktop platforms use
+the local file dialog directly.
+
+In **Format & Live Photos** (sliders icon), both options start off.
+Turn on conversion to export HEIC or HEIF as JPEG and videos as MP4.
+Conversion may change quality and metadata. A Live Photo normally sends as
+a still. Choose to send both parts to add a separate video. Protected messages
+show **Photo format** with only JPEG conversion. These settings apply to the
+Mac Photos selection.
+Choose up to 24 files totaling 2 GiB or up to 12
+selections with motion enabled. Protected messages accept one image up to
+16 MiB. Only selected copies are staged for sending and retry.
+
 ## Take a photo
 
-Open the message tools beside the input and choose **Take photo**. Allow camera
-access when prompted. With multiple cameras, choose the camera below the preview.
+Select **Camera** → **Open camera** in the message tools. Allow camera
+access when prompted. When multiple cameras are available, hover over an icon above the preview or
+focus it with the keyboard to see the full device name and purpose. Select the
+laptop for the built-in camera, the scan frame for a top-down Desk View, or the
+camera for a standard view. A recognized iPhone has a phone icon.
 Take a photo, then choose **Retake** or **Use photo**. The confirmed photo joins
 pending attachments; add text if needed, then press **Send**.
 
@@ -132,8 +221,22 @@ If access is denied, allow camera access in your operating system's privacy
 settings and retry. If the camera is unavailable or busy, close other apps using
 it and retry, or choose an existing photo instead.
 
+## Record a video
+
+Choose **Camera** → **Open camera** → **Video**. Select a camera and start
+recording. Allow microphone access when prompted. The timer shows elapsed
+and remaining time. Choose **Stop** or let recording stop at 60 seconds.
+
+Play the clip back with sound. Choose **Retake** to discard it or **Use video**
+to add it to the composer. Choose **Send** to send the attachment. Any text
+draft stays in the composer for a separate message.
+
+Recordings use MP4 or WebM depending on device support. If the clip exceeds
+48 MiB, record a shorter one. If recording is unavailable, attach an existing
+video as a file. Protected image messages only offer photo capture.
+
 ## Send a voice message
 
-Open the composer attachment tools and choose **Voice message**. Select **Record** to request the microphone and begin a recording of up to 30 seconds. Stop to listen, record again if needed, or choose **Send voice message** to send it as an ordinary encrypted attachment. Cancelling discards the recording.
+Select the microphone beside **Send** to open **Voice message**. Select **Record** to request the microphone and begin a recording of up to 30 seconds. Stop to listen, record again if needed, or choose **Send voice message** to send it as an ordinary encrypted attachment. Cancelling discards the recording.
 
 Receive and save the voice file the same way as any other attachment. Use **Reveal** to open its folder and play the file with a player that supports its format, including while offline.

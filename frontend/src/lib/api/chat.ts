@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   NodeIdentity,
+  TemporaryChat,
   AccountGroupControlRequest,
   AccountGroupOperationStatus,
   PersonalConversationState,
@@ -134,7 +135,33 @@ function mediaBytes(bytes: ArrayBuffer | number[]): ArrayBuffer {
   return Array.isArray(bytes) ? new Uint8Array(bytes).buffer : bytes;
 }
 
+export interface RecallPolicy {
+  changes?: [number, boolean][];
+  revision: string | null;
+  enabled: boolean;
+  pending: boolean;
+  incoming: boolean;
+  confirming?: boolean;
+  can_manage: boolean;
+  loading: boolean;
+}
+export type RecallDecision =
+  "request" | "accept" | "decline" | "cancel" | "stop" | "enable";
+export interface RecallScope {
+  owner: string;
+  expectedAccount: string;
+  convId: string;
+  isChannel: boolean;
+}
+
 export const chat = {
+  recallPolicy: (scope: RecallScope) =>
+    invoke<RecallPolicy>("recall_policy", { ...scope }),
+  changeRecallPolicy: (
+    scope: RecallScope,
+    decision: RecallDecision,
+    revision: string | null,
+  ) => invoke<void>("change_recall_policy", { ...scope, decision, revision }),
   recognizeImageText: (owner: string, png: string) =>
     invoke<string>("owner_recognize_image_text", { owner, png }),
   reactionSummaries: (
@@ -615,15 +642,25 @@ export const chat = {
     expectedAccount: string,
     name: string,
     memberAccountIds: string[],
+    temporary?: TemporaryChat,
   ) =>
     invoke<string>("owner_create_channel", {
+      ...(temporary && { temporary }),
       owner,
       expectedAccount,
       name,
       memberAccountIds,
     }),
-  createChannel: (name: string, memberAccountIds: string[]) =>
-    invoke<string>("create_channel", { name, memberAccountIds }),
+  createChannel: (
+    name: string,
+    memberAccountIds: string[],
+    temporary?: TemporaryChat,
+  ) =>
+    invoke<string>("create_channel", {
+      name,
+      memberAccountIds,
+      ...(temporary && { temporary }),
+    }),
   channelMembers: (
     channelId: string,
     options?: { includeAccountAccess: boolean },
@@ -632,6 +669,11 @@ export const chat = {
     invoke<void>("set_channel_history_policy", { channelId, policy }),
   setChannelReplicaEnabled: (channelId: string, enabled: boolean) =>
     invoke<void>("set_channel_replica_enabled", { channelId, enabled }),
+  groupFileSharingStatus: (owner: string) =>
+    invoke<NonNullable<import("../types").ChannelMemberInfo["file_sharing"]>>(
+      "group_file_sharing_status",
+      { owner },
+    ),
   setGroupFileSharingOverride: (
     owner: string,
     networkCost: "unknown" | "unrestricted" | "restricted",
@@ -723,6 +765,8 @@ export const chat = {
     invoke<SafetyNumber>("safety_number", { fingerprint }),
 
   // Files + search + device linking
+  saveAndOpenVideo: (fileConv: string, dest: string) =>
+    invoke<void>("save_file", { fileConv, dest, openVideo: true }),
   saveFile: (fileConv: string, dest: string) =>
     invoke<void>("save_file", { fileConv, dest }),
   fileStatuses: (fileConvs: string[]) =>
@@ -732,10 +776,17 @@ export const chat = {
     fileConv: string,
     manifest: string,
     cursor: string | null,
+    direct = false,
   ) =>
     invoke<import("../types").GroupAttachmentReceiptPage>(
       "group_attachment_receipts",
-      { owner, fileConv, manifest, cursor },
+      {
+        owner,
+        fileConv,
+        manifest,
+        cursor,
+        ...(direct ? { direct: true } : {}),
+      },
     ),
   mediaMigrationWarning: () => invoke<boolean>("media_migration_warning"),
   attachmentReceivePolicy: (account?: string) =>
@@ -745,6 +796,8 @@ export const chat = {
     ),
   setAttachmentGlobalAuto: (auto: boolean) =>
     invoke<void>("set_attachment_global_auto", { auto }),
+  setVideoAuto: (auto: boolean) =>
+    invoke<void>("set_attachment_global_auto", { auto, video: true }),
   setAttachmentContactAuto: (account: string, auto: boolean | null) =>
     invoke<void>("set_attachment_contact_auto", { account, auto }),
   decideAttachment: (fileConv: string, accept: boolean) =>
@@ -777,6 +830,16 @@ export const chat = {
     invoke<ArrayBuffer | number[]>("read_file", { fileConv }).then(mediaBytes),
   /** Read DURABLE media bytes (image/screenshot/video) from the chat-media store. Survives
    * chunk prune + restart, unlike readFile (transient chunks). Rejects if none is stored. */
+  earlyThumbnail: (fileConv: string) =>
+    invoke<ArrayBuffer | number[]>("early_thumbnail", { fileConv }).then(
+      mediaBytes,
+    ),
+  openVideoReader: (fileConv: string) =>
+    invoke<string>("open_video_reader", { fileConv }),
+  activateVideoReader: (token: string) =>
+    invoke<void>("activate_video_reader", { token }),
+  closeVideoReader: (token: string) =>
+    invoke<void>("close_video_reader", { token }),
   readMediaPreview: (fileConv: string) =>
     invoke<ArrayBuffer | number[]>("read_media_preview", { fileConv }).then(
       mediaBytes,
@@ -804,6 +867,23 @@ export const chat = {
     bytes: number[],
   ) => invoke<void>("register_sticker_source", { owner, account, name, bytes }),
 
+  pickMacMedia: (
+    owner: string,
+    id: string,
+    imagesOnly: boolean,
+    labels: Record<string, string>,
+  ) =>
+    invoke<string[] | null>("pick_mac_media", {
+      owner,
+      id,
+      imagesOnly,
+      labels,
+    }),
+  cancelMacMedia: (id: string) => invoke<void>("cancel_mac_media", { id }),
+  writeCameraVideo: (bytes: Uint8Array, name: string) =>
+    invoke<string>("write_camera_video", bytes, {
+      headers: { "x-video-name": name },
+    }),
   /** Write picked/pasted bytes to a temp file for the file-send pipeline.
    * Preserve a supplied filename; otherwise synthesize one for clipboard bytes. */
   writeTempFile: (bytes: number[], ext: string, name?: string) =>

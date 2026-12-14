@@ -106,11 +106,13 @@ impl GuardedSyncStore<'_> {
 
         let node = self.node;
         let manifest = node.files.lock().expect("files lock").manifest(file)?;
-        if !manifest.is_some_and(|manifest| {
-            manifest.transfer_mode().is_encrypted()
-                && manifest.protection().is_none()
-                && manifest.kind() == Some(crate::file::FileKind::File)
-        }) {
+        let Some(manifest) = manifest.filter(super::files::ordered_payload) else {
+            return Ok(false);
+        };
+        // The first media chunk must pass the ordinary decrypted signature check.
+        // Never let a sparse source establish a later window on an empty log.
+        let needs_prefix = super::media_store::needs_media_prefix(&manifest);
+        if needs_prefix && first.seq <= 1 {
             return Ok(false);
         }
         if node.attachment_consent_status(file)? != Some(ReceiveDecision::Accepted)
@@ -129,6 +131,9 @@ impl GuardedSyncStore<'_> {
             return Ok(false);
         }
         let log = node.log.lock().expect("log lock");
+        if needs_prefix && log.count_and_last_id(&file)?.0 == 0 {
+            return Ok(false);
+        }
         if log
             .version_vector(&file)?
             .keys()
@@ -544,10 +549,19 @@ impl Node {
         &self,
         conversation: &ConversationId,
     ) -> Result<bool, LogError> {
+        self.replica_for_peer(conversation, false)
+    }
+
+    fn replica_for_peer(
+        &self,
+        conversation: &ConversationId,
+        sibling: bool,
+    ) -> Result<bool, LogError> {
         let me = self.user_id();
         let book = self.channels.lock().expect("channels lock not poisoned");
         if book.state(conversation).is_some() {
-            return Ok(book.replica_enabled(*conversation, &me));
+            return Ok((sibling || self.network_assistance().shares_messages())
+                && book.replica_enabled(*conversation, &me));
         }
         drop(book);
         for scope in self.manifest_scopes(*conversation) {
@@ -735,6 +749,16 @@ impl GuardedSyncStore<'_> {
                         .map(|origin| (event.id, origin))
                 })
                 .collect();
+            if !self.node.network_assistance().receive_messages
+                && origins
+                    .values()
+                    .any(|source| source.via == super::reception_effects::ReceivedVia::Member)
+            {
+                self.denied = true;
+                return Some(Err(LogError::AdmissionRejected(
+                    "group member recovery disabled".into(),
+                )));
+            }
             // The proof itself and every committed ancestor have passed both the
             // event-log integrity check and the channel membership projection.
             let guard = self
@@ -1076,7 +1100,9 @@ impl GuardedSyncStore<'_> {
             .privacy
             .generation
             .load(std::sync::atomic::Ordering::SeqCst);
-        let sharing = self.node.shares_replica(conversation)?;
+        let sharing = self
+            .node
+            .replica_for_peer(conversation, self.node.certified_sibling(&self.peer))?;
         let established = self
             .node
             .channels
@@ -1228,7 +1254,11 @@ impl GuardedSyncStore<'_> {
                 allowed
             });
         }
-        if !self.inbound && !self.node.shares_replica(conversation)? {
+        if !self.inbound
+            && !self
+                .node
+                .replica_for_peer(conversation, self.node.certified_sibling(&self.peer))?
+        {
             // Share-off applies to outbound retries and explicit sends too.
             // Own records can advance only across parents the receiver already
             // has, or other eligible own records in this same ordered batch.
@@ -1304,7 +1334,11 @@ impl GuardedSyncStore<'_> {
         conversation: &ConversationId,
         payloads: bool,
     ) -> Result<Vec<Event>, LogError> {
-        if self.inbound && !self.node.shares_replica(conversation)? {
+        if self.inbound
+            && !self
+                .node
+                .replica_for_peer(conversation, self.node.certified_sibling(&self.peer))?
+        {
             return Ok(Vec::new());
         }
         let guard = self
@@ -1792,6 +1826,22 @@ impl SyncStore for GuardedSyncStore<'_> {
                 .lock()
                 .expect("channel membership commit lock")
         });
+        if !node.network_assistance().receive_messages
+            && node
+                .incoming_origin(&self.peer, &event)
+                .is_some_and(|source| source.via == super::reception_effects::ReceivedVia::Member)
+            && node
+                .channels
+                .lock()
+                .expect("channels lock")
+                .state(&event.conversation_id)
+                .is_some()
+        {
+            self.denied = true;
+            return Err(LogError::AdmissionRejected(
+                "group member recovery disabled".into(),
+            ));
+        }
         if let Some(result) = self.stage_uninvited_channel(&event) {
             return result;
         }
@@ -1802,6 +1852,27 @@ impl SyncStore for GuardedSyncStore<'_> {
                 .expect("files lock not poisoned")
                 .contains_file(event.conversation_id)?
         };
+        if known_file
+            && !node.network_assistance().receive_files
+            && node
+                .incoming_origin(&self.peer, &event)
+                .is_some_and(|source| source.via == super::reception_effects::ReceivedVia::Member)
+        {
+            for scope in node.manifest_scopes(event.conversation_id) {
+                if node
+                    .channels
+                    .lock()
+                    .expect("channels lock")
+                    .state(&scope?.parent)
+                    .is_some()
+                {
+                    self.denied = true;
+                    return Err(LogError::AdmissionRejected(
+                        "group attachment recovery disabled".into(),
+                    ));
+                }
+            }
+        }
         let personal_author = (!known_file
             && matches!(event.kind, EventKind::Message | EventKind::FileManifest))
         .then(|| self.node.historical_author(event.author.ed25519_pub()))
@@ -1883,7 +1954,7 @@ impl SyncStore for GuardedSyncStore<'_> {
                 .lock()
                 .expect("files lock not poisoned")
                 .manifest(event.conversation_id)?;
-            if let Some(manifest) = manifest.filter(super::media_store::automatic_inline_image) {
+            if let Some(manifest) = manifest.filter(super::media_store::needs_media_prefix) {
                 let first_chunk = self
                     .node
                     .log
@@ -1895,19 +1966,19 @@ impl SyncStore for GuardedSyncStore<'_> {
                 if first_chunk && (event.seq != 1 || !event.parents.is_empty()) {
                     self.denied = true;
                     return Err(LogError::AdmissionRejected(
-                        "automatic image must start at chunk one".into(),
+                        "inline media must start at chunk one".into(),
                     ));
                 }
                 if event.seq == 1 {
                     let valid = crate::file::open_chunk_for(&manifest, 0, &event.ciphertext)
                         .ok()
                         .is_some_and(|bytes| {
-                            super::media_store::raster_signature_matches(manifest.mime(), &bytes)
+                            super::media_store::media_signature_matches(manifest.mime(), &bytes)
                         });
                     if !valid {
                         self.denied = true;
                         return Err(LogError::AdmissionRejected(
-                            "automatic image has invalid image signature".into(),
+                            "invalid inline media signature".into(),
                         ));
                     }
                 }

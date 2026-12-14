@@ -7,7 +7,7 @@ import { archiveProfile } from "./windows-coverage.mjs";
 const allocationMessage = "The job was not acquired by Runner of type hosted even after multiple attempts";
 const macShards = archiveProfile("macos-remaining").partitions;
 const macShardPattern = macShards.join("|");
-const responsePaths = new Set([".github/workflows/ci.yml"]);
+const responsePaths = new Map([["CI", ".github/workflows/ci.yml"], ["Sanitizers", ".github/workflows/sanitizers.yml"]]);
 const unsuccessful = new Set(["failure", "cancelled", "timed_out", "startup_failure", "action_required"]);
 const positiveId = (id) => Number.isSafeInteger(id) && id > 0;
 const label = (value) =>
@@ -19,17 +19,83 @@ const recoverable = new RegExp(
   `^(macOS remaining archive|macOS remaining tests \\((?:${macShardPattern})\\/${macShards.length}\\)|Linux default tests \\([12]\\/2\\) \\/ execute|Linux ignored acceptance \\/ execute)$`,
 );
 
+const disconnectMessage = "The hosted runner lost communication with the server. Anything in your workflow that terminates the runner process, starves it for CPU/Memory, or blocks its network access can cause this error.";
+const windowsShards = archiveProfile("windows").partitions;
+const windowsTests = windowsShards.map(i => `windows / Windows workspace tests (${i}/${windowsShards.length})`);
+const asanBuild = "Build ASan test archive";
+
+function failedOnlyAt(job, stepName) {
+  if (job.conclusion !== "failure" || !Array.isArray(job.steps)) return false;
+  const errors = job.steps.filter(step => !["success", "skipped"].includes(step.conclusion));
+  return errors.length === 1 && errors[0].conclusion === "failure" && errors[0].name === stepName;
+}
+
+// A provider disconnect can leave one unfinished step. Never treat a completed
+// test failure, a timeout or a log string as a runner interruption.
+function interrupted(job, label, stepName) {
+  if (job.conclusion !== "failure" || !positiveId(job.runner_id) || !job.runner_name ||
+      job.labels?.length !== 1 || job.labels[0] !== label) return false;
+  const index = job.steps.findIndex(step => step.status === "in_progress");
+  return index > 0 && job.steps[index].name === stepName && job.steps[index].conclusion === null &&
+    job.steps.slice(0, index).every(step => step.status === "completed" && ["success", "skipped"].includes(step.conclusion)) &&
+    job.steps.slice(index + 1).every(step => step.status === "pending" && step.conclusion === null);
+}
+
+function recoveryEvidence(run, job, jobs, other) {
+  if (!Array.isArray(job.steps) || !["failure", "cancelled"].includes(job.conclusion)) return;
+  const unallocated = job.runner_id === 0 && job.runner_name === "" && job.steps.length === 0;
+  const unique = (name, conclusion) => {
+    const matches = jobs.filter(item => item.name === name);
+    return matches.length === 1 && matches[0].conclusion === conclusion;
+  };
+  if (!unique(job.name, job.conclusion)) return;
+  if (run.name === "Sanitizers") {
+    // Only the producer can regenerate the entire attempt-bound evidence chain.
+    const shards = jobs.filter(item => item.name.startsWith("ASan core shard "));
+    if (!unique("scope", "success") || job.name !== asanBuild ||
+        shards.length !== 1 || shards[0].name !== "ASan core shard (${{ matrix.shard }}/8)" ||
+        shards[0].conclusion !== "skipped" || other.length !== 1 ||
+        other[0].name !== "ASan + LeakSanitizer (core)" ||
+        !failedOnlyAt(other[0], "Verify every actual shard and complete exact-source union")) return;
+    if (unallocated) return allocationMessage;
+    if (interrupted(job, "ubuntu-latest", "Compile and seal the ASan core archive once")) return disconnectMessage;
+    return;
+  }
+  if (job.name === "macOS native Host") {
+    if (unallocated && unique("scope", "success") && other.length === 1 &&
+        isDependentGuard(job, other[0], jobs)) return allocationMessage;
+    return;
+  }
+  if (job.name === "Linux native archive producer") {
+    // Before archive publication GitHub reports the unexpanded matrix as one
+    // skipped job. Any actual consumer execution excludes producer recovery.
+    const consumers = jobs.filter(item => item.name.startsWith("Linux default tests ") ||
+      item.name.startsWith("Linux ignored acceptance"));
+    if (!unique("scope", "success") || !unique("Shared workspace frontend", "success") ||
+        !unique("Linux static quality checks", "success") || consumers.length !== 2 ||
+        !unique("Linux default tests (${{ matrix.shard }}/2)", "skipped") ||
+        !unique("Linux ignored acceptance", "skipped") ||
+        other.length !== 1 || !unique("checks (ubuntu-latest)", "failure") ||
+        !failedOnlyAt(other[0], "Require every actual Linux lane before collection")) return;
+    if (interrupted(job, "ubuntu-latest", "Produce sealed Linux workspace archive")) return disconnectMessage;
+    return;
+  }
+  if (windowsTests.includes(job.name)) {
+    if (other.length || !unique("windows / Windows workspace build", "success") ||
+        !windowsTests.every(name => name === job.name || unique(name, "success"))) return;
+    if (unallocated) return allocationMessage;
+    if (interrupted(job, "windows-latest", "Run validated serial shard and export partial coverage")) return disconnectMessage;
+    return;
+  }
+  if (unallocated && recoverable.test(job.name) &&
+      (!other.length || (other.length === 1 && isDependentGuard(job, other[0], jobs)))) return allocationMessage;
+}
+
 function isDependentGuard(lost, collector, jobs) {
-  const mac = lost.name.startsWith("macOS remaining");
+  const mac = lost.name.startsWith("macOS ");
   const expectedCollector = mac ? "checks (macos-latest)" : "checks (ubuntu-latest)";
   const guard = `Require every actual ${mac ? "macOS" : "Linux"} lane before collection`;
-  if (collector.name !== expectedCollector || collector.conclusion !== "failure" || !Array.isArray(collector.steps)) return false;
-  const unsuccessfulSteps = collector.steps.filter((step) => !["success", "skipped"].includes(step.conclusion));
-  if (
-    unsuccessfulSteps.length !== 1 ||
-    unsuccessfulSteps[0].name !== guard ||
-    unsuccessfulSteps[0].conclusion !== "failure"
-  ) return false;
+  if (collector.name !== expectedCollector || !failedOnlyAt(collector, guard)) return false;
 
   const siblings = mac
     ? [
@@ -52,7 +118,7 @@ export function inspectPrFailure({ run, repository, server = "https://github.com
   assert.ok(
     run.event === "pull_request" &&
       run.head_repository?.full_name === repository &&
-      responsePaths.has(run.path) &&
+      responsePaths.has(run.name) && responsePaths.get(run.name) === run.path &&
       run.status === "completed" &&
       run.run_attempt === 1 &&
       unsuccessful.has(run.conclusion) &&
@@ -90,19 +156,12 @@ export function inspectPrFailure({ run, repository, server = "https://github.com
     lines.push(`- [${label(job.name)}](${jobUrl}) (${label(job.conclusion)})${links.length ? " — " + links.join(", ") : ""}`);
   }
 
-  const candidates = failed.filter(
-    (job) =>
-      recoverable.test(job.name) &&
-      ["failure", "cancelled"].includes(job.conclusion) &&
-      job.runner_id === 0 &&
-      job.runner_name === "" &&
-      Array.isArray(job.steps) &&
-      job.steps.length === 0,
-  );
-  const job = candidates.length === 1 ? candidates[0] : undefined;
-  const other = failed.filter((item) => item !== job);
+  const candidates = failed.map(job => ({
+    job, expected: recoveryEvidence(run, job, jobs, failed.filter(item => item !== job)),
+  })).filter(candidate => candidate.expected);
   let rerunJob;
-  if (job && (other.length === 0 || (other.length === 1 && isDependentGuard(job, other[0], jobs)))) {
+  if (candidates.length === 1) {
+    const { job, expected } = candidates[0];
     let notes = [];
     try {
       notes = pages(`repos/${repository}/check-runs/${job.id}/annotations`).flat();
@@ -112,15 +171,16 @@ export function inspectPrFailure({ run, repository, server = "https://github.com
     const errors = notes.filter((note) => note.annotation_level === "failure");
     if (
       errors.length === 1 &&
-      errors[0].message === allocationMessage &&
+      errors[0].message === expected &&
+      (expected !== disconnectMessage || (run.conclusion === "failure" && errors[0].path === ".github")) &&
       notes.every((note) => ["failure", "notice"].includes(note.annotation_level))
     ) rerunJob = job.id;
   }
   lines.push(
     "",
     rerunJob
-      ? "GitHub confirmed a hosted runner acquisition failure before execution. Requesting one failed job and its dependents."
-      : "Operator review required. Automatic recovery requires a single eligible acquisition failure and no independent failures.",
+      ? "GitHub reported an isolated hosted runner interruption. Requesting one failed job and its dependents."
+      : "Operator review required. Automatic recovery requires a single eligible runner interruption and no independent failures.",
   );
   return { summary: lines.join("\n") + "\n", rerunJob };
 }

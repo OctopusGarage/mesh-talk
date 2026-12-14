@@ -76,6 +76,8 @@ export async function linuxEvidence({ jobs, run, pr, candidate, url }, read) {
   assert.equal(run.run_attempt, 1, "retried browser candidate");
   const firstPass = (name, step) => assert.equal(requireJob(jobs, name, step).run_attempt, 1);
   firstPass("Playwright UI E2E", `Verified core UI for PR ${pr.number} at ${candidate}`);
+  for (const step of ["Frontend unit tests and coverage", "Seal browser unit line map from this run",
+    "Upload browser unit line map", "Publish frontend coverage"]) firstPass("Frontend unit coverage", step);
   for (let shard = 1; shard <= 4; shard++) {
     const name = `ui-lane-a / Full UI regression (shard ${shard}/4)`;
     for (const step of ["Run UI E2E", "Validate portable evidence from this full-suite shard",
@@ -97,7 +99,46 @@ export async function linuxEvidence({ jobs, run, pr, candidate, url }, read) {
   return { coverage, reportUrl: `${url.split("/attempts/")[0]}/artifacts/${report.id}` };
 }
 
-// Read a single bounded line report into memory. Never extract PR paths or HTML.
+// Browser instrumentation uses the unit line map and can add lines. Require
+// the same files and every unit line, even where neither suite recorded a hit.
+function lineMap(data, browser) {
+  const records = data.split("end_of_record\n");
+  assert.equal(records.pop(), "");
+  assert.ok(records.length && data.includes("\nDA:"), "empty coverage");
+  const files = new Map();
+  for (const record of records) {
+    const [tag, source, ...rows] = record.split("\n");
+    assert.equal(tag, browser ? "TN:browser" : "TN:");
+    assert.match(source, /^SF:src\/(?:[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\/)*[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/);
+    assert.ok(!files.has(source), "duplicate coverage source");
+    const lines = new Set();
+    files.set(source, lines);
+    assert.equal(rows.pop(), "");
+    let hits = 0;
+    const totals = [];
+    for (const row of rows) {
+      if (/^L[FH]:/.test(row)) {
+        totals.push(row);
+        continue;
+      }
+      if (!browser && /^(?:FN(?:DA)?:\d+,[\w.$()-]+|(?:FN|BR)[FH]:\d+|BRDA:\d+,\d+,\d+,(?:-?\d+|-))$/.test(row)) continue;
+      const [, line, count] = assertLine(row, browser);
+      assert.ok(!lines.has(line), "duplicate line");
+      lines.add(line);
+      if (Number(count)) hits++;
+    }
+    assert.deepEqual(totals, [`LF:${lines.size}`, `LH:${hits}`]);
+  }
+  return files;
+}
+
+function assertLine(row, browser) {
+  const match = /^DA:([1-9]\d{0,8}),(\d{1,15})$/.exec(row);
+  assert.ok(match && (!browser || /^[01]$/.test(match[2])), "invalid coverage line");
+  return match;
+}
+
+// Never extract candidate paths, code or HTML on main.
 export function verifiedBrowserCoverage(artifact, zip) {
   assert.ok(zip.length === artifact.size_in_bytes && zip.length <= 8 * 1024 * 1024, "invalid coverage archive size");
   assert.equal(`sha256:${createHash("sha256").update(zip).digest("hex")}`, artifact.digest);
@@ -105,21 +146,17 @@ export function verifiedBrowserCoverage(artifact, zip) {
   try {
     const file = join(directory, "coverage.zip");
     writeFileSync(file, zip);
-    assert.equal(execFileSync("unzip", ["-Z1", file], { encoding: "utf8", maxBuffer: 4096 }), "e2e.lcov\n");
-    const data = execFileSync("unzip", ["-p", file, "e2e.lcov"], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
-    const records = data.split("end_of_record\n");
-    assert.equal(records.pop(), "");
-    assert.ok(records.length > 0 && data.includes("\nDA:"), "empty browser coverage");
-    for (const record of records) {
-      const rows = record.trimEnd().split("\n");
-      assert.equal(rows[0], "TN:browser");
-      assert.match(rows[1], /^SF:src\/(?:[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\/)*[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/);
-      const measured = rows.slice(2, -2);
-      for (const row of measured) assert.match(row, /^DA:[1-9]\d{0,8},[01]$/);
-      assert.equal(rows.at(-2), `LF:${measured.length}`);
-      assert.equal(rows.at(-1), `LH:${measured.filter(row => row.endsWith(",1")).length}`);
+    const entries = execFileSync("unzip", ["-Z1", file], { encoding: "utf8", maxBuffer: 4096 });
+    assert.deepEqual(entries.split("\n").sort(), ["", "e2e.lcov", "lcov.info"]);
+    const read = name => execFileSync("unzip", ["-p", file, name], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+    const browser = read("e2e.lcov"), unit = read("lcov.info");
+    const baseline = lineMap(unit, false), measured = lineMap(browser, true);
+    assert.equal(baseline.size, measured.size);
+    for (const [source, lines] of baseline) {
+      const actual = measured.get(source);
+      assert.ok(actual && [...lines].every(line => actual.has(line)), "incomplete browser line map");
     }
-    return data;
+    return { browser, unit };
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -129,40 +166,24 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { GITHUB_REPOSITORY: repo, PUSH_BEFORE: before, GITHUB_SHA: after, GH_TOKEN, REUSE_MODE, MAIN_CI_REUSE } = process.env;
   const read = githubReader(repo, GH_TOKEN);
   const mode = desktopReuseMode(REUSE_MODE);
-  let linux = "", reportUrl = "", firefox = "", desktop = "", core = "", observedDesktop = "", observedCore = "";
+  let linux = "";
   try {
     const evidence = await desktopEvidence({ repo, before, after, read });
-    observedDesktop = evidence.url;
-    if (mode === "enabled") desktop = evidence.url;
-    if (["", "enabled", "observe"].includes(MAIN_CI_REUSE ?? "")) {
-      try {
-        const source = await firefoxEvidence(evidence, read);
-        if (desktop && MAIN_CI_REUSE !== "observe") firefox = source;
-      } catch (error) {
-        console.log("Fresh Firefox execution:", error.message);
-      }
-      try {
-        const proof = await linuxEvidence(evidence, read);
-        assert.ok(proof.coverage.size_in_bytes <= 8 * 1024 * 1024, "oversized coverage archive");
-        const zip = execFileSync("gh", ["api", `repos/${repo}/actions/artifacts/${proof.coverage.id}/zip`],
-          { timeout: 30000, maxBuffer: 8 * 1024 * 1024 });
-        const data = verifiedBrowserCoverage(proof.coverage, zip);
-        if (desktop && MAIN_CI_REUSE !== "observe") {
-          mkdirSync("target/reused-browser", { recursive: true });
-          writeFileSync("target/reused-browser/e2e.lcov", data);
-          linux = evidence.url;
-          reportUrl = proof.reportUrl;
-        }
-        console.log("Verified Linux Chromium evidence:", evidence.url);
-      } catch (error) {
-        console.log("Fresh Linux Chromium execution:", error.message);
-      }
-      observedCore = await coreEvidence(evidence, read);
-      if (desktop && MAIN_CI_REUSE !== "observe") core = observedCore;
+    const proof = await linuxEvidence(evidence, read);
+    assert.ok(proof.coverage.size_in_bytes <= 8 * 1024 * 1024, "oversized coverage archive");
+    const zip = execFileSync("gh", ["api", `repos/${repo}/actions/artifacts/${proof.coverage.id}/zip`],
+      { timeout: 30000, maxBuffer: 8 * 1024 * 1024 });
+    const data = verifiedBrowserCoverage(proof.coverage, zip);
+    if (mode === "enabled" && ["", "enabled"].includes(MAIN_CI_REUSE ?? "")) {
+      mkdirSync("target/reused-browser", { recursive: true });
+      writeFileSync("target/reused-browser/e2e.lcov", data.browser);
+      writeFileSync("target/reused-browser/lcov.info", data.unit);
+      linux = evidence.url;
     }
+    console.log("Verified frontend unit and browser coverage:", proof.reportUrl);
   } catch (error) {
-    console.log("Fresh execution for unverified UI lanes:", error.message);
+    console.log("Fresh frontend unit and Linux browser execution:", error.message);
   }
-  appendFileSync(process.env.GITHUB_OUTPUT, `source=${desktop}\nlinux_source=${linux}\nreport_url=${reportUrl}\ncore_source=${core}\nfirefox_source=${firefox}\n`);
-  appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Desktop Chromium: ${desktop ? "reused" : "fresh"}, evidence: ${observedDesktop || "unavailable"}. Firefox: ${firefox || "fresh"}. WebKit and packs: ${core ? "reused" : "fresh"}, evidence: ${observedCore || "unavailable"}.\n`);
+  appendFileSync(process.env.GITHUB_OUTPUT, `linux_source=${linux}\n`);
+  appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Frontend coverage candidate: ${linux || "fresh execution"}. Both reports must stage successfully before reuse.\n`);
 }

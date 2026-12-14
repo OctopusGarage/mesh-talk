@@ -449,6 +449,11 @@ cross-network peer remains Online under the bounded tolerance. Shell, group
 counts, member headers and diagnostics consume the same account projection.
 Known names and signed avatars persist independently of these observation leases.
 
+A gateway hint contains a port on the responding office's host. Combine it
+with the authenticated socket IP only when the exact winning endpoint has direct
+route evidence. Another direct address for the same office is insufficient.
+A proxied directory response still contributes ordinary member proofs.
+
 The explicitly negotiated `MTBD4Q`/`MTBD4R` directory extension carries the
 existing self-signed identity proof with the trusted directory's origin expiry.
 It preserves bounded pagination, gateway provenance, policy generation checks,
@@ -729,7 +734,48 @@ This uniformity applies to identity and protocol handling across permitted route
 
 ## 4. Settings and deployment configuration
 
+### Client mailboxes
+
+An ordinary participant can accept a versioned mailbox frame as the first
+request on an authenticated session. Its discovery announcement stays unchanged.
+Require a live LAN route and physical subnet admission (or loopback) and pin
+the helper identity. A directory entry alone grants no access. Reject unknown
+frames, unsuitable routes and ineligible identities without a cleartext fallback.
+
+The recipient registers an Ed25519 grant binding sender, recipient, helper,
+pairwise mailbox and expiration. A sender checks this grant before offering a
+relay-specific opaque envelope. Approved volunteers can see device IDs, mailbox
+identifiers, sizes and timing. Their profile database holds isolated grants and
+ciphertext, outside replicated history. They have no permission to rebroadcast.
+The sender retains ordinary delivery work. Successful office custody takes
+priority over fallback to the selected volunteer. A recipient can only fetch
+and acknowledge its own queue. Verify the inner signature, scope, author and
+current policy before normal admission. An acknowledgement deletes the body
+and retains a bounded duplicate marker. It cannot stand in for a signed receipt.
+
+Limit this path to direct message and receipt events. Linked-device sync,
+attachment manifests and chunks, group distribution, real-time forwarding,
+cross-site routing and federation require separate authorization. See
+[resource limits](performance-requirements.md#device-assistance-settings).
+
 ### Client and channel switches
+
+The optional [declared sharing filter](settings.md#declared-group-sharing)
+uses the authenticated requester's latest accepted ChannelReplica event in
+the attachment's group. Only an explicit positive value qualifies. Apply the
+filter to cached body export, including verified range fetches. Preserve
+inventory, original-author delivery and linked-device access. A local network
+pause does not publish a group preference. No discovery or wire format changes
+are needed.
+
+The [network assistance settings](settings.md#network-preferences-and-effective-behavior)
+are local restrictions on top of group permissions. Apply them before startup
+and when settings change. Revalidate group history projections when sharing
+changes. Check cached bodies separately from the message announcing the file.
+A member supplying another author's data is a distinct source from the author,
+a certified sibling or an authorized post office. Removing call assistance
+retires member grants and hosted forwarding while preserving own publication.
+The desktop switch does not configure a headless post office.
 
 Settings apply per client device. Shared account identity does not silently apply one device's visibility or relay choices to another.
 
@@ -868,6 +914,30 @@ sequenceDiagram
 Directory freshness and mailbox retention are independent. Removing a public listing does not delete every retained encrypted copy or revoke an existing private contact. Federation preserves origin presence expiry and mailbox arrival age; forwarding must not reset retention clocks.
 
 There are two wrapper scopes. Legacy opaque copies bind the device pair and a particular relay. V3 opaque copies use a relay-independent mailbox identity and can reconcile across trusted relays. Public directory/federation participation is gated; an old relay-specific copy does not become globally available merely because a different relay is selected.
+
+#### Relay route diagnostics
+
+Connection → Peers distinguishes the directory target from the last authenticated
+reply. A fallback can win even on a reused session. Accepted member introductions
+refer to the responding socket. A nested proxy announcement supplies no dialable
+host. Only its bounded office label may appear in details for one directory lease.
+It confers no relay eligibility, presence, delivery or federation membership.
+
+The existing scheduler retains one outcome per current relay identity, including
+consecutive query failures, remaining backoff and the previous successful reply.
+An invalid reply, unsupported protocol and unavailability are distinct outcomes.
+A directory failure does not prove that every route failed. A successful reply
+does not establish mailbox custody. Changing directory policy or network
+invalidates observations. The desktop reads these local details on demand via
+the existing diagnostics snapshot, outside support exports and persistent logs.
+
+At most eight roster routes per office contribute candidate type, last
+authentication age and measured cost where available. The ranking input follows
+the authenticated dial winner while a matching candidate and timing exist,
+otherwise the roster address. Its cost includes timing uncertainty and penalties.
+Recipient-specific forwarding distance and preferences still apply separately.
+Discovery hops describe a live introduction only. They cannot reconstruct
+an actual message path. No background scan, extra timer or new packet is needed.
 
 ### C. Relay preference, failover and partitions
 
@@ -1281,7 +1351,12 @@ without waiting for repair. Silent relay data loss is discovered by the fixed
 five-minute fallback, rather than a ten-second full reconciliation cycle.
 A signed file decision wakes delivery on commit. The sender checks a parked
 consent hold once per file-change generation and retries a query-only peer after
-30 seconds. No hold retains a socket, payload or
+30 seconds. A PlainTcp offer can reach the peer before it opens the manifest.
+If the signed query returns no control and the fallback first records Pending
+for that active destination, allow one recheck after 500 ms on the existing
+delivery loop. Subsequent Pending replies, signed decisions and legacy reconnects
+keep the normal interval. Only Accepted permits payload transfer.
+No hold retains a socket, payload or
 permission grant, renews itself on observation, or confirms recipient delivery.
 
 Private and group file sends can deposit recipient-encrypted chunk wrappers in
@@ -1765,9 +1840,32 @@ the source's previous key before further transmission. An eight-device room
 retains all seven remote voices. The native endpoints keep no packet history.
 See [site configuration](post-office-federation.md#distribute-conference-audio-at-a-site).
 
-The call store owns non-trickle SDP preparation. It sends an offer or answer only
-after native ICE gathering completes with a usable local candidate. The existing
-twenty-second call timer also bounds outgoing preparation after media capture;
+Shared-route meetings require `group-voice-3` at both endpoints. Version 2
+carried the audio key inside the signaling envelope. Its static recipient key
+cannot protect archived envelopes against later device-key compromise.
+In version 3 each listener creates a non-extractable P-256 ECDH private key
+on joining and advertises its public point in authenticated demand. For each
+publication and listener the speaker generates a one-use P-256 ECDH pair.
+WebCrypto derives an AES-256-KW key with HKDF-SHA-256 using the UTF-8 salt
+`mesh-talk/group-voice-3/track-key` and UTF-8 JSON of the ordered track scope,
+listener device ID, sender and receiver exchange points and signing point.
+The scope is the existing JSON string of group, meeting and publisher-prefixed
+stream ID. A grant carries the sender point, wrapped AES key and signing point.
+Route repair may reuse this grant with a different ticket. No raw-key fallback
+is allowed. Compatible WebRTC meetings retain `group-voice-1`.
+
+One publication prepares at most seven wraps outside the frame loop. Dropping
+a listener invalidates outstanding work before another publication can start.
+Closing releases the listener key reference. This protects recorded media
+against later disclosure of a long-term identity key alone. It cannot revoke
+an already received key, protect an actively compromised endpoint, or provide
+automatic recovery while an attacker controls the authenticated identity.
+
+The call store owns non-trickle SDP preparation. Direct calls normally wait
+for native ICE completion and a usable local candidate. With a configured TURN
+service, an offer or answer can also use a gathered relay candidate after four
+seconds, as group voice does. A host candidate alone cannot end gathering early.
+The existing twenty-second call timer bounds preparation after media capture;
 the first authenticated ringing receipt and the selected answer each start a
 new bounded phase, so transit latency does not consume the entire answering or
 media setup window. Repeated receipts cannot extend a phase. Hangup,
@@ -3841,6 +3939,15 @@ sync channels, and successful final file custody proofs return their fully
 consumed channel to the pool. Production inbound and
 outbound sockets use `TCP_NODELAY` and best-effort TCP keepalive; application
 deadlines remain authoritative for liveness.
+
+Outbound TCP admission queues incoming mailbox drains and encrypted downloads
+that fit one storage batch separately from other dials. Only the head of each
+FIFO waits on the shared socket permits. The two-second capacity deadline
+includes queueing. The turn ends on admission, cancellation or timeout, while
+the socket retains both permits for its full lifetime. Neither queue reserves
+capacity while idle. The throttled timeout total includes a receive subtotal.
+Local capacity failures leave relay health unchanged and the operation's
+existing retry schedule remains responsible for progress.
 
 Authentication admission is separate from reusable sessions. Concurrent fresh
 handshakes for the same full peer identity, canonical candidate endpoint and

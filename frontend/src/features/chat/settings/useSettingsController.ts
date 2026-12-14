@@ -73,12 +73,17 @@ export function useSettingsController(open: boolean) {
     };
     setValues(next);
     const store = useSettings.getState();
+    store.installLocal(next);
     store.setChatLayout(readChatLayout(next));
     store.setScreenshotShortcuts(
       next.screenshot_shortcuts ?? { ...DEFAULT_SCREENSHOT_SHORTCUTS },
     );
     store.setPrivacy(privacyFromSettings(next));
-    store.setCallsEnabled(next.calls_enabled);
+    store.setCallsEnabled(
+      next.calls_enabled,
+      next.voice_relay ?? "off",
+      next.assistance,
+    );
     store.setNotificationsEnabled(next.notifications);
     store.setRingtone(asRingtoneId(next.ringtone));
   }, []);
@@ -207,9 +212,34 @@ export function useSettingsController(open: boolean) {
             readChatLayout({ ...store.chatLayout, ...patch }),
           );
         }
-        // Presets are normalized by the backend; never duplicate that policy in each page.
+        if (
+          (patch.assistance || patch.voice_relay) &&
+          lease.current() &&
+          store.owner === lease.owner
+        ) {
+          store.setCallsEnabled(
+            store.callsEnabled,
+            patch.voice_relay ?? store.voiceRelay,
+            patch.assistance ?? store.assistance,
+          );
+        }
+        // The dialog may close while a save is pending. Keep the active chat's
+        // presentation policy in step with acknowledged writes in that case too.
+        const localEdit =
+          patch.retention_days !== undefined ||
+          patch.retention_seconds !== undefined ||
+          patch.message_sound !== undefined ||
+          patch.message_tone !== undefined;
+        const publish = (value: AppSettings) => {
+          if (localEdit && lease.current() && store.owner === lease.owner)
+            store.installLocal(value);
+        };
+        if (settings) publish({ ...settings, ...patch });
+        // The host owns the durable cutoff when extending a window.
         try {
-          return await readWithDeadline(() => settingsApi.get());
+          const current = await readWithDeadline(() => settingsApi.get());
+          publish(current);
+          return current;
         } catch (error) {
           throw new SavedRefreshError(errorMessage(error));
         }

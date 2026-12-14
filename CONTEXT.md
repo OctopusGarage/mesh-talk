@@ -95,6 +95,18 @@ _Avoid_: channel membership, device certificate, session token.
 
 ## Conversations and history
 
+**Temporary chat**:
+An independently invited account group with a lifetime fixed by its creator.
+An authorized message may extend an inactivity deadline up to the chosen
+maximum. An explicit end by the owner is final.
+See [temporary chats](docs/help/topics/channels.md#temporary-chats).
+
+**Unlimited recall**:
+A conversation policy that lets authors recall their own marked messages beyond
+two minutes. Both accounts must agree in a private chat. Each account shares its
+decision across linked devices. The group owner decides
+in a group. Stopping the policy affects future sends. Message expiry still applies.
+
 **Personal conversation removal**:
 An account-private decision to remove a chat, optionally erasing its history on
 certified linked devices. Durable deletion floors prevent stale private replay;
@@ -197,6 +209,20 @@ backups reuse a key acknowledged once and retained in encrypted local-user stora
 older archives still need their original keys. Restore retains account identity
 but creates a new device identity. See [backup and recovery](docs/backup-recovery.md).
 _Avoid_: device clone, device revocation, live synchronization.
+
+## Mesh Drive
+
+**Personal space** holds an account's files and folders on one device.
+A **drive grant** lets a contact account or the current members of an account
+group read a selected file through that publisher until expiry or revocation.
+
+**Group file** is a retained copy hosted by a consenting group member.
+It remains independent of the uploader’s personal file and any other host.
+
+**Office publication** is an operator-selected file available to enrolled
+reader devices. An **office replica** is ciphertext stored for the original
+device. Its receipt records storage at a point in time. The publisher
+retains the catalog and keys. See [Mesh Drive](docs/mesh-drive.md).
 
 ## Networking and availability
 

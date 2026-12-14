@@ -106,6 +106,11 @@ TEST_PACKAGE=mesh-talk-core TEST_FILTER=node::account_sync` selects Rust unit
 - From `frontend/`: `npm run format` (Prettier) + `npm run lint` (ESLint flat config).
 - Write documentation and reusable prompts in English unless a specific exception is needed.
 - Reference `specifications/development_conventions.md` for naming nuances.
+- For desktop menus and popovers with radio or checkbox options, keep rows
+  flat. Never put a focus ring around the whole label or its explanatory text.
+  Show selection on the control and keep keyboard focus visible there. Verify
+  opening, pointer selection and arrow-key navigation using the
+  [focus regression rule](docs/ai-coding-reliability.md#desktop-choice-rows).
 
 ## Domain Language
 
@@ -204,6 +209,9 @@ Identify local development builds explicitly before replacing an installed relea
   frontend private metadata is versionless and Tauri inherits Cargo. Never broadly replace
   matching dependency, fixture, history, wire or schema versions. Keep source builds `BASE-dev`,
   Nightlies `BASE-nightly.RUN.ATTEMPT`, official tagged builds `BASE`, and standard SemVer ordering.
+- For release copy, follow the [editor prompt](docs/evals/prompts/release-notes.md)
+  and [preview checks](docs/evals/README.md#release-notes). Keep version-specific
+  copy in `CHANGELOG.md` and shared presentation in `.github/release-notes.md`.
 - Version/changelog preparation and next-development-target changes use reviewed PRs. Ordinary main
   pushes must not create automatic release proposals or commit-derived product notes. Stable publication
   remains explicit through the existing verified tagged-release workflow; no direct main push,

@@ -9,9 +9,11 @@ const mocks = vi.hoisted(() => ({
   update: vi.fn(),
   autostartEnabled: vi.fn(),
   setAutostart: vi.fn(),
+  installLocal: vi.fn(),
   setChatLayout: vi.fn(),
   setPrivacy: vi.fn(),
   setCallsEnabled: vi.fn(),
+  callsEnabled: true,
   setNotificationsEnabled: vi.fn(),
   setRingtone: vi.fn(),
   setScreenshotShortcuts: vi.fn(),
@@ -186,7 +188,7 @@ it("keeps acknowledged settings until the write and canonical readback finish", 
     confirm_sensitive_copy: true,
     clipboard_clear_seconds: 30,
   });
-  expect(mocks.setCallsEnabled).toHaveBeenCalledWith(true);
+  expect(mocks.setCallsEnabled).toHaveBeenCalledWith(true, "off", undefined);
   expect(mocks.setRingtone).toHaveBeenCalledWith("digital");
 });
 
@@ -386,5 +388,28 @@ it("publishes the saved layout even if its canonical readback fails", async () =
     chat_message_spacing: "comfortable",
     chat_text_size: "standard",
   });
+  expect(controller.loadError?.kind).toBe("refresh");
+});
+
+it("applies saved forwarding permissions immediately even when refresh fails", async () => {
+  await render();
+  const assistance = {
+    enabled: false,
+    messages: true,
+    files: true,
+    metered_files: false,
+    receive_messages: true,
+    receive_files: true,
+    receive_calls: true,
+  };
+  mocks.get.mockRejectedValueOnce(new Error("refresh failed"));
+  await act(async () => {
+    await controller.update({ assistance, voice_relay: "auto" }, "assistance");
+  });
+  expect(mocks.setCallsEnabled).toHaveBeenCalledWith(
+    expect.any(Boolean),
+    "auto",
+    assistance,
+  );
   expect(controller.loadError?.kind).toBe("refresh");
 });

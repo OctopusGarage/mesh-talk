@@ -76,6 +76,7 @@ export interface HistoryItem {
   wall_clock: number;
   reply_to: string | null;
   file: HistoryFileInfo | null; // present when this line is a file/media message
+  unlimited_recall?: boolean;
   recalled: boolean; // true when recalled → render a placeholder, no content
   recalled_text: string | null; // our own recalled text, for "re-edit" (null otherwise)
   sticker: string | null; // animated-sticker id when this message is a sticker
@@ -108,6 +109,7 @@ export interface ChannelMemberInfo {
   account_id?: string | null;
   pending?: boolean;
   replica_enabled?: boolean;
+  replica_declared?: boolean;
   /** Local device observation only; remote members do not disclose network cost. */
   file_sharing?: {
     network_cost: "unknown" | "unrestricted" | "restricted";
@@ -269,7 +271,19 @@ export interface ChannelRecovery {
   phase: "waiting_for_peer" | "catching_up" | "peer_checked";
   checked_at?: number | null;
 }
+export type TemporaryChat =
+  | { mode: "idle"; duration_ms: number; max_lifetime_ms?: number }
+  | { mode: "duration"; duration_ms: number }
+  | { mode: "until"; at_ms: number };
+export interface TemporaryChatInfo {
+  created_at_ms: number;
+  idle_ms: number | null;
+  hard_deadline_ms: number | null;
+  expires_at_ms: number;
+}
+
 export interface ChannelInfo {
+  temporary?: TemporaryChatInfo | null;
   account_access?: AccountGroupAccessInfo | null;
   /** Historical local membership belonging to an account other than the active one. */
   previous_account?: string | null;
@@ -326,7 +340,31 @@ export interface SearchHitInfo {
 
 // --- Diagnostics / discovery (src-tauri/src/chat_commands.rs) ---
 
+export interface RelayDiagnostics {
+  routes: {
+    endpoint: string;
+    gateway: boolean;
+    cost_basis: boolean;
+    cost_ms: number | null;
+    authenticated_secs: number | null;
+  }[];
+  directory: {
+    requested: string;
+    age_secs: number;
+    failure: "invalid" | "unsupported" | "unavailable" | null;
+    failures: number;
+    retry_secs: number;
+    reply_endpoint: string | null;
+    reply_age_secs: number | null;
+    ignored_gateway: string | null;
+  } | null;
+  delivery_backoff: boolean;
+}
+
 export interface DiagPeerInfo {
+  relay?: RelayDiagnostics;
+  via_office?: boolean;
+  origin_hops?: number | null;
   user_id: string;
   name: string;
   ip: string;
@@ -399,6 +437,18 @@ export type PresenceMap = Record<string, PresenceInfo>;
 
 import type { ChatLayout } from "./chatLayout";
 
+export type VoiceRelay = "off" | "auto" | "always";
+
+export interface NetworkAssistance {
+  enabled: boolean;
+  messages: boolean;
+  files: boolean;
+  metered_files: boolean;
+  sharers_only?: boolean;
+  receive_messages: boolean;
+  receive_files: boolean;
+  receive_calls: boolean;
+}
 export interface AppSettings extends Partial<ChatLayout> {
   /** Account-owned device preferences; never synchronized to linked devices. */
   screenshot_shortcuts?: import("./screenshotShortcuts").ScreenshotShortcuts;
@@ -416,8 +466,23 @@ export interface AppSettings extends Partial<ChatLayout> {
   last_user: string | null;
   /** Keep chat history for at most this many days (0 = forever); older messages are erased. */
   retention_days: number;
+  retention_seconds?: number;
+  hidden_through_ms?: number;
+  conversation_expiry?: Record<string, number>;
+  message_sound?: boolean;
+  message_tone?: string;
   /** Voice/video calls (experimental, 1:1, LAN-only). Default off; opt-in via Settings. */
   calls_enabled: boolean;
+  voice_relay?: VoiceRelay;
+  assistance?: NetworkAssistance;
+  peer_mailbox?: {
+    helper: string;
+    send: boolean;
+    receive: boolean;
+    correspondents: string[];
+    host: boolean;
+    clients: string[];
+  };
   /** Use an available LAN post-office relay for offline delivery. */
   post_office_enabled: boolean;
   post_office_send_enabled: boolean;
@@ -524,6 +589,7 @@ export interface FavoriteInfo {
 // --- Tauri events (src-tauri/src/events.rs) ---
 
 export interface DmReceivedEvent {
+  authored_at?: number;
   received_via?: ReceivedVia;
   protection?: MessageProtection | null;
   /** Logical account message ID, matching history; legacy hosts may omit it. */
@@ -618,7 +684,7 @@ export interface OutgoingFileStatus {
   done: number;
   total: number;
   delivered: boolean;
-  consent?: "pending" | "accepted" | "declined";
+  consent?: "pending" | "accepted" | "declined" | "mixed";
 }
 
 export interface GroupAttachmentReceiptPage {
@@ -631,6 +697,7 @@ export interface GroupAttachmentReceiptPage {
 }
 
 export interface FileStatus {
+  receive_space_shortfall?: number;
   transfer_mode?: AttachmentPayloadMode;
   short_custody_deadline_ms?: number;
   short_custody_elapsed?: boolean;
@@ -651,6 +718,7 @@ export interface FileStatus {
 
 export interface AttachmentReceivePolicy {
   global_auto: boolean;
+  video_auto: boolean;
   contact_auto: boolean | null;
 }
 
@@ -699,6 +767,7 @@ export interface PresenceDelta {
 
 /** Existing pending download metadata; candidates confer no delivery authority. */
 export interface PendingStickerSource {
+  checksum?: string;
   file_conv: string;
   name: string;
   mime: string;

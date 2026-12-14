@@ -353,3 +353,48 @@ it("bounds self-wakes while retaining late demand for sparse repair", async () =
   expect(mocks.pending).toHaveBeenCalledTimes(3);
   expect(mocks.register).toHaveBeenCalledTimes(3);
 });
+
+it("supplies a personal image across pack aliases only on a verified checksum demand", async () => {
+  const { personal } = await import("./personalStickers");
+  const { digest } = await import("./marketplace");
+  mocks.state.packs = [];
+  const lib = personal()!;
+  const hash = await digest(new Uint8Array([1, 2, 3]));
+  const name = encodeStickerMediaName("pack:other:cat", "👋", "png", "Wave");
+  const row = {
+    name,
+    mime: "image/png",
+    hash,
+    size: 3,
+    rank: 1,
+    recent: null,
+    version: null,
+    pending: false,
+  };
+  const read = vi.spyOn(lib, "read").mockResolvedValue({
+    id: "pack:other:cat",
+    url: "data:image/png;base64,AQID",
+    emoji: "👋",
+  });
+  vi.spyOn(lib, "snapshot").mockReturnValue({
+    revision: 1,
+    catalog: { rows: [row], selected: null },
+  });
+  mocks.pending.mockResolvedValue({
+    items: [
+      { ...demand(), checksum: "a".repeat(64) },
+      { ...demand(2), checksum: hash },
+    ],
+    next_cursor: null,
+  });
+  stop = startInstalledStickerSources("owner");
+  await settle();
+  expect(read).toHaveBeenCalledExactlyOnceWith(row);
+  expect(mocks.register).toHaveBeenCalledExactlyOnceWith(
+    "owner",
+    "account",
+    demand(2).name,
+    [1, 2, 3],
+  );
+  expect(mocks.state.readPack).not.toHaveBeenCalled();
+});

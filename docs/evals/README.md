@@ -92,6 +92,46 @@ and source judgments do not prove native OS menu interaction or focus behavior.
 AI_EVAL_COMMAND='<non-interactive model command>' node scripts/ai-eval.mjs --suite docs/evals/tray-menu-ai-eval-suite.json --report target/ai-eval/tray-menu-report.json
 ```
 
+## Release notes
+
+Use the [editor prompt](prompts/release-notes.md) for new changelog entries.
+Run the [release copy suite](release-notes-ai-eval-suite.json) after changing
+the template, rendering logic or reviewed notes. From the repository root,
+with `AI_EVAL_COMMAND` configured as described above, run
+
+```sh
+node --test scripts/diagnostics/release-notes.test.mjs &&
+  node scripts/release/preview-notes.mjs &&
+  node scripts/ai-eval.mjs --suite docs/evals/release-notes-ai-eval-suite.json --report target/release-copy/report.json
+```
+
+If the current target has no curated entry yet, use
+`node scripts/release/preview-notes.mjs --historical VERSION` for the preview step,
+choosing a numeric version present in the changelog. This replays older prose
+without enforcing modern heading conventions. It cannot qualify the next release.
+Only score fresh outputs from a successful preview. Compare `stable.md`,
+`nightly.md` and `nightly-empty.md` with `changes.md` under `target/release-copy/`.
+Inspect the Markdown on narrow and wide layouts before publication. Simulated
+IDs, source review and model scores cannot verify binaries or hosted behavior.
+The [publication guide](../updates.md#release-page-format) owns approval.
+
+### Desktop update summaries
+
+When the release template, changelog rules or About panel changes, run the
+[desktop summary suite](update-notes-ai-eval-suite.json) with the same evaluator.
+
+```sh
+node scripts/ai-eval.mjs --suite docs/evals/update-notes-ai-eval-suite.json --report target/ai-eval/update-notes/review.json
+```
+
+The model checks the host extraction, compatibility, compact reading flow and
+editorial rules. Also run `cargo test -p mesh-talk --lib updates::notes`,
+`node --test scripts/diagnostics/release-notes.test.mjs` and, from `frontend/`,
+`npm test -- src/features/chat/UpdatePanel.test.ts` and
+`npx playwright test e2e/update-flow.spec.ts`. Review the first three changes
+and any required action at a compact window size. Verify the empty Nightly
+path keeps access to the release page. A copy review cannot certify an installer.
+
 ## One-to-one calls
 
 The [personal calls suite](personal-calls-ai-eval-suite.json) reviews bounded
@@ -116,6 +156,17 @@ evidence.
 
 ```bash
 AI_EVAL_COMMAND='<non-interactive model command>' node scripts/ai-eval.mjs --suite docs/evals/attachment-transfer-ai-eval-suite.json --report target/ai-eval/attachment-transfer-report.json
+```
+
+For Mac photo selection, run the source review above with `--case MT-ATTACH-008`.
+From the repository root on macOS, run the hidden AppKit fixture separately.
+Set `MT_PICKER_SNAPSHOTS=1` on the executable for synthetic light and dark
+captures under `tmp/`. Review them with the [UI rubric](prompts/ui-ux-review.md).
+
+```bash
+mkdir -p tmp
+xcrun clang -fobjc-arc -fblocks -Wno-deprecated-declarations src-tauri/macos/MediaPickerTests.m -framework Cocoa -framework AVFoundation -framework Photos -framework PhotosUI -framework ImageIO -o tmp/picker-tests
+tmp/picker-tests
 ```
 
 ## Group reception

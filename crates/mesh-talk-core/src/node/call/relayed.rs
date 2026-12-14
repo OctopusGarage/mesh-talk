@@ -94,6 +94,8 @@ fn open(
 #[derive(Default)]
 pub(in crate::node) struct RelayCallClient {
     pub(super) conference: super::conference::Entries,
+    pub(super) member_media_auto: bool,
+    pub(super) member_media_off: bool,
     pub(super) media: HashMap<super::member_media::PathKey, super::member_media::MediaPath>,
     offices: HashMap<SocketAddr, (PublicIdentity, Instant, u64)>,
     receive_since_ms: u64,
@@ -112,11 +114,11 @@ impl RelayScope {
         match (scope.protocol, scope.group, scope.kind) {
             (None, None, "offer" | "answer" | "bye" | "ringing") => Some(Self::Personal),
             (
-                Some("group-voice-1" | "group-voice-2"),
+                Some("group-voice-1" | DISTRIBUTED_VOICE),
                 Some(group),
                 "announce" | "join" | "ready" | "route" | "introduce" | "assist" | "mapped" | "via"
                 | "track" | "repair" | "roster" | "offer" | "answer" | "leave" | "end",
-            ) if (scope.kind != "track" || scope.protocol == Some("group-voice-2"))
+            ) if (scope.kind != "track" || scope.protocol == Some(DISTRIBUTED_VOICE))
                 && scope
                     .meeting
                     .is_some_and(|meeting| !meeting.is_empty() && meeting.len() <= 128) =>
@@ -149,8 +151,8 @@ fn meeting_negotiation(group: ConversationId, meeting: &str, payload: &[u8]) -> 
         && meeting.len() <= 128
         && payload.len() <= 32768
         && serde_json::from_slice::<CallScope<'_>>(payload).is_ok_and(|s| {
-            matches!(s.protocol, Some("group-voice-1" | "group-voice-2"))
-                && (s.kind != "track" || s.protocol == Some("group-voice-2"))
+            matches!(s.protocol, Some("group-voice-1" | DISTRIBUTED_VOICE))
+                && (s.kind != "track" || s.protocol == Some(DISTRIBUTED_VOICE))
                 && s.group == Some(hex::encode(group.as_bytes()).as_str())
                 && s.meeting == Some(meeting)
                 && matches!(
@@ -571,6 +573,23 @@ impl Node {
 mod tests {
     use super::*;
     use crate::identity::account::Account;
+
+    #[test]
+    fn distributed_track_requires_wrapped_key_protocol_on_both_routes() {
+        let group = ConversationId::new([3; 32]);
+        for (version, allowed) in [(1, false), (2, false), (3, true), (4, false)] {
+            let payload = serde_json::to_vec(&serde_json::json!({
+                "protocol": format!("group-voice-{version}"),
+                "group": hex::encode(group.as_bytes()), "meeting": "room", "kind": "track",
+            }))
+            .unwrap();
+            assert_eq!(
+                matches!(RelayScope::parse(&payload), Some(RelayScope::Group(id)) if id == group),
+                allowed
+            );
+            assert_eq!(meeting_negotiation(group, "room", &payload), allowed);
+        }
+    }
 
     #[test]
     fn sealed_call_binds_both_device_keys_scope_and_lifetime() {

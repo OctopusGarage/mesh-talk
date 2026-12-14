@@ -172,3 +172,53 @@ it("shares one wake across chat expiry, contact expiry and trailing sender repai
     vi.useRealTimers();
   }
 });
+
+it("uses the shared deadline for empty temporary chats, reschedules activity and returns to idle", async () => {
+  vi.useFakeTimers();
+  const now = Date.now();
+  const info = {
+    created_at_ms: now,
+    idle_ms: 60000,
+    hard_deadline_ms: null,
+    expires_at_ms: now + 60000,
+  };
+  const channels = [
+    {
+      channel_id: "temp",
+      name: "Temp",
+      owner: "alice",
+      member_count: 2,
+      temporary: info,
+    },
+  ];
+  const expire = vi.fn(() => {
+    channels.length = 0;
+  });
+  const chat = startChatExpiry({
+    get: () => ({
+      channels,
+      messages: {},
+      intents: {},
+      ledger: {},
+      incomingFiles: [],
+      expiryNow: now,
+      searchTarget: null,
+    }),
+    current: () => true,
+    expire,
+  });
+  try {
+    expect(vi.getTimerCount()).toBe(1);
+    await vi.advanceTimersByTimeAsync(30000);
+    info.expires_at_ms += 30000;
+    chat.schedule();
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(expire).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(expire).toHaveBeenCalledExactlyOnceWith(now + 90000);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    chat.stop();
+    vi.useRealTimers();
+  }
+});

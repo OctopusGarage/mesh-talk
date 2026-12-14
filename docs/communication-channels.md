@@ -5,10 +5,73 @@ Start with the audience and the evidence the caller needs to return success.
 Mesh Talk's public Node operations express these choices today. In Rust and on
 the wire, `channel` also names a group conversation. Preserve that existing meaning.
 
+## Temporary chats
+
+Temporary channels reserve the eight-byte MTTEMP01 ID prefix with 24 random
+bytes. The signed genesis uses MTCT1 followed by two big-endian u64 values
+(inactivity interval and absolute ceiling in milliseconds, zero for absent)
+and the membership snapshot. Older readers cannot decode this invitation.
+Only authorized message and file manifest headers in the channel projection
+advance the persisted deadline. An owner dissolution closes it permanently.
+Offline convergence depends on delivery of those events and device clocks.
+
+The renderer shares the chat deadline scheduler. Native expiry repair selects
+up to eight due dirty conversations by index per turn and reuses the local
+erasure path with conversation-scoped header pages. The small policy row
+survives cleanup for replay. Total work still depends on the selected chats'
+history sizes. No new idle task or periodic network traffic is required.
+
+## Recall agreements
+
+Each private agreement belongs to a pair of accounts. MTRP2 transports a
+bounded account-signed decision inside an encrypted device event. The proposer
+automatically confirms a matching acceptance. Cancellation invalidates the
+proposal, even if a delayed acceptance arrives. A stop closes the interval at
+its earliest signed end. Devices compare signed wall times, so clock skew near
+a transition can affect eligibility. An offline peer learns of a stop on sync.
+
+Certified siblings exchange the signed decisions in the mandatory account
+directory, independently of message history. These records disclose the two
+account IDs, proposal and decision times to those devices, without chat bodies.
+Older clients cannot establish this agreement. Ignore experimental MTRP1
+acceptances because they lack account signatures and confirmation. The local
+publication queue survives interrupted fanout and retries on peer reconciliation.
+
+A text ID combines the account grant prefix and a random suffix. File offers
+reference a signed event for the same grant on the destination route. A new
+device can create that reference without another consent prompt. The reference
+alone cannot authorize recall. Group controls use the owner-authorized metadata
+index and a signed parent on sends. The enabled flag is public group policy
+metadata. On-demand reads use exact grant lookups and the active conversation
+uses existing desktop invalidations. No policy heartbeat or history rewrite
+is needed. Local durable acceptance cannot prove remote application. See
+[Unlimited recall](help/topics/delivery.md#unlimited-recall).
+
+## Choose by delivery requirements
+
+A recorded voice message and a live call can carry the same voice. The
+recording must arrive intact, even after a disconnect. Live audio has a
+playback deadline. Recovering a call means hearing the current speaker again.
+
+| What travels | Current path | Evidence that matters |
+| --- | --- | --- |
+| Durable chat message or attachment offer | Private or group event delivery | Local acceptance gives a message ID. Recipient delivery needs separate evidence. |
+| Attachment bytes, including ordinary chat images, voice recordings and video files | [Resumable chunks](attachment-transfer.md#payload-modes) over authenticated TCP connections, encrypted by default, with optional post-office custody | The receiver verifies the complete object. An offer, custody receipt and local export each prove a different step. |
+| Call invitation and negotiation | Short-lived device signals over direct Noise or a live forwarding route | A ringing acknowledgement proves the invitation reached a device. Expired invitations cannot ring on reconnect. |
+| Live audio or video | WebRTC for direct calls and compatible group voice. [Shared-route group voice](help/topics/calls.md#group-voice-meetings) distributes encrypted per-speaker tracks over UDP. | Check advancing received audio samples or decoded video frames independently of signaling and connection state. |
+
+Peer identity and discovery can serve several paths. Each path still checks
+its own authorization, reachability and recovery rules. For example, a
+[call whiteboard](help/topics/calls.md#sketch-together-on-a-whiteboard) exchanges
+edits over a WebRTC data channel. Sending the sketch as a PNG starts ordinary
+attachment delivery. See the [roadmap](roadmap.md#calls-and-file-transfers-on-shared-networks)
+for work on bandwidth contention.
+
 ## Choose an existing entry point
 
 | Feature intent | Entry point or owner | What the caller can rely on |
 | --- | --- | --- |
+| Read a public, personal or group share, an office publication or an encrypted replica | [Mesh Drive](mesh-drive.md), `drive_browse_scope`, `drive_download` and `drive_replica` | Direct authenticated requests check the publisher's access policy. A verified download commits a new local file. A replica receipt only records acceptance by one office. Sending an independent copy uses attachment admission. |
 | Send a durable message to another account | [DM admission](../crates/mesh-talk-core/src/node/dm.rs), `enqueue_to_account` or the applicable authorized/protected variant | One logical message ID after durable acceptance. Delivery tracks eligible devices separately. Use this for ordinary person-to-person chat even when several devices are online. |
 | React to or recall an account message | [Account reactions](../crates/mesh-talk-core/src/node/reactions.rs) and [recalls](../crates/mesh-talk-core/src/node/recall.rs) | The feature validates the target and commits its local effect. Network attempts follow successful authorization. See the compatibility behavior below. |
 | Publish a message to a group | [Group admission](../crates/mesh-talk-core/src/node/channels.rs), `enqueue_channel_message_reply_expiring_if` | Admission uses current group authority. The group delivery owner handles distribution and recovery. |
@@ -17,7 +80,7 @@ the wire, `channel` also names a group conversation. Preserve that existing mean
 | Synchronize my devices | [Account sync](../crates/mesh-talk-core/src/node/account_sync.rs) and [account documents](../crates/mesh-talk-core/src/node/account_documents) | The category owner defines portable state, merge/deletion behavior and policy. For example, a supported account preference uses `set_account_preference`. An authorized sibling receives only enabled data. |
 | Publish my avatar, introduction or display name to eligible known devices | [Account profile edits](../crates/mesh-talk-core/src/node/account_profile_io.rs), `save_account_profile_if`, or [avatar publication](../crates/mesh-talk-core/src/node/profile_io.rs), `set_avatar_if` | A signed profile revision establishes authorship. Publication selects eligible peer devices, excluding post offices as readers. A newly discovered eligible peer can receive the retained revision. |
 | Offer an attachment or retrieve its bytes | [Files](../crates/mesh-talk-core/src/node/files.rs), `enqueue_file_to_account` or `enqueue_file_channel_progress_expiring_if`, and [consent](../crates/mesh-talk-core/src/node/file_consent.rs) | A durable offer has a message identity. See [attachment transfer](attachment-transfer.md#duplicate-work-and-completion) for availability, permission, custody, device completion and save evidence. |
-| Signal an active call or share live media | [Call signaling](../crates/mesh-talk-core/src/node/call.rs), `send_call_signal_if`, and the [media contract](network-design-reference.md#f-calls-live-signaling-and-separate-media) | Signaling targets a live device over direct Noise or short-lived office forwarding. The device acknowledges ringing. WebRTC verifies the media path independently. Expired offers are discarded. |
+| Signal an active call or share live media | [Call signaling](../crates/mesh-talk-core/src/node/call.rs), `send_call_signal_if`, and the [media contract](network-design-reference.md#f-calls-live-signaling-and-separate-media) | Signaling targets a live device over direct Noise or short-lived office forwarding. The device acknowledges ringing. Verify the negotiated media path independently. Expired offers are discarded. |
 
 Desktop commands that await an immediate delivery attempt can use
 `send_to_account_if` and `send_sticker_to_account_expiring_if`. Pass the host
@@ -112,3 +175,40 @@ Exercise offline topology changes with the ignored `post_office_offline` and
 [browser media test](../frontend/e2e/call-media.spec.ts) alongside the
 authenticated signaling loopback. The browser harness substitutes signaling
 and supplies generated media devices.
+
+## Nearby posts
+
+An author account owns each post ID. A device can publish offline and choose
+off, physical LAN, or all policy-eligible reachable networks for its own
+serving scope. Previous opt-ins retain LAN scope. An enabled authorized
+sibling with history synchronization can receive signed originals and media,
+edit them, and serve its copy under its own scope. Concurrent edits retain
+their parent-linked versions for explicit resolution. Withdrawal dominates
+an independently edited live branch. Only author replicas serve posts.
+
+Use the existing discovery roster, direct authenticated TCP sessions and
+per-frame disclosure checks. Routed discovery and fresh publicly authenticated
+endpoints can qualify for extended scope. Directory or custody evidence alone
+does not authorize a read. The actual socket, network generation, account
+binding, privacy controls and sharing scope must still agree. V1 readers use
+their original probe and bounded exchanges. V2 readers negotiate the newer
+status, content and invalidation operations. Manual refresh remains available.
+
+Opening the board projects the encrypted local database and requests summary
+pages (32 per author) plus conditional status for known posts. A body request
+addresses one version and digest. Markdown can include two managed JPEG
+images of up to 192 KiB each, fetched in verified 16 KiB chunks. Readers
+publish a new complete offline copy only after verifying its bytes.
+The optional title is the first paragraph of the signed text (a top-level
+heading in Markdown). List and saved views derive readable summaries from
+the existing bounded signed preview, including older posts with incomplete
+image references. Browsing the index does not request image bytes.
+Rendering untrusted posts does not load external images or execute HTML.
+
+The ordinary reader cache is bounded to 2,048 entries and 16 MiB per local
+account with 30-day access expiry. Users can clear it. Saved posts have a
+separate lifetime and retain the last complete revision, including after
+author withdrawal. Missing content is reported as pending. Reachability
+changes and one-shot author invalidations trigger conditional checks. No
+per-post timer or reader-to-reader forwarding is required. Up to 256 saves
+are retained per local account. The managed image store has a 96 MiB cap.

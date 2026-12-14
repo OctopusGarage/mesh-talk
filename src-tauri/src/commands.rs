@@ -61,6 +61,8 @@ pub enum CommandError {
     AuthenticationRequired(String),
     #[serde(rename = "authorization")]
     Authorization(String),
+    #[serde(rename = "storage-full")]
+    StorageFull(String),
     #[serde(rename = "io")]
     Io(String),
     #[serde(rename = "not-started")]
@@ -115,6 +117,7 @@ impl std::fmt::Display for CommandError {
             | CommandError::Auth(msg)
             | CommandError::AuthenticationRequired(msg)
             | CommandError::Authorization(msg)
+            | CommandError::StorageFull(msg)
             | CommandError::Io(msg)
             | CommandError::NotStarted(msg)
             | CommandError::InvalidInput(msg)
@@ -184,6 +187,11 @@ impl From<mesh_talk_core::node::NodeError> for CommandError {
             }
 
             // Appending the event locally failed: I/O vs at-rest crypto vs everything else.
+            NodeError::Log(LogError::Io(error))
+                if error.kind() == std::io::ErrorKind::StorageFull =>
+            {
+                CommandError::StorageFull(msg)
+            }
             NodeError::Log(LogError::Io(_)) | NodeError::Log(LogError::CorruptFile(_)) => {
                 CommandError::Io(msg)
             }
@@ -1341,7 +1349,7 @@ mod tests {
         };
         assert_eq!(
             policy(),
-            serde_json::json!({ "global_auto": false, "contact_auto": null })
+            serde_json::json!({ "global_auto": false, "video_auto": true, "contact_auto": null })
         );
         assert_eq!(
             invoke_auth(
@@ -1385,6 +1393,14 @@ mod tests {
             serde_json::json!({ "auto": true }),
         )
         .unwrap();
+        assert_eq!(policy()["global_auto"], true);
+        invoke_auth(
+            &fixture.webview,
+            "set_attachment_global_auto",
+            serde_json::json!({ "auto": false, "video": true }),
+        )
+        .unwrap();
+        assert_eq!(policy()["video_auto"], false);
         assert_eq!(policy()["global_auto"], true);
         invoke_auth(
             &fixture.webview,
@@ -3224,6 +3240,7 @@ mod tests {
                 CommandError::Authorization("denied".into()),
                 "authorization",
             ),
+            (CommandError::StorageFull("full".into()), "storage-full"),
             (CommandError::Io("io".into()), "io"),
             (CommandError::NotStarted("ns".into()), "not-started"),
             (CommandError::InvalidInput("bad".into()), "invalid-input"),

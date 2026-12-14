@@ -1,4 +1,37 @@
 fn main() {
+    #[cfg(target_os = "macos")]
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rerun-if-changed=macos/MediaPicker.m");
+        let mut picker = cc::Build::new();
+        picker
+            .file("macos/MediaPicker.m")
+            .flag("-fobjc-arc")
+            .flag("-fblocks")
+            .compile("mesh_media_picker");
+        // Clang lowers @available to compiler-rt calls. Rust drives the final
+        // executable link with -nodefaultlibs, so supply the matching archive.
+        let runtime = picker
+            .get_compiler()
+            .to_command()
+            .arg("--print-file-name=libclang_rt.osx.a")
+            .output()
+            .expect("query macOS Clang runtime");
+        assert!(
+            runtime.status.success(),
+            "could not locate the Clang runtime"
+        );
+        let path = std::str::from_utf8(&runtime.stdout).unwrap().trim();
+        assert!(
+            std::path::Path::new(path).is_file(),
+            "missing Clang runtime: {path}"
+        );
+        println!("cargo:rustc-link-arg={path}");
+        for framework in ["Photos", "ImageIO", "AVFoundation"] {
+            println!("cargo:rustc-link-lib=framework={framework}");
+        }
+        // PhotosUI is optional on older deployment targets.
+        println!("cargo:rustc-link-arg=-Wl,-weak_framework,PhotosUI");
+    }
     println!("cargo:rerun-if-env-changed=MESH_TALK_GOOGLE_CLIENT_ID");
     println!("cargo:rerun-if-env-changed=MESH_TALK_GOOGLE_CLIENT_SECRET");
     // Tauri warns whenever this legacy variable is present, even on non-Windows

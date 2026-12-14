@@ -50,11 +50,11 @@ visible again. This also works for files, videos and stickers.
 
 ## Control network visibility
 
-**Invisible mode** is under **Settings → Network & delivery**, together with **Reply permissions**. Invisible mode suppresses public announcements; authorized contacts and existing groups have separate admission rules. It does not provide IP anonymity.
+**Invisible mode** is under **Settings → Discovery & connections**, together with **Reply permissions**. Invisible mode suppresses public announcements; authorized contacts and existing groups have separate admission rules. It does not provide IP anonymity.
 
 ## Restrict private messages, calls and files to approved contacts
 
-In **Settings → Network & delivery**, enable **Approved contacts only** to restrict unsolicited personal messages, calls and file invitations. You can manually allow an account; starting a direct conversation also grants reply permission. A local account block overrides those permissions, including for devices verified as belonging to the blocked account. Rejected attempts do not create contact requests. Your existing history stays available. These settings apply on this device; joined groups and certified linked devices have separate access rules.
+In **Settings → Discovery & connections**, enable **Approved contacts only** to restrict unsolicited personal messages, calls and file invitations. You can manually allow an account; starting a direct conversation also grants reply permission. A local account block overrides those permissions, including for devices verified as belonging to the blocked account. Rejected attempts do not create contact requests. Your existing history stays available. These settings apply on this device; joined groups and certified linked devices have separate access rules.
 
 ## Hide or delete a contact
 

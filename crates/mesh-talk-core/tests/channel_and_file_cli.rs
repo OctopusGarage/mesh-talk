@@ -215,6 +215,13 @@ fn two_cli_nodes_transfer_a_file() {
     // Alpha sends the file to Bravo by user_id prefix.
     alpha.send(&format!("/sendfile {} {}", &bravo_uid[..8], src.display()));
 
+    alpha
+        .wait_for(
+            |line| line == format!("file queued for {bravo_uid}"),
+            Duration::from_secs(20),
+        )
+        .expect("local acceptance before Bravo consents must not claim delivery");
+
     let offer = bravo
         .wait_for(
             |line| line.starts_with(&format!("file offer from {alpha_uid}:")),

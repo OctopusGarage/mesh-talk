@@ -1,7 +1,11 @@
 import { expect, it } from "vitest";
 import i18n from "@/lib/i18n";
 import type { AccountInfo, ChannelInfo } from "@/lib/types";
-import { conversationList, sidebarPeopleCounts } from "./conversationList";
+import {
+  conversationList,
+  groupContacts,
+  sidebarPeopleCounts,
+} from "./conversationList";
 
 const account = (id: string): AccountInfo => ({
   account_id: id,
@@ -224,3 +228,105 @@ it.each([
     });
   },
 );
+
+it("keeps recent chats through ten minutes and folds never-chatted contacts immediately offline", () => {
+  const accounts = [
+    "new",
+    "recent",
+    "exact",
+    "older",
+    "unknown",
+    "online",
+    "recovering",
+  ].map((id) => ({
+    ...account(id),
+    contact_expires_at_ms: ["new", "online", "recovering"].includes(id)
+      ? 123456
+      : null,
+  }));
+  const { accountRows } = conversationList(
+    accounts,
+    [],
+    {},
+    i18n.getFixedT("en"),
+  );
+  const { visible, folded } = groupContacts(accountRows, {
+    new: { online: false, last_seen_secs: 1 },
+    recent: { online: false, last_seen_secs: 599 },
+    exact: { online: false, last_seen_secs: 600 },
+    older: { online: false, last_seen_secs: 601 },
+    online: { online: true, last_seen_secs: 0 },
+    recovering: {
+      online: false,
+      last_seen_secs: 10,
+      reconnect_expires_in_secs: 3,
+    },
+  });
+  expect(visible.map((row) => row.id)).toEqual([
+    "online",
+    "recovering",
+    "recent",
+    "exact",
+    "unknown",
+  ]);
+  expect(folded.map((row) => row.id)).toEqual(["older", "new"]);
+});
+
+it("reserves five slots for the most recently seen offline chats, with stable ties and pins outside the cap", () => {
+  const contacts = [
+    "new2",
+    "old",
+    "six",
+    "pin",
+    "four",
+    "three",
+    "two",
+    "one",
+    "five",
+    "new1",
+    "live",
+  ].map((id) => ({
+    ...account(id),
+    contact_expires_at_ms: id.startsWith("new") ? 123456 : null,
+  }));
+  const { accountRows, pinnedRows } = conversationList(
+    contacts,
+    [],
+    { pin: { pinned: true, custom_alias: null } },
+    i18n.getFixedT("en"),
+    "self",
+  );
+  const presence = Object.fromEntries(
+    contacts.map((a, i) => [
+      a.account_id,
+      {
+        online: a.account_id === "live",
+        last_seen_secs: [2, 700, 60, 0, 40, 30, 20, 10, 40, 1, 0][i],
+      },
+    ]),
+  );
+  const ids = (rows: typeof accountRows) => rows.map((row) => row.id);
+  const collapsed = groupContacts(accountRows, presence);
+  expect(ids(pinnedRows)).toEqual(["pin"]);
+  expect(ids(collapsed.visible)).toEqual([
+    "self",
+    "live",
+    "one",
+    "two",
+    "three",
+    "four",
+    "five",
+  ]);
+  expect(ids(collapsed.folded)).toEqual(["six", "old", "new1", "new2"]);
+  presence.one.online = true;
+  expect(ids(groupContacts(accountRows, presence).visible)).toEqual([
+    "self",
+    "one",
+    "live",
+    "two",
+    "three",
+    "four",
+    "five",
+    "six",
+  ]);
+});

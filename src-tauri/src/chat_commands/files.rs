@@ -73,6 +73,7 @@ pub async fn register_sticker_source(
 
 #[derive(Debug, serde::Serialize)]
 pub struct PendingStickerSource {
+    checksum: String,
     file_conv: String,
     name: String,
     mime: String,
@@ -126,6 +127,7 @@ pub async fn pending_sticker_sources(
                 items: items
                     .into_iter()
                     .map(|media| PendingStickerSource {
+                        checksum: hex::encode(media.v2.checksum),
                         file_conv: hex::encode(media.v2.file_conv.as_bytes()),
                         name: media.v2.name,
                         mime: media.v2.mime,
@@ -154,6 +156,8 @@ pub struct FileStatus {
     group_custody_pending: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     relay_notice: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    receive_space_shortfall: Option<u64>,
 }
 
 #[derive(serde::Serialize)]
@@ -178,6 +182,7 @@ pub async fn group_attachment_receipts(
     file_conv: String,
     manifest: String,
     cursor: Option<String>,
+    direct: Option<bool>,
 ) -> Result<GroupAttachmentReceiptPage, CommandError> {
     use mesh_talk_core::node::ReceiveDecision;
     let admission = RuntimeAdmission::capture(&app, &state, &owner)?;
@@ -200,7 +205,9 @@ pub async fn group_attachment_receipts(
         .detached(move |runtime, admission| {
             Box::pin(async move {
                 let node = runtime.handle();
-                let page = if let Ok(_permit) = QUERIES.try_acquire() {
+                let page = if direct.unwrap_or(false) {
+                    node.private_attachment_receipts(file, manifest, after)?
+                } else if let Ok(_permit) = QUERIES.try_acquire() {
                     node.refresh_group_attachment_receipts(file, manifest, after, || {
                         admission.checked(runtime, || Ok(())).is_ok()
                     })
@@ -247,11 +254,31 @@ pub async fn file_statuses(
         .map(|file_conv| parse_channel_id(&file_conv).map(|id| (file_conv, id)))
         .collect::<Result<Vec<_>, _>>()?;
     let node = state.node_handle().await?;
+    let available = std::cell::OnceCell::new();
     ids.into_iter()
         .map(|(file_conv, id)| {
             let status = node.attachment_card_status(id)?;
             let consent = node.attachment_consent_status(id)?;
+            let receive_space_shortfall = status
+                .as_ref()
+                .filter(|s| {
+                    s.receive_bytes_needed > 0
+                        && matches!(
+                            consent,
+                            Some(
+                                mesh_talk_core::node::ReceiveDecision::Accepted
+                                    | mesh_talk_core::node::ReceiveDecision::Pending
+                            )
+                        )
+                })
+                .and_then(|s| {
+                    available
+                        .get_or_init(|| node.attachment_volume_available().ok())
+                        .and_then(|free| s.receive_bytes_needed.checked_sub(free))
+                        .filter(|bytes| *bytes > 0)
+                });
             Ok(FileStatus {
+                receive_space_shortfall,
                 file_conv,
                 done: status.as_ref().map_or(0, |s| s.progress.done),
                 total: status.as_ref().map_or(0, |s| s.progress.total),
@@ -305,6 +332,7 @@ pub async fn media_migration_warning(
 #[derive(serde::Serialize)]
 pub struct AttachmentReceivePolicy {
     global_auto: bool,
+    video_auto: bool,
     contact_auto: Option<bool>,
 }
 
@@ -316,6 +344,7 @@ pub async fn attachment_receive_policy(
     let node = state.node_handle().await?;
     Ok(AttachmentReceivePolicy {
         global_auto: node.attachment_global_auto()?,
+        video_auto: node.video_auto()?,
         contact_auto: account
             .as_deref()
             .map(|id| node.attachment_contact_auto(id))
@@ -329,14 +358,17 @@ pub async fn set_attachment_global_auto(
     session: tauri::State<'_, AppState>,
     state: tauri::State<'_, NodeState>,
     auto: bool,
+    video: Option<bool>,
 ) -> Result<(), CommandError> {
     let admission = RuntimeAdmission::capture_current(&session, &state)?;
     admission
         .with_runtime(move |runtime| {
-            runtime
-                .handle()
-                .set_attachment_global_auto(auto)
-                .map_err(CommandError::from)
+            if video == Some(true) {
+                runtime.handle().set_video_auto(auto)
+            } else {
+                runtime.handle().set_attachment_global_auto(auto)
+            }
+            .map_err(CommandError::from)
         })
         .await
 }
@@ -530,18 +562,63 @@ pub async fn save_file<R: tauri::Runtime>(
     state: tauri::State<'_, NodeState>,
     file_conv: String,
     dest: String,
+    open_video: Option<bool>,
 ) -> Result<(), CommandError> {
     let admission = RuntimeAdmission::capture_current(&session, &state)?;
+    let revision = session.app_lock().authorization_revision()?;
     let id = parse_channel_id(&file_conv)?;
     let mut prog = crate::events::ProgressThrottle::new(app, file_conv, "save");
-    super::downloads::save_manual_export(
-        admission,
+    let saved = super::downloads::save_manual_export(
+        admission.clone(),
         Attachment(id),
         SelectedFile(std::path::Path::new(&dest)),
         move |p| prog.emit(p.done, p.total),
     )
-    .await
-    .map(|_| ())
+    .await?;
+    if open_video == Some(true) {
+        admission
+            .blocking_at_commit(move |runtime, admission, _| {
+                let path = std::path::Path::new(&saved);
+                validate_video_export(path)?;
+                let url = tauri::Url::from_file_path(path)
+                    .map_err(|_| CommandError::Validation("invalid video path".into()))?;
+                admission.checked_at_lock_revision(runtime, revision, || {
+                    tauri_plugin_opener::open_url(url.as_str(), None::<&str>)
+                        .map_err(|e| CommandError::Service(format!("open video: {e}")))
+                })
+            })
+            .await?;
+    }
+    Ok(())
+}
+
+/// Only dispatch a newly exported regular video with a matching container header.
+fn validate_video_export(path: &std::path::Path) -> Result<(), CommandError> {
+    use std::io::Read;
+    let invalid = || CommandError::Validation("invalid video export".into());
+    if !path.is_absolute() || !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
+        return Err(invalid());
+    }
+    let mut header = [0; 12];
+    std::fs::File::open(path)
+        .and_then(|mut f| f.read_exact(&mut header))
+        .map_err(|_| invalid())?;
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .ok_or_else(invalid)?
+        .to_ascii_lowercase();
+    let valid = match ext.as_str() {
+        "mp4" | "m4v" => &header[4..8] == b"ftyp",
+        "mov" => matches!(
+            &header[4..8],
+            b"ftyp" | b"moov" | b"mdat" | b"wide" | b"free"
+        ),
+        "webm" => header.starts_with(b"\x1a\x45\xdf\xa3"),
+        "ogv" => header.starts_with(b"OggS"),
+        _ => false,
+    };
+    valid.then_some(()).ok_or_else(invalid)
 }
 
 /// Save a received file into a TRUSTED directory, deriving (and sanitizing) the
@@ -749,6 +826,62 @@ pub async fn write_temp_file<R: tauri::Runtime>(
         .await
 }
 
+// Keep camera video binary across the WebView boundary. Large JSON number
+// arrays otherwise dwarf both the recording and the eventual cache file.
+#[tauri::command]
+pub async fn write_camera_video<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    session: tauri::State<'_, AppState>,
+    state: tauri::State<'_, NodeState>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<String, CommandError> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err(CommandError::Validation("Expected video bytes".into()));
+    };
+    let ext = camera_video_extension(bytes)?;
+    let name = request
+        .headers()
+        .get("x-video-name")
+        .and_then(|value| value.to_str().ok())
+        .filter(|name| {
+            name.len() <= 48
+                && name
+                    .strip_prefix("video-")
+                    .and_then(|s| s.split_once('.'))
+                    .is_some_and(|(stamp, suffix)| {
+                        (suffix == ext
+                            || (suffix == "mov"
+                                && ext == "mp4"
+                                && bytes.get(8..12) == Some(b"qt  ")))
+                            && stamp.parse::<u64>().is_ok()
+                    })
+        })
+        .ok_or_else(|| CommandError::Validation("Invalid recording name".into()))?;
+    write_temp_file(
+        app,
+        session,
+        state,
+        bytes.clone(),
+        if name.ends_with(".mov") { "mov" } else { ext }.to_owned(),
+        Some(name.to_owned()),
+    )
+    .await
+}
+
+fn camera_video_extension(bytes: &[u8]) -> Result<&'static str, CommandError> {
+    if bytes.len() <= 48 * 1024 * 1024 {
+        if bytes.get(4..8) == Some(b"ftyp") {
+            return Ok("mp4");
+        }
+        if bytes.starts_with(b"\x1a\x45\xdf\xa3") {
+            return Ok("webm");
+        }
+    }
+    Err(CommandError::Validation(
+        "Invalid or oversized recording".into(),
+    ))
+}
+
 fn write_temp_file_in_cache(
     cache: &std::path::Path,
     bytes: &[u8],
@@ -782,15 +915,29 @@ fn write_temp_file_in_cache(
         std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700))
             .map_err(|e| CommandError::Validation(e.to_string()))?;
     }
-    let dir = root.join(format!("{ts}-{:016x}", rand::random::<u64>()));
-    std::fs::create_dir(&dir).map_err(|e| CommandError::Validation(e.to_string()))?;
+    use std::io::Write;
+    stage_media_file(&root, &basename, ts, |file| file.write_all(bytes))
+        .map_err(|e| CommandError::Validation(e.to_string()))
+}
+
+// The caller cannot clean up a failed IPC write because it never gets a path.
+// Retain this operation's private directory only after the writer succeeds.
+fn stage_media_file(
+    root: &std::path::Path,
+    basename: &str,
+    ts: u128,
+    write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
+) -> std::io::Result<std::path::PathBuf> {
+    let mut builder = tempfile::Builder::new();
+    let prefix = format!("{ts}-");
+    builder.prefix(&prefix);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
-            .map_err(|e| CommandError::Validation(e.to_string()))?;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
     }
-    let path = dir.join(basename);
+    let dir = builder.tempdir_in(root)?;
+    let path = dir.path().join(basename);
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -798,12 +945,8 @@ fn write_temp_file_in_cache(
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
     }
-    use std::io::Write;
-    let mut file = options
-        .open(&path)
-        .map_err(|e| CommandError::Validation(e.to_string()))?;
-    file.write_all(bytes)
-        .map_err(|e| CommandError::Validation(e.to_string()))?;
+    write(&mut options.open(&path)?)?;
+    let _ = dir.keep();
     Ok(path)
 }
 
@@ -811,15 +954,21 @@ pub(crate) fn cleanup_pasted_file<R: tauri::Runtime>(app: &tauri::AppHandle<R>, 
     let Ok(cache) = app.path().app_cache_dir() else {
         return;
     };
+    cleanup_pasted_file_in_cache(&cache, std::path::Path::new(path));
+}
+
+fn cleanup_pasted_file_in_cache(cache: &std::path::Path, source: &std::path::Path) {
     let root = cache.join("pasted");
-    let source = std::path::Path::new(path);
     let Some(parent) = source.parent() else {
         return;
     };
-    if parent.parent() != Some(root.as_path()) {
+    if parent.parent() != Some(root.as_path())
+        || !root.symlink_metadata().is_ok_and(|m| m.is_dir())
+        || !parent.symlink_metadata().is_ok_and(|m| m.is_dir())
+    {
         return;
     }
-    // Only our isolated staging dirs have the timestamp-random name.
+    // Paste and Photos batches use timestamp-random and media-random names.
     if !parent
         .file_name()
         .and_then(|n| n.to_str())
@@ -1444,6 +1593,72 @@ mod tests {
         valid.unwrap();
         assert!(invalid.is_err());
         assert!(oversized.is_err());
+    }
+
+    #[test]
+    fn video_export_requires_matching_extension_and_header() {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, valid) in [
+            ("clip.MP4", true),
+            ("clip.webm", false),
+            ("clip.mp4.desktop", false),
+        ] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, b"0000ftypisom").unwrap();
+            assert_eq!(super::validate_video_export(&path).is_ok(), valid);
+        }
+    }
+
+    #[test]
+    fn camera_video_accepts_only_known_containers() {
+        assert_eq!(camera_video_extension(b"....ftypisom").unwrap(), "mp4");
+        assert_eq!(
+            camera_video_extension(&[0x1a, 0x45, 0xdf, 0xa3]).unwrap(),
+            "webm"
+        );
+        assert!(camera_video_extension(b"").is_err());
+        assert!(camera_video_extension(b"not a recording").is_err());
+    }
+
+    #[test]
+    fn late_media_cleanup_removes_only_unhanded_files_then_the_empty_batch() {
+        let cache = tempfile::tempdir().unwrap();
+        let dir = cache.path().join("pasted/media-session");
+        std::fs::create_dir_all(&dir).unwrap();
+        let photo = dir.join("a.jpg");
+        let video = dir.join("b.mov");
+        std::fs::write(&photo, b"photo").unwrap();
+        std::fs::write(&video, b"video").unwrap();
+        cleanup_pasted_file_in_cache(cache.path(), &photo);
+        assert!(!photo.exists());
+        assert_eq!(std::fs::read(&video).unwrap(), b"video");
+        cleanup_pasted_file_in_cache(cache.path(), &video);
+        assert!(!dir.exists());
+        #[cfg(unix)]
+        {
+            let outside = tempfile::tempdir().unwrap();
+            std::fs::write(outside.path().join("a.jpg"), b"keep").unwrap();
+            std::os::unix::fs::symlink(outside.path(), &dir).unwrap();
+            cleanup_pasted_file_in_cache(cache.path(), &photo);
+            assert!(photo.exists());
+        }
+    }
+
+    #[test]
+    fn failed_media_staging_reclaims_only_its_own_partial_write() {
+        use std::io::Write;
+        let root = tempfile::tempdir().unwrap();
+        let sibling =
+            stage_media_file(root.path(), "photo.jpg", 42, |f| f.write_all(b"keep")).unwrap();
+        let error = stage_media_file(root.path(), "photo.jpg", 42, |f| {
+            f.write_all(b"partial")?;
+            Err(std::io::Error::other("synthetic disk failure"))
+        })
+        .unwrap_err();
+        assert_eq!(error.to_string(), "synthetic disk failure");
+        assert!(stage_media_file(root.path(), "", 42, |_| Ok(())).is_err());
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
+        assert_eq!(std::fs::read(sibling).unwrap(), b"keep");
     }
 
     #[test]

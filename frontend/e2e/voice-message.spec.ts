@@ -1,9 +1,5 @@
 import { expect, test } from "./tauri-mock";
-import {
-  enterChat,
-  openBobDm,
-  revealComposerAttachments,
-} from "./helpers/session";
+import { enterChat, openBobDm } from "./helpers/session";
 
 test("voice recording is released on cancel and sent only after review", async ({
   page,
@@ -42,7 +38,6 @@ test("voice recording is released on cancel and sent only after review", async (
   await enterChat(page);
   await openBobDm(page);
   const openVoice = async () => {
-    await revealComposerAttachments(page);
     await page.getByTestId("composer-voice").click();
   };
   await openVoice();

@@ -82,6 +82,20 @@ impl MembershipReducer {
         self.authority
             .prepare_legacy_members(members.iter(), self.legacy_checks)?;
         let channel_id = self.channel_id;
+        if event.kind == EventKind::MembershipChange
+            && event.parents.is_empty()
+            && crate::node::temporary::marked(channel_id)
+                != event
+                    .ciphertext
+                    .starts_with(crate::channel::model::TEMPORARY_GENESIS)
+        {
+            return Ok(false);
+        }
+        if event.kind == EventKind::ChannelOwnerTransfer
+            && crate::node::temporary::marked(channel_id)
+        {
+            return Ok(false);
+        }
         let Self {
             authority,
             authorized,

@@ -184,6 +184,35 @@ impl AttachmentConsent {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ReceiveClass {
+    Automatic,
+    Video,
+    Attachment,
+}
+
+impl IndexedAttachmentConsent {
+    pub(super) fn resolve(
+        &self,
+        class: ReceiveClass,
+        explicit: Option<bool>,
+        account: &str,
+    ) -> Result<ReceiveDecision, LogError> {
+        use ReceiveDecision::*;
+        Ok(match (class, explicit) {
+            (ReceiveClass::Automatic, _) | (_, Some(true)) => Accepted,
+            (_, Some(false)) => Declined,
+            (ReceiveClass::Video, None)
+                if self.video_auto()? && self.contact_auto(account)? != Some(false) =>
+            {
+                Accepted
+            }
+            (ReceiveClass::Attachment, None) if self.preference(account)? => Accepted,
+            _ => Pending,
+        })
+    }
+}
+
 impl Node {
     pub(in crate::node) fn queue_approved_incomplete_files(&self) {
         let schedule = (|| -> Result<(), LogError> {
@@ -209,7 +238,8 @@ impl Node {
         file: ConversationId,
         event_id: Option<EventId>,
         sender: Option<&PublicIdentity>,
-    ) -> Result<Option<(bool, String, EventId, PublicIdentity)>, crate::eventlog::LogError> {
+    ) -> Result<Option<(ReceiveClass, String, EventId, PublicIdentity)>, crate::eventlog::LogError>
+    {
         self.incoming_offer_with_retained_event(file, event_id, sender, None)
     }
 
@@ -221,7 +251,7 @@ impl Node {
         event_id: Option<EventId>,
         sender: Option<&PublicIdentity>,
         retained: Option<&crate::eventlog::Event>,
-    ) -> Result<Option<(bool, String, EventId, PublicIdentity)>, LogError> {
+    ) -> Result<Option<(ReceiveClass, String, EventId, PublicIdentity)>, LogError> {
         let book = self.files.lock().expect("files lock").clone();
         let Some(manifest) = book.manifest(file)? else {
             return Ok(None);
@@ -292,8 +322,15 @@ impl Node {
                 .is_none_or(|(_, _, previous, _)| id < *previous)
             {
                 selected = Some((
-                    crate::node::media_store::automatic_inline_image(&manifest)
-                        || account == self.account_id(),
+                    if super::media_store::automatic_inline_image(&manifest)
+                        || account == self.account_id()
+                    {
+                        ReceiveClass::Automatic
+                    } else if super::media_store::inline_video(&manifest) {
+                        ReceiveClass::Video
+                    } else {
+                        ReceiveClass::Attachment
+                    },
                     account,
                     id,
                     proof.public(),
@@ -311,15 +348,15 @@ impl Node {
         manifest_event: EventId,
         peer: &PublicIdentity,
     ) -> Result<ReceiveDecision, crate::eventlog::LogError> {
-        let Some((automatic, account, _, _)) =
+        let Some((class, account, _, _)) =
             self.incoming_offer(file, Some(manifest_event), Some(peer))?
         else {
             return Ok(ReceiveDecision::Pending);
         };
-        if automatic {
+        if class == ReceiveClass::Automatic {
             return Ok(ReceiveDecision::Accepted);
         }
-        self.consent_for_file_account(self.equivalent_offer_decision(file)?, &account)
+        self.consent_for_file_account(class, self.equivalent_offer_decision(file)?, &account)
     }
 
     /// Status combines exact decisions across equivalent signed offers. Each
@@ -338,16 +375,16 @@ impl Node {
         let mut pending = false;
         let mut accepted = false;
         for offer in offers {
-            let Some((automatic, account, _, _)) =
+            let Some((class, account, _, _)) =
                 self.incoming_offer(file, Some(offer?.event), None)?
             else {
                 continue;
             };
             found = true;
-            match if automatic {
+            match if class == ReceiveClass::Automatic {
                 ReceiveDecision::Accepted
             } else {
-                self.consent_for_file_account(explicit, &account)?
+                self.consent_for_file_account(class, explicit, &account)?
             } {
                 ReceiveDecision::Pending => pending = true,
                 ReceiveDecision::Accepted => accepted = true,
@@ -375,10 +412,10 @@ impl Node {
             .expect("files lock")
             .offers(Some(file), Some(author));
         for offer in offers {
-            if let Some((automatic, account, _, _)) =
+            if let Some((class, account, _, _)) =
                 self.incoming_offer(file, Some(offer?.event), None)?
-                && (automatic
-                    || self.consent_for_file_account(explicit, &account)?
+                && (class == ReceiveClass::Automatic
+                    || self.consent_for_file_account(class, explicit, &account)?
                         == ReceiveDecision::Accepted)
             {
                 return Ok(true);
@@ -395,24 +432,32 @@ impl Node {
             .expect("consent lock")
             .file_decision(file)
     }
-    pub(in crate::node) fn consent_for_file_account(
+    fn consent_for_file_account(
         &self,
+        class: ReceiveClass,
         explicit: Option<bool>,
         account: &str,
     ) -> Result<ReceiveDecision, LogError> {
-        Ok(match explicit {
-            Some(true) => ReceiveDecision::Accepted,
-            Some(false) => ReceiveDecision::Declined,
-            None if self
-                .attachment_consent
-                .lock()
-                .expect("consent lock")
-                .preference(account)? =>
-            {
-                ReceiveDecision::Accepted
-            }
-            None => ReceiveDecision::Pending,
-        })
+        self.attachment_consent
+            .lock()
+            .expect("consent lock")
+            .resolve(class, explicit, account)
+    }
+
+    pub fn video_auto(&self) -> Result<bool, LogError> {
+        self.attachment_consent
+            .lock()
+            .expect("consent lock")
+            .video_auto()
+    }
+
+    pub fn set_video_auto(&self, auto: bool) -> Result<(), NodeError> {
+        self.attachment_consent
+            .lock()
+            .expect("consent lock")
+            .set_video_auto(auto)?;
+        self.queue_approved_incomplete_files();
+        Ok(())
     }
 
     pub fn decide_attachment(&self, file: ConversationId, accept: bool) -> Result<(), NodeError> {
@@ -423,7 +468,7 @@ impl Node {
             .offers(Some(file), None);
         let mut selected = None;
         for offer in offers {
-            if let Some((false, _, event, _)) =
+            if let Some((ReceiveClass::Attachment | ReceiveClass::Video, _, event, _)) =
                 self.incoming_offer(file, Some(offer?.event), None)?
             {
                 selected = Some(event);
@@ -433,6 +478,15 @@ impl Node {
         let event = selected.ok_or_else(|| {
             NodeError::InvalidInput("attachment does not require approval or is unknown".into())
         })?;
+        if accept {
+            let manifest = self
+                .files
+                .lock()
+                .expect("files lock")
+                .manifest(file)?
+                .ok_or_else(|| NodeError::InvalidInput("attachment no longer available".into()))?;
+            self.check_attachment_space(&manifest)?;
+        }
         // One durable decision covers all identical signed offer events for this file.
         {
             use crate::transport::diagnostics;

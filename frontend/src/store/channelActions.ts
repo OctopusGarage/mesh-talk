@@ -3,6 +3,7 @@ import type {
   AccountGroupControlRequest,
   AccountGroupOperationStatus,
   ChannelInfo,
+  TemporaryChat,
   ChannelMemberInfo,
   ChannelMembersInfo,
   PeerInfo,
@@ -35,7 +36,11 @@ interface ChannelActionContext {
   ): void;
   capture(): { current(): boolean };
   commands: {
-    createChannel(name: string, memberAccountIds: string[]): Promise<string>;
+    createChannel(
+      name: string,
+      memberAccountIds: string[],
+      temporary?: TemporaryChat,
+    ): Promise<string>;
     channelMembers(id: string): Promise<ChannelMembersInfo>;
   };
   submitControl(
@@ -48,7 +53,11 @@ interface ChannelActionContext {
   deleteCommittedHistory?(group: string): void;
 }
 export interface ChannelActions {
-  createChannel(name: string, memberAccountIds: string[]): Promise<boolean>;
+  createChannel(
+    name: string,
+    memberAccountIds: string[],
+    temporary?: TemporaryChat,
+  ): Promise<boolean>;
   addMember(memberId: string): Promise<GroupOperationOutcome>;
   removeMember(memberId: string): Promise<GroupOperationOutcome>;
   removeMemberAccount(accountId: string): Promise<GroupOperationOutcome>;
@@ -234,13 +243,15 @@ export function createChannelActions(
       : Promise.resolve(unavailable());
   }
   return {
-    async createChannel(name, memberAccountIds) {
+    async createChannel(name, memberAccountIds, temporary) {
       const lease = capture();
       if (!lease.current()) return false;
       const request = read().activeRequest + 1;
       lease.set({ activeRequest: request });
       const current = () => lease.current() && read().activeRequest === request;
-      const id = await commands.createChannel(name, memberAccountIds);
+      const id = await (temporary
+        ? commands.createChannel(name, memberAccountIds, temporary)
+        : commands.createChannel(name, memberAccountIds));
       if (!current()) return false;
       await refreshRoster();
       if (!current()) return false;

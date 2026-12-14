@@ -108,13 +108,31 @@ example, discovery TTL and conversation presence need not share a constant just
 because both measure time; session admission and mailbox admission must retain
 their distinct authorization contracts.
 
+### Mac media selection
+
+The shared attachment intake owns the current conversation and handoff.
+`src-tauri/src/mac_media.rs` owns admission, temporary batch directories and
+path validation. `src-tauri/macos/MediaPicker.m` owns AppKit presentation,
+PhotoKit recents, PhotosUI providers and optional conversion. Follow the
+[media acquisition limits](performance-requirements.md#mac-media-selection).
+
 ### Inline media presentation
+
+`ui/features/chat/ProgressiveMedia.tsx` owns the visible, accepted attachment's
+temporary thumbnail or playback reader. The host issues window-bound capabilities
+in `src-tauri/src/chat_commands/playback.rs`. Core checks the offer and selects
+authorized sources in `node/serving/progressive.rs`. These paths cannot advance
+attachment progress. See [partial reads](attachment-transfer.md#preview-an-incomplete-attachment).
 
 `ui/features/chat/MediaPreview.tsx` owns ordinary inline image/video presentation.
 `useImageViewport.ts` owns the image lightbox's zoom, pan, backdrop gestures and
 active resize/wheel listeners. The view uses relative zoom and reset controls.
 `useMediaPreviewSource.ts` owns thumbnail and original read admission, explicit retry,
 and activation fallback. It reuses the object URL lease from `mediaFile.tsx`.
+Video poster generation is optional. Only an explicit open starts the player.
+Keep playback errors tied to the current source, with a fresh player on retry.
+The host may open a just-exported video after an explicit save-and-open action,
+a regular-file and container check, and a session and app-lock recheck.
 Static PNG/JPEG inline views request ephemeral `read_media_preview` binary bytes;
 core derives a PNG within 768 pixels without upscaling and preserves orientation
 and alpha. Encoded input is at most 16 MiB, static dimensions at most 16,777,216
@@ -190,8 +208,13 @@ cannot leave permanent padding. Bounded, session-owned decoded
 geometry supports virtualized remounts. Each retained decode also records its
 last committed display frame: a remount during active scrolling must retain that
 frame, even if decoding has already discovered a different ratio. The same
-64-entry, session-owned URL cache owns both values; scroll settlement publishes
-the decoded ratio without another cache or background task.
+64-entry, session-owned image cache owns both values. Scroll settlement publishes
+the decoded ratio without another cache or background task. Keep the latest
+displayed frame by attachment identity when a thumbnail URL expires. Both the
+row estimate and renderer may reuse that frame for missing dimensions. Only an
+exact live URL can skip preparation. Selected local previews remain URL-scoped.
+An incoming or outgoing history refresh may retain an omitted hint only for the
+same ordinary image event and attachment. Supplied dimensions take precedence.
 The conversation viewport owns reader
 anchor and live-edge correction when a previously unknown image changes height.
 Its existing observer tracks both the scroller and current item list; image load
@@ -216,7 +239,7 @@ lets remounted rows skip the preparation surface. Transfer readiness
 must not swap an ordinary preview from a compact file card to an image row.
 
 Image receipt uses an opaque theme surface and the image presentation of
-`ReceiveProgress.tsx`. Waiting and decode preparation show a photo glyph and a
+`ReceiveProgress.tsx`. Waiting and decode preparation show three dots and a
 low-contrast light sweep. An active app icon pack may supply a bounded 24-unit stroke path, color and duration for its variant. The image wait surface traces that artwork in place of the default sweep and renders it statically under reduced motion. Both surfaces leave progress and terminal states to the transfer owner. The sweep starts after 180 ms, runs twice and settles
 to a static surface. Reduced motion keeps that surface static. A known zero
 remains accessible without a visible percentage. Positive incomplete chunk counts drive a small radial
@@ -228,6 +251,15 @@ remount. Load/error callbacks require current source and session ownership, and
 preview failure belongs to its Blob URL so a replacement can recover. No receive
 speed, stall cause, cancel action or thumbnail is inferred from chunk counts.
 Ordinary file progress and attachment consent retain their existing presentation.
+
+Keep one preparation surface mounted between local read and thumbnail load.
+The dots fade in after 160 ms, pulse in sequence three times and settle. A visible early
+thumbnail stays inside the same frame until the local preview loads, fails
+or leaves view. Completion must not request another early thumbnail.
+The lightbox fades its backdrop on every open. While the original loads, it
+can display the owned thumbnail as a background and delays the animated wait
+mark by 160 ms. Only the original image supplies pixels for full-size actions.
+Reduced motion keeps the wait mark static.
 
 The ordinary-image lightbox owns pointer-anchored wheel zoom (1–8 times the
 window-fit size), double-click zoom, bounded pointer dragging, fit reset and
@@ -912,6 +944,15 @@ for short and virtualized lists. People counting shares one pass over the roster
 deduplicates accounts, excludes self and relays, and retains the intentional
 distinction between network availability and hidden-contact presentation. Public
 contact rows remain withheld until the visibility policy has loaded.
+Group ordinary contacts only after applying visibility and extracting pins.
+The [offline display rule](decisions.md#show-online-contacts-first-in-the-sidebar)
+uses roster history evidence and the existing presence expiry scheduler.
+Collapsed contacts have no mounted rows or navigation positions. The offline
+toggle summarizes their unread counts without changing read state. Expansion
+renders a separate `ConversationSection` immediately below the disclosure,
+with its own virtual scroll target and continuous navigation positions.
+The disclosure stays reachable while scrolling that section. Expansion
+resets with the runtime identity.
 
 Periodic network observations use `useSerialPoll.ts`, shared with other live
 views: no overlapping requests in one subscription and no results applied after
@@ -1014,9 +1055,12 @@ call negotiation and termination. See [device checks](settings.md#microphone-and
   adding another independent save coordinator.
 - `CameraCaptureDialog.tsx` owns camera stream acquisition, still capture and preview
   cleanup. `useAttachmentIntake.ts` owns its conversation/runtime lease and stages
-  confirmed photos through the existing composer queue; only Send submits them.
-  Late camera permission and encoding results cannot outlive their dialog. See
-  [taking a photo](help/topics/send-files.md#take-a-photo).
+  confirmed photos and videos through the existing composer queue. Only Send
+  submits them. The shared voice and video recorder in `attachments/mediaRecording.ts`
+  owns the microphone, deadlines and chunks. It borrows the dialog's camera track.
+  Late permission and encoding results cannot outlive the dialog. The desktop
+  `write_camera_video` command checks the binary container and name before using
+  the existing session temporary file writer. See [recording a video](help/topics/send-files.md#record-a-video).
 - `ConversationView.tsx` delegates picker, drop, paste and screenshot intake to
   `attachments/useAttachmentIntake.ts`. Acquisition owns conversation/runtime
   leases, staging cleanup and source-specific media intent; store intents retain

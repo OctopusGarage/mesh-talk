@@ -262,6 +262,17 @@ impl Node {
                 .ok_or_else(|| {
                     NodeError::Channel("committed account recall proof is reconciling".into())
                 })?;
+            if result.message_event.as_ref().is_some_and(|event| {
+                event.wall_clock.saturating_sub(mark.wall_clock)
+                    > crate::node::recall::RECALL_WINDOW_MS
+            }) && self
+                .group_message_rule(mark.conversation, mark.target)?
+                .is_none()
+            {
+                return Err(NodeError::Channel(
+                    "group recall policy is reconciling".into(),
+                ));
+            }
             // The source already committed the signed public effect. Persist its
             // exact existing tombstone before trimming the requester's intent.
             return self.record_my_recall(mark.conversation, mark.target, mark.wall_clock);

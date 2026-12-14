@@ -175,6 +175,7 @@ test("scrolling away and returning to latest reuses media without changing row h
     });
   await expect(row.getByRole("status")).toBeVisible();
   await waitForLiveEdge();
+  await expect(log).toHaveCSS("overscroll-behavior-y", "none");
   await expect(row).toBeInViewport();
   await releaseImages(page);
   // Decode and layout belong to the same mounted row. The virtualizer can
@@ -379,14 +380,16 @@ for (const video of [false, true]) {
     );
     await releaseImages(page);
     await expect(
-      row.getByTestId(
-        video ? "file-video-unsupported" : "file-image-unsupported",
-      ),
+      row.getByTestId(video ? "file-video" : "file-image-unsupported"),
     ).toBeVisible();
     expect(
       await row.evaluate((element) => element.getBoundingClientRect().height),
     ).toBe(before);
-    await expect(row.getByTestId("media-fallback-save")).toBeEnabled();
+    if (video) {
+      await row.getByTestId("file-video").click();
+      await expect(page.getByTestId("file-video-unsupported")).toBeVisible();
+      await expect(page.getByTestId("media-detail-save")).toBeEnabled();
+    } else await expect(row.getByTestId("media-fallback-save")).toBeEnabled();
   });
 }
 

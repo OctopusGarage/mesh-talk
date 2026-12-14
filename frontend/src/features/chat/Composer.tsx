@@ -1,11 +1,22 @@
+import { useStickerActions } from "./useStickerActions";
+import type { AttachmentTransferMode } from "@/lib/types";
 import { decodeCodeBlock, encodeCodeBlock } from "@/lib/codeBlock";
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { StickerPicker } from "./StickerPicker";
-import { useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useId,
+  useLayoutEffect,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { ComposerImagePreview } from "./ComposerImagePreview";
 import { AnimatePresence, motion } from "framer-motion";
 import { useTranslation } from "react-i18next";
@@ -16,12 +27,16 @@ import {
   CornerUpLeft,
   Paperclip,
   LockOpen,
+  Zap,
+  Lock,
   FolderUp,
   Smile,
   Sticker as StickerIcon,
   Camera,
+  Video,
   Mic,
   ImagePlus,
+  Images,
   Plus,
   Check,
   Timer,
@@ -29,6 +44,7 @@ import {
   Shield,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { isMacOverlay } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import { ease, useMotionOK } from "@/lib/motion";
 import { ReplyPreview } from "./ReplyPreview";
@@ -40,6 +56,9 @@ import {
   AttachmentBatchError,
   removeHandedOffFiles,
 } from "./attachments/attachmentBatch";
+const StickerPicker = lazy(async () => ({
+  default: (await import("./StickerPicker")).StickerPicker,
+}));
 
 const expiryOptions = [
   [null, "composer.keep"],
@@ -141,7 +160,7 @@ export function Composer({
   onProtectionChange,
   onDraftChange,
   onAttach,
-  onAttachPlain,
+  allowPlainTransfer,
   onCamera,
   onVoice,
   onAttachDirectory,
@@ -149,6 +168,8 @@ export function Composer({
   onScreenshot,
   screenshotAvailable = true,
   stagedScreenshot,
+  captureActive = !!stagedScreenshot,
+  onCaptureConsumed,
   placeholder,
   replyTo,
   replyAuthorName,
@@ -158,6 +179,7 @@ export function Composer({
   prefill,
   onSendSticker,
   onImage,
+  onPhotoLibrary,
   expiryDurationMs = null,
   onExpiryDurationChange,
 }: {
@@ -178,9 +200,9 @@ export function Composer({
   onDraftChange?: (text: string) => void;
   onCamera?: () => void;
   onVoice?: () => void;
-  onAttach?: () => void;
-  onAttachPlain?: () => void;
-  onAttachDirectory?: () => void;
+  onAttach?: (mode?: AttachmentTransferMode) => void;
+  allowPlainTransfer?: boolean;
+  onAttachDirectory?: (mode?: AttachmentTransferMode) => void;
   /** Send copied files after the user presses Enter or Send. */
   onPasteFiles?: (files: File[]) => Promise<void>;
   /** Capture and edit a screenshot (hideWindow = hide the app first). */
@@ -188,6 +210,8 @@ export function Composer({
   screenshotAvailable?: boolean;
   /** A confirmed screenshot joins copied files and waits for explicit Send. */
   stagedScreenshot?: File | null;
+  captureActive?: boolean;
+  onCaptureConsumed?: (file: File) => void;
   placeholder: string;
   replyTo?: ChatMessage | null;
   replyAuthorName?: string;
@@ -199,10 +223,15 @@ export function Composer({
    * message). `n` is a bump counter so the same text can be re-applied. */
   prefill?: { text: string; n: number; applyIf?: () => boolean } | null;
   /** Send a bundled sticker (by id, with its emoji fallback) as its own message. */
-  onSendSticker?: (stickerId: string, fallback: string) => void;
+  onSendSticker?: (
+    stickerId: string,
+    fallback: string,
+    saved?: import("@/lib/personalStickers").Saved,
+  ) => void;
   /** Pick + send an image/video via the NATIVE file dialog (reliable in the webview;
    * a JS `<input type=file>` is flaky in WKWebView). Paste/screenshot still use bytes. */
   onImage?: () => void;
+  onPhotoLibrary?: () => void;
   expiryDurationMs?: number | null;
   onExpiryDurationChange?: (durationMs: number | null) => void;
 }) {
@@ -230,7 +259,7 @@ export function Composer({
   const [expiryOpen, setExpiryOpen] = useState(false);
   const [protectionOpen, setProtectionOpen] = useState(false);
   const [screenshotMenuOpen, setScreenshotMenuOpen] = useState(false);
-  const [attachmentsMenuOpen, setAttachmentsMenuOpen] = useState(false);
+  const [mediaMenu, setMediaMenu] = useState<"camera" | "files" | null>(null);
   const [showTools, setShowTools] = useState(false);
   const [pendingSend, setPendingSend] = useState<"text" | "files" | null>(null);
   const queuing = pendingSend === "text";
@@ -274,31 +303,39 @@ export function Composer({
     // Explicit edits invalidate captured policy; transferred-prefix retirement does not.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingFiles]);
-  const lastScreenshot = useRef<File | null>(null);
+  const hasCaptures = useRef(false);
   const screenshotFiles = useRef(new WeakSet<File>());
   useEffect(() => {
-    if (!stagedScreenshot) {
-      if (lastScreenshot.current) {
+    if (!captureActive) {
+      if (hasCaptures.current) {
         const stale = screenshotFiles.current;
         attachmentEditRevision.current++;
         setPendingFiles((files) => files.filter((file) => !stale.has(file)));
         screenshotFiles.current = new WeakSet();
-        lastScreenshot.current = null;
+        hasCaptures.current = false;
       }
       return;
     }
-    if (lastScreenshot.current === stagedScreenshot) return;
-    lastScreenshot.current = stagedScreenshot;
+    if (!stagedScreenshot || screenshotFiles.current.has(stagedScreenshot))
+      return;
+    hasCaptures.current = true;
     screenshotFiles.current.add(stagedScreenshot);
     attachmentEditRevision.current++;
     setPendingFiles((files) => [...files, stagedScreenshot]);
+    onCaptureConsumed?.(stagedScreenshot);
     ref.current?.focus();
-  }, [stagedScreenshot]);
+  }, [captureActive, stagedScreenshot, onCaptureConsumed]);
   const ref = useRef<HTMLTextAreaElement>(null);
   const [expressionTab, setExpressionTab] = useState<
     "emoji" | "stickers" | null
   >(null);
   const [stickerPack, setStickerPack] = useState<string | null>(null);
+  const stickerNotice = useStickerActions(
+    useCallback((id: string) => {
+      setStickerPack(id);
+      setExpressionTab("stickers");
+    }, []),
+  );
   const [panelPointerMotion, setPanelPointerMotion] = useState(false);
   const panelMotion = { pointer: panelPointerMotion, reduced: !motionOK };
 
@@ -553,7 +590,7 @@ export function Composer({
     setExpressionTab(null);
     setShowTools(false);
     setScreenshotMenuOpen(false);
-    setAttachmentsMenuOpen(false);
+    setMediaMenu(null);
 
     setPanelPointerMotion(false);
     if (ref.current) {
@@ -672,6 +709,12 @@ export function Composer({
             >
               {file.type.startsWith("image/") ? (
                 <ComposerImagePreview file={file} />
+              ) : file.type.startsWith("video/") ? (
+                <Video
+                  className="size-4 shrink-0"
+                  aria-hidden="true"
+                  data-testid="composer-pending-video"
+                />
               ) : (
                 <Paperclip className="h-3.5 w-3.5 shrink-0" />
               )}
@@ -698,6 +741,14 @@ export function Composer({
       )}
 
       <div className="group relative mx-auto max-w-[820px]">
+        {stickerNotice && (
+          <div
+            role="status"
+            className="pointer-events-none fixed bottom-24 left-1/2 z-[80] -translate-x-1/2 rounded-lg bg-foreground px-3 py-2 text-sm text-background shadow-lg"
+          >
+            {stickerNotice}
+          </div>
+        )}
         {suggestions.length > 0 && (
           <div
             data-testid="mention-popover"
@@ -818,17 +869,29 @@ export function Composer({
                   </div>
                 </div>
               ) : onSendSticker ? (
-                <StickerPicker
-                  selected={stickerPack}
-                  onSelect={setStickerPack}
-                  disabled={!!protection}
-                  onSend={(id, fallback) => {
-                    onSendSticker(id, fallback);
-                    ref.current?.focus();
-                    setPanelPointerMotion(false);
-                    setExpressionTab(null);
-                  }}
-                />
+                <Suspense
+                  fallback={
+                    <p
+                      role="status"
+                      className="p-3 text-sm text-muted-foreground"
+                    >
+                      {t("common.loading")}
+                    </p>
+                  }
+                >
+                  <StickerPicker
+                    selected={stickerPack}
+                    onSelect={setStickerPack}
+                    disabled={!!protection}
+                    onSend={(id, fallback, saved) => {
+                      if (saved) onSendSticker(id, fallback, saved);
+                      else onSendSticker(id, fallback);
+                      ref.current?.focus();
+                      setPanelPointerMotion(false);
+                      setExpressionTab(null);
+                    }}
+                  />
+                </Suspense>
               ) : null}
             </motion.div>
           )}
@@ -924,106 +987,119 @@ export function Composer({
               </PopoverContent>
             </Popover>
           )}
-          {(onScreenshot ||
-            onAttach ||
-            onAttachPlain ||
-            onImage ||
-            onCamera ||
-            onVoice ||
-            onAttachDirectory) && (
+          {(onImage || onCamera) && (
+            <Popover
+              open={mediaMenu === "camera"}
+              onOpenChange={(open) => setMediaMenu(open ? "camera" : null)}
+            >
+              <PopoverTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  data-testid="composer-camera-menu"
+                  className="h-9 w-9 shrink-0 text-muted-foreground"
+                  title={t("composer.cameraMenu")}
+                  aria-label={t("composer.cameraMenu")}
+                >
+                  <Camera />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent
+                align="start"
+                className="w-64"
+                data-composer-popover=""
+                aria-label={t("composer.cameraMenu")}
+              >
+                {onImage && (
+                  <Button
+                    variant="ghost"
+                    data-testid="composer-image"
+                    className="h-10 w-full justify-start gap-3 px-3"
+                    onClick={() => {
+                      setMediaMenu(null);
+                      onImage();
+                    }}
+                  >
+                    <ImagePlus />
+                    {t(
+                      protection
+                        ? "cameraCapture.choosePhoto"
+                        : "cameraCapture.chooseMedia",
+                    )}
+                  </Button>
+                )}
+                {isMacOverlay() && onPhotoLibrary && (
+                  <Button
+                    variant="ghost"
+                    data-testid="composer-photo-library"
+                    className="h-10 w-full justify-start gap-3 px-3"
+                    onClick={() => {
+                      setMediaMenu(null);
+                      onPhotoLibrary();
+                    }}
+                  >
+                    <Images />
+                    {t("cameraCapture.picker.library")}
+                  </Button>
+                )}
+                {onCamera && (
+                  <Button
+                    variant="ghost"
+                    data-testid="composer-camera"
+                    className="h-10 w-full justify-start gap-3 px-3"
+                    onClick={() => {
+                      setMediaMenu(null);
+                      onCamera();
+                    }}
+                  >
+                    <Camera />
+                    {t("cameraCapture.open")}
+                  </Button>
+                )}
+              </PopoverContent>
+            </Popover>
+          )}
+          {(onScreenshot || onImage || onCamera) && (
             <div
               className="mx-1 h-5 w-px shrink-0 bg-border"
               aria-hidden="true"
             />
           )}
-          {(onAttach ||
-            onAttachPlain ||
-            onImage ||
-            onCamera ||
-            onVoice ||
-            onAttachDirectory) && (
+          {(onAttach || onAttachDirectory) && (
             <Popover
-              open={attachmentsMenuOpen}
-              onOpenChange={setAttachmentsMenuOpen}
+              open={mediaMenu === "files"}
+              onOpenChange={(open) => setMediaMenu(open ? "files" : null)}
             >
               <PopoverTrigger asChild>
                 <Button
                   variant="ghost"
                   size="icon"
                   data-testid="composer-attachments"
-                  className="h-9 w-9 shrink-0 rounded-md text-muted-foreground"
-                  title={t("composer.attach")}
-                  aria-label={t("composer.attach")}
+                  className="h-9 w-9 shrink-0 text-muted-foreground"
+                  title={t("composer.attachments")}
+                  aria-label={t("composer.attachments")}
                 >
-                  <Paperclip className="h-4 w-4" />
+                  <Paperclip />
                 </Button>
               </PopoverTrigger>
               <PopoverContent
                 align="start"
-                className="w-52 p-1.5"
+                className="w-80 max-w-[calc(100vw-1rem)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto"
                 data-composer-popover=""
+                aria-label={t("composer.attachments")}
               >
-                {[
-                  {
-                    action: onImage,
-                    icon: ImagePlus,
-                    label: t("composer.image"),
-                    id: "composer-image",
-                    blocked: false,
-                  },
-                  {
-                    action: onCamera,
-                    icon: Camera,
-                    label: t("cameraCapture.title"),
-                    id: "composer-camera",
-                    blocked: false,
-                  },
-                  {
-                    action: onVoice,
-                    icon: Mic,
-                    label: t("voiceCapture.title"),
-                    id: "composer-voice",
-                    blocked: !!protection,
-                  },
-                  {
-                    action: onAttach,
-                    icon: Paperclip,
-                    label: t("composer.attach"),
-                    id: "composer-attach",
-                    blocked: !!protection,
-                  },
-                  {
-                    action: onAttachPlain,
-                    icon: LockOpen,
-                    label: t("composer.attachPlainFile"),
-                    id: "composer-attach-plain",
-                    blocked: !!protection,
-                  },
-                  {
-                    action: onAttachDirectory,
-                    icon: FolderUp,
-                    label: t("composer.attachDirectory"),
-                    id: "composer-attach-directory",
-                    blocked: !!protection,
-                  },
-                ]
-                  .filter((item) => item.action)
-                  .map(({ action, icon: Icon, label, id, blocked }) => (
-                    <Button
-                      key={id}
-                      variant="ghost"
-                      disabled={blocked}
-                      data-testid={id}
-                      className="h-10 w-full justify-start gap-3 px-3"
-                      onClick={() => {
-                        setAttachmentsMenuOpen(false);
-                        action?.();
-                      }}
-                    >
-                      <Icon className="h-4 w-4 shrink-0" />
-                      {label}
-                    </Button>
-                  ))}
+                <AttachmentChoices
+                  key={String(
+                    mediaMenu === "files" &&
+                      !!allowPlainTransfer &&
+                      !protection,
+                  )}
+                  allowPlain={!!allowPlainTransfer && !protection}
+                  blocked={!!protection}
+                  file={onAttach}
+                  folder={onAttachDirectory}
+                  close={() => setMediaMenu(null)}
+                />
               </PopoverContent>
             </Popover>
           )}
@@ -1243,7 +1319,7 @@ export function Composer({
                 setPanelPointerMotion(false);
                 setExpressionTab(null);
                 setScreenshotMenuOpen(false);
-                setAttachmentsMenuOpen(false);
+                setMediaMenu(null);
               }
               setShowTools((v) => !v);
             }}
@@ -1276,6 +1352,20 @@ export function Composer({
               codeBlock ? "max-h-64 font-mono whitespace-pre" : "max-h-40",
             )}
           />
+          {onVoice && (
+            <Button
+              variant="ghost"
+              size="icon"
+              data-testid="composer-voice"
+              disabled={!!protection}
+              className="h-9 w-9 shrink-0 text-muted-foreground"
+              aria-label={t("voiceCapture.title")}
+              title={t("voiceCapture.title")}
+              onClick={onVoice}
+            >
+              <Mic />
+            </Button>
+          )}
           <Button
             size="icon"
             data-testid="composer-send"
@@ -1319,5 +1409,122 @@ export function Composer({
         )}
       </div>
     </div>
+  );
+}
+
+// This state belongs to one open picker. Dismissal or cancellation must never
+// carry a plaintext choice into a later attachment.
+function AttachmentChoices({
+  allowPlain,
+  blocked,
+  file,
+  folder,
+  close,
+}: {
+  allowPlain: boolean;
+  blocked: boolean;
+  file?: (mode?: AttachmentTransferMode) => void;
+  folder?: (mode?: AttachmentTransferMode) => void;
+  close: () => void;
+}) {
+  const { t } = useTranslation();
+  const [plain, setPlain] = useState(false);
+  const group = useId();
+  return (
+    <>
+      {allowPlain && (
+        <fieldset className="mb-1 border-b pb-1">
+          <legend className="px-3 pt-2 pb-1 text-xs font-medium text-muted-foreground">
+            {t("composer.transferMode")}
+          </legend>
+          {[false, true].map((isPlain) => {
+            const Icon = isPlain ? LockOpen : Lock;
+            const selected = plain === isPlain;
+            return (
+              <label
+                key={String(isPlain)}
+                className="flex cursor-pointer items-start gap-3 rounded-md px-3 py-2 hover:bg-accent/50"
+              >
+                <Icon
+                  aria-hidden="true"
+                  className={cn(
+                    "mt-0.5 size-4 shrink-0",
+                    selected && isPlain && "text-destructive",
+                  )}
+                />
+                <span className="min-w-0 flex-1 text-[13px] font-medium leading-5">
+                  <span className="flex flex-wrap items-baseline gap-x-2">
+                    {t(isPlain ? "files.plaintextMode" : "files.encryptedMode")}
+                    <span
+                      title={
+                        isPlain ? t("composer.plainSpeedDetail") : undefined
+                      }
+                      className="inline-flex items-center gap-1 text-xs font-normal text-muted-foreground"
+                    >
+                      {isPlain && (
+                        <Zap aria-hidden="true" className="size-3 shrink-0" />
+                      )}
+                      {t(
+                        isPlain
+                          ? "composer.plainSpeed"
+                          : "composer.recommendedMode",
+                      )}
+                    </span>
+                  </span>
+                  <span className="mt-0.5 block text-xs font-normal leading-4 text-muted-foreground">
+                    {t(
+                      isPlain ? "composer.plainHint" : "composer.encryptedHint",
+                    )}
+                  </span>
+                </span>
+                <input
+                  type="radio"
+                  name={group}
+                  checked={selected}
+                  onChange={() => setPlain(isPlain)}
+                  data-testid={
+                    isPlain ? "composer-mode-plain" : "composer-mode-encrypted"
+                  }
+                  className="mt-1 size-3.5 shrink-0 accent-signal focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                />
+              </label>
+            );
+          })}
+        </fieldset>
+      )}
+      {[
+        {
+          action: file,
+          icon: Paperclip,
+          label: t("composer.attach"),
+          id: "composer-attach",
+        },
+        {
+          action: folder,
+          icon: FolderUp,
+          label: t("composer.attachDirectory"),
+          id: "composer-attach-directory",
+        },
+      ].map(
+        ({ action, icon: Icon, label, id }) =>
+          action && (
+            <Button
+              key={id}
+              variant="ghost"
+              disabled={blocked}
+              data-testid={id}
+              className="h-10 w-full justify-start gap-3 px-3"
+              onClick={() => {
+                close();
+                if (allowPlain && plain) action("plainTcp");
+                else action();
+              }}
+            >
+              <Icon />
+              {label}
+            </Button>
+          ),
+      )}
+    </>
   );
 }

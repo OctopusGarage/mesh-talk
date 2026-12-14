@@ -22,6 +22,10 @@ use tokio::net::TcpStream;
 
 const CALL_MAGIC: &[u8] = b"MTCS1";
 
+// Shared-route meetings require listener-bound audio keys. Never negotiate
+// the earlier raw-key protocol, even through a member-carried envelope.
+const DISTRIBUTED_VOICE: &str = "group-voice-3";
+
 #[derive(Deserialize)]
 struct CallScope<'a> {
     kind: &'a str,
@@ -237,7 +241,7 @@ impl Node {
             return false;
         };
         let mut id = [0; 32];
-        matches!(scope.protocol, Some("group-voice-1" | "group-voice-2"))
+        matches!(scope.protocol, Some("group-voice-1" | DISTRIBUTED_VOICE))
             && scope
                 .group
                 .is_some_and(|group| hex::decode_to_slice(group, &mut id).is_ok())

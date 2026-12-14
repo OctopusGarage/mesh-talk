@@ -81,7 +81,12 @@ impl Node {
         if self.cached_peer_snapshot_async().await.is_err() {
             log::warn!("verified discovery cache update failed");
         }
-        let peers = self.post_office_drain_peers();
+        let (peers, pending) = self.post_office_drain_peers();
+        // A partial scope cannot establish quietness. Drain current peers now
+        // and let the existing drain deadline revisit missing authority.
+        if pending {
+            watch = None;
+        }
         if peers.is_empty() {
             self.observe_mailbox_work(work::RECEIVE_DRAIN_EMPTY, None);
             return Completion::Drain {
@@ -92,7 +97,7 @@ impl Node {
         }
         let mut retry_watch = None;
         let mut legacy_channel = None;
-        if watch.is_none() && try_watch {
+        if !pending && watch.is_none() && try_watch {
             if let Some(scopes) = self.receive_watch_scopes(po, &peers) {
                 let observed = tokio::time::timeout(
                     super::super::delivery_runtime::RELAY_EXCHANGE_TIMEOUT,
@@ -102,7 +107,8 @@ impl Node {
                             // Explicit legacy support stays on this authenticated
                             // connection. Transfer actual capacity before using it
                             // as an ordinary sequential exchange; no second dial.
-                            channel.retain_connection_permits(self.sessions.outbound().await?);
+                            channel
+                                .retain_connection_permits(self.sessions.receive_outbound().await?);
                             return Ok((None, Some(channel)));
                         }
                         let tokens =

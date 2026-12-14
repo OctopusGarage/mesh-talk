@@ -19,7 +19,11 @@ const loaders: Record<SettingsCategory, () => Promise<Page>> = {
     ),
   notifications: () =>
     import("./NotificationSettings").then((m) => m.NotificationSettings),
-  connection: () => import("./NetworkSettings").then((m) => m.NetworkSettings),
+  connection: () =>
+    import("./NetworkSettings").then((m) => m.DiscoverySettings),
+  delivery: () => import("./NetworkSettings").then((m) => m.DeliverySettings),
+  assistance: () =>
+    import("./NetworkSettings").then((m) => m.AssistanceSettings),
   privacy: () => import("./SecuritySettings").then((m) => m.SecuritySettings),
   integrations: () =>
     import("./LocalAgentSettings").then((m) => m.LocalAgentSettings),

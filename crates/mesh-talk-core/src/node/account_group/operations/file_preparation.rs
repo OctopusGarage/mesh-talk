@@ -476,7 +476,6 @@ impl Node {
             } else {
                 kind
             };
-            crate::node::files::check_file_size(size, kind)?;
             let name = if directory.is_some() {
                 crate::file::directory::archive_name(&path)?
             } else if protection.is_some() {
@@ -496,6 +495,13 @@ impl Node {
             } else {
                 crate::node::files::mime_from_name(&name)
             };
+            let requested_kind = kind;
+            let kind = if transfer_mode.is_encrypted() && protection.is_none() {
+                crate::node::files::encrypted_send_kind(kind, &mime, size)
+            } else {
+                kind
+            };
+            crate::node::files::check_file_size(size, kind)?;
             let mut reader = std::io::BufReader::new(
                 std::fs::File::open(source_path)
                     .map_err(|_| NodeError::File("file is unavailable".into()))?,
@@ -537,15 +543,42 @@ impl Node {
                 logical,
                 descriptor: None,
             };
-            let logical_operation = logical_payload
-                .logical_operation()
-                .ok_or_else(|| NodeError::InvalidInput("invalid file metadata".into()))?;
-            let logical_digest = journal::operation_digest(group, &logical_operation);
+            let digest_for = |payload: &GroupFilePayload| {
+                payload
+                    .logical_operation()
+                    .map(|op| journal::operation_digest(group, &op))
+                    .ok_or_else(|| NodeError::InvalidInput("invalid file metadata".into()))
+            };
+            let logical_digest = digest_for(&logical_payload)?;
             {
                 let journal = node
                     .group_operations
                     .lock()
                     .expect("group operation journal mutex");
+                // Earlier versions downgraded oversized photos to files. Preserve
+                // that digest only for an existing operation with identical inputs.
+                let mut logical_payload = logical_payload.clone();
+                let mut logical_digest = logical_digest;
+                let legacy_photo = requested_kind == FileKind::Media
+                    && kind == FileKind::Media
+                    && transfer_mode.is_encrypted()
+                    && logical_payload.logical.protection.is_none()
+                    && size > crate::node::media_store::INLINE_IMAGE_LIMIT
+                    && logical_payload.logical.mime.starts_with("image/");
+                if requested_kind != kind || legacy_photo {
+                    let prior = journal
+                        .file_preparation(id)
+                        .and_then(|p| p.descriptor.as_ref().map(|d| d.logical_digest))
+                        .or_else(|| journal.entries.get(&id).map(|e| e.reference.digest));
+                    if prior.is_some_and(|digest| digest != logical_digest) {
+                        logical_payload.logical.kind = if legacy_photo {
+                            FileKind::File
+                        } else {
+                            requested_kind
+                        };
+                        logical_digest = digest_for(&logical_payload)?;
+                    }
+                }
                 if let Some(original) = journal.file_preparation(id) {
                     let descriptor = original.descriptor.as_ref().expect("validated preparation");
                     if descriptor.group != group || descriptor.logical_digest != logical_digest {
@@ -1195,6 +1228,50 @@ mod tests {
         )
     }
     #[tokio::test]
+    async fn account_plain_group_folder_commits_the_archive_identity() {
+        let (dir, node, account, group, _, _, _) = fixture();
+        let path = dir.path().join("reports");
+        std::fs::create_dir_all(path.join("empty")).unwrap();
+        std::fs::write(path.join("note.txt"), b"public").unwrap();
+        let id = node
+            .new_account_group_operation_id(&account.account_id())
+            .unwrap();
+        node.submit_account_group_file_with_mode_if(
+            &account.account_id(),
+            id,
+            group,
+            &path,
+            FileKind::File,
+            None,
+            (None, crate::file::TransferMode::PlainTcp),
+            |_| {},
+            |commit| commit(),
+        )
+        .await
+        .unwrap();
+        node.maintain_account_group_operation_effects();
+        let status = node
+            .account_group_operation_status(&account.account_id(), id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(status.phase, AccountGroupOperationPhase::Committed);
+        let row = node
+            .received_files
+            .lock()
+            .unwrap()
+            .entry(status.primary_event.unwrap())
+            .unwrap()
+            .unwrap();
+        let manifest = crate::node::files::validated_manifest(&row.plaintext).unwrap();
+        assert_eq!(
+            manifest.transfer_mode(),
+            crate::file::TransferMode::PlainTcp
+        );
+        assert_eq!(manifest.name(), "reports.tar");
+        assert_eq!(manifest.mime(), crate::file::directory::MIME);
+    }
+
+    #[tokio::test]
     #[ignore = "prepares and commits more than 4 GiB on disk"]
     async fn large_regular_file_group_submission_commits_exact_size() {
         let (dir, node, account, group, _, _, _) = fixture();
@@ -1767,6 +1844,39 @@ mod tests {
         )
         .unwrap();
         assert!(journal.entries[&entry.reference.id].file_copy.is_none());
+    }
+
+    #[tokio::test]
+    async fn encrypted_media_oversized_group_offer_reuses_history_copy() {
+        let (dir, node, account, group, _, _, _) = fixture();
+        let path = dir.path().join("large.png");
+        std::fs::File::create(&path)
+            .unwrap()
+            .set_len((16 << 20) + 1)
+            .unwrap();
+        let account = account.account_id();
+        let id = node.new_account_group_operation_id(&account).unwrap();
+        let prepare = || {
+            node.prepare_account_group_file(
+                &account,
+                id,
+                group,
+                &path,
+                FileKind::Media,
+                None,
+                None,
+                |_| {},
+            )
+        };
+        let payload = prepare().await.unwrap();
+        let manifest =
+            crate::node::files::validated_manifest(&payload.descriptor.as_ref().unwrap().manifest)
+                .unwrap();
+        assert_eq!(manifest.kind(), Some(FileKind::Media));
+        assert!(node.has_media(manifest.file_conv()));
+        assert!(prepare().await.unwrap() == payload);
+        std::fs::write(&path, b"changed").unwrap();
+        assert!(prepare().await.is_err());
     }
 
     #[tokio::test]

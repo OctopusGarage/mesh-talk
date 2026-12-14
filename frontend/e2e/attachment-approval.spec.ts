@@ -145,7 +145,7 @@ test("global and per-contact automatic receive controls persist their selection"
   await expect(contact).toHaveValue("ask");
 });
 
-test("video media requires approval and appears in Received files", async ({
+test("manual video policy keeps pending videos accessible in Received files", async ({
   page,
 }) => {
   await enterChat(page);
@@ -206,7 +206,7 @@ test("video media requires approval and appears in Received files", async ({
     .getByTestId("message-bubble")
     .filter({ hasText: "clip.mp4" });
   await expect(bubble.getByRole("button", { name: "Receive" })).toBeVisible();
-  await expect(bubble.getByRole("button", { name: "Loading" })).toBeDisabled();
+  await expect(bubble.getByRole("button", { name: "Save" })).toBeDisabled();
   await page.getByTestId("sidebar-action-files").click();
   await expect(
     page.getByTestId("files-tray").getByText("clip.mp4"),

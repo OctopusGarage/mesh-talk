@@ -30,7 +30,7 @@ export function TransferBar({
   const pct = hasProgress
     ? Math.min(100, Math.floor((done / total) * 100))
     : undefined;
-  const verb =
+  const action =
     direction === "prepare"
       ? t("transfer.preparing")
       : direction === "send"
@@ -44,6 +44,10 @@ export function TransferBar({
                 ? t("transfer.awaitingRecipient")
                 : t("transfer.sending")
         : t("transfer.saving");
+  const verb =
+    direction === "send" && tr?.consent === "accepted" && done === 0
+      ? t("files.receiptAccepted") + " · " + action
+      : action;
   const eta =
     direction === "send" &&
     hasProgress &&
@@ -60,6 +64,39 @@ export function TransferBar({
             minutes: Math.ceil(tr.etaSeconds / 60),
           })
       : null;
+  if (
+    variant === "compact" &&
+    direction === "send" &&
+    tr?.consent === "mixed" &&
+    !tr.delivered
+  )
+    return (
+      <span className="text-xs text-muted-foreground">
+        {t("files.mixedDevices")}
+      </span>
+    );
+  if (
+    variant === "compact" &&
+    direction === "send" &&
+    tr?.delivered &&
+    !tr.offerOnly
+  )
+    return (
+      <span className="text-xs font-medium text-signal">
+        {t("files.receiptCompleted")}{" "}
+        {idleLabel && (
+          <span className="font-mono text-[11px] text-muted-foreground">
+            · {idleLabel}
+          </span>
+        )}
+      </span>
+    );
+  if (
+    variant === "compact" &&
+    direction === "send" &&
+    tr?.consent === "declined"
+  )
+    return <span className="text-xs text-muted-foreground">{verb}</span>;
   if (!active && idleLabel)
     return (
       <span className="font-mono text-[11px] tabular-nums opacity-70">

@@ -2,6 +2,32 @@
 
 Start a group conversation and review its members from the conversation header.
 
+## Temporary chats
+
+Choose **Temporary chat** when creating a group and invite one or more accounts.
+It has its own history, separate from your regular conversations. Participants
+need a version that understands temporary invitations. Check the notice above
+the conversation before accepting.
+
+- **After inactivity** defaults to three days without a new message. Text,
+  stickers and attachments restart the interval from their original send
+  time. Reads, reactions and reconnecting do not. You can also set a maximum
+  lifetime from creation.
+- **After creation** sets a fixed duration. A day is 24 hours.
+- **At a specific time** uses your local time. Everyone sees the same deadline
+  in their own time zone.
+
+The lifetime and owner are fixed at creation. The creator can choose **End
+chat now** in the members dialog and confirm to end the chat for everyone.
+Offline members learn about early closure when they synchronize. A device
+that missed recent activity can initially hide an idle conversation until
+it catches up. Deleted history may be unavailable.
+
+Expired conversations disappear from lists and search. Devices reclaim
+managed history during routine cleanup. Temporary messages cannot be saved
+to Favorites. Files saved separately, forwarded copies and screenshots may
+survive.
+
 ## Group photo and personal overrides
 
 Open the member control in the conversation header to see **Group photo**.
@@ -206,6 +232,24 @@ automatic receiving is disabled. Refusal prevents local reception and stops
 further deposits once the sender learns that decision. Both clients need the
 updated file behavior; post-office storage and retention limits still apply.
 
+## Network assistance
+
+Open **Settings → Network assistance**. Turn off **Help other members** to
+pause optional group history, attachment and group call assistance on this
+device. Your own transfers, post-office settings, linked devices and saved
+group choices remain independent. Re-enable it to restore those choices.
+
+You can share messages without sharing attachments. **Automatic** protects
+attachment uploads on restricted or unknown networks. **Always allow**
+can use metered data. A group that has stopped sharing still cannot serve
+copies. File offers depend on message history even when file sharing is on.
+
+In **Messaging & delivery**, choose whether to recover messages, fetch
+attachments or use call routes through other members. Disabling recovery
+can leave gaps even after the original sender reconnects if earlier events
+are missing. Already received data is kept. A change does not recall
+in-flight data or remove copies held by others.
+
 ## Share retained history
 
 Open **Members → Group settings → Your preferences**. **Stop sharing** disables this device's **Share a copy** participation; **Resume sharing** enables it again. Sharing lets authorized members obtain retained channel history and available attachments from this device. Turning it off does not stop incoming messages or recovery of your own authorized history. Upgrade all members before using these controls with older clients.
@@ -214,7 +258,7 @@ A reachable member must retain the needed events and keys and permit sharing for
 
 ### Network data protection
 
-The desktop temporarily pauses sharing other members' attachment contents when
+In **Automatic** mode, the desktop pauses sharing other members' attachment contents when
 the system reports a metered/expensive network, a data restriction, or unknown
 network cost. Messages and your original file sends continue. **Share a copy**
 stays enabled and cached files remain subject to their normal retention rules.

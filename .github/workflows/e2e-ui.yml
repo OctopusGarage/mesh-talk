@@ -7,7 +7,7 @@ on:
   merge_group:
     types: [checks_requested]
   push:
-    branches: ["dev"]
+    branches: ["main", "dev"]
   pull_request:
   schedule:
     - cron: "0 3 * * *"
@@ -51,7 +51,7 @@ jobs:
         with:
           full: auto
       - id: desktop
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.forced && !github.event.created && steps.scope.outputs.full == 'true' && vars.DESKTOP_UI_REUSE != 'off'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.forced && !github.event.created && steps.scope.outputs.full == 'true' && vars.DESKTOP_UI_REUSE != 'off' && vars.MAIN_CI_REUSE != 'off'
         env:
           GH_TOKEN: ${{ github.token }}
           PUSH_BEFORE: ${{ github.event.before }}
@@ -66,26 +66,19 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: verified-browser-lcov-${{ github.run_id }}-${{ github.run_attempt }}
-          path: target/reused-browser/e2e.lcov
+          path: |
+            target/reused-browser/e2e.lcov
+            target/reused-browser/lcov.info
           retention-days: 7
           if-no-files-found: error
 
-  verified-health:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.forced && !github.event.created && vars.MAIN_CI_REUSE != 'off'
-    uses: ./.github/workflows/verified-platform-results.yml
-    permissions:
-      contents: read
-      pull-requests: read
-      actions: read
-    with:
-      profile: health
-
+  # Main publishes both coverage reports. Other suites retain their candidate,
+  # dev, scheduled and manual triggers.
   health:
-    if: ${{ !cancelled() }}
-    needs: [scope, verified-health]
+    if: ${{ !cancelled() && (github.event_name != 'push' || github.ref != 'refs/heads/main') }}
+    needs: [scope]
     uses: ./.github/workflows/check-health.yml
     with:
-      verified_sources: ${{ needs.verified-health.outputs.sources || '{}' }}
       full: ${{ needs.scope.outputs.full }}
       upstream_result: ${{ needs.scope.result }}
     secrets: inherit
@@ -234,7 +227,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: browser-lcov-${{ github.sha }}-${{ github.run_id }}-1
-          path: frontend/coverage/e2e.lcov
+          path: |
+            frontend/coverage/e2e.lcov
+            frontend/coverage/lcov.info
           retention-days: 7
           if-no-files-found: error
       - name: Candidate browser LCOV artifact ${{ steps.browser_lines.outputs.artifact-id }} at ${{ steps.browser_lines.outputs.artifact-digest }}
@@ -250,11 +245,22 @@ jobs:
           artifact-ids: ${{ needs.scope.outputs.browser_artifact }}
           path: frontend/coverage
           merge-multiple: true
+      - name: Publish verified unit coverage on main
+        if: steps.scope.outputs.full == 'true' && needs.scope.outputs.linux_source != ''
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5
+        with:
+          version: v11.3.2
+          token: ${{ secrets.CODECOV_TOKEN }}
+          disable_search: true
+          files: frontend/coverage/lcov.info
+          name: frontend-ubuntu-latest-${{ github.run_attempt }}
+          fail_ci_if_error: true
       - name: Upload browser coverage
         if: ${{ steps.scope.outputs.full == 'true' && (!(github.event_name == 'pull_request' && github.base_ref == 'dev' && github.event.pull_request.user.login == 'dependabot[bot]')) }}
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           version: v11.3.2
+          disable_search: true
           files: frontend/coverage/e2e.lcov
           flags: ui-e2e
           token: ${{ secrets.CODECOV_TOKEN }}
@@ -263,7 +269,7 @@ jobs:
   portable-evidence:
     name: Chromium portable evidence
     needs: [linux, scope]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && (github.event_name != 'push' || github.ref != 'refs/heads/main') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -325,7 +331,7 @@ jobs:
   reports:
     name: Merged UI reports
     needs: [linux, scope]
-    if: ${{ !cancelled() && needs.scope.outputs.full == 'true' }}
+    if: ${{ !cancelled() && needs.scope.outputs.full == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     defaults:
@@ -381,7 +387,7 @@ jobs:
           ARTIFACT_DIGEST: ${{ steps.merged_report.outputs.artifact-digest }}
 
   packs:
-    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.core_source == ''
+    if: ${{ needs.scope.outputs.full == 'true' && needs.scope.outputs.core_source == '' && (github.event_name != 'push' || github.ref != 'refs/heads/main') }}
     needs: [scope]
     name: Optional pack UI and asset check
     runs-on: ubuntu-24.04
@@ -405,7 +411,7 @@ jobs:
         run: npm run check:build-syntax
 
   portable-shards:
-    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.core_source == ''
+    if: ${{ needs.scope.outputs.full == 'true' && needs.scope.outputs.core_source == '' && (github.event_name != 'push' || github.ref != 'refs/heads/main') }}
     needs: [scope]
     name: WebKit portable partition (${{ matrix.shard }}/2)
     runs-on: ubuntu-24.04
@@ -447,6 +453,10 @@ jobs:
           key: playwright-webkit-${{ runner.os }}-${{ hashFiles('frontend/package-lock.json') }}
           restore-keys: |
             playwright-webkit-${{ runner.os }}-
+      - name: Prepare Ubuntu archive source
+        if: runner.os == 'Linux'
+        shell: bash
+        run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS "$(command -v node)" ../scripts/ci/ubuntu-apt-source.mjs
       - name: Prepare pinned WebKit within its setup budget
         run: node ../scripts/ci/ui-runner.mjs --install-browser=webkit
       - name: Run real React portable workflows (mocked IPC boundary)
@@ -479,7 +489,7 @@ jobs:
   portable:
     name: WebKit portable evidence
     needs: [portable-shards, scope]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && (github.event_name != 'push' || github.ref != 'refs/heads/main') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -598,7 +608,7 @@ jobs:
           retention-days: 14
 
   firefox-extended:
-    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.firefox_source == ''
+    if: ${{ needs.scope.outputs.full == 'true' && needs.scope.outputs.firefox_source == '' && (github.event_name != 'push' || github.ref != 'refs/heads/main') }}
     needs: [scope]
     name: Firefox portable UI
     runs-on: ubuntu-24.04
@@ -656,7 +666,7 @@ jobs:
   ui-gate:
     name: Playwright UI E2E
     needs: [linux, coverage, packs, portable-evidence, portable, chromium-extended, firefox-extended, health, scope]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && (github.event_name != 'push' || github.ref != 'refs/heads/main') }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

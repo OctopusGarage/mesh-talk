@@ -41,7 +41,7 @@ pub(super) fn has_export_table(c: &rusqlite::Connection) -> Result<bool, LogErro
 impl Node {
     pub(super) fn check_attachment_export(&self, file: ConversationId) -> Result<(), NodeError> {
         self.reject_protected_file(file)?;
-        if self.expired_received_file(file)? {
+        if self.hidden_received_file(file)? {
             return Err(NodeError::File("file expired".into()));
         }
         if matches!(

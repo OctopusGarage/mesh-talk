@@ -127,6 +127,9 @@ impl Node {
                     self.dm_history(public, RECENT_HISTORY_LIMIT)?
                 }
             };
+            let chat_deadline = self
+                .temporary_chat_info(conversation.id)?
+                .map(|info| info.expires_at_ms);
             for (row_order, entry) in history.into_iter().rev().enumerate() {
                 let rank = (
                     entry.wall_clock,
@@ -166,7 +169,7 @@ impl Node {
                 let hit = ReferencedSearchHit {
                     hit: conversation.hit(entry.from_me, entry.who, entry.text, entry.wall_clock),
                     reference,
-                    expires_at_ms: entry.expires_at_ms,
+                    expires_at_ms: entry.expires_at_ms.into_iter().chain(chat_deadline).min(),
                 };
                 if let Some(hits) = newest.as_mut() {
                     if hits.len() == limit {
@@ -185,6 +188,11 @@ impl Node {
                 .hits
                 .sort_by_key(|hit| std::cmp::Reverse(hit.hit.wall_clock));
         }
+        // Earlier conversations can expire while later ones are being read.
+        let now = self.expiry_now();
+        response
+            .hits
+            .retain(|hit| hit.expires_at_ms.is_none_or(|deadline| deadline > now));
         Ok(response)
     }
 

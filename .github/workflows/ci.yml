@@ -154,19 +154,61 @@ jobs:
     with:
       profile: ${{ needs.scope.outputs.profile }}
 
+  # Start alongside classification so npm never serializes the Rust archives
+  # behind another platform. Only the checked-out merge may select reduced work.
+  frontend:
+    name: Shared workspace frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      artifact: ${{ steps.bundle.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: scope
+        uses: ./.github/actions/ci-scope
+        with:
+          full: auto
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: ${{ steps.scope.outputs.full == 'true' }}
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install frontend dependencies
+        if: ${{ steps.scope.outputs.full == 'true' }}
+        run: npm ci --prefix frontend --no-audit --no-fund --prefer-offline
+      - name: Build frontend
+        if: ${{ steps.scope.outputs.full == 'true' }}
+        working-directory: frontend
+        run: npm run build
+      - name: Check built JavaScript for macOS 12 WKWebView
+        if: ${{ steps.scope.outputs.full == 'true' }}
+        working-directory: frontend
+        run: npm run check:build-syntax
+      - name: Publish workspace frontend
+        id: bundle
+        if: ${{ steps.scope.outputs.full == 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: workspace-frontend-${{ github.sha }}-${{ github.run_attempt }}
+          path: frontend/dist/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
   checks:
     name: Linux native archive producer
     if: ${{ !cancelled() }}
-    needs: [scope, verified-workspace]
+    needs: [scope, verified-workspace, frontend]
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
       contents: read
       actions: read
     outputs:
-      idleCalibration: ${{ steps.idle_calibration.outcome }}
-      idleMeasurement: ${{ steps.idle_resources.outcome }}
-      idleArtifact: ${{ steps.idle_artifact.outcome }}
       manifestSha256: ${{ steps.archive.outputs.manifestSha256 }}
       archiveSha256: ${{ steps.archive.outputs.archiveSha256 }}
       rustVersion: ${{ steps.archive.outputs.rustVersion }}
@@ -183,14 +225,7 @@ jobs:
         uses: ./.github/actions/ci-scope
         with:
           full: ${{ needs.scope.outputs.full }}
-          upstream_result: ${{ needs.scope.result }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: ${{ steps.scope.outputs.full == 'true' }}
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-
+          upstream_result: ${{ needs.frontend.result == 'success' && needs.scope.result || 'failure' }}
       - name: Verify Foundation registry pins and lock sources
         if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         run: python3 scripts/ci/foundation-consumer.py
@@ -199,7 +234,7 @@ jobs:
         if: ${{ steps.scope.outputs.full == 'true' && (runner.os == 'Linux') }}
         id: runner_storage
         shell: bash
-        run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS "$(command -v node)" scripts/ci/runner-storage.mjs --prepare | tee "$RUNNER_TEMP/runner-storage.json"
+        run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS "$(command -v node)" scripts/ci/runner-storage.mjs --prepare-if-needed | tee "$RUNNER_TEMP/runner-storage.json"
 
       - name: Preserve runner storage measurements
         if: ${{ steps.scope.outputs.full == 'true' && (always() && steps.runner_storage.outcome == 'success') }}
@@ -250,7 +285,7 @@ jobs:
           components: llvm-tools-preview
 
       - name: Cache Rust build
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -258,14 +293,9 @@ jobs:
           shared-key: workspace-checks-checks
           cache-on-failure: true
 
-      - name: Install frontend dependencies
-        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
-        shell: bash
-        run: |
-          npm ci --prefix frontend --no-audit --no-fund --prefer-offline
-
+      # Crash diagnostics query both versions even when PR coverage is reused.
       - name: Install cargo-llvm-cov and cargo-nextest
-        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
+        if: ${{ steps.scope.outputs.full == 'true' }}
         uses: taiki-e/install-action@v2.90.3
         with:
           tool: cargo-llvm-cov@0.9.1,cargo-nextest@0.9.150
@@ -286,62 +316,20 @@ jobs:
           node scripts/ci/linux-crash-diagnostics.mjs setup
           node scripts/ci/linux-crash-diagnostics.mjs selftest
 
-      # Tauri reads frontendDist, so build the frontend before any Cargo step.
-      - name: Build frontend
+      # Tauri reads frontendDist when compiling the desktop crate.
+      - name: Require workspace frontend artifact ID
         if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
-        working-directory: frontend
-        run: npm run build
-
-      - name: Build headless node for current Linux measurements
-        if: ${{ steps.scope.outputs.full == 'true' }}
-        run: cargo build -p mesh-talk-core --locked --bin mesh-talk-node
-
-      - name: Look up idle baseline from the comparison commit
-        if: ${{ steps.scope.outputs.full == 'true' && github.event_name == 'pull_request' && github.base_ref == 'main' }}
-        timeout-minutes: 1
-        continue-on-error: true
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          run_id=$(gh run list --workflow ci.yml --event push --branch main --commit "$BASE_SHA" --repo "$GITHUB_REPOSITORY" --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
-          if [[ -n "$run_id" ]]; then
-            attempt=$(gh run view "$run_id" --repo "$GITHUB_REPOSITORY" --json attempt --jq .attempt)
-            gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name "linux-idle-resources-$BASE_SHA-$attempt" --dir "$RUNNER_TEMP/idle-base"
-          fi
-
-      - name: Verify Linux resource counters
-        id: idle_calibration
-        continue-on-error: true
-        if: ${{ steps.scope.outputs.full == 'true' }}
-        timeout-minutes: 3
-        shell: bash
-        run: |
-          if [[ "$GITHUB_EVENT_NAME" == schedule || "$GITHUB_EVENT_NAME" == workflow_dispatch ]] || ! git diff --quiet HEAD^1 HEAD -- scripts/evals/resource_benchmark.py scripts/evals/test_resource_benchmark.py .github/workflows/ci.yml; then
-            export MESH_RESOURCE_CONTROL=1
-          fi
-          python3 -B -m unittest discover -s scripts/evals -p test_resource_benchmark.py
-
-      - name: Measure Linux headless idle resources
-        id: idle_resources
-        continue-on-error: true
-        if: ${{ steps.scope.outputs.full == 'true' }}
-        timeout-minutes: 3
-        shell: bash
-        run: |
-          python3 -B scripts/evals/resource_benchmark.py target/debug/mesh-talk-node "$RUNNER_TEMP/resource-benchmark.json" --build-profile ci-workspace-debug --baseline "$RUNNER_TEMP/idle-base/resource-benchmark.json"
-
-      - name: Preserve Linux resource benchmark
-        id: idle_artifact
-        continue-on-error: true
-        if: ${{ !cancelled() && steps.scope.outputs.full == 'true' && (steps.idle_resources.outcome == 'success' || steps.idle_resources.outcome == 'failure') }}
-        uses: actions/upload-artifact@v7
+          ARTIFACT: ${{ needs.frontend.outputs.artifact }}
+        run: '[[ "$ARTIFACT" =~ ^[1-9][0-9]*$ ]]'
+      - name: Restore workspace frontend
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
+        uses: actions/download-artifact@v8
         with:
-          name: linux-idle-resources-${{ github.sha }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/resource-benchmark.json
-          retention-days: 14
-          if-no-files-found: error
+          artifact-ids: ${{ needs.frontend.outputs.artifact }}
+          merge-multiple: true
+          path: frontend/dist
 
       - name: Produce sealed Linux workspace archive
         id: archive
@@ -454,10 +442,17 @@ jobs:
 
   linux-static-quality:
     name: Linux static quality checks
-    if: ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
-    needs: [scope, verified-workspace]
+    if: ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.full == 'true' }}
+    needs: [scope, verified-workspace, frontend]
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      idleCalibration: ${{ steps.idle_calibration.outcome }}
+      idleMeasurement: ${{ steps.idle_resources.outcome }}
+      idleArtifact: ${{ steps.idle_artifact.outcome }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -466,19 +461,13 @@ jobs:
         uses: ./.github/actions/ci-scope
         with:
           full: ${{ needs.scope.outputs.full }}
-          upstream_result: ${{ needs.scope.result }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: ${{ steps.scope.outputs.full == 'true' }}
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
+          upstream_result: ${{ needs.frontend.result == 'success' && needs.scope.result || 'failure' }}
       - name: Prepare Ubuntu archive source
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         shell: bash
         run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS "$(command -v node)" scripts/ci/ubuntu-apt-source.mjs
       - name: Install Tauri system dependencies (Linux)
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         run: |
           sudo apt-get update -o Acquire::Retries=3 --error-on=any
           sudo apt-get install -y -o Acquire::Retries=3 \
@@ -503,30 +492,80 @@ jobs:
         if: ${{ steps.scope.outputs.full == 'true' }}
         uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # Only the instrumented producer may populate this immutable key.
+          save-if: false
           workspaces: . -> target
           shared-key: workspace-checks-checks
-          cache-on-failure: true
-      - name: Install frontend dependencies
+      - name: Build headless node for current Linux measurements
         if: ${{ steps.scope.outputs.full == 'true' }}
+        run: cargo build -p mesh-talk-core --locked --bin mesh-talk-node
+
+      - name: Look up idle baseline from the comparison commit
+        if: ${{ steps.scope.outputs.full == 'true' && github.event_name == 'pull_request' && github.base_ref == 'main' }}
+        timeout-minutes: 1
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          run_id=$(gh run list --workflow ci.yml --event push --branch main --commit "$BASE_SHA" --repo "$GITHUB_REPOSITORY" --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          if [[ -n "$run_id" ]]; then
+            attempt=$(gh run view "$run_id" --repo "$GITHUB_REPOSITORY" --json attempt --jq .attempt)
+            gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name "linux-idle-resources-$BASE_SHA-$attempt" --dir "$RUNNER_TEMP/idle-base"
+          fi
+
+      - name: Verify Linux resource counters
+        id: idle_calibration
+        continue-on-error: true
+        if: ${{ steps.scope.outputs.full == 'true' }}
+        timeout-minutes: 3
         shell: bash
         run: |
-          npm ci --prefix frontend --no-audit --no-fund --prefer-offline
-      # Tauri reads frontendDist, so build the frontend before any Cargo step.
-      - name: Build frontend
+          if [[ "$GITHUB_EVENT_NAME" == schedule || "$GITHUB_EVENT_NAME" == workflow_dispatch ]] || ! git diff --quiet HEAD^1 HEAD -- scripts/evals/resource_benchmark.py scripts/evals/test_resource_benchmark.py .github/workflows/ci.yml; then
+            export MESH_RESOURCE_CONTROL=1
+          fi
+          python3 -B -m unittest discover -s scripts/evals -p test_resource_benchmark.py
+
+      - name: Measure Linux headless idle resources
+        id: idle_resources
+        continue-on-error: true
         if: ${{ steps.scope.outputs.full == 'true' }}
-        working-directory: frontend
-        run: npm run build
-      - name: Check built JavaScript for macOS 12 WKWebView
-        if: ${{ steps.scope.outputs.full == 'true' }}
-        working-directory: frontend
-        run: npm run check:build-syntax
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          python3 -B scripts/evals/resource_benchmark.py target/debug/mesh-talk-node "$RUNNER_TEMP/resource-benchmark.json" --build-profile ci-workspace-debug --baseline "$RUNNER_TEMP/idle-base/resource-benchmark.json"
+
+      - name: Preserve Linux resource benchmark
+        id: idle_artifact
+        continue-on-error: true
+        if: ${{ !cancelled() && steps.scope.outputs.full == 'true' && (steps.idle_resources.outcome == 'success' || steps.idle_resources.outcome == 'failure') }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: linux-idle-resources-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/resource-benchmark.json
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Require workspace frontend artifact ID
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
+        shell: bash
+        env:
+          ARTIFACT: ${{ needs.frontend.outputs.artifact }}
+        run: '[[ "$ARTIFACT" =~ ^[1-9][0-9]*$ ]]'
+      - name: Restore workspace frontend
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
+        uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.frontend.outputs.artifact }}
+          merge-multiple: true
+          path: frontend/dist
       - name: Clippy
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         working-directory: src-tauri
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Workspace doctests (Linux)
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         run: cargo test --workspace --doc --locked
 
   checks-linux:
@@ -583,7 +622,7 @@ jobs:
           test "$PRODUCER_RESULT" = success
           test "$DEFAULT_RESULT" = skipped
           test "$IGNORED_RESULT" = skipped
-          test "$STATIC_RESULT" = skipped
+          test "$STATIC_RESULT" = success
           printf 'Accepted Linux execution and coverage from %s\n' "$SOURCE" >> "$GITHUB_STEP_SUMMARY"
       - name: Require every actual Linux lane before collection
         if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
@@ -668,9 +707,9 @@ jobs:
       - name: Require Linux idle measurement and evidence
         if: ${{ !cancelled() && steps.scope.outputs.full == 'true' }}
         env:
-          CALIBRATION: ${{ needs.checks.outputs.idleCalibration }}
-          MEASUREMENT: ${{ needs.checks.outputs.idleMeasurement }}
-          ARTIFACT: ${{ needs.checks.outputs.idleArtifact }}
+          CALIBRATION: ${{ needs.linux-static-quality.outputs.idleCalibration }}
+          MEASUREMENT: ${{ needs.linux-static-quality.outputs.idleMeasurement }}
+          ARTIFACT: ${{ needs.linux-static-quality.outputs.idleArtifact }}
         run: |
           test "$CALIBRATION" = success
           test "$MEASUREMENT" = success
@@ -679,7 +718,7 @@ jobs:
   macos-native:
     name: macOS native Host
     if: ${{ !cancelled() && needs.scope.outputs.full == 'true' && needs.scope.outputs.macos_required == 'true' }}
-    needs: [scope]
+    needs: [scope, frontend]
     runs-on: macos-latest
     timeout-minutes: 90
     steps:
@@ -690,14 +729,7 @@ jobs:
         uses: ./.github/actions/ci-scope
         with:
           full: ${{ needs.scope.outputs.full }}
-          upstream_result: ${{ needs.scope.result }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: ${{ steps.scope.outputs.full == 'true' }}
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-
+          upstream_result: ${{ needs.frontend.result == 'success' && needs.scope.result || 'failure' }}
       - name: Install Rust toolchain
         if: ${{ steps.scope.outputs.full == 'true' }}
         uses: dtolnay/rust-toolchain@stable
@@ -713,12 +745,6 @@ jobs:
           shared-key: workspace-checks-checks
           cache-on-failure: true
 
-      - name: Install frontend dependencies
-        if: ${{ steps.scope.outputs.full == 'true' }}
-        shell: bash
-        run: |
-          npm ci --prefix frontend --no-audit --no-fund --prefer-offline
-
       - name: Install cargo-llvm-cov and cargo-nextest
         if: ${{ steps.scope.outputs.full == 'true' }}
         uses: taiki-e/install-action@v2.90.3
@@ -732,10 +758,19 @@ jobs:
         # package cache. Give each compiler contract exclusive execution.
         run: node --test --test-concurrency=1 scripts/ci/backend-coverage.test.mjs scripts/ci/native-host-coverage.test.mjs scripts/ci/rust-profile.test.mjs scripts/ci/linux-crash-diagnostics.test.mjs scripts/ci/macos-remaining-cli.test.mjs scripts/ci/notification-native.test.mjs
 
-      - name: Build frontend
+      - name: Require workspace frontend artifact ID
         if: ${{ steps.scope.outputs.full == 'true' }}
-        working-directory: frontend
-        run: npm run build
+        shell: bash
+        env:
+          ARTIFACT: ${{ needs.frontend.outputs.artifact }}
+        run: '[[ "$ARTIFACT" =~ ^[1-9][0-9]*$ ]]'
+      - name: Restore workspace frontend
+        if: ${{ steps.scope.outputs.full == 'true' }}
+        uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.frontend.outputs.artifact }}
+          merge-multiple: true
+          path: frontend/dist
 
       # Keep a native compile gate in this lane, but avoid duplicating full
       # build work that the coverage/test phase already performs.
@@ -818,12 +853,15 @@ jobs:
         with:
           node-version: 22
       - uses: dtolnay/rust-toolchain@stable
-      # Preserve the old matrix cache cohort. Only the native lane writes it.
+      # Host runs cargo check and instrumented tests. This archive needs
+      # uninstrumented test dependencies, including vendored OpenSSL.
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: workspace-checks-checks
+          shared-key: macos-remaining-deps
+          cache-workspace-crates: false
+          cache-bin: false
           workspaces: . -> target
-          save-if: false
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@v2.90.3
         with:
           tool: cargo-nextest@0.9.150
@@ -839,7 +877,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          node scripts/ci/windows-coverage.mjs produce-macos-remaining "$RUNNER_TEMP/macos-remaining-archive" --github-output 2>&1 | tee "$RUNNER_TEMP/macos-remaining-producer.log"
+          /usr/bin/time -l node scripts/ci/windows-coverage.mjs produce-macos-remaining "$RUNNER_TEMP/macos-remaining-archive" --github-output 2>&1 | tee "$RUNNER_TEMP/macos-remaining-producer.log"
       - name: Preserve raw producer diagnostics
         if: ${{ always() }}
         continue-on-error: true
@@ -873,7 +911,7 @@ jobs:
           if-no-files-found: error
 
   macos-remaining-tests:
-    name: macOS remaining tests (${{ matrix.shard }}/5)
+    name: macOS remaining tests (${{ matrix.shard }}/4)
     if: ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.full == 'true' && needs.macos-remaining-build.result == 'success' }}
     needs: [scope, macos-remaining-build]
     runs-on: macos-latest
@@ -881,7 +919,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5]
+        shard: [1, 2, 3, 4]
     env:
       MESH_MACOS_PRODUCER_ATTEMPT: ${{ needs.macos-remaining-build.outputs.producerAttempt }}
       CARGO_INCREMENTAL: '0'
@@ -996,7 +1034,6 @@ jobs:
           MESH_MACOS_SHARD_2_ATTEMPT: ${{ env.MESH_MACOS_SHARD_2_ATTEMPT }}
           MESH_MACOS_SHARD_3_ATTEMPT: ${{ env.MESH_MACOS_SHARD_3_ATTEMPT }}
           MESH_MACOS_SHARD_4_ATTEMPT: ${{ env.MESH_MACOS_SHARD_4_ATTEMPT }}
-          MESH_MACOS_SHARD_5_ATTEMPT: ${{ env.MESH_MACOS_SHARD_5_ATTEMPT }}
         run: |
           test "$NATIVE_RESULT" = success
           test "$PRODUCER_RESULT" = success
@@ -1008,7 +1045,6 @@ jobs:
           [[ "$MESH_MACOS_SHARD_2_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || exit 1
           [[ "$MESH_MACOS_SHARD_3_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || exit 1
           [[ "$MESH_MACOS_SHARD_4_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || exit 1
-          [[ "$MESH_MACOS_SHARD_5_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || exit 1
       - id: normalize_macos_consumers
         if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.macos_required == 'true' && needs.scope.outputs.macos_remaining_required == 'true' && needs.scope.outputs.macos_source == '' }}
         env:
@@ -1044,11 +1080,6 @@ jobs:
         with:
           name: macos-remaining-results-4-${{ github.sha }}-${{ github.run_id }}-${{ env.MESH_MACOS_SHARD_4_ATTEMPT || github.run_attempt }}
           path: ${{ runner.temp }}/macos-remaining-results-4
-      - uses: actions/download-artifact@v8
-        if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.macos_required == 'true' && needs.scope.outputs.macos_remaining_required == 'true' && needs.scope.outputs.macos_source == '' }}
-        with:
-          name: macos-remaining-results-5-${{ github.sha }}-${{ github.run_id }}-${{ env.MESH_MACOS_SHARD_5_ATTEMPT || github.run_attempt }}
-          path: ${{ runner.temp }}/macos-remaining-results-5
       - name: Collect exact execution union for the verified producer
         if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.macos_required == 'true' && needs.scope.outputs.macos_remaining_required == 'true' && needs.scope.outputs.macos_source == '' }}
         env:
@@ -1057,7 +1088,7 @@ jobs:
           MESH_MACOS_CONSUMERS_RESULT: ${{ steps.normalize_macos_consumers.outputs.result }}
           MANIFEST_SHA: ${{ needs.macos-remaining-build.outputs.manifestSha256 }}
           ARCHIVE_SHA: ${{ needs.macos-remaining-build.outputs.archiveSha256 }}
-        run: node scripts/ci/windows-coverage.mjs collect-macos-remaining "$RUNNER_TEMP/macos-remaining-metadata" "$RUNNER_TEMP/macos-remaining-results-1" "$RUNNER_TEMP/macos-remaining-results-2" "$RUNNER_TEMP/macos-remaining-results-3" "$RUNNER_TEMP/macos-remaining-results-4" "$RUNNER_TEMP/macos-remaining-results-5" "$MANIFEST_SHA" "$ARCHIVE_SHA"
+        run: node scripts/ci/windows-coverage.mjs collect-macos-remaining "$RUNNER_TEMP/macos-remaining-metadata" "$RUNNER_TEMP/macos-remaining-results-1" "$RUNNER_TEMP/macos-remaining-results-2" "$RUNNER_TEMP/macos-remaining-results-3" "$RUNNER_TEMP/macos-remaining-results-4" "$MANIFEST_SHA" "$ARCHIVE_SHA"
       - name: Accept reduced macOS scope when PR changes are non-native
         if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.macos_required != 'true' }}
         env:
@@ -1071,12 +1102,13 @@ jobs:
 
   windows:
     if: ${{ !cancelled() }}
-    needs: [scope, verified-workspace]
+    needs: [scope, verified-workspace, frontend]
     uses: ./.github/workflows/windows-workspace.yml
     with:
+      frontend_artifact: ${{ needs.frontend.outputs.artifact }}
       verified_source: ${{ needs.verified-workspace.outputs.windows_source }}
       full: ${{ needs.scope.outputs.full }}
-      upstream_result: ${{ needs.scope.result }}
+      upstream_result: ${{ needs.frontend.result == 'success' && needs.scope.result || 'failure' }}
       diagnostic_timing: ${{ inputs.diagnostic_timing || false }}
     secrets: inherit
 

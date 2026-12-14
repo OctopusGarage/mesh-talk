@@ -1,6 +1,16 @@
 //! Manual encrypted backup and transactional offline restore.
 
 pub(crate) mod setup;
+mod volumes;
+
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BackupMode {
+    #[default]
+    Standard,
+    Migration,
+    SplitMigration,
+}
 
 use crate::chat_commands::{NodeState, RuntimeAuthority};
 use crate::commands::CommandError;
@@ -14,7 +24,7 @@ use mesh_talk_core::recovery::{
 use mesh_talk_core::storage::file_manager::FileManager;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
-use std::io::{Seek, SeekFrom, Write};
+use std::io::Write;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -34,16 +44,81 @@ const COMPLETE_MARKER: &str = "recovery-publish.complete.json";
 
 #[derive(Serialize)]
 pub struct BackupCreated {
+    pub parts: usize,
     pub recovery_key: String,
     pub preview: BackupPreview,
     pub archive_bytes: u64,
 }
 
+// The encrypted bincode receipt predates migration. Keep its prefix frozen:
+// inserting counters inside the preview would shift the byte count and file IDs.
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "BackupPreview")]
+struct StoredPreview {
+    account_id: String,
+    created_at_ms: u64,
+    messages: u64,
+    channels: u64,
+    file_cards: u64,
+    media_files: u64,
+    missing_media: u64,
+    favorites: u64,
+    favorite_files: u64,
+    missing_favorite_files: u64,
+    #[serde(skip)]
+    covered_favorite_files: Vec<[u8; 32]>,
+    #[serde(skip)]
+    migration: bool,
+    #[serde(skip)]
+    portable_documents: u64,
+    #[serde(skip)]
+    portable_preferences: u64,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct BackupStatus {
     pub destination: String,
+    #[serde(with = "StoredPreview")]
     pub preview: BackupPreview,
     pub archive_bytes: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+struct FavoriteReceipt {
+    status: BackupStatus,
+    files: Vec<[u8; 32]>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct StoredBackupStatus {
+    receipt: FavoriteReceipt,
+    migration: bool,
+    portable_documents: u64,
+    portable_preferences: u64,
+}
+
+impl BackupStatus {
+    pub(crate) fn into_stored(mut self) -> StoredBackupStatus {
+        let files = std::mem::take(&mut self.preview.covered_favorite_files);
+        StoredBackupStatus {
+            migration: self.preview.migration,
+            portable_documents: self.preview.portable_documents,
+            portable_preferences: self.preview.portable_preferences,
+            receipt: FavoriteReceipt {
+                status: self,
+                files,
+            },
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct BackupStatusResponse {
+    destination: String,
+    preview: BackupPreview,
+    archive_bytes: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    covered_favorite_files: Option<Vec<String>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -126,6 +201,7 @@ fn create_backup_offline(
     username: &str,
     auth_password: &str,
     record_status: bool,
+    mode: BackupMode,
     proof: &crate::app_lock::SensitiveAction,
     retired: Option<mesh_talk_core::node::RetiredNode>,
 ) -> Result<BackupCreated, CommandError> {
@@ -155,7 +231,7 @@ fn create_backup_offline(
             "A backup already exists at this path".into(),
         ));
     }
-    let mut temp = tempfile::NamedTempFile::new_in(parent)
+    let mut temp = volumes::Output::new(parent, matches!(mode, BackupMode::SplitMigration))
         .map_err(|_| CommandError::Io("Could not create backup file".into()))?;
     let reopened = if retired.is_none() {
         Some(Node::open_recovery_profile(profile, password).map_err(backup_error)?)
@@ -167,57 +243,35 @@ fn create_backup_offline(
         .map(|retired| retired.node())
         .or(reopened.as_deref())
         .ok_or_else(|| CommandError::Internal("Backup storage owner missing".into()))?;
-    node.write_encrypted_recovery_archive(temp.as_file_mut(), key, now_ms())
-        .map_err(backup_error)?;
-    temp.as_file_mut()
-        .sync_all()
-        .map_err(|_| CommandError::Io("Could not save backup file".into()))?;
-    temp.as_file_mut()
-        .seek(SeekFrom::Start(0))
+    node.write_portable_archive(
+        &mut temp,
+        key,
+        now_ms(),
+        !matches!(mode, BackupMode::Standard),
+    )
+    .map_err(backup_error)?;
+    let source = temp
+        .verify_source()
         .map_err(|_| CommandError::Io("Could not verify backup file".into()))?;
-    let preview = Node::inspect_encrypted_recovery_archive(temp.as_file_mut(), key, scratch)
-        .map_err(backup_error)?;
+    let preview =
+        Node::inspect_encrypted_recovery_archive(source, key, scratch).map_err(backup_error)?;
+    let archive_bytes = temp.bytes;
+    let parts = temp.count();
     authority
-        .current(|_| ())
-        .map_err(CommandError::Authorization)?;
-    let archive_bytes = temp
-        .as_file()
-        .metadata()
-        .map_err(|_| CommandError::Io("Could not read backup size".into()))?
-        .len();
-    // `persist_noclobber` uses create-new semantics; a destination that appeared
-    // during export is never overwritten.
-    authority
-        .current(|_| {
-            proof.commit(|| {
-                temp.persist_noclobber(destination).map_err(|error| {
-                    if error.error.kind() == std::io::ErrorKind::AlreadyExists {
-                        CommandError::InvalidInput("A backup already exists at this path".into())
-                    } else {
-                        CommandError::Io("Could not publish backup file".into())
-                    }
-                })?;
-                if sync_directory(parent).is_err() {
-                    let _ = fs::remove_file(destination);
-                    let _ = sync_directory(parent);
-                    return Err(CommandError::Io("Could not sync backup folder".into()));
-                }
-                Ok(())
-            })
-        })
+        .current(|_| proof.commit(|| temp.publish(destination, parent)))
         .map_err(CommandError::Authorization)??;
-    let status = BackupStatus {
-        destination: destination.display().to_string(),
-        preview: preview.clone(),
-        archive_bytes,
-    };
     // Local status contains no key. The archive itself is already durable, so a
     // failed status update does not invalidate the successful backup.
     if record_status {
+        let status = BackupStatus {
+            destination: destination.display().to_string(),
+            preview: preview.clone(),
+            archive_bytes,
+        };
         let prepared = FileManager::new(scratch.to_path_buf()).prepare_encrypted_write(
             username,
             "meta/backup_status.enc",
-            &status,
+            &status.into_stored(),
             auth_password,
         );
         if let Ok(prepared) = prepared
@@ -233,6 +287,7 @@ fn create_backup_offline(
         }
     }
     Ok(BackupCreated {
+        parts,
         recovery_key: key.display(),
         preview,
         archive_bytes,
@@ -248,6 +303,7 @@ pub async fn create_backup<R: tauri::Runtime>(
     node_state: tauri::State<'_, NodeState>,
     destination: String,
     recovery_key: Option<String>,
+    mode: Option<BackupMode>,
     password: Option<String>,
 ) -> Result<BackupCreated, CommandError> {
     let generation = app_state
@@ -266,6 +322,7 @@ pub async fn create_backup<R: tauri::Runtime>(
         destination,
         recovery_key,
         true,
+        mode.unwrap_or_default(),
         Some(generation),
         password,
     )
@@ -279,6 +336,7 @@ pub(crate) async fn create_backup_with_status<R: tauri::Runtime>(
     destination: String,
     recovery_key: String,
     record_status: bool,
+    mode: BackupMode,
     expected_generation: Option<u64>,
     verification_password: Option<String>,
 ) -> Result<BackupCreated, CommandError> {
@@ -336,6 +394,7 @@ pub(crate) async fn create_backup_with_status<R: tauri::Runtime>(
                 &username,
                 &auth_password,
                 record_status,
+                mode,
                 &proof,
                 retired,
             );
@@ -362,14 +421,50 @@ pub(crate) async fn create_backup_with_status<R: tauri::Runtime>(
 pub async fn backup_status(
     app_state: tauri::State<'_, AppState>,
     node_state: tauri::State<'_, NodeState>,
-) -> Result<Option<BackupStatus>, CommandError> {
-    setup::with_storage(&app_state, &node_state, None, |storage| {
-        if !storage.exists("meta/backup_status.enc") {
+    favorite_files: Option<Vec<String>>,
+) -> Result<Option<BackupStatusResponse>, CommandError> {
+    if favorite_files
+        .as_ref()
+        .is_some_and(|files| files.len() > 4096 || files.iter().any(|id| id.len() != 64))
+    {
+        return Err(CommandError::InvalidInput(
+            "Invalid favorite file selection".into(),
+        ));
+    }
+    setup::with_storage(&app_state, &node_state, None, move |storage| {
+        const PATH: &str = "meta/backup_status.enc";
+        const ERROR: &str = "Could not read backup status";
+        if !storage.exists(PATH) {
             return Ok(None);
         }
-        storage
-            .read("meta/backup_status.enc", "Could not read backup status")
-            .map(Some)
+        let (status, files) = if let Ok(stored) = storage.read::<StoredBackupStatus>(PATH, ERROR) {
+            let FavoriteReceipt { mut status, files } = stored.receipt;
+            status.preview.migration = stored.migration;
+            status.preview.portable_documents = stored.portable_documents;
+            status.preview.portable_preferences = stored.portable_preferences;
+            (status, Some(files))
+        } else if favorite_files.is_some()
+            && let Ok(receipt) = storage.read::<FavoriteReceipt>(PATH, ERROR)
+        {
+            (receipt.status, Some(receipt.files))
+        } else {
+            (storage.read::<BackupStatus>(PATH, ERROR)?, None)
+        };
+        let covered_favorite_files = favorite_files.zip(files).map(|(requested, files)| {
+            requested
+                .into_iter()
+                .filter(|id| {
+                    let mut raw = [0; 32];
+                    hex::decode_to_slice(id, &mut raw).is_ok() && files.binary_search(&raw).is_ok()
+                })
+                .collect()
+        });
+        Ok(Some(BackupStatusResponse {
+            destination: status.destination,
+            preview: status.preview,
+            archive_bytes: status.archive_bytes,
+            covered_favorite_files,
+        }))
     })
     .await
 }
@@ -394,8 +489,7 @@ pub async fn inspect_backup(
     tokio::task::spawn_blocking(move || {
         fs::create_dir_all(crate::data_dir())
             .map_err(|_| CommandError::Io("Could not create recovery scratch folder".into()))?;
-        let file =
-            File::open(path).map_err(|_| CommandError::Io("Could not open backup".into()))?;
+        let file = volumes::open(Path::new(&path))?;
         Node::inspect_encrypted_recovery_archive(file, &key, &crate::data_dir())
             .map_err(backup_error)
     })
@@ -567,7 +661,7 @@ fn restore_offline(
     let staged_profile = stage.path().join("accounts").join(&user.user_id);
     fs::create_dir_all(staged_profile.parent().unwrap())
         .map_err(|_| CommandError::Io("Could not stage recovered account".into()))?;
-    let file = File::open(source).map_err(|_| CommandError::Io("Could not open backup".into()))?;
+    let file = volumes::open(source)?;
     let (installed, preview) = Node::install_encrypted_recovery_archive(
         file,
         key,
@@ -747,6 +841,29 @@ mod tests {
         source
             .write_encrypted_recovery_archive(File::create(&archive).unwrap(), &key, 42)
             .unwrap();
+        let migration_path = dir.path().join("move.mtbackup");
+        let mut migration = volumes::Output::new(dir.path(), true).unwrap();
+        source
+            .write_portable_archive(&mut migration, &key, 43, true)
+            .unwrap();
+        let checked = Node::inspect_encrypted_recovery_archive(
+            migration.verify_source().unwrap(),
+            &key,
+            dir.path(),
+        )
+        .unwrap();
+        assert!(checked.migration);
+        migration.publish(&migration_path, dir.path()).unwrap();
+        let moved = restore_offline(
+            &dir.path().join("moved"),
+            &migration_path,
+            &key,
+            "alice",
+            "new password",
+        )
+        .unwrap();
+        assert_eq!(moved.preview.account_id, original_account);
+        assert_ne!(moved.device_id, original_device);
         let target = dir.path().join("target");
         let complete = restore_offline(&target, &archive, &key, "alice", "new password").unwrap();
         assert_eq!(complete.preview.account_id, original_account);
@@ -861,6 +978,7 @@ mod tests {
             "local-b",
             "pw",
             false,
+            BackupMode::Standard,
             &proof,
             Some(retired_a),
         );
@@ -908,6 +1026,7 @@ mod tests {
             "local-b",
             "pw",
             false,
+            BackupMode::Standard,
             &proof,
             Some(exact_retired),
         )

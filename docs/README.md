@@ -81,6 +81,7 @@ features. The [quality gates](quality-gates.md) and
 | [`CONTEXT.md`](../CONTEXT.md)                                             | Canonical domain glossary — identity, conversations, networking, acceptance and delivery.                                                                                  |
 | [`docs/domain-design.md`](domain-design.md)                               | DDD vocabulary, reference index, identifier translations and conventions for code and docs.                                                                                |
 | [`docs/ARCHITECTURE.md`](ARCHITECTURE.md)                                 | Authoritative technical reference — crypto, event log + sync, transport, discovery, post office, build/test/CI.                                                            |
+| [`docs/mesh-drive.md`](mesh-drive.md) | Personal files, group access, explicit post office publications and encrypted replicas. |
 | [`docs/attachment-transfer.md`](attachment-transfer.md) | Shared attachment lifecycle, encryption and PlainTcp adapters, source scheduling, custody, resume and native I/O. |
 | [`docs/routed-network-discovery.md`](routed-network-discovery.md)         | Optional routed discovery over existing Tailscale, EasyTier or manually supplied addresses, identity boundary, route selection, and release checks.                        |
 | [`docs/network-design-reference.md`](network-design-reference.md)         | Network Topology and Communication Architecture: principles, module contracts, settings, 34 illustrated scenarios, resource limits and acceptance evidence.                |
@@ -185,6 +186,7 @@ retains retired records without presenting them as current documentation.
 
 | Doc                                                                                     | What it covers                                                                                                       |
 | --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| [`docs/security-requirements.md`](security-requirements.md)                             | Proposed privacy guarantees, threat model, priorities and acceptance criteria for future work.                       |
 | [`SECURITY.md`](../SECURITY.md)                                                         | Vulnerability-reporting policy and supported versions.                                                               |
 | [`docs/ARCHITECTURE.md` § Security posture](ARCHITECTURE.md#8-security-posture-summary) | Crypto primitives, domain separation, forward secrecy, and known limitations by design.                              |
 | [`docs/evals/prompts/independent-review.md`](evals/prompts/independent-review.md)       | Clone-and-review steps plus a copyable English prompt for an evidence-based AI-assisted security and product review. |

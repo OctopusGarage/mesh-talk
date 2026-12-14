@@ -1,10 +1,16 @@
 import { messageFavorites } from "./api/messageFavorites";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { open, save } from "@tauri-apps/plugin-dialog";
+import { confirm, open, save } from "@tauri-apps/plugin-dialog";
 import { chat } from "./api";
 import { defaultSavePath, effectiveDownloadDir } from "./download";
 import { isDirectoryAttachment } from "./directoryAttachment";
-import { rememberSavedDownload, savedDownloadPath } from "./savedDownloads";
+import i18n from "i18next";
+import { nativeDownloads } from "./downloadProjection";
+import {
+  checkSavedDestination,
+  rememberSavedDownload,
+  savedDownloadPath,
+} from "./savedDownloads";
 import {
   refreshFileAvailability,
   useFileAvailability,
@@ -66,6 +72,7 @@ export async function saveAttachment(
   options: {
     mode: "as" | "default";
     destination?: string;
+    openVideo?: boolean;
     source?: "favorite";
   },
 ): Promise<string | null> {
@@ -124,24 +131,64 @@ export async function saveAttachment(
           destination,
           lease.owner ?? undefined,
         )
-      : (await chat.saveFile(file.fileConv, destination), destination);
+      : (await (options.openVideo
+          ? chat.saveAndOpenVideo(file.fileConv, destination)
+          : chat.saveFile(file.fileConv, destination)),
+        destination);
   if (!lease.current()) return null;
   await rememberSavedDownload(file.fileConv, path);
   return lease.current() ? path : null;
 }
 
 /** Resolve the destination at activation, since the rendered path can outlive its owner. */
+const revealing = new Set<string>();
 export async function revealSavedAttachment(
-  fileConv: string,
-  lease: { current: () => boolean },
+  file: Attachment,
+  lease: { current: () => boolean; owner?: string | null },
   reportError: (error: unknown) => void,
 ): Promise<void> {
-  if (!lease.current()) return;
-  const path = savedDownloadPath(fileConv);
+  const id = file.fileConv;
+  if (!lease.current() || revealing.has(id)) return;
+  const path = savedDownloadPath(id);
   if (!path) return;
+  revealing.add(id);
   try {
-    await revealItemInDir(path);
+    if (!nativeDownloads()) return await revealItemInDir(path);
+    const state = await checkSavedDestination(id, path, false);
+    if (!lease.current() || state === "changed") return;
+    if (state === "present") {
+      try {
+        return await revealItemInDir(path);
+      } catch (error) {
+        if (
+          !lease.current() ||
+          (await checkSavedDestination(id, path, false)) !== "missing"
+        )
+          throw error;
+      }
+    }
+    if (
+      !lease.current() ||
+      !(await confirm(i18n.t("files.missingCopy"), {
+        title: file.name,
+        okLabel: i18n.t("files.getCopy"),
+        cancelLabel: i18n.t("common.cancel"),
+      })) ||
+      !lease.current()
+    )
+      return;
+    const result = await checkSavedDestination(id, path, true);
+    if (!lease.current() || result === "changed") return;
+    if (result === "present") return await revealItemInDir(path);
+    await refreshFileAvailability([id]);
+    if (!lease.current() || savedDownloadPath(id)) return;
+    const status = useFileAvailability.getState().statuses[id];
+    if (status?.ready) await saveAttachment(file, lease, { mode: "as" });
+    else if (!status?.consent)
+      reportError(new Error(i18n.t("files.unavailable")));
   } catch (error) {
     if (lease.current()) reportError(error);
+  } finally {
+    revealing.delete(id);
   }
 }

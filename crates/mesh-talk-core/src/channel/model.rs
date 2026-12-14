@@ -37,6 +37,7 @@ pub struct ChannelMeta {
 /// New channel genesis marker. Legacy snapshots have no prefix and remain
 /// readable; an invited channel requires an explicit local acceptance.
 const INVITATION_GENESIS: &[u8] = b"MTCH2";
+pub(crate) const TEMPORARY_GENESIS: &[u8] = b"MTCT1";
 
 impl ChannelMeta {
     /// Serialize for an event's payload (fixint, matching the codebase wire style).
@@ -52,12 +53,16 @@ impl ChannelMeta {
     }
 
     pub fn is_invitation(bytes: &[u8]) -> bool {
-        bytes.starts_with(INVITATION_GENESIS)
+        bytes.starts_with(INVITATION_GENESIS) || bytes.starts_with(TEMPORARY_GENESIS)
     }
 
     /// Parse a membership snapshot, fail-closed (reject trailing bytes).
     pub fn decode(bytes: &[u8]) -> Option<Self> {
-        let bytes = bytes.strip_prefix(INVITATION_GENESIS).unwrap_or(bytes);
+        let bytes = if let Some(rule) = bytes.strip_prefix(TEMPORARY_GENESIS) {
+            rule.get(16..)?
+        } else {
+            bytes.strip_prefix(INVITATION_GENESIS).unwrap_or(bytes)
+        };
         bincode::DefaultOptions::new()
             .with_fixint_encoding()
             .reject_trailing_bytes()

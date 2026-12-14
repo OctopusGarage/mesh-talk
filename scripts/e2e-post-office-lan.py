@@ -193,7 +193,7 @@ def run_file_roundtrip(args):
             before = relay_log_size(args.ssh_host, args.remote_os)
             bob.stop()
             alice.send(f"/sendfile {bob_id[:8]} {source}")
-            alice.wait(r"^file sent to " + re.escape(bob_id) + r"$", 90)
+            alice.wait(r"^file (?:queued for|sent to) " + re.escape(bob_id) + r"$", 90)
             offer_size = await_relay_growth(args.ssh_host, before, remote_os=args.remote_os)
             alice.stop()
             if args.restart_relay_before_drain:

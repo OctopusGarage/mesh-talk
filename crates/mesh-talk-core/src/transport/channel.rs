@@ -515,6 +515,13 @@ impl SecureChannel<tokio::net::TcpStream> {
             .map(|_| ())
     }
 
+    pub(crate) fn tcp_local_addr(&self) -> std::io::Result<std::net::SocketAddr> {
+        self.stream
+            .as_ref()
+            .ok_or_else(retired_stream)?
+            .local_addr()
+    }
+
     pub(crate) fn tcp_peer_addr(&self) -> std::io::Result<std::net::SocketAddr> {
         self.stream.as_ref().ok_or_else(retired_stream)?.peer_addr()
     }
@@ -1068,6 +1075,8 @@ mod windows_file_tests {
         let file = tempfile::tempfile().unwrap();
         let size = 16 * 1024 * 1024;
         file.set_len(size as u64).unwrap();
+        let gate = Arc::new(tokio::sync::RwLock::new(()));
+        sender.set_io_admission(gate.clone(), Arc::new(|| true));
 
         {
             let send = sender.send_plain_file_chunk(&file, 0, size);
@@ -1078,7 +1087,12 @@ mod windows_file_tests {
                     result.unwrap().unwrap();
                 }
             }
+            assert!(
+                gate.try_write().is_err(),
+                "readable bytes must not release admission during a pending native send"
+            );
         }
+        drop(gate.try_write().expect("cancelled send releases admission"));
 
         assert!(!sender.idle_tcp_alive());
         assert!(

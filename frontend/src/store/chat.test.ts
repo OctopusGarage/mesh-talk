@@ -30,6 +30,7 @@ vi.mock("@/lib/events", () => ({
 }));
 
 import { useChat, convKey, reactionFromMe } from "./chat";
+import { requestConversationReload } from "./conversationHistory";
 import { emptyReception } from "./reception";
 import { subscribeSyncInvalidation } from "@/lib/syncInvalidation";
 import type { AccountGroupOperationStatus, PeerInfo } from "@/lib/types";
@@ -2114,6 +2115,119 @@ it("recovers a failed startup automatically without restart or a false starting 
   }
 });
 
+it.each(["deadline", "admission", "persistent", "logout", "denied"] as const)(
+  "bounds running identity recovery without dropping a verified session on one miss (%s)",
+  async (scenario) => {
+    vi.useFakeTimers();
+    const identity = {
+      owner: "host",
+      device_id: "me",
+      account_id: "myacct",
+      supports_push_state: true,
+    };
+    let reads = 0;
+    let testing = false;
+    let finish: (() => void) | undefined;
+    invoke.mockImplementation(async (command: string) => {
+      if (command !== "owner_node_identity") return [];
+      if (!testing) return identity;
+      reads++;
+      if (scenario === "denied")
+        throw { kind: "authorization", message: "runtime admission timed out" };
+      if (reads === 1 && scenario === "deadline")
+        return new Promise((resolve) => {
+          finish = () => resolve({ ...identity, device_id: "obsolete" });
+        });
+      if (reads === 1 || scenario === "persistent")
+        throw { kind: "internal", message: "runtime admission timed out" };
+      return identity;
+    });
+    const stop = useChat.getState().start();
+    let lostReady = false;
+    const unsubscribe = useChat.subscribe((state) => {
+      if (!state.ready) lostReady = true;
+    });
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(useChat.getState().ready).toBe(true);
+      lostReady = false;
+      testing = true;
+      const refresh = useChat.getState().refreshRoster();
+      await vi.advanceTimersByTimeAsync(scenario === "deadline" ? 10_000 : 0);
+      expect(lostReady).toBe(scenario === "denied");
+      if (scenario === "logout") stop();
+      await vi.advanceTimersByTimeAsync(500);
+      await refresh;
+      finish?.();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(reads).toBe(["denied", "logout"].includes(scenario) ? 1 : 2);
+      const healthy = ["deadline", "admission"].includes(scenario);
+      expect(lostReady).toBe(!healthy);
+      expect(useChat.getState().ready).toBe(healthy);
+      if (healthy) expect(useChat.getState().myId).toBe("me");
+    } finally {
+      unsubscribe();
+      if (scenario !== "logout") stop();
+      finish?.();
+      vi.useRealTimers();
+    }
+  },
+);
+
+it.each(["deadline", "wake", "focus"])(
+  "repairs failed boot despite group churn via %s",
+  async (trigger) => {
+    vi.useFakeTimers();
+    const host = new EventTarget();
+    if (trigger === "focus") vi.stubGlobal("window", host);
+    let available = false;
+    let successfulReads = 0;
+    const scope = {
+      owner: "host",
+      account_id: "myacct",
+      device_id: "me",
+      runtime_id: "one",
+    };
+    invoke.mockImplementation(async (command: string) => {
+      if (command === "owner_node_identity") {
+        if (!available) throw new Error("unavailable");
+        if (++successfulReads > 3) throw new Error("repeated boot");
+        return { ...scope, supports_bounded_delivery: false };
+      }
+      return [];
+    });
+    const stop = useChat.getState().start();
+    try {
+      await vi.advanceTimersByTimeAsync(30_100);
+      expect(useChat.getState().bootFailed).toBe(true);
+      available = true;
+      if (trigger === "focus") {
+        host.dispatchEvent(new Event("focus"));
+        await vi.advanceTimersByTimeAsync(0);
+      } else if (trigger === "wake") {
+        captured.current!.onReceptionWake({ ...scope, owner: "other" });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(useChat.getState().ready).toBe(false);
+        captured.current!.onReceptionWake(scope);
+        await vi.advanceTimersByTimeAsync(0);
+      } else {
+        for (let i = 0; i < 10; i++) {
+          await vi.advanceTimersByTimeAsync(1000);
+          useChat.setState({ groupOperations: {} });
+        }
+      }
+      expect(successfulReads).toBe(2);
+      expect(useChat.getState().ready).toBe(true);
+      expect(useChat.getState().installedRuntime).toBe("one");
+      expect(useChat.getState().deliveryRuntime).toBeNull();
+    } finally {
+      stop();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  },
+);
+
 it("recovers after a running node becomes unavailable for longer than the boot window", async () => {
   vi.useFakeTimers();
   let stop: (() => void) | undefined;
@@ -2235,6 +2349,7 @@ const reset = () =>
     bootBusy: false,
     bootRequest: 0,
     startupId: null,
+    installedRuntime: null,
     deliveryRuntime: null,
     intents: {},
     groupOperations: {},
@@ -3234,6 +3349,29 @@ describe("send", () => {
     expect(rows.find((m) => m.id === "second")?.delivery).toBe("delivered");
   });
 
+  it("sends a video without waiting for an image header read", async () => {
+    invoke.mockImplementation((cmd: string) =>
+      cmd === "owner_enqueue_file"
+        ? new Promise(() => {})
+        : Promise.resolve([]),
+    );
+    useChat.setState({
+      active: { kind: "account", id: "target", name: "Target" },
+    });
+    void useChat.getState().sendFile("/tmp/clip.MP4", true);
+    await vi.waitFor(() =>
+      expect(
+        invoke.mock.calls.some(([cmd]) => cmd === "owner_enqueue_file"),
+      ).toBe(true),
+    );
+    expect(
+      invoke.mock.calls.some(([cmd]) => cmd === "local_image_dimensions"),
+    ).toBe(false);
+    expect(useChat.getState().messages["account:target"][0].file?.media).toBe(
+      true,
+    );
+  });
+
   it("reads source dimensions before publishing the first optimistic image row", async () => {
     let resolveDimensions!: (value: number[]) => void;
     const observed: unknown[] = [];
@@ -3282,6 +3420,207 @@ describe("send", () => {
     expect(
       invoke.mock.calls.some(([cmd]) => cmd === "owner_enqueue_file"),
     ).toBe(false);
+  });
+
+  it.each(["plainTcp", "encrypted"] as const)(
+    "retires the %s group file placeholder when automatic history wins the reload race",
+    async (mode) => {
+      const active = { kind: "channel", id: "group", name: "Group" } as const;
+      useChat.setState({ active });
+      const history: unknown[] = [];
+      invoke.mockImplementation(async (cmd: string) => {
+        if (cmd === "owner_new_account_group_operation_id") return "upload";
+        if (cmd === "owner_submit_account_group_file")
+          return committedGroupMessage("upload", active.id, "sent", "file");
+        if (cmd === "channel_history") return history.slice();
+        return [];
+      });
+      await useChat
+        .getState()
+        .sendFile("/tmp/example.mov", false, undefined, undefined, mode);
+      const key = convKey(active);
+      const clientId = useChat.getState().messages[key][0].clientId;
+      expect(clientId).toBeTruthy();
+      const card = (id: string) => ({
+        id,
+        from_me: true,
+        who: "me",
+        text: "",
+        wall_clock: 1,
+        file: {
+          name: "example.mov",
+          size: 123,
+          mime: "video/quicktime",
+          file_conv: id,
+          transfer_mode: mode,
+          media: false,
+        },
+      });
+      const refresh = () =>
+        requestConversationReload(useChat.setState, useChat.getState);
+      history.push(card("different"));
+      await refresh();
+      expect(useChat.getState().messages[key]).toHaveLength(2);
+      history.push(card("sent"), card("later"));
+      await refresh();
+      const rows = useChat.getState().messages[key];
+      expect(rows.map((row) => row.id)).toEqual(["different", "sent", "later"]);
+      expect(rows[1]).toMatchObject({
+        id: "sent",
+        clientId,
+        pending: false,
+        metadataPending: false,
+        file: { fileConv: "sent" },
+      });
+      expect(useChat.getState().intents[clientId!].message.id).toBe("sent");
+      expect(
+        invoke.mock.calls.filter(
+          ([cmd]) => cmd === "owner_submit_account_group_file",
+        ),
+      ).toHaveLength(1);
+    },
+  );
+
+  it("keeps one canonical group photo per send when the same image is sent twice", async () => {
+    const active = { kind: "channel", id: "group", name: "Group" } as const;
+    useChat.setState({ active });
+    const key = convKey(active);
+    const history: unknown[] = [];
+    let count = 0;
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "local_image_dimensions") return [594, 556];
+      if (cmd === "owner_new_account_group_operation_id") return "op" + ++count;
+      if (cmd === "owner_submit_account_group_file")
+        return committedGroupMessage(
+          "op" + count,
+          active.id,
+          "event" + count,
+          "file",
+        );
+      if (cmd === "channel_history") return history.slice();
+      return [];
+    });
+    const send = () => useChat.getState().sendFile("/tmp/screenshot.png", true);
+    await send();
+    await send();
+    const rows = () => useChat.getState().messages[key];
+    const clients = rows().map((row) => row.clientId);
+    expect(new Set(clients).size).toBe(2);
+    const photo = (n: number) => ({
+      id: "event" + n,
+      from_me: true,
+      who: "me",
+      wall_clock: n,
+      text: "",
+      file: {
+        file_conv: "content" + n,
+        name: "screenshot.png",
+        mime: "image/png",
+        media: true,
+        size: 54542,
+      },
+    });
+    const refresh = () =>
+      requestConversationReload(useChat.setState, useChat.getState);
+    const visible: number[] = [];
+    const stop = useChat.subscribe((state) =>
+      visible.push(state.messages[key].length),
+    );
+    history.push(photo(2));
+    await refresh();
+    expect(rows()).toHaveLength(2);
+    expect(rows().find((row) => row.id === "event2")?.clientId).toBe(
+      clients[1],
+    );
+    history.unshift(photo(1));
+    await refresh();
+    await refresh();
+    stop();
+    expect(Math.max(...visible)).toBe(2);
+    expect(rows()).toHaveLength(2);
+    for (const n of [1, 2])
+      expect(rows()[n - 1]).toMatchObject({
+        id: "event" + n,
+        clientId: clients[n - 1],
+        pending: false,
+        metadataPending: false,
+        file: { media: true, fileConv: "content" + n },
+      });
+    expect(
+      invoke.mock.calls.filter(
+        ([cmd]) => cmd === "owner_submit_account_group_file",
+      ),
+    ).toHaveLength(2);
+  });
+
+  it("resolves a group photo from a committed ticket while the submit reply is outstanding", async () => {
+    const active = { kind: "channel", id: "group", name: "Group" } as const;
+    const key = convKey(active);
+    useChat.setState({ active });
+    const status = committedGroupMessage("upload", active.id, "photo", "file");
+    let release!: (value: typeof status) => void;
+    const reply = new Promise<typeof status>((resolve) => {
+      release = resolve;
+    });
+    let submitted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      submitted = resolve;
+    });
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "local_image_dimensions") return [594, 556];
+      if (cmd === "owner_new_account_group_operation_id") return "upload";
+      if (cmd === "owner_submit_account_group_file") {
+        submitted();
+        return reply;
+      }
+      if (cmd === "owner_account_group_operation_status") return status;
+      if (cmd === "channel_history")
+        return [
+          {
+            id: "photo",
+            from_me: true,
+            who: "me",
+            text: "",
+            wall_clock: 1,
+            file: {
+              name: "screenshot.png",
+              size: 54542,
+              media: true,
+              mime: "image/png",
+              file_conv: "content",
+            },
+          },
+        ];
+      return [];
+    });
+    const sending = useChat.getState().sendFile("/tmp/screenshot.png", true);
+    await started;
+    const clientId = useChat.getState().messages[key][0].clientId;
+    const visible: number[] = [];
+    const stop = useChat.subscribe((state) =>
+      visible.push(state.messages[key].length),
+    );
+    try {
+      await useChat.getState().reload();
+      await vi.waitFor(() =>
+        expect(useChat.getState().messages[key][0]).toMatchObject({
+          id: "photo",
+          clientId,
+          pending: false,
+        }),
+      );
+    } finally {
+      release(status);
+      await sending;
+      stop();
+    }
+    expect(Math.max(...visible)).toBe(1);
+    expect(useChat.getState().messages[key]).toHaveLength(1);
+    expect(
+      invoke.mock.calls.filter(
+        ([cmd]) => cmd === "owner_submit_account_group_file",
+      ),
+    ).toHaveLength(1);
   });
 
   it("accepted file metadata is unknown until exact-ID history, and accepted sends cannot retry", async () => {
@@ -8036,6 +8375,53 @@ it("does not advance the presentation clock when no content expires", async () =
   }
 });
 
+it("hides retained history and unread entries on the local deadline without a wire expiry", async () => {
+  const { useSettings } = await import("./settings");
+  vi.useFakeTimers();
+  const stop = useChat.getState().start();
+  const local = useSettings.getState().local;
+  try {
+    const wallClock = Date.now();
+    const row = {
+      id: "short",
+      fromMe: false,
+      who: "Friend",
+      text: "private",
+      wallClock,
+      replyTo: null,
+    };
+    useChat.setState({
+      messages: { "account:a": [row] },
+      searchTarget: {
+        key: "account:a",
+        request: 1,
+        reference: { kind: "account", target: "a", message_id: "short" },
+        context: [row, { ...row, id: "later", wallClock: wallClock + 10000 }],
+      },
+      ledger: {
+        "account:a": { short: { wallClock, seen: false, late: false } },
+      },
+    });
+    useSettings.getState().installLocal({ retention_seconds: 2 });
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(useChat.getState().messages["account:a"]).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(useChat.getState().messages["account:a"]).toEqual([]);
+    expect(useChat.getState().ledger["account:a"].short.suppressed).toBe(true);
+    expect(useChat.getState().searchTarget).toMatchObject({
+      context: [{ id: "later" }],
+    });
+    useSettings.getState().installLocal({ hidden_through_ms: wallClock });
+    useChat.setState({ messages: { "account:a": [row] } });
+    await Promise.resolve();
+    expect(useChat.getState().messages["account:a"]).toEqual([]);
+  } finally {
+    stop();
+    useSettings.setState({ local });
+    vi.useRealTimers();
+  }
+});
+
 it("expires content at its exact deadline between former polling ticks", async () => {
   vi.useFakeTimers();
   const stop = useChat.getState().start();
@@ -8430,6 +8816,7 @@ it.each(["held", "failed"])(
       await vi.advanceTimersByTimeAsync(0);
       expect(useChat.getState()).toMatchObject({
         ready: true,
+        installedRuntime: scope.runtime_id,
         deliveryRuntime: scope.runtime_id,
       });
       invoke.mockClear();
@@ -8615,3 +9002,176 @@ it("updates an existing one-copy group row to two on a native delivery invalidat
     stop();
   }
 });
+
+it("resends saved bytes after pack removal and records recents only on acceptance", async () => {
+  const { usePacks } = await import("./packs");
+  const { personal } = await import("@/lib/personalStickers");
+  const { encodeStickerMediaName } = await import("@/lib/stickerMedia");
+  const previous = usePacks.getState();
+  const readPack = vi.fn();
+  usePacks.setState({
+    packs: [],
+    scope: { owner: "local", account: "me" },
+    readPack,
+  });
+  try {
+    const lib = personal()!;
+    const id = "pack:cats:wave";
+    const name = encodeStickerMediaName(id, "👋", "png", "Wave");
+    const row = {
+      hash: "a".repeat(64),
+      name,
+      mime: "image/png",
+      size: 3,
+      rank: 1,
+      recent: null,
+      version: null,
+      pending: false,
+    };
+    const asset = {
+      id,
+      label: "Wave",
+      emoji: "👋",
+      url: "data:image/png;base64,AQID",
+    };
+    vi.spyOn(lib, "read").mockResolvedValue(asset);
+    const recent = vi.spyOn(lib, "add").mockResolvedValue(true);
+    invoke.mockImplementation((cmd: string) => {
+      if (cmd === "write_temp_file")
+        return Promise.resolve("/tmp/saved-sticker.png");
+      if (cmd === "owner_enqueue_file")
+        return Promise.resolve({ id: "file-event", fileConv: "file-conv" });
+      return Promise.resolve([]);
+    });
+    useChat.setState({
+      active: { kind: "account", id: "target", name: "Target" },
+    });
+    await useChat.getState().sendSticker(id, "👋", null, row);
+    expect(readPack).not.toHaveBeenCalled();
+    expect(
+      invoke.mock.calls.find(([cmd]) => cmd === "write_temp_file")?.[1],
+    ).toMatchObject({ bytes: [1, 2, 3], ext: "png", name });
+    expect(recent).toHaveBeenCalledExactlyOnceWith(asset, true);
+  } finally {
+    usePacks.setState(previous, true);
+  }
+});
+
+it("plays message alerts only for the current owner with notifications and sound enabled", async () => {
+  const { useSettings } = await import("./settings");
+  const ringtones = await import("@/lib/ringtones");
+  const play = vi.fn();
+  const stopAlert = vi.fn();
+  const factory = vi
+    .spyOn(ringtones, "createMessageAlert")
+    .mockReturnValue({ play, stop: stopAlert });
+  const previous = useSettings.getState();
+  const stop = useChat.getState().start();
+  try {
+    useSettings.setState({ owner: "host", notificationsEnabled: true });
+    useSettings
+      .getState()
+      .installLocal({ message_sound: true, message_tone: "wood" });
+    const notify = () => captured.current!.onMessageAlert(null);
+    notify();
+    expect(play).toHaveBeenCalledWith("wood");
+    useSettings.getState().installLocal({ message_sound: false });
+    notify();
+    useSettings.getState().installLocal({ message_sound: true });
+    useSettings.setState({ notificationsEnabled: false });
+    notify();
+    useSettings.setState({ owner: "other", notificationsEnabled: true });
+    notify();
+    useSettings.setState({ owner: "host" });
+    useAuth.setState({ generation: useAuth.getState().generation + 1 });
+    notify();
+    expect(play).toHaveBeenCalledTimes(1);
+    expect(stopAlert).toHaveBeenCalled();
+  } finally {
+    stop();
+    factory.mockRestore();
+    useSettings.setState(previous);
+  }
+});
+
+it.each(["deadline", "owner closure"] as const)(
+  "retires only the active temporary room on %s",
+  async (reason) => {
+    vi.useFakeTimers();
+    const stop = useChat.getState().start();
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      const now = Date.now();
+      const ordinary = {
+        channel_id: "keep",
+        name: "Keep",
+        owner: "me",
+        member_count: 1,
+      };
+      const room = {
+        ...ordinary,
+        channel_id: "temporary",
+        name: "Temporary",
+        temporary: {
+          created_at_ms: now,
+          expires_at_ms: now + 1000,
+          idle_ms: null,
+          hard_deadline_ms: now + 1000,
+        },
+      };
+      const key = "channel:temporary";
+      const message = {
+        id: "msg",
+        fromMe: true,
+        who: "me",
+        text: "note",
+        wallClock: now,
+        replyTo: null,
+      };
+      const file = {
+        fromName: "Friend",
+        name: "note.txt",
+        size: 1,
+        mime: "text/plain",
+        fileConv: "file",
+        media: false,
+      };
+      useChat.setState({
+        channels: [ordinary, room],
+        active: { kind: "channel", id: room.channel_id, name: room.name },
+        messages: { [key]: [message], "channel:keep": [message] },
+        incomingFiles: [
+          { ...file, conversationKey: key },
+          { ...file, fileConv: "keep-file", conversationKey: "channel:keep" },
+        ],
+        searchTarget: {
+          key,
+          request: 1,
+          reference: {
+            kind: "channel",
+            target: room.channel_id,
+            message_id: "msg",
+          },
+          context: [message],
+        },
+      });
+      await vi.advanceTimersByTimeAsync(999);
+      expect(useChat.getState().active?.id).toBe(room.channel_id);
+      if (reason === "deadline") await vi.advanceTimersByTimeAsync(1);
+      else
+        useChat.setState({
+          channels: [ordinary, { ...room, dissolved: true }],
+        });
+      const state = useChat.getState();
+      expect(state.active).toBeNull();
+      expect(state.searchTarget).toBeNull();
+      expect(state.messages[key] ?? []).toEqual([]);
+      expect(state.messages["channel:keep"]).toEqual([message]);
+      expect(state.channels.map((c) => c.channel_id)).toEqual(["keep"]);
+      expect(state.incomingFiles.map((f) => f.fileConv)).toEqual(["keep-file"]);
+    } finally {
+      stop();
+      vi.useRealTimers();
+    }
+  },
+);

@@ -2,6 +2,8 @@ import { expect, it } from "vitest";
 import {
   SETTINGS_CATEGORIES,
   SETTINGS_GROUPS,
+  SETTINGS_CONTROLS,
+  SETTINGS_SUBITEMS,
   settingsCategoryForControl,
   retentionTightens,
   networkControlState,
@@ -17,6 +19,8 @@ it("provides one unique destination for every approved settings task", () => {
     "files",
     "history",
     "connection",
+    "delivery",
+    "assistance",
     "integrations",
   ]);
   expect(new Set(SETTINGS_CATEGORIES).size).toBe(SETTINGS_CATEGORIES.length);
@@ -25,6 +29,13 @@ it("provides one unique destination for every approved settings task", () => {
     "privacyData",
     "connectionExtensions",
   ]);
+  for (const category of SETTINGS_CATEGORIES) {
+    for (const id of Object.keys(SETTINGS_CONTROLS[category])) {
+      expect(settingsCategoryForControl(id)).toBe(category);
+    }
+  }
+  for (const id of Object.keys(SETTINGS_SUBITEMS))
+    expect(settingsCategoryForControl(id)).toBeDefined();
   expect(settingsCategoryForControl("setting-language")).toBe("appearance");
   expect(settingsCategoryForControl("setting-media-device-check")).toBe(
     "notifications",

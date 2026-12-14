@@ -118,6 +118,7 @@ impl DocumentRequest {
         }
         let request: Self = serde_json::from_slice(body).ok()?;
         ((match request.domain {
+            AccountDocumentDomain::RecallAgreement => request.version == 8,
             AccountDocumentDomain::PublicProfile | AccountDocumentDomain::GroupActivity => {
                 request.version == 6
             }
@@ -172,6 +173,8 @@ impl DocumentRequest {
 pub(super) struct DocumentComplete {
     #[serde(default, skip_serializing_if = "legacy_disabled")]
     pub call_history: bool,
+    #[serde(default, skip_serializing_if = "legacy_disabled")]
+    pub recall_agreement: bool,
     pub enabled: bool,
     pub domain: AccountDocumentDomain,
     pub next: Option<AccountDocumentKey>,
@@ -257,6 +260,7 @@ mod tests {
         };
         let mut completion = DocumentComplete {
             call_history: true,
+            recall_agreement: true,
             enabled: true,
             domain: AccountDocumentDomain::GroupControl,
             next: Some(key),

@@ -481,7 +481,6 @@ pub(in crate::node) fn durable_have_response_for_test(
 
 /// Pull one signed attachment block and pass it to the normal sync admission
 /// path. The caller checks consent before the request and again before ingest.
-#[cfg(test)]
 pub(super) async fn request_signed_chunk<IO: AsyncRead + AsyncWrite + Unpin>(
     channel: &mut SecureChannel<IO>,
     file: ConversationId,
@@ -3748,6 +3747,29 @@ pub(in crate::node) async fn request_large_file_turn<IO: AsyncRead + AsyncWrite 
         }
         range_sync::Turn::Unsupported => Err(SessionError::ResourceUnavailable),
     }
+}
+
+/// A derivative may leave only while the original signed body is exportable.
+pub(super) async fn authorized_thumbnail<S: NetworkSyncStore>(
+    store: &Mutex<S>,
+    file: ConversationId,
+    author: crate::eventlog::Author,
+    generate: impl std::future::Future<Output = Option<Vec<u8>>>,
+) -> Option<Vec<u8>> {
+    let backend = PagedNetworkBackend(store, None);
+    if !backend.supports_file_chunk_scope(&file).ok()? {
+        return None;
+    }
+    let view = open_prepared_view(&backend, &file).await.ok()?;
+    prepare_outgoing_selection(&backend, &view, &Default::default())
+        .await
+        .ok()?;
+    backend
+        .export_file_chunk(&view, author, 0, MAX_PLAINTEXT)
+        .ok()??;
+    let bytes = generate.await?;
+    backend.validate_view(&view).ok()?;
+    Some(bytes)
 }
 
 pub(in crate::node) async fn request_file_round_paged<

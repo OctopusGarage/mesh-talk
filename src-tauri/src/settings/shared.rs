@@ -99,6 +99,9 @@ pub(super) fn chat_reading_patch(patch: &Value) -> bool {
         "chat_message_side",
         "chat_message_spacing",
         "chat_text_size",
+        "conversation_expiry",
+        "message_sound",
+        "message_tone",
     ];
     patch.as_object().is_some_and(|fields| {
         !fields.is_empty() && fields.keys().all(|field| FIELDS.contains(&field.as_str()))
@@ -113,7 +116,9 @@ pub(super) fn patch(settings: &AppSettings, patch: &Value) -> Result<AppSettings
         .as_object()
         .ok_or_else(|| CommandError::InvalidInput("settings patch must be an object".into()))?;
     for (key, value) in fields {
-        if key == "last_user" || !current.as_object().unwrap().contains_key(key) {
+        if matches!(key.as_str(), "last_user" | "hidden_through_ms")
+            || !current.as_object().unwrap().contains_key(key)
+        {
             return Err(CommandError::InvalidInput(
                 "unknown or protected settings field".into(),
             ));

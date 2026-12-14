@@ -1,11 +1,20 @@
+import { DriveDialog } from "./drive/DriveDialog";
 import { useAppDisplayName } from "@/lib/appIconTheme";
 import { DeleteChatDialog } from "./DeleteChatDialog";
 import { GroupControlStatus } from "./GroupControlStatus";
 import { useGroupControlOperation } from "./useGroupControlOperation";
 import { canManageChannel } from "./channelPermissions";
+import { NearbyDialog } from "./nearby/NearbyDialog";
 import { FavoritesDialog } from "./favorites/FavoritesDialog";
-import { useEffect, useMemo, useState } from "react";
-import { Network, Radar, Wifi, WifiOff, X } from "lucide-react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { ChevronDown, Network, Radar, Wifi, WifiOff, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -27,13 +36,13 @@ import { OfflineConnectDialog } from "./OfflineConnectDialog";
 import { useContactPolicy } from "@/store/contactPolicy";
 import { ProfileDialog } from "./ProfileDialog";
 import { useAuth } from "@/store/auth";
-import { chat, diag } from "@/lib/api";
-import { useChat } from "@/store/chat";
+import { convKey, useChat } from "@/store/chat";
 import { usePrivacy } from "@/store/privacy";
 import { hasReconnectingPresence, usePresence } from "@/store/presence";
 import {
   conversationList,
-  onlineContactsFirst,
+  groupContacts,
+  type ConversationListRow,
   sidebarPeopleCounts,
 } from "./sidebar/conversationList";
 import { ConversationSection } from "./sidebar/ConversationSection";
@@ -45,7 +54,7 @@ import {
   useSidebarWidth,
 } from "./sidebar/useSidebarWidth";
 import { useConversationNavigation } from "./sidebar/useConversationNavigation";
-import { useSerialPoll } from "./useSerialPoll";
+import { useSidebarNetwork } from "./sidebar/useSidebarNetwork";
 import { CONNECTION_LABEL, connectionState } from "./connectionState";
 import { PresenceAvailability } from "./PresenceAvailability";
 
@@ -57,10 +66,79 @@ function SectionLabel({
   action?: React.ReactNode;
 }) {
   return (
-    <div className="flex items-center justify-between px-2.5 pb-1.5 pt-4 text-[11px] font-semibold uppercase tracking-[0.11em] text-muted-foreground">
+    <div className="flex flex-wrap items-center justify-between gap-x-1 px-2.5 pb-1.5 pt-4 text-[11px] font-semibold uppercase tracking-[0.11em] text-muted-foreground">
       <span>{children}</span>
       {action}
     </div>
+  );
+}
+
+function OfflineContactsToggle({
+  rows,
+  controls,
+  expanded,
+  onToggle,
+}: {
+  rows: readonly ConversationListRow[];
+  controls: string;
+  expanded: boolean;
+  onToggle: () => void;
+}) {
+  const { t } = useTranslation();
+  const unread = useChat((s) => s.unread);
+  const count = useMemo(
+    () =>
+      expanded
+        ? 0
+        : rows.reduce((sum, row) => sum + (unread[convKey(row.conv)] ?? 0), 0),
+    [expanded, rows, unread],
+  );
+  const button = useRef<HTMLButtonElement>(null);
+  const clicked = useRef(false);
+  useLayoutEffect(() => {
+    if (!clicked.current) return;
+    clicked.current = false;
+    // Keep the disclosure and the first revealed rows together at the viewport edge.
+    button.current?.scrollIntoView?.({ block: "nearest" });
+  }, [expanded]);
+  return (
+    <button
+      ref={button}
+      type="button"
+      data-testid="offline-contacts-toggle"
+      aria-expanded={expanded}
+      aria-controls={controls}
+      onClick={() => {
+        clicked.current = true;
+        onToggle();
+      }}
+      className={cn(
+        "flex min-h-9 w-full items-center justify-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none [@media(hover:none)]:min-h-11",
+        expanded &&
+          "sticky top-0 z-10 scroll-mb-28 bg-[hsl(var(--shell-rail))] text-foreground",
+      )}
+    >
+      <span aria-hidden="true" className="h-px flex-1 bg-current opacity-20" />
+      <span className="min-w-0 text-balance tabular-nums">
+        {t("sidebar.offlineContacts", { count: rows.length })}
+      </span>
+      {count > 0 && (
+        <span
+          aria-label={t("conversation.unreadSummary", { count })}
+          className="rounded-full bg-primary px-1.5 text-[11px] text-primary-foreground"
+        >
+          {count > 999 ? "999+" : count}
+        </span>
+      )}
+      <ChevronDown
+        aria-hidden="true"
+        className={cn(
+          "size-3.5 shrink-0 motion-safe:transition-transform motion-safe:duration-150",
+          expanded && "rotate-180",
+        )}
+      />
+      <span aria-hidden="true" className="h-px flex-1 bg-current opacity-20" />
+    </button>
   );
 }
 
@@ -76,7 +154,8 @@ export function Sidebar() {
   const policyError = useContactPolicy((s) => s.error);
   const owner = useAuth((s) => s.user?.id);
   const generation = useAuth((s) => s.generation);
-  const favoritesScope = useChat((s) => `${s.runEpoch}:${s.identityEpoch}`);
+  const runtime = useChat((s) => `${s.runEpoch}:${s.identityEpoch}`);
+  const sessionScope = `${owner}:${generation}:${runtime}`;
   const invisible = usePrivacy((s) =>
     s.owner === owner && s.loaded ? s.snapshot?.invisible : undefined,
   );
@@ -134,13 +213,7 @@ export function Sidebar() {
   const renameOperation = useGroupControlOperation(renameId);
   // The own-profile dialog (avatar + display name editing), opened from the identity header.
   const [profileOpen, setProfileOpen] = useState(false);
-  // The Wi-Fi network (SSID) we're on — Mesh-Talk is LAN-scoped, so show which network the
-  // peers around us share. Polled (it can change when you switch networks); null when wired
-  // or the OS withholds it.
-  const [ssid, setSsid] = useState<string | null>(null);
-  // Whether this device has no usable (non-loopback) network interface at all — the strongest
-  // "you're stranded" signal, which sharpens the offline-connect prompt's wording.
-  const [noNetwork, setNoNetwork] = useState(false);
+  const { ssid, noNetwork } = useSidebarNetwork(ready);
   const reconnecting = hasReconnectingPresence(presenceMap, myAccountId);
   const connection = connectionState({
     bootFailed,
@@ -149,24 +222,6 @@ export function Sidebar() {
     onlinePeople,
     reconnecting,
   });
-  // Optional diagnostics start after the runtime is ready, so OS inventory
-  // and SSID subprocesses do not compete with opening the profile.
-  useSerialPoll(
-    ready,
-    60_000,
-    () => chat.networkName(),
-    setSsid,
-    () => {},
-    "connectivity",
-  );
-  useSerialPoll(
-    ready,
-    60_000,
-    () => diag.networkInfo(),
-    (info) => setNoNetwork(info.interfaces.length === 0),
-    () => {},
-    "connectivity",
-  );
 
   // "Offline direct connect" prompt — surfaces only when stranded: the node is up but, after a
   // grace period (discovery's startup burst gets a fair chance), still nobody is online around
@@ -227,27 +282,38 @@ export function Sidebar() {
     channelRows,
     hiddenChannels,
     previousAccountRows,
-    listSize,
+    listSize: totalRows,
   } = useMemo(
     () =>
       conversationList(accounts, channels, favorites, t, myAccountId, ready),
     [accounts, channels, favorites, t, ready, myAccountId],
   );
-  const accountRows = useMemo(
-    () => onlineContactsFirst(sourceAccountRows, presenceMap),
+  const [expandedScope, setExpandedScope] = useState<string | null>(null);
+  const offlineId = useId();
+  const showOffline = expandedScope === sessionScope;
+  const { visible: accountRows, folded } = useMemo(
+    () => groupContacts(sourceAccountRows, presenceMap),
     [sourceAccountRows, presenceMap],
   );
   const pinnedCount = pinnedRows.length;
+  const offlineCount = showOffline ? folded.length : 0;
+  const listSize = showOffline ? totalRows : totalRows - folded.length;
   const {
     attachNav,
     navScrollParent,
     onNavKeyDown,
     virtualPinnedRef,
     virtualAccountsRef,
+    virtualOfflineRef,
     virtualChannelsRef,
     focusVirtualRow,
     cancelPendingFocus,
-  } = useConversationNavigation(pinnedCount, accountRows.length, listSize);
+  } = useConversationNavigation(
+    pinnedCount,
+    accountRows.length,
+    listSize,
+    offlineCount,
+  );
   const sectionProps = {
     listSize,
     scrollParent: navScrollParent,
@@ -267,7 +333,7 @@ export function Sidebar() {
       {/* Conversation title and search live above the list. The drag region and
           titlebar inset leave room for native window controls. */}
       <div
-        className="sidebar-heading border-b px-3.5 pb-3 pt-4"
+        className="sidebar-heading overflow-y-auto overscroll-contain border-b px-3.5 pb-3 pt-4"
         data-testid="self-identity"
         data-tauri-drag-region
         data-titlebar-inset="left"
@@ -277,7 +343,21 @@ export function Sidebar() {
           <SidebarBrandText />
         </div>
         <SearchDialog />
-        <FavoritesDialog key={`${owner}:${generation}:${favoritesScope}`} />
+        <div className="mt-2 grid gap-0.5">
+          <FavoritesDialog key={sessionScope} />
+          <NearbyDialog
+            key={`nearby:${sessionScope}`}
+            ready={ready && !!owner}
+          />
+          {owner && (
+            <DriveDialog
+              key={`drive-${sessionScope}`}
+              owner={owner}
+              accounts={accounts}
+              channels={channels}
+            />
+          )}
+        </div>
         <ProfileDialog open={profileOpen} onOpenChange={setProfileOpen} />
       </div>
 
@@ -287,7 +367,7 @@ export function Sidebar() {
         aria-label={t("conversation.list")}
         onKeyDown={onNavKeyDown}
         onPointerDownCapture={cancelPendingFocus}
-        className={`flex-1 overflow-y-auto ${PANE_OVERSCROLL} px-2 pb-3`}
+        className={`min-h-[min(7rem,18dvh)] flex-1 overflow-y-auto ${PANE_OVERSCROLL} px-2 pb-3`}
       >
         {pinnedRows.length > 0 && (
           <>
@@ -337,6 +417,33 @@ export function Sidebar() {
           listRef={virtualAccountsRef}
         />
 
+        {folded.length > 0 && (
+          <div className="mt-1">
+            <OfflineContactsToggle
+              rows={folded}
+              controls={offlineId}
+              expanded={showOffline}
+              onToggle={() =>
+                setExpandedScope(showOffline ? null : sessionScope)
+              }
+            />
+            <div
+              id={offlineId}
+              hidden={!showOffline}
+              className="[&_[data-conv-option]]:scroll-mt-11"
+            >
+              {showOffline && (
+                <ConversationSection
+                  {...sectionProps}
+                  rows={folded}
+                  firstPosition={pinnedCount + accountRows.length + 1}
+                  listRef={virtualOfflineRef}
+                />
+              )}
+            </div>
+          </div>
+        )}
+
         <SectionLabel action={<CreateChannelDialog />}>
           {t("sidebar.channels")}
         </SectionLabel>
@@ -348,7 +455,7 @@ export function Sidebar() {
         <ConversationSection
           {...sectionProps}
           rows={channelRows}
-          firstPosition={pinnedCount + accountRows.length + 1}
+          firstPosition={pinnedCount + accountRows.length + offlineCount + 1}
           listRef={virtualChannelsRef}
         />
         {previousAccountRows.length > 0 && (
@@ -408,10 +515,7 @@ export function Sidebar() {
         className="sidebar-tools grid min-w-0 grid-cols-2 gap-1 border-t px-2 py-1.5"
         aria-label={t("redesign.tools")}
       >
-        <UnreadMessages
-          compact
-          key={`${owner}:${generation}:${favoritesScope}`}
-        />
+        <UnreadMessages compact key={sessionScope} />
         <FilesTray navigation compact />
       </div>
 

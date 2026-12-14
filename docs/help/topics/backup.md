@@ -13,6 +13,16 @@ Later backups reuse the same key, protected in this local user's encrypted stora
 You can view it again in the backup dialog. Keep a separate copy for recovery after
 losing your device. Older backups still need the original key used to create them.
 
+## Move to another computer
+
+Choose **Local file → Move to another computer** to include available,
+unprotected chat attachments, account drafts, read state, contact preferences
+and appearance data. Export and verification can pause messaging for longer.
+If you choose 2 GiB parts, copy every part into one folder, keep the filenames
+unchanged and open the `.mtbackup` file. Keep the recovery key separately.
+Check the missing counts and open important files on the new computer before
+removing anything from the old one. See [migration limits and space requirements](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/backup-recovery.md#move-to-another-computer).
+
 ## Use Google Drive
 
 In a configured build, choose **Google Drive** as the backup destination and connect
@@ -45,11 +55,11 @@ A backup taken before you deleted a message can still contain it. Older backup
 formats (schemas 1–5) also lack these local deletion records. See
 [Delete a chat or its history](history.md).
 
-Chat photos, videos, files and folders restore as cards, including items sent to yourself. Save any contents you need separately or retain a supported attachment in Favorites. Received peer avatars are included as part of peer profiles.
+In standard backups, chat photos, videos, files and folders restore as cards, including items sent to yourself. Save any contents you need separately or retain a supported attachment in Favorites. Received peer avatars are included as part of peer profiles.
 
 Backups include Favorites, their titles and notes, and retained Favorite attachments, even if the original chat history was cleared. Expired content stays unavailable. File cards without retained bytes remain visible; the preview reports missing Favorite files separately. Backups made before Favorites backup support contain no Favorites.
 
-Backups exclude machine settings, local UI customizations, pending deliveries, old device keys and files outside Mesh-Talk's managed stores. There is no vendor password-reset or recovery service. To restore from an archive, you need both the archive and its matching recovery key.
+Backups exclude machine settings, device-only UI customizations, pending deliveries, old device keys and files outside Mesh-Talk's managed stores. There is no vendor password-reset or recovery service. To restore from an archive, you need both the archive and its matching recovery key.
 
 ## Further reference
 

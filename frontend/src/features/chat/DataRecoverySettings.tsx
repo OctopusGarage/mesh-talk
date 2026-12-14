@@ -1,3 +1,4 @@
+import { BackupContents } from "@/features/recovery/BackupContents";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
@@ -136,6 +137,8 @@ function BackupDialog({
   const [localOpen, setOpen] = useState(false);
   const open = controlledOpen ?? localOpen;
   const [setup, setSetup] = useState<BackupSetup | null>(null);
+  const [split, setSplit] = useState(false);
+  const [migration, setMigration] = useState(false);
   const [savedKey, setSavedKey] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -166,6 +169,8 @@ function BackupDialog({
     try {
       const next = await recovery.setup();
       if (generation !== preparation.current || !lease.current()) return;
+      setMigration(false);
+      setSplit(false);
       setSetup(next);
       setDestinationKind(next.destination);
     } catch (cause) {
@@ -209,6 +214,8 @@ function BackupDialog({
       await recovery.setDestination(next);
       if (!current()) return;
       setDestinationKind(next);
+      setMigration(false);
+      setSplit(false);
       setDriveConnected(false);
       setConnectionId(crypto.randomUUID());
     } catch (cause) {
@@ -248,11 +255,17 @@ function BackupDialog({
         backup = await googleDrive.create(connectionId);
       } else {
         const destination = await save({
-          defaultPath: `mesh-talk-${new Date().toISOString().replace(/[:.]/g, "-")}.mtbackup`,
+          defaultPath: `mesh-talk-${migration ? "migration-" : ""}${new Date().toISOString().replace(/[:.]/g, "-")}.mtbackup`,
           filters: [{ name: "Mesh-Talk backup", extensions: ["mtbackup"] }],
         });
         if (!destination || !current()) return;
-        backup = await recovery.create(destination);
+        backup = migration
+          ? await recovery.create(
+              destination,
+              undefined,
+              split ? "split_migration" : "migration",
+            )
+          : await recovery.create(destination);
       }
       if (current()) {
         setCreated(backup);
@@ -319,6 +332,37 @@ function BackupDialog({
                   />
                 )}
               </div>
+              {destinationKind === "local" && setup && (
+                <label className="flex cursor-pointer items-start gap-3 rounded-lg border p-3">
+                  <input
+                    type="checkbox"
+                    className="mt-1 shrink-0 accent-primary"
+                    checked={migration}
+                    disabled={busy || savingDestination || loading}
+                    onChange={(event) => setMigration(event.target.checked)}
+                  />
+                  <span className="space-y-1">
+                    <span className="block text-sm font-medium">
+                      {t("recovery.migration")}
+                    </span>
+                    <span className="block text-xs leading-relaxed text-muted-foreground">
+                      {t("recovery.migrationHint")}
+                    </span>
+                  </span>
+                </label>
+              )}
+              {destinationKind === "local" && migration && setup && (
+                <label className="flex cursor-pointer items-start gap-2 pl-3 text-xs leading-relaxed">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5 shrink-0 accent-primary"
+                    checked={split}
+                    disabled={busy || savingDestination || loading}
+                    onChange={(event) => setSplit(event.target.checked)}
+                  />
+                  {t("recovery.split")}
+                </label>
+              )}
               {loading && (
                 <p role="status" className="text-muted-foreground">
                   {t("common.loading")}
@@ -337,8 +381,12 @@ function BackupDialog({
                 </summary>
                 <div className="mt-2 space-y-2 leading-relaxed">
                   <p>{t("recovery.included")}</p>
-                  <p>{t("recovery.excluded")}</p>
-                  <p>{t("recovery.pauseNotice")}</p>
+                  {(!migration || destinationKind !== "local") && (
+                    <>
+                      <p>{t("recovery.excluded")}</p>
+                      <p>{t("recovery.pauseNotice")}</p>
+                    </>
+                  )}
                 </div>
               </details>
             </>
@@ -389,6 +437,14 @@ function BackupDialog({
                   ? t("drive.complete")
                   : t("recovery.backupComplete")}
               </p>
+              {(created.parts ?? 0) > 1 && (
+                <p className="font-medium">
+                  {t("recovery.parts", { count: created.parts })}
+                </p>
+              )}
+              {migration && destinationKind === "local" && (
+                <BackupContents preview={created.preview} />
+              )}
               <p className="text-xs text-muted-foreground">
                 {t("recovery.backupSummary", {
                   count: created.preview.messages,

@@ -2,6 +2,33 @@ use super::*;
 use std::{collections::HashMap, num::NonZeroUsize, pin::Pin, task::Poll};
 use zbus::export::futures_core::Stream;
 
+pub(super) fn relay_power_ok() -> bool {
+    use std::fs;
+    if fs::read_to_string("/sys/firmware/acpi/platform_profile")
+        .is_ok_and(|mode| mode.trim() == "low-power")
+    {
+        return false;
+    }
+    let Ok(sources) = fs::read_dir("/sys/class/power_supply") else {
+        return false;
+    };
+    for source in sources.take(32) {
+        let Ok(source) = source else { return false };
+        let read = |name| fs::read_to_string(source.path().join(name)).unwrap_or_default();
+        if read("type").trim() == "Battery"
+            && read("scope").trim() != "Device"
+            && !matches!(read("status").trim(), "Charging" | "Full")
+            && !read("capacity")
+                .trim()
+                .parse::<u8>()
+                .is_ok_and(|n| (21..=100).contains(&n))
+        {
+            return false;
+        }
+    }
+    true
+}
+
 const SERVICE: &str = "org.freedesktop.NetworkManager";
 const PATH: &str = "/org/freedesktop/NetworkManager";
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";

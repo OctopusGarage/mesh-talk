@@ -27,7 +27,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::Mutex;
 
+mod dedup;
 mod indexed;
+mod location;
 
 #[cfg(test)]
 pub(in crate::node) mod prune_observations {
@@ -37,8 +39,15 @@ pub(in crate::node) mod prune_observations {
 pub(in crate::node) type ManagedFiles =
     Box<dyn Iterator<Item = std::io::Result<(ConversationId, PathBuf)>>>;
 
+pub(in crate::node) const INLINE_IMAGE_LIMIT: u64 = 16 * 1024 * 1024;
+
 const MAGIC: &[u8; 8] = b"MTMEDIA1";
 const CHUNK: usize = 64 * 1024;
+
+pub(super) fn encrypted_size(size: u64) -> u64 {
+    size.saturating_add(24)
+        .saturating_add(size.div_ceil(CHUNK as u64).max(1).saturating_mul(16))
+}
 
 /// Image/screenshot + video extensions treated as inline chat media. Mirrors the
 /// frontend's `isImage`/`isVideo` (`mediaFile.tsx`) so the send-side media decision and the
@@ -74,7 +83,7 @@ pub fn manifest_is_media(m: &crate::file::AnyManifest) -> bool {
 /// an image; completion verifies the signed hashes before display or export.
 pub fn automatic_inline_image(m: &crate::file::AnyManifest) -> bool {
     manifest_is_media(m)
-        && m.size() <= 16 * 1024 * 1024
+        && m.size() <= INLINE_IMAGE_LIMIT
         && matches!(
             m.mime(),
             "image/png"
@@ -86,6 +95,45 @@ pub fn automatic_inline_image(m: &crate::file::AnyManifest) -> bool {
                 | "image/heic"
                 | "image/heif"
         )
+}
+
+pub(super) const INLINE_VIDEO_LIMIT: u64 = 50 << 20;
+
+/// Large videos retain the file replica policy independently of local chat history.
+pub(super) fn range_video(m: &crate::file::AnyManifest) -> bool {
+    m.kind() == Some(crate::file::FileKind::Media)
+        && m.mime().starts_with("video/")
+        && m.size() > INLINE_VIDEO_LIMIT
+}
+
+/// Only explicit, bounded encrypted video offers can use the video preference.
+pub(super) fn inline_video(m: &crate::file::AnyManifest) -> bool {
+    m.kind() == Some(crate::file::FileKind::Media)
+        && m.transfer_mode().is_encrypted()
+        && m.protection().is_none()
+        && (1..=INLINE_VIDEO_LIMIT).contains(&m.size())
+        && matches!(
+            m.mime(),
+            "video/mp4" | "video/x-m4v" | "video/quicktime" | "video/webm" | "video/ogg"
+        )
+        && super::files::mime_from_name(m.name()) == m.mime()
+}
+
+pub(super) fn needs_media_prefix(m: &crate::file::AnyManifest) -> bool {
+    automatic_inline_image(m) || inline_video(m)
+}
+
+pub(super) fn media_signature_matches(mime: &str, bytes: &[u8]) -> bool {
+    match mime {
+        "video/mp4" | "video/x-m4v" => bytes.get(4..8) == Some(b"ftyp"),
+        "video/quicktime" => matches!(
+            bytes.get(4..8),
+            Some(b"ftyp" | b"moov" | b"mdat" | b"wide" | b"free")
+        ),
+        "video/webm" => bytes.starts_with(b"\x1a\x45\xdf\xa3"),
+        "video/ogg" => bytes.starts_with(b"OggS"),
+        _ => raster_signature_matches(mime, bytes),
+    }
 }
 
 /// Reject files renamed to a raster extension before they enter the automatic
@@ -127,6 +175,9 @@ type PrepareHook = Arc<Mutex<Option<Box<dyn FnOnce() + Send + Sync>>>>;
 #[derive(Clone)]
 pub struct MediaStore {
     dir: PathBuf,
+    retention: bool,
+    by_digest: Arc<Mutex<std::collections::BTreeMap<[u8; 32], ConversationId>>>,
+    location: Arc<std::sync::RwLock<location::Location>>,
     key: Arc<EncryptionKey>,
     owner_id: String,
     legacy_unmigrated: Arc<Mutex<HashSet<ConversationId>>>,
@@ -140,6 +191,8 @@ pub struct MediaStore {
 /// Encrypted and verified bytes that remain invisible until the owner commits.
 pub(in crate::node) struct PreparedMediaWrite {
     directory: tempfile::TempDir,
+    digest: Option<[u8; 32]>,
+    shared: Option<[u8; 32]>,
     destination: PathBuf,
     conversation: ConversationId,
     key: Arc<EncryptionKey>,
@@ -190,7 +243,12 @@ impl MediaStore {
             .transpose()?
             .map(Arc::new);
         let mut store = Self {
+            retention: account_dir
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with("favorites-")),
+            by_digest: Default::default(),
             dir,
+            location: Default::default(),
             index,
             mutation: Arc::new(Mutex::new(())),
             entry_limit,
@@ -212,7 +270,7 @@ impl MediaStore {
     /// Symlinks and incomplete `.part` writes are never backup sources.
     fn legacy_managed_files(&self) -> std::io::Result<Vec<(ConversationId, PathBuf)>> {
         let mut files = std::collections::BTreeMap::new();
-        for entry in std::fs::read_dir(&self.dir)? {
+        for entry in std::fs::read_dir(self.checked_root()?)? {
             #[cfg(test)]
             directory_observations::visit();
             let entry = entry?;
@@ -247,8 +305,8 @@ impl MediaStore {
     pub(in crate::node) fn path_for(&self, file_conv: ConversationId, name: &str) -> PathBuf {
         let hex = hex::encode(file_conv.as_bytes());
         match ext_of(name) {
-            Some(ext) => self.dir.join(format!("{hex}.{ext}")),
-            None => self.dir.join(hex),
+            Some(ext) => self.root().join(format!("{hex}.{ext}")),
+            None => self.root().join(hex),
         }
     }
 
@@ -294,7 +352,7 @@ impl MediaStore {
                     return Ok(());
                 }
                 for entry in page {
-                    let path = self.dir.join(&entry.name);
+                    let path = self.checked_root()?.join(&entry.name);
                     match std::fs::symlink_metadata(&path) {
                         Ok(meta) if meta.is_file() => {
                             std::fs::remove_file(&path)?;
@@ -310,7 +368,7 @@ impl MediaStore {
         }
         let hex = hex::encode(file_conv.as_bytes());
         let mut removed_path = None;
-        for entry in std::fs::read_dir(&self.dir)? {
+        for entry in std::fs::read_dir(self.checked_root()?)? {
             #[cfg(test)]
             directory_observations::visit();
             let entry = entry?;
@@ -335,7 +393,7 @@ impl MediaStore {
     fn require_media_root(&self) -> std::io::Result<()> {
         // Windows may report a missing child when its parent is a regular file.
         // A locator can be retired only while the owning directory is usable.
-        if !std::fs::metadata(&self.dir)?.is_dir() {
+        if !std::fs::symlink_metadata(self.checked_root()?)?.is_dir() {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::NotADirectory,
                 "media storage root is not a directory",
@@ -378,7 +436,7 @@ impl MediaStore {
                         .lock()
                         .map_err(|_| invalid("media mutation lock poisoned"))?;
                     if index.unchanged(&entry)? && (entry.partial || !live(entry.file)?) {
-                        let path = self.dir.join(&entry.name);
+                        let path = self.checked_root()?.join(&entry.name);
                         match std::fs::symlink_metadata(&path) {
                             Ok(meta) if meta.is_file() => {
                                 std::fs::remove_file(&path)?;
@@ -394,7 +452,7 @@ impl MediaStore {
             }
         }
         let mut removed_path = None;
-        for entry in std::fs::read_dir(&self.dir)? {
+        for entry in std::fs::read_dir(self.checked_root()?)? {
             #[cfg(test)]
             directory_observations::visit();
             let entry = entry?;
@@ -468,9 +526,15 @@ impl MediaStore {
         total: u64,
         mut check: impl FnMut() -> std::io::Result<()>,
     ) -> std::io::Result<PreparedMediaWrite> {
+        let destination = self.path_for(conversation, name);
+        let root = self.checked_root()?;
+        if destination.parent() != Some(root.as_path()) {
+            return Err(invalid("media location changed"));
+        }
+        crate::storage::space::require(&root, encrypted_size(total))?;
         let directory = tempfile::Builder::new()
             .prefix(".pending-media-")
-            .tempdir_in(&self.dir)?;
+            .tempdir_in(root)?;
         self.encrypt_stream(
             conversation,
             &directory.path().join("ciphertext.part"),
@@ -479,8 +543,10 @@ impl MediaStore {
             &mut check,
         )?;
         Ok(PreparedMediaWrite {
+            digest: None,
+            shared: None,
             directory,
-            destination: self.path_for(conversation, name),
+            destination,
             conversation,
             key: Arc::clone(&self.key),
             owner_id: self.owner_id.clone(),
@@ -492,16 +558,16 @@ impl MediaStore {
         &self,
         prepared: PreparedMediaWrite,
     ) -> std::io::Result<PathBuf> {
-        if prepared.owner_id != self.owner_id
-            || !Arc::ptr_eq(&prepared.key, &self.key)
-            || prepared.destination.parent() != Some(self.dir.as_path())
-        {
+        if prepared.owner_id != self.owner_id || !Arc::ptr_eq(&prepared.key, &self.key) {
             return Err(invalid("prepared media belongs to another storage owner"));
         }
         let _guard = self
             .mutation
             .lock()
             .map_err(|_| invalid("media mutation lock poisoned"))?;
+        if prepared.destination.parent() != Some(self.checked_root()?.as_path()) {
+            return Err(invalid("media location changed"));
+        }
         if let Some(index) = &self.index {
             index.register(
                 self.indexed_name(&prepared.destination)?,
@@ -511,7 +577,14 @@ impl MediaStore {
             )?;
         }
         std::fs::rename(
-            prepared.directory.path().join("ciphertext.part"),
+            prepared
+                .directory
+                .path()
+                .join(if prepared.shared.is_some() {
+                    "shared.part"
+                } else {
+                    "ciphertext.part"
+                }),
             &prepared.destination,
         )?;
         sync_parent(&prepared.destination)?;
@@ -570,7 +643,35 @@ impl MediaStore {
         if Self::plaintext_source(&path, eligible)? {
             return std::io::copy(&mut std::fs::File::open(path)?, writer);
         }
-        let mut file = std::io::BufReader::new(std::fs::File::open(&path)?);
+        self.decrypt_into(file_conv, &path, writer, None)
+    }
+
+    /// Only decrypt authenticated chunks intersecting the authorized playback range.
+    pub(super) fn playback_range(
+        &self,
+        file: ConversationId,
+        size: u64,
+        range: std::ops::Range<u64>,
+    ) -> std::io::Result<Vec<u8>> {
+        if range.is_empty() || range.end > size {
+            return Err(invalid("invalid media range"));
+        }
+        let (path, _) = self
+            .selected_file(file)?
+            .ok_or_else(|| invalid("media missing"))?;
+        let mut bytes = Vec::new();
+        self.decrypt_into(file, &path, &mut bytes, Some((size, range)))?;
+        Ok(bytes)
+    }
+
+    fn decrypt_into(
+        &self,
+        file_conv: ConversationId,
+        path: &Path,
+        writer: &mut impl Write,
+        selection: Option<(u64, std::ops::Range<u64>)>,
+    ) -> std::io::Result<u64> {
+        let mut file = std::io::BufReader::new(std::fs::File::open(path)?);
         let mut magic = [0; 8];
         file.read_exact(&mut magic)?;
         if &magic != MAGIC {
@@ -581,10 +682,22 @@ impl MediaStore {
         let mut size_bytes = [0; 8];
         file.read_exact(&mut size_bytes)?;
         let total = u64::from_le_bytes(size_bytes);
+        let file_conv = self.context_id(file_conv, prefix)?;
         let cipher = Aes256Gcm::new(self.key.as_bytes().into());
-        let mut done = 0u64;
-        let mut index = 0u32;
-        while done < total || index == 0 {
+        let range = match selection {
+            Some((size, range)) if size == total => range,
+            Some(_) => return Err(invalid("media size mismatch")),
+            None => 0..total,
+        };
+        let mut index =
+            u32::try_from(range.start / CHUNK as u64).map_err(|_| invalid("media too large"))?;
+        if index != 0 {
+            file.seek(std::io::SeekFrom::Start(
+                24 + u64::from(index) * (CHUNK as u64 + 16),
+            ))?;
+        }
+        let mut done = u64::from(index) * CHUNK as u64;
+        while done < range.end || index == 0 {
             let len = ((total - done).min(CHUNK as u64)) as usize;
             let mut ciphertext = vec![0u8; len + 16];
             file.read_exact(&mut ciphertext)?;
@@ -601,16 +714,18 @@ impl MediaStore {
                     },
                 )
                 .map_err(|_| invalid("media authentication failed"))?;
-            writer.write_all(&plain)?;
+            let start = range.start.saturating_sub(done) as usize;
+            let end = (range.end - done).min(len as u64) as usize;
+            writer.write_all(&plain[start..end])?;
             done += plain.len() as u64;
             index = index
                 .checked_add(1)
                 .ok_or_else(|| invalid("media too large"))?;
         }
-        if file.read(&mut [0u8; 1])? != 0 {
+        if done == total && file.read(&mut [0u8; 1])? != 0 {
             return Err(invalid("trailing media bytes"));
         }
-        Ok(done)
+        Ok(range.end - range.start)
     }
 
     fn declared_size(&self, path: &Path) -> std::io::Result<u64> {
@@ -656,6 +771,9 @@ impl MediaStore {
         reader: &mut impl Read,
         total: u64,
     ) -> std::io::Result<()> {
+        if dest.parent() != Some(self.checked_root()?.as_path()) {
+            return Err(invalid("media location changed"));
+        }
         let part = part_path(dest);
         if let Some(index) = &self.index {
             index.register(self.indexed_name(dest)?, conv, false, None)?;
@@ -749,6 +867,7 @@ impl MediaStore {
             return Err(invalid("media verification header mismatch"));
         }
         let prefix: [u8; 8] = header[8..16].try_into().unwrap();
+        let conv = self.context_id(conv, prefix)?;
         let cipher = Aes256Gcm::new(self.key.as_bytes().into());
         let mut done = 0u64;
         let mut index = 0u32;
@@ -795,7 +914,7 @@ impl MediaStore {
         if index.imported()? {
             return Ok(());
         }
-        for (number, entry) in std::fs::read_dir(&self.dir)?.enumerate() {
+        for (number, entry) in std::fs::read_dir(self.checked_root()?)?.enumerate() {
             #[cfg(test)]
             directory_observations::visit();
             if self.entry_limit.is_some_and(|limit| number >= limit) {
@@ -860,6 +979,7 @@ impl MediaStore {
     }
 
     fn selected_file(&self, file: ConversationId) -> std::io::Result<Option<(PathBuf, bool)>> {
+        let root = self.checked_root()?;
         if let Some(index) = &self.index {
             let mut after = None;
             loop {
@@ -872,7 +992,7 @@ impl MediaStore {
                     if entry.partial {
                         continue;
                     }
-                    let path = self.dir.join(&entry.name);
+                    let path = root.join(&entry.name);
                     match std::fs::symlink_metadata(&path) {
                         Ok(metadata) if metadata.is_file() => {
                             return Ok(Some((path, entry.legacy)));
@@ -888,7 +1008,7 @@ impl MediaStore {
             }
         }
         let hex = hex::encode(file.as_bytes());
-        for entry in std::fs::read_dir(&self.dir)? {
+        for entry in std::fs::read_dir(root)? {
             #[cfg(test)]
             directory_observations::visit();
             let entry = entry?;
@@ -917,7 +1037,7 @@ impl MediaStore {
         Ok(file.read(&mut magic)? != 8 || &magic != MAGIC)
     }
     fn indexed_name<'a>(&self, path: &'a Path) -> std::io::Result<&'a str> {
-        if path.parent() != Some(self.dir.as_path()) {
+        if path.parent() != Some(self.root().as_path()) {
             return Err(invalid("media locator is outside its directory"));
         }
         path.file_name()
@@ -930,7 +1050,8 @@ impl MediaStore {
             return Ok(Box::new(self.legacy_managed_files()?.into_iter().map(Ok)));
         };
         let index = index.clone();
-        let dir = self.dir.clone();
+        let dir = self.checked_root()?;
+        let store = self.clone();
         let revision = index.revision()?;
         let mut after: Option<String> = None;
         let mut previous = None;
@@ -942,6 +1063,10 @@ impl MediaStore {
                     return None;
                 }
                 if pending.is_empty() {
+                    if store.checked_root().as_ref().ok() != Some(&dir) {
+                        done = true;
+                        return Some(Err(invalid("media storage unavailable or changed")));
+                    }
                     match index.page(after.as_deref(), Some(revision)) {
                         Ok(page) if page.is_empty() => {
                             done = true;
@@ -1013,7 +1138,7 @@ impl MediaStore {
                 .lock()
                 .map_err(|_| invalid("media mutation lock poisoned"))?;
             if index.gc_eligible(&entry)? {
-                let path = self.dir.join(&entry.name);
+                let path = self.checked_root()?.join(&entry.name);
                 if entry.partial || !live(entry.file)? {
                     match std::fs::symlink_metadata(&path) {
                         Ok(metadata) if metadata.is_file() => {
@@ -1059,7 +1184,7 @@ impl MediaStore {
     }
 
     fn migrate_plaintext(&mut self) -> std::io::Result<()> {
-        for entry in std::fs::read_dir(&self.dir)? {
+        for entry in std::fs::read_dir(self.checked_root()?)? {
             #[cfg(test)]
             directory_observations::visit();
             let entry = entry?;
@@ -1106,10 +1231,11 @@ impl super::Node {
             .media
             .gc_pending()
             .map_err(crate::eventlog::LogError::Io)?
-            || self
+            || (self
                 .favorite_media
                 .gc_pending()
                 .map_err(crate::eventlog::LogError::Io)?
+                && self.favorite_media.online())
             || self
                 .account_documents
                 .lock()
@@ -1131,7 +1257,7 @@ impl super::Node {
                 })
                 .map_err(crate::eventlog::LogError::Io)?;
         }
-        {
+        if self.favorite_media.online() {
             let favorites = self.favorites.lock().expect("favorites lock");
             let now = self.expiry_now();
             self.favorite_media
@@ -1253,7 +1379,7 @@ mod tests {
         profile.complete_participant("password", None).unwrap();
         profile
     }
-    fn indexed_store(directory: &Path) -> MediaStore {
+    pub(super) fn indexed_store(directory: &Path) -> MediaStore {
         MediaStore::open_profile(
             indexed_profile(directory),
             directory,
@@ -2017,6 +2143,7 @@ mod tests {
         *disk.last_mut().unwrap() ^= 1;
         std::fs::write(path, disk).unwrap();
         assert!(store.read(conv(2)).is_none());
+        assert!(store.playback_range(conv(2), 19, 1..4).is_err());
     }
 
     #[test]

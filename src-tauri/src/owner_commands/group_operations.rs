@@ -248,6 +248,7 @@ pub async fn owner_create_channel(
     expected_account: String,
     name: String,
     member_account_ids: Vec<String>,
+    temporary: Option<mesh_talk_core::node::TemporaryChat>,
     app: tauri::State<'_, AppState>,
     node: tauri::State<'_, NodeState>,
 ) -> Result<String, CommandError> {
@@ -262,7 +263,7 @@ pub async fn owner_create_channel(
                     Ok(runtime.handle())
                 })?;
                 let id = handle
-                    .create_account_channel_invited_if(&name, member_account_ids, |commit| {
+                    .create_account_chat_if(&name, member_account_ids, temporary, |commit| {
                         admission.authorize_accept(runtime, commit)
                     })
                     .await

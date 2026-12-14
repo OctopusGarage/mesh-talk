@@ -1,3 +1,7 @@
+import { TemporaryNotice } from "./TemporaryChat";
+import { RecallMode } from "./RecallMode";
+import { Infinity as RecallIcon } from "lucide-react";
+import { PANE_OVERSCROLL } from "@/lib/desktopScroll";
 import { useSettings } from "@/store/settings";
 import { InlineMediaScrollingContext } from "./inlineMediaScrolling";
 import {
@@ -38,6 +42,7 @@ import {
 import { useFavoriteMembership } from "./favorites/useFavoriteMembership";
 import { displayIdentity } from "@/lib/displayIdentity";
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -187,7 +192,41 @@ export function ConversationView() {
   const admitText = useChat((s) => s.admitText);
   const admitProtectedText = useChat((s) => s.admitTextAndWait);
   const retry = useChat((s) => s.retry);
-  const [expiryDurationMs, setExpiryDurationMs] = useState<number | null>(null);
+  const key = active ? convKey(active) : "";
+  const conversationScope = `${owner}:${myAccountId}:${authGeneration}:${receptionScope}:${key}`;
+  const savedExpiry = useSettings((state) =>
+    state.owner === owner ? (state.expiryByChat[key] ?? null) : null,
+  );
+  const preferenceState = useSettings((state) => state.preferenceState);
+  const [verifiedInvite, setVerifiedInvite] = useState<string | null>(null);
+  const onInvitePolicy = useCallback(
+    (ready: boolean) => {
+      setVerifiedInvite(ready ? conversationScope : null);
+    },
+    [conversationScope],
+  );
+  const [recallDialog, setRecallDialog] = useState<string | null>(null);
+  const [selection, selectExpiry] = useState<{
+    scope: string;
+    value: number | null;
+  } | null>(null);
+  const expiryDurationMs =
+    selection?.scope === conversationScope ? selection.value : savedExpiry;
+  const setExpiryDurationMs = (value: number | null) => {
+    const choice = { scope: conversationScope, value };
+    selectExpiry(choice);
+    void useSettings
+      .getState()
+      .setChatExpiry(key, value)
+      .catch(() => {
+        const auth = useAuth.getState();
+        if (auth.user?.id === owner && auth.generation === authGeneration)
+          useChat.getState().setError(t("settings.expirySaveFailed"));
+      })
+      .finally(() =>
+        selectExpiry((current) => (current === choice ? null : current)),
+      );
+  };
   const expiresAtSend = () =>
     isPersonal || expiryDurationMs === null
       ? null
@@ -211,7 +250,6 @@ export function ConversationView() {
   useEffect(() => setMemberProfile(null), [active?.id]);
   const attachments = useAttachmentIntake(t, {
     expiresAtSend,
-    onHandoff: () => setExpiryDurationMs(null),
     captureProtection: () => {
       const snapshot = useDrafts.getState().captureProtection(...draftScope);
       return {
@@ -244,8 +282,6 @@ export function ConversationView() {
     for (const m of members) map.set(m.user_id, m);
     return map;
   }, [members]);
-  const key = active ? convKey(active) : "";
-  const conversationScope = `${owner}:${authGeneration}:${receptionScope}:${key}`;
   const [forwardingState, setForwardingState] = useState<{
     scope: string;
     source: ForwardSource | null;
@@ -305,9 +341,21 @@ export function ConversationView() {
     (s) =>
       s.owner === owner && s.generation === authGeneration && !!s.pending[key],
   );
-  const historyMessages = useChat((s) =>
+  const storedMessages = useChat((s) =>
     active ? (s.messages[key] ?? NO_MESSAGES) : NO_MESSAGES,
   );
+  // History can arrive before its operation status. A local group upload
+  // has no event identity yet, so it cannot occupy a second timeline row.
+  const [historyMessages, uploads] = useMemo(() => {
+    if (!isChannel) return [storedMessages, NO_MESSAGES] as const;
+    const pending = storedMessages.filter(
+      (m) =>
+        m.fromMe && m.file && m.clientId && !m.id && m.pending && !m.failed,
+    );
+    if (!pending.length) return [storedMessages, NO_MESSAGES] as const;
+    const queued = new Set(pending);
+    return [storedMessages.filter((m) => !queued.has(m)), pending] as const;
+  }, [isChannel, storedMessages]);
   const reactions = useChat((s) =>
     active ? (s.reactions[key] ?? NO_REACTIONS) : NO_REACTIONS,
   );
@@ -618,6 +666,18 @@ export function ConversationView() {
         ) : (
           <div className="flex-1" />
         )}
+        {!isPersonal && owner && myAccountId && !readOnly && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            title={t("recallMode.title")}
+            aria-label={t("recallMode.title")}
+            onClick={() => setRecallDialog(conversationScope)}
+          >
+            <RecallIcon className="size-4" />
+          </Button>
+        )}
         <ConversationHistoryDialog
           conversation={{ ...active, name: headerName }}
         />
@@ -644,6 +704,23 @@ export function ConversationView() {
           )
         )}
       </header>
+      {activeChannel?.temporary && (
+        <TemporaryNotice info={activeChannel.temporary} />
+      )}
+      {!isPersonal && owner && myAccountId && (!readOnly || pendingInvite) && (
+        <RecallMode
+          key={conversationScope}
+          owner={owner}
+          expectedAccount={myAccountId}
+          convId={active.id}
+          isChannel={isChannel}
+          onReadyChange={pendingInvite ? onInvitePolicy : undefined}
+          open={recallDialog === conversationScope}
+          onOpenChange={(open) =>
+            setRecallDialog(open ? conversationScope : null)
+          }
+        />
+      )}
       {isChannel && !sharedReference && (
         <ChannelAnnouncementStrip
           key={`${owner}:${authGeneration}:${receptionScope}:${active.id}`}
@@ -782,24 +859,27 @@ export function ConversationView() {
             {t("redesign.loadingHistory")}
           </div>
         )}
-        {!loading && !historyError && messages.length === 0 && (
-          <div
-            data-testid="conversation-empty"
-            className="conversation-welcome flex h-full flex-col items-center justify-center gap-3 px-6 text-center text-[13px] text-muted-foreground"
-          >
-            <MessagesSquare
-              aria-hidden="true"
-              className="h-6 w-6 text-signal"
-            />
-            <p>
-              {t(
-                previousAccount
-                  ? "conversation.previousAccountEmpty"
-                  : "redesign.emptyConversation",
-              )}
-            </p>
-          </div>
-        )}
+        {!loading &&
+          !historyError &&
+          !uploads.length &&
+          messages.length === 0 && (
+            <div
+              data-testid="conversation-empty"
+              className="conversation-welcome flex h-full flex-col items-center justify-center gap-3 px-6 text-center text-[13px] text-muted-foreground"
+            >
+              <MessagesSquare
+                aria-hidden="true"
+                className="h-6 w-6 text-signal"
+              />
+              <p>
+                {t(
+                  previousAccount
+                    ? "conversation.previousAccountEmpty"
+                    : "redesign.emptyConversation",
+                )}
+              </p>
+            </div>
+          )}
         {messages.length > 0 && (
           <InlineMediaScrollingContext.Provider value={viewport.isScrolling}>
             <Virtuoso
@@ -816,7 +896,7 @@ export function ConversationView() {
               role="log"
               aria-live="off"
               aria-label={t("conversation.messageLog", { name: headerName })}
-              className="h-full py-3"
+              className={`h-full py-3 ${PANE_OVERSCROLL}`}
               // Keep a short conversation anchored to the bottom (just above the composer)
               // instead of floating at the top with a large empty gap below it.
               alignToBottom
@@ -937,6 +1017,7 @@ export function ConversationView() {
                             (item) => item.id === m.id,
                           )}
                           disabled={
+                            !!activeChannel?.temporary ||
                             !canCollect(m) ||
                             (collection.selected.length >=
                               MAX_FAVORITE_MESSAGES &&
@@ -975,12 +1056,14 @@ export function ConversationView() {
                           : undefined
                       }
                       onCollect={
-                        canCollect(m)
+                        !activeChannel?.temporary && canCollect(m)
                           ? (message) => collection.collect([message])
                           : undefined
                       }
                       onSelectMessages={
-                        canCollect(m) ? collection.start : undefined
+                        !activeChannel?.temporary && canCollect(m)
+                          ? collection.start
+                          : undefined
                       }
                       collected={!!m.id && savedMessageIds.has(m.id)}
                       m={m}
@@ -1084,6 +1167,28 @@ export function ConversationView() {
 
       {isChannel && (
         <div className="mx-auto max-h-56 w-full max-w-[820px] overflow-y-auto px-5">
+          {uploads.map((upload) => (
+            <div
+              key={upload.clientId}
+              data-testid="group-upload"
+              role="status"
+              className="flex items-center gap-2 py-1 text-xs text-muted-foreground"
+            >
+              <Upload aria-hidden className="h-4 w-4 shrink-0" />
+              <span className="max-w-[45%] truncate">
+                {upload.protection
+                  ? t("protectedMessage.label")
+                  : upload.file?.name}
+              </span>
+              <div className="min-w-0 flex-1">
+                <TransferBar
+                  transferKey={upload.clientId}
+                  variant="compact"
+                  idleLabel={t("message.delivery.metadataPending")}
+                />
+              </div>
+            </div>
+          ))}
           <PendingGroupControls group={active.id} hideMessageOperations />
         </div>
       )}
@@ -1135,7 +1240,11 @@ export function ConversationView() {
       </Dialog>
 
       {currentGroup && pendingInvite ? (
-        <PendingChannelInvite key={key} channelId={active.id} />
+        <PendingChannelInvite
+          key={key}
+          channelId={active.id}
+          policyReady={verifiedInvite === conversationScope}
+        />
       ) : readOnly ? (
         <div
           className="border-t bg-card px-5 py-4 text-sm text-muted-foreground"
@@ -1177,7 +1286,14 @@ export function ConversationView() {
             </Button>
           )}
         </div>
-      ) : !draftsLoaded ? (
+      ) : preferenceState === "failed" ? (
+        <Button
+          variant="outline"
+          onClick={() => void useSettings.getState().load()}
+        >
+          {t("common.retry")}
+        </Button>
+      ) : !draftsLoaded || preferenceState === "loading" ? (
         <div
           className="border-t bg-card px-5 py-4 text-sm text-muted-foreground"
           role="status"
@@ -1190,6 +1306,8 @@ export function ConversationView() {
           onExpiryDurationChange={isPersonal ? undefined : setExpiryDurationMs}
           screenshotAvailable={attachments.screenshotAvailable}
           stagedScreenshot={attachments.stagedScreenshot}
+          captureActive={attachments.captureActive}
+          onCaptureConsumed={attachments.consumeCapture}
           key={`${owner}:${authGeneration}:${key}`}
           protectionReset={
             protectionReset?.key === draftKey ? protectionReset : undefined
@@ -1220,15 +1338,15 @@ export function ConversationView() {
           replyTo={replyTo}
           replyAuthorName={replyTo ? replyAuthorName(replyTo) : undefined}
           prefill={prefill?.key === draftKey ? prefill : null}
-          onSendSticker={(id, fallback) => {
-            void sendSticker(id, fallback, expiresAtSend());
-            setExpiryDurationMs(null);
+          onSendSticker={(id, fallback, saved) => {
+            void sendSticker(id, fallback, expiresAtSend(), saved);
           }}
           onCancelReply={() => setReply(null)}
           onAttach={attachments.attachFile}
-          onAttachPlain={!isPersonal ? attachments.attachPlainFile : undefined}
+          allowPlainTransfer={!isPersonal}
           onAttachDirectory={attachments.attachDirectory}
           onImage={attachments.pickMedia}
+          onPhotoLibrary={attachments.pickPhotoLibrary}
           onCamera={attachments.openCamera}
           onVoice={attachments.openVoice}
           onSend={(text, protection) => {
@@ -1277,7 +1395,6 @@ export function ConversationView() {
                 if (useChat.getState().searchTarget?.key === key)
                   closeSearchContext();
                 else viewport.jumpToLatest();
-                setExpiryDurationMs(null);
                 setReply(null);
                 setPrefill(null);
               }
@@ -1299,6 +1416,7 @@ export function ConversationView() {
       )}
       {attachments.cameraOpen && (
         <CameraCaptureDialog
+          allowVideo={attachments.cameraVideoAllowed}
           onCancel={attachments.cancelCamera}
           onConfirm={attachments.confirmCamera}
           onPickImage={() => {

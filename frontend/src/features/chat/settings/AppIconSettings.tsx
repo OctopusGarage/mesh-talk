@@ -100,7 +100,12 @@ export function AppIconSettings({
     ? t("settings.appIconCustom")
     : (presetName ?? t("settings.defaultAppIcon"));
   return (
-    <section aria-labelledby={id + "-title"} className="border-b py-3">
+    <section
+      id="setting-app-icon"
+      tabIndex={-1}
+      aria-labelledby={id + "-title"}
+      className="border-b py-3"
+    >
       <div className="flex items-center gap-3">
         {icon ? (
           <img

@@ -2,14 +2,119 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "desktop-nearby-posts",
+      "paths": ["src-tauri/src/chat_commands/nearby.rs"],
+      "rust": [
+        {
+          "package": "mesh-talk",
+          "filters": [
+            "registered_nearby_posts_keep_local_edits_owner_scoped",
+            "replacing_or_closing_a_board_cancels_only_its_readers"
+          ]
+        }
+      ],
+      "capability": {
+        "summary": "Publish account-owned posts and preserve verified offline revisions across permitted networks.",
+        "guide": "docs/communication-channels.md#nearby-posts",
+        "invariants": [
+          {
+            "name": "Only a currently eligible direct author session serves originals; stale revisions and reader copies cannot become new publications.",
+            "reference": "docs/communication-channels.md#nearby-posts"
+          }
+        ]
+      }
+    },
+    {
+      "id": "desktop-drive",
+      "paths": ["src-tauri/src/drive.rs"],
+      "rust": [
+        {
+          "package": "mesh-talk",
+          "filters": [
+            "drive::tests::remote_commands_cannot_dispatch_local_mutations"
+          ]
+        }
+      ],
+      "capability": {
+        "summary": "Adapt file actions under desktop runtime admission.",
+        "guide": "docs/mesh-drive.md",
+        "invariants": [
+          {
+            "name": "Remote actions cannot mutate the local drive and downloads require an exact revision.",
+            "reference": "docs/mesh-drive.md#sharing"
+          }
+        ]
+      }
+    },
+    {
+      "id": "desktop-peer-mailbox",
+      "paths": [
+        "src-tauri/src/settings.rs",
+        "src-tauri/src/runtime_bootstrap.rs"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk",
+          "filters": ["peer_mailbox"]
+        }
+      ],
+      "capability": {
+        "summary": "Deliver private messages through an explicitly approved LAN device.",
+        "guide": "docs/network-design-reference.md#client-mailboxes",
+        "invariants": [
+          {
+            "name": "Require a signed recipient grant and separate local consent for each role. Volunteer storage cannot confirm recipient delivery.",
+            "reference": "docs/network-design-reference.md#client-mailboxes"
+          }
+        ]
+      }
+    },
+    {
+      "id": "desktop-mac-media-picker",
+      "paths": [
+        "src-tauri/src/mac_media.rs",
+        "src-tauri/macos/MediaPicker.m",
+        "src-tauri/macos/MediaPickerTests.m",
+        "src-tauri/build.rs",
+        "src-tauri/Info.plist",
+        "src-tauri/entitlements.plist"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk",
+          "filters": [
+            "mac_media::tests::",
+            "chat_commands::files::tests::late_media_cleanup",
+            "app_lock::"
+          ]
+        }
+      ],
+      "capability": {
+        "summary": "Show recent Mac Photos captures in descending date order and send only the confirmed selection.",
+        "guide": "docs/help/topics/send-files.md#choose-photos-and-videos-on-mac",
+        "invariants": [
+          {"name": "Only selected media enters isolated temporary storage. Retired sessions and changed conversations cannot send late results.", "reference": "docs/performance-requirements.md#mac-media-selection"}
+        ]
+      },
+      "escalation": ["Run the hidden Mac picker fixture. Confirm the picker never opens a camera stream or starts pairing. Verify a signed Mac build with Photos access allowed and denied, iCloud sync, a large catalog, cancellation, app lock, logout and Live Photo pairs."]
+    },
+    {
       "id": "linux-media-permissions",
       "paths": ["src-tauri/src/linux_media_permissions.rs"],
-      "rust": [{"package": "mesh-talk", "filters": ["linux_media_permissions::tests::"]}],
+      "rust": [
+        {
+          "package": "mesh-talk",
+          "filters": ["linux_media_permissions::tests::"]
+        }
+      ],
       "capability": {
         "summary": "Ask for microphone and camera access in the Linux desktop webview.",
         "guide": "docs/help/topics/calls.md#check-microphone-and-camera",
         "invariants": [
-          {"name": "The trusted app document requests named devices from an unlocked session. User denial, navigation and a changed lock or session reject the pending request.", "reference": "docs/ai-coding-reliability.md"}
+          {
+            "name": "The trusted app document requests named devices from an unlocked session. User denial, navigation and a changed lock or session reject the pending request.",
+            "reference": "docs/ai-coding-reliability.md"
+          }
         ]
       }
     },
@@ -57,6 +162,10 @@
         "guide": "docs/ARCHITECTURE.md#device-local-attachment-exports",
         "invariants": [
           {
+            "name": "Original send locations stay device-local and separate from saved copies. Reveal checks owner and source availability and cannot satisfy attachment recovery.",
+            "reference": "docs/ARCHITECTURE.md#device-local-attachment-exports"
+          },
+          {
             "name": "An interrupted manual export restores a receipt only for its verified publication. Recovery preserves the selected destination and keeps transfer inputs until the receipt commits. Owner and device changes isolate queued work and receipts.",
             "reference": "docs/ARCHITECTURE.md#device-local-attachment-exports"
           }
@@ -92,7 +201,10 @@
     },
     {
       "id": "desktop-group-voice-admission",
-      "paths": ["src-tauri/src/chat_commands/messaging.rs", "src-tauri/src/chat_commands/conference.rs"],
+      "paths": [
+        "src-tauri/src/chat_commands/messaging.rs",
+        "src-tauri/src/chat_commands/conference.rs"
+      ],
       "capability": {
         "summary": "Gate live group-voice device admission on the experimental calls preference and the current signed group membership.",
         "guide": "docs/help/topics/calls.md",
@@ -107,7 +219,10 @@
         {
           "package": "mesh-talk",
           "filters": [
-            "settings::tests::old_settings_json_without_the_new_fields_loads_with_defaults"
+            "settings::tests::old_settings_json_without_the_new_fields_loads_with_defaults",
+            "settings::tests::network_assistance_is_device_local_and_survives_reopen",
+            "settings::tests::voice_relay_consent_is_local_and_must_be_explicit",
+            "owner_commands::tests::registered_group_voice_commands_enforce_scope_and_retire_handles"
           ]
         }
       ],
@@ -128,6 +243,10 @@
         "summary": "Publish owner-authorized encrypted group photos and announcements while preserving private overrides and independently versioned current state.",
         "guide": "docs/help/topics/channels.md#group-announcements",
         "invariants": [
+          {
+            "name": "Private unlimited recall requires mutual consent. Only a group owner can change group policy. A persistent warning and original send grants survive ordinary view refresh.",
+            "reference": "docs/help/topics/delivery.md#unlimited-recall"
+          },
           {
             "name": "Personal group photos take priority; clearing restores shared content. Only current owner authority can publish, and stale sessions or revisions cannot overwrite newer state.",
             "reference": "docs/module-boundaries.md#shared-group-photos-and-announcements"
@@ -513,6 +632,8 @@
       "id": "desktop-startup-identity",
       "paths": [
         "src-tauri/src/customization_packs.rs",
+        "src-tauri/src/customization_packs/personal.rs",
+        "src-tauri/src/customization_packs/archive.rs",
         "src-tauri/src/device_profile.rs",
         "src-tauri/src/chat_commands/state.rs",
         "src-tauri/src/runtime_bootstrap/publication.rs",
@@ -538,6 +659,10 @@
         "summary": "Expose IDs-only startup appearance observation under exact desktop session, startup ticket and app-lock authority.",
         "guide": "docs/CUSTOMIZATION_PACKS.md#account-scoped-startup-appearance",
         "invariants": [
+          {
+            "name": "The account-owned pack database preserves exact ZIP bytes and pinned personal images across edits, failed commits and reopening. Only the last reference releases shared artwork.",
+            "reference": "docs/CUSTOMIZATION_PACKS.md#personal-stickers"
+          },
           {
             "name": "Pending, failed, canceled and replaced startups cannot disclose retired identity; observing early identity does not admit runtime commands.",
             "reference": "docs/ARCHITECTURE.md"
@@ -600,7 +725,7 @@
         "guide": "docs/help/topics/history.md#keep-an-unfinished-message",
         "invariants": [
           {
-            "name": "Idle saves submit only changed conversations; stale account/session writers cannot overwrite another device\u2019s draft",
+            "name": "Idle saves submit only changed conversations; stale account/session writers cannot overwrite another device’s draft",
             "reference": "docs/module-boundaries.md#coordinated-state-owners"
           },
           {
@@ -632,7 +757,7 @@
       ],
       "consumers": ["frontend-message-favorites"],
       "capability": {
-        "summary": "Adapt independent Favorites queries and durable mutations with exact session/runtime authority and explicit retained-file access.",
+        "summary": "Adapt Favorites queries, verified imports, storage moves and budget changes under exact session authority. Expose attachment status independently from message capture.",
         "guide": "docs/favorites.md",
         "invariants": [
           {
@@ -1022,11 +1147,27 @@
     },
     {
       "id": "desktop-app-icon",
-      "paths": ["src-tauri/Info.plist", "src-tauri/src/app_icon.rs", "src-tauri/src/legacy_icon_wait.json", "src-tauri/src/app_icon_defaults.rs", "src-tauri/macos/default-icons/", "src-tauri/examples/native-icon-eval.rs", "src-tauri/examples/native-icon-eval.js", "scripts/ci/icon-native.py"],
+      "paths": [
+        "src-tauri/Info.plist",
+        "src-tauri/src/app_icon.rs",
+        "src-tauri/src/legacy_icon_wait.json",
+        "src-tauri/src/app_icon_defaults.rs",
+        "src-tauri/macos/default-icons/",
+        "src-tauri/examples/native-icon-eval.rs",
+        "src-tauri/examples/native-icon-eval.js",
+        "scripts/ci/icon-native.py"
+      ],
       "consumers": ["frontend-app-icon"],
-      "rust": [{"package": "mesh-talk", "filters": ["app_icon::"]}],
+      "rust": [
+        {
+          "package": "mesh-talk",
+          "filters": ["app_icon::"]
+        }
+      ],
       "node": ["scripts/diagnostics/macos-icon-package.test.mjs"],
-      "escalation": ["Run the real Dock plug-in host test including repeated same-preset redraws. After clearing an imported theme, inspect the same visible Launchpad item before restarting Dock. Then visually confirm the same macOS Launchpad item switches through Classic, Glacier, Aurora, Obsidian, Sorbet and Pearl with an imported theme active and the theme bytes stay intact. Verify the Dock tile automatically uses imported artwork on launch and exit, then clear the theme and check the selected preset returns. Confirm native Dock presentation; Linux full-color tray artwork and fallback in XFCE; Windows notification area scaling, unpinned running taskbar icon switching, reset and fallback after restart; and the Windows ShellLink on real installed applications."]
+      "escalation": [
+        "Run the real Dock plug-in host test including repeated same-preset redraws. After clearing an imported theme, inspect the same visible Launchpad item before restarting Dock. Then visually confirm the same macOS Launchpad item switches through Classic, Glacier, Aurora, Obsidian, Sorbet and Pearl with an imported theme active and the theme bytes stay intact. Verify the Dock tile automatically uses imported artwork on launch and exit, then clear the theme and check the selected preset returns. Confirm native Dock presentation; Linux full-color tray artwork and fallback in XFCE; Windows notification area scaling, unpinned running taskbar icon switching, reset and fallback after restart; and the Windows ShellLink on real installed applications."
+      ]
     },
     {
       "id": "desktop-settings",
@@ -1050,6 +1191,10 @@
         "summary": "Persist account settings on this device and expose them through the active session.",
         "guide": "docs/settings.md",
         "invariants": [
+          {
+            "name": "Send duration and the selected built-in or imported message sound stay local to this account. A longer retention window preserves the previously hidden boundary across restart.",
+            "reference": "docs/settings.md#retention-and-backup"
+          },
           {
             "name": "Chat reading preferences retain legacy defaults and survive restart for their local account without publishing linked-device preferences or restarting runtime policies.",
             "reference": "docs/settings.md"
@@ -1076,7 +1221,7 @@
       ],
       "consumers": ["desktop-session"],
       "capability": {
-        "summary": "Create consistent manual encrypted backups with one acknowledged reusable local recovery key, then verify and transactionally restore into a new local profile.",
+        "summary": "Create consistent manual encrypted backups and optional split local migrations with one acknowledged reusable local recovery key, then verify and transactionally restore into a new local profile.",
         "guide": "docs/backup-recovery.md",
         "invariants": [
           {
@@ -1264,7 +1409,12 @@
       "id": "desktop-marketplace-transport",
       "consumers": ["frontend-marketplaces"],
       "paths": ["src-tauri/src/marketplace.rs", "src-tauri/src/marketplace/"],
-      "rust": [{ "package": "mesh-talk", "filters": ["marketplace::"] }],
+      "rust": [
+        {
+          "package": "mesh-talk",
+          "filters": ["marketplace::"]
+        }
+      ],
       "escalation": [
         "Confirm bounded catalog and archive IPC against a real public HTTPS host in the desktop app."
       ]
@@ -1274,6 +1424,7 @@
       "consumers": ["frontend-updates"],
       "paths": [
         "src-tauri/src/updates.rs",
+        ".github/release-notes.md",
         "src-tauri/src/updates/",
         "docs/updates.md",
         "src-tauri/examples/native-update-eval.rs",
@@ -1698,7 +1849,9 @@
       "rust": [
         {
           "package": "mesh-talk",
-          "filters": ["owner_commands::tests::registered_group_attachment_receipts_require_current_owner_and_valid_selection"]
+          "filters": [
+            "owner_commands::tests::registered_group_attachment_receipts_require_current_owner_and_valid_selection"
+          ]
         }
       ],
       "capability": {
@@ -1715,6 +1868,8 @@
     {
       "id": "desktop-inline-media-preview",
       "paths": [
+        "src-tauri/src/chat_commands/playback.rs",
+        "src-tauri/tauri.conf.json",
         "src-tauri/src/chat_commands/files.rs",
         "src-tauri/src/lib.rs",
         "src-tauri/src/image_text.rs"
@@ -1724,6 +1879,14 @@
           "package": "mesh-talk",
           "filters": [
             "chat_commands::files::tests::local_image_dimensions_requires_current_owner_and_reads_selected_source",
+            "chat_commands::playback::tests::",
+            "owner_commands::tests::registered_camera_video_stages_binary_under_the_recorded_name",
+            "chat_commands::files::tests::late_media_cleanup",
+            "chat_commands::files::tests::failed_media_staging_reclaims_only_its_own_partial_write",
+            "chat_commands::files::tests::pasted_bytes_use_an_isolated_cache_path_and_reject_oversized_input",
+            "chat_commands::files::tests::camera_video_accepts_only_known_containers",
+            "chat_commands::files::tests::video_export_requires_matching_extension_and_header",
+            "owner_commands::tests::registered_video_reader_serves_only_accepted_ranges_in_the_owning_window",
             "chat_commands::files::tests::preview_decode_wait_times_out_without_releasing_actual_work_capacity",
             "app_lock::tests::locked_commands_allow_only_unlock_and_preferences",
             "commands::tests::attachment_ipc_enforces_bounded_queries_and_persists_receive_policy",

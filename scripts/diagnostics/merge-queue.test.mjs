@@ -31,6 +31,12 @@ for (const name of ["sanitizers", "codeql", "gitleaks", "dependency-review"]) {
   });
 }
 
+test("AI eval replaces only older runs for the same PR", () => {
+  const workflow = read("ai-eval");
+  assert.ok(workflow.includes("group: ai-eval-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}"));
+  assert.ok(workflow.includes("cancel-in-progress: ${{ github.event_name == 'pull_request' }}"));
+});
+
 test("dependency review compares merge-group base and head without requiring a PR payload", () => {
   const workflow = read("dependency-review");
   assert.match(workflow, /base-ref: \$\{\{ github.event.merge_group.base_sha \|\| github.event.pull_request.base.sha \}\}/);
@@ -60,10 +66,18 @@ for (const [workflow, names] of [["sanitizers", ["asan"]], ["mutants", ["mutatio
       const job = source.split(`  ${name}:\n`)[1]?.split(/^  [a-z][\w-]*:\n/m)[0];
       assert.ok(job, `${workflow}/${name}`);
       const expression = job.match(/^    if: \$\{\{ (.+) \}\}$/m)?.[1];
-      assert.equal(expression, "!cancelled()", `${workflow}/${name} must remain eligible after upstream failure`);
-      const eligible = Function("cancelled", `return (${expression})`);
-      assert.equal(eligible(() => false), true);
-      assert.equal(eligible(() => true), false);
+      const candidateOnly = workflow === "e2e-ui" && name !== "coverage";
+      assert.equal(expression, candidateOnly
+        ? "!cancelled() && (github.event_name != 'push' || github.ref != 'refs/heads/main')"
+        : "!cancelled()");
+      const eligible = Function("cancelled", "github", `return (${expression})`);
+      for (const event_name of ["pull_request", "merge_group", "push", "schedule", "workflow_dispatch"]) {
+        for (const ref of ["refs/heads/main", "refs/heads/dev"]) {
+          const context = { event_name, ref };
+          assert.equal(eligible(() => false, context), !(candidateOnly && event_name === "push" && ref === "refs/heads/main"));
+          assert.equal(eligible(() => true, context), false);
+        }
+      }
     }
   });
 }
