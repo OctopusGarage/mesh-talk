@@ -61,6 +61,20 @@ function recoveryEvidence(run, job, jobs, other) {
     if (interrupted(job, "ubuntu-latest", "Compile and seal the ASan core archive once")) return disconnectMessage;
     return;
   }
+  if (job.name === "Linux native archive producer") {
+    // Before archive publication GitHub reports the unexpanded matrix as one
+    // skipped job. Any actual consumer execution excludes producer recovery.
+    const consumers = jobs.filter(item => item.name.startsWith("Linux default tests ") ||
+      item.name.startsWith("Linux ignored acceptance"));
+    if (!unique("scope", "success") || !unique("Shared workspace frontend", "success") ||
+        !unique("Linux static quality checks", "success") || consumers.length !== 2 ||
+        !unique("Linux default tests (${{ matrix.shard }}/2)", "skipped") ||
+        !unique("Linux ignored acceptance", "skipped") ||
+        other.length !== 1 || !unique("checks (ubuntu-latest)", "failure") ||
+        !failedOnlyAt(other[0], "Require every actual Linux lane before collection")) return;
+    if (interrupted(job, "ubuntu-latest", "Produce sealed Linux workspace archive")) return disconnectMessage;
+    return;
+  }
   if (windowsTests.includes(job.name)) {
     if (other.length || !unique("windows / Windows workspace build", "success") ||
         !windowsTests.every(name => name === job.name || unique(name, "success"))) return;
