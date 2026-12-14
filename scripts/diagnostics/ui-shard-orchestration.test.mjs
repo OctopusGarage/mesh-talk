@@ -169,7 +169,7 @@ test("scheduled and manual fuzz executions remain separate without cancellation"
 
 test("Firefox core runs on ordinary candidates and the final gate requires its real success", () => {
   const firefox = job("firefox-extended");
-  assert.match(firefox, /^    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.firefox_source == ''$/m, "core Firefox runs without verified evidence");
+  assert.ok(firefox.includes("needs.scope.outputs.full == 'true' && needs.scope.outputs.firefox_source == '' && (github.event_name != 'push' || github.ref != 'refs/heads/main')"), "core Firefox runs without verified evidence");
   assert.match(firefox, /timeout-minutes: 25/);
   assert.match(firefox, /EVAL_TIER:.*'extended' \|\| 'core'/);
   assert.match(firefox, /browser-report\.mjs.*'extended' \|\| 'core'/);
@@ -277,7 +277,7 @@ test("verified desktop reuse still requires fresh Linux, coverage and portable c
 
 test("core reuse requires the verified desktop candidate, skipped producers and fresh main coverage", () => {
   for (const name of ["packs", "portable-shards"]) {
-    assert.match(job(name), /^    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.core_source == ''$/m);
+    assert.ok(job(name).includes("needs.scope.outputs.full == 'true' && needs.scope.outputs.core_source == '' && (github.event_name != 'push' || github.ref != 'refs/heads/main')"));
   }
   const collector = job("portable");
   for (const step of collector.split(/^      - /m).slice(3, -1)) {

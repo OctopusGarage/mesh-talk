@@ -3411,6 +3411,14 @@ source revalidation, not a local reference, PR-only green status or a coverage
 threshold waiver. The [CI maintenance owner](ci-maintenance.md#synchronizing-an-accepted-main-source-into-dev),
 `patch-coverage.test.mjs` and `pr-main-promotion.test.mjs` own these controls.
 
+For result reuse, trace the tools called by every retained diagnostic and
+collector on both the fresh and reused paths. Compare coverage inputs per
+producer before comparing percentages. Exercise missing and malformed inputs
+and require fresh execution when evidence cannot be verified. The
+[workflow checks](../scripts/diagnostics/ci-latency.test.mjs) and
+[coverage transfer tests](../scripts/diagnostics/verified-desktop-ui.test.mjs)
+cover these dependencies.
+
 Dependency verification scope must bind identity to the actual tested merge and
 consumer boundary, not only a bot author or version label. Independently revalidate
 reduced profiles and require every selected producer's terminal success. External

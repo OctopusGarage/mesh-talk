@@ -200,7 +200,9 @@ reused PIDs and actual contenders.
 
 Preserve main check identities and accept recent PR results per platform when the
 tested merge candidate has the same tree and ordered parents. Publish validated
-coverage data for the main SHA. Keep current Linux resource measurements, native
+coverage data for the main SHA, including both frontend unit and browser
+reports. Exercise the tools required by retained diagnostics even on a reuse
+hit. Keep current Linux resource measurements, native
 Host verification, relevant sanitizer executions and default-branch security and
 deployment work. A missing receipt or changed verification policy selects fresh
 work. Measure wall time and runner minutes independently. The

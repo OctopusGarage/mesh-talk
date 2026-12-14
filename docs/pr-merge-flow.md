@@ -8,9 +8,19 @@
 
 ## Desktop Chromium reuse
 
-UI E2E currently has no main push trigger. The following reuse rules apply only if that trigger is restored. A same-repository PR can supply its 16 macOS and four Windows Chromium shards after a single squash merge. The verifier checks the PR number, latest successful UI workflow, full-candidate checkout, ordered base and head parents, identical Git tree, and retained Chromium report. If the latest PR workflow is still finishing, the verifier checks the same run and attempt up to six more times at 15-second intervals. A replacement or unsuccessful run selects fresh desktop tests. Evidence expires after 24 hours. Missing, ambiguous or unavailable evidence selects fresh tests. PRs, merge groups, scheduled runs and manual runs continue through normal scope selection.
+On main pushes UI E2E only publishes frontend coverage. The verifier checks
+the latest same-repository PR run, exact candidate tree and parents, first-pass
+unit job, four Linux Chromium shards, collectors and retained reports.
+Evidence expires after 24 hours. The candidate collector seals the unit LCOV
+and browser LCOV together after validating the unit provenance. Verify the
+artifact ID and digest against that job and check both file and line maps.
+Stage the pair for this push before skipping either producer. Missing,
+invalid or unstaged evidence runs both producers. A failed publication
+fails the coverage check.
 
-The repository Actions variable `DESKTOP_UI_REUSE` controls rollout. Its default records eligibility while running both sets. Compare the linked PR report with the fresh main results before setting it to `enabled`. Set it to `off` to force fresh execution without a lookup. Investigate any divergent result before enabling or expanding reuse. A manual UI dispatch runs fresh tests for diagnosis. Release eligibility follows the release gates.
+`DESKTOP_UI_REUSE` and `MAIN_CI_REUSE` default to enabled. Setting either
+to `off` forces fresh coverage. PRs, merge groups, scheduled runs, dev pushes
+and manual runs retain their existing suites.
 
 See [CI maintenance](ci-maintenance.md) for scope and runner policy and [Git standards](../specifications/git_standards.md#pull-request-merge-strategy) for merge strategy.
 
@@ -27,10 +37,11 @@ PR run. Main never downloads or runs a PR executable through this mechanism.
 | Main workflow | Eligible PR evidence | Fresh main work |
 | --- | --- | --- |
 | CI | Linux default and ignored partitions, and Windows workspace partitions, when their complete report sets can be published for the main SHA. macOS remaining partitions use the additional input rule below. | Linux headless node build and idle measurements, instrumented macOS Host; fresh platform tests when verification or coverage import fails |
+| UI E2E | Verified unit and Linux Chromium LCOV pair | Publish both reports, rerun unit and Linux shards on a miss |
 | CodeQL, Gitleaks | None | Publish main security analysis or scan pushed history |
 | Scorecard | None | Weekly and branch-protection posture assessment (scheduled or manual, not main-push-coupled) |
 
-Backend E2E, UI E2E, Sanitizers and Mutation Testing have no ordinary main
+Backend E2E, Sanitizers and Mutation Testing have no ordinary main
 push trigger. Their PR and merge-group checks remain required where configured.
 Backend core runs the standalone CLI on Windows and Ubuntu. The historical
 `backend-core-macos-26-intel` artifact label remains for compatibility. Read the actual platform from the
@@ -64,12 +75,8 @@ still applies.
 Rust coverage imports use immutable artifacts from the successful PR jobs,
 check the archive and coverage digests, and read only the receipt and LCOV
 data. Each platform falls back independently if its reports cannot be validated
-and published to Codecov for the main commit. With verified Linux coverage, main builds only the headless node from the locked workspace for its idle measurement. The Linux producer only restores the frontend and installs Tauri dependencies on the fresh path. If main UI execution is restored, Linux browser reuse stages its
-verified LCOV before skipping the four shards. The original PR owns the HTML
-report. Main links that report and publishes coverage for the main SHA. Security
-analysis, deployment and release authorization retain their main workflows.
-
-Under that same UI reuse policy, a retry elsewhere in the PR UI workflow is acceptable only if the final gate verifies the candidate and each reused portable producer and its required collector succeeded on attempt one. Firefox additionally requires its executed suite, report validation, upload and a live report artifact. Missing evidence runs the corresponding lane on main.
+and published to Codecov for the main commit. With verified Linux coverage, main builds only the headless node from the locked workspace for its idle measurement. The Linux producer only restores the frontend and installs Tauri dependencies on the fresh path. Crash diagnostics still require both pinned Cargo tools on a reuse hit.
+Security analysis, deployment and release authorization retain their main workflows.
 
 Site deployment is path-triggered and publishes the main site. Dependency
 Review and AI Eval have their own PR or manual triggers; they add no ordinary
@@ -78,7 +85,7 @@ for an unsuccessful upstream run.
 
 `MAIN_CI_REUSE` defaults to enabled for the new result paths. Set it to
 `observe` for a fresh comparison or `off` to force fresh execution.
-Browser reuse additionally requires enabled desktop reuse. Portable Health follows `MAIN_CI_REUSE`. Direct pushes without
+Direct pushes without
 verified PR provenance and merge groups retain fresh execution. PR checks,
 release builds and tag authorization remain under their existing owners.
 
