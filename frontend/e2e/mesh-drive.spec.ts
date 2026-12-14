@@ -4,6 +4,9 @@ import { enterChat } from "./helpers/session";
 test("Drive isolates library listings and resumes a local object from its receipts", async ({
   page,
 }) => {
+  await page.addInitScript(() =>
+    localStorage.setItem("mesh-talk-sidebar-width", "230"),
+  );
   await enterChat(page);
   await page.evaluate(() => {
     const win = window as unknown as {
@@ -67,18 +70,38 @@ test("Drive isolates library listings and resumes a local object from its receip
     };
   });
   const drive = page.getByRole("button", { name: "My drive", exact: true });
-  const [favoritesBox, driveBox] = await Promise.all([
-    page.getByTestId("open-message-favorites").boundingBox(),
-    drive.boundingBox(),
-  ]);
-  expect(driveBox?.y).toEqual(favoritesBox?.y);
-  expect(driveBox!.x).toBeGreaterThanOrEqual(
-    favoritesBox!.x + favoritesBox!.width - 1,
-  );
+  const shortcuts = [
+    page.getByTestId("open-message-favorites"),
+    page.getByRole("button", { name: "Nearby posts", exact: true }),
+    drive,
+  ];
+  let previousBottom = 0;
+  const left = (await drive.boundingBox())!.x;
+  for (const shortcut of shortcuts) {
+    await expect(shortcut).toBeVisible();
+    const box = (await shortcut.boundingBox())!;
+    expect(box.x).toBe(left);
+    expect(box.y).toBeGreaterThanOrEqual(previousBottom);
+    previousBottom = box.y + box.height;
+    expect(
+      await shortcut.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBe(true);
+  }
   await drive.click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByText("private.pdf")).toBeVisible();
+  await page.setViewportSize({ width: 420, height: 640 });
+  const search = dialog.getByRole("button", { name: "Search", exact: true });
+  const searchBox = (await search.boundingBox())!;
+  const dialogBox = (await dialog.boundingBox())!;
+  expect(searchBox.x + searchBox.width).toBeLessThanOrEqual(
+    dialogBox.x + dialogBox.width,
+  );
+  await search.click({ trial: true });
   const stores = dialog.getByText("Storage nodes", { exact: true });
+  const tools = dialog.locator("summary").filter({ hasText: "Drive tools" });
+  await tools.focus();
+  await page.keyboard.press("Enter");
   await stores.click();
   await expect(
     dialog.getByRole("textbox", { name: "Verified public key@IP:port" }),
@@ -86,6 +109,12 @@ test("Drive isolates library listings and resumes a local object from its receip
   await stores.click();
   await expect(dialog.getByText(/Auto 2\/2/)).toBeVisible();
   await dialog.getByText("private.pdf").click();
+  const more = dialog.locator("summary").filter({ hasText: "More actions" });
+  await expect(
+    dialog.getByRole("button", { name: "Share", exact: true }),
+  ).toBeVisible();
+  await more.focus();
+  await page.keyboard.press("Enter");
   await dialog.getByRole("button", { name: "Resume from replicas" }).click();
   await expect(dialog.getByText("repaired.pdf")).toBeVisible();
   const source = dialog.getByRole("combobox", { name: /Shared with me/ });

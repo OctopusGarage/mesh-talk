@@ -42,6 +42,8 @@
     "merge": "儲存合併版本"
   },
   "meshDrive": {
+    "tools": "網碟工具",
+    "moreActions": "更多操作",
     "createLink": "臨時連結",
     "openLink": "開啟連結",
     "linkInfo": "發佈者在線時喺 Mesh Talk 貼上連結。請保密。一次性連結開始傳輸即失效，中斷後唔可以再用。",

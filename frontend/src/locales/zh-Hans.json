@@ -42,6 +42,8 @@
     "merge": "保存合并版本"
   },
   "meshDrive": {
+    "tools": "网盘工具",
+    "moreActions": "更多操作",
     "createLink": "临时链接",
     "openLink": "打开链接",
     "linkInfo": "发布者在线时，在 Mesh Talk 中粘贴链接。请妥善保管链接。一次性链接在开始传输时失效，即使下载中断也不能重用。",

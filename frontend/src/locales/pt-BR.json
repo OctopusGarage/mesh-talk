@@ -42,6 +42,8 @@
     "merge": "Salvar versão mesclada"
   },
   "meshDrive": {
+    "tools": "Ferramentas da unidade",
+    "moreActions": "Mais ações",
     "createLink": "Link temporário",
     "openLink": "Abrir link",
     "linkInfo": "Cole o link no Mesh Talk com o emissor online. Mantenha-o privado. Links de uso único expiram ao iniciar a transferência, mesmo se interrompida.",

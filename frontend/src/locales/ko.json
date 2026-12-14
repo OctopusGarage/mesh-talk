@@ -42,6 +42,8 @@
     "merge": "병합한 버전 저장"
   },
   "meshDrive": {
+    "tools": "드라이브 도구",
+    "moreActions": "추가 작업",
     "createLink": "임시 링크",
     "openLink": "링크 열기",
     "linkInfo": "발행자가 온라인일 때 Mesh Talk에 붙여 넣으세요. 링크는 비공개로 보관하세요. 일회용 링크는 전송 시작 시 만료되며 중단되어도 다시 사용할 수 없습니다.",

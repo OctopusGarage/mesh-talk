@@ -42,6 +42,8 @@
     "merge": "Guardar versión combinada"
   },
   "meshDrive": {
+    "tools": "Herramientas de la unidad",
+    "moreActions": "Más acciones",
     "createLink": "Enlace temporal",
     "openLink": "Abrir enlace",
     "linkInfo": "Pega el enlace en Mesh Talk cuando el emisor esté conectado. Mantenlo en privado. Los enlaces de un solo uso caducan al iniciar la transferencia, incluso si se interrumpe.",

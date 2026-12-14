@@ -368,11 +368,7 @@ export function Sidebar() {
           <SidebarBrandText />
         </div>
         <SearchDialog />
-        <div
-          className={
-            owner ? "grid grid-cols-[auto_auto_minmax(0,1fr)]" : undefined
-          }
-        >
+        <div className="mt-2 grid gap-0.5">
           <FavoritesDialog key={sessionScope} />
           <NearbyDialog
             key={`nearby:${sessionScope}`}

@@ -27,15 +27,19 @@ export function DriveDialog(props: Props) {
           variant="ghost"
           disabled={!ready}
           title={t("meshDrive.title")}
-          className="mt-2 min-w-0 justify-start gap-2 px-2 text-[13px]"
+          className="h-auto min-h-8 w-full min-w-0 justify-start gap-2.5 whitespace-normal px-2 py-1.5 text-start text-[13px] leading-5"
         >
           <HardDrive className="size-4" />
-          <span className="truncate">{t("meshDrive.title")}</span>
+          <span>{t("meshDrive.title")}</span>
         </Button>
       </DialogTrigger>
       {visible && (
         <Suspense
-          fallback={<span role="status">{t("meshDrive.loading")}</span>}
+          fallback={
+            <span className="sr-only" role="status">
+              {t("meshDrive.loading")}
+            </span>
+          }
         >
           <Contents {...props} placement={placement} uploading={uploading} />
         </Suspense>

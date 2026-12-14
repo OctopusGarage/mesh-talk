@@ -42,6 +42,8 @@
     "merge": "Save merged version"
   },
   "meshDrive": {
+    "tools": "Drive tools",
+    "moreActions": "More actions",
     "createLink": "Temporary link",
     "openLink": "Open link",
     "linkInfo": "Paste links in Mesh Talk while the publisher is online. Keep the link private. A single-use link is consumed when a transfer starts, even if interrupted.",
