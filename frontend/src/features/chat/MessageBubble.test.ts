@@ -392,3 +392,33 @@ it("preserves the large video frame without opening pending bytes or changing at
     attachmentStatus.value = undefined;
   }
 });
+
+it("only opens the sender's large chat video reader after local publication", () => {
+  try {
+    for (const ready of [false, true]) {
+      attachmentStatus.value = {
+        file_conv: "clip",
+        total: 10,
+        done: ready ? 10 : 0,
+        ready,
+        consent: "accepted",
+        transfer_mode: "encrypted",
+      };
+      for (const media of [false, true]) {
+        const html = renderReactions([], false, undefined, "", {
+          fromMe: true,
+          file: {
+            fileConv: "clip",
+            name: "camera.MOV",
+            mime: "video/quicktime",
+            size: 60 << 20,
+            media,
+          },
+        });
+        expect(html.includes("data-video-reader")).toBe(ready && media);
+      }
+    }
+  } finally {
+    attachmentStatus.value = undefined;
+  }
+});

@@ -109,6 +109,7 @@ import { ReplyPreview } from "./ReplyPreview";
 import { ProgressiveMedia } from "./ProgressiveMedia";
 import { MediaPreview } from "./MediaPreview";
 import { DeliveryFooter } from "./DeliveryFooter";
+import { isVideo } from "@/lib/mediaTypes";
 import { fileGlyph, withinInlineCap } from "./mediaFile";
 import {
   AttachmentTransferModeLabel,
@@ -379,7 +380,7 @@ function FileBubble({
   const setError = useChat((s) => s.setError);
   const savedPath = useSavedDownloadPath(file.fileConv);
   const status = useFileStatus(
-    savedPath ? undefined : file.fileConv || undefined,
+    savedPath && !file.media ? undefined : file.fileConv || undefined,
   );
   const available = !!savedPath || !!status?.ready;
   const transferMode = file.transferMode ?? status?.transfer_mode;
@@ -454,16 +455,17 @@ function FileBubble({
   });
   const decide = (accept: boolean) => decideAttachment(file.fileConv, accept);
 
-  const video = /\.(mp4|m4v|mov|webm)$/i.test(file.name);
+  const video = isVideo(file.name);
   const inline = file.media && withinInlineCap(file.name, file.size);
   const largeVideo = video && file.media && !inline;
   const [playingFile, setPlayingFile] = useState<string>();
   const progressive =
-    !mine &&
     !readOnly &&
     !metadataPending &&
-    status?.consent === "accepted" &&
-    !status.unavailable &&
+    (mine
+      ? largeVideo && !failed && status?.ready
+      : status?.consent === "accepted") &&
+    !status?.unavailable &&
     transferMode === "encrypted" &&
     (video
       ? !available || !inline || playingFile === file.fileConv

@@ -947,14 +947,16 @@ with the native attachment repository. Ordinary encrypted media can share
 ordered pages after the required first-chunk format check. Retain per-event checks
 for special visibility, protected images and sticker aliases. Choose the
 [storage kind](attachment-transfer.md#chat-images-and-video) before signing a
-new offer so over-budget inline previews do not create a second media copy.
+new offer while keeping automatic receipt limits independent of storage.
 Preserve the original digest on retries of existing group operations.
 
 Keep the signed media intent distinct from automatic receipt, playback and
 export. The [chat media policy](attachment-transfer.md#chat-images-and-video)
-admits bounded video by default with an account-local opt-out. Larger videos
-within the media protocol budget retain their intent and use file storage.
-A poster failure leaves playback available.
+admits bounded video by default with an account-local opt-out. Preserve verified
+photos and videos in encrypted local history within the media protocol budget,
+including larger items subject to file consent. Archive the exact staged bytes
+before publication. Keep exported copies independent of chat cleanup. A poster
+failure leaves playback available.
 
 Keep [partial media reads](attachment-transfer.md#preview-an-incomplete-attachment)
 ephemeral. Only the original author supplies an independent image derivative.

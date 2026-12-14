@@ -4182,10 +4182,17 @@ async fn measure_direct_file_transfer(mib: usize, kind: crate::file::FileKind, n
     .await
     .unwrap_or_else(|_| panic!("{mib} MiB transfer exceeded the probe budget"));
     let received = std::time::Instant::now();
-    let inline = kind == crate::file::FileKind::Media
-        && ((name.ends_with(".png") && mib <= 16) || (name.ends_with(".mp4") && mib <= 50));
-    assert_eq!(sender.has_media(file), inline);
-    if !inline {
+    let archived = kind == crate::file::FileKind::Media;
+    assert_eq!(sender.has_media(file), archived);
+    if archived {
+        tokio::time::timeout(std::time::Duration::from_secs(deadline_seconds), async {
+            while !receiver.has_media(file) {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("receiver did not archive chat media");
+    } else {
         assert!(!receiver.has_media(file));
     }
     if bulk {
@@ -4209,7 +4216,7 @@ async fn measure_direct_file_transfer(mib: usize, kind: crate::file::FileKind, n
             .sum::<u64>();
         (payload, sql)
     };
-    if mib >= 16 && !inline {
+    if mib >= 16 && !archived {
         let (sender_payload, sender_sql) = disk(sender_dir.path());
         let (receiver_payload, receiver_sql) = disk(receiver_dir.path());
         assert!(sender_payload >= bytes && receiver_payload >= bytes);
@@ -4221,7 +4228,7 @@ async fn measure_direct_file_transfer(mib: usize, kind: crate::file::FileKind, n
     let destination = receiver_dir.path().join("verified.bin");
     receiver.save_file(file, &destination).unwrap();
     let saved = std::time::Instant::now();
-    if mib >= 16 && !inline {
+    if mib >= 16 && !archived {
         let (payload, sql) = disk(receiver_dir.path());
         assert_eq!(payload, 0);
         assert!(
@@ -12235,6 +12242,11 @@ async fn failed_media_persistence_remains_pending_until_storage_recovers() {
         "completed chunks do not erase a failed durable media write from recovery"
     );
     assert!(!b.media.contains(file));
+    let export = target.path().join("export.bin");
+    b.save_file(file, &export).unwrap();
+    assert_eq!(std::fs::read(&export).unwrap(), bytes);
+    std::fs::remove_file(export).unwrap();
+    assert!(!b.has_verified_file_completion(file));
     std::fs::remove_dir(&destination).unwrap();
     b.pull_pending_files().await;
     assert!(b.media.contains(file));

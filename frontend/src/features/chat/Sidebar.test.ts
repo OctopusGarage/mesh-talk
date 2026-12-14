@@ -23,7 +23,11 @@ const { chatState, policyState, serialPoll } = vi.hoisted(() => ({
       "account:alice": [{ text: "See you on the LAN" }],
     } as Record<
       string,
-      Array<{ id?: string; text?: string; file?: { name: string } }>
+      Array<{
+        id?: string;
+        text?: string;
+        file?: { name: string; media?: boolean };
+      }>
     >,
     open: () => {},
     accounts: [{ account_id: "alice", names: ["Alice"], device_count: 1 }],
@@ -686,6 +690,27 @@ it.each(["my-account", "alice", "group"])(
     const html = renderToStaticMarkup(createElement(Sidebar));
     expectConversation(html, id, "", "[图片]");
     expect(html).not.toContain("screenshot.png");
+  },
+);
+
+it.each([
+  ["en", "[Video]"],
+  ["zh-Hans", "[视频]"],
+])(
+  "summarizes a camera clip in a pinned group in %s",
+  async (language, label) => {
+    await i18n.changeLanguage(language);
+    chatState.channels = [
+      { channel_id: "group", name: "Study", owner: "me", member_count: 3 },
+    ];
+    chatState.favorites = {
+      "channel:group": { pinned: true, custom_alias: null },
+    };
+    const name = "video-1797224700248.MOV";
+    chatState.messages = { "channel:group": [{ file: { name, media: true } }] };
+    const html = renderToStaticMarkup(createElement(Sidebar));
+    expectConversation(html, "group", "", label);
+    expect(html).not.toContain(name);
   },
 );
 

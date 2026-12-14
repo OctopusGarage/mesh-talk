@@ -20,6 +20,7 @@ const state = vi.hoisted(() => ({
     ready: true,
   } as FileStatus,
   sources: vi.fn(),
+  capturePoster: vi.fn(),
   failPreview: false,
   cachedPoster: false,
   videoPoster: null as string | null,
@@ -131,6 +132,7 @@ vi.mock("./mediaFile", async (original) => ({
       ? state.url
       : null;
   },
+  captureVideoPoster: state.capturePoster,
   cachedVideoPoster: () =>
     state.cachedPoster
       ? { poster: "data:image/jpeg;base64,YQ==", width: 200, height: 100 }
@@ -1259,6 +1261,8 @@ it("keeps play available without a poster and retries a real playback failure", 
   const player = host.querySelector("video")!;
   expect(player.src).toContain("blob:");
   expect(player.play).toHaveBeenCalled();
+  await act(async () => player.dispatchEvent(new Event("playing")));
+  expect(state.capturePoster).toHaveBeenCalledWith(player, "ordinary-image");
   await act(async () => player.dispatchEvent(new Event("error")));
   const fallback = host.querySelector(
     '[data-testid="file-video-unsupported"]',
@@ -1625,6 +1629,8 @@ it.each([false, true])(
     await renderClip();
     if (cached) await playClip();
     await act(async () => state.previewError?.());
+    expect(host.textContent).toContain("files.videoReadFailed");
+    expect(host.textContent).not.toContain("files.videoUnsupported");
     const retry = Array.from(host.querySelectorAll("button")).find(
       (button) => button.textContent === "contactVisibility.retry",
     )!;

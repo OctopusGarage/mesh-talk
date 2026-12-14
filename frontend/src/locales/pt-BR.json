@@ -473,6 +473,7 @@
       "unknownHelp": "Este dispositivo ainda não recebeu dados de confirmação. Outro dispositivo vinculado pode ter informações mais recentes."
     },
     "sending": "enviando…",
+    "video": "Vídeo",
     "image": "Foto",
     "reply": "Responder",
     "react": "Reagir",
@@ -999,7 +1000,8 @@
     "imageZoom": "Zoom da imagem",
     "largeVideo": "Vídeo grande. Salve-o e abra em um aplicativo externo.",
     "sentFile": "Enviou um arquivo: {{name}}",
-    "videoUnsupported": "Não é possível visualizar este vídeo aqui. Use Salvar para abri-lo no seu reprodutor.",
+    "videoReadFailed": "Não foi possível carregar o vídeo. Tente novamente.",
+    "videoUnsupported": "Não foi possível reproduzir este vídeo aqui. Tente novamente ou abra no seu player.",
     "clearPreviews": "Limpar cache de prévias",
     "previewsCleared": "Prévias não utilizadas removidas",
     "autoVideo": "Receber automaticamente vídeos do chat de até 50 MiB",

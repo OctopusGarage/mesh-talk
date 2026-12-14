@@ -473,6 +473,7 @@
       "help": "已確認的副本表示，其他帳號的成員曾向你的某台已連結裝置回報持久儲存。副本之後可能遺失；這不是送達或已讀回執。"
     },
     "sending": "傳送中…",
+    "video": "影片",
     "image": "圖片",
     "reply": "回覆",
     "react": "回應",
@@ -999,7 +1000,8 @@
     "imageZoom": "圖片縮放",
     "largeVideo": "大型影片 — 請先儲存，再用外部程式開啟。",
     "sentFile": "傳送了檔案：{{name}}",
-    "videoUnsupported": "此影片無法在此預覽,請用「儲存」在你的播放器中開啟。",
+    "videoReadFailed": "影片載入失敗，請重試。",
+    "videoUnsupported": "暫時無法播放。請重試，或用本機播放器開啟。",
     "clearPreviews": "清除預覽快取",
     "previewsCleared": "已清除閒置的預覽快取",
     "autoVideo": "自動接收不超過 50 MiB 的聊天影片",

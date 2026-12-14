@@ -46,7 +46,7 @@ import { isMacOverlay } from "@/lib/platform";
 import { copySensitiveText } from "@/lib/sensitiveClipboard";
 import { ImageTextResult } from "./ImageTextResult";
 import { ImageQrResult } from "./ImageQrResult";
-import { useVideoPoster } from "./mediaFile";
+import { captureVideoPoster, useVideoPoster } from "./mediaFile";
 import { ProgressiveMedia } from "./ProgressiveMedia";
 import { useMediaPreviewSource } from "./useMediaPreviewSource";
 import { useImageViewport } from "./useImageViewport";
@@ -682,7 +682,7 @@ export function MediaPreview({
   if (video && previewFailed && !url && !cachedPoster)
     return (
       <div>
-        {unpreviewable("files.unavailable")}
+        {unpreviewable("files.videoReadFailed")}
         <button type="button" onClick={retryPreview}>
           {t("contactVisibility.retry")}
         </button>
@@ -829,7 +829,13 @@ export function MediaPreview({
                     data-testid="file-video-unsupported"
                     onClick={(event) => event.stopPropagation()}
                   >
-                    <p role="alert">{t("files.videoUnsupported")}</p>
+                    <p role="alert">
+                      {t(
+                        url
+                          ? "files.videoUnsupported"
+                          : "files.videoReadFailed",
+                      )}
+                    </p>
                     <button
                       type="button"
                       className="rounded-md border px-3 py-2"
@@ -856,6 +862,14 @@ export function MediaPreview({
                     onError={(event) => {
                       if (url && event.currentTarget === playerRef.current)
                         setFailedSource(url);
+                    }}
+                    onPlaying={({ currentTarget }) => {
+                      if (
+                        decodedPoster.failed &&
+                        !poster &&
+                        currentTarget === playerRef.current
+                      )
+                        captureVideoPoster(currentTarget, fileConv);
                     }}
                     ref={playerRef}
                     src={url ?? undefined}

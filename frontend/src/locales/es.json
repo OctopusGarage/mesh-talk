@@ -473,6 +473,7 @@
       "help": "Una copia confirmada significa que un miembro externo informó de almacenamiento duradero a uno de tus dispositivos vinculados. Las copias pueden perderse después; no confirma entrega ni lectura."
     },
     "sending": "enviando…",
+    "video": "Vídeo",
     "image": "Foto",
     "reply": "Responder",
     "react": "Reaccionar",
@@ -999,7 +1000,8 @@
     "imageZoom": "Zoom de imagen",
     "largeVideo": "Vídeo grande: guárdalo y luego ábrelo externamente.",
     "sentFile": "Envió un archivo: {{name}}",
-    "videoUnsupported": "Este vídeo no se puede previsualizar aquí; usa Guardar para abrirlo en tu reproductor.",
+    "videoReadFailed": "No se pudo cargar el vídeo. Inténtalo de nuevo.",
+    "videoUnsupported": "No se puede reproducir este vídeo aquí. Inténtalo de nuevo o ábrelo en tu reproductor.",
     "clearPreviews": "Borrar vistas previas en caché",
     "previewsCleared": "Vistas previas sin usar eliminadas",
     "autoVideo": "Recibir automáticamente vídeos del chat de hasta 50 MiB",

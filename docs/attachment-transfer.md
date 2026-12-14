@@ -70,11 +70,25 @@ signature check before later ordered windows can batch. Check the filename,
 MIME, encrypted mode and explicit kind before admitting video. Neither
 playback nor receipt silently exports media to Downloads.
 
-Larger images use ordinary file offers. Larger videos retain media intent
-within the signed media chunk-count limit, use file consent and retention,
-and avoid a second media-store copy. Beyond that protocol limit a new video
-uses the ordinary file kind for compatibility. Existing offers retain their
-signed kind. Accepted videos can use the bounded reader below.
+The inline limits control display and automatic receipt. Within the signed
+media chunk-count limit, larger photos and videos keep their media kind and
+follow file consent. Beyond the protocol limit a new send uses the file kind.
+Existing offers retain their signed kind.
+
+The native participant profile owns chat media under its encrypted `media/`
+directory. Before publication the sender streams the staged chunks through
+the same verification and encryption path as the recipient. A failed archive
+aborts staging. The receiver publishes verified bytes before media completion.
+Deleting the camera source, exported file or WebView cache leaves this copy
+intact. Deleting the last local reference permits its removal. An ordinary
+paperclip attachment keeps its filename and download policy. Compact summaries
+use localized photo and video labels for chat media.
+
+For a published local video or an accepted incoming video the desktop reader
+can seek directly into encrypted history. Authenticate each intersecting
+64 KiB chunk, check the declared size and revalidate the offer before returning
+bytes. The incomplete incoming path retains its existing authorization checks.
+Playback never needs to export a plaintext copy first.
 
 A PNG or JPEG quote can reuse the conversation thumbnail. Once a video poster
 is cached, scrolling the row back into view can display it without loading

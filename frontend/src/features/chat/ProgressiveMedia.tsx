@@ -81,7 +81,11 @@ export function ProgressiveMedia({
     };
   }, [active, fileConv, video]);
   return (
-    <div ref={host} className={inlineThumbnail ? "absolute inset-0" : "w-full"}>
+    <div
+      ref={host}
+      data-video-reader={video || undefined}
+      className={inlineThumbnail ? "absolute inset-0" : "w-full"}
+    >
       {source && active ? (
         video ? (
           <video

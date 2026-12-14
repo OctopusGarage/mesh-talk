@@ -473,6 +473,7 @@
       "unknownHelp": "이 기기는 아직 확인 데이터를 받지 못했습니다. 연결된 다른 기기에 더 최신 정보가 있을 수 있습니다."
     },
     "sending": "전송 중…",
+    "video": "동영상",
     "image": "사진",
     "reply": "답장",
     "react": "반응",
@@ -999,7 +1000,8 @@
     "imageZoom": "이미지 확대/축소",
     "largeVideo": "큰 동영상입니다. 저장한 후 외부 앱에서 여세요.",
     "sentFile": "파일을 보냈습니다: {{name}}",
-    "videoUnsupported": "이 동영상은 여기서 미리 볼 수 없습니다. 저장한 후 동영상 플레이어에서 여세요.",
+    "videoReadFailed": "동영상을 불러올 수 없습니다. 다시 시도하세요.",
+    "videoUnsupported": "여기서 동영상을 재생할 수 없습니다. 다시 시도하거나 동영상 플레이어로 여세요.",
     "clearPreviews": "미리보기 캐시 지우기",
     "previewsCleared": "사용하지 않는 미리보기를 지웠습니다",
     "autoVideo": "50 MiB 이하의 채팅 동영상 자동 수신",

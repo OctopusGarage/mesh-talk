@@ -473,6 +473,7 @@
       "help": "已确认的副本表示，其他账号的成员曾向你的某台已关联设备报告持久保存。副本之后可能丢失；这不是送达或已读回执。"
     },
     "sending": "发送中…",
+    "video": "视频",
     "image": "图片",
     "reply": "回复",
     "react": "回应",
@@ -999,7 +1000,8 @@
     "imageZoom": "图片缩放",
     "largeVideo": "大视频 — 请先保存，再用外部程序打开。",
     "sentFile": "发送了文件：{{name}}",
-    "videoUnsupported": "这个视频无法在此预览,请用「保存」在你的播放器中打开。",
+    "videoReadFailed": "视频加载失败，请重试。",
+    "videoUnsupported": "暂时无法播放。请重试，或用本机播放器打开。",
     "clearPreviews": "清理预览缓存",
     "previewsCleared": "已清理闲置的预览缓存",
     "autoVideo": "自动接收不超过 50 MiB 的聊天视频",

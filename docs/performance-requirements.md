@@ -135,7 +135,12 @@ admission. Changing its preference wakes the same policy scan. There is no
 new idle polling or startup payload read. The preview cache retains at most
 64 idle URLs totaling 32 MiB for 30 seconds. Manual cleanup releases idle
 URLs and clears up to 64 posters and 64 negative entries without revoking
-active players. Verify idle reclamation with `mediaObjectUrlCache.test.ts`
+active players. Negative entries expire on access after 30 seconds without a
+background timer. A durable media write temporarily needs both signed chunks
+and the encrypted history copy (24 header bytes and a 16-byte tag per 64 KiB
+chunk, including one tag for empty input). Stream verification on preparation
+and completion. A 256 KiB playback range touches at most five encrypted chunks.
+Verify idle reclamation with `mediaObjectUrlCache.test.ts`
 and real codec playback separately. Measure sustained traffic and memory
 under concurrent active video rows before increasing these limits.
 

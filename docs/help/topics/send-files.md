@@ -24,9 +24,14 @@ chat videos up to 50 MiB arrive without approval. Click the preview to play,
 even when no cover image appears. Use the paperclip to send the same photo
 or video as a file instead.
 
-Larger photos appear as files. Larger videos follow the file receiving policy.
-Once accepted, a video may play while the download continues. Very large
-videos can appear as files. If playback fails, retry or save the completed
+Chat photos and videos stay encrypted with your local chat history. Saving a
+copy to another folder lets you use it outside the app. Moving or deleting
+that copy leaves your chat media intact. In the conversation list, photos
+and videos show a short label. Paperclip attachments show their filenames.
+
+Larger photos and videos follow the file receiving policy.
+Once accepted, a video may play while the download continues. Items beyond the
+media transfer limit appear as files. If playback fails, retry or save the completed
 video and open it in your player.
 
 Reachable devices can transfer files directly on a local network. A post office

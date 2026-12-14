@@ -82,7 +82,8 @@ export function fileGlyph(name: string, mime?: string) {
 // growth over a long session is avoided).
 type VideoPosterFrame = { poster: string; width: number; height: number };
 const POSTER_CACHE = new Map<string, VideoPosterFrame>();
-const POSTER_FAILED = new Set<string>();
+const POSTER_FAILED = new Map<string, number>();
+const POSTER_RETRY_MS = 30_000;
 const POSTER_CACHE_MAX = 64;
 const POSTER_MAX_EDGE = 1280;
 
@@ -105,7 +106,35 @@ function rememberPoster(key: string, data: VideoPosterFrame) {
     const oldest = POSTER_CACHE.keys().next().value;
     if (oldest !== undefined) POSTER_CACHE.delete(oldest);
   }
+  POSTER_FAILED.delete(key);
   POSTER_CACHE.set(key, data);
+}
+
+/** Reuse the interactive player's decoded frame when off-screen capture failed. */
+export function captureVideoPoster(
+  video: HTMLVideoElement,
+  key?: string | null,
+) {
+  try {
+    const cached = key && cachedVideoPoster(key);
+    if (cached) return cached;
+    const { videoWidth: width, videoHeight: height } = video;
+    if (!width || !height) return null;
+    const canvas = document.createElement("canvas");
+    const size = posterCanvasSize(width, height);
+    canvas.width = size.width;
+    canvas.height = size.height;
+    const context = canvas.getContext("2d");
+    if (!context) return null;
+    context.drawImage(video, 0, 0, size.width, size.height);
+    const poster = canvas.toDataURL("image/jpeg", 0.7);
+    if (poster === "data:,") return null;
+    const data = { poster, width, height };
+    if (key) rememberPoster(key, data);
+    return data;
+  } catch {
+    return null;
+  }
 }
 
 /** Capture a poster frame for a video object URL. `<video preload="metadata">` paints a
@@ -139,7 +168,7 @@ export function useVideoPoster(
         setFrame({ ...cached, url });
         return;
       }
-      if (POSTER_FAILED.has(cacheKey)) {
+      if ((POSTER_FAILED.get(cacheKey) ?? 0) > Date.now()) {
         setFailed(true);
         return;
       }
@@ -159,6 +188,7 @@ export function useVideoPoster(
     const finish = () => {
       if (settled) return;
       settled = true;
+      window.clearTimeout(timer);
       v.removeEventListener("loadeddata", onLoaded);
       v.removeEventListener("error", fail);
       v.removeEventListener("seeked", grab);
@@ -173,37 +203,19 @@ export function useVideoPoster(
           POSTER_FAILED.size >= POSTER_CACHE_MAX &&
           !POSTER_FAILED.has(cacheKey)
         ) {
-          const oldest = POSTER_FAILED.values().next().value;
+          const oldest = POSTER_FAILED.keys().next().value;
           if (oldest !== undefined) POSTER_FAILED.delete(oldest);
         }
-        POSTER_FAILED.add(cacheKey);
+        POSTER_FAILED.set(cacheKey, Date.now() + POSTER_RETRY_MS);
       }
       if (alive) setFailed(true);
     }
     function grab() {
       if (settled) return;
-      try {
-        const w = v.videoWidth;
-        const h = v.videoHeight;
-        if (!w || !h) return fail();
-        const canvas = document.createElement("canvas");
-        const size = posterCanvasSize(w, h);
-        canvas.width = size.width;
-        canvas.height = size.height;
-        const c2d = canvas.getContext("2d");
-        if (!c2d) return fail();
-        c2d.drawImage(v, 0, 0, size.width, size.height);
-        const data = {
-          poster: canvas.toDataURL("image/jpeg", 0.7),
-          width: w,
-          height: h,
-        };
-        finish(); // settle BEFORE setState so a release-triggered error can't undo it
-        if (cacheKey) rememberPoster(cacheKey, data);
-        if (alive) setFrame({ ...data, url: sourceUrl });
-      } catch {
-        fail();
-      }
+      const data = captureVideoPoster(v, cacheKey);
+      if (!data) return fail();
+      finish();
+      if (alive) setFrame({ ...data, url: sourceUrl });
     }
     function onLoaded() {
       // Seek a touch past the start to dodge a black intro frame (clamped to the duration).
@@ -219,13 +231,10 @@ export function useVideoPoster(
     }
     v.addEventListener("loadeddata", onLoaded);
     v.addEventListener("error", fail);
-    // Stuck-decode safety net: if NOTHING fires, treat it as undecodable. After a success
-    // (or any settle) `fail` no-ops via `settled`, so a late tick is harmless; we still
-    // clear it on unmount.
+    // A timeout only suppresses another capture until a later mount.
     const timer = window.setTimeout(fail, 5000);
     return () => {
       alive = false;
-      clearTimeout(timer);
       finish();
     };
   }, [url, cacheKey]);
