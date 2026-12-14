@@ -1522,6 +1522,21 @@
     "deleteLeaveHistory": "Excluir também o histórico e removê-lo de todos os dispositivos vinculados",
     "savedLeaveOptions": "Saindo do grupo. As opções salvas para esta solicitação serão aplicadas."
   },
+  "temporary": {
+    "title": "Conversa temporária",
+    "idle": "Após inatividade",
+    "duration": "Após a criação",
+    "until": "Em data e hora específicas",
+    "cap": "Duração máxima",
+    "custom": "Personalizar",
+    "unit": "Unidade de tempo",
+    "invalid": "Escolha uma data futura dentro de um ano ou de 1 minuto a 365 dias. O máximo deve cobrir o período de inatividade.",
+    "notice": "O criador pode encerrar antes. Cada dispositivo apaga o histórico após a expiração.",
+    "end": "Encerrar agora",
+    "confirm": "Encerrar para todos? Dispositivos offline apagarão o histórico ao receber o aviso. Cópias salvas podem permanecer. Não é possível desfazer.",
+    "idleRule": "{{duration}} sem novas mensagens",
+    "expires": "Expira em {{date}}"
+  },
   "createChannel": {
     "trigger": "Novo canal",
     "title": "Novo canal",

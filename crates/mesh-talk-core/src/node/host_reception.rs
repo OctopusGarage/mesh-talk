@@ -107,6 +107,9 @@ impl Node {
         let mut receipts = Vec::with_capacity(page.rows.len());
         let cutoff = self.history_hidden_through();
         for mut fact in page.rows {
+            if self.temporary_hidden(fact.source.conversation)? {
+                continue;
+            }
             let mut metadata = fact.metadata;
             if fact
                 .entry

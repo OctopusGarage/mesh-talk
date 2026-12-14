@@ -1820,7 +1820,15 @@ impl Node {
                 );
             }
         }
-        Ok(by_id.into_values().collect())
+        let mut visible = Vec::with_capacity(by_id.len());
+        for channel in by_id.into_values() {
+            if !super::temporary::marked(channel.id)
+                || (!channel.dissolved && !self.temporary_hidden(channel.id)?)
+            {
+                visible.push(channel);
+            }
+        }
+        Ok(visible)
     }
 
     /// Owner account authority from the validated group projection.

@@ -1522,6 +1522,21 @@
     "deleteLeaveHistory": "Also delete chat history and remove it from all linked devices",
     "savedLeaveOptions": "Leaving is in progress. The saved options for this request will apply."
   },
+  "temporary": {
+    "title": "Temporary chat",
+    "idle": "After inactivity",
+    "duration": "After creation",
+    "until": "At a specific time",
+    "cap": "Maximum lifetime",
+    "custom": "Custom",
+    "unit": "Time unit",
+    "invalid": "Choose a future time within a year or a duration of 1 minute to 365 days. The maximum must cover the idle period.",
+    "notice": "The creator can end this chat early. Each device clears its history after expiry.",
+    "end": "End chat now",
+    "confirm": "End this chat for everyone? Offline devices will clear it when they receive the update. Saved copies may remain. This cannot be undone.",
+    "idleRule": "{{duration}} without a new message",
+    "expires": "Expires {{date}}"
+  },
   "createChannel": {
     "trigger": "New channel",
     "title": "New channel",

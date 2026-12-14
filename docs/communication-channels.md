@@ -5,6 +5,22 @@ Start with the audience and the evidence the caller needs to return success.
 Mesh Talk's public Node operations express these choices today. In Rust and on
 the wire, `channel` also names a group conversation. Preserve that existing meaning.
 
+## Temporary chats
+
+Temporary channels reserve the eight-byte MTTEMP01 ID prefix with 24 random
+bytes. The signed genesis uses MTCT1 followed by two big-endian u64 values
+(inactivity interval and absolute ceiling in milliseconds, zero for absent)
+and the membership snapshot. Older readers cannot decode this invitation.
+Only authorized message and file manifest headers in the channel projection
+advance the persisted deadline. An owner dissolution closes it permanently.
+Offline convergence depends on delivery of those events and device clocks.
+
+The renderer shares the chat deadline scheduler. Native expiry repair selects
+up to eight due dirty conversations by index per turn and reuses the local
+erasure path with conversation-scoped header pages. The small policy row
+survives cleanup for replay. Total work still depends on the selected chats'
+history sizes. No new idle task or periodic network traffic is required.
+
 ## Recall agreements
 
 Each private agreement belongs to a pair of accounts. MTRP2 transports a

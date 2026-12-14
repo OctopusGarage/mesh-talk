@@ -26,6 +26,7 @@ export interface ConversationListRow {
   conv: Conversation;
   pinned: boolean;
   channel: boolean;
+  temporary?: boolean;
   subtitle: string;
   prioritizeSubtitle: boolean;
   personal?: boolean;
@@ -114,6 +115,7 @@ export function conversationList(
     const row: ConversationListRow = {
       id,
       channel: true,
+      ...(c.temporary && { temporary: true }),
       renameName: c.name,
       deletable: !c.previous_account && (left || dissolved),
       conv: {

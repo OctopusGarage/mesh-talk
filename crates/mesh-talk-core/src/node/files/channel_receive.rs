@@ -228,7 +228,8 @@ impl Node {
         plaintext: &[u8],
         first: Option<&[u8]>,
     ) -> Result<bool, NodeError> {
-        if self.recipient_expired(plaintext, event.id, event.wall_clock)
+        if self.temporary_hidden(event.conversation_id)?
+            || self.recipient_expired(plaintext, event.id, event.wall_clock)
             || !self.channel_content_visible(event.conversation_id, event.id)?
             || self
                 .account_suppression

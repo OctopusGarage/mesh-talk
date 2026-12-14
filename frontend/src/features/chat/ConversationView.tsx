@@ -1,3 +1,4 @@
+import { TemporaryNotice } from "./TemporaryChat";
 import { RecallMode } from "./RecallMode";
 import { Infinity as RecallIcon } from "lucide-react";
 import { PANE_OVERSCROLL } from "@/lib/desktopScroll";
@@ -703,6 +704,9 @@ export function ConversationView() {
           )
         )}
       </header>
+      {activeChannel?.temporary && (
+        <TemporaryNotice info={activeChannel.temporary} />
+      )}
       {!isPersonal && owner && myAccountId && (!readOnly || pendingInvite) && (
         <RecallMode
           key={conversationScope}
@@ -1013,6 +1017,7 @@ export function ConversationView() {
                             (item) => item.id === m.id,
                           )}
                           disabled={
+                            !!activeChannel?.temporary ||
                             !canCollect(m) ||
                             (collection.selected.length >=
                               MAX_FAVORITE_MESSAGES &&
@@ -1051,12 +1056,14 @@ export function ConversationView() {
                           : undefined
                       }
                       onCollect={
-                        canCollect(m)
+                        !activeChannel?.temporary && canCollect(m)
                           ? (message) => collection.collect([message])
                           : undefined
                       }
                       onSelectMessages={
-                        canCollect(m) ? collection.start : undefined
+                        !activeChannel?.temporary && canCollect(m)
+                          ? collection.start
+                          : undefined
                       }
                       collected={!!m.id && savedMessageIds.has(m.id)}
                       m={m}

@@ -307,6 +307,9 @@ impl Node {
         };
         use std::collections::{HashMap, HashSet};
         let selected_ids: Vec<EventId>;
+        if self.temporary_hidden(conversation)? {
+            return Ok(None);
+        }
         let selection = match selection {
             HistorySelection::Selected(ids) => {
                 if ids
@@ -958,6 +961,9 @@ impl Node {
         }
         self.check_history_read_source(conversation, read_source.as_ref())?;
         // Recheck after potentially slow projection and recall reads.
+        if self.temporary_hidden(conversation)? {
+            return Ok(None);
+        }
         let cutoff = self.history_hidden_through();
         let now = self.expiry_now();
         messages.retain(|entry| {

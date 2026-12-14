@@ -95,6 +95,12 @@ _Avoid_: channel membership, device certificate, session token.
 
 ## Conversations and history
 
+**Temporary chat**:
+An independently invited account group with a lifetime fixed by its creator.
+An authorized message may extend an inactivity deadline up to the chosen
+maximum. An explicit end by the owner is final.
+See [temporary chats](docs/help/topics/channels.md#temporary-chats).
+
 **Unlimited recall**:
 A conversation policy that lets authors recall their own marked messages beyond
 two minutes. Both accounts must agree in a private chat. Each account shares its

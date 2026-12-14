@@ -74,43 +74,58 @@ it("invites an account once, uses its nickname, and excludes our own linked devi
   expect(html).not.toContain("Each device must accept");
 });
 
-it("keeps the selected account when its representative device changes and submits account IDs", async () => {
-  const host = document.createElement("div");
-  document.body.append(host);
-  const root = createRoot(host);
-  const peers = state.peers;
-  try {
-    state.createChannel.mockResolvedValue(true);
-    await act(async () => root.render(createElement(CreateChannelDialog)));
-    await act(async () => {
-      host
-        .querySelector<HTMLButtonElement>('button[aria-pressed="false"]')!
-        .click();
-      const input = host.querySelector("input")!;
-      Object.getOwnPropertyDescriptor(
-        HTMLInputElement.prototype,
-        "value",
-      )!.set!.call(input, "Team");
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    state.peers = peers.filter((peer) => peer.user_id !== "device-a");
-    await act(async () => root.render(createElement(CreateChannelDialog)));
-    expect(host.querySelectorAll('button[aria-pressed="true"]')).toHaveLength(
-      1,
-    );
-    await act(async () => {
-      [...host.querySelectorAll("button")]
-        .find((button) => button.textContent === "Create")!
-        .click();
-    });
-    expect(state.createChannel).toHaveBeenCalledWith("Team", ["einstein"]);
-  } finally {
-    state.peers = peers;
-    await act(async () => root.unmount());
-    host.remove();
-    state.createChannel.mockReset();
-  }
-});
+it.each([false, true])(
+  "keeps account IDs through device changes (temporary: %s)",
+  async (temporary) => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const peers = state.peers;
+    try {
+      state.createChannel.mockResolvedValue(true);
+      await act(async () => root.render(createElement(CreateChannelDialog)));
+      await act(async () => {
+        host
+          .querySelector<HTMLButtonElement>('button[aria-pressed="false"]')!
+          .click();
+        const input = host.querySelector("input")!;
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )!.set!.call(input, "Team");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      if (temporary)
+        await act(async () =>
+          host
+            .querySelector<HTMLInputElement>('input[type="checkbox"]')!
+            .click(),
+        );
+      state.peers = peers.filter((peer) => peer.user_id !== "device-a");
+      await act(async () => root.render(createElement(CreateChannelDialog)));
+      expect(host.querySelectorAll('button[aria-pressed="true"]')).toHaveLength(
+        1,
+      );
+      await act(async () => {
+        [...host.querySelectorAll("button")]
+          .find((button) => button.textContent === "Create")!
+          .click();
+      });
+      if (temporary)
+        expect(state.createChannel).toHaveBeenCalledWith("Team", ["einstein"], {
+          mode: "idle",
+          duration_ms: 259200000,
+        });
+      else
+        expect(state.createChannel).toHaveBeenCalledWith("Team", ["einstein"]);
+    } finally {
+      state.peers = peers;
+      await act(async () => root.unmount());
+      host.remove();
+      state.createChannel.mockReset();
+    }
+  },
+);
 
 it("does not merge different accounts just because their nicknames match", () => {
   const peers = state.peers;
@@ -129,5 +144,38 @@ it("does not merge different accounts just because their nicknames match", () =>
     expect(html).toContain('data-identity="other-account"');
   } finally {
     state.peers = peers;
+  }
+});
+
+it("keeps early closure visible and validates the inactivity cap before creating", async () => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(createElement(CreateChannelDialog)));
+    await act(async () =>
+      host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(),
+    );
+    expect(host.textContent).toContain("creator can end");
+    const toggle = host.querySelectorAll<HTMLInputElement>(
+      'input[type="checkbox"]',
+    )[1];
+    await act(async () => toggle.click());
+    const cap = host.querySelectorAll("select")[2];
+    await act(async () => {
+      cap.value = "60";
+      cap.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(host.querySelector('[role="alert"]')).not.toBeNull();
+    await act(async () => toggle.click());
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    const mode = host.querySelector("select")!;
+    await act(async () => {
+      mode.value = "until";
+      mode.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(host.querySelector('input[type="datetime-local"]')).not.toBeNull();
+    expect(host.querySelector('[role="alert"]')).not.toBeNull();
+  } finally {
+    await act(async () => root.unmount());
   }
 });

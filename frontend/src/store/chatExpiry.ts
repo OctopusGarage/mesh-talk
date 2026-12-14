@@ -15,15 +15,16 @@ export function visibleUntil(
     : expiry;
 }
 
-type ExpiryState = Pick<
-  ChatState,
-  | "messages"
-  | "intents"
-  | "ledger"
-  | "incomingFiles"
-  | "searchTarget"
-  | "expiryNow"
->;
+type ExpiryState = Partial<Pick<ChatState, "channels">> &
+  Pick<
+    ChatState,
+    | "messages"
+    | "intents"
+    | "ledger"
+    | "incomingFiles"
+    | "searchTarget"
+    | "expiryNow"
+  >;
 
 /** One actual-deadline registration per chat owner. No data means no timer and no clock
  * publication. The host retains authoritative expiry; this retires presentation. */
@@ -51,6 +52,8 @@ export function startChatExpiry(ports: {
     const take = (at: number | null | undefined) => {
       if (at != null && Number.isFinite(at)) next = Math.min(next, at);
     };
+    for (const channel of state.channels ?? [])
+      take(channel.temporary?.expires_at_ms);
     for (const rows of Object.values(state.messages))
       for (const row of rows) take(visibleUntil(row, policy));
     for (const intent of Object.values(state.intents))

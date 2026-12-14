@@ -308,6 +308,7 @@ impl Node {
         log: &crate::eventlog::PersistentEventLog,
         state: &crate::channel::ChannelState,
     ) -> Result<(DeliveryTransaction, EventId), NodeError> {
+        self.require_live_chat(channel)?;
         let wrapped = if kind == EventKind::FileManifest
             && crate::expiry::split(&wrapped).is_some_and(|(_, body)| body.starts_with(b"MFM5"))
             && !self.channel_image_frame_current(state.members())

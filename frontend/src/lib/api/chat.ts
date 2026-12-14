@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   NodeIdentity,
+  TemporaryChat,
   AccountGroupControlRequest,
   AccountGroupOperationStatus,
   PersonalConversationState,
@@ -641,15 +642,25 @@ export const chat = {
     expectedAccount: string,
     name: string,
     memberAccountIds: string[],
+    temporary?: TemporaryChat,
   ) =>
     invoke<string>("owner_create_channel", {
+      ...(temporary && { temporary }),
       owner,
       expectedAccount,
       name,
       memberAccountIds,
     }),
-  createChannel: (name: string, memberAccountIds: string[]) =>
-    invoke<string>("create_channel", { name, memberAccountIds }),
+  createChannel: (
+    name: string,
+    memberAccountIds: string[],
+    temporary?: TemporaryChat,
+  ) =>
+    invoke<string>("create_channel", {
+      name,
+      memberAccountIds,
+      ...(temporary && { temporary }),
+    }),
   channelMembers: (
     channelId: string,
     options?: { includeAccountAccess: boolean },

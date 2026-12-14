@@ -29,6 +29,9 @@ import { peerAccountKey } from "@/lib/rosterProjection";
 import { displayIdentity } from "@/lib/displayIdentity";
 import { VirtualRosterList } from "./VirtualRosterList";
 
+import { defaultLifetime, toTemporaryChat } from "./temporaryLifetime";
+import { TemporaryOptions } from "./TemporaryChat";
+
 export function CreateChannelDialog() {
   const { t } = useTranslation();
   const motionOK = useMotionOK();
@@ -52,6 +55,8 @@ export function CreateChannelDialog() {
   const animatePeers = motionOK && peers.length <= MAX_STAGGER_ITEMS;
   const createChannel = useChat((s) => s.createChannel);
 
+  const [lifetime, setLifetime] = useState(defaultLifetime);
+  const temporary = toTemporaryChat(lifetime);
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [selected, setSelected] = useState<Record<string, boolean>>({});
@@ -65,11 +70,13 @@ export function CreateChannelDialog() {
     const ids = peers
       .filter((p) => selected[peerAccountKey(p)])
       .map(peerAccountKey);
-    if (!name.trim() || ids.length === 0) return;
+    if (!name.trim() || ids.length === 0 || temporary === null) return;
     setCreateError(null);
     setBusy(true);
     try {
-      const created = await createChannel(name.trim(), ids);
+      const created = await (temporary
+        ? createChannel(name.trim(), ids, temporary)
+        : createChannel(name.trim(), ids));
       if (!created) return;
       setOpen(false);
       setName("");
@@ -87,6 +94,7 @@ export function CreateChannelDialog() {
       onOpenChange={(next) => {
         if (busy) return;
         setOpen(next);
+        if (next) setLifetime(defaultLifetime);
         if (!next) setCreateError(null);
       }}
     >
@@ -101,7 +109,10 @@ export function CreateChannelDialog() {
           <Plus className="h-4 w-4" />
         </Button>
       </DialogTrigger>
-      <DialogContent data-testid="create-channel-dialog">
+      <DialogContent
+        className="max-h-[90dvh] overflow-y-auto"
+        data-testid="create-channel-dialog"
+      >
         <DialogHeader>
           <DialogTitle>{t("createChannel.title")}</DialogTitle>
           <DialogDescription>
@@ -118,6 +129,11 @@ export function CreateChannelDialog() {
           disabled={busy}
         />
 
+        <TemporaryOptions
+          value={lifetime}
+          onChange={setLifetime}
+          disabled={busy}
+        />
         <div className="space-y-1.5">
           <div className="flex items-center gap-2 text-[12px] font-semibold text-muted-foreground">
             <Users className="h-3.5 w-3.5" />
@@ -209,7 +225,9 @@ export function CreateChannelDialog() {
             {t("common.cancel")}
           </Button>
           <Button
-            disabled={!name.trim() || selectedCount === 0 || busy}
+            disabled={
+              !name.trim() || selectedCount === 0 || busy || temporary === null
+            }
             onClick={submit}
           >
             {busy && <Loader2 className="h-4 w-4 animate-spin" />}

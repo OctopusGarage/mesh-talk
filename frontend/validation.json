@@ -2,6 +2,43 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "frontend-temporary-chats",
+      "paths": [
+        "frontend/src/features/chat/TemporaryChat.tsx",
+        "frontend/src/features/chat/temporaryLifetime.ts",
+        "frontend/src/features/chat/TemporaryChat.test.ts",
+        "frontend/src/features/chat/CreateChannelDialog.tsx",
+        "frontend/src/features/chat/MembersDialog.tsx",
+        "frontend/src/features/chat/SearchDialog.tsx",
+        "frontend/src/features/chat/ConversationView.tsx",
+        "frontend/src/store/chatExpiry.ts",
+        "frontend/src/store/channelActions.ts",
+        "frontend/src/store/chat.ts"
+      ],
+      "frontend": [
+        "src/features/chat/TemporaryChat.test.ts",
+        "src/features/chat/CreateChannelDialog.test.ts",
+        "src/features/chat/MembersDialog.test.ts",
+        "src/features/chat/SearchDialog.test.ts",
+        "src/features/chat/ConversationViewIdle.test.ts",
+        "src/store/rosterRefresh.test.ts",
+        "src/store/channelActions.test.ts"
+      ],
+      "capability": {
+        "summary": "Create temporary account groups with a fixed policy and shared owner closure.",
+        "guide": "docs/help/topics/channels.md#temporary-chats",
+        "invariants": [
+          {
+            "name": "Inactivity follows authored messages. Fixed deadlines and owner closure cannot be extended by replay. Expired chats are hidden before cleanup.",
+            "reference": "docs/help/topics/channels.md#temporary-chats"
+          }
+        ]
+      },
+      "escalation": [
+        "Verify native account invitation, offline catch-up, file access, early closure and the creation dialog on supported clients."
+      ]
+    },
+    {
       "id": "frontend-drive",
       "escalation": [
         "Run e2e/mesh-drive.spec.ts for desktop selection and replica recovery."

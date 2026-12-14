@@ -3417,7 +3417,7 @@ impl Node {
                     &mut self.received.lock().expect("received lock"),
                     &entry,
                     metadata,
-                    !suppressed && !expired,
+                    !suppressed && !expired && !self.temporary_hidden(conv)?,
                 )?;
                 if let Some(metadata) = committed {
                     self.note_reception_change();

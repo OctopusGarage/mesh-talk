@@ -2,6 +2,49 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "core-temporary-chats",
+      "paths": [
+        "crates/mesh-talk-core/src/channel/model.rs",
+        "crates/mesh-talk-core/src/node/temporary.rs",
+        "crates/mesh-talk-core/src/node/channel/checkpoint/replay.rs",
+        "crates/mesh-talk-core/src/node/account_group/tests.rs",
+        "crates/mesh-talk-core/src/node/expiry_policy.rs",
+        "crates/mesh-talk-core/src/node/queries.rs",
+        "crates/mesh-talk-core/src/node/lifecycle.rs",
+        "crates/mesh-talk-core/src/node/host_reception.rs",
+        "crates/mesh-talk-core/src/node/transcript_repository/mod.rs",
+        "crates/mesh-talk-core/src/node/channels.rs",
+        "crates/mesh-talk-core/src/node/account_group/operations/execution.rs",
+        "crates/mesh-talk-core/src/node/channel/projection.rs",
+        "crates/mesh-talk-core/src/node/outgoing_message.rs",
+        "crates/mesh-talk-core/src/node/files/channel_receive.rs",
+        "crates/mesh-talk-core/src/node/search.rs"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk-core",
+          "filters": [
+            "temporary_chat_",
+            "new_group_invites_one_account_and_starts_with_account_owner_authority",
+            "delete_clear_and_prune_erase_local_history"
+          ]
+        }
+      ],
+      "capability": {
+        "summary": "Create temporary account groups with a fixed policy and shared owner closure.",
+        "guide": "docs/help/topics/channels.md#temporary-chats",
+        "invariants": [
+          {
+            "name": "Inactivity follows authored messages. Fixed deadlines and owner closure cannot be extended by replay. Expired chats are hidden before cleanup.",
+            "reference": "docs/help/topics/channels.md#temporary-chats"
+          }
+        ]
+      },
+      "escalation": [
+        "Verify native account invitation, offline catch-up, file access, early closure and the creation dialog on supported clients."
+      ]
+    },
+    {
       "id": "core-drive",
       "paths": [
         "crates/mesh-talk-core/src/node/drive/",

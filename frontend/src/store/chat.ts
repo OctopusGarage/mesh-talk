@@ -1545,6 +1545,13 @@ export const useChat = create<ChatState>((rawSet, get) => ({
               )
             : state.incomingFiles,
           expiryNow: now,
+          ...(state.channels.some(
+            (c) => c.temporary && c.temporary.expires_at_ms <= now,
+          ) && {
+            channels: state.channels.filter(
+              (c) => !c.temporary || c.temporary.expires_at_ms > now,
+            ),
+          }),
         }));
         for (const file of expiredFiles)
           notifyIncomingFileDismissed(file.fileConv);
@@ -1574,11 +1581,71 @@ export const useChat = create<ChatState>((rawSet, get) => ({
         expiry.refresh();
     });
     const stopExpiryObservation = useChat.subscribe((state, previous) => {
+      if (state.channels !== previous.channels && lease.current()) {
+        const temporary = previous.channels.filter((c) => c.temporary);
+        if (temporary.length) {
+          const activeIds = new Set(
+            state.channels.filter((c) => !c.dissolved).map((c) => c.channel_id),
+          );
+          for (const { channel_id: id } of temporary) {
+            if (activeIds.has(id)) continue;
+            const key = "channel:" + id;
+            if (lease.owner)
+              useDrafts.getState().discard(lease.owner, lease.generation, key);
+            rawSet((current) => ({
+              ...deletedChatState(current, key),
+              channels: current.channels.some((c) => c.channel_id === id)
+                ? current.channels.filter((c) => c.channel_id !== id)
+                : current.channels,
+              incomingFiles: current.incomingFiles.filter(
+                (f) => f.conversationKey !== key,
+              ),
+              ...(current.active &&
+                convKey(current.active) === key && {
+                  active: null,
+                  members: [],
+                  channelOwner: "",
+                  searchTarget: null,
+                  historyError: null,
+                  activeRequest: current.activeRequest + 1,
+                  loading: false,
+                }),
+            }));
+          }
+        }
+        expiry.schedule();
+      }
       if (
         state.accounts !== previous.accounts ||
         state.ready !== previous.ready
       )
         observeContactDeadline();
+      if (
+        state.messages !== previous.messages &&
+        state.active?.kind === "channel"
+      ) {
+        const channel = state.channels.find(
+          (c) => c.channel_id === state.active?.id,
+        );
+        const info = channel?.temporary;
+        if (channel && info?.idle_ms) {
+          const key = convKey(state.active);
+          if (state.messages[key] !== previous.messages[key]) {
+            const rows = state.messages[key];
+            const latest = rows?.[rows.length - 1];
+            if (
+              latest?.id &&
+              !latest.pending &&
+              !latest.failed &&
+              !latest.call &&
+              !latest.announcement &&
+              latest.wallClock + info.idle_ms > info.expires_at_ms &&
+              info.expires_at_ms !== info.hard_deadline_ms
+            )
+              void state.refreshChannels(channel.channel_id);
+          }
+        }
+      }
       if (
         state.messages !== previous.messages ||
         state.intents !== previous.intents ||
@@ -2812,7 +2879,10 @@ function get_handleChannel(set: Set, get: Get, e: ChannelMessageEvent) {
   const state = get();
   if (
     state.ready &&
-    !state.channels.some((channel) => channel.channel_id === e.channel_id) &&
+    !state.channels.some(
+      (channel) =>
+        channel.channel_id === e.channel_id && !channel.temporary?.idle_ms,
+    ) &&
     !state.personalConversationStates[`channel:${e.channel_id}`]?.hidden
   )
     void state.refreshChannels(e.channel_id);
@@ -2857,6 +2927,12 @@ function get_handleChannel(set: Set, get: Get, e: ChannelMessageEvent) {
 }
 
 function get_handleFile(set: Set, get: Get, e: FileReceivedEvent) {
+  if (
+    e.is_channel &&
+    !e.reception_only &&
+    get().channels.some((c) => c.channel_id === e.conv && c.temporary?.idle_ms)
+  )
+    void get().refreshChannels(e.conv);
   const peer = get().peers.find((p) => p.user_id === e.from);
   const own =
     e.own_device ||
