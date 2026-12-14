@@ -173,6 +173,8 @@ function linuxFixture() {
       "Upload Linux coverage parts", "Upload UI evidence"));
   }
   evidence.jobs.push(complete("Chromium portable evidence", "Validate every OS and the complete portable inventory"),
+    complete("Frontend unit coverage", "Frontend unit tests and coverage", "Seal browser unit line map from this run",
+      "Upload browser unit line map", "Publish frontend coverage"),
     complete("Full Linux UI regression", "Validate and collect all coverage parts", "Validate unit coverage provenance and restore line map",
       "Merge browser coverage", "Preserve candidate browser line coverage", "Upload browser coverage"),
     complete("Merged UI reports", "Render each OS report from its raw blobs", "Preserve merged UI reports"));
@@ -193,7 +195,7 @@ function linuxFixture() {
 test("Linux reuse binds every successful shard and collector to attempt-one coverage and merged reports", async () => {
   const f = linuxFixture();
   assert.deepEqual(await f.run(), { coverage: f.artifacts[1], reportUrl: `https://github.com/${repo}/actions/runs/42/artifacts/17` });
-  for (const job of f.evidence.jobs.filter(job => /linux \/|Full Linux|Merged UI|Chromium portable|Playwright UI/.test(job.name))) {
+  for (const job of f.evidence.jobs.filter(job => /ui-lane-a \/|Frontend unit|Full Linux|Merged UI|Chromium portable|Playwright UI/.test(job.name))) {
     job.run_attempt = 2;
     await assert.rejects(f.run(), undefined, job.name);
     job.run_attempt = 1;
@@ -218,12 +220,19 @@ test("Linux reuse binds every successful shard and collector to attempt-one cove
 // The archive reader only runs on the Ubuntu push scope runner.
 test("coverage transfer rejects changed archive bytes, paths, payloads and invalid LCOV totals", { skip: process.platform === "win32" }, () => {
   const lcov = "TN:browser\nSF:src/lib/case.ts\nDA:12,1\nLF:1\nLH:1\nend_of_record\n";
-  const archive = (name, contents, extra = "") => execFileSync("python3", ["-c",
+  const unit = "TN:\nSF:src/lib/case.ts\nDA:12,3\nLF:1\nLH:1\nBRDA:12,0,0,-2\nBRF:1\nBRH:0\nend_of_record\n";
+  const archive = (name, contents, extra = "", baseline = unit) => execFileSync("python3", ["-c",
     "import io, sys, zipfile; b=io.BytesIO(); z=zipfile.ZipFile(b,'w'); z.writestr(sys.argv[1],sys.argv[2]); " +
-    "sys.argv[3] and z.writestr(sys.argv[3],'extra'); z.close(); sys.stdout.buffer.write(b.getvalue())", name, contents, extra]);
+    "sys.argv[4] and z.writestr('lcov.info',sys.argv[4]); sys.argv[3] and z.writestr(sys.argv[3],'extra'); z.close(); sys.stdout.buffer.write(b.getvalue())", name, contents, extra, baseline]);
   const proof = bytes => ({ size_in_bytes: bytes.length, digest: "sha256:" + createHash("sha256").update(bytes).digest("hex") });
   const valid = archive("e2e.lcov", lcov);
-  assert.equal(verifiedBrowserCoverage(proof(valid), valid), lcov);
+  assert.deepEqual(verifiedBrowserCoverage(proof(valid), valid), { browser: lcov, unit });
+  for (const invalid of ["", unit.replace("TN:", "TN:browser"), unit.replace("src/lib", "src/.."),
+    unit.replace("case.ts", "other.ts"), unit.replace("LH:1", "LH:0"), unit.replace("DA:12", "DA:13"),
+    unit.replace("DA:12,3", "DA:12,3\nDA:12,0"), unit + unit]) {
+    const bytes = archive("e2e.lcov", lcov, "", invalid);
+    assert.throws(() => verifiedBrowserCoverage(proof(bytes), bytes));
+  }
   assert.throws(() => verifiedBrowserCoverage({ ...proof(valid), digest: "sha256:" + "0".repeat(64) }, valid));
   assert.throws(() => verifiedBrowserCoverage({ ...proof(valid), size_in_bytes: valid.length + 1 }, valid));
   for (const bytes of [archive("../e2e.lcov", lcov), archive("e2e.lcov", lcov, "other"), archive("e2e.lcov", ""),
