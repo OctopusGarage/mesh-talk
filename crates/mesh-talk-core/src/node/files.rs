@@ -1575,6 +1575,7 @@ impl Node {
     ) -> Result<(EventId, ConversationId), NodeError> {
         authorize(&mut || Ok(()))?;
         self.await_channel_metadata(channel).await?;
+        self.require_live_chat(channel)?;
         super::expiry_policy::validate_outgoing(expires_at_ms)?;
         {
             let book = self.channels.lock().expect("channels mutex not poisoned");

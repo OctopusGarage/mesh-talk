@@ -419,6 +419,9 @@ impl ChannelCheckpointStore {
                     }
                     if needs_crypto && !distributions.is_empty() { c.execute("INSERT OR IGNORE INTO channel_processed VALUES(?1,?2,2)",params![channel.as_bytes().as_slice(),header.id.as_bytes().as_slice()])?; }
                     super::activity::install_on(c,generation.job,channel,header.id,next,activity.as_ref())?;
+                    if allowed && crate::node::temporary::marked(channel) {
+                        crate::node::temporary::project_on(c,channel,header.kind,header.wall_clock,event.as_ref(),reducer.prior.as_ref().is_some_and(ChannelState::is_dissolved))?;
+                    }
                     if let Some(event)=&event {
                         super::sharing::install_on(c,generation.job,event,allowed,&own)?;
                         crate::node::join_history::index_control_on(c,generation.job,channel,event,next)?;

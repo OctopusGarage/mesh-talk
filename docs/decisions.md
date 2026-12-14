@@ -317,6 +317,13 @@ in all chat surfaces and continue using native fonts on other platforms.
 The [presentation contract](module-boundaries.md#windows-country-flag-presentation)
 owns selection, provenance and acceptance.
 
+## Keep temporary chats separate from ordinary history
+
+Create an independent account group even for two people. Bind its lifetime to
+the signed invitation and reuse owner dissolution for early closure. Enforce
+expiry on reads and sends while the existing maintenance worker reclaims
+managed history. See [temporary chats](help/topics/channels.md#temporary-chats).
+
 ## Separate message timers from local retention
 
 The composer remembers a send duration per conversation in this device's

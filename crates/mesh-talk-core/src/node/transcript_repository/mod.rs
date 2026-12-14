@@ -495,6 +495,12 @@ impl TranscriptRepository {
             "INSERT INTO transcript_bodies VALUES(?1,?2,?3)",
             params![c.last_insert_rowid(), sender, plaintext],
         )?;
+        if crate::node::temporary::marked(conversation) {
+            c.execute(
+                "UPDATE temporary_chats SET dirty=1 WHERE channel=?1 AND dirty=0",
+                [conversation.as_bytes().as_slice()],
+            )?;
+        }
         if envelope.is_some() {
             Self::refresh_route_on(c, kind, &conversation)?;
         }

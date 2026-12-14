@@ -271,7 +271,19 @@ export interface ChannelRecovery {
   phase: "waiting_for_peer" | "catching_up" | "peer_checked";
   checked_at?: number | null;
 }
+export type TemporaryChat =
+  | { mode: "idle"; duration_ms: number; max_lifetime_ms?: number }
+  | { mode: "duration"; duration_ms: number }
+  | { mode: "until"; at_ms: number };
+export interface TemporaryChatInfo {
+  created_at_ms: number;
+  idle_ms: number | null;
+  hard_deadline_ms: number | null;
+  expires_at_ms: number;
+}
+
 export interface ChannelInfo {
+  temporary?: TemporaryChatInfo | null;
   account_access?: AccountGroupAccessInfo | null;
   /** Historical local membership belonging to an account other than the active one. */
   previous_account?: string | null;

@@ -141,7 +141,9 @@ impl Node {
             }
             for h in page.rows {
                 after = Some(h.ordinal);
-                if cutoff.is_some_and(|through| h.wall_clock <= through) {
+                if self.temporary_hidden(h.conversation)?
+                    || cutoff.is_some_and(|through| h.wall_clock <= through)
+                {
                     return Ok(true);
                 }
                 let Some(deadline) = h.deadline else {
@@ -171,6 +173,7 @@ impl Node {
     pub(in crate::node) fn clean_expiry(&self) -> Result<(usize, bool), NodeError> {
         let (removed, message_deadlines) = self.prune_received_deadlines(false)?;
         let favorite_deadlines = self.prune_favorite_files()?;
+        self.clean_temporary_chats()?;
         Ok((removed, message_deadlines || favorite_deadlines))
     }
 

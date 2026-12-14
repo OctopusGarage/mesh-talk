@@ -2204,7 +2204,7 @@ impl Node {
         name: &str,
         members: Vec<PublicIdentity>,
     ) -> Result<ConversationId, NodeError> {
-        self.create_channel_with_consent(name, members, false, None, |commit| commit())
+        self.create_channel_with_consent(name, members, false, None, None, |commit| commit())
             .await
     }
 
@@ -2225,7 +2225,7 @@ impl Node {
         members: Vec<PublicIdentity>,
         authorize: impl FnOnce(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
     ) -> Result<ConversationId, NodeError> {
-        self.create_channel_with_consent(name, members, true, None, authorize)
+        self.create_channel_with_consent(name, members, true, None, None, authorize)
             .await
     }
 
@@ -2234,6 +2234,17 @@ impl Node {
         self: &Arc<Self>,
         name: &str,
         member_account_ids: Vec<String>,
+        authorize: impl FnOnce(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
+    ) -> Result<ConversationId, NodeError> {
+        self.create_account_chat_if(name, member_account_ids, None, authorize)
+            .await
+    }
+
+    pub async fn create_account_chat_if(
+        self: &Arc<Self>,
+        name: &str,
+        member_account_ids: Vec<String>,
+        temporary: Option<super::TemporaryChat>,
         authorize: impl FnOnce(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
     ) -> Result<ConversationId, NodeError> {
         use super::channel_account_authority::{AccountAuthorityControl, AccountGrant};
@@ -2305,7 +2316,7 @@ impl Node {
             .iter()
             .map(|proof| proof.public())
             .collect();
-        self.create_channel_with_consent(name, members, true, Some(authority), authorize)
+        self.create_channel_with_consent(name, members, true, Some(authority), temporary, authorize)
             .await
     }
 
@@ -2315,6 +2326,7 @@ impl Node {
         mut members: Vec<PublicIdentity>,
         invite: bool,
         mut authority: Option<super::channel_account_authority::AccountAuthorityControl>,
+        temporary: Option<super::TemporaryChat>,
         authorize: impl FnOnce(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
     ) -> Result<ConversationId, NodeError> {
         let (channel, members) = super::message_actions::commit_control_if(authorize, || {
@@ -2324,7 +2336,7 @@ impl Node {
                 members.push(me);
             }
             let members = canonical_members(members);
-            let channel = crate::channel::new_channel_id();
+            let wall = now_millis();
             let meta = ChannelMeta {
                 name: name.to_string(),
                 members: members.clone(),
@@ -2334,10 +2346,17 @@ impl Node {
                 owner: owner.clone(),
             };
 
-            let membership = if invite {
-                meta.encode_invitation()
+            let (channel, membership) = if let Some(rule) = temporary {
+                rule.invitation(wall, &meta)?
             } else {
-                meta.encode()
+                (
+                    crate::channel::new_channel_id(),
+                    if invite {
+                        meta.encode_invitation()
+                    } else {
+                        meta.encode()
+                    },
+                )
             };
             let history_policy = || {
                 super::join_history::encode_policy(
@@ -2351,7 +2370,6 @@ impl Node {
                 self.recover_delivery(&mut delivery)
                     .map_err(NodeError::Log)?;
                 let mut log = self.log.lock().expect("log mutex");
-                let wall = now_millis();
                 let root = crate::eventlog::Event::new(
                     &self.identity,
                     channel,
@@ -2948,6 +2966,11 @@ impl Node {
         authorize: impl FnOnce(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
     ) -> Result<(), NodeError> {
         self.await_channel_metadata(channel).await?;
+        if super::temporary::marked(channel) {
+            return Err(NodeError::Channel(
+                "temporary chat ownership is fixed".into(),
+            ));
+        }
         let mut distribution = None;
         let mut transfer = None;
         super::message_actions::commit_control_if(authorize, || {
@@ -3099,6 +3122,7 @@ impl Node {
         authorize: impl FnOnce(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
     ) -> Result<bool, NodeError> {
         self.await_channel_metadata(channel).await?;
+        self.require_live_chat(channel)?;
         let own_proof = self.own_group_proof();
         // Route collection may advance unrelated channel admission. Capture
         // bindings before serialization, then check this group's signed state.

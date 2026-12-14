@@ -58,6 +58,7 @@ impl AccountGroupAccessInfo {
 /// A channel as shown in the chat UI.
 #[derive(Serialize)]
 pub struct ChannelInfo {
+    pub temporary: Option<mesh_talk_core::node::TemporaryChatInfo>,
     pub metadata: Option<mesh_talk_core::node::ChannelMetadata>,
     pub channel_id: String, // hex
     pub name: String,
@@ -108,6 +109,7 @@ pub async fn list_channels(
                 .map(|c| {
                     let reference = node.channel_shared_reference(c.id);
                     Ok(ChannelInfo {
+                        temporary: node.temporary_chat_info(c.id)?,
                         metadata: node.channel_metadata(c.id).ok().map(|mut metadata| {
                             // The summary serves recent publication cards; detailed IPC retains the bounded history.
                             let remove = metadata.announcement_history.len().saturating_sub(20);
@@ -497,6 +499,7 @@ pub async fn create_channel(
     state: tauri::State<'_, NodeState>,
     name: String,
     member_account_ids: Vec<String>,
+    temporary: Option<mesh_talk_core::node::TemporaryChat>,
 ) -> Result<String, CommandError> {
     let admission = RuntimeAdmission::capture_current(&app, &state)?;
     admission
@@ -504,7 +507,7 @@ pub async fn create_channel(
             Box::pin(async move {
                 let node = admission.checked(runtime, || Ok(runtime.handle()))?;
                 let id = node
-                    .create_account_channel_invited_if(&name, member_account_ids, |commit| {
+                    .create_account_chat_if(&name, member_account_ids, temporary, |commit| {
                         admission.authorize_accept(runtime, commit)
                     })
                     .await

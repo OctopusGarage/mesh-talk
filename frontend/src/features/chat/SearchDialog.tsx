@@ -1,3 +1,4 @@
+import { isTemporaryId } from "./temporaryLifetime";
 import {
   concealmentKey,
   useConcealmentLookup,
@@ -46,6 +47,7 @@ export function SearchDialog() {
   const { t } = useTranslation();
   const open = useChat((s) => s.open);
   const peers = useChat((s) => s.peers);
+  const channels = useChat((s) => s.channels);
   const roster = useMemo(() => rosterProjection(peers), [peers]);
   const ready = useChat((s) => s.ready);
   const runEpoch = useChat((s) => s.runEpoch);
@@ -71,10 +73,16 @@ export function SearchDialog() {
     false,
     () => dialogOpen,
   );
-  const liveResults = useMemo(
-    () => results.filter((_, i) => deadlines[i] > clock),
-    [results, deadlines, clock],
-  );
+  const liveResults = useMemo(() => {
+    const visible = new Set(channels?.map((c) => c.channel_id));
+    return results.filter(
+      (hit, i) =>
+        deadlines[i] > clock &&
+        (hit.reference.kind !== "channel" ||
+          !isTemporaryId(hit.reference.target) ||
+          visible.has(hit.reference.target)),
+    );
+  }, [results, deadlines, clock, channels]);
   const contacts = useContactPolicy((s) => s.contacts);
   const policyLoaded = useContactPolicy((s) => s.loaded);
   const isConcealed = useConcealmentLookup();

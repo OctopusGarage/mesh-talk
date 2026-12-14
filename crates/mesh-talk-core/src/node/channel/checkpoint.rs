@@ -144,6 +144,7 @@ impl ChannelCheckpointStore {
             recall::initialize(c, !present)?;
             sharing::initialize(c, !present)?;
             activity::initialize(c, !present)?;
+            crate::node::temporary::initialize(c)?;
             causal::initialize(c, !present)?;
             super::graph::preparing::initialize(c)?;
             file_preview::initialize(c)?;
