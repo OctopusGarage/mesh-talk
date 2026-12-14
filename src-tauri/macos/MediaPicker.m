@@ -6,6 +6,14 @@
 #import <PhotosUI/PhotosUI.h>
 
 typedef void (*Reply)(void *, const char *);
+static BOOL openMirror(void) {
+  if (@available(macOS 15, *)) {
+    NSURL *app =
+        [NSURL fileURLWithPath:@"/System/Applications/iPhone Mirroring.app"];
+    return [NSWorkspace.sharedWorkspace openURL:app];
+  }
+  return NO;
+}
 static const unsigned long long budget = 2ULL << 30;
 
 static BOOL movie(NSString *name) {
@@ -21,6 +29,8 @@ static unsigned long long sizeOf(NSURL *url) {
   return [[NSFileManager.defaultManager attributesOfItemAtPath:url.path
                                                          error:nil] fileSize];
 }
+#import "MirrorImport.h"
+
 static NSURL *jpeg(NSURL *source) {
   CGImageSourceRef input =
       CGImageSourceCreateWithURL((__bridge CFURLRef)source, NULL);
@@ -296,6 +306,8 @@ API_AVAILABLE(macos(10.15))
     *libraryButton, *phoneButton;
 @property(nonatomic) MTPhotoServiceButton *service;
 @property(nonatomic) NSData *devicePhoto;
+@property(nonatomic) MTMirrorDrop *drop;
+@property(nonatomic) BOOL mirror;
 @property(nonatomic) NSTextField *status;
 @property(nonatomic) NSSegmentedControl *filter;
 @property(nonatomic) NSScrollView *scroll, *strip;
@@ -338,6 +350,8 @@ static MTMediaPicker *active API_AVAILABLE(macos(10.15));
         cancelDataRequest:self.resourceRequest];
     self.resourceRequest = PHInvalidAssetResourceDataRequestID;
   }
+  self.drop.received = nil;
+  [self.drop.worker cancelAllOperations];
   [self.progress cancel];
   self.progress = nil;
   [self.exporter cancelExport];
@@ -362,8 +376,41 @@ static MTMediaPicker *active API_AVAILABLE(macos(10.15));
   return NO;
 }
 - (void)phone:(id)sender {
-  if (self.scroll && !self.selection.count)
-    [self finish:@"phone"];
+  if (!self.reply || self.selection.count || self.drop)
+    return;
+  [self retireGrid];
+  [self page:490 height:300];
+  self.sheet.title = self.labels[@"phone"];
+  self.status.stringValue = self.labels[@"mirrorHint"];
+  self.drop = [[MTMirrorDrop alloc] initWithFrame:NSMakeRect(16, 56, 458, 190)];
+  self.drop.root = self.root;
+  self.drop.imagesOnly = self.imagesOnly;
+  self.drop.caption.stringValue =
+      self.imagesOnly ? self.labels[@"single"] : self.labels[@"title"];
+  self.drop.loading = self.labels[@"importing"];
+  [self.sheet.contentView addSubview:self.drop];
+  self.send = [self button:@"send" action:@selector(sendMirror:)];
+  self.send.enabled = NO;
+  [self.send setFrameOrigin:NSMakePoint(476 - self.send.frame.size.width, 12)];
+  __weak MTMediaPicker *weak = self;
+  self.drop.received = ^(NSArray *names) {
+    MTMediaPicker *owner = weak;
+    if (!owner.reply)
+      return;
+    if (!names.count) {
+      [owner fail];
+      return;
+    }
+    [owner.files addObjectsFromArray:names];
+    owner.send.enabled = YES;
+    owner.status.stringValue = owner.labels[@"phone"];
+  };
+  if (!openMirror())
+    [self fail];
+}
+- (void)sendMirror:(id)sender {
+  if (self.reply && self.drop && self.files.count && self.send.enabled)
+    [self next];
 }
 - (void)local:(id)sender {
   [self finish:@"null"];
@@ -423,8 +470,11 @@ static MTMediaPicker *active API_AVAILABLE(macos(10.15));
                                          selector:@selector(cancel:)
                                              name:NSWindowWillCloseNotification
                                            object:self.parent];
-  [self showRecents];
+  if (!self.mirror)
+    [self showRecents];
   [self.parent beginSheet:self.sheet completionHandler:nil];
+  if (self.mirror)
+    [self phone:nil];
 }
 - (void)showRecents {
   CGFloat width = MIN(696, MAX(490, self.parent.frame.size.width - 32));
@@ -534,16 +584,20 @@ static MTMediaPicker *active API_AVAILABLE(macos(10.15));
     phone.contentTintColor =
         themeColor(self.labels[@"accent"], NSColor.controlAccentColor);
     phone.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
-    phone.toolTip = self.labels[@"phone"];
+    phone.toolTip = self.labels[@"mirrorHint"];
     phone.image =
         [NSImage imageWithSystemSymbolName:@"iphone.radiowaves.left.and.right"
-                  accessibilityDescription:self.labels[@"phone"]] ?:
-        [NSImage imageWithSystemSymbolName:@"iphone"
-                  accessibilityDescription:self.labels[@"phone"]];
+                  accessibilityDescription:self.labels[@"phone"]]
+            ?: [NSImage imageWithSystemSymbolName:@"iphone"
+                         accessibilityDescription:self.labels[@"phone"]];
     phone.imagePosition = NSImageLeading;
     [phone sizeToFit];
-    [phone setFrameOrigin:NSMakePoint(
-        NSMaxX((self.libraryButton ?: self.localButton).frame) + 12, 17)];
+    [phone
+        setFrameOrigin:NSMakePoint(
+                           NSMaxX(
+                               (self.libraryButton ?: self.localButton).frame) +
+                               12,
+                           17)];
     if (NSMaxX(phone.frame) + 130 > width) {
       phone.imagePosition = NSImageOnly;
       [phone setFrameSize:NSMakeSize(32, 24)];
@@ -628,7 +682,10 @@ static MTMediaPicker *active API_AVAILABLE(macos(10.15));
                                  12)];
   self.send.enabled = count > 0;
   self.localButton.hidden = self.libraryButton.hidden = count > 0;
-  self.phoneButton.hidden = count > 0;
+  if (@available(macOS 15, *))
+    self.phoneButton.hidden = count > 0;
+  else
+    self.phoneButton.hidden = YES;
   self.service.hidden =
       count > 0 || NSMaxX(self.service.frame) + 4 > NSMinX(self.send.frame);
   self.strip.hidden = !count;
@@ -1184,6 +1241,8 @@ static MTMediaPicker *active API_AVAILABLE(macos(10.15));
 
 @end
 
+#import "ContinuityCapture.h"
+
 void mesh_pick_media(void *window, const char *options, void *context,
                      Reply reply) {
   if (@available(macOS 11, *)) {
@@ -1196,20 +1255,33 @@ void mesh_pick_media(void *window, const char *options, void *context,
         JSONObjectWithData:[@(options) dataUsingEncoding:NSUTF8StringEncoding]
                    options:0
                      error:nil];
-    active = [MTMediaPicker new];
+    NSString *source = config[@"source"];
     NSDictionary *labels = config[@"labels"];
-    for (NSString *key in @[
+    BOOL capture = [source isEqual:@"iphone"];
+    NSArray *keys = capture ? @[@"shutter",@"retake",@"record",@"stop",@"starting",@"preparing",@"mic",@"micDenied",@"missing",@"denied",@"videoHint",@"tooLarge",@"captureFailed",@"recordFailed",@"title",@"cancel",@"send"] : @[
+           @"mirrorHint",
            @"phone",      @"camera",     @"clearHint", @"single",  @"remove",  @"title",
            @"compatible", @"motion",    @"recent",  @"options", @"loading",
            @"restricted", @"empty",     @"cloud",   @"all",     @"photos",
            @"videos",     @"importing", @"library", @"local",   @"cancel",
            @"send"
-         ])
+         ];
+    for (NSString *key in keys)
       if (!labels[key]) {
         active = nil;
         reply(context, "error");
         return;
       }
+    if (capture) {
+      if (@available(macOS 13, *))
+        active = [MTContinuityCapture new];
+      else {
+        reply(context, "error");
+        return;
+      }
+    } else
+      active = [MTMediaPicker new];
+    active.mirror = [source isEqual:@"mirror"];
     active.labels = labels;
     active.imagesOnly = [config[@"imagesOnly"] boolValue];
     active.identifier = config[@"id"];

@@ -175,3 +175,66 @@ test("record with sound, replay, retake and send only the confirmed clip", async
   await expect(html).toHaveAttribute("data-video-sent", "true");
   await expect(page.getByTestId("composer-pending-video")).toHaveCount(0);
 });
+
+test("Mac iPhone actions only open their own native source", async ({
+  page,
+}, testInfo) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "userAgent", {
+      value: "Macintosh; Mac OS X",
+    });
+    Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+      value: async () => {
+        document.documentElement.dataset.unexpectedCamera = "true";
+        throw Error("Unexpected browser camera");
+      },
+    });
+  });
+  await enterChat(page);
+  await openBobDm(page);
+  await page.evaluate(() => {
+    const ipc = (
+      window as unknown as {
+        __TAURI_INTERNALS__: {
+          invoke: (
+            cmd: string,
+            args: unknown,
+            options?: unknown,
+          ) => Promise<unknown>;
+        };
+      }
+    ).__TAURI_INTERNALS__;
+    const original = ipc.invoke.bind(ipc);
+    ipc.invoke = async (cmd, args, options) => {
+      if (cmd === "pick_mac_media") {
+        document.documentElement.dataset.nativeSource = (
+          args as { source: string }
+        ).source;
+        return [];
+      }
+      return original(cmd, args, options);
+    };
+  });
+  const initial = page.url();
+  for (const [id, source] of [
+    ["composer-phone-library", "mirror"],
+    ["composer-phone", "iphone"],
+  ]) {
+    await revealComposerCamera(page);
+    if (source === "mirror")
+      await page.screenshot({
+        path: testInfo.outputPath("native-sources.png"),
+      });
+    await page.getByTestId(id).click();
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-native-source",
+      source,
+    );
+    await expect(page.locator("html")).not.toHaveAttribute(
+      "data-unexpected-camera",
+      "true",
+    );
+    await expect(page.getByTestId("camera-dialog")).toHaveCount(0);
+    expect(page.url()).toBe(initial);
+  }
+});

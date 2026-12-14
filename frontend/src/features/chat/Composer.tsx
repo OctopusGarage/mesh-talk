@@ -33,6 +33,7 @@ import {
   Smile,
   Sticker as StickerIcon,
   Smartphone,
+  SwitchCamera,
   Camera,
   Video,
   Mic,
@@ -1007,7 +1008,7 @@ export function Composer({
               </PopoverTrigger>
               <PopoverContent
                 align="start"
-                className="w-56"
+                className={onPhoneLibrary ? "w-80 max-w-[95vw]" : "w-56"}
                 data-composer-popover=""
                 aria-label={t("composer.cameraMenu")}
               >
@@ -1022,21 +1023,49 @@ export function Composer({
                     }}
                   >
                     <ImagePlus />
-                    {t("composer.image")}
+                    {t(
+                      onPhoneLibrary
+                        ? "cameraCapture.chooseMedia"
+                        : "composer.image",
+                    )}
                   </Button>
                 )}
                 {onPhoneLibrary && (
                   <Button
                     variant="ghost"
                     data-testid="composer-phone-library"
-                    className="h-10 w-full justify-start gap-3 px-3"
+                    className="h-auto w-full justify-start gap-3 whitespace-normal px-3 text-left"
                     onClick={() => {
                       setMediaMenu(null);
                       onPhoneLibrary();
                     }}
                   >
                     <Smartphone />
-                    {t("cameraCapture.phone.library")}
+                    <span className="flex flex-col items-start">
+                      {t("cameraCapture.phone.library")}
+                      <span className="text-xs font-normal text-muted-foreground">
+                        {t("cameraCapture.phone.hint")}
+                      </span>
+                    </span>
+                  </Button>
+                )}
+                {onPhoneCamera && <div className="my-1 border-t" />}
+                {onCamera && (
+                  <Button
+                    variant="ghost"
+                    data-testid="composer-camera"
+                    className="h-10 w-full justify-start gap-3 px-3"
+                    onClick={() => {
+                      setMediaMenu(null);
+                      onCamera();
+                    }}
+                  >
+                    <Camera />
+                    {t(
+                      onPhoneCamera
+                        ? "cameraCapture.phone.mac"
+                        : "cameraCapture.open",
+                    )}
                   </Button>
                 )}
                 {onPhoneCamera && (
@@ -1049,22 +1078,8 @@ export function Composer({
                       onPhoneCamera();
                     }}
                   >
-                    <Smartphone />
+                    <SwitchCamera />
                     {t("cameraCapture.phone.open")}
-                  </Button>
-                )}
-                {onCamera && (
-                  <Button
-                    variant="ghost"
-                    data-testid="composer-camera"
-                    className="h-10 w-full justify-start gap-3 px-3"
-                    onClick={() => {
-                      setMediaMenu(null);
-                      onCamera();
-                    }}
-                  >
-                    <Camera />
-                    {t("cameraCapture.open")}
                   </Button>
                 )}
               </PopoverContent>

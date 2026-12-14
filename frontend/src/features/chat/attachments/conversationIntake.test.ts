@@ -1889,7 +1889,7 @@ it("does not admit video into a protected capture", async () => {
   expect(intake.cameraOpen).toBe(true);
 });
 
-function macPicker(result: Promise<string[] | null | "phone">) {
+function macPicker(result: Promise<string[] | null>) {
   vi.stubGlobal("__TAURI_INTERNALS__", {});
   vi.stubGlobal("navigator", { userAgent: "Macintosh; Mac OS X" });
   native.invoke.mockImplementation(async (command: string) =>
@@ -1909,7 +1909,7 @@ it("hands the Mac photo batch to the media pipeline in order without reopening F
   const labels = native.invoke.mock.calls.find(
     ([command]) => command === "pick_mac_media",
   )![1].labels;
-  expect(Object.keys(labels).length).toBeLessThanOrEqual(26);
+  expect(Object.keys(labels).length).toBeLessThanOrEqual(27);
   expect(labels.clearHint).toBe(i18n.t("cameraCapture.picker.clearHint"));
   expect(labels.recent).toBe(i18n.t("cameraCapture.picker.recent"));
   expect(labels.phone).toBe(i18n.t("cameraCapture.phone.library"));
@@ -2022,110 +2022,31 @@ it("never opens a local picker for a retired Mac selection", async () => {
   expect(useChat.getState().sendFile).not.toHaveBeenCalled();
 });
 
-it.each(["chat", "logout", "closed", "link"] as const)(
-  "retires an unclaimed phone file after %s",
-  async (reason) => {
-    let intake!: ReturnType<typeof useAttachmentIntake>;
-    function Probe() {
-      intake = useAttachmentIntake(i18n.t);
-      return null;
-    }
-    await act(async () => root.render(createElement(Probe)));
-    await act(async () => intake.openPhone());
-    const path = deferred<string>();
-    native.invoke.mockImplementation(async (cmd: string) =>
-      cmd === "write_camera_video" ? path.promise : undefined,
-    );
-    let live = true;
-    const sending = intake.acceptPhone(new Uint8Array(12), "mp4", () => live);
+it.each(["mirror", "iphone"] as const)(
+  "opens only the explicit Mac %s source without fallback",
+  async (source) => {
+    macPicker(Promise.resolve(null));
+    await act(async () => root.render(createElement(ConversationView)));
+    const action =
+      source === "mirror" ? composer.onPhoneLibrary : composer.onPhoneCamera;
+    expect(action).toBeTypeOf("function");
     await act(async () => {
-      if (reason === "chat")
-        useChat.setState({
-          active: { kind: "account", id: "bob", name: "Bob" },
-        });
-      if (reason === "logout")
-        useAuth.setState({ generation: useAuth.getState().generation + 1 });
-      if (reason === "closed") intake.cancelPhone();
-      if (reason === "link") live = false;
+      await action!();
     });
-    path.resolve("/cache/pasted/media-session/video-1.mp4");
-    expect(await sending).toBe(false);
-    expect(native.invoke).toHaveBeenCalledWith("delete_temp_file", {
-      path: "/cache/pasted/media-session/video-1.mp4",
-    });
+    expect(native.invoke).toHaveBeenCalledWith(
+      "pick_mac_media",
+      expect.objectContaining({ source, owner: "owner" }),
+    );
+    expect(native.open).not.toHaveBeenCalled();
     expect(useChat.getState().sendFile).not.toHaveBeenCalled();
   },
 );
-it("rechecks the phone lease after the image dimensions read before creating an intent", async () => {
-  let intake!: ReturnType<typeof useAttachmentIntake>;
-  function Probe() {
-    intake = useAttachmentIntake(i18n.t);
-    return null;
-  }
-  useChat.setState({
-    sendFile: useChat.getInitialState().sendFile,
-    myAccountId: "sender",
-    intents: {},
-  });
-  await act(async () => root.render(createElement(Probe)));
-  await act(async () => intake.openPhone());
-  const dimensions = deferred<null>();
-  const path = "/cache/pasted/media-session/photo-1.jpg";
-  native.invoke.mockImplementation(async (cmd: string) =>
-    cmd === "write_temp_file"
-      ? path
-      : cmd === "local_image_dimensions"
-        ? dimensions.promise
-        : undefined,
-  );
-  const sending = intake.acceptPhone(
-    new Uint8Array([255, 216, 255, 217]),
-    "jpg",
-    () => true,
-  );
-  await vi.waitFor(() =>
-    expect(
-      native.invoke.mock.calls.some(
-        ([cmd]) => cmd === "local_image_dimensions",
-      ),
-    ).toBe(true),
-  );
-  await act(async () => intake.cancelPhone());
-  dimensions.resolve(null);
-  expect(await sending).toBe(false);
-  expect(useChat.getState().intents).toEqual({});
-  expect(native.invoke).toHaveBeenCalledWith("delete_temp_file", { path });
-});
-it("does not stage phone video in a protected chat", async () => {
-  let intake!: ReturnType<typeof useAttachmentIntake>;
-  function Probe() {
-    intake = useAttachmentIntake(i18n.t, { protection: "authenticate" });
-    return null;
-  }
-  await act(async () => root.render(createElement(Probe)));
-  await act(async () => intake.openPhone());
-  expect(intake.phoneVideoAllowed).toBe(false);
-  expect(await intake.acceptPhone(new Uint8Array(12), "mp4", () => true)).toBe(
-    false,
-  );
-  expect(
-    native.invoke.mock.calls.some(([cmd]) => cmd === "write_camera_video"),
-  ).toBe(false);
-});
 
-it("routes a Mac phone choice to the original conversation without opening a file dialog or staging a path", async () => {
-  let intake!: ReturnType<typeof useAttachmentIntake>;
-  function Probe() {
-    intake = useAttachmentIntake(i18n.t);
-    return null;
-  }
-  await act(async () => root.render(createElement(Probe)));
-  macPicker(Promise.resolve("phone"));
-  await act(async () => {
-    await intake.pickMedia();
-  });
-  expect(intake.phoneOpen).toBe(true);
-  expect(intake.phoneLibrary).toBe(true);
-  expect(native.open).not.toHaveBeenCalled();
-  expect(useChat.getState().sendFile).not.toHaveBeenCalled();
+it("hides unsupported native actions without opening a device", async () => {
+  macPicker(Promise.resolve([]));
+  vi.stubGlobal("__MESH_TALK_IPHONE_MIRROR__", false);
+  vi.stubGlobal("__MESH_TALK_IPHONE_CAMERA__", false);
+  await act(async () => root.render(createElement(ConversationView)));
+  expect(composer.onPhoneLibrary).toBeUndefined();
+  expect(composer.onPhoneCamera).toBeUndefined();
 });

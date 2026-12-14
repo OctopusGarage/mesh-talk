@@ -127,14 +127,16 @@ fn validate_batch(
     Ok(paths)
 }
 
-#[derive(serde::Serialize)]
-#[serde(untagged)]
-pub(crate) enum MediaChoice {
-    Files(Option<Vec<String>>),
-    Phone(&'static str),
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum MediaSource {
+    Media,
+    Mirror,
+    Iphone,
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn pick_mac_media(
     window: tauri::WebviewWindow,
     session: tauri::State<'_, AppState>,
@@ -143,14 +145,15 @@ pub(crate) async fn pick_mac_media(
     id: String,
     images_only: bool,
     labels: HashMap<String, String>,
-) -> Result<MediaChoice, CommandError> {
+    source: MediaSource,
+) -> Result<Option<Vec<String>>, CommandError> {
     let mut lock = session.app_lock().subscribe_authorization()?;
     let mut account = session.session().subscribe_changes();
     let admission = RuntimeAdmission::capture(&session, &state, &owner)?;
     let revision = session.app_lock().authorization_revision()?;
     if id.len() != 36
         || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
-        || labels.len() > 26
+        || labels.len() > 27
         || labels.values().any(|s| s.len() > 512)
     {
         return Err(invalid());
@@ -161,7 +164,7 @@ pub(crate) async fn pick_mac_media(
         .await
         .map_err(|_| invalid())??;
     let config = CString::new(
-        serde_json::json!({"id":id,"root":dir.path(),"imagesOnly":images_only,"labels":labels})
+        serde_json::json!({"source":source,"id":id,"root":dir.path(),"imagesOnly":images_only,"labels":labels})
             .to_string(),
     )
     .map_err(|_| invalid())?;
@@ -203,11 +206,6 @@ pub(crate) async fn pick_mac_media(
     };
     admission
         .blocking_at_commit(move |runtime, admission, _| {
-            if result == "phone" {
-                return admission.checked_at_lock_revision(runtime, revision, || {
-                    Ok(MediaChoice::Phone("phone"))
-                });
-            }
             let names: Option<Vec<String>> =
                 serde_json::from_str(&result).map_err(|_| invalid())?;
             let paths = names
@@ -217,7 +215,7 @@ pub(crate) async fn pick_mac_media(
                 if paths.as_ref().is_some_and(|p| !p.is_empty()) {
                     let _ = dir.keep();
                 }
-                Ok(MediaChoice::Files(paths))
+                Ok(paths)
             })
         })
         .await

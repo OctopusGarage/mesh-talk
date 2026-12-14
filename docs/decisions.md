@@ -3,25 +3,15 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
-## Keep phone capture scoped to one conversation
-
-[Phone capture](help/topics/send-files.md#use-phone-camera) uses two optical
-codes and a single WebRTC data channel. The static project site is a trusted
-code origin. The offer and a fresh key travel in the URL fragment. The desktop
-authenticates the return code before accepting an answer. No pairing service,
-chat credentials, persistent pairing, relay or new message format is involved.
-The phone can send directly or offer a bounded set of previews for desktop
-selection. Neither pairing nor preview consent queues media. Only an explicit
-send on one device can enter the conversation's existing media intent queue.
-An acknowledgement means local handoff. Inspect the chat after a lost reply.
-
 ## Acquire Mac chat media only on demand
 
 The [Mac media picker](help/topics/send-files.md#choose-photos-and-videos-on-mac)
-opens recent captures from the authorized Mac Photos library. iCloud Photos
-owns synced items. **From phone** starts a separate opt-in pairing session
-for unsynced items. It never grants the Mac access to the entire phone library.
-Keep device discovery out of chat. Sort by
+opens recent captures from the authorized Mac Photos library. Use
+[iPhone Mirroring](help/topics/send-files.md#import-from-iphone) for a
+user-selected drop from the phone. Open only an AVFoundation Continuity
+Camera for explicit iPhone capture. Never fall back to a Mac camera, scan
+a code, depend on iCloud Photos or load a remote page for either action.
+Keep device discovery out of startup and idle. Sort by
 capture date for browsing and preserve click order for sending. Keep system
 selection and local files available without broad library access. A retired
 conversation must release its selection and staged copies.

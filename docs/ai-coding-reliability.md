@@ -36,6 +36,11 @@ destination. Verify that failure removes only the operation's own temporary.
 The attachment export owner exercises both plaintext and encrypted inputs in
 the `plain_tcp_and_encrypted_16mib_loopback` regression.
 
+An explicit device choice must constrain acquisition before opening a stream.
+Do not use the default camera to discover another source or silently substitute
+one after disconnect. The Mac picker fixture checks source identity and loss
+with `checkSource`. Verify the hardware indicators on a real device separately.
+
 Before an IPC staging call returns a path, the native writer owns cleanup.
 Keep the isolated directory guarded through file creation and the entire write.
 The desktop `failed_media_staging_reclaims_only_its_own_partial_write`

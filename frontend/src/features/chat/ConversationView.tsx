@@ -1,4 +1,3 @@
-import { lazy, Suspense } from "react";
 import { PANE_OVERSCROLL } from "@/lib/desktopScroll";
 import { useSettings } from "@/store/settings";
 import { InlineMediaScrollingContext } from "./inlineMediaScrolling";
@@ -164,7 +163,6 @@ function reachableGroupVoiceDevices(members: readonly ChannelMemberInfo[]) {
     .map((peer) => peer.user_id);
 }
 
-const PhoneCaptureDialog = lazy(() => import("./phone/PhoneCaptureDialog"));
 export function ConversationView() {
   const { t } = useTranslation();
   const [deletingChat, setDeletingChat] = useState<{
@@ -1272,8 +1270,8 @@ export function ConversationView() {
           onAttachDirectory={attachments.attachDirectory}
           onImage={attachments.pickMedia}
           onCamera={attachments.openCamera}
-          onPhoneLibrary={() => attachments.openPhone(true)}
-          onPhoneCamera={() => attachments.openPhone()}
+          onPhoneLibrary={attachments.openPhoneLibrary}
+          onPhoneCamera={attachments.openPhoneCamera}
           onVoice={attachments.openVoice}
           onSend={(text, protection) => {
             const request = useChat.getState().activeRequest;
@@ -1340,17 +1338,6 @@ export function ConversationView() {
           onCancel={attachments.cancelVoice}
           onSend={attachments.sendVoice}
         />
-      )}
-      {attachments.phoneOpen && (
-        <Suspense fallback={null}>
-          <PhoneCaptureDialog
-            name={headerName}
-            library={attachments.phoneLibrary}
-            allowVideo={attachments.phoneVideoAllowed}
-            accept={attachments.acceptPhone}
-            onClose={attachments.cancelPhone}
-          />
-        </Suspense>
       )}
       {attachments.cameraOpen && (
         <CameraCaptureDialog

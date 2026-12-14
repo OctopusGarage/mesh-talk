@@ -113,7 +113,9 @@ their distinct authorization contracts.
 The shared attachment intake owns the current conversation and handoff.
 `src-tauri/src/mac_media.rs` owns admission, temporary batch directories and
 path validation. `src-tauri/macos/MediaPicker.m` owns AppKit presentation,
-PhotoKit recents, PhotosUI providers and optional conversion. Follow the
+PhotoKit recents, PhotosUI providers and optional conversion. Its private
+`MirrorImport.h` and `ContinuityCapture.h` implementations share that sheet,
+cancellation and staging lifetime for explicit Mac-only sources. Follow the
 [media acquisition limits](performance-requirements.md#mac-media-selection).
 
 ### Inline media presentation
@@ -1051,11 +1053,6 @@ call negotiation and termination. See [device checks](settings.md#microphone-and
   recording and registration belong to Shortcuts. See [settings](settings.md).
   Future settings must extend the relevant category and shared rules rather than
   adding another independent save coordinator.
-- `features/chat/phone/` owns the desktop scanner, mobile page and ephemeral
-  pairing and transfer protocol. The phone receives the conversation label and
-  allowed media kinds only. Attachment intake owns policy and retirement.
-  The chat store rechecks the lease after metadata reads. The existing file
-  intent owns retry as soon as it accepts the path.
 - `CameraCaptureDialog.tsx` owns camera stream acquisition, still capture and preview
   cleanup. `useAttachmentIntake.ts` owns its conversation/runtime lease and stages
   confirmed photos and videos through the existing composer queue. Only Send
