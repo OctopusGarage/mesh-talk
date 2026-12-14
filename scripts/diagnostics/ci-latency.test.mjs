@@ -169,7 +169,7 @@ test("Codecov action and downloaded CLI versions are pinned independently", () =
       uploads++;
     }
   }
-  assert.equal(uploads, 8);
+  assert.equal(uploads, 9);
 });
 
 test("browser and native dependency installation use the same Linux-only preparation", async () => {
@@ -579,7 +579,7 @@ test("full Chromium execution owns portable evidence while unique engines remain
   assert.match(step(read("ui-shards.yml"), "Run UI E2E"), /--reporter=list,blob,json/);
   const reports = ui.split("  reports:\n")[1].split("  packs:\n")[0];
   assert.doesNotMatch(reports, /matrix:/);
-  assert.match(reports, /if: \$\{\{ !cancelled\(\) && needs.scope.outputs.full == 'true' \}\}/u,
+  assert.ok(reports.includes("if: ${{ !cancelled() && needs.scope.outputs.full == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main') }}"),
     "failed full-scope producers must still permit diagnostic report rendering");
   assert.match(reports, /chromium-evidence.mjs render-artifacts/);
   assert.match(ui, /chromium-extended:/);
@@ -990,7 +990,7 @@ test("pure source gates are canonical while portable checks stay on Ubuntu", asy
   assert.match(docs, /if: steps\.scope\.outputs\.full == 'false'/u);
   for (const command of ["git diff --check HEAD^1 HEAD", "node scripts/validation/standards.mjs", "node scripts/check-repository-hygiene.mjs"]) assert.ok(docs.includes(command));
   const ui = read("e2e-ui.yml");
-  assert.match(workflowJob(ui, "health"), /needs: \[scope, verified-health\][\s\S]*uses: \.\/\.github\/workflows\/check-health\.yml[\s\S]*full: \$\{\{ needs\.scope\.outputs\.full \}\}/u);
+  assert.match(workflowJob(ui, "health"), /needs: \[scope\][\s\S]*uses: \.\/\.github\/workflows\/check-health\.yml[\s\S]*full: \$\{\{ needs\.scope\.outputs\.full \}\}/u);
 
 });
 
@@ -1010,7 +1010,13 @@ test("native workspace jobs retain their own builds, doctests and platform cover
     const block=workflowJob(workflow,id);
     assert.match(block,new RegExp(`runs-on: ${os}`,"u"));assert.match(block,/shell: bash/u);assert.doesNotMatch(block,/matrix:/u);
     const install=step(block,"Install cargo-llvm-cov and cargo-nextest");
-    assert.ok(install.includes(id === "checks" ? "steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == ''" : "steps.scope.outputs.full == 'true' }}"));
+    assert.ok(install.includes("steps.scope.outputs.full == 'true' }}"));
+    if (id === "checks") {
+      const setup = step(block, "Prepare and verify Linux native crash evidence");
+      assert.doesNotMatch(install + setup, /linux_source/u);
+      assert.ok(block.indexOf(install) < block.indexOf(setup));
+      assert.match(setup, /linux-crash-diagnostics.mjs selftest/u);
+    }
     assert.ok(install.includes(`cargo-llvm-cov@${versions.llvmCov},cargo-nextest@${versions.nextest}`));
     if (id === "checks") {
       assert.equal(step(block, "Clippy"), undefined);
@@ -1296,6 +1302,37 @@ test("one scoped frontend build feeds all four native workspace consumers", () =
     const script = guard.match(/run: '(.+)'/u)[1];
     for (const id of ["", "0", "1,2", "123"]) {
       assert.equal(spawnSync("bash", ["-c", script], { env: { ARTIFACT: id } }).status === 0, id === "123");
+    }
+  }
+});
+
+test("main publishes both UI reports or requires fresh unit and Linux browser execution", () => {
+  const ui = read("e2e-ui.yml");
+  assert.ok(ui.includes('push:\n    branches: ["main", "dev"]'));
+  for (const id of ["health", "reports", "portable-evidence", "packs", "portable-shards", "portable", "firefox-extended", "ui-gate"]) {
+    assert.ok(workflowJob(ui, id).includes("(github.event_name != 'push' || github.ref != 'refs/heads/main')"), id);
+  }
+  for (const id of ["unit-coverage", "linux"]) {
+    assert.ok(workflowJob(ui, id).includes("if: needs.scope.outputs.full == 'true' && needs.scope.outputs.linux_source == ''"));
+  }
+  for (const name of ["Preserve candidate browser line coverage", "Stage verified line coverage for this push"]) {
+    const upload = step(ui, name);
+    for (const file of ["e2e.lcov", "lcov.info"]) assert.ok(upload.includes("/" + file), name);
+  }
+  const unit = step(ui, "Publish verified unit coverage on main");
+  assert.ok(unit.includes("needs.scope.outputs.linux_source != ''"));
+  assert.ok(unit.includes("files: frontend/coverage/lcov.info"));
+  for (const upload of [unit, step(ui, "Upload browser coverage")]) {
+    assert.match(upload, /disable_search: true/u);
+    assert.match(upload, /fail_ci_if_error: true/u);
+  }
+  for (const source of ["", "verified"]) {
+    for (const baseline of ["success", "skipped", "failure", "cancelled"]) {
+      for (const units of ["success", "skipped", "failure", "cancelled"]) {
+        const result = runGate("e2e-ui.yml", "Require all browser shards",
+          { LINUX_SOURCE: source, BASELINE: baseline, UNIT_COVERAGE: units });
+        assert.equal(result.status === 0, baseline === units && units === (source ? "skipped" : "success"));
+      }
     }
   }
 });

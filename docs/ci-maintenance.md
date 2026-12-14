@@ -82,8 +82,10 @@ corresponding collector may also have failed solely at its upstream-result guard
 when all other prerequisite lanes passed. Concurrent reruns, ambiguous metadata
 and mixed failures leave the original run for operator review.
 
-UI E2E, Backend E2E and Sanitizers now run on PR/merge-group candidates plus
-their scheduled/manual lanes (not on `push` to `main`). For `main` push failures
+UI E2E publishes both frontend reports on main pushes. Check the unit and
+browser uploads independently of the Rust jobs. Linux crash diagnostics
+query both pinned Cargo tools even when the workspace archive is reused.
+Backend E2E and Sanitizers retain their candidate, scheduled and manual lanes. For `main` push failures
 outside CI (for example CodeQL or Gitleaks), inspect and respond from the
 original workflow run directly; they are not auto-triaged by **Main CI recovery**.
 

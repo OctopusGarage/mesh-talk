@@ -293,8 +293,9 @@ jobs:
           shared-key: workspace-checks-checks
           cache-on-failure: true
 
+      # Crash diagnostics query both versions even when PR coverage is reused.
       - name: Install cargo-llvm-cov and cargo-nextest
-        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
+        if: ${{ steps.scope.outputs.full == 'true' }}
         uses: taiki-e/install-action@v2.90.3
         with:
           tool: cargo-llvm-cov@0.9.1,cargo-nextest@0.9.150
