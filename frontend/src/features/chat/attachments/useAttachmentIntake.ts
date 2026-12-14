@@ -1,10 +1,13 @@
-import type { AcceptCapture } from "../phone/transfer";
 import { canPreviewStaticImage } from "@/lib/imageDimensions";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { TFunction } from "i18next";
-import { isMacOverlay } from "@/lib/platform";
+import {
+  isMacOverlay,
+  supportsIPhoneMirroring,
+  supportsIPhoneCamera,
+} from "@/lib/platform";
 import { chat } from "@/lib/api";
 import type { AttachmentTransferMode } from "@/lib/types";
 import { useAuth } from "@/store/auth";
@@ -79,16 +82,6 @@ export function useAttachmentIntake(
     current: Current;
   } | null>(null);
 
-  const [phone, setPhone] = useState<{
-    library: boolean;
-    current: Current;
-    policy: AttachmentSendOptions;
-  } | null>(null);
-  const phoneSession = useRef<symbol | null>(null);
-  function cancelPhone() {
-    phoneSession.current = null;
-    setPhone(null);
-  }
   const [camera, setCamera] = useState<{
     current: Current;
     policy: AttachmentSendOptions;
@@ -135,7 +128,6 @@ export function useAttachmentIntake(
     current: Current,
     policy: AttachmentSendOptions,
     localPreview?: Blob,
-    remote = false,
   ) {
     if (!current()) return;
     if (policy.protection) {
@@ -149,30 +141,10 @@ export function useAttachmentIntake(
       if (outcome === "refused")
         throw new Error(t("protectedMessage.imageNotAccepted"));
       if (current()) policy.onHandoff?.();
-      return remote || outcome === "accepted";
+      return outcome === "accepted";
     }
     const sendFile = useChat.getState().sendFile;
     let sending: Promise<void>;
-    if (remote) {
-      let admitted = false;
-      sending = sendFile(
-        path,
-        media,
-        policy.expiresAtSend?.(),
-        localPreview,
-        policy.transferMode,
-        {
-          current,
-          admitted: () => {
-            admitted = true;
-          },
-        },
-      );
-      await sending;
-      if (!admitted) throw Error("Not queued");
-      if (current()) policy.onHandoff?.();
-      return true;
-    }
     if (policy.transferMode) {
       sending = sendFile(
         path,
@@ -202,7 +174,6 @@ export function useAttachmentIntake(
     policy: AttachmentSendOptions,
     mime?: string,
     cameraVideo = false,
-    remote = false,
   ) {
     if (!current()) return;
     if (policy.protection && bytes.byteLength > IMAGE_INLINE_CAP)
@@ -234,14 +205,7 @@ export function useAttachmentIntake(
         canPreviewStaticImage(bytes, previewMime)
           ? new Blob([new Uint8Array(bytes)], { type: previewMime })
           : undefined;
-      const sending = handoff(
-        path,
-        media,
-        current,
-        policy,
-        localPreview,
-        remote,
-      );
+      const sending = handoff(path, media, current, policy, localPreview);
       localPreview = undefined;
       return await sending;
     } catch (error) {
@@ -250,87 +214,123 @@ export function useAttachmentIntake(
       throw error;
     }
   }
-  function startPhone(
-    library: boolean,
-    lease: Current,
-    policy: AttachmentSendOptions,
-  ) {
-    if (!lease() || phoneSession.current) return;
-    const id = Symbol();
-    phoneSession.current = id;
-    setPhone({
-      library,
-      current: () => id === phoneSession.current && lease(),
-      policy,
-    });
-  }
   async function pick(
-    kind: "file" | "directory" | "media",
+    kind: "file" | "directory" | "media" | "iphone" | "mirror",
     transferMode?: AttachmentTransferMode,
   ) {
     const current = capture();
     const policy = { ...snapshot(), transferMode };
     if (!current()) return;
     try {
-      if (kind === "media" && isMacOverlay()) {
+      if (
+        (kind === "media" && isMacOverlay()) ||
+        kind === "iphone" ||
+        kind === "mirror"
+      ) {
         const owner = useAuth.getState().user?.id;
         if (!owner || picker.current) return;
         const id = crypto.randomUUID();
         picker.current = id;
-        let paths: string[] | null | "phone";
+        let paths: string[] | null;
         try {
           const root = document.documentElement;
           const theme = getComputedStyle(root);
-          paths = await chat.pickMacMedia(owner, id, !!policy.protection, {
-            options: t(
-              policy.protection
-                ? "cameraCapture.picker.photoFormat"
-                : "cameraCapture.picker.options",
-            ),
-            compatible: t(
-              policy.protection
-                ? "cameraCapture.picker.convertPhoto"
-                : "cameraCapture.picker.compatible",
-            ),
-            phone: t("cameraCapture.phone.library"),
-            camera: t("cameraCapture.open"),
-            appearance: root.classList.contains("dark") ? "dark" : "light",
-            surface: theme.getPropertyValue("--popover").trim(),
-            accent: theme.getPropertyValue("--primary").trim(),
-            ink: theme.getPropertyValue("--primary-foreground").trim(),
-            title: t(
-              policy.protection
-                ? "cameraCapture.choosePhoto"
-                : "cameraCapture.chooseMedia",
-            ),
-            cancel: t("common.cancel"),
-            send: t("composer.send"),
-            remove: t("common.remove"),
-            ...Object.fromEntries(
-              [
-                "library",
-                "recent",
-                "single",
-                "clearHint",
-                "loading",
-                "restricted",
-                "empty",
-                "cloud",
-                "local",
-                "motion",
-                "all",
-                "photos",
-                "videos",
-                "importing",
-              ].map((k) => [k, t(`cameraCapture.picker.${k}`)]),
-            ),
-          });
+          const appearance = root.classList.contains("dark") ? "dark" : "light";
+          const labels: Record<string, string> =
+            kind === "iphone"
+              ? {
+                  appearance,
+                  title: t("cameraCapture.phone.open"),
+                  cancel: t("common.cancel"),
+                  send: t("composer.send"),
+                  mic: t("cameraCapture.phone.chooseMic"),
+                  missing: t("cameraCapture.phone.missing"),
+                  micDenied: t("cameraCapture.micDenied"),
+                  ...Object.fromEntries(
+                    [
+                      "starting",
+                      "title",
+                      "record",
+                      "stop",
+                      "retake",
+                      "denied",
+                      "recordFailed",
+                      "tooLarge",
+                      "captureFailed",
+                      "preparing",
+                      "videoHint",
+                    ].map((key) => [
+                      key === "title" ? "shutter" : key,
+                      t("cameraCapture." + key),
+                    ]),
+                  ),
+                }
+              : {
+                  options: t(
+                    policy.protection
+                      ? "cameraCapture.picker.photoFormat"
+                      : "cameraCapture.picker.options",
+                  ),
+                  compatible: t(
+                    policy.protection
+                      ? "cameraCapture.picker.convertPhoto"
+                      : "cameraCapture.picker.compatible",
+                  ),
+                  phone: t("cameraCapture.phone.library"),
+                  mirrorHint: t("cameraCapture.phone.hint"),
+                  camera: t("cameraCapture.open"),
+                  appearance,
+                  surface: theme.getPropertyValue("--popover").trim(),
+                  accent: theme.getPropertyValue("--primary").trim(),
+                  ink: theme.getPropertyValue("--primary-foreground").trim(),
+                  title: t(
+                    policy.protection
+                      ? "cameraCapture.choosePhoto"
+                      : "cameraCapture.chooseMedia",
+                  ),
+                  cancel: t("common.cancel"),
+                  send: t("composer.send"),
+                  remove: t("common.remove"),
+                  ...Object.fromEntries(
+                    [
+                      "library",
+                      "recent",
+                      "single",
+                      "clearHint",
+                      "loading",
+                      "restricted",
+                      "empty",
+                      "cloud",
+                      "local",
+                      "motion",
+                      "all",
+                      "photos",
+                      "videos",
+                      "importing",
+                    ].map((k) => [k, t(`cameraCapture.picker.${k}`)]),
+                  ),
+                };
+          paths = await chat.pickMacMedia(
+            owner,
+            id,
+            !!policy.protection,
+            labels,
+            kind,
+          );
         } catch {
-          throw new Error(t("cameraCapture.picker.failed"));
+          throw new Error(
+            t(
+              kind === "iphone"
+                ? "cameraCapture.phone.missing"
+                : kind === "mirror"
+                  ? "cameraCapture.phone.mirrorFailed"
+                  : "cameraCapture.picker.failed",
+            ),
+          );
         } finally {
           if (picker.current === id) picker.current = null;
         }
-        if (paths === "phone") return startPhone(true, current, policy);
+        if (kind !== "media" && paths === null) return;
         // null chooses the ordinary local dialog. An empty batch is cancellation.
         if (paths !== null) {
           let next = 0;
@@ -466,7 +466,7 @@ export function useAttachmentIntake(
   }
   useScreenshotShortcuts({
     available: screenshotAvailable,
-    blocked: !!screenshot || !!camera || !!phone || capturing.current,
+    blocked: !!screenshot || !!camera || capturing.current,
     writable: writable(),
     capture: captureScreenshot,
   });
@@ -501,7 +501,6 @@ export function useAttachmentIntake(
         cancelPicker();
         conversationEpoch.current++;
         setScreenshot(null);
-        cancelPhone();
         setCamera(null);
         setVoice(null);
         setStagedScreenshot(null);
@@ -516,7 +515,6 @@ export function useAttachmentIntake(
         cancelPicker();
         conversationEpoch.current++;
         setScreenshot(null);
-        cancelPhone();
         setCamera(null);
         setVoice(null);
         setStagedScreenshot(null);
@@ -628,41 +626,10 @@ export function useAttachmentIntake(
         return false;
       }
     },
-    phoneOpen: !!phone?.current(),
-    phoneVideoAllowed: !!phone && !phone.policy.protection,
-    phoneLibrary: !!phone?.library,
-    openPhone: (library = false) => startPhone(library, capture(), snapshot()),
-    cancelPhone,
-    acceptPhone: (async (bytes, format, live) => {
-      if (
-        !phone?.current() ||
-        !live() ||
-        (phone.policy.protection && format !== "jpg")
-      )
-        return false;
-      const current = () => phone.current() && live();
-      const video = format !== "jpg" && format !== "png";
-      try {
-        return !!(await stage(
-          bytes,
-          format,
-          (video ? "video-" : "photo-") + Date.now() + "." + format,
-          true,
-          current,
-          phone.policy,
-          video
-            ? "video/" + format
-            : format === "png"
-              ? "image/png"
-              : "image/jpeg",
-          video,
-          true,
-        ));
-      } catch (error) {
-        report(error, current);
-        return false;
-      }
-    }) satisfies AcceptCapture,
+    openPhoneLibrary: supportsIPhoneMirroring()
+      ? () => pick("mirror")
+      : undefined,
+    openPhoneCamera: supportsIPhoneCamera() ? () => pick("iphone") : undefined,
     cameraOpen: !!camera?.current(),
     cameraVideoAllowed: !!camera && !camera.policy.protection,
     openCamera: () => {

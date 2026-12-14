@@ -74,6 +74,8 @@
       "paths": [
         "src-tauri/src/mac_media.rs",
         "src-tauri/macos/MediaPicker.m",
+        "src-tauri/macos/ContinuityCapture.h",
+        "src-tauri/macos/MirrorImport.h",
         "src-tauri/macos/MediaPickerTests.m",
         "src-tauri/build.rs",
         "src-tauri/Info.plist",
@@ -93,15 +95,11 @@
         "summary": "Show recent Mac Photos captures in descending date order and send only the confirmed selection.",
         "guide": "docs/help/topics/send-files.md#choose-photos-and-videos-on-mac",
         "invariants": [
-          {
-            "name": "Only selected media enters isolated temporary storage. Retired sessions and changed conversations cannot send late results.",
-            "reference": "docs/performance-requirements.md#mac-media-selection"
-          }
+          {"name": "iPhone capture must select only a Continuity Camera. Mirroring imports only an explicit drop and requires confirmation.", "reference": "docs/help/topics/send-files.md#import-from-iphone"},
+          {"name": "Only selected media enters isolated temporary storage. Retired sessions and changed conversations cannot send late results.", "reference": "docs/performance-requirements.md#mac-media-selection"}
         ]
       },
-      "escalation": [
-        "Run the hidden Mac picker fixture. Verify a signed Mac build with Photos access allowed and denied, iCloud sync, a large catalog, cancellation, app lock, logout and Live Photo pairs."
-      ]
+      "escalation": ["Run the hidden Mac picker fixture. Check actual iPhone capture, microphone choice, no built-in fallback and unsynced mirrored drops with iCloud Photos off. Verify a signed Mac build with Photos access allowed and denied, iCloud sync, a large catalog, cancellation, app lock, logout and Live Photo pairs."]
     },
     {
       "id": "linux-media-permissions",

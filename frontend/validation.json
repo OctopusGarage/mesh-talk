@@ -3182,9 +3182,6 @@
     {
       "id": "frontend-camera-capture",
       "paths": [
-        "frontend/src/features/chat/phone/",
-        "frontend/phone/",
-        "frontend/e2e/phone-capture.spec.ts",
         "frontend/src/features/chat/CameraCaptureDialog.tsx",
         "frontend/src/features/chat/attachments/mediaRecording.ts",
         "frontend/src/features/chat/attachments/mediaRecording.test.ts",
@@ -3196,7 +3193,6 @@
         "frontend/e2e/camera-capture.spec.ts"
       ],
       "frontend": [
-        "src/features/chat/phone/transfer.test.ts",
         "src/features/chat/CameraCaptureDialog.test.ts",
         "src/features/chat/attachments/mediaRecording.test.ts",
         "src/features/chat/ComposerScreenshot.test.ts",
@@ -3208,12 +3204,8 @@
         "guide": "docs/help/topics/send-files.md#take-a-photo",
         "invariants": [
           {
-            "name": "From phone does not start mobile capture. Bound previews, require a send decision, preserve selection order and reject replay after cancellation or retirement.",
-            "reference": "docs/help/topics/send-files.md#choose-from-a-phone"
-          },
-          {
-            "name": "Phone capture verifies the return code, limits one ordered transfer at a time and rechecks the initiating chat before local submission.",
-            "reference": "docs/help/topics/send-files.md#use-phone-camera"
+            "name": "Mac-only iPhone actions request separate native sources without a browser, QR pairing or a fallback to another camera.",
+            "reference": "docs/help/topics/send-files.md#capture-with-iphone"
           },
           {
             "name": "Only Record requests audio. Clips stop at 60 seconds, reject more than 48 MiB and remain unavailable for protected messages.",
@@ -3235,7 +3227,7 @@
       },
       "escalation": [
         "On macOS verify both entry points, local fallback, ordered media batches and cancellation during recent selection or iCloud retrieval.",
-        "Run e2e/phone-capture.spec.ts and verify two-way QR pairing on a real phone. Run e2e/camera-capture.spec.ts and inspect wide and compact dialog captures. Verify microphone permission, recorded video playback, camera permission, device switching, track release and lock/logout in packaged desktop apps; browser mocks cannot certify OS permission behavior."
+        "Run e2e/camera-capture.spec.ts and inspect wide and compact dialog captures. Verify microphone permission, recorded video playback, camera permission, device switching, track release and lock/logout in packaged desktop apps; browser mocks cannot certify OS permission behavior."
       ]
     },
     {
@@ -4276,9 +4268,6 @@
     {
       "id": "frontend-camera-capture-acceptance",
       "paths": [
-        "frontend/src/features/chat/phone/",
-        "frontend/phone/",
-        "frontend/e2e/phone-capture.spec.ts",
         "frontend/src/features/chat/CameraCaptureDialog.tsx",
         "frontend/src/features/chat/attachments/mediaRecording.ts",
         "frontend/src/features/chat/attachments/mediaRecording.test.ts",
@@ -4289,7 +4278,7 @@
         "frontend/src/features/chat/attachments/conversationIntake.test.ts",
         "frontend/e2e/camera-capture.spec.ts"
       ],
-      "browser": ["e2e/camera-capture.spec.ts", "e2e/phone-capture.spec.ts"],
+      "browser": ["e2e/camera-capture.spec.ts"],
       "native": ["host"]
     },
     {

@@ -69,8 +69,18 @@ export function lacksSystemWindowPicker(): boolean {
   return globalThis.window?.__MESH_TALK_SYSTEM_WINDOW_PICKER__ === false;
 }
 
+export function supportsIPhoneMirroring(): boolean {
+  return isMacOverlay() && window.__MESH_TALK_IPHONE_MIRROR__ !== false;
+}
+
+export function supportsIPhoneCamera(): boolean {
+  return isMacOverlay() && window.__MESH_TALK_IPHONE_CAMERA__ !== false;
+}
+
 declare global {
   interface Window {
+    readonly __MESH_TALK_IPHONE_MIRROR__?: false;
+    readonly __MESH_TALK_IPHONE_CAMERA__?: false;
     readonly __MESH_TALK_SYSTEM_WINDOW_PICKER__?: false;
   }
 }
