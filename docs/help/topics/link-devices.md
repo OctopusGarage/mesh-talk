@@ -250,6 +250,15 @@ The account signing key and desktop login credentials stay on the native node.
 Select a name in **Chats**. Your computer supplies recent contacts. If it is
 unreachable, the phone can reopen saved conversations. No device ID is needed.
 
+Search **Chats** by name or visible preview. In a conversation, tap the
+magnifying glass to search up to 32 recent messages. Use the arrows to move
+between matches. Close search and tap **Latest** to return to the bottom.
+
+Tap a message to copy it or choose **Quote reply**. The excerpt travels as
+plain text inside the encrypted message, so older clients can display it.
+Tap × to remove it before sending. Drafts and quotes stay in this tab until
+reload, with up to 32 conversations retained for each.
+
 Tap the strip under the contact name to see **Forwarding nodes**.
 **Current** shows the route selected for this chat. A saved office is not
 necessarily your backup. **Check** verifies the selected node’s identity
@@ -258,8 +267,7 @@ scope from the address. A custom domain may have unknown scope.
 A reachable node can still deny mailbox access. Contact presence appears
 separately under the name.
 
-Back closes the panel first, then returns to **Chats**. On this tab you can
-switch chats without losing the draft. Reloading clears unsent drafts.
+Back closes the panel first, then returns to **Chats**.
 Find device IDs and the option to link again under **Devices and pairing**.
 
 Type a message and tap **Send**. **Sent to computer** means your paired

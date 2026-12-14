@@ -59,22 +59,37 @@
           ><small id="subtitle" hidden></small>
         </div>
         <!--pwa-channel-->
-        <button class="icon" id="refresh" aria-label="Check replies" hidden>
-          <svg><path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6" /></svg>
+        <button
+          class="icon"
+          id="find"
+          hidden
+          aria-controls="lookup"
+          aria-expanded="false"
+        >
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <circle cx="10" cy="10" r="7" />
+            <path d="m15 15 6 6" />
+          </svg>
         </button>
         <button class="icon" id="settings" aria-label="Connection details">
           <svg><use href="#dots" /></svg>
         </button>
       </header>
-      <button
-        id="forwarding"
-        aria-haspopup="dialog"
-        aria-controls="details"
-        hidden
-      >
-        <svg aria-hidden="true"><use href="#route-icon" /></svg><strong></strong
-        ><span></span><svg aria-hidden="true"><use href="#back" /></svg>
-      </button>
+      <div id="route-bar">
+        <button
+          id="forwarding"
+          aria-haspopup="dialog"
+          aria-controls="details"
+          hidden
+        >
+          <svg aria-hidden="true"><use href="#route-icon" /></svg
+          ><strong></strong><span></span
+          ><svg aria-hidden="true"><use href="#back" /></svg>
+        </button>
+        <button class="icon" id="refresh" aria-label="Check replies" hidden>
+          <svg><path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6" /></svg>
+        </button>
+      </div>
       <section class="setup" id="link" hidden>
         <div id="pair-intro">
           <svg class="art" viewBox="0 0 300 142" aria-hidden="true">
@@ -189,6 +204,26 @@
           <h1 data-zh="聊天">Chats</h1>
           <button id="reload-contacts" data-zh="刷新">Refresh</button>
         </div>
+        <div class="search-box">
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <circle cx="10" cy="10" r="7" />
+            <path d="m15 15 6 6" />
+          </svg>
+          <input
+            id="chat-search"
+            type="search"
+            autocomplete="off"
+            enterkeyhint="search"
+          />
+        </div>
+        <p
+          id="no-results"
+          role="status"
+          data-zh="没有匹配的聊天。请试试其他名字或关键词。"
+          hidden
+        >
+          No matches. Try another name or keyword.
+        </p>
         <button id="recent" hidden>
           <span class="avatar"></span
           ><span
@@ -205,23 +240,52 @@
         <p id="recipient-status" role="status"></p>
       </section>
       <section id="chat" hidden>
-        <div id="history" tabindex="0">
-          <small class="privacy"
-            ><svg><use href="#lock" /></svg
-            ><span data-zh="端到端加密">End-to-end encrypted</span></small
-          >
-          <div id="empty">
-            <div class="avatar" id="empty-avatar"></div>
-            <h1 data-zh="打个招呼吧">Say hello</h1>
-            <p data-zh="你们的消息会在这里显示。">
-              Your messages will appear here.
-            </p>
+        <div id="lookup" hidden>
+          <input
+            type="search"
+            id="query"
+            autocomplete="off"
+            enterkeyhint="search"
+          />
+          <small role="status" id="matches"></small>
+          <button class="icon" id="older">
+            <svg><use href="#back" /></svg>
+          </button>
+          <button class="icon" id="newer">
+            <svg><use href="#back" /></svg>
+          </button>
+          <button class="icon" id="end-find">×</button>
+        </div>
+        <div class="timeline">
+          <div id="history" tabindex="0">
+            <small class="privacy"
+              ><svg><use href="#lock" /></svg
+              ><span data-zh="端到端加密">End-to-end encrypted</span></small
+            >
+            <div id="empty">
+              <div class="avatar" id="empty-avatar"></div>
+              <h1 data-zh="打个招呼吧">Say hello</h1>
+              <p data-zh="你们的消息会在这里显示。">
+                Your messages will appear here.
+              </p>
+            </div>
+            <ul id="reply-list" aria-label="Recent messages" role="log"></ul>
           </div>
-          <ul id="reply-list" aria-label="Recent messages" role="log"></ul>
+          <button id="latest" hidden>
+            <svg aria-hidden="true"><use href="#arrow" /></svg
+            ><span data-zh="最新消息">Latest</span>
+          </button>
         </div>
         <div class="notice">
           <span id="send-status" role="status"></span
           ><button id="deliver" hidden data-zh="重试">Retry</button>
+        </div>
+        <div id="quote" hidden>
+          <div>
+            <strong data-zh="引用为文字">Quoting as text</strong
+            ><span dir="auto" id="excerpt"></span>
+          </div>
+          <button class="icon" id="discard">×</button>
         </div>
         <form id="compose">
           <textarea
@@ -238,6 +302,20 @@
         </form>
       </section>
     </main>
+    <dialog id="message-actions" aria-labelledby="actions-title">
+      <strong id="actions-title" data-zh="消息操作">Message actions</strong>
+      <textarea
+        id="selection"
+        dir="auto"
+        aria-labelledby="actions-title"
+        readonly
+        rows="3"
+      ></textarea>
+      <div role="status" id="copy-result"></div>
+      <button id="quote-message" data-zh="引用回复">Quote reply</button>
+      <button id="copy-message" data-zh="复制消息">Copy message</button>
+      <button id="cancel-action" data-zh="取消">Cancel</button>
+    </dialog>
     <dialog id="camera">
       <strong data-zh="将电脑二维码放入取景框"
         >Center the computer code in the frame</strong

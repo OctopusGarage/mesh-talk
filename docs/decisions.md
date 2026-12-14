@@ -394,6 +394,14 @@ own format selection and verification.
   current decision. Keep feature contracts and operating instructions in their
   owning guides.
 
+## Keep phone message actions compatible with desktop text chat
+
+Search only the visible conversation previews and the loaded message window.
+Keep draft quotes in the tab, keyed by account and device. Submit an excerpt
+as ordinary message text through the existing encrypted queue. A quote is
+removable context before sending, never a verified attribution or a separate
+delivery event. Retry only the original queued message.
+
 ## Test the mobile PWA on Cloudflare before opening its integration PR
 
 Run `make pwa-dev-deploy` from the implementation checkout with the project

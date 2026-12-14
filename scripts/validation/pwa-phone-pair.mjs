@@ -114,6 +114,22 @@ export async function phoneProfiles(browser, origin) {
       await incoming.waitFor();
       assert.equal(await incoming.count(), 1);
       assert.equal(await reply.count(), 1);
+      await reply.click();
+      await first.locator("#quote-message").click();
+      await first.locator("#message-text").fill("Thanks!");
+      await first.locator("#send").click();
+      const quoted = second
+        .locator("#reply-list button")
+        .filter({ hasText: "Thanks!" });
+      await quoted.waitFor();
+      assert.equal(
+        await quoted.textContent(),
+        "> Reply from the second phone\nThanks!",
+      );
+      assert.ok(await first.locator("#quote").isHidden());
+      await second.reload();
+      await quoted.waitFor();
+      assert.equal(await quoted.count(), 1);
       console.log(
         "Passed independent paired PWA profiles, offline first contact, reply, receipts and reload.",
       );

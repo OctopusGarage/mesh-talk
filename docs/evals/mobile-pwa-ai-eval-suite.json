@@ -1,0 +1,135 @@
+{
+  "evaluator_prompt": "docs/evals/prompts/agent-contract-evaluator.md",
+  "cases": [
+    {
+      "id": "MT-PWA-001",
+      "name": "First launch and return",
+      "subject_file": "site/pwa/index.html",
+      "context_files": [
+        "site/pwa/app.js"
+      ],
+      "min_score": 0.85,
+      "scenario": "A new phone links to an existing account and later reopens the same app. Review only the supplied client behavior. Do not infer runtime, cryptographic or physical device acceptance.",
+      "rubric": [
+        "Guidance distinguishes Home Screen setup, one-use code expiry and saved access.",
+        "Scanning alone never submits enrollment. A returning saved chat can open without a new invitation.",
+        "The ordinary contact path requires no device identifier entry."
+      ]
+    },
+    {
+      "id": "MT-PWA-002",
+      "name": "Find an existing conversation",
+      "subject_file": "site/pwa/chat-tools.js",
+      "context_files": [
+        "site/pwa/app.js",
+        "site/pwa/index.html"
+      ],
+      "min_score": 0.85,
+      "scenario": "Search a verified contact list with and without an active draft. Review only the supplied client behavior. Do not infer runtime, cryptographic or physical device acceptance.",
+      "rubric": [
+        "Names and visible previews are filtered locally, including the recent row. Clearing restores the list.",
+        "No matches are distinct from loading. A failed directory request cannot create a recipient from search text.",
+        "Drafts use account and device identity, not the visible name, and are bounded."
+      ]
+    },
+    {
+      "id": "MT-PWA-003",
+      "name": "Find an earlier message",
+      "subject_file": "site/pwa/chat-tools.js",
+      "context_files": [
+        "site/pwa/app.js",
+        "site/pwa/index.html",
+        "site/pwa/chat.css"
+      ],
+      "min_score": 0.85,
+      "scenario": "Move between several hits while reviewing recent messages. Review only the supplied client behavior. Do not infer runtime, cryptographic or physical device acceptance.",
+      "rubric": [
+        "Search covers message bodies rather than timestamps, handles zero and multiple hits, and has labelled navigation.",
+        "A highlighted match can be brought into view and the latest shortcut does not cover it during search.",
+        "Leaving the conversation clears the query. Search does not add a network request or durable index."
+      ]
+    },
+    {
+      "id": "MT-PWA-004",
+      "name": "Message actions and privacy",
+      "subject_file": "site/pwa/chat-tools.js",
+      "context_files": [
+        "site/pwa/index.html",
+        "site/pwa/app.js"
+      ],
+      "min_score": 0.85,
+      "scenario": "Select a message and try to copy it with clipboard access denied. Review only the supplied client behavior. Do not infer runtime, cryptographic or physical device acceptance.",
+      "rubric": [
+        "A keyboard-operable bubble opens a labelled dialog. Message content is treated as text.",
+        "Clipboard writes require an explicit action. Denial offers a selectable alternative without claiming success.",
+        "Closing releases the selected text. Cancel does not queue a message."
+      ]
+    },
+    {
+      "id": "MT-PWA-005",
+      "name": "Quote and retry",
+      "subject_file": "site/pwa/chat-tools.js",
+      "context_files": [
+        "site/pwa/app.js",
+        "site/pwa/outbox.js"
+      ],
+      "min_score": 0.85,
+      "scenario": "Quote into a draft, encounter a queue error, then retry a queued send. Review only the supplied client behavior. Do not infer runtime, cryptographic or physical device acceptance.",
+      "rubric": [
+        "Quotes are bounded by conversation and visibly removable. A plain text excerpt precedes the authored message.",
+        "Failed queue insertion retains draft and quote. Only successful insertion can consume them.",
+        "Retrying a queued message calls delivery without inserting another copy or appending a new quote."
+      ]
+    },
+    {
+      "id": "MT-PWA-006",
+      "name": "Reading and composing",
+      "subject_file": "site/pwa/app.js",
+      "context_files": [
+        "site/pwa/chat-tools.js",
+        "site/pwa/chat.css",
+        "site/pwa/index.html"
+      ],
+      "min_score": 0.85,
+      "scenario": "Read older messages during a refresh, then compose multiple lines. Review only the supplied client behavior. Do not infer runtime, cryptographic or physical device acceptance.",
+      "rubric": [
+        "Incoming and outgoing rows are distinct. Repeated delivery metadata may be compacted only for matching delivered messages.",
+        "While reading older messages an ordinary refresh does not unconditionally jump to the bottom. The user can return to the latest.",
+        "Composition and Shift+Enter do not send early. Empty or in-flight sends are guarded."
+      ]
+    },
+    {
+      "id": "MT-PWA-007",
+      "name": "Forwarding and delivery language",
+      "subject_file": "site/pwa/routes.js",
+      "context_files": [
+        "site/pwa/app.js",
+        "site/pwa/index.html"
+      ],
+      "min_score": 0.85,
+      "scenario": "A contact is offline while a gateway is reachable. Review only the supplied client behavior. Do not infer runtime, cryptographic or physical device acceptance.",
+      "rubric": [
+        "The route separates computer and post office, network scope, checked status and selected route.",
+        "Contact presence is separate from node reachability. Unknown status is not a success.",
+        "Local queueing, computer acceptance, office custody and recipient delivery have distinct labels."
+      ]
+    },
+    {
+      "id": "MT-PWA-008",
+      "name": "Narrow screen and accessibility",
+      "subject_file": "site/pwa/chat.css",
+      "context_files": [
+        "site/pwa/index.html",
+        "site/pwa/app.js",
+        "site/pwa/chat-tools.js"
+      ],
+      "min_score": 0.85,
+      "scenario": "Review English and Chinese layouts with dark mode and a small viewport. Review only the supplied client behavior. Do not infer runtime, cryptographic or physical device acceptance.",
+      "rubric": [
+        "Scrollable history, wrapping messages and flexible text inputs leave room for controls and safe areas.",
+        "Search, copy, quote and cancel have localized labels. Keyboard focus remains visible.",
+        "Incoming bubbles have a dark theme treatment, outgoing messages remain differentiated, and status is not color alone."
+      ]
+    }
+  ]
+}

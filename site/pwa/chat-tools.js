@@ -1,0 +1,187 @@
+// All interaction state belongs to this tab. Only queueText persists a send.
+export function chatTools($, t, field) {
+  const search = $("chat-search"),
+    latest = $("latest"),
+    scroller = $("history"),
+    actions = $("message-actions"),
+    quote = $("quote"),
+    excerpt = $("excerpt");
+  search.placeholder = t("Search names and previews", "搜索联系人和消息预览");
+  search.setAttribute("aria-label", search.placeholder);
+  $("discard").setAttribute("aria-label", t("Remove quote", "取消引用"));
+  const lookup = $("lookup"),
+    query = $("query"),
+    list = $("reply-list");
+  for (const [id, label] of Object.entries({
+    find: t("Find in chat", "查找聊天消息"),
+    older: t("Previous match", "上一个结果"),
+    newer: t("Next match", "下一个结果"),
+    "end-find": t("Close search", "关闭查找"),
+    query: t("Search recent messages", "搜索近期消息"),
+  }))
+    $(id).setAttribute("aria-label", label);
+  query.placeholder = t("Recent messages", "近期消息");
+  let offset = 0;
+  function match(rows, scroll = false) {
+    const term = query.value.trim().toLocaleLowerCase();
+    const hits = [];
+    for (const row of rows) {
+      row.classList.remove("match");
+      if (
+        term &&
+        row.firstElementChild?.textContent.toLocaleLowerCase().includes(term)
+      )
+        hits.push(row);
+    }
+    const count = hits.length;
+    offset = Math.min(offset, Math.max(0, count - 1));
+    const current = hits[count - 1 - offset];
+    current?.classList.add("match");
+    if (scroll) current?.scrollIntoView({ block: "center" });
+    $("matches").textContent = term
+      ? count
+        ? count - offset + " / " + count
+        : t("None", "无结果")
+      : "";
+    $("older").disabled = $("newer").disabled = count < 2;
+    return count;
+  }
+  function toggle(open) {
+    lookup.hidden = !open;
+    $("find").setAttribute("aria-expanded", String(open));
+    query.value = "";
+    offset = 0;
+    match(list.children);
+    if (open) query.focus();
+    else $("find").focus();
+    update();
+  }
+  $("find").onclick = () => toggle(lookup.hidden);
+  $("end-find").onclick = () => toggle(false);
+  query.oninput = () => {
+    offset = 0;
+    match(list.children, true);
+  };
+  function step(delta) {
+    const count = match(list.children);
+    if (!count) return;
+    offset = (offset + delta + count) % count;
+    match(list.children, true);
+  }
+  $("older").onclick = () => step(1);
+  $("newer").onclick = () => step(-1);
+  query.onkeydown = (event) => {
+    if (event.isComposing) return;
+    if (event.key === "Escape") toggle(false);
+    if (event.key === "Enter") step(event.shiftKey ? -1 : 1);
+  };
+  const quotes = new Map();
+  let key, selected;
+  function filter() {
+    const term = search.value.trim().toLocaleLowerCase();
+    const contacts = [...$("contacts").children];
+    const matches = (row) =>
+      [...row.querySelectorAll("strong, small")].some((part) =>
+        part.textContent.toLocaleLowerCase().includes(term),
+      );
+    for (const row of contacts) row.hidden = !matches(row);
+    $("recent").hidden = !key || !matches($("recent"));
+    const missing = contacts.every((row) => row.hidden);
+    $("contact-hint").hidden = !!term && missing;
+    $("no-results").hidden =
+      !term || !missing || !$("recent").hidden || $("reload-contacts").disabled;
+  }
+  search.oninput = filter;
+  function renderQuote() {
+    const pinned = nearEnd();
+    const text = quotes.get(key);
+    quote.hidden = !text;
+    excerpt.textContent = text ?? "";
+    if (pinned) scroller.scrollTop = scroller.scrollHeight;
+    update();
+  }
+  function removeQuote() {
+    quotes.delete(key);
+    renderQuote();
+  }
+  $("discard").onclick = () => {
+    removeQuote();
+    field.focus();
+  };
+  $("quote-message").onclick = () => {
+    const chars = Array.from(selected.replace(/\s+/gu, " ").trim());
+    quotes.delete(key);
+    quotes.set(
+      key,
+      chars.slice(0, 120).join("") + (chars.length > 120 ? "…" : ""),
+    );
+    if (quotes.size > 32) quotes.delete(quotes.keys().next().value);
+    actions.close();
+    if (!lookup.hidden) toggle(false);
+    renderQuote();
+    field.focus();
+  };
+  $("cancel-action").onclick = () => actions.close();
+  $("copy-message").onclick = async () => {
+    const text = selected;
+    try {
+      await navigator.clipboard.writeText(text);
+      if (selected === text)
+        $("copy-result").textContent = t("Copied", "已复制");
+    } catch {
+      if (selected !== text) return;
+      $("copy-result").textContent = t(
+        "Select Copy from the system menu.",
+        "请在系统菜单中选择“复制”。",
+      );
+      $("selection").focus();
+      $("selection").select();
+    }
+  };
+  actions.onclose = () => {
+    selected = undefined;
+    $("selection").value = "";
+    $("copy-result").textContent = "";
+  };
+  $("reply-list").onclick = (event) => {
+    const bubble = event.target.closest("button");
+    if (!bubble || !key) return;
+    selected = bubble.textContent;
+    $("selection").value = selected;
+    actions.showModal();
+  };
+  const nearEnd = () =>
+    scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 60;
+  function update() {
+    latest.hidden = !lookup.hidden || nearEnd();
+  }
+  scroller.onscroll = update;
+  latest.onclick = () => {
+    scroller.scrollTop = scroller.scrollHeight;
+    update();
+  };
+  return {
+    filter,
+    match,
+    nearEnd,
+    update,
+    enter(nextKey) {
+      if (!lookup.hidden) toggle(false);
+      key = nextKey;
+      search.value = "";
+      $("no-results").hidden = true;
+      $("contact-hint").hidden = false;
+      renderQuote();
+    },
+    submission(text) {
+      const original = quotes.get(key),
+        owner = key;
+      return {
+        text: original ? "> " + original + "\n" + text : text,
+        committed() {
+          if (owner === key && original === quotes.get(owner)) removeQuote();
+        },
+      };
+    },
+  };
+}

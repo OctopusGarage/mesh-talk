@@ -1,3 +1,4 @@
+import { chatTools } from "./chat-tools.js";
 import { routePanel } from "./routes.js";
 import { scanCode } from "./scanner.js";
 import { readRoot, rootSetup } from "./root-setup.js";
@@ -110,6 +111,10 @@ let recipient,
   nextProbe = 0,
   routeEpoch = 0,
   delay = 5000;
+const tools = chatTools($, t, field);
+const dayFormat = new Intl.DateTimeFormat(navigator.language, {
+  dateStyle: "medium",
+});
 const timeFormat = new Intl.DateTimeFormat(navigator.language, {
   hour: "numeric",
   minute: "2-digit",
@@ -124,6 +129,7 @@ function viewport() {
   document.querySelector("main").style.height = viewport.height + "px";
   document.querySelector("main").style.top = viewport.offsetTop + "px";
   if (pinned) messages.scrollTop = messages.scrollHeight;
+  tools.update();
 }
 window.visualViewport?.addEventListener("resize", viewport);
 window.visualViewport?.addEventListener("scroll", viewport);
@@ -133,12 +139,17 @@ function show(next) {
   if (next === "chat" && history.state?.view !== "chat")
     history.pushState({ view: "chat" }, "");
   screen = next;
+  tools.enter(recipient && chatKey(recipient));
   updateNodes();
   for (const id of ["link", "choose", "chat"]) $(id).hidden = next !== id;
   const chatting = next === "chat";
   $("return").hidden = !(chatting || (next === "link" && linked));
   $("brand").hidden = chatting;
-  $("avatar").hidden = $("subtitle").hidden = refresh.hidden = !chatting;
+  $("avatar").hidden =
+    $("subtitle").hidden =
+    refresh.hidden =
+    $("find").hidden =
+      !chatting;
   $("title").textContent = chatting ? recipient.name : "Mesh Talk";
   contactView++;
   $("contacts").replaceChildren();
@@ -174,6 +185,7 @@ function show(next) {
   }
   if (chatting) {
     resize();
+    tools.update();
     connection();
     schedule();
   }
@@ -257,6 +269,11 @@ function describe(error, office = false) {
           "Cannot reach the selected node over HTTPS.",
           "无法通过 HTTPS 连接所选节点。",
         );
+  if (reason === "Message must contain 1–8192 UTF-8 bytes")
+    return t(
+      "Shorten your message or remove the quote.",
+      "请缩短消息或取消引用。",
+    );
   if (!zh) return reason;
   return (
     {
@@ -278,7 +295,6 @@ function describe(error, office = false) {
         "对方身份验证失败，请在电脑上核实联系人。",
       "Desktop declined pairing. Request a fresh invitation.":
         "邀请过期或已使用，请在电脑重新生成邀请。",
-      "Message must contain 1–8192 UTF-8 bytes": "消息太长，请分开发送。",
       "Invalid desktop invitation": "邀请无效，请重新扫描电脑上的二维码。",
     }[reason] ||
     (reason.startsWith("Could not reach")
@@ -371,6 +387,7 @@ dialog.onclose = () => {
   schedule();
 };
 window.addEventListener("popstate", () => {
+  if ($("message-actions").open) $("message-actions").close();
   if (dialog.open) {
     dialog.close();
     return;
@@ -606,9 +623,9 @@ async function loadContacts() {
     const peers = contacts.filter((peer) => peer.device !== recipient?.device);
     if (view !== contactView) return;
     hint.textContent = peers.length
-      ? t("Choose a contact to start chatting", "选择联系人开始聊天")
+      ? t("Contacts", "联系人")
       : recipient
-        ? t("No other contacts available.", "暂无其他可用联系人。")
+        ? ""
         : t(
             "No contacts available. Keep your computer and a contact online, then refresh.",
             "暂无可用联系人。请保持电脑和对方在线，然后点刷新。",
@@ -659,7 +676,10 @@ async function loadContacts() {
     );
     $("recipient-status").textContent = describe(error);
   } finally {
-    if (view === contactView) reloadContacts.disabled = false;
+    if (view === contactView) {
+      reloadContacts.disabled = false;
+      tools.filter();
+    }
   }
 }
 async function selectRecipient(id, expected) {
@@ -734,9 +754,7 @@ async function openChat(peer, restore = false) {
 function paint(rows, bottom = false) {
   const history = $("history"),
     list = $("reply-list");
-  const follow =
-    bottom ||
-    history.scrollHeight - history.scrollTop - history.clientHeight < 60;
+  const follow = bottom || tools.nearEnd();
   $("empty").hidden = !!rows.length;
   const last = rows.at(-1);
   if (last && recipient)
@@ -745,14 +763,27 @@ function paint(rows, bottom = false) {
       recipient,
       (last.own ? t("You: ", "我：") : "") + last.text.slice(0, 120),
     );
-  const items = rows.map(({ text, own, state, clock }) => {
+  const items = [];
+  let previousDay;
+  for (const { text, own, state, clock } of rows) {
     const row = document.createElement("li"),
-      body = document.createElement("span");
+      body = document.createElement("button");
+    body.setAttribute("aria-haspopup", "dialog");
     body.textContent = text;
     body.dir = "auto";
     row.append(body);
     const time =
       clock > 0 && clock <= 8640000000000000 ? timeFormat.format(clock) : "";
+    if (time) {
+      const day = dayFormat.format(clock);
+      if (day !== previousDay) {
+        const marker = document.createElement("li");
+        marker.className = "day";
+        marker.textContent = day;
+        items.push(marker);
+        previousDay = day;
+      }
+    }
     if (own) row.className = "own";
     const delivery = !own
       ? ""
@@ -770,8 +801,17 @@ function paint(rows, bottom = false) {
       note.textContent = [time, delivery].filter(Boolean).join(" · ");
       row.append(note);
     }
-    return row;
-  });
+    const prior = items.at(-1);
+    if (
+      own &&
+      state === "delivered" &&
+      prior?.classList.contains("own") &&
+      prior.lastElementChild.textContent === row.lastElementChild.textContent
+    )
+      prior.classList.add("grouped");
+    items.push(row);
+  }
+  if (!$("lookup").hidden) tools.match(items);
   if (
     items.length === list.children.length &&
     items.every((node, i) => node.isEqualNode(list.children[i]))
@@ -779,6 +819,7 @@ function paint(rows, bottom = false) {
     return;
   list.replaceChildren(...items);
   if (follow) history.scrollTop = history.scrollHeight;
+  tools.update();
 }
 function hintKey() {
   return (
@@ -1018,9 +1059,12 @@ window.addEventListener("online", () => {
   }
 });
 function resize() {
+  const pinned = tools.nearEnd();
   field.style.height = "auto";
   field.style.height = field.scrollHeight + 2 + "px";
   $("send").disabled = !field.value.trim() || sending;
+  if (pinned) $("history").scrollTop = $("history").scrollHeight;
+  tools.update();
 }
 field.oninput = () => {
   if (recipient) remember(drafts, recipient, field.value);
@@ -1052,6 +1096,7 @@ async function send(text) {
   let queued = !text;
   try {
     if (text) {
+      const submission = tools.submission(text);
       if (!officeRoute && backupOffice) {
         if (!navigator.onLine) await useBackup();
         else
@@ -1061,7 +1106,8 @@ async function send(text) {
             if (!(await failover(error))) throw error;
           }
       }
-      await queueText(target, text, officeRoute);
+      await queueText(target, submission.text, officeRoute);
+      submission.committed();
       queued = true;
       if (field.value === text) {
         field.value = "";
@@ -1105,6 +1151,9 @@ async function send(text) {
     schedule();
   }
 }
+$("send").onpointerdown = (event) => {
+  if (document.activeElement === field) event.preventDefault();
+};
 retry.onclick = () => send();
 $("compose").onsubmit = (event) => {
   event.preventDefault();

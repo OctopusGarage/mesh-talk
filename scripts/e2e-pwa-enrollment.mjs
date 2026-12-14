@@ -101,7 +101,10 @@ async function listen(server) {
 }
 
 try {
-  await buildPublicSite({ out: join(dir, "site") });
+  await buildPublicSite({
+    out: join(dir, "site"),
+    pwaDev: !!process.env.PWA_EVAL_DIR,
+  });
   const key = join(dir, "key.pem");
   const cert = join(dir, "cert.pem");
   execFileSync(
@@ -768,8 +771,18 @@ try {
     .locator("#contacts button")
     .filter({ hasText: "Recipient" });
   await contact.waitFor();
-  assert.equal(await page.locator("#choose input").count(), 0);
+  assert.equal(
+    await page.locator("#choose input:not([type=search])").count(),
+    0,
+  );
   await capture("choose");
+  const search = page.locator("#chat-search");
+  await search.fill("not-a-known-contact");
+  await page.locator("#no-results").waitFor();
+  assert.equal(await contact.isVisible(), false);
+  await search.fill("rECipi");
+  await contact.waitFor();
+  await search.fill("");
   const contactsRequest = await directory;
   assert.equal(
     await page.evaluate(
@@ -884,6 +897,7 @@ try {
   await desktop.getByText("Same-account PC · Loopback").waitFor();
   await desktop.getByRole("button").click();
   await desktop.locator('[data-state="reachable"]').waitFor();
+  await capture("routes");
   await page.locator("#device-settings summary").click();
   await page.getByText(/Recipient · Account [a-f0-9]{32}/).waitFor();
   await page.goBack();
@@ -929,7 +943,10 @@ try {
   await page.locator("#compose:visible").waitFor();
   assert.equal(enrollRequests, enrolled + 2);
   await page.locator("#return").click();
-  assert.equal(await page.locator("#choose input").count(), 0);
+  assert.equal(
+    await page.locator("#choose input:not([type=search])").count(),
+    0,
+  );
   console.log(
     "Passed paired phone contact QR, replay rejection and verified chat without device ID entry.",
   );
@@ -1111,6 +1128,79 @@ try {
     "Passed ordinary account DM, retry without duplicates and foreground reply.",
   );
   await capture("chat");
+  await page.setViewportSize({ width: 320, height: 510 });
+  await page.locator("#find").click();
+  await page.locator("#query").fill("signed message");
+  await page.getByText("2 / 2", { exact: true }).waitFor();
+  await page.locator("#older").click();
+  assert.equal(
+    await page.locator(".match button").textContent(),
+    "First signed message",
+  );
+  assert.ok(await page.locator("#latest").isHidden());
+  await capture("find");
+  await page.locator("#newer").click();
+  assert.equal(
+    await page.locator(".match button").textContent(),
+    "Second signed message",
+  );
+  await page.locator("#query").fill("no such message");
+  await page.locator("#matches").getByText("None").waitFor();
+  await page.locator("#end-find").click();
+  await page.locator("#history").evaluate((el) => (el.scrollTop = 0));
+  await page.locator("#latest").click();
+  await page.locator("#latest").waitFor({ state: "hidden" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  const incomingBubble = page
+    .locator("#reply-list button")
+    .filter({ hasText: "Got it, see you soon!" });
+  await incomingBubble.click();
+  await capture("actions");
+  await page.evaluate(() =>
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: async () => {
+          throw Error("denied");
+        },
+      },
+    }),
+  );
+  await page.locator("#copy-message").click();
+  await page.getByText("Select Copy from the system menu.").waitFor();
+  assert.equal(
+    await page
+      .locator("#selection")
+      .evaluate((el) => el.value.slice(el.selectionStart, el.selectionEnd)),
+    "Got it, see you soon!",
+  );
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async (text) => {
+      window.copiedMessage = text;
+    };
+  });
+  await page.locator("#copy-message").click();
+  await page.getByText("Copied", { exact: true }).waitFor();
+  assert.equal(
+    await page.evaluate(() => window.copiedMessage),
+    "Got it, see you soon!",
+  );
+  await page.evaluate(() => Reflect.deleteProperty(navigator, "clipboard"));
+  await page.locator("#quote-message").click();
+  await page.locator("#excerpt").waitFor();
+  await capture("quote");
+  const oversized = "字".repeat(2730);
+  await page.locator("#message-text").fill(oversized);
+  await page.locator("#send").click();
+  await page.getByText("Shorten your message or remove the quote.").waitFor();
+  assert.equal(await page.locator("#message-text").inputValue(), oversized);
+  assert.equal(
+    await page.locator("#excerpt").textContent(),
+    "Got it, see you soon!",
+  );
+  await page.locator("#message-text").fill("");
+  await page.locator("#discard").click();
+  assert.ok(await page.locator("#quote").isHidden());
   const translated = await context.newPage();
   try {
     await translated.addInitScript(() =>
@@ -1126,6 +1216,11 @@ try {
       .getByText("Got it, see you soon!", { exact: true })
       .waitFor();
     assert.equal(await translated.locator("#pair").isVisible(), false);
+    assert.ok(
+      await translated
+        .locator("#title")
+        .evaluate((el) => el.scrollWidth <= el.clientWidth),
+    );
     if (process.env.PWA_EVAL_DIR)
       await translated.screenshot({
         path: join(process.env.PWA_EVAL_DIR, "chat-zh.png"),
@@ -1136,6 +1231,8 @@ try {
   await page.locator("#message-text").fill("Unsent draft");
   await page.locator("#return").click();
   await page.locator("#recent").getByText("Draft: Unsent draft").waitFor();
+  await capture("draft");
+  await search.fill("unsent draft");
   await page.locator("#recent").click();
   assert.equal(
     await page.locator("#message-text").inputValue(),
@@ -1156,7 +1253,7 @@ try {
         const bounds = list.getBoundingClientRect();
         const outgoing = list.querySelector("li.own").getBoundingClientRect();
         const incoming = list
-          .querySelector("li:not(.own)")
+          .querySelector("li:not(.own,.day)")
           .getBoundingClientRect();
         return (
           Math.abs(outgoing.right - bounds.right) < 1 &&

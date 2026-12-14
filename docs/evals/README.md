@@ -82,6 +82,17 @@ metadata selection from attachment bytes while preserving MTAHS1 behavior.
 
 The linked-device suite reviews source against a security rubric. It supplements the Rust unit tests and real-process E2E runs; model scores alone do not verify runtime behavior.
 
+The [mobile PWA suite](mobile-pwa-ai-eval-suite.json) reviews linking, chat
+navigation, search, message actions, delivery language and accessibility.
+Run it with the configured model provider. Inspect the development screenshots
+from `PWA_EVAL_DIR` alongside the results, including narrow dark mode, selected
+search hits, clipboard denial, draft recovery and offline delivery. Source
+evaluation cannot establish actual browser or physical phone behavior.
+
+```bash
+node scripts/ai-eval.mjs --suite docs/evals/mobile-pwa-ai-eval-suite.json --report target/ai-eval/mobile-pwa.json
+```
+
 The [tray menu suite](tray-menu-ai-eval-suite.json) reviews native menu actions,
 frontend navigation, and the controlled About dialog. Use the tray Rust unit
 tests, `scripts/diagnostics/tray-geometry-report.test.mjs`, and
