@@ -1,9 +1,22 @@
-import { useRef, useEffect, useLayoutEffect, type FormEvent } from "react";
+import {
+  useRef,
+  useState,
+  useEffect,
+  useLayoutEffect,
+  type FormEvent,
+} from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { nearbyApi } from "@/lib/api/nearby";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
-import { maxImages, prepareForumImage, type ForumImage } from "./forumContent";
+import { Eye, ImagePlus } from "lucide-react";
+import { ForumBody } from "./ForumBody";
+import {
+  packForumBody,
+  maxImages,
+  prepareForumImage,
+  type ForumImage,
+} from "./forumContent";
 
 export interface ForumDraft {
   text: string;
@@ -29,6 +42,9 @@ export function ForumEditor({
   onError: (error: string) => void;
 }) {
   const { t } = useTranslation();
+  const [preview, setPreview] = useState(false);
+  const packed =
+    preview && packForumBody(draft.text, draft.markdown, draft.images);
   const input = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const working = useRef(false);
@@ -112,67 +128,97 @@ export function ForumEditor({
     onChange({ ...draft, text: e.currentTarget.value });
   return (
     <>
-      <label className="grid gap-2 text-sm">
-        {t("nearby.text")}
-        <textarea
-          ref={input}
-          autoFocus
-          disabled={disabled}
-          value={draft.text}
-          onChange={change}
-          rows={7}
-          maxLength={8192}
-          className="rounded-md border bg-background p-3"
-          onPaste={(e) => {
-            const files = Array.from(e.clipboardData.files);
-            if (files.length) {
-              e.preventDefault();
-              void add(files);
-            }
-          }}
-          onDragOver={(e) => {
-            if (e.dataTransfer.types.includes("Files")) e.preventDefault();
-          }}
-          onDrop={(e) => {
-            if (e.dataTransfer.types.includes("Files")) {
-              e.preventDefault();
-              void add(Array.from(e.dataTransfer.files));
-            }
-          }}
-        />
-      </label>
-      <div className="flex items-center gap-3">
-        <label className="flex items-center gap-1 text-sm">
-          <input
-            type="checkbox"
-            checked={draft.markdown}
-            disabled={
-              disabled ||
-              draft.images.some((i) => draft.text.includes(i.digest))
-            }
-            onChange={(e) => onChange({ ...draft, markdown: e.target.checked })}
+      <div className="overflow-hidden rounded-lg border bg-background">
+        <div className="flex items-center justify-between gap-2 border-b bg-muted/30 px-3 py-1">
+          <span className="text-sm font-medium">{t("nearby.text")}</span>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            disabled={disabled || !draft.text}
+            aria-pressed={preview}
+            onClick={() => setPreview(!preview)}
+          >
+            <Eye size={15} />
+            {t("messageFavorites.preview")}
+          </Button>
+        </div>
+        {packed && (
+          <div className="min-h-40 p-3">
+            <ForumBody
+              body={packed.body}
+              images={packed.data}
+              markdown={packed.markdown}
+            />
+          </div>
+        )}
+        <label hidden={preview}>
+          <span className="sr-only">{t("nearby.text")}</span>
+          <textarea
+            ref={input}
+            autoFocus
+            disabled={disabled}
+            value={draft.text}
+            onChange={change}
+            rows={7}
+            maxLength={8192}
+            className="block w-full resize-y bg-transparent p-3 text-sm leading-6 focus-visible:outline-ring focus-visible:-outline-offset-2"
+            onPaste={(e) => {
+              const files = Array.from(e.clipboardData.files);
+              if (files.length) {
+                e.preventDefault();
+                void add(files);
+              }
+            }}
+            onDragOver={(e) => {
+              if (e.dataTransfer.types.includes("Files")) e.preventDefault();
+            }}
+            onDrop={(e) => {
+              if (e.dataTransfer.types.includes("Files")) {
+                e.preventDefault();
+                void add(Array.from(e.dataTransfer.files));
+              }
+            }}
           />
-          Markdown
         </label>
-        <Button
-          type="button"
-          variant="outline"
-          disabled={disabled}
-          onClick={() => picker.current?.click()}
-        >
-          {t("nearby.addImage")}
-        </Button>
-        <input
-          ref={picker}
-          type="file"
-          multiple
-          hidden
-          accept="image/jpeg,image/png,image/webp"
-          onChange={(e) => {
-            void add(Array.from(e.target.files ?? []));
-            e.target.value = "";
-          }}
-        />
+        <div className="flex items-center justify-between gap-3 border-t px-3 py-1">
+          <label className="flex items-center gap-1 text-sm">
+            <input
+              type="checkbox"
+              className="accent-primary"
+              checked={draft.markdown}
+              disabled={
+                disabled ||
+                draft.images.some((i) => draft.text.includes(i.digest))
+              }
+              onChange={(e) =>
+                onChange({ ...draft, markdown: e.target.checked })
+              }
+            />
+            Markdown
+          </label>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={disabled || preview}
+            onClick={() => picker.current?.click()}
+          >
+            <ImagePlus size={16} />
+            {t("nearby.addImage")}
+          </Button>
+          <input
+            ref={picker}
+            type="file"
+            multiple
+            hidden
+            accept="image/jpeg,image/png,image/webp"
+            onChange={(e) => {
+              void add(Array.from(e.target.files ?? []));
+              e.target.value = "";
+            }}
+          />
+        </div>
       </div>
     </>
   );

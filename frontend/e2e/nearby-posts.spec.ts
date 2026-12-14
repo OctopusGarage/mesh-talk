@@ -110,6 +110,8 @@ test("publishes Markdown with selected and pasted images and opens its saved cop
   });
   await page.getByRole("button", { name: "Nearby posts", exact: true }).click();
   const dialog = page.getByRole("dialog");
+  await dialog.locator("summary").focus();
+  await page.keyboard.press("Enter");
   const scope = dialog.getByRole("combobox");
   await scope.selectOption("all_eligible");
   await expect(scope).toHaveValue("all_eligible");
@@ -156,6 +158,14 @@ test("publishes Markdown with selected and pasted images and opens its saved cop
     );
   });
   await expect(text).toHaveValue(/!\[red\.png\]\(mesh-image:[a-f0-9]{64}\)/);
+  const preview = dialog.getByRole("button", { name: "Preview", exact: true });
+  await preview.click();
+  await expect(
+    dialog.getByRole("heading", { name: "Image journal" }),
+  ).toBeVisible();
+  await expect(dialog.getByRole("img", { name: "red.png" })).toBeVisible();
+  await preview.click();
+  await expect(text).toHaveValue(/mesh-image:/);
   await dialog.getByRole("button", { name: "Publish", exact: true }).click();
   await dialog.getByRole("button", { name: /Image journal/ }).click();
   await expect(
@@ -170,10 +180,14 @@ test("publishes Markdown with selected and pasted images and opens its saved cop
       .toBeGreaterThan(0);
   }
   await dialog.getByRole("button", { name: "Back to posts" }).click();
+  await expect(
+    dialog.getByRole("button", { name: /Image journal/ }),
+  ).toBeFocused();
   await dialog.getByRole("button", { name: /Published by peer/ }).click();
   await dialog.getByRole("button", { name: "Save post", exact: true }).click();
   await expect(dialog.getByText("Post added to saved posts")).toBeVisible();
   await dialog.getByRole("button", { name: "Back to posts" }).click();
+  await dialog.locator("summary").click();
   await dialog
     .getByRole("button", { name: "Clear browsing cache", exact: true })
     .click();

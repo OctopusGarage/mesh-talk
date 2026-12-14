@@ -1,6 +1,15 @@
 import { useEffect, useRef, useState } from "react";
-import { Radio } from "lucide-react";
+import {
+  ArrowLeft,
+  Bookmark,
+  Globe2,
+  PenLine,
+  Radio,
+  RefreshCw,
+  SlidersHorizontal,
+} from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -274,377 +283,503 @@ function NearbyContents({ onRetry }: { onRetry: () => void }) {
   const packed =
     draft && packForumBody(draft.text, draft.markdown, draft.images);
   const byteCount = packed ? new TextEncoder().encode(packed.body).length : 0;
+  const scope = board?.scope ?? (board?.sharing ? "lan" : "off");
+  const scopeLabel = t(
+    scope === "all_eligible"
+      ? "nearby.scopeAll"
+      : scope === "lan"
+        ? "nearby.scopeLan"
+        : "nearby.scopeOff",
+  );
+  const screen = savedOpen
+    ? "saved"
+    : draft && (draft.revision === 0 || post)
+      ? "editor"
+      : selected && post
+        ? "reader"
+        : "board";
+  const panel = useRef<HTMLDivElement>(null);
+  const previousScreen = useRef(screen);
+  const returnTarget = useRef("compose");
+  useEffect(() => {
+    if (previousScreen.current === screen) return;
+    previousScreen.current = screen;
+    if (screen === "editor") return;
+    const target =
+      screen === "board"
+        ? panel.current?.querySelector<HTMLElement>(
+            `[data-forum-focus="${CSS.escape(returnTarget.current)}"]:not(:disabled)`,
+          )
+        : null;
+    (target ?? panel.current)?.focus();
+  }, [screen]);
   return (
     <DialogContent
       data-nearby-board=""
-      className="max-h-[85dvh] max-w-xl overflow-y-auto"
+      className="flex max-h-[min(88dvh,48rem)] max-w-xl flex-col gap-0 overflow-hidden p-0 [scrollbar-gutter:auto]"
     >
-      <DialogHeader>
-        <DialogTitle>{t("nearby.title")}</DialogTitle>
-        <DialogDescription>{t("nearby.audience")}</DialogDescription>
+      <DialogHeader className="shrink-0 border-b px-5 py-4 pr-12">
+        <DialogTitle className="flex items-center gap-2">
+          <Radio size={19} className="text-primary" />
+          {t(
+            savedOpen
+              ? "nearby.saved"
+              : draft
+                ? selected
+                  ? "nearby.edit"
+                  : "nearby.compose"
+                : "nearby.title",
+          )}
+        </DialogTitle>
+        <DialogDescription className="sr-only">
+          {t("nearby.audience")}
+        </DialogDescription>
       </DialogHeader>
-      {notice && <p role="status">{notice}</p>}
-      {error && (
-        <p role="alert" className="break-words text-sm text-destructive">
-          {error}
-        </p>
-      )}
-      {!board && (
-        <Button disabled={refreshing} onClick={onRetry}>
-          {t("nearby.refresh")}
-        </Button>
-      )}
-      {board && (
-        <>
-          <label className="flex items-center gap-2 text-sm font-medium">
-            {t("nearby.scope")}
-            <select
-              disabled={busy}
-              value={board.scope ?? (board.sharing ? "lan" : "off")}
-              onChange={(e) => {
-                const scope = e.target.value as "off" | "lan" | "all_eligible";
-                void act(async (c) => {
-                  await c.api.scope(scope);
-                  if (c.current()) await c.snapshot();
-                });
-              }}
-            >
-              <option value="off">{t("nearby.scopeOff")}</option>
-              <option value="lan">{t("nearby.scopeLan")}</option>
-              <option value="all_eligible">{t("nearby.scopeAll")}</option>
-            </select>
-          </label>
-          {savedOpen && view.current ? (
-            <NearbySavedPanel
-              api={view.current.api}
-              onClose={() => setSavedOpen(false)}
-            />
-          ) : draft !== null && (draft.revision === 0 || post) ? (
-            <form
-              className="grid gap-3"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (
-                  !preparing &&
-                  packed &&
-                  draft.text.trim() &&
-                  byteCount <= 8192
-                )
-                  void save(packed.body);
-              }}
-            >
-              <ForumEditor
-                api={view.current!.api}
-                draft={draft}
-                disabled={busy || preparing}
-                onChange={setDraft}
-                onBusy={setPreparing}
-                onError={setError}
+      <div
+        ref={panel}
+        tabIndex={-1}
+        key={screen}
+        className="grid min-h-0 gap-4 overflow-y-auto overscroll-contain p-4 outline-none sm:p-5"
+      >
+        {notice && (
+          <p role="status" className="rounded-md bg-muted px-3 py-2 text-sm">
+            {notice}
+          </p>
+        )}
+        {error && (
+          <p role="alert" className="break-words text-sm text-destructive">
+            {error}
+          </p>
+        )}
+        {!board && (
+          <Button disabled={refreshing} onClick={onRetry}>
+            {t("nearby.refresh")}
+          </Button>
+        )}
+        {board && (
+          <>
+            {savedOpen && view.current ? (
+              <NearbySavedPanel
+                api={view.current.api}
+                onClose={() => setSavedOpen(false)}
               />
-              <p className="text-xs text-muted-foreground">
-                {byteCount} / 8192 B
-              </p>
-              <div className="flex justify-end gap-2">
-                <Button
-                  type="button"
-                  variant="ghost"
+            ) : draft !== null && (draft.revision === 0 || post) ? (
+              <form
+                className="grid gap-3"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (
+                    !preparing &&
+                    packed &&
+                    draft.text.trim() &&
+                    byteCount <= 8192
+                  )
+                    void save(packed.body);
+                }}
+              >
+                <ForumEditor
+                  api={view.current!.api}
+                  draft={draft}
                   disabled={busy || preparing}
-                  onClick={() => setDraft(null)}
-                >
-                  {t("common.cancel")}
-                </Button>
-                <Button
-                  type="submit"
-                  disabled={
-                    busy || preparing || !draft.text.trim() || byteCount > 8192
-                  }
-                >
-                  {selected ? t("common.save") : t("nearby.publish")}
-                </Button>
-              </div>
-            </form>
-          ) : selected && post ? (
-            <>
-              <p dir="auto" className="break-all text-sm font-semibold">
-                {authorName(post)}
-              </p>
-              <ForumBody
-                body={selected.body}
-                images={selected.images}
-                markdown={selected.markdown}
-              />
-              {selected.revision !== post.revision && (
-                <p role="status" className="text-sm text-muted-foreground">
-                  {t("nearby.stale")}
+                  onChange={setDraft}
+                  onBusy={setPreparing}
+                  onError={setError}
+                />
+                <p className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Globe2 size={14} />
+                    {scopeLabel}
+                  </span>
+                  <span
+                    className={
+                      byteCount > 8192 ? "text-destructive" : undefined
+                    }
+                  >
+                    {byteCount} / 8192 B
+                  </span>
                 </p>
-              )}
-              <div className="flex flex-wrap gap-2">
+                <div className="flex justify-end gap-2">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    disabled={busy || preparing}
+                    onClick={() => setDraft(null)}
+                  >
+                    {t("common.cancel")}
+                  </Button>
+                  <Button
+                    type="submit"
+                    disabled={
+                      busy ||
+                      preparing ||
+                      !draft.text.trim() ||
+                      byteCount > 8192
+                    }
+                  >
+                    {selected ? t("common.save") : t("nearby.publish")}
+                  </Button>
+                </div>
+              </form>
+            ) : selected && post ? (
+              <>
                 <Button
                   disabled={busy}
                   variant="ghost"
+                  className="justify-self-start"
                   onClick={() => {
                     setSelected(null);
                     setWithdraw(false);
                   }}
                 >
+                  <ArrowLeft size={16} />
                   {t("nearby.back")}
                 </Button>
-                <Button
-                  variant="outline"
-                  disabled={busy}
-                  onClick={() =>
-                    void act(async (c) => {
-                      await c.api.bookmark(post.device, post.id);
-                      if (c.current()) setNotice(t("nearby.bookmarked"));
-                    })
-                  }
+                <p
+                  dir="auto"
+                  className="flex items-center gap-2 break-all text-sm font-semibold"
                 >
-                  {t("nearby.bookmark")}
-                </Button>
-                {post.owned && view.current && (
-                  <NearbyConflictEditor
-                    api={view.current.api}
-                    id={post.id}
-                    onResolved={() => {
-                      setSelected(null);
-                      void view.current?.snapshot();
-                    }}
-                  />
-                )}
-                {post.owned &&
-                  (withdraw ? (
-                    <>
-                      <Button
-                        variant="ghost"
-                        disabled={busy}
-                        onClick={() => setWithdraw(false)}
-                      >
-                        {t("common.cancel")}
-                      </Button>
-                      <Button
-                        variant="destructive"
-                        disabled={busy}
-                        onClick={() => void save(null)}
-                      >
-                        {t("nearby.confirm")}
-                      </Button>
-                    </>
-                  ) : (
-                    <>
-                      <Button
-                        variant="outline"
-                        disabled={busy}
-                        onClick={() =>
-                          setDraft({
-                            ...unpackForumBody(
-                              selected.body,
-                              selected.images,
-                              selected.markdown,
-                            ),
-                            id: selected.post.id,
-                            revision: selected.revision,
-                          })
-                        }
-                      >
-                        {t("nearby.edit")}
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        disabled={busy}
-                        onClick={() => setWithdraw(true)}
-                      >
-                        {t("nearby.withdraw")}
-                      </Button>
-                    </>
-                  ))}
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  disabled={busy}
-                  onClick={() =>
-                    setDraft({
-                      text: "",
-                      markdown: true,
-                      images: [],
-                      id: crypto.randomUUID().replace(/-/g, ""),
-                      revision: 0,
-                    })
-                  }
-                >
-                  {t("nearby.compose")}
-                </Button>
-                <Button
-                  variant="outline"
-                  disabled={refreshing || busy}
-                  onClick={() => {
-                    setError("");
-                    void view.current?.refresh(true);
-                  }}
-                >
-                  {t("nearby.refresh")}
-                </Button>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  variant="outline"
-                  disabled={busy}
-                  onClick={() => {
-                    setNotice("");
-                    setSavedOpen(true);
-                  }}
-                >
-                  {t("nearby.saved")}
-                </Button>
-                <Button
-                  variant="ghost"
-                  disabled={busy || refreshing}
-                  onClick={() => {
-                    if (!clearConfirm) {
-                      void act(async (c) => {
-                        const bytes = await c.api.cacheBytes();
-                        if (c.current()) setCacheBytes(bytes);
-                      });
-                      return;
-                    }
-                    void act(async (c) => {
-                      await c.api.clearCache();
-                      if (c.current()) {
-                        setCacheBytes(null);
-                        await c.snapshot(0);
-                      }
-                    });
-                  }}
-                >
-                  {t(clearConfirm ? "nearby.clearConfirm" : "nearby.clear")}
-                </Button>
-                {typeof cacheBytes === "number" && (
-                  <span className="self-center text-sm text-muted-foreground">
-                    {new Intl.NumberFormat(undefined, {
-                      style: "unit",
-                      unit: "byte",
-                      unitDisplay: "short",
-                    }).format(cacheBytes)}
-                  </span>
-                )}
-                {clearConfirm && (
-                  <Button variant="ghost" onClick={() => setCacheBytes(null)}>
-                    {t("common.cancel")}
-                  </Button>
-                )}
-              </div>
-              {!board.posts.length && !board.more && (
-                <p className="py-4 text-sm text-muted-foreground">
-                  {t("nearby.empty")}
+                  <Avatar id={post.author} name={authorName(post)} size={28} />
+                  {authorName(post)}
                 </p>
-              )}
-              <ul className="divide-y">
-                {board.posts.map((p) => (
-                  <li
-                    key={p.author + ":" + p.id}
-                    className="flex items-center gap-2"
-                  >
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void openPost(p)}
-                      className="grid w-full gap-1 rounded-sm px-2 py-3 text-left hover:bg-accent"
-                    >
-                      <strong
-                        dir="auto"
-                        title={p.author}
-                        className="truncate text-sm"
-                      >
-                        {authorName(p)}
-                      </strong>
-                      <span dir="auto" className="line-clamp-2 break-words">
-                        {p.preview}
-                      </span>
-                      <span className="text-xs text-muted-foreground">
-                        {p.owned
-                          ? t("nearby.own")
-                          : p.cached
-                            ? t("nearby.cached")
-                            : t("nearby.index")}
-                      </span>
-                    </button>
-                    {!p.owned && !p.cached && (
-                      <Button
-                        variant="outline"
-                        disabled={busy}
-                        onClick={() =>
-                          void act(async (c) => {
-                            await c.api.bookmark(p.device, p.id);
-                            if (c.current()) setNotice(t("nearby.bookmarked"));
-                          })
-                        }
-                      >
-                        {t("nearby.bookmark")}
-                      </Button>
-                    )}
-                  </li>
-                ))}
-              </ul>
-              {(offset > 0 || board.more) && (
-                <div className="flex gap-2">
-                  {offset > 0 && (
-                    <Button
-                      variant="outline"
-                      disabled={busy || refreshing}
-                      onClick={() =>
-                        void act(async (c) => {
-                          await c.snapshot(Math.max(0, offset - PAGE_SIZE));
-                        })
-                      }
-                    >
-                      {t("nearby.previous")}
-                    </Button>
-                  )}
-                  {board.more && (
-                    <Button
-                      variant="outline"
-                      disabled={busy || refreshing}
-                      onClick={() =>
-                        void act(async (c) => {
-                          await c.snapshot(offset + PAGE_SIZE);
-                        })
-                      }
-                    >
-                      {t("nearby.next")}
-                    </Button>
-                  )}
-                </div>
-              )}
-              {Object.entries(pages)
-                .filter(([, cursor]) => cursor != null)
-                .map(([device, before]) => (
+                <ForumBody
+                  body={selected.body}
+                  images={selected.images}
+                  markdown={selected.markdown}
+                />
+                {selected.revision !== post.revision && (
+                  <p role="status" className="text-sm text-muted-foreground">
+                    {t("nearby.stale")}
+                  </p>
+                )}
+                <div className="flex flex-wrap gap-2">
                   <Button
-                    key={device}
                     variant="outline"
-                    disabled={busy || refreshing}
+                    disabled={busy}
                     onClick={() =>
-                      void act(async (context) => {
-                        await context.page(device, before!);
-                        if (context.current()) await context.snapshot();
+                      void act(async (c) => {
+                        await c.api.bookmark(post.device, post.id);
+                        if (c.current()) setNotice(t("nearby.bookmarked"));
                       })
                     }
                   >
-                    {t("nearby.older", {
-                      author: (() => {
-                        const author = board.posts.find(
-                          (p) => p.device === device,
-                        );
-                        return author ? authorName(author) : shortId(device);
-                      })(),
-                    })}
+                    {t("nearby.bookmark")}
                   </Button>
-                ))}
-            </>
-          )}
-        </>
-      )}
+                  {post.owned && view.current && (
+                    <NearbyConflictEditor
+                      api={view.current.api}
+                      id={post.id}
+                      onResolved={() => {
+                        setSelected(null);
+                        void view.current?.snapshot();
+                      }}
+                    />
+                  )}
+                  {post.owned &&
+                    (withdraw ? (
+                      <>
+                        <Button
+                          variant="ghost"
+                          disabled={busy}
+                          onClick={() => setWithdraw(false)}
+                        >
+                          {t("common.cancel")}
+                        </Button>
+                        <Button
+                          variant="destructive"
+                          disabled={busy}
+                          onClick={() => void save(null)}
+                        >
+                          {t("nearby.confirm")}
+                        </Button>
+                      </>
+                    ) : (
+                      <>
+                        <Button
+                          variant="outline"
+                          disabled={busy}
+                          onClick={() =>
+                            setDraft({
+                              ...unpackForumBody(
+                                selected.body,
+                                selected.images,
+                                selected.markdown,
+                              ),
+                              id: selected.post.id,
+                              revision: selected.revision,
+                            })
+                          }
+                        >
+                          {t("nearby.edit")}
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          disabled={busy}
+                          onClick={() => setWithdraw(true)}
+                        >
+                          {t("nearby.withdraw")}
+                        </Button>
+                      </>
+                    ))}
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    data-forum-focus="compose"
+                    onFocus={() => {
+                      returnTarget.current = "compose";
+                    }}
+                    disabled={busy}
+                    onClick={() =>
+                      setDraft({
+                        text: "",
+                        markdown: true,
+                        images: [],
+                        id: crypto.randomUUID().replace(/-/g, ""),
+                        revision: 0,
+                      })
+                    }
+                  >
+                    <PenLine size={16} />
+                    {t("nearby.compose")}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    title={t("nearby.refresh")}
+                    size="icon"
+                    disabled={refreshing || busy}
+                    onClick={() => {
+                      setError("");
+                      void view.current?.refresh(true);
+                    }}
+                  >
+                    <RefreshCw size={16} />
+                    <span className="sr-only">{t("nearby.refresh")}</span>
+                  </Button>
+
+                  <Button
+                    data-forum-focus="saved"
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() => {
+                      setNotice("");
+                      returnTarget.current = "saved";
+                      setSavedOpen(true);
+                    }}
+                  >
+                    <Bookmark size={16} />
+                    {t("nearby.saved")}
+                  </Button>
+                  <details className="group w-full rounded-lg border bg-muted/20">
+                    <summary className="flex cursor-pointer list-none items-center gap-2 rounded-lg px-3 py-2 text-sm text-muted-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring">
+                      <Globe2 size={15} />
+                      <span className="min-w-0 flex-1">{scopeLabel}</span>
+                      <SlidersHorizontal size={15} />
+                      <span className="sr-only">{t("nearby.scope")}</span>
+                    </summary>
+                    <div className="grid gap-3 border-t p-3">
+                      <label className="grid gap-1.5 text-sm font-medium">
+                        {t("nearby.scope")}
+                        <select
+                          className="w-full rounded-md border bg-background px-3 py-2 text-foreground"
+                          disabled={busy}
+                          value={scope}
+                          onChange={(e) => {
+                            const scope = e.target.value as
+                              "off" | "lan" | "all_eligible";
+                            void act(async (c) => {
+                              await c.api.scope(scope);
+                              if (c.current()) await c.snapshot();
+                            });
+                          }}
+                        >
+                          <option value="off">{t("nearby.scopeOff")}</option>
+                          <option value="lan">{t("nearby.scopeLan")}</option>
+                          <option value="all_eligible">
+                            {t("nearby.scopeAll")}
+                          </option>
+                        </select>
+                      </label>
+                      <p className="text-xs leading-5 text-muted-foreground">
+                        {t("nearby.audience")}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {" "}
+                        <Button
+                          variant="ghost"
+                          disabled={busy || refreshing}
+                          onClick={() => {
+                            if (!clearConfirm) {
+                              void act(async (c) => {
+                                const bytes = await c.api.cacheBytes();
+                                if (c.current()) setCacheBytes(bytes);
+                              });
+                              return;
+                            }
+                            void act(async (c) => {
+                              await c.api.clearCache();
+                              if (c.current()) {
+                                setCacheBytes(null);
+                                await c.snapshot(0);
+                              }
+                            });
+                          }}
+                        >
+                          {t(
+                            clearConfirm
+                              ? "nearby.clearConfirm"
+                              : "nearby.clear",
+                          )}
+                        </Button>
+                        {typeof cacheBytes === "number" && (
+                          <span className="self-center text-sm text-muted-foreground">
+                            {new Intl.NumberFormat(undefined, {
+                              style: "unit",
+                              unit: "byte",
+                              unitDisplay: "short",
+                            }).format(cacheBytes)}
+                          </span>
+                        )}
+                        {clearConfirm && (
+                          <Button
+                            variant="ghost"
+                            onClick={() => setCacheBytes(null)}
+                          >
+                            {t("common.cancel")}
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  </details>
+                </div>{" "}
+                {!board.posts.length && !board.more && (
+                  <p className="grid justify-items-center gap-3 py-10 text-center text-sm text-muted-foreground">
+                    <Radio
+                      aria-hidden="true"
+                      size={28}
+                      className="text-muted-foreground"
+                    />
+                    {t("nearby.empty")}
+                  </p>
+                )}
+                <ul className="divide-y">
+                  {board.posts.map((p) => (
+                    <li
+                      key={p.author + ":" + p.id}
+                      className="flex items-center gap-2"
+                    >
+                      <button
+                        type="button"
+                        disabled={busy}
+                        data-forum-focus={p.author + ":" + p.id}
+                        onClick={() => {
+                          returnTarget.current = p.author + ":" + p.id;
+                          void openPost(p);
+                        }}
+                        className="flex min-w-0 flex-1 items-start gap-3 rounded-md px-2 py-3 text-left hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <Avatar id={p.author} name={authorName(p)} size={32} />
+                        <span className="grid min-w-0 gap-1">
+                          <strong
+                            dir="auto"
+                            title={p.author}
+                            className="truncate text-xs font-medium text-muted-foreground"
+                          >
+                            {authorName(p)}
+                          </strong>
+                          <span
+                            dir="auto"
+                            className="line-clamp-2 break-words text-sm font-semibold leading-5"
+                          >
+                            {p.preview}
+                          </span>
+                          <span className="text-xs text-muted-foreground">
+                            {p.owned
+                              ? t("nearby.own")
+                              : p.cached
+                                ? t("nearby.cached")
+                                : t("nearby.index")}
+                          </span>
+                        </span>
+                      </button>
+                      {!p.owned && !p.cached && (
+                        <Button
+                          variant="outline"
+                          disabled={busy}
+                          onClick={() =>
+                            void act(async (c) => {
+                              await c.api.bookmark(p.device, p.id);
+                              if (c.current())
+                                setNotice(t("nearby.bookmarked"));
+                            })
+                          }
+                        >
+                          {t("nearby.bookmark")}
+                        </Button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+                {(offset > 0 || board.more) && (
+                  <div className="flex gap-2">
+                    {offset > 0 && (
+                      <Button
+                        variant="outline"
+                        disabled={busy || refreshing}
+                        onClick={() =>
+                          void act(async (c) => {
+                            await c.snapshot(Math.max(0, offset - PAGE_SIZE));
+                          })
+                        }
+                      >
+                        {t("nearby.previous")}
+                      </Button>
+                    )}
+                    {board.more && (
+                      <Button
+                        variant="outline"
+                        disabled={busy || refreshing}
+                        onClick={() =>
+                          void act(async (c) => {
+                            await c.snapshot(offset + PAGE_SIZE);
+                          })
+                        }
+                      >
+                        {t("nearby.next")}
+                      </Button>
+                    )}
+                  </div>
+                )}
+                {Object.entries(pages)
+                  .filter(([, cursor]) => cursor != null)
+                  .map(([device, before]) => (
+                    <Button
+                      key={device}
+                      variant="outline"
+                      disabled={busy || refreshing}
+                      onClick={() =>
+                        void act(async (context) => {
+                          await context.page(device, before!);
+                          if (context.current()) await context.snapshot();
+                        })
+                      }
+                    >
+                      {t("nearby.older", {
+                        author: (() => {
+                          const author = board.posts.find(
+                            (p) => p.device === device,
+                          );
+                          return author ? authorName(author) : shortId(device);
+                        })(),
+                      })}
+                    </Button>
+                  ))}
+              </>
+            )}
+          </>
+        )}
+      </div>
     </DialogContent>
   );
 }

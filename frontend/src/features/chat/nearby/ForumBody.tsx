@@ -142,7 +142,7 @@ export function ForumBody({
   return (
     <div
       dir="auto"
-      className="grid min-w-0 gap-1 whitespace-pre-wrap break-words"
+      className="grid min-w-0 gap-1.5 whitespace-pre-wrap break-words text-sm leading-6 [&_h2]:text-xl [&_h2]:leading-7 [&_h3]:text-lg"
     >
       {nodes}
     </div>

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { NearbyFavorite, nearbyApi } from "@/lib/api/nearby";
+import { ArrowLeft, Bookmark } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { errorMessage } from "@/lib/error";
 import { ForumBody } from "./ForumBody";
@@ -70,17 +71,19 @@ export function NearbySavedPanel({
           : "nearby.cached";
   return (
     <section className="grid gap-3">
-      <h3>{t("nearby.saved")}</h3>
       <Button
-        variant="outline"
+        variant="ghost"
+        className="justify-self-start"
+        disabled={busy}
         onClick={selected ? () => select(null) : onClose}
       >
-        {t("nearby.back")}
+        <ArrowLeft size={16} />
+        {t(selected ? "nearby.saved" : "nearby.back")}
       </Button>
       {error && <p role="alert">{error}</p>}
       {selected ? (
         <>
-          <p>{t(status(selected))}</p>
+          <p className="text-xs text-muted-foreground">{t(status(selected))}</p>
           {selected.body != null && (
             <ForumBody
               body={selected.body}
@@ -91,6 +94,7 @@ export function NearbySavedPanel({
           <label className="grid gap-1">
             {t("nearby.note")}
             <textarea
+              className="rounded-md border bg-background p-2 text-sm"
               value={note}
               maxLength={1000}
               onChange={(e) => setNote(e.target.value)}
@@ -126,16 +130,23 @@ export function NearbySavedPanel({
         </>
       ) : (
         <>
-          {!items.length && <p>{t("nearby.emptySaved")}</p>}
+          {!items.length && (
+            <p className="grid justify-items-center gap-3 py-10 text-sm text-muted-foreground">
+              <Bookmark size={26} />
+              {t("nearby.emptySaved")}
+            </p>
+          )}
           {items.map((item) => (
             <button
-              className="grid gap-1 text-left"
+              className="grid min-w-0 gap-1 rounded-md border-b px-2 py-3 text-left hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
               key={item.post.author + item.post.id}
               disabled={busy}
               onClick={() => void action(item, false)}
             >
-              <strong>{item.post.preview || item.post.author}</strong>
-              <small>{t(status(item))}</small>
+              <strong className="line-clamp-2 break-words text-sm">
+                {item.post.preview || item.post.author}
+              </strong>
+              <small className="text-muted-foreground">{t(status(item))}</small>
             </button>
           ))}
           {offset > 0 && (

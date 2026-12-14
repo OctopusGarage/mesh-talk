@@ -20,7 +20,7 @@
     "withdraw": "Withdraw",
     "compose": "Write a post",
     "empty": "No nearby posts yet.",
-    "own": "From this device",
+    "own": "Your post",
     "cached": "Saved for offline reading",
     "index": "Author must be reachable to read",
     "older": "Older posts from {{author}}",

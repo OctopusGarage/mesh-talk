@@ -20,7 +20,7 @@
     "withdraw": "撤回",
     "compose": "写帖子",
     "empty": "附近暂无帖子。",
-    "own": "来自本机",
+    "own": "我的帖子",
     "cached": "已保存，可离线阅读",
     "index": "作者在线时可阅读",
     "older": "{{author}} 的更早帖子",

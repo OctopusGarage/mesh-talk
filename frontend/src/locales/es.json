@@ -20,7 +20,7 @@
     "withdraw": "Retirar",
     "compose": "Escribir una publicación",
     "empty": "Aún no hay publicaciones cercanas.",
-    "own": "De este dispositivo",
+    "own": "Tu publicación",
     "cached": "Guardada para leer sin conexión",
     "index": "Para leerla es necesario conectarse con el autor",
     "older": "Publicaciones anteriores de {{author}}",
