@@ -15,9 +15,6 @@
 }
 @end
 
-static void unexpectedSubmit(void *context, const char *value) {
-  NSCAssert(NO, @"device result must await Send");
-}
 static void check(NSString *language, BOOL narrow, BOOL dark, BOOL protected) {
   NSData *json =
       [NSData dataWithContentsOfFile:
@@ -32,7 +29,6 @@ static void check(NSString *language, BOOL narrow, BOOL dark, BOOL protected) {
     labels[@"options"] = labels[@"photoFormat"];
     labels[@"compatible"] = labels[@"convertPhoto"];
   }
-  labels[@"camera"] = locale[@"cameraCapture"][@"picker"][@"devicePhoto"];
   labels[@"cancel"] = locale[@"common"][@"cancel"];
   labels[@"send"] = locale[@"composer"][@"send"];
   MTFixturePicker *picker = [MTFixturePicker new];
@@ -57,20 +53,14 @@ static void check(NSString *language, BOOL narrow, BOOL dark, BOOL protected) {
   NSCAssert(!picker.send.enabled && picker.localButton.enabled &&
                 (protected == (picker.filter == nil)),
             @"wrong initial state");
-  NSCAssert(!picker.service.hidden &&
-                !NSIntersectsRect(picker.send.frame, picker.service.frame) &&
-                [picker.service.toolTip isEqual:labels[@"camera"]],
-            @"device photo action");
-  NSCAssert(picker.service &&
-                [picker.service
-                    validRequestorForSendType:nil
-                                   returnType:NSPasteboardTypePNG] ==
-                    picker.service,
-            @"image service");
-  NSPasteboard *empty = [NSPasteboard pasteboardWithUniqueName];
-  NSCAssert(![picker.service readSelectionFromPasteboard:empty],
-            @"reject empty service result");
-  [empty releaseGlobally];
+  NSButton *lastSource = picker.libraryButton ?: picker.localButton;
+  NSCAssert(
+      NSMaxX(lastSource.frame) < NSMinX(picker.cancelButton.frame) &&
+          NSMaxX(picker.cancelButton.frame) < NSMinX(picker.send.frame) &&
+          fabs(NSMidY(lastSource.frame) - NSMidY(picker.send.frame)) <= 1 &&
+          (!picker.libraryButton || NSMaxX(picker.localButton.frame) <
+                                        NSMinX(picker.libraryButton.frame)),
+      @"source and confirmation buttons must be aligned and separate");
   // A nil operation queue prevents any system thumbnail request.
   NSMutableArray *assets = [NSMutableArray array];
   for (int i = 0; i < 48; ++i) {
@@ -130,9 +120,11 @@ static void check(NSString *language, BOOL narrow, BOOL dark, BOOL protected) {
   [picker selectTile:tiles[3]];
   [picker selectTile:tiles[1]];
   NSCAssert(tiles[1].ordinal == (protected ? 1 : 2) && picker.send.enabled &&
-                picker.localButton.hidden && picker.service.hidden,
+                picker.localButton.hidden &&
+                (!picker.libraryButton || picker.libraryButton.hidden),
             @"selection order");
-  NSCAssert(!NSIntersectsRect(picker.send.frame, picker.libraryButton.frame),
+  NSCAssert(NSMaxX(picker.strip.frame) < NSMinX(picker.cancelButton.frame) &&
+                NSMaxX(picker.cancelButton.frame) < NSMinX(picker.send.frame),
             @"button collision");
   NSCAssert(!NSIntersectsRect(picker.status.frame, picker.filter.frame),
             @"header collision");
@@ -244,16 +236,6 @@ static void check(NSString *language, BOOL narrow, BOOL dark, BOOL protected) {
   NSCAssert(!picker.send.enabled && !picker.localButton.hidden &&
                 picker.strip.hidden,
             @"deselect");
-  MTPhotoServiceButton *service = picker.service;
-  NSPasteboard *board = [NSPasteboard pasteboardWithUniqueName];
-  [board setData:original.TIFFRepresentation forType:NSPasteboardTypeTIFF];
-  picker.reply = unexpectedSubmit;
-  NSCAssert([service readSelectionFromPasteboard:board] && picker.devicePhoto &&
-                picker.send.action == @selector(confirmDevicePhoto:),
-            @"review imported image before send");
-  NSCAssert(![service readSelectionFromPasteboard:board],
-            @"retired service cannot replace the review");
-  [board releaseGlobally];
   [picker retireGrid];
   NSCAssert(!picker.assets && !picker.scroll && !picker.selection,
             @"retired grid");

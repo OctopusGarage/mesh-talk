@@ -174,13 +174,16 @@ Press **Escape** or use the close button to return to the conversation.
 
 ## Choose photos and videos on Mac
 
-Select **Choose photos and videos** from the camera menu or the camera preview. On macOS 11 and later, grant Photos access to see up to 48
+Select **Choose photos and videos** from the camera menu or the camera preview
+to open the system file dialog. It filters for supported media and does not
+request access to Photos. To send a picture or video stored only on your
+iPhone or iPad, AirDrop it to your Mac first. No iCloud Photos sync is required.
+
+To browse recent captures on macOS 11 or later, select **Photo Library…**
+from the camera menu. Grant access to the Mac Photos library to see up to 48
 recent items per filter, newest capture first. Select photos and videos in
 the order you want to send them. Numbers on the tiles show that order.
 Click a thumbnail below to remove it, or **Send** to confirm.
-
-Recents shows the Mac Photos library. To import an item stored only on your
-iPhone, AirDrop it to your Mac and choose **Files…**. No iCloud Photos sync is required.
 
 With nothing selected, use **Photo Library…** on macOS 13 or later to browse
 older items, download cloud-only previews or choose individual items without
@@ -197,10 +200,6 @@ Mac Photos selection.
 Choose up to 24 files totaling 2 GiB or up to 12
 selections with motion enabled. Protected messages accept one image up to
 16 MiB. Only selected copies are staged for sending and retry.
-
-For a new still, the small camera in the Mac picker opens the system
-device import menu where available. Take the photo on your iPhone or iPad,
-then review it on the Mac and choose **Send** or cancel.
 
 ## Take a photo
 

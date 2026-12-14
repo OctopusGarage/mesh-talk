@@ -2122,7 +2122,6 @@
     "picker": {
       "library": "사진 보관함…",
       "local": "파일…",
-      "devicePhoto": "iPhone 또는 iPad로 사진 찍기",
       "photoFormat": "사진 형식",
       "convertPhoto": "HEIC를 JPEG로 변환",
       "compatible": "HEIC를 JPEG로, 동영상을 MP4로 변환",

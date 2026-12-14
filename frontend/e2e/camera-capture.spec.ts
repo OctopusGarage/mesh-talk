@@ -176,7 +176,7 @@ test("record with sound, replay, retake and send only the confirmed clip", async
   await expect(page.getByTestId("composer-pending-video")).toHaveCount(0);
 });
 
-test("Mac media menu offers only selection and capture, with no camera on picker cancellation", async ({
+test("Mac opens local media files by default and Photos only on explicit selection", async ({
   page,
 }, testInfo) => {
   await page.addInitScript(() => {
@@ -206,6 +206,10 @@ test("Mac media menu offers only selection and capture, with no camera on picker
     ).__TAURI_INTERNALS__;
     const original = ipc.invoke.bind(ipc);
     ipc.invoke = async (cmd, args, options) => {
+      if (cmd === "plugin:dialog|open") {
+        document.documentElement.dataset.localPicker = "true";
+        return null;
+      }
       if (cmd === "pick_mac_media") {
         document.documentElement.dataset.picker = JSON.stringify(
           Object.keys(args as object).sort(),
@@ -220,10 +224,17 @@ test("Mac media menu offers only selection and capture, with no camera on picker
   const menu = page
     .locator("[data-composer-popover]")
     .filter({ has: page.getByTestId("composer-camera") });
-  await expect(menu.getByRole("button")).toHaveCount(2);
+  await expect(menu.getByRole("button")).toHaveCount(3);
   await expect(page.getByTestId("composer-image")).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("media-menu.png") });
   await page.getByTestId("composer-image").click();
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-local-picker",
+    "true",
+  );
+  await expect(page.locator("html")).not.toHaveAttribute("data-picker", /.+/);
+  await revealComposerCamera(page);
+  await page.getByTestId("composer-photo-library").click();
   await expect(page.locator("html")).toHaveAttribute(
     "data-picker",
     JSON.stringify(["id", "imagesOnly", "labels", "owner"]),

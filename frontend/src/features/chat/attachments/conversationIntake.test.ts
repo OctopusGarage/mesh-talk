@@ -1897,10 +1897,37 @@ function macPicker(result: Promise<string[] | null>) {
   );
 }
 
+it("opens filtered local files by default on Mac without consulting Photos", async () => {
+  macPicker(Promise.resolve([]));
+  native.open
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce("/native/movie.mov");
+  await act(async () => {
+    await composer.onImage!();
+  });
+  expect(useChat.getState().sendFile).not.toHaveBeenCalled();
+  await act(async () => {
+    await composer.onImage!();
+  });
+  expect(native.open).toHaveBeenCalledTimes(2);
+  expect(native.open.mock.calls[0][0].filters[0].extensions).toEqual(
+    expect.arrayContaining(["png", "mov"]),
+  );
+  expect(native.invoke).not.toHaveBeenCalledWith(
+    "pick_mac_media",
+    expect.anything(),
+  );
+  expect(useChat.getState().sendFile).toHaveBeenCalledWith(
+    "/native/movie.mov",
+    true,
+    null,
+  );
+});
+
 it("hands the Mac photo batch to the media pipeline in order without reopening Files", async () => {
   macPicker(Promise.resolve(["/cache/a.heic", "/cache/b.mov"]));
   await act(async () => {
-    await composer.onImage!();
+    await composer.onPhotoLibrary!();
   });
   expect(native.invoke).toHaveBeenCalledWith(
     "pick_mac_media",
@@ -1909,10 +1936,11 @@ it("hands the Mac photo batch to the media pipeline in order without reopening F
   const labels = native.invoke.mock.calls.find(
     ([command]) => command === "pick_mac_media",
   )![1].labels;
-  expect(Object.keys(labels).length).toBeLessThanOrEqual(25);
+  expect(Object.keys(labels).length).toBeLessThanOrEqual(24);
   expect(labels.clearHint).toBe(i18n.t("cameraCapture.picker.clearHint"));
   expect(labels.recent).toBe(i18n.t("cameraCapture.picker.recent"));
-  expect(labels.camera).toBe(i18n.t("cameraCapture.picker.devicePhoto"));
+  expect(labels).not.toHaveProperty("devicePhoto");
+  expect(labels).not.toHaveProperty("camera");
   expect(labels).not.toHaveProperty("phone");
   expect(labels).not.toHaveProperty("connect");
   expect(native.open).not.toHaveBeenCalled();
@@ -1933,7 +1961,7 @@ it("retires the Mac media sheet and discards all late paths on conversation repl
   const pending = deferred<string[]>();
   macPicker(pending.promise);
   await act(async () => {
-    const choosing = composer.onImage!();
+    const choosing = composer.onPhotoLibrary!();
     useChat.setState({ active: { kind: "account", id: "bob", name: "Bob" } });
     pending.resolve([
       "/cache/pasted/media-session/a.jpg",
@@ -1958,7 +1986,7 @@ it("keeps handed-off paths and deletes refused and remaining imports", async () 
     .mockResolvedValueOnce(undefined)
     .mockRejectedValueOnce(new Error("refused"));
   await act(async () => {
-    await composer.onImage!();
+    await composer.onPhotoLibrary!();
   });
   expect(
     native.invoke.mock.calls
@@ -1969,13 +1997,13 @@ it("keeps handed-off paths and deletes refused and remaining imports", async () 
 it("distinguishes cancelling the picker from explicitly browsing local files", async () => {
   macPicker(Promise.resolve([]));
   await act(async () => {
-    await composer.onImage!();
+    await composer.onPhotoLibrary!();
   });
   expect(native.open).not.toHaveBeenCalled();
   macPicker(Promise.resolve(null));
   native.open.mockResolvedValueOnce("/local.png");
   await act(async () => {
-    await composer.onImage!();
+    await composer.onPhotoLibrary!();
   });
   expect(native.open).toHaveBeenCalledOnce();
   expect(useChat.getState().sendFile).toHaveBeenCalledWith(
@@ -1989,8 +2017,8 @@ it("admits one Mac picker at a time and allows a new attempt after import failur
   const pending = deferred<string[]>();
   macPicker(pending.promise);
   await act(async () => {
-    const choosing = composer.onImage!();
-    await composer.onImage!();
+    const choosing = composer.onPhotoLibrary!();
+    await composer.onPhotoLibrary!();
     pending.reject(new Error("disconnected"));
     await choosing;
   });
@@ -2002,7 +2030,7 @@ it("admits one Mac picker at a time and allows a new attempt after import failur
   );
   macPicker(Promise.resolve(["/cache/retry.jpg"]));
   await act(async () => {
-    await composer.onImage!();
+    await composer.onPhotoLibrary!();
   });
   expect(useChat.getState().sendFile).toHaveBeenCalledWith(
     "/cache/retry.jpg",
@@ -2014,7 +2042,7 @@ it("never opens a local picker for a retired Mac selection", async () => {
   const pending = deferred<null>();
   macPicker(pending.promise);
   await act(async () => {
-    const choosing = composer.onImage!();
+    const choosing = composer.onPhotoLibrary!();
     useChat.setState({ active: null });
     pending.resolve(null);
     await choosing;

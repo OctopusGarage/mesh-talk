@@ -6,10 +6,9 @@ verification when they affect future work.
 ## Acquire Mac chat media only on demand
 
 The [Mac media picker](help/topics/send-files.md#choose-photos-and-videos-on-mac)
-opens recent captures from the authorized Mac Photos library. Keep two chat
-actions for choosing media and opening a camera. The optional system
-photo service returns a user-confirmed still. Keep phone pairing and screen
-control out of the picker. No photo sync is required for local files.
+defaults to the filtered system file dialog. Only the separate **Photo Library…**
+action requests access to recent Mac Photos captures. Keep camera capture,
+phone pairing and screen control out of both selection paths. No photo sync is required for local files.
 Keep device discovery out of startup and idle. Sort by
 capture date for browsing and preserve click order for sending. Keep system
 selection and local files available without broad library access. A retired

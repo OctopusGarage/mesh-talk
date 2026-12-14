@@ -2122,7 +2122,6 @@
     "picker": {
       "library": "照片图库…",
       "local": "浏览文件…",
-      "devicePhoto": "用 iPhone 或 iPad 拍照",
       "photoFormat": "照片格式",
       "convertPhoto": "将 HEIC 转为 JPEG",
       "compatible": "将 HEIC 转为 JPEG，视频转为 MP4",

@@ -211,14 +211,14 @@ export function useAttachmentIntake(
     }
   }
   async function pick(
-    kind: "file" | "directory" | "media",
+    kind: "file" | "directory" | "media" | "library",
     transferMode?: AttachmentTransferMode,
   ) {
     const current = capture();
     const policy = { ...snapshot(), transferMode };
     if (!current()) return;
     try {
-      if (kind === "media" && isMacOverlay()) {
+      if (kind === "library" && isMacOverlay()) {
         const owner = useAuth.getState().user?.id;
         if (!owner || picker.current) return;
         const id = crypto.randomUUID();
@@ -228,7 +228,6 @@ export function useAttachmentIntake(
           const root = document.documentElement;
           const theme = getComputedStyle(root);
           paths = await chat.pickMacMedia(owner, id, !!policy.protection, {
-            camera: t("cameraCapture.picker.devicePhoto"),
             options: t(
               policy.protection
                 ? "cameraCapture.picker.photoFormat"
@@ -292,10 +291,11 @@ export function useAttachmentIntake(
         }
         if (!current()) return;
       }
+      const media = kind === "media" || kind === "library";
       const path = await openFileDialog({
         multiple: false,
         ...(kind === "directory" ? { directory: true } : {}),
-        ...(kind === "media"
+        ...(media
           ? {
               filters: [
                 {
@@ -309,7 +309,7 @@ export function useAttachmentIntake(
           : {}),
       });
       if (current() && typeof path === "string")
-        await handoff(path, kind === "media", current, policy);
+        await handoff(path, media, current, policy);
     } catch (error) {
       report(error, current);
     }
@@ -603,6 +603,7 @@ export function useAttachmentIntake(
     attachFile: (mode?: AttachmentTransferMode) => pick("file", mode),
     attachDirectory: (mode?: AttachmentTransferMode) => pick("directory", mode),
     pickMedia: () => pick("media"),
+    pickPhotoLibrary: () => pick("library"),
     pasteFiles,
     captureScreenshot,
     sendScreenshot,
