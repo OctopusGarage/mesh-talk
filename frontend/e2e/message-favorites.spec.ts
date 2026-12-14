@@ -283,6 +283,23 @@ async function retainedAttachmentState(page: Page) {
   });
 }
 
+test("storage distinguishes a retained copy from backup evidence and finds its favorite", async ({
+  page,
+}) => {
+  await enterChat(page, "tester", "/?data=favorites-attachment");
+  await page.getByTestId("open-message-favorites").click();
+  const dialog = page.getByTestId("message-favorites");
+  await dialog.getByRole("button", { name: "Favorite storage" }).click();
+  await expect(dialog).toContainText("Files retained 1 / 1");
+  await expect(dialog).toContainText("Backup unconfirmed");
+  await dialog.getByRole("button", { name: "Manage", exact: true }).click();
+  await expect(page.getByTestId("favorites-search")).toHaveValue(
+    "field-photo.png",
+  );
+  await page.getByTestId("favorite-item").click();
+  await expect(dialog).toContainText("Retained on this device");
+});
+
 test("retained attachments preview real bytes and save independently of source history", async ({
   page,
 }) => {

@@ -1,0 +1,78 @@
+{
+  "name": "mesh-talk-update-notes",
+  "version": 1,
+  "evaluator_prompt": "docs/evals/prompts/agent-contract-evaluator.md",
+  "cases": [
+    {
+      "id": "MT-UPDATE-NOTES-001",
+      "name": "Desktop release summary",
+      "subject_file": "src-tauri/src/updates/notes.rs",
+      "context_files": [
+        ".github/release-notes.md",
+        "src-tauri/src/updates.rs"
+      ],
+      "min_score": 0.9,
+      "scenario": "Review only the supplied sources for Desktop release summary. Review the copy and visible contracts, without assuming actual network, signing or visual results.",
+      "rubric": [
+        "The native update description selects the marked changes before applying its character budget.",
+        "Recognized release pages keep installer tables and commands out of the summary.",
+        "Wrapped list items are joined and budget truncation avoids partial bullets."
+      ]
+    },
+    {
+      "id": "MT-UPDATE-NOTES-002",
+      "name": "Compatibility and missing copy",
+      "subject_file": "src-tauri/src/updates/notes.rs",
+      "context_files": [
+        ".github/release-notes.md",
+        "frontend/src/features/chat/UpdatePanel.tsx"
+      ],
+      "min_score": 0.9,
+      "scenario": "Review only the supplied sources for Compatibility and missing copy. Review the copy and visible contracts, without assuming actual network, signing or visual results.",
+      "rubric": [
+        "Legacy templates with and without an installation prompt have explicit handling.",
+        "Empty or ambiguous marker pairs do not introduce borrowed changes or raw release-page instructions.",
+        "Users can still open the release when no notes are available on a newer version outside installation."
+      ]
+    },
+    {
+      "id": "MT-UPDATE-NOTES-003",
+      "name": "Readable update decisions",
+      "subject_file": "frontend/src/features/chat/UpdateNotes.tsx",
+      "context_files": [
+        "frontend/src/features/chat/UpdatePanel.tsx",
+        "frontend/src/features/chat/UpdatePanel.test.ts",
+        "frontend/e2e/update-flow.spec.ts"
+      ],
+      "min_score": 0.9,
+      "scenario": "Review only the supplied sources for Readable update decisions. Review the copy and visible contracts, without assuming actual network, signing or visual results.",
+      "rubric": [
+        "Compact presentation limits ordinary entries, keeps supplied upgrade notices and known issues visible, and omits empty groups.",
+        "Expansion and collapse use an accessible control, avoid new requests and reset for another candidate version.",
+        "Content is rendered as text without executing remote HTML or deriving download actions from it."
+      ]
+    },
+    {
+      "id": "MT-UPDATE-NOTES-004",
+      "name": "Cross-version editorial consistency",
+      "subject_file": "docs/evals/prompts/release-notes.md",
+      "context_files": [
+        ".github/release-notes.md",
+        "scripts/release/preview-notes.mjs",
+        "scripts/release/render-notes.mjs",
+        "src-tauri/src/updates/notes.rs",
+        "src-tauri/src/updates.rs",
+        "frontend/src/features/chat/UpdatePanel.tsx",
+        "frontend/src/features/chat/UpdateNotes.tsx",
+        "scripts/diagnostics/release-notes.test.mjs"
+      ],
+      "min_score": 0.9,
+      "scenario": "Review only the supplied sources for Cross-version editorial consistency. Review the copy and visible contracts, without assuming actual network, signing or visual results.",
+      "rubric": [
+        "A single reviewed version section drives both surfaces.",
+        "The current editorial checks enforce a character budget and consistent category order, and the panel recognizes those names.",
+        "Authors know how to prioritize first-screen bullets and keep risks visible."
+      ]
+    }
+  ]
+}

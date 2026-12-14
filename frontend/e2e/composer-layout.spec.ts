@@ -1,4 +1,8 @@
-import { revealComposerAttachments, waitForChatShell } from "./helpers/session";
+import {
+  revealComposerAttachments,
+  revealComposerCamera,
+  waitForChatShell,
+} from "./helpers/session";
 import { test, expect } from "./tauri-mock";
 
 // Less frequent composer actions are available from an explicit tools control.
@@ -26,8 +30,10 @@ test("composer reveals secondary actions on demand", async ({ page }) => {
 
   for (const id of [
     "composer-screenshot",
+    "composer-camera-menu",
     "composer-attachments",
     "composer-emoji",
+    "composer-voice",
     "composer-send",
   ]) {
     await expect(page.getByTestId(id)).toBeVisible();
@@ -37,6 +43,7 @@ test("composer reveals secondary actions on demand", async ({ page }) => {
   const inp = (await page.getByTestId("composer-input").boundingBox())!;
   for (const id of [
     "composer-screenshot",
+    "composer-camera-menu",
     "composer-attachments",
     "composer-emoji",
   ]) {
@@ -44,23 +51,64 @@ test("composer reveals secondary actions on demand", async ({ page }) => {
     expect(b.y + b.height).toBeLessThanOrEqual(inp.y + 2);
   }
 
-  const attachmentActions = [
-    "composer-attach",
-    "composer-attach-directory",
-    "composer-image",
-    "composer-camera",
-  ];
-  for (const id of attachmentActions)
-    await expect(page.getByTestId(id)).not.toBeVisible();
-  await revealComposerAttachments(page);
-  for (const id of attachmentActions)
-    await expect(page.getByTestId(id)).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(page.getByTestId("composer-attachments")).toHaveAttribute(
-    "aria-expanded",
-    "false",
-  );
-  await expect(page.getByTestId("composer-attachments")).toBeFocused();
+  const mic = (await page.getByTestId("composer-voice").boundingBox())!;
+  const send = (await page.getByTestId("composer-send").boundingBox())!;
+  expect(mic.y).toBe(send.y);
+  expect(mic.x + mic.width).toBeLessThanOrEqual(send.x);
+  for (const [trigger, reveal, actions] of [
+    [
+      "composer-attachments",
+      revealComposerAttachments,
+      ["composer-attach", "composer-attach-directory"],
+    ],
+    [
+      "composer-camera-menu",
+      revealComposerCamera,
+      ["composer-image", "composer-camera"],
+    ],
+  ] as const) {
+    for (const id of actions)
+      await expect(page.getByTestId(id)).not.toBeVisible();
+    await reveal(page);
+    for (const id of actions) await expect(page.getByTestId(id)).toBeVisible();
+    if (trigger === "composer-attachments") {
+      const encrypted = page.getByTestId("composer-mode-encrypted");
+      const plain = page.getByTestId("composer-mode-plain");
+      const rows = page.locator("label").filter({ has: encrypted.or(plain) });
+      await expect(encrypted).toBeChecked();
+      await expect(rows.first()).toContainText("Recommended");
+      await expect(rows.last()).toContainText("May be faster");
+      await expect(rows.last()).toContainText("Public data only");
+      await expect(rows.last().getByText("May be faster")).toHaveAttribute(
+        "title",
+        /loopback.+16 MiB.+64 MiB.+vary/,
+      );
+      await expect(rows.last().locator("svg.lucide-zap")).toBeVisible();
+      const expectFlatRows = async () => {
+        await expect(rows).toHaveCount(2);
+        for (const row of await rows.all()) {
+          await expect(row).toHaveCSS("box-shadow", "none");
+          await expect(row).toHaveCSS("outline-style", "none");
+          await expect(row).toHaveCSS("border-width", "0px");
+        }
+      };
+      await expectFlatRows();
+      await rows.last().click();
+      await expect(plain).toBeChecked();
+      await expectFlatRows();
+      await page.keyboard.press("ArrowUp");
+      await expect(encrypted).toBeChecked();
+      await expect(encrypted).toBeFocused();
+      await expect(encrypted).toHaveCSS("outline-style", "solid");
+      await expectFlatRows();
+    }
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId(trigger)).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    await expect(page.getByTestId(trigger)).toBeFocused();
+  }
 
   await page.getByTestId("composer-emoji").click();
   await page.getByTestId("composer-emoji-tab").focus();

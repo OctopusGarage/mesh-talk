@@ -2,7 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
-import { useVideoPoster } from "./mediaFile";
+import { cachedVideoPoster, useVideoPoster } from "./mediaFile";
 it("bounds failed video IDs and retries an evicted negative entry", async () => {
   (
     globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -33,6 +33,7 @@ it("bounds failed video IDs and retries an evicted negative entry", async () => 
         videos[videos.length - 1]!.dispatchEvent(new Event("error")),
       );
     }
+    expect(cachedVideoPoster("failed-64")).toBeUndefined();
     const count = videos.length;
     await act(async () =>
       root.render(createElement(Probe, { id: "failed-63" })),

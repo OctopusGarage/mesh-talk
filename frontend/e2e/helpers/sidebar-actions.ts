@@ -16,3 +16,10 @@ export async function openSidebarMenuAction(
   await expect(menu).toHaveAttribute("data-state", "open");
   await menu.getByTestId(id).click();
 }
+
+export async function expandOfflineContacts(page: Page) {
+  const toggle = page.getByTestId("offline-contacts-toggle");
+  if ((await toggle.getAttribute("aria-expanded")) !== "true")
+    await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+}

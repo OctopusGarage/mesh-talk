@@ -29,7 +29,7 @@ import {
   verifyLayout,
   archiveProfile,
   macDebugSymbolPaths,
-  macSymbolPairs,
+  generateMacSymbols,
   validateMacEnvironment,
   collectMacRemaining,
 } from "../ci/windows-coverage.mjs";
@@ -41,7 +41,8 @@ test("Windows execution partitions keep all eight native jobs directly required"
     "utf8",
   );
   assert.match(workflow, /name: Windows workspace tests .*\/8\)/u);
-  assert.match(workflow, /shard: \[1, 2, 3, 4, 5, 6, 7, 8\]/u);
+  const order = JSON.parse(workflow.match(/shard: (\[[0-9, ]+\])/u)[1]);
+  assert.deepEqual(order.sort((a, b) => a - b), windowsPartitions);
   assert.doesNotMatch(workflow, /\n  qualify:|\n  acceptance:/u);
 });
 
@@ -361,7 +362,7 @@ test("consumer identity rejects source, toolchain, lock, root, feature/profile a
     lockSha256: "x",
     runId: "123",
     runAttempt: "1",
-    buildArgs: ["--workspace", "--locked"],
+    buildArgs: archiveProfile().buildArgs,
     features: ["feature-a"],
   };
   verifyIdentity(original, structuredClone(original));
@@ -464,16 +465,35 @@ test("Windows cache compatibility overrides stay outside runtime execution", () 
   assert.doesNotMatch(runtime, /cargo test --workspace --doc --locked/u);
 });
 
-test("macOS remaining profile is explicit and leaves Windows defaults intact", () => {
-  assert.deepEqual(archiveProfile().buildArgs, ["--workspace", "--locked"]);
+test("workspace archives share a test-only core override and only macOS excludes Host", () => {
+  for (const name of ["windows", "linux-workspace"]) {
+    const profile = archiveProfile(name);
+    assert.equal(profile.instrumented, true);
+    assert.deepEqual(profile.buildArgs, [
+      "--workspace",
+      "--locked",
+      "--config",
+      "profile.test.package.mesh-talk-core.opt-level=0",
+    ]);
+    assert.throws(() => verifyIdentity(profile, {
+      ...profile, buildArgs: ["--workspace", "--locked"],
+    }), /identity/);
+  }
   const mac = archiveProfile("macos-remaining");
   assert.deepEqual(mac.buildArgs, [
     "--workspace",
     "--exclude",
     "mesh-talk",
     "--locked",
+    "--config",
+    "profile.test.package.mesh-talk-core.opt-level=0",
+    "--config",
+    "profile.test.package.mesh-talk-core.codegen-units=8",
   ]);
-  assert.deepEqual(mac.partitions, [1, 2, 3, 4, 5]);
+  assert.throws(() => verifyIdentity(mac, {
+    ...mac, buildArgs: mac.buildArgs.slice(0, -2),
+  }), /identity/);
+  assert.deepEqual(mac.partitions, [1, 2, 3, 4]);
   assert.equal(mac.testThreads, 4);
   assert.equal(mac.instrumented, false);
   assert.throws(() => archiveProfile("other"), /profile/);
@@ -593,7 +613,7 @@ test("pure Mac collector anchors producer authority and rejects missing, duplica
     return hash(text);
   };
   const macShards = archiveProfile("macos-remaining").partitions;
-  const tests = ["a", "b", "c", "d", "e"];
+  const tests = macShards.map(shard => `case_${shard}`);
   assert.equal(macShards.length, tests.length);
   const all = inventory(listing(tests, tests));
   const shards = macShards.map((_, index) =>
@@ -851,7 +871,7 @@ test("partial macOS reruns select only each shard's latest successful execution"
 test("macOS symbol generation bounds concurrency and preserves manifest order", async () => {
   let active = 0, peak = 0;
   const names = ["a", "b", "c", "d", "e"];
-  const result = await macSymbolPairs(names, async name => {
+  const result = await generateMacSymbols(names, async name => {
     peak = Math.max(peak, ++active);
     await new Promise(resolve => setImmediate(resolve));
     active--;
@@ -861,9 +881,23 @@ test("macOS symbol generation bounds concurrency and preserves manifest order", 
   assert.equal(active, 0);
   assert.deepEqual(result, names);
 });
+test("a free symbol worker starts the next binary while the first is busy", async () => {
+  const events = [];
+  const slow = Promise.withResolvers();
+  const result = generateMacSymbols(["slow", "fast", "next"], async name => {
+    if (name === "slow") await slow.promise;
+    events.push(name);
+    return name;
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  slow.resolve();
+  assert.deepEqual(events, ["fast", "next"]);
+  assert.deepEqual(await result, ["slow", "fast", "next"]);
+});
+
 test("a failed symbol job drains its sibling and stops admitting binaries", async () => {
   const events = [];
-  await assert.rejects(macSymbolPairs(["fail", "sibling", "later"], async name => {
+  await assert.rejects(generateMacSymbols(["fail", "sibling", "later"], async name => {
     events.push(name);
     if (name === "fail") throw new Error("symbol failure");
     await new Promise(resolve => setImmediate(resolve));

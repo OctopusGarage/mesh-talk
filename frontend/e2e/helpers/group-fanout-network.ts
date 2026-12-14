@@ -52,6 +52,7 @@ export class FanoutNetwork {
   handles = new Map<string, Binding>();
   offline = new Set<string>();
   observed = new Set<string>();
+  unsafeGrants = 0;
   memberRelayOpens = 0;
   peakGenerations = 0;
   measure = false;
@@ -69,6 +70,14 @@ export class FanoutNetwork {
   signal(from: string, target: string, data: string) {
     const packet = JSON.parse(data);
     if (packet.control?.op) this.observed.add(packet.control.op);
+    if (
+      packet.control?.op === "receive" &&
+      (packet.protocol !== "group-voice-3" ||
+        "secret" in packet.control ||
+        !/^[0-9a-f]{80}$/.test(packet.control.wrappedKey) ||
+        !/^04[0-9a-f]{128}$/.test(packet.control.senderKey))
+    )
+      this.unsafeGrants++;
     if (
       this.impairedListener?.receiver === from &&
       this.impairedListener.publisher === target &&

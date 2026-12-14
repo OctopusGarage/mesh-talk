@@ -15,6 +15,16 @@ use crate::{commands::CommandError, runtime_admission::RuntimeAdmission};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
 
+/// Account-local permission on this installation. Excluded from portable preferences.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VoiceRelay {
+    #[default]
+    Off,
+    Auto,
+    Always,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PrivacyLevel {
@@ -95,6 +105,12 @@ pub struct AppSettings {
     /// is exactly the off-by-default we want, and keeps older `settings.json` forward-compat.
     #[serde(default)]
     pub calls_enabled: bool,
+    #[serde(default)]
+    pub voice_relay: VoiceRelay,
+    #[serde(default)]
+    pub assistance: mesh_talk_core::node::NetworkAssistance,
+    #[serde(default)]
+    pub peer_mailbox: mesh_talk_core::node::PeerMailboxPolicy,
     /// Whether this account uses discovered post-office relays. Defaults on for existing users.
     #[serde(default = "default_true")]
     pub post_office_enabled: bool,
@@ -166,6 +182,9 @@ impl Default for AppSettings {
             last_user: None,
             retention_days: 0,
             calls_enabled: false,
+            voice_relay: VoiceRelay::Off,
+            assistance: Default::default(),
+            peer_mailbox: Default::default(),
             post_office_enabled: true,
             post_office_send_enabled: true,
             post_office_receive_enabled: true,
@@ -237,6 +256,9 @@ struct AccountSettings {
     download_dir: String,
     retention_days: u32,
     calls_enabled: bool,
+    voice_relay: VoiceRelay,
+    assistance: mesh_talk_core::node::NetworkAssistance,
+    peer_mailbox: mesh_talk_core::node::PeerMailboxPolicy,
     post_office_enabled: bool,
     post_office_send_enabled: bool,
     post_office_receive_enabled: bool,
@@ -272,6 +294,9 @@ impl From<&AppSettings> for AccountSettings {
             download_dir: value.download_dir.clone(),
             retention_days: value.retention_days,
             calls_enabled: value.calls_enabled,
+            voice_relay: value.voice_relay,
+            assistance: value.assistance,
+            peer_mailbox: value.peer_mailbox.clone(),
             post_office_enabled: value.post_office_enabled,
             post_office_send_enabled: value.post_office_send_enabled,
             post_office_receive_enabled: value.post_office_receive_enabled,
@@ -306,6 +331,9 @@ impl AccountSettings {
             last_user: global.last_user.clone(),
             retention_days: self.retention_days,
             calls_enabled: self.calls_enabled,
+            voice_relay: self.voice_relay,
+            assistance: self.assistance,
+            peer_mailbox: self.peer_mailbox.clone(),
             post_office_enabled: self.post_office_enabled,
             post_office_send_enabled: self.post_office_send_enabled,
             post_office_receive_enabled: self.post_office_receive_enabled,
@@ -840,6 +868,12 @@ async fn apply_relay_settings(
                 (!settings.bridge_hub_id.is_empty()).then_some(settings.bridge_hub_id.as_str()),
             )
             .map_err(|error| CommandError::InvalidInput(error.into()))?;
+            node.set_network_assistance(settings.assistance);
+            node.set_peer_mailbox(settings.peer_mailbox.clone());
+            node.set_member_media_policy(
+                settings.voice_relay != VoiceRelay::Off,
+                settings.voice_relay == VoiceRelay::Auto,
+            );
             node.set_relay_calls_enabled(settings.calls_enabled);
             node.set_bridge_discovery_enabled(settings.bridge_discovery_enabled);
             Ok(())
@@ -1090,6 +1124,7 @@ fn require_settings_account(
 }
 
 fn normalize_settings(mut settings: AppSettings) -> Result<AppSettings, CommandError> {
+    settings.peer_mailbox.normalize();
     settings.screenshot_shortcuts.validate()?;
     if settings.muted_groups.len() > 4096
         || settings
@@ -1119,6 +1154,9 @@ fn normalize_settings(mut settings: AppSettings) -> Result<AppSettings, CommandE
 /// Keep each existing protection while still importing stronger and routine values.
 fn protect_imported_settings(previous: &AppSettings, mut next: AppSettings) -> AppSettings {
     next.discovery_port = previous.discovery_port;
+    next.voice_relay = previous.voice_relay;
+    next.assistance = previous.assistance;
+    next.peer_mailbox = previous.peer_mailbox.clone();
     let level = next.privacy_level;
     next = next.with_privacy_level(level);
     let longer_or_disabled = |old: u32, new: u32| old > 0 && (new == 0 || new > old);
@@ -2823,6 +2861,62 @@ mod tests {
                 .with_global(&GlobalSettings::default())
                 .post_office_enabled
         );
+    }
+
+    #[test]
+    fn peer_mailbox_consent_is_local_and_off_for_legacy_profiles() {
+        let old: AccountSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(old.peer_mailbox, Default::default());
+        let mut current = AppSettings::default();
+        current.peer_mailbox.host = true;
+        current.peer_mailbox.clients = vec!["a".repeat(32)];
+        let stored = serde_json::to_vec(&AccountSettings::from(&current)).unwrap();
+        let saved: AccountSettings = serde_json::from_slice(&stored).unwrap();
+        assert_eq!(
+            saved.with_global(&GlobalSettings::default()).peer_mailbox,
+            current.peer_mailbox
+        );
+        assert!(!shared::values(&current).contains_key("settings.peer_mailbox"));
+        assert_eq!(
+            protect_imported_settings(&AppSettings::default(), current).peer_mailbox,
+            Default::default()
+        );
+    }
+
+    #[test]
+    fn network_assistance_is_device_local_and_survives_reopen() {
+        let legacy: AccountSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(legacy.assistance, Default::default());
+        let mut current = AppSettings::default();
+        current.assistance.enabled = false;
+        current.assistance.receive_files = false;
+        current.assistance.sharers_only = true;
+        let stored = serde_json::to_vec(&AccountSettings::from(&current)).unwrap();
+        let saved: AccountSettings = serde_json::from_slice(&stored).unwrap();
+        assert_eq!(
+            saved.with_global(&GlobalSettings::default()).assistance,
+            current.assistance
+        );
+        assert!(!shared::values(&current).contains_key("settings.assistance"));
+        assert_eq!(
+            protect_imported_settings(&current, AppSettings::default()).assistance,
+            current.assistance
+        );
+    }
+
+    #[test]
+    fn voice_relay_consent_is_local_and_must_be_explicit() {
+        let legacy: AccountSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(legacy.voice_relay, VoiceRelay::Off);
+        let current = AppSettings::default();
+        let next = shared::patch(&current, &serde_json::json!({"voice_relay":"auto"})).unwrap();
+        assert_eq!(AccountSettings::from(&next).voice_relay, VoiceRelay::Auto);
+        assert!(!shared::values(&next).contains_key("settings.voice_relay"));
+        assert_eq!(
+            protect_imported_settings(&current, next).voice_relay,
+            VoiceRelay::Off
+        );
+        assert!(shared::patch(&current, &serde_json::json!({"voice_relay":"yes"})).is_err());
     }
 
     #[test]

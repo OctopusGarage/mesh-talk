@@ -1,3 +1,4 @@
+import { personal } from "./personalStickers";
 import { startRecoveryRefresh } from "./recoveryRefresh";
 import { chat } from "./api/chat";
 import { stickerById, stickerPackId } from "./stickerPacks";
@@ -15,6 +16,7 @@ import {
 
 /** Supply only native pending transfers. Native hashes remain the reuse authority. */
 export function startInstalledStickerSources(owner: string): () => void {
+  const lib = personal();
   const lease = captureRuntimeOwner();
   const account = currentRuntimeAccountId();
   let active = true;
@@ -107,6 +109,33 @@ export function startInstalledStickerSources(owner: string): () => void {
             if (!ready()) return;
             const identity = decodeStickerMedia({ ...item, media: true });
             if (!identity) continue;
+            if (lib && item.checksum && /^[0-9a-f]{64}$/.test(item.checksum)) {
+              try {
+                await lib.load();
+                const row = lib
+                  .snapshot()
+                  .catalog.rows.find(
+                    (r) =>
+                      r.hash === item.checksum &&
+                      r.size === item.size &&
+                      (r.rank != null || r.recent != null),
+                  );
+                if (row && ready()) {
+                  const asset = await lib.read(row);
+                  if (!ready()) return;
+                  await chat.registerStickerSource(
+                    owner,
+                    account!,
+                    item.name,
+                    Array.from(snapshotSticker(asset, asset.emoji).bytes),
+                  );
+                  continue;
+                }
+              } catch {
+                /* Fall through to the installed source or ordinary transfer. */
+              }
+              if (!ready()) return;
+            }
             const state = usePacks.getState();
             const id = stickerPackId(identity.id, state.packs);
             if (!id || !stickerById(identity.id, state.packs)) continue;
@@ -170,6 +199,7 @@ export function startInstalledStickerSources(owner: string): () => void {
       }
     }
   };
+  const stopPersonal = lib?.onEdit(() => void reconcile());
   const unsubscribe = usePacks.subscribe(() => {
     const next = signature();
     if (next === lastSignature) return;
@@ -187,6 +217,7 @@ export function startInstalledStickerSources(owner: string): () => void {
   void reconcile();
   return () => {
     active = false;
+    stopPersonal?.();
     unsubscribe();
     unsubscribeSync();
     stopRecovery();

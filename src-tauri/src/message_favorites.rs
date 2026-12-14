@@ -56,12 +56,12 @@ pub async fn owner_save_message_favorite(
     let admission = RuntimeAdmission::capture(&app, &node, &owner)?;
     let response = admission
         .clone()
-        .blocking(move |runtime, _| {
-            // blocking() encloses this entire synchronous operation in matching
-            // session/runtime authority. Do not acquire the same session lock twice.
+        .blocking_at_commit(move |runtime, admission, revision| {
             runtime
                 .handle()
-                .save_message_favorite_guarded(source, metadata, |commit| commit())
+                .save_message_favorite_guarded(source, metadata, |commit| {
+                    admission.authorize_at_lock_revision(runtime, revision, commit)
+                })
                 .map_err(CommandError::from)
         })
         .await?;
@@ -214,4 +214,146 @@ pub async fn owner_save_favorite_file(
         |_| {},
     )
     .await
+}
+
+#[tauri::command]
+pub async fn owner_favorite_file_status(
+    owner: String,
+    verify: Option<bool>,
+    file_conv: String,
+    app: tauri::State<'_, AppState>,
+    node: tauri::State<'_, NodeState>,
+) -> Result<&'static str, CommandError> {
+    let admission = RuntimeAdmission::capture(&app, &node, &owner)?;
+    let id = crate::chat_commands::parse_channel_id(&file_conv)?;
+    admission
+        .blocking_at_commit(move |runtime, a, rev| {
+            let status = if verify == Some(true) {
+                runtime.handle().verify_favorite_file(id)
+            } else {
+                runtime.handle().favorite_file_status(id)
+            };
+            a.checked_at_lock_revision(runtime, rev, || Ok(status))
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn owner_favorite_progress(
+    owner: String,
+    file_conv: String,
+    cancel: bool,
+    app: tauri::State<'_, AppState>,
+    node: tauri::State<'_, NodeState>,
+) -> Result<Option<u64>, CommandError> {
+    RuntimeAdmission::capture(&app, &node, &owner)?
+        .with_runtime(move |r| Ok(r.handle().favorite_progress(&file_conv, cancel)))
+        .await
+}
+
+#[tauri::command]
+pub async fn owner_favorite_storage(
+    owner: String,
+    offset: Option<usize>,
+    app: tauri::State<'_, AppState>,
+    node: tauri::State<'_, NodeState>,
+) -> Result<mesh_talk_core::node::FavoriteStorage, CommandError> {
+    RuntimeAdmission::capture(&app, &node, &owner)?
+        .blocking_at_commit(move |runtime, a, rev| {
+            let result = runtime
+                .handle()
+                .favorite_storage_page(offset.unwrap_or(0))?;
+            a.checked_at_lock_revision(runtime, rev, || Ok(result))
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn owner_set_favorite_budget(
+    owner: String,
+    budget_bytes: Option<u64>,
+    app: tauri::State<'_, AppState>,
+    node: tauri::State<'_, NodeState>,
+) -> Result<(), CommandError> {
+    RuntimeAdmission::capture(&app, &node, &owner)?
+        .blocking(move |runtime, _| Ok(runtime.handle().set_favorite_budget(budget_bytes)?))
+        .await
+}
+
+async fn choose<R: tauri::Runtime>(
+    handle: tauri::AppHandle<R>,
+    folder: bool,
+) -> Result<Option<std::path::PathBuf>, CommandError> {
+    use tauri_plugin_dialog::DialogExt;
+    tokio::task::spawn_blocking(move || {
+        let dialog = handle.dialog().file();
+        let choice = if folder {
+            dialog.blocking_pick_folder()
+        } else {
+            dialog.blocking_pick_file()
+        };
+        choice
+            .map(|p| {
+                p.into_path()
+                    .map_err(|_| CommandError::InvalidInput("select a local path".into()))
+            })
+            .transpose()
+    })
+    .await
+    .map_err(|_| CommandError::Internal("file picker interrupted".into()))?
+}
+
+#[tauri::command]
+pub async fn owner_move_favorite_storage<R: tauri::Runtime>(
+    handle: tauri::AppHandle<R>,
+    owner: String,
+    app: tauri::State<'_, AppState>,
+    node: tauri::State<'_, NodeState>,
+) -> Result<bool, CommandError> {
+    let admission = RuntimeAdmission::capture(&app, &node, &owner)?;
+    let revision = app.app_lock().authorization_revision()?;
+    let Some(parent) = choose(handle, true).await? else {
+        return Ok(false);
+    };
+    admission
+        .blocking_at_commit(move |r, a, _| {
+            a.checked_at_lock_revision(r, revision, || Ok(()))?;
+            r.handle().move_favorite_storage(&parent, |commit| {
+                a.authorize_at_lock_revision(r, revision, commit)
+            })?;
+            Ok(true)
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn owner_retain_favorite_file<R: tauri::Runtime>(
+    handle: tauri::AppHandle<R>,
+    owner: String,
+    file_conv: String,
+    import_local: bool,
+    app: tauri::State<'_, AppState>,
+    node: tauri::State<'_, NodeState>,
+) -> Result<&'static str, CommandError> {
+    let admission = RuntimeAdmission::capture(&app, &node, &owner)?;
+    let revision = app.app_lock().authorization_revision()?;
+    let id = crate::chat_commands::parse_channel_id(&file_conv)?;
+    let path = if import_local {
+        choose(handle, false).await?
+    } else {
+        None
+    };
+    admission
+        .blocking_at_commit(move |r, a, _| {
+            a.checked_at_lock_revision(r, revision, || Ok(()))?;
+            if !import_local || path.is_some() {
+                r.handle()
+                    .retain_favorite_file(id, path.as_deref(), |commit| {
+                        a.authorize_at_lock_revision(r, revision, commit)
+                    })?;
+            }
+            let status = r.handle().favorite_file_status(id);
+            a.checked_at_lock_revision(r, revision, || Ok(status))
+        })
+        .await
 }

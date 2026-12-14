@@ -254,6 +254,9 @@ impl Preparation {
                     &store.node.user_id(),
                 )?;
         }
+        if self.policy_local_channel && !view.policy.sibling && !view.policy.share_messages {
+            self.replica_shared = false;
+        }
         let mut principal = store.principal_with_prefix(
             view.conversation,
             self.replica_shared,

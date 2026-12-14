@@ -55,6 +55,8 @@ interface PresenceState {
   start: (scope?: ContactScope) => () => void;
 }
 export const OFFLINE: PresenceInfo = { online: false, last_seen_secs: null };
+// last_seen_secs is whole seconds. Keep recently seen chats through 10:00.
+export const OFFLINE_FOLD_AGE_SECS = 10 * 60 + 1;
 const EMPTY: PresenceMap = {};
 
 function reconcile(prev: PresenceMap, next: PresenceMap): PresenceMap {
@@ -340,6 +342,9 @@ export const usePresence = create<PresenceState>((set, get) => ({
         if (deadline > elapsed) next = Math.min(next, deadline - elapsed);
       };
       for (const value of Object.values(baseline)) {
+        // Publish the presentation boundary even when no further IPC arrives.
+        if (!value.member_keys && value.last_seen_secs != null)
+          consider(OFFLINE_FOLD_AGE_SECS - value.last_seen_secs);
         if (value.online_expires_in_secs != null)
           consider(value.online_expires_in_secs);
         if (value.reconnect_expires_in_secs != null)

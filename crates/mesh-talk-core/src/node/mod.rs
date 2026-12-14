@@ -8,6 +8,8 @@
 
 mod browser_access;
 pub use browser_access::BrowserAccess;
+mod peer_mailbox;
+pub use peer_mailbox::PeerMailboxPolicy;
 mod enrollment;
 pub use enrollment::{DeviceEnrollment, EnrolledDevice, EnrollmentSource};
 mod account_access;
@@ -46,6 +48,7 @@ mod account_transition_runtime;
 mod account_transition_store;
 pub(crate) mod attachment_consent;
 mod bridge_client;
+pub use bridge_client::RelayDiagnostics;
 pub(crate) mod bridge_directory;
 pub(crate) mod call;
 pub(crate) mod channel;
@@ -100,7 +103,7 @@ pub(crate) mod message;
 mod message_actions;
 pub(crate) mod name_directory;
 mod network_cost;
-pub use network_cost::{GroupFileSharingStatus, NetworkCost};
+pub use network_cost::{GroupFileSharingStatus, NetworkAssistance, NetworkCost};
 mod host_reception;
 pub(crate) mod node;
 mod opaque_receive_cache;
@@ -244,7 +247,7 @@ mod current_profile_page;
 
 pub use favorites::{
     FavoriteFile, FavoriteInspection, FavoriteMessage, FavoriteMetadata, FavoriteSource,
-    LanReviewText, MessageFavorite, MessageFavoriteList,
+    FavoriteStorage, LanReviewText, MessageFavorite, MessageFavoriteList,
 };
 
 mod remote_history;

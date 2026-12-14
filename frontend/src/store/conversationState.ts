@@ -224,14 +224,17 @@ export function completeSendIntentState(
   // Completion must not repopulate an evicted conversation's cache.
   const messages = { ...state.messages };
   if (messages[key]) {
-    const rows = messages[key].filter(
-      (message) =>
-        message.clientId !== clientId && (!next?.id || message.id !== next.id),
-    );
-    messages[key] =
-      resolved && !(resolved.id && intent.acceptanceHistoryOnly)
-        ? [...rows, resolved]
-        : rows;
+    // Replace an already visible history row in place. A late acknowledgement
+    // must not move the attachment below newer messages.
+    const rows: ChatMessage[] = [];
+    let insertion: number | undefined;
+    for (const message of messages[key]) {
+      if (next?.id && message.id === next.id) insertion ??= rows.length;
+      else if (message.clientId !== clientId) rows.push(message);
+    }
+    if (resolved && !(resolved.id && intent.acceptanceHistoryOnly))
+      rows.splice(insertion ?? rows.length, 0, resolved);
+    messages[key] = rows;
   }
   return { intents, messages };
 }
@@ -255,11 +258,14 @@ export function reconcileMessages(
       const old = m.id ? known.find((p) => p.id === m.id) : undefined;
       return {
         ...m,
-        ...(m.fromMe &&
-        !m.protection &&
+        // An older history projection may omit dimensions for either sender.
+        ...(!m.protection &&
         !m.recalled &&
-        m.file &&
-        old?.file &&
+        m.file?.media &&
+        old?.file?.media &&
+        !old.protection &&
+        !old.recalled &&
+        old.fromMe === m.fromMe &&
         m.file.fileConv &&
         m.file.fileConv === old.file.fileConv &&
         !m.file.imageDimensions &&

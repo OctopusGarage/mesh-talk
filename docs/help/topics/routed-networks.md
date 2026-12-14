@@ -14,12 +14,26 @@ receive settings](post-offices.md) and [recipient confirmation](delivery.md).
 ## Use an existing reachable path
 
 1. Set up the routed network outside Mesh-Talk, such as Tailscale or EasyTier.
-2. Open **More → Settings → Network & delivery**.
+2. Open **More → Settings → Discovery & connections**.
 3. Choose **Device discovery scope → Local and routed networks**. Mesh-Talk can use supported local Tailscale and EasyTier inventories when available.
 4. If discovery is unavailable, choose **Add device address…** and supply the reachable remote endpoint. An IP address or hostname uses the default discovery port. For a custom discovery port, append it as `host:port`, or use `[IPv6]:port` for an IPv6 address. A sent query still needs a valid reply before the device appears.
 5. Check **More → Connection** to distinguish discovery from an established connection.
 
 Mesh-Talk does not install a VPN, join IP subnets, or make an unreachable address reachable. **Local network only** limits public discovery sources; it is not a connection firewall and does not revoke an already authorized contact.
+
+## Understand the route details
+
+In **More → Connection → Peers**, expand **Route details** under a post office.
+Compare the directory target with the address that last replied. A gateway can
+answer on behalf of another office without forwarding all its ports. A reported
+office without a verified host is shown for troubleshooting only. You can still
+exchange messages through connected, trusted post offices without seeing each
+one as a connection choice.
+
+The estimated cost helps order relay candidates. A lower value generally
+indicates a faster or more reliable route. A retry delay applies to the indicated
+operation. Discovery hops describe how a device was introduced. Check the
+message's delivery status to see whether the recipient confirmed it.
 
 ## Use a post-office bridge
 

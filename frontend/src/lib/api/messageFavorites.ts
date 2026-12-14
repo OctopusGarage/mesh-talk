@@ -40,7 +40,63 @@ export interface MessageFavoriteList {
   items: MessageFavorite[];
   has_more: boolean;
 }
+export type FavoriteFileStatus =
+  | "retained"
+  | "pending"
+  | "unavailable"
+  | "corrupted"
+  | "card_only"
+  | "expired"
+  | "failed";
+export interface FavoriteStorage {
+  total: number;
+  retained: number;
+  offset: number;
+  bytes: number;
+  available_bytes: number | null;
+  budget_bytes: number | null;
+  path: string;
+  online: boolean;
+  files: {
+    file_conv: string;
+    name: string;
+    size: number;
+    retained: boolean;
+    observed_replicas: number;
+    expires_at_ms: number | null;
+  }[];
+}
+
 export const messageFavorites = {
+  fileStatus: (owner: string, fileConv: string) =>
+    invoke<FavoriteFileStatus>("owner_favorite_file_status", {
+      owner,
+      fileConv,
+    }),
+  verifyFile: (owner: string, fileConv: string) =>
+    invoke<FavoriteFileStatus>("owner_favorite_file_status", {
+      owner,
+      fileConv,
+      verify: true,
+    }),
+  retainFile: (owner: string, fileConv: string, importLocal: boolean) =>
+    invoke<FavoriteFileStatus>("owner_retain_favorite_file", {
+      owner,
+      fileConv,
+      importLocal,
+    }),
+  progress: (owner: string, fileConv: string, cancel: boolean) =>
+    invoke<number | null>("owner_favorite_progress", {
+      owner,
+      fileConv,
+      cancel,
+    }),
+  storage: (owner: string, offset = 0) =>
+    invoke<FavoriteStorage>("owner_favorite_storage", { owner, offset }),
+  setBudget: (owner: string, budgetBytes: number | null) =>
+    invoke<void>("owner_set_favorite_budget", { owner, budgetBytes }),
+  moveStorage: (owner: string) =>
+    invoke<boolean>("owner_move_favorite_storage", { owner }),
   inspect: (owner: string, source: FavoriteSource) =>
     invoke<{ existing: MessageFavorite | null; saved_message_ids: string[] }>(
       "owner_inspect_message_favorites",

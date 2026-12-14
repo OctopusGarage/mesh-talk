@@ -52,6 +52,26 @@ pub(super) fn unix_ms() -> u64 {
         .unwrap_or(u64::MAX)
 }
 
+/// A shared relay may cache signed whole chunks even when it cannot hold
+/// the entire payload. Keep a full index so existing replica readers still
+/// verify the original author. Leave room for other transfers and control I/O.
+struct PrefixBudget {
+    index: u64,
+    chunk: u64,
+    disk: u64,
+}
+impl PrefixBudget {
+    fn charge(&self, cost: u64, free: u64) -> Option<u64> {
+        let available = free.min(self.disk);
+        if cost <= available {
+            return Some(cost);
+        }
+        let body = available.checked_sub(self.index)?.min(MAX_BYTES as u64 / 8);
+        let chunks = body.checked_div(self.chunk)?;
+        (chunks != 0).then_some(self.index + chunks * self.chunk)
+    }
+}
+
 pub(super) struct PlainCustody {
     profile: Arc<ProfileStorage>,
     active: Mutex<HashMap<[u8; 32], ActiveBody>>,
@@ -142,6 +162,7 @@ impl PlainCustody {
         u64::try_from(reserved).map_err(|_| LogError::RelayMailboxUnavailable)
     }
 
+    #[cfg(test)]
     fn reserve(
         &self,
         grant: &Grant,
@@ -149,6 +170,20 @@ impl PlainCustody {
         now: u64,
         allow_new: bool,
     ) -> Result<bool, LogError> {
+        self.reserve_body(grant, cost, now, allow_new, None)
+            .map(|(ready, _)| ready)
+    }
+
+    // Existing reservations keep their exact charge across retries and shared
+    // grants. Never infer complete custody from a filled prefix.
+    fn reserve_body(
+        &self,
+        grant: &Grant,
+        cost: u64,
+        now: u64,
+        allow_new: bool,
+        partial: Option<PrefixBudget>,
+    ) -> Result<(bool, u64), LogError> {
         let cost = i64::try_from(cost).map_err(|_| LogError::RelayEventTooLarge)?;
         let expiry =
             i64::try_from(grant.expires_at_ms).map_err(|_| LogError::RelayMailboxUnavailable)?;
@@ -162,15 +197,15 @@ impl PlainCustody {
             if Self::revoked_on(connection, grant, now)? {
                 return Err(LogError::RelayMailboxUnavailable);
             }
-            if let Some((encoded, ready)) = connection.query_row(
-                "SELECT g.grant,b.ready FROM relay_plain_custody g JOIN relay_plain_custody_bodies b ON b.id=g.body WHERE g.id=?1",
+            if let Some((encoded, ready, stored)) = connection.query_row(
+                "SELECT g.grant,b.ready,b.cost FROM relay_plain_custody g JOIN relay_plain_custody_bodies b ON b.id=g.body WHERE g.id=?1",
                 [id.as_slice()],
-                |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, bool>(1)?)),
+                |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, bool>(1)?,row.get::<_,i64>(2)?)),
             ).optional()? {
                 if encoded != grant_bytes {
                     return Err(LogError::RelayMailboxUnavailable);
                 }
-                return Ok(ready);
+                return Ok((ready,u64::try_from(stored).map_err(|_|LogError::RelayMailboxUnavailable)?));
             }
             if !allow_new {
                 return Err(LogError::RelayMailboxUnavailable);
@@ -180,12 +215,18 @@ impl PlainCustody {
                 [body.as_slice()],
                 |row| Ok((row.get::<_, i64>(0)?, row.get::<_, bool>(1)?)),
             ).optional()?;
-            if existing.is_some_and(|(stored, _)| stored != cost) {
-                return Err(LogError::RelayMailboxUnavailable);
-            }
-            let additional = if existing.is_some() { 0 } else { cost };
             let ciphertext = repository.domain_charge_on(connection)?.estimated_bytes;
             let budget = MAX_BYTES.saturating_sub(i64::try_from(ciphertext).unwrap_or(i64::MAX));
+            let cost = match (existing,partial) {
+                (Some((stored,_)),limit) if stored == cost || limit.is_some() && stored < cost => stored,
+                (Some(_),_) => return Err(LogError::RelayMailboxUnavailable),
+                (None,Some(limit)) => {
+                    let free = (budget.max(0) as u64).saturating_sub(Self::reserved_on(connection)?);
+                    limit.charge(cost as u64, free).ok_or(LogError::RelayCapacityUnavailable)? as i64
+                }
+                (None,None) => cost,
+            };
+            let additional = if existing.is_some() { 0 } else { cost };
             let admitted = connection.execute(
                 "UPDATE relay_plain_custody_usage SET reserved=reserved+?1,leases=leases+1 WHERE singleton=1 AND (?1=0 OR reserved<=?2) AND leases<?3",
                 params![additional, budget.saturating_sub(additional), MAX_LEASES],
@@ -205,7 +246,7 @@ impl PlainCustody {
                 "INSERT INTO relay_plain_custody_revokers VALUES(?1,?2,?3)",
                 params![id.as_slice(), grant.revoker.as_slice(), grant.file.as_slice()],
             )?;
-            Ok(existing.is_some_and(|(_, ready)| ready))
+            Ok((existing.is_some_and(|(_, ready)| ready), cost as u64))
         })
     }
 
@@ -525,8 +566,25 @@ pub(super) async fn serve(
     let allow_new = grant.expires_at_ms <= now.saturating_add(max_age);
     // An exact reservation admitted before the policy update can still finish
     // under its signed original expiry. New reservations use the current cap.
-    match custody.reserve(&grant, cost, now, allow_new) {
-        Ok(true) => {
+    let index = cost - manifest.size();
+    let Some(parent) = custody
+        .profile
+        .database()
+        .storage_path()
+        .parent()
+        .map(PathBuf::from)
+    else {
+        return send(channel, &Frame::Unavailable).await;
+    };
+    let budget = PrefixBudget {
+        index,
+        chunk: u64::from(manifest.chunk_size().unwrap_or_default()),
+        disk: crate::storage::space::available_bytes(&parent)
+            .map_err(LogError::from)?
+            .saturating_sub(4 << 20),
+    };
+    let body_bytes = match custody.reserve_body(&grant, cost, now, allow_new, Some(budget)) {
+        Ok((true, stored)) if stored == cost => {
             office.state.notify_plain_custody_work();
             let frame = if NodeRawReceiveStore::open_replica_in(&directory, &manifest).is_ok() {
                 Frame::Held
@@ -535,7 +593,11 @@ pub(super) async fn serve(
             };
             return send(channel, &frame).await;
         }
-        Ok(false) => office.state.notify_plain_custody_work(),
+        Ok((false, stored)) if stored >= index && stored <= cost => {
+            office.state.notify_plain_custody_work();
+            stored - index
+        }
+        Ok(_) => return send(channel, &Frame::Unavailable).await,
         Err(
             LogError::RelayCapacityUnavailable
             | LogError::RelayEventTooLarge
@@ -544,7 +606,7 @@ pub(super) async fn serve(
             return send(channel, &Frame::Unavailable).await;
         }
         Err(error) => return Err(error.into()),
-    }
+    };
     std::fs::create_dir_all(&directory).map_err(LogError::from)?;
     crate::node::media_store::sync_parent(&directory).map_err(LogError::from)?;
     if let Some(parent) = directory.parent() {
@@ -564,8 +626,9 @@ pub(super) async fn serve(
             .mark_ready(&grant, unix_ms())
             .map_err(io::Error::other)
     };
-    let store =
-        NodeRawReceiveStoreWithManifest::in_directory(&directory, manifest).with_commit(&commit);
+    let store = NodeRawReceiveStoreWithManifest::in_directory(&directory, manifest)
+        .with_body_limit(body_bytes)
+        .with_commit(&commit);
     raw_file::receive_preluded(channel, &store, file, &preface, current, || {}).await?;
     Ok(())
 }
@@ -608,6 +671,20 @@ mod tests {
     use mesh_talk_protocol::mailbox::capacity::FileCapacity;
 
     #[test]
+    fn prefix_budget_respects_index_disk_quota_and_chunk_boundaries() {
+        let budget = PrefixBudget {
+            index: 128,
+            chunk: 4096,
+            disk: 128 + 3 * 4096 + 10,
+        };
+        assert_eq!(budget.charge(1024, 1024), Some(1024));
+        assert_eq!(budget.charge(1 << 30, 128 + 4095), None);
+        assert_eq!(budget.charge(1 << 30, 128 + 8193), Some(128 + 8192));
+        assert_eq!(budget.charge(1 << 30, 1 << 30), Some(128 + 3 * 4096));
+        assert_eq!(budget.charge(1 << 30, 1), None);
+    }
+
+    #[test]
     fn custody_shares_capacity_but_checks_each_recipient_and_lifetime() {
         let directory = tempfile::tempdir().unwrap();
         let relay = DeviceIdentity::generate();
@@ -640,6 +717,41 @@ mod tests {
             .unwrap()
         };
         let day = 86_400_000;
+        // A partial body consumes one shared charge through retry, a second
+        // recipient, and expiry. Neither grant is a complete custody receipt.
+        let partial = issue(first.clone(), 60);
+        let shared = issue(second.clone(), 65);
+        for offer in [&partial, &partial, &shared] {
+            let limited = PrefixBudget {
+                index: 128,
+                chunk: 4096,
+                disk: 128 + 8193,
+            };
+            assert_eq!(
+                custody
+                    .reserve_body(offer, MAX_BYTES as u64 + 1, 50, true, Some(limited))
+                    .unwrap(),
+                (false, 128 + 8192)
+            );
+            assert_eq!(
+                custody
+                    .profile
+                    .database()
+                    .transaction(|db| PlainCustody::reserved_on(db))
+                    .unwrap(),
+                128 + 8192
+            );
+        }
+        assert_eq!(custody.maintain(80).unwrap(), Some(day));
+        custody.maintain(day).unwrap();
+        assert_eq!(
+            custody
+                .profile
+                .database()
+                .transaction(|db| PlainCustody::reserved_on(db))
+                .unwrap(),
+            0
+        );
         let grant = issue(first.clone(), 100);
         let other = issue(second.clone(), day + 200);
         let cost = MAX_BYTES as u64;

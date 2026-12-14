@@ -43,12 +43,14 @@ export function SecuritySettings({
   const icon = <ShieldCheck className="h-4 w-4" />;
   return (
     <>
-      <SettingsSection title={t("settings.sections.privacyPreset")}>
+      <SettingsSection>
         <SettingsRow
           id="setting-privacy-level"
           icon={icon}
           title={t("settings.privacyLevel")}
-          desc={t("settings.privacyLevelDesc")}
+          desc={t(
+            draft ? "settings.presetEffects" : "settings.privacyLevelDesc",
+          )}
           control={
             <select
               id="setting-privacy-level"
@@ -72,27 +74,22 @@ export function SecuritySettings({
             </select>
           }
         />
-        <div className="space-y-2 pb-5 pt-2">
-          <p className="text-xs leading-relaxed text-muted-foreground">
-            {t("settings.presetEffects")}
-          </p>
-          <p className="text-xs text-muted-foreground">
-            {t("settings.presetPending")}
-          </p>
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={
-              c.saving || preset === "custom" || preset === s.privacy_level
-            }
-            onClick={() => void c.update({ privacy_level: preset }, "privacy")}
-          >
-            {t("settings.applyPreset")}
-          </Button>
-        </div>
-        <p className="text-xs leading-relaxed text-muted-foreground">
-          {t("settings.privacyEffectiveState")}
-        </p>
+        {draft && (
+          <div className="flex flex-wrap items-center justify-end gap-3 pb-3 pt-2">
+            <p className="min-w-[min(100%,14rem)] flex-1 text-xs leading-relaxed text-muted-foreground">
+              {t("settings.privacyEffectiveState")}
+            </p>
+            <Button
+              size="sm"
+              disabled={c.saving}
+              onClick={() =>
+                void c.update({ privacy_level: preset }, "privacy")
+              }
+            >
+              {t("settings.applyPreset")}
+            </Button>
+          </div>
+        )}
       </SettingsSection>
       <SettingsSection title={t("settings.sections.lockAndLogin")}>
         <SettingsRow
@@ -243,7 +240,7 @@ export function SecuritySettings({
           }
         />
       </SettingsSection>
-      <div className="pt-5">
+      <div id="setting-hidden-contacts" tabIndex={-1} className="pt-5">
         <SettingsSection title={t("contactVisibility.section")}>
           <SettingsRow
             icon={<EyeOff className="h-4 w-4" />}

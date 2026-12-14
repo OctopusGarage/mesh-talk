@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { chat as chatApi } from "@/lib/api";
 import type { ChannelMemberInfo } from "@/lib/types";
+import { useSettings } from "@/store/settings";
 import { useAuth } from "@/store/auth";
 import { captureRuntimeOwner } from "@/store/ownership";
 import { ChannelHistorySettings } from "./ChannelHistorySettings";
@@ -31,6 +32,7 @@ export function GroupPreferences({
   ownMember,
 }: GroupPreferencesProps) {
   const { t } = useTranslation();
+  const assistance = useSettings((s) => s.assistance);
   const localOwner = useAuth((state) => state.user?.id);
   const [replicaOverride, setReplicaOverride] = useState<boolean | null>(null);
   const [fileOverride, setFileOverride] = useState<boolean | null>(null);
@@ -47,7 +49,12 @@ export function GroupPreferences({
   }, [lifetime]);
   useEffect(() => {
     setReplicaOverride(null);
-  }, [ownMember?.replica_enabled]);
+  }, [
+    channelId,
+    myId,
+    ownMember?.replica_enabled,
+    ownMember?.replica_declared,
+  ]);
   useEffect(() => {
     setFileOverride(null);
   }, [
@@ -75,11 +82,10 @@ export function GroupPreferences({
     };
   };
 
-  const setReplica = async () => {
+  const setReplica = async (enabled = !replicaEnabled) => {
     if (!localSharing || busy || ownMember?.pending) return;
     const operation = currentOperation();
     if (!operation.owner || !operation.current()) return;
-    const enabled = !replicaEnabled;
     setBusy(true);
     setError(false);
     try {
@@ -126,6 +132,24 @@ export function GroupPreferences({
           <p className="text-xs text-muted-foreground">
             {t("members.replicaHelp")}
           </p>
+          {replicaEnabled &&
+            assistance &&
+            (!assistance.enabled ||
+              !assistance.messages ||
+              !assistance.files) && (
+              <p role="status" className="text-xs text-muted-foreground">
+                {!assistance.enabled
+                  ? t("settings.assist.off")
+                  : [
+                      !assistance.messages && t("settings.assist.messages"),
+                      !assistance.files && t("settings.assist.files"),
+                    ]
+                      .filter(Boolean)
+                      .join(" · ") +
+                    " · " +
+                    t("groupVoice.relayOff")}
+              </p>
+            )}
           {!replicaEnabled && (
             <p className="text-xs text-muted-foreground">
               {t("members.replicaDisabled")}
@@ -144,6 +168,30 @@ export function GroupPreferences({
             )}
           </Button>
           {replicaEnabled &&
+            ownMember.replica_declared !== undefined &&
+            (replicaOverride === true || ownMember.replica_declared ? (
+              <p role="status" className="text-xs text-muted-foreground">
+                {t("members.sharingDeclared")}
+              </p>
+            ) : (
+              <div className="space-y-1">
+                <p className="text-xs text-muted-foreground">
+                  {t("members.declareHelp")}
+                </p>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy || ownMember.pending || !localOwner}
+                  onClick={() => void setReplica(true)}
+                >
+                  {t("members.declareSharing")}
+                </Button>
+              </div>
+            ))}
+          {replicaEnabled &&
+            assistance?.enabled !== false &&
+            assistance?.files !== false &&
+            !assistance?.metered_files &&
             fileSharing &&
             fileSharing.network_cost !== "unrestricted" && (
               <div className="space-y-1 border-t border-border pt-3 text-xs text-muted-foreground">

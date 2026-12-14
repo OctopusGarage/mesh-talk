@@ -65,7 +65,7 @@ export function AppearanceSettings({
           </select>
         }
       />
-      <div className="pt-2">
+      <div id="setting-theme" tabIndex={-1} className="pt-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="flex items-center gap-2 text-sm font-medium">
             <Palette className="h-4 w-4 text-muted-foreground" />
@@ -84,9 +84,6 @@ export function AppearanceSettings({
         </p>
         <ThemePicker />
       </div>
-      <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
-        {t("settings.appearanceSyncHint")}
-      </p>
       <AppIconSettings
         controller={icons}
         onBrowse={() => openMarketplace("app-icon")}

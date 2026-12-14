@@ -39,12 +39,12 @@ jobs:
         run: |
           [[ "$RUN_ID" =~ ^[1-9][0-9]*$ ]]
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" > "$RUNNER_TEMP/run.json"
-          jq '{workflow_run:{name,event,path,head_branch,head_repository,id,head_sha,status,run_attempt,conclusion}}' "$RUNNER_TEMP/run.json" > "$RUNNER_TEMP/event.json"
-          echo "run_id=$(jq -r '.workflow_run.id' "$RUNNER_TEMP/event.json")" >> "$GITHUB_OUTPUT"
+          echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
       - id: inspect
         env:
           GH_TOKEN: ${{ github.token }}
-          GITHUB_EVENT_PATH: ${{ runner.temp }}/event.json
+          MESH_FAILED_RUN: ${{ runner.temp }}/run.json
+          MESH_FAILED_RUN_ID: ${{ steps.run.outputs.run_id }}
         run: node scripts/ci/main-first-failure.mjs
 
   recover:

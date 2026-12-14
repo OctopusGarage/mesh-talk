@@ -1527,6 +1527,30 @@ describe("non-trickle ICE preparation ownership", () => {
       expect(signals(kind)).toHaveLength(0);
     });
 
+    it(`publishes a usable TURN ${kind} while other interfaces are still gathering`, async () => {
+      invoke.mockImplementation(async (command) =>
+        command === "call_ice_servers"
+          ? [{ urls: "turn:site.example" }]
+          : undefined,
+      );
+      const pending = begin(kind);
+      await vi.advanceTimersByTimeAsync(0);
+      const pc = peers[0];
+      pc.localDescription = { sdp: COMPLETE_SDP };
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(signals(kind)).toHaveLength(0);
+      const sdp =
+        COMPLETE_SDP + "a=candidate:2 1 UDP 1 192.0.2.5 50000 typ relay\r\n";
+      pc.localDescription = { sdp };
+      pc.dispatchEvent(new Event("icecandidate"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(signals(kind)).toHaveLength(1);
+      await pending;
+      pc.complete();
+      expect(signals(kind)).toHaveLength(1);
+      expect(JSON.parse(signals(kind)[0][1].payload).sdp).toBe(sdp);
+    });
+
     it(`waits for actual gathered candidates before publishing an ${kind}`, async () => {
       const pending = begin(kind);
       await vi.advanceTimersByTimeAsync(2_001);

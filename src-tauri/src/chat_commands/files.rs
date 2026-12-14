@@ -73,6 +73,7 @@ pub async fn register_sticker_source(
 
 #[derive(Debug, serde::Serialize)]
 pub struct PendingStickerSource {
+    checksum: String,
     file_conv: String,
     name: String,
     mime: String,
@@ -126,6 +127,7 @@ pub async fn pending_sticker_sources(
                 items: items
                     .into_iter()
                     .map(|media| PendingStickerSource {
+                        checksum: hex::encode(media.v2.checksum),
                         file_conv: hex::encode(media.v2.file_conv.as_bytes()),
                         name: media.v2.name,
                         mime: media.v2.mime,
@@ -154,6 +156,8 @@ pub struct FileStatus {
     group_custody_pending: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     relay_notice: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    receive_space_shortfall: Option<u64>,
 }
 
 #[derive(serde::Serialize)]
@@ -178,6 +182,7 @@ pub async fn group_attachment_receipts(
     file_conv: String,
     manifest: String,
     cursor: Option<String>,
+    direct: Option<bool>,
 ) -> Result<GroupAttachmentReceiptPage, CommandError> {
     use mesh_talk_core::node::ReceiveDecision;
     let admission = RuntimeAdmission::capture(&app, &state, &owner)?;
@@ -200,7 +205,9 @@ pub async fn group_attachment_receipts(
         .detached(move |runtime, admission| {
             Box::pin(async move {
                 let node = runtime.handle();
-                let page = if let Ok(_permit) = QUERIES.try_acquire() {
+                let page = if direct.unwrap_or(false) {
+                    node.private_attachment_receipts(file, manifest, after)?
+                } else if let Ok(_permit) = QUERIES.try_acquire() {
                     node.refresh_group_attachment_receipts(file, manifest, after, || {
                         admission.checked(runtime, || Ok(())).is_ok()
                     })
@@ -247,11 +254,31 @@ pub async fn file_statuses(
         .map(|file_conv| parse_channel_id(&file_conv).map(|id| (file_conv, id)))
         .collect::<Result<Vec<_>, _>>()?;
     let node = state.node_handle().await?;
+    let available = std::cell::OnceCell::new();
     ids.into_iter()
         .map(|(file_conv, id)| {
             let status = node.attachment_card_status(id)?;
             let consent = node.attachment_consent_status(id)?;
+            let receive_space_shortfall = status
+                .as_ref()
+                .filter(|s| {
+                    s.receive_bytes_needed > 0
+                        && matches!(
+                            consent,
+                            Some(
+                                mesh_talk_core::node::ReceiveDecision::Accepted
+                                    | mesh_talk_core::node::ReceiveDecision::Pending
+                            )
+                        )
+                })
+                .and_then(|s| {
+                    available
+                        .get_or_init(|| node.attachment_volume_available().ok())
+                        .and_then(|free| s.receive_bytes_needed.checked_sub(free))
+                        .filter(|bytes| *bytes > 0)
+                });
             Ok(FileStatus {
+                receive_space_shortfall,
                 file_conv,
                 done: status.as_ref().map_or(0, |s| s.progress.done),
                 total: status.as_ref().map_or(0, |s| s.progress.total),
@@ -747,6 +774,56 @@ pub async fn write_temp_file<R: tauri::Runtime>(
             Ok(path.to_string_lossy().into_owned())
         })
         .await
+}
+
+// Keep camera video binary across the WebView boundary. Large JSON number
+// arrays otherwise dwarf both the recording and the eventual cache file.
+#[tauri::command]
+pub async fn write_camera_video<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    session: tauri::State<'_, AppState>,
+    state: tauri::State<'_, NodeState>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<String, CommandError> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err(CommandError::Validation("Expected video bytes".into()));
+    };
+    let ext = camera_video_extension(bytes)?;
+    let name = request
+        .headers()
+        .get("x-video-name")
+        .and_then(|value| value.to_str().ok())
+        .filter(|name| {
+            name.len() <= 48
+                && name
+                    .strip_prefix("video-")
+                    .and_then(|s| s.split_once('.'))
+                    .is_some_and(|(stamp, suffix)| suffix == ext && stamp.parse::<u64>().is_ok())
+        })
+        .ok_or_else(|| CommandError::Validation("Invalid recording name".into()))?;
+    write_temp_file(
+        app,
+        session,
+        state,
+        bytes.clone(),
+        ext.to_owned(),
+        Some(name.to_owned()),
+    )
+    .await
+}
+
+fn camera_video_extension(bytes: &[u8]) -> Result<&'static str, CommandError> {
+    if bytes.len() <= 48 * 1024 * 1024 {
+        if bytes.get(4..8) == Some(b"ftyp") {
+            return Ok("mp4");
+        }
+        if bytes.starts_with(b"\x1a\x45\xdf\xa3") {
+            return Ok("webm");
+        }
+    }
+    Err(CommandError::Validation(
+        "Invalid or oversized recording".into(),
+    ))
 }
 
 fn write_temp_file_in_cache(
@@ -1444,6 +1521,17 @@ mod tests {
         valid.unwrap();
         assert!(invalid.is_err());
         assert!(oversized.is_err());
+    }
+
+    #[test]
+    fn camera_video_accepts_only_known_containers() {
+        assert_eq!(camera_video_extension(b"....ftypisom").unwrap(), "mp4");
+        assert_eq!(
+            camera_video_extension(&[0x1a, 0x45, 0xdf, 0xa3]).unwrap(),
+            "webm"
+        );
+        assert!(camera_video_extension(b"").is_err());
+        assert!(camera_video_extension(b"not a recording").is_err());
     }
 
     #[test]

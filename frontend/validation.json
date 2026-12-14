@@ -39,6 +39,9 @@
     {
       "id": "frontend-download-projection",
       "paths": [
+        "frontend/src/features/chat/ConversationHistoryDialog.tsx",
+        "frontend/src/features/chat/MessageBubble.tsx",
+        "frontend/src/store/outgoingIntent.ts",
         "frontend/src/lib/downloadProjection.ts",
         "frontend/src/lib/automaticDownloads.ts",
         "frontend/src/lib/automaticDownloads.test.ts",
@@ -46,6 +49,9 @@
         "frontend/src/lib/savedDownloads.ts"
       ],
       "frontend": [
+        "src/features/chat/ConversationHistoryDialog.test.ts",
+        "src/features/chat/attachments/attachmentDecisionConsumers.test.ts",
+        "src/store/outgoingIntent.test.ts",
         "src/lib/automaticDownloads.test.ts",
         "src/lib/attachmentSave.test.ts",
         "src/lib/savedDownloads.test.ts"
@@ -54,6 +60,14 @@
         "summary": "Persist device-local automatic export progress and replay its original publication after interruption.",
         "guide": "docs/ARCHITECTURE.md#device-local-attachment-exports",
         "invariants": [
+          {
+            "name": "Missing saved destinations offer explicit recovery across attachment surfaces. A failed reveal alone cannot discard a receipt or replay automatic export.",
+            "reference": "docs/ARCHITECTURE.md#device-local-attachment-exports"
+          },
+          {
+            "name": "Original send locations stay device-local and separate from saved copies. Reveal checks owner and source availability and cannot satisfy attachment recovery.",
+            "reference": "docs/ARCHITECTURE.md#device-local-attachment-exports"
+          },
           {
             "name": "An interrupted export keeps its destination and verified source until durable publication. Owner and device changes isolate queued work and filesystem receipts.",
             "reference": "docs/ARCHITECTURE.md#device-local-attachment-exports"
@@ -629,6 +643,7 @@
         "frontend/src/store/messageFavorites.test.ts",
         "frontend/src/lib/api/messageFavorites.ts",
         "frontend/src/lib/api/messageFavorites.test.ts",
+        "frontend/src/lib/api/recovery.ts",
         "frontend/e2e/message-favorites.spec.ts"
       ],
       "frontend": [
@@ -636,6 +651,7 @@
         "src/features/chat/favorites/FavoriteEditor.test.ts",
         "src/features/chat/favorites/FavoritesDialog.test.ts",
         "src/features/chat/favorites/FavoriteAttachment.test.ts",
+        "src/features/chat/favorites/FavoriteStoragePanel.test.ts",
         "src/store/messageFavorites.test.ts",
         "src/lib/api/messageFavorites.test.ts",
         "src/lib/attachmentSave.test.ts",
@@ -648,6 +664,10 @@
         "summary": "Collect ordered messages as independent favorites with editable searchable group descriptions and individual notes.",
         "guide": "docs/favorites.md",
         "invariants": [
+          {
+            "name": "File cards and retained contents have independent outcomes. Only retained files enable preview and export. Visible copy progress stops on settlement, and storage shows scoped backup and replica evidence.",
+            "reference": "docs/favorites.md#lifetime-and-files"
+          },
           {
             "name": "Favorites are distinct from self-chat and contact pins; notes never modify original message content",
             "reference": "docs/favorites.md#collection-and-metadata"
@@ -667,7 +687,7 @@
         ]
       },
       "escalation": [
-        "Run frontend/e2e/message-favorites.spec.ts for grouped/single collection, searchable notes, edit/remove, duplicate lookup, exact original navigation, keyboard and narrow layouts; include relevant visual-regression scenarios for the sidebar change. Browser mocks do not establish native IPC authority or physical linked-device synchronization."
+        "Run frontend/e2e/message-favorites.spec.ts for grouped/single collection, searchable notes, edit/remove, duplicate lookup, exact original navigation, local storage and backup evidence, keyboard and narrow layouts; include relevant visual-regression scenarios for the sidebar change. Browser mocks do not establish native IPC authority or physical linked-device synchronization."
       ]
     },
     {
@@ -920,6 +940,11 @@
     {
       "id": "frontend-outgoing",
       "paths": [
+        "frontend/src/features/chat/ConversationView.tsx",
+        "frontend/src/features/chat/ConversationView.test.ts",
+        "frontend/e2e/automatic-delivery.spec.ts",
+        "frontend/src/store/conversationHistory.ts",
+        "frontend/src/store/conversationState.ts",
         "frontend/src/store/outgoingIntent.ts",
         "frontend/src/store/outgoingIntent.test.ts",
         "frontend/src/store/outgoingMediaPreviews.ts",
@@ -930,12 +955,15 @@
         "frontend/src/lib/pack.ts"
       ],
       "frontend": [
+        "src/features/chat/ConversationView.test.ts",
+        "src/store/chat.test.ts",
         "src/store/outgoingIntent.test.ts",
         "src/store/outgoingMediaPreviews.test.ts",
         "src/lib/imageDimensions.test.ts",
         "src/lib/pack.test.ts"
       ],
       "escalation": [
+        "Run e2e/automatic-delivery.spec.ts with delayed group file submission and unavailable operation status. Assert a single historical message throughout reconciliation.",
         "File approval/progress changes require e2e/file-send-progress.spec.ts, including file-offer receipt before approval and byte completion.",
         "Run e2e/stickers.spec.ts for delayed admission with exact selected artwork, canonical decode continuity, narrow layout and reduced motion. Local previews never establish file availability or custody."
       ],
@@ -944,6 +972,10 @@
         "summary": "Own optimistic outgoing intents and project backend acceptance within the current frontend owner lifetime.",
         "guide": "docs/module-boundaries.md#coordinated-state-owners",
         "invariants": [
+          {
+            "name": "Automatic and explicit history refreshes retire committed group file placeholders by exact event ID without reordering or resubmitting same-name sends.",
+            "reference": "docs/ai-coding-reliability.md#r07-observation-is-not-mutation-ownership"
+          },
           {
             "name": "Accepted intents reconcile by exact event identity",
             "reference": "docs/ARCHITECTURE.md"
@@ -957,7 +989,7 @@
             "reference": "docs/ARCHITECTURE.md"
           },
           {
-            "name": "File offer receipt does not stop approval and byte-progress refresh",
+            "name": "File offer receipt does not stop approval and byte-progress refresh. Mixed device decisions remain separate from payload completion.",
             "reference": "docs/module-boundaries.md#coordinated-state-owners"
           },
           {
@@ -1218,16 +1250,19 @@
     {
       "id": "frontend-composer-acceptance",
       "paths": [
+        "frontend/src/features/chat/Composer.tsx",
+        "frontend/src/features/chat/attachments/useAttachmentIntake.ts",
         "frontend/e2e/ui-audit-composer.spec.ts-snapshots/composer-stickers-dark-760x620.png",
         "frontend/e2e/ui-audit-composer.spec.ts",
         "frontend/e2e/composer-layout.spec.ts"
       ],
       "frontend": [
+        "src/features/chat/attachments/conversationIntake.test.ts",
         "src/features/chat/ComposerScreenshot.test.ts",
         "src/features/chat/ComposerAdmission.test.ts"
       ],
       "escalation": [
-        "Composer browser scenario changes require keyboard, focus, popover containment and existing visual baseline assertions in the complete browser spec."
+        "Run the complete composer browser spec for option styling changes. Verify flat attachment rows on open, click and arrow navigation, visible control focus, Escape restoration, popover containment and existing visual baselines."
       ]
     },
     {
@@ -1549,6 +1584,8 @@
         "frontend/src/store/updateRestart.ts",
         "frontend/src/store/updateRestart.test.ts",
         "frontend/src/features/chat/UpdatePanel.tsx",
+        "docs/evals/update-notes-ai-eval-suite.json",
+        "frontend/src/features/chat/UpdateNotes.tsx",
         "frontend/src/features/chat/UpdatePanel.test.ts",
         "frontend/src/lib/api/diagnostics.ts",
         "frontend/src/lib/api/diagnostics.test.ts",
@@ -1566,6 +1603,10 @@
         "summary": "Coordinate explicit signed updates, safe restart preparation and manual fallback while preserving native release, platform and channel authority.",
         "guide": "docs/updates.md",
         "invariants": [
+          {
+            "name": "About displays the reviewed changes as inert text, keeps upgrade notices and known issues visible, and expands ordinary changes without another network request.",
+            "reference": "docs/updates.md#in-app-release-notes"
+          },
           {
             "name": "About restores the installation channel before checking, imports a legacy choice only when absent, and acknowledges channel changes after native save. Only host-eligible signed updates install automatically; cancellation prevents installation, pending drafts are flushed, active work defers restart, and native failures retain a retryable prepared update with manual fallback.",
             "reference": "docs/updates.md#one-click-installation"
@@ -1645,7 +1686,7 @@
             "reference": "docs/backup-recovery.md#google-drive-security-and-boundaries"
           },
           {
-            "name": "Recovery keys are acknowledged once, hidden on later visits and reused natively; failed setup cannot create an unrecoverable backup.",
+            "name": "Local migration and volume splitting require explicit selection. Recovery keys are acknowledged once, hidden on later visits and reused natively; failed setup cannot create an unrecoverable backup.",
             "reference": "docs/backup-recovery.md#create-a-backup"
           },
           {
@@ -2061,6 +2102,16 @@
         "frontend/src/store/outgoingIntent.ts",
         "frontend/e2e/stickers.spec.ts",
         "frontend/e2e/tauri-mock.ts",
+        "frontend/src/lib/personalStickers.ts",
+        "frontend/src/lib/personalStickers.test.ts",
+        "frontend/src/lib/personalStickerSync.ts",
+        "frontend/src/features/chat/PersonalStickerActions.tsx",
+        "frontend/src/features/chat/PersonalStickerActions.test.ts",
+        "frontend/src/features/chat/PersonalStickerGrid.test.ts",
+        "frontend/src/features/chat/useStickerActions.ts",
+        "frontend/src/features/chat/PersonalStickerGrid.tsx",
+        "frontend/src/features/chat/StickerTagEditor.tsx",
+        "frontend/src/features/chat/useStickerDrag.ts",
         "frontend/src/lib/installedStickerSources.ts",
         "frontend/src/lib/installedStickerSources.test.ts",
         "frontend/src/lib/linkedCustomizationPacks.ts",
@@ -2101,6 +2152,9 @@
         "src/lib/stickerPacks.test.ts",
         "src/store/chat.test.ts",
         "src/store/outgoingIntent.test.ts",
+        "src/lib/personalStickers.test.ts",
+        "src/features/chat/PersonalStickerActions.test.ts",
+        "src/features/chat/PersonalStickerGrid.test.ts",
         "src/lib/installedStickerSources.test.ts",
         "src/lib/linkedCustomizationPacks.test.ts",
         "src/store/reception.test.ts",
@@ -2119,6 +2173,10 @@
         "summary": "Send selected sticker artwork as bounded ordinary media while preserving legacy sticker identities and account-owned file retry.",
         "guide": "docs/CUSTOMIZATION_PACKS.md#sticker-message-delivery",
         "invariants": [
+          {
+            "name": "Saving an eligible image preserves its original media identity and checksum without installing a pack. Private tags, ranks and undo state never enter outgoing metadata. A stale offline edit cannot resurrect a linked removal.",
+            "reference": "docs/CUSTOMIZATION_PACKS.md#personal-stickers"
+          },
           {
             "name": "A canonical bounded filename carries presentation identity; the authenticated manifest binds image bytes. Existing pending metadata owns serial installed-source preparation: no demand reads no artwork, filtered pages retain progress and cache eviction permits re-demand. Current owner/account and content fences remain authoritative.",
             "reference": "docs/CUSTOMIZATION_PACKS.md#sticker-message-delivery"
@@ -2231,6 +2289,7 @@
     {
       "id": "frontend-discovery-port-verification",
       "paths": [
+        "frontend/src/features/chat/settings/PeerMailboxSettings.tsx",
         "frontend/src/features/chat/settings/NetworkSettings.tsx",
         "frontend/src/features/chat/settings/NetworkSettings.test.ts"
       ],
@@ -2252,6 +2311,7 @@
         "frontend/src/features/chat/memberProfileDetails.ts",
         "frontend/src/features/chat/MemberProfileDialog.tsx",
         "frontend/src/store/presence.ts",
+        "frontend/src/features/chat/settings/PeerMailboxSettings.tsx",
         "frontend/src/features/chat/settings/NetworkSettings.tsx",
         "frontend/e2e/person-presence.spec.ts",
         "frontend/e2e/settings-recovery.spec.ts"
@@ -2313,6 +2373,9 @@
         "frontend/src/features/chat/SettingsDialog.tsx",
         "frontend/src/features/chat/settings/GeneralSettings.tsx",
         "frontend/src/features/chat/settings/GeneralSettings.test.ts",
+        "frontend/src/features/chat/settings/SettingsSearch.tsx",
+        "frontend/src/features/chat/settings/PeerMailboxSettings.tsx",
+        "frontend/src/features/chat/settings/NetworkSettings.tsx",
         "frontend/src/features/chat/settings/model.ts",
         "frontend/src/features/chat/settings/model.test.ts",
         "frontend/src/lib/settingsTranslations.test.ts",
@@ -2328,6 +2391,7 @@
       ],
       "frontend": [
         "src/features/chat/settings/HistoryStorageSummary.test.ts",
+        "src/features/chat/settings/NetworkSettings.test.ts",
         "src/features/chat/settings/model.test.ts",
         "src/features/chat/settings/useSettingsController.test.ts",
         "src/features/chat/settingsDialogSession.test.ts",
@@ -2341,7 +2405,11 @@
         "guide": "docs/settings.md",
         "invariants": [
           {
-            "name": "One settings model owns grouped navigation, category order and control routes. Language lives in Appearance & language, screenshot edits/save feedback live in Shortcuts, and Agent privacy links reach Agent access.",
+            "name": "Pausing device assistance preserves per-feature choices and incoming help remains independently selectable.",
+            "reference": "docs/settings.md#network-preferences-and-effective-behavior"
+          },
+          {
+            "name": "Search matches localized labels without loading other pages or changing values. One settings model owns grouped navigation, category order and control routes. Language lives in Appearance & language, screenshot edits/save feedback live in Shortcuts, and Agent privacy links reach Agent access.",
             "reference": "docs/settings.md#categories"
           },
           {
@@ -2425,6 +2493,7 @@
         "frontend/src/store/drafts.test.ts",
         "frontend/src/lib/api/contacts.ts",
         "frontend/e2e/delete-contacts.spec.ts",
+        "frontend/e2e/hidden-contacts.spec.ts",
         "frontend/e2e/channel-lifecycle.spec.ts",
         "docs/help/topics/history.md",
         "frontend/src/store/channelRefresh.ts",
@@ -2495,8 +2564,11 @@
         "frontend/src/store/groupAudioCodecSamples.ts",
         "frontend/src/store/groupAudioCodecWorklet.js",
         "frontend/src/store/groupVoiceDistribution.test.ts",
+        "frontend/src/store/groupVoiceFanout.test.ts",
+        "frontend/src/store/groupVoiceTrackPacket.test.ts",
         "frontend/src/store/groupVoiceDistribution.ts",
         "frontend/src/store/groupVoiceFanout.ts",
+        "frontend/src/store/groupVoiceFanout.test.ts",
         "frontend/src/store/groupVoiceTrackPacket.ts",
         "frontend/src/store/groupVoice.ts",
         "frontend/src/store/groupVoiceMediaRoute.ts",
@@ -2536,6 +2608,8 @@
         "src/features/chat/settings/NotificationSettings.test.ts",
         "src/store/groupAudioCodec.test.ts",
         "src/store/groupVoiceDistribution.test.ts",
+        "src/store/groupVoiceFanout.test.ts",
+        "src/store/groupVoiceTrackPacket.test.ts",
         "src/store/groupVoice.test.ts",
         "src/store/groupVoice.lifecycle.test.ts",
         "src/features/chat/GroupVoiceControls.test.ts",
@@ -2553,6 +2627,11 @@
         "summary": "Play remote voice and video through the shipped call dialog, preserve audio-only fallback, and release playback and capture on termination.",
         "guide": "docs/help/topics/calls.md#media-playback-and-cleanup",
         "invariants": [
+          {"name":"Member audio forwarding requires local consent. Automatic offers withdraw on resource pressure. Only recent native sends to another listener light the activity indicator.","reference":"docs/help/topics/calls.md#group-voice-meetings"},
+          {
+            "name": "Each shared-route audio grant carries a listener-bound wrapped key. Reject legacy raw keys, altered context and stale grants after roster removal.",
+            "reference": "docs/network-design-reference.md#f-calls-live-signaling-and-separate-media"
+          },
           {"name":"Eight enrolled devices can play all remote tracks; multiple listeners behind a common site relay consume one cross-site source stream. A receiver retry applies to its reported route and generation. A listener can use its reserved grant at another offered office. A loss report with no alternate preserves the active publication. A downstream grant can arrive after a directory refresh on both signaling legs. A retired generation cannot send new audio after roster withdrawal.","reference":"docs/network-design-reference.md#f-calls-live-signaling-and-separate-media"},
           {
             "name": "Account calls display the authenticated account’s avatar across device selection and select one authenticated answering device. A lost pickup confirmation can be retried by the winner without reopening selection. Unreachable or declined branches retire independently, and sibling pickup releases losing devices' capture.",
@@ -2654,6 +2733,8 @@
     {
       "id": "frontend-inline-media",
       "paths": [
+        "frontend/src/features/chat/ProgressiveMedia.tsx",
+        "frontend/src/features/chat/ProgressiveMedia.test.ts",
         "frontend/src/lib/imageDimensions.ts",
         "frontend/src/lib/savedDownloads.ts",
         "frontend/src/lib/savedDownloads.test.ts",
@@ -2679,6 +2760,7 @@
         "frontend/e2e/media-lifecycle.spec.ts",
         "frontend/e2e/media-hook-harness.tsx",
         "frontend/src/features/chat/MediaPreview.test.ts",
+        "frontend/src/features/chat/attachmentCustody.ts",
         "frontend/src/features/chat/ReceiveProgress.tsx",
         "frontend/src/features/chat/ReceiveProgress.test.ts",
         "frontend/e2e/image-receiving.spec.ts",
@@ -2693,7 +2775,9 @@
       ],
       "frontend": [
         "src/lib/savedDownloads.test.ts",
+        "src/features/chat/ProgressiveMedia.test.ts",
         "src/features/chat/MediaPreview.test.ts",
+        "src/features/chat/ReplyPreview.test.ts",
         "src/features/chat/ImageQrResult.test.ts",
         "src/features/chat/mediaObjectUrlCache.test.ts",
         "src/features/chat/mediaFileRead.test.ts",
@@ -2722,7 +2806,7 @@
             "reference": "docs/module-boundaries.md#inline-media-presentation"
           },
           {
-            "name": "Ordinary media reuse shares admitted reads and URLs, bounds idle Blob bytes and entries, expires idle URLs, and revokes on owner/runtime retirement; protected reveals remain ephemeral. Failed full reads retain only three short commit-race retries, then owned file/activation events and five-minute repair, with serial coalescing and no recovery timer after success. Failed bounded previews do not fall back to originals or retry automatically.",
+            "name": "PNG and JPEG quotes share bounded previews. Cached video posters avoid reloading the clip until play. Ordinary media reuse shares admitted reads and URLs, bounds idle Blob bytes and entries, expires idle URLs, and revokes on owner/runtime retirement; protected reveals remain ephemeral. Failed full reads retain only three short commit-race retries, then owned file/activation events and five-minute repair, with serial coalescing and no recovery timer after success. Failed bounded previews do not fall back to originals or retry automatically.",
             "reference": "docs/module-boundaries.md#inline-media-presentation"
           },
           {
@@ -2929,6 +3013,7 @@
     {
       "id": "frontend-file-receive-progress",
       "paths": [
+        "frontend/src/features/chat/attachmentCustody.ts",
         "frontend/src/features/chat/ReceiveProgress.tsx",
         "frontend/src/features/chat/ReceiveProgress.test.ts",
         "frontend/e2e/file-receive-controls.spec.ts",
@@ -2959,6 +3044,7 @@
         "frontend/src/features/chat/VoiceCaptureDialog.tsx",
         "frontend/src/features/chat/VoiceCaptureDialog.test.ts",
         "frontend/src/features/chat/attachments/voiceRecording.ts",
+        "frontend/src/features/chat/attachments/mediaRecording.ts",
         "frontend/src/features/chat/attachments/voiceRecording.test.ts",
         "frontend/e2e/voice-message.spec.ts"
       ],
@@ -2986,6 +3072,8 @@
       "id": "frontend-camera-capture",
       "paths": [
         "frontend/src/features/chat/CameraCaptureDialog.tsx",
+        "frontend/src/features/chat/attachments/mediaRecording.ts",
+        "frontend/src/features/chat/attachments/mediaRecording.test.ts",
         "frontend/src/features/chat/CameraCaptureDialog.test.ts",
         "frontend/src/features/chat/Composer.tsx",
         "frontend/src/features/chat/ConversationView.tsx",
@@ -2995,26 +3083,35 @@
       ],
       "frontend": [
         "src/features/chat/CameraCaptureDialog.test.ts",
+        "src/features/chat/attachments/mediaRecording.test.ts",
         "src/features/chat/ComposerScreenshot.test.ts",
         "src/features/chat/attachments/conversationIntake.test.ts",
         "src/lib/localeParity.test.ts"
       ],
       "capability": {
-        "summary": "Capture a local photo, review or retake it, and stage it for explicit conversation-owned submission.",
+        "summary": "Capture a local photo or video, review or retake it, and stage it for explicit conversation-owned submission.",
         "guide": "docs/help/topics/send-files.md#take-a-photo",
         "invariants": [
+          {
+            "name": "Only Record requests audio. Clips stop at 60 seconds, reject more than 48 MiB and remain unavailable for protected messages.",
+            "reference": "docs/help/topics/send-files.md#record-a-video"
+          },
+          {
+            "name": "Camera source icons distinguish Desk View from standard inputs. Hover and keyboard focus expose the purpose and full device name without changing the selected stream.",
+            "reference": "docs/help/topics/send-files.md#take-a-photo"
+          },
           {
             "name": "Camera tracks and preview URLs are released; late permission and encoding results cannot export after cancellation.",
             "reference": "docs/help/topics/send-files.md#take-a-photo"
           },
           {
-            "name": "Confirmed photos join the existing attachment queue and cannot cross conversation or auth lifetimes.",
+            "name": "Confirmed photos and videos join the existing attachment queue and cannot cross conversation or auth lifetimes.",
             "reference": "docs/module-boundaries.md"
           }
         ]
       },
       "escalation": [
-        "Run e2e/camera-capture.spec.ts and inspect wide and compact dialog captures. Verify real camera permission, device switching, track release and lock/logout in packaged desktop apps; browser mocks cannot certify OS permission behavior."
+        "Run e2e/camera-capture.spec.ts and inspect wide and compact dialog captures. Verify microphone permission, recorded video playback, camera permission, device switching, track release and lock/logout in packaged desktop apps; browser mocks cannot certify OS permission behavior."
       ]
     },
     {
@@ -3676,6 +3773,7 @@
         "frontend/src/store/updateRestart.ts",
         "frontend/src/store/updateRestart.test.ts",
         "frontend/src/features/chat/UpdatePanel.tsx",
+        "frontend/src/features/chat/UpdateNotes.tsx",
         "frontend/src/features/chat/UpdatePanel.test.ts",
         "frontend/src/lib/api/diagnostics.ts",
         "frontend/src/lib/api/diagnostics.test.ts",
@@ -3926,6 +4024,7 @@
         "frontend/src/store/groupVoiceDistribution.test.ts",
         "frontend/src/store/groupVoiceDistribution.ts",
         "frontend/src/store/groupVoiceFanout.ts",
+        "frontend/src/store/groupVoiceFanout.test.ts",
         "frontend/src/store/groupVoiceMediaRoute.ts",
         "frontend/src/store/groupVoicePacket.ts",
         "frontend/src/store/groupVoiceQuality.ts",
@@ -3973,6 +4072,7 @@
         "frontend/e2e/media-recovery.spec.ts",
         "frontend/e2e/media-lifecycle.spec.ts",
         "frontend/e2e/media-hook-harness.tsx",
+        "frontend/src/features/chat/attachmentCustody.ts",
         "frontend/src/features/chat/ReceiveProgress.tsx",
         "frontend/src/features/chat/ReceiveProgress.test.ts",
         "frontend/e2e/image-receiving.spec.ts",
@@ -4041,6 +4141,8 @@
       "id": "frontend-camera-capture-acceptance",
       "paths": [
         "frontend/src/features/chat/CameraCaptureDialog.tsx",
+        "frontend/src/features/chat/attachments/mediaRecording.ts",
+        "frontend/src/features/chat/attachments/mediaRecording.test.ts",
         "frontend/src/features/chat/CameraCaptureDialog.test.ts",
         "frontend/src/features/chat/Composer.tsx",
         "frontend/src/features/chat/ConversationView.tsx",

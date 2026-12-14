@@ -5,7 +5,7 @@ import {
   DISTRIBUTED_CAPACITY,
   type TrackControl,
 } from "./groupVoiceTrackPacket";
-export const DISTRIBUTED_PROTOCOL = "group-voice-2";
+export const DISTRIBUTED_PROTOCOL = "group-voice-3";
 export const PROTOCOL = "group-voice-1";
 export const CAPACITY = 4;
 export const ANNOUNCEMENT_LIMIT = 64;

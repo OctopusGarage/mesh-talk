@@ -1,8 +1,10 @@
+import { expandOfflineContacts } from "./helpers/sidebar-actions";
 import { test, expect } from "./tauri-mock";
 import {
   enterChat,
   revealComposerTools,
   revealComposerAttachments,
+  revealComposerCamera,
 } from "./helpers/session";
 
 test("protected text stays concealed in bubbles and sidebar, reveals temporarily and hides on blur", async ({
@@ -79,6 +81,7 @@ test("verification cancellation and failure remain concealed, every reveal expir
   await expect(bubble.getByTestId("protected-message-body")).toHaveText(
     "Verified private text",
   );
+  await expandOfflineContacts(page);
   await page.getByTestId("conversation-row-acc_carol_cccc3333").click();
   await expect(page.getByTestId("protected-message-body")).toHaveCount(0);
 });
@@ -95,6 +98,11 @@ test("protected composer and concealed bubble fit a narrow conversation", async 
   await revealComposerAttachments(page);
   await expect(page.getByTestId("composer-attach")).toBeDisabled();
   await expect(page.getByTestId("composer-attach-directory")).toBeDisabled();
+  await expect(page.getByTestId("composer-mode-plain")).toHaveCount(0);
+  await expect(page.getByTestId("composer-voice")).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("composer-attachments")).toBeFocused();
+  await revealComposerCamera(page);
   await expect(page.getByTestId("composer-image")).toBeEnabled();
   await expect(page.getByTestId("composer-camera")).toBeEnabled();
   await page.keyboard.press("Escape");
@@ -146,6 +154,7 @@ test("keeps a protected draft's mode when switching conversations and returning"
   await page
     .getByTestId("composer-input")
     .fill("Protected draft across navigation");
+  await expandOfflineContacts(page);
   await page.getByTestId("conversation-row-acc_carol_cccc3333").click();
   await page.getByTestId("conversation-row-acc_bob_bbbb2222").click();
   await expect(page.getByTestId("composer-input")).toHaveValue(
@@ -176,6 +185,7 @@ test("clears accepted protected draft after navigation away and remount before s
     ).__mockDeferNext("owner_enqueue_text"),
   );
   await page.getByTestId("composer-send").click();
+  await expandOfflineContacts(page);
   await page.getByTestId("conversation-row-acc_carol_cccc3333").click();
   await page.getByTestId("conversation-row-acc_bob_bbbb2222").click();
   await expect(page.getByTestId("composer-input")).toHaveValue(
@@ -281,6 +291,7 @@ test("protected pasted image reveals through a local revocable URL and expires w
           .__protectedReadCalls,
     ),
   ).toEqual([]);
+  await expandOfflineContacts(page);
   await page.getByTestId("conversation-row-acc_carol_cccc3333").click();
   await expect(page.getByTestId("protected-message-body")).toHaveCount(0);
 });
@@ -379,6 +390,7 @@ test("protected draft reload preserves verification mode and conceals its sideba
   await page.getByTestId("composer-protection").click();
   await page.getByTestId("composer-protection-authenticate").click();
   await page.getByTestId("composer-input").fill("Secret retained draft");
+  await expandOfflineContacts(page);
   await carol.click();
   await expect(bob).toContainText("[Draft]");
   await expect(bob).toContainText("Protected message");

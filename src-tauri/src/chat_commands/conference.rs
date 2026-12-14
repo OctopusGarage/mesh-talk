@@ -17,6 +17,48 @@ fn configured_office() -> Option<String> {
         })
 }
 
+#[derive(Serialize)]
+pub struct RelayStatus {
+    unrestricted: bool,
+    power_ok: bool,
+    forwarding: bool,
+    congested: bool,
+}
+
+#[tauri::command]
+pub async fn group_voice_fanout_status(
+    app: tauri::State<'_, AppState>,
+    state: tauri::State<'_, NodeState>,
+    owner: String,
+    group: String,
+    meeting: String,
+    automatic: bool,
+) -> Result<RelayStatus, CommandError> {
+    let admission = RuntimeAdmission::capture(&app, &state, &owner)?;
+    let group = parse_channel_id(&group)?;
+    let power_ok = !automatic
+        || tokio::task::spawn_blocking(crate::network_cost::relay_power_ok)
+            .await
+            .unwrap_or(false);
+    admission
+        .with_runtime(|rt| {
+            let node = rt.handle();
+            if !node.conference_member_available(group) || meeting.is_empty() || meeting.len() > 128
+            {
+                return Err(CommandError::Authorization("Meeting unavailable".into()));
+            }
+            let (forwarding, congested) = node.conference_forwarding(group, &meeting);
+            Ok(RelayStatus {
+                unrestricted: node.group_file_sharing_status().network_cost
+                    == mesh_talk_core::node::NetworkCost::Unrestricted,
+                power_ok,
+                forwarding,
+                congested,
+            })
+        })
+        .await
+}
+
 #[tauri::command]
 pub async fn group_voice_fanout_candidates(
     app: tauri::State<'_, AppState>,

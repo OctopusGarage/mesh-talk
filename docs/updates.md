@@ -525,6 +525,41 @@ workflow checks and owning `validation.json` contracts together. A new product-v
 consumer must derive the existing target or declare a checked projection in that owner;
 it must not introduce another manually maintained version constant.
 
+### In-app release notes
+
+**About → Check for updates** uses the same reviewed section as the release
+page. The template surrounds only that section with invisible
+`mesh-talk:changes:start` and `mesh-talk:changes:end` comments. The host reads
+the section from the existing bounded release response before applying its
+1,200-character IPC limit. It joins wrapped bullets and omits incomplete list
+items. Older download-first templates use their known installation boundaries.
+An empty Nightly or ambiguous markers leave the version and release link
+available without placeholder copy. No second fetch, background task, cache,
+URL from the body or Markdown execution is needed.
+
+The panel localizes standard headings and controls. It preserves the reviewed
+language of each change. The first three ordinary changes appear initially.
+Upgrade notices and known issues stay visible even when collapsed. The
+[editor prompt](evals/prompts/release-notes.md) and preview check keep new
+sections within the same budget. Historical entries can be longer. Open
+the release page for complete details.
+
+### Release page format
+
+Keep the six desktop ZIPs in three platform rows, followed by update advice,
+the exact version's curated changes and installation steps. Keep verification,
+first-launch exceptions, AI-assisted installation and headless hosting in four
+separate disclosures. Keep verification failure advice visible. The Nightly
+warning precedes the same layout. The template owns repeated copy and links.
+
+For new changelog sections use the ordered, optional categories from the
+[editor prompt](evals/prompts/release-notes.md). The release notes tests check
+the current Cargo section when present. Historical entries retain their original
+format. Preview locally with `node scripts/release/preview-notes.mjs`. This uses
+the publication renderer with simulated build identities and writes only under
+`target/release-copy/`. Stop on errors. Never upload previews or treat an AI
+score as verification of packages or approval to publish.
+
 ### Manual release preparation
 
 Ordinary pushes to `main` do not create release proposals, infer versions from commit
@@ -535,7 +570,9 @@ ready. Maintainers own the release decision and product-facing notes:
    if the intended version differs from Cargo's current target. Do not change version
    projections by hand. Add the corresponding `## VERSION` section to root `CHANGELOG.md`,
    describing user-visible changes, compatibility or migration requirements and known
-   limitations. Existing linked version headings remain readable. Keep historical sections.
+   limitations. Use the [release editor prompt](evals/prompts/release-notes.md)
+   and run the [offline preview](evals/README.md#release-notes) before review.
+   Existing linked version headings remain readable. Keep historical sections.
 2. Review and merge that PR through the normal checks. A Stable draft requires a nonempty,
    unique changelog section for its exact numeric Cargo version. A different version's
    section never substitutes for missing notes. Changelog contents are maintained prose,

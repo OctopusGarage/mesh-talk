@@ -260,12 +260,34 @@ pub async fn group_voice_media_grant(
     let admission = RuntimeAdmission::capture(&app, &state, &owner)?;
     let group = parse_channel_id(&group)?;
     let lock = app.app_lock().subscribe_authorization()?;
+    let automatic =
+        settings.get_for_owner(&owner)?.voice_relay == crate::settings::VoiceRelay::Auto;
+    let power_ok = if automatic {
+        tokio::task::spawn_blocking(crate::network_cost::relay_power_ok)
+            .await
+            .unwrap_or(false)
+    } else {
+        false
+    };
     admission
         .with_runtime(|runtime| {
-            if !settings.get_for_owner(&owner)?.calls_enabled {
+            let prefs = settings.get_for_owner(&owner)?;
+            if !prefs.calls_enabled {
                 return Err(CommandError::Authorization("Calls disabled".into()));
             }
-            let address = runtime.handle().meeting_media_grant(group, grant, lock)?;
+            let node = runtime.handle();
+            if !prefs.assistance.enabled
+                || prefs.voice_relay == crate::settings::VoiceRelay::Off
+                || (prefs.voice_relay == crate::settings::VoiceRelay::Auto
+                    && (!power_ok
+                        || node.group_file_sharing_status().network_cost
+                            != mesh_talk_core::node::NetworkCost::Unrestricted))
+            {
+                return Err(CommandError::Authorization(
+                    "Call assistance disabled".into(),
+                ));
+            }
+            let address = node.meeting_media_grant(group, grant, lock)?;
             Ok((address.ip().to_string(), address.port()))
         })
         .await

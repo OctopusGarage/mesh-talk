@@ -3,6 +3,7 @@ import {
   readChatLayout,
   type ChatLayout,
 } from "@/lib/chatLayout";
+import type { NetworkAssistance, VoiceRelay } from "@/lib/types";
 import { create } from "zustand";
 import { settings as settingsApi } from "@/lib/api";
 import {
@@ -35,6 +36,7 @@ const emptyRegistration = (): ScreenshotRegistration => ({
 });
 let registrationRequest = 0;
 let layoutRevision = 0;
+let relayRevision = 0;
 let muteRevision = 0;
 let muteUpdate: Promise<void> = Promise.resolve();
 
@@ -55,6 +57,8 @@ interface SettingsStore {
   setOwner: (owner: string | null) => void;
   /** Experimental voice/video calls — off by default, opt-in via the Settings dialog. */
   callsEnabled: boolean;
+  voiceRelay: VoiceRelay;
+  assistance?: NetworkAssistance;
   mutedGroups: string[];
   setGroupMuted: (id: string, muted: boolean) => Promise<void>;
   notificationsEnabled: boolean | null;
@@ -65,7 +69,11 @@ interface SettingsStore {
   /** Load the persisted flags (called once at app start). */
   load: () => Promise<void>;
   /** Reflect a just-saved toggle without a round-trip. */
-  setCallsEnabled: (on: boolean) => void;
+  setCallsEnabled: (
+    on: boolean,
+    relay?: VoiceRelay,
+    assistance?: NetworkAssistance,
+  ) => void;
   /** Reflect a just-saved ringtone choice without a round-trip. */
   setRingtone: (id: RingtoneId) => void;
   setPrivacy: (value: SettingsStore["privacy"]) => void;
@@ -123,6 +131,8 @@ export const useSettings = create<SettingsStore>((set, get) => ({
       owner,
       chatLayout: DEFAULT_CHAT_LAYOUT,
       callsEnabled: false,
+      voiceRelay: "off",
+      assistance: undefined,
       mutedGroups: [],
       notificationsEnabled: null,
       ringtone: DEFAULT_RINGTONE,
@@ -130,6 +140,7 @@ export const useSettings = create<SettingsStore>((set, get) => ({
     });
   },
   callsEnabled: false,
+  voiceRelay: "off",
   screenshotShortcuts: { ...DEFAULT_SCREENSHOT_SHORTCUTS },
   screenshotShortcutsLoaded: false,
   screenshotRegistration: emptyRegistration(),
@@ -185,6 +196,7 @@ export const useSettings = create<SettingsStore>((set, get) => ({
     const lease = captureRuntimeOwner();
     if (!lease.owner || !lease.current() || get().owner !== lease.owner) return;
     const revision = muteRevision;
+    const relayAtStart = relayRevision;
     const layoutAtStart = layoutRevision;
     try {
       const s = await readWithDeadline(() => settingsApi.get());
@@ -197,6 +209,9 @@ export const useSettings = create<SettingsStore>((set, get) => ({
         },
         screenshotShortcutsLoaded: true,
         callsEnabled: s.calls_enabled,
+        ...(relayAtStart === relayRevision
+          ? { voiceRelay: s.voice_relay ?? "off", assistance: s.assistance }
+          : {}),
         ...(revision === muteRevision
           ? { mutedGroups: s.muted_groups ?? [] }
           : {}),
@@ -209,7 +224,13 @@ export const useSettings = create<SettingsStore>((set, get) => ({
     }
   },
   setNotificationsEnabled: (on) => set({ notificationsEnabled: on }),
-  setCallsEnabled: (on) => set({ callsEnabled: on }),
+  setCallsEnabled: (on, relay, assistance) => {
+    if (relay !== undefined) relayRevision++;
+    set({
+      callsEnabled: on,
+      ...(relay === undefined ? {} : { voiceRelay: relay, assistance }),
+    });
+  },
   setRingtone: (id) => set({ ringtone: id }),
   setPrivacy: (value) => set({ privacy: value }),
 }));

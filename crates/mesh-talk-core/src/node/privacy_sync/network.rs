@@ -107,6 +107,11 @@ pub(super) struct Policy {
     privacy_generation: u64,
     pending: [u8; 32],
     pub(super) network_paused: bool,
+    // Recheck declarations from memory without rescanning offers per chunk.
+    // The effective decision is already part of the serialized policy stamp.
+    #[serde(skip)]
+    audience_scopes: Option<Vec<ConversationId>>,
+    pub(super) share_messages: bool,
     pub(super) sibling: bool,
     device_policy: u64,
 }
@@ -1210,11 +1215,43 @@ impl GuardedSyncStore<'_> {
         }))
     }
 
+    fn replica_paused(&self, scopes: Option<&[ConversationId]>) -> bool {
+        if self.node.group_file_sharing_status().paused {
+            return true;
+        }
+        let Some(scopes) = scopes.filter(|s| !s.is_empty()) else {
+            return false;
+        };
+        // Fail closed for unusually ambiguous files without an unbounded scan.
+        if scopes.len() > 64 {
+            return true;
+        }
+        let member = self.peer.user_id();
+        let book = self.node.channels.lock().expect("channels lock");
+        scopes
+            .iter()
+            .any(|group| book.state(group).is_some() && !book.replica_declared(*group, &member))
+    }
+
     fn network_policy(&self, conversation: &ConversationId) -> Result<Policy, LogError> {
+        let audience_scopes = self
+            .node
+            .network_assistance()
+            .sharers_only
+            .then(|| {
+                self.node
+                    .manifest_scopes(*conversation)
+                    .take(65)
+                    .map(|scope| scope.map(|s| s.parent))
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .transpose()?;
         Ok(Policy {
             privacy_generation: self.node.privacy.generation.load(Ordering::SeqCst),
             pending: crate::eventlog::sync::fingerprint(self.pending_ids(conversation)),
-            network_paused: self.node.group_file_sharing_status().paused,
+            share_messages: self.node.network_assistance().shares_messages(),
+            network_paused: self.replica_paused(audience_scopes.as_deref()),
+            audience_scopes,
             sibling: self.node.certified_sibling(&self.peer),
             device_policy: self.node.device_sync_policy_snapshot().1,
         })
@@ -1224,7 +1261,9 @@ impl GuardedSyncStore<'_> {
             && crate::eventlog::sync::fingerprint(self.pending_ids(conversation)) == policy.pending
             && self.node.device_sync_policy_snapshot().1 == policy.device_policy
             && self.node.certified_sibling(&self.peer) == policy.sibling
-            && self.node.group_file_sharing_status().paused == policy.network_paused
+            && self.node.network_assistance().shares_messages() == policy.share_messages
+            && self.node.network_assistance().sharers_only == policy.audience_scopes.is_some()
+            && self.replica_paused(policy.audience_scopes.as_deref()) == policy.network_paused
     }
     fn network_observation(&self, conversation: &ConversationId) -> Result<Observation, LogError> {
         let established = self

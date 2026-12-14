@@ -108,6 +108,7 @@ export interface ChannelMemberInfo {
   account_id?: string | null;
   pending?: boolean;
   replica_enabled?: boolean;
+  replica_declared?: boolean;
   /** Local device observation only; remote members do not disclose network cost. */
   file_sharing?: {
     network_cost: "unknown" | "unrestricted" | "restricted";
@@ -326,7 +327,31 @@ export interface SearchHitInfo {
 
 // --- Diagnostics / discovery (src-tauri/src/chat_commands.rs) ---
 
+export interface RelayDiagnostics {
+  routes: {
+    endpoint: string;
+    gateway: boolean;
+    cost_basis: boolean;
+    cost_ms: number | null;
+    authenticated_secs: number | null;
+  }[];
+  directory: {
+    requested: string;
+    age_secs: number;
+    failure: "invalid" | "unsupported" | "unavailable" | null;
+    failures: number;
+    retry_secs: number;
+    reply_endpoint: string | null;
+    reply_age_secs: number | null;
+    ignored_gateway: string | null;
+  } | null;
+  delivery_backoff: boolean;
+}
+
 export interface DiagPeerInfo {
+  relay?: RelayDiagnostics;
+  via_office?: boolean;
+  origin_hops?: number | null;
   user_id: string;
   name: string;
   ip: string;
@@ -399,6 +424,18 @@ export type PresenceMap = Record<string, PresenceInfo>;
 
 import type { ChatLayout } from "./chatLayout";
 
+export type VoiceRelay = "off" | "auto" | "always";
+
+export interface NetworkAssistance {
+  enabled: boolean;
+  messages: boolean;
+  files: boolean;
+  metered_files: boolean;
+  sharers_only?: boolean;
+  receive_messages: boolean;
+  receive_files: boolean;
+  receive_calls: boolean;
+}
 export interface AppSettings extends Partial<ChatLayout> {
   /** Account-owned device preferences; never synchronized to linked devices. */
   screenshot_shortcuts?: import("./screenshotShortcuts").ScreenshotShortcuts;
@@ -418,6 +455,16 @@ export interface AppSettings extends Partial<ChatLayout> {
   retention_days: number;
   /** Voice/video calls (experimental, 1:1, LAN-only). Default off; opt-in via Settings. */
   calls_enabled: boolean;
+  voice_relay?: VoiceRelay;
+  assistance?: NetworkAssistance;
+  peer_mailbox?: {
+    helper: string;
+    send: boolean;
+    receive: boolean;
+    correspondents: string[];
+    host: boolean;
+    clients: string[];
+  };
   /** Use an available LAN post-office relay for offline delivery. */
   post_office_enabled: boolean;
   post_office_send_enabled: boolean;
@@ -618,7 +665,7 @@ export interface OutgoingFileStatus {
   done: number;
   total: number;
   delivered: boolean;
-  consent?: "pending" | "accepted" | "declined";
+  consent?: "pending" | "accepted" | "declined" | "mixed";
 }
 
 export interface GroupAttachmentReceiptPage {
@@ -631,6 +678,7 @@ export interface GroupAttachmentReceiptPage {
 }
 
 export interface FileStatus {
+  receive_space_shortfall?: number;
   transfer_mode?: AttachmentPayloadMode;
   short_custody_deadline_ms?: number;
   short_custody_elapsed?: boolean;
@@ -699,6 +747,7 @@ export interface PresenceDelta {
 
 /** Existing pending download metadata; candidates confer no delivery authority. */
 export interface PendingStickerSource {
+  checksum?: string;
   file_conv: string;
   name: string;
   mime: string;

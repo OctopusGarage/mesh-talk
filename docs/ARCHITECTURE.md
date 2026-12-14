@@ -785,6 +785,11 @@ the message delivery WAL; portable recovery snapshots currently omit reactions.
     Startup burst and scan times are measured from launch; a manual trigger works during
     startup. The fallback scan visits each LAN /24 once, omits every local interface address,
     and excludes Tailscale's 100.64.0.0/10 overlay range.
+    On Linux, each nonempty sweep owns one temporary UDP sender on the listener's
+    local address. Unresolved neighbours can exhaust that sender's queue without
+    blocking routed queries on the listener. First-sight responses still target
+    the configured discovery port. Cancellation or the two-second budget drops
+    the sender. Hidden and idle clients retain no sweep socket.
     Desktop builds can additionally obtain candidate IPs from an already-running local
     Tailscale or EasyTier client through host-owned adapters. Both inventories run
     concurrently with independent deadlines and share a deduplicated, interleaved
@@ -975,7 +980,7 @@ per chunk and a whole-file SHA-256 checksum without the frame-sized hash list.
 The receiver validates the declared chunk geometry and verifies the whole file
 before exposing a save. Older clients continue receiving MFM3-sized files but
 must upgrade to receive MFM4 offers. Empty files retain their one-empty-chunk encoding.
-Ordinary files and directory archives admit up to 64 GiB. Above the legacy
+Ordinary files and directory archives admit up to 118 GiB. Above the legacy
 200,000-ID inventory, compatible peers can request consecutive signed chunks from
 the original sender using the accepted offer and the receiver's last durable
 chunk. Each page checks the predecessor and the final chunk must match the
@@ -1015,6 +1020,27 @@ waits until the extracted folder is durable so failed extraction remains retryab
 
 See the [attachment transfer architecture](attachment-transfer.md) for offer,
 consent, receipt, transfer modes and restartable delivery before export.
+
+The desktop download projection owns a separate device-local index of original
+send locations. A committed attachment ID can refer to a file or directory on
+this device. The sender registers its absolute path after acceptance, using
+canonical group metadata for a group send. Temporary captures, protected sends
+and expiring messages do not register originals. The index keeps up to 500
+recent entries within 4 MiB per local user, account and device, across WebView
+clears. Its absence or corruption cannot invalidate export receipts or the queue.
+Opening the profile returns IDs only. Activation rechecks the device scope,
+file type, creation time where available, and Unix device and inode before
+returning a path. No per-row filesystem scan or idle polling runs. A local path
+never supplies attachment bytes, proves delivery or travels in a sync event.
+
+A saved destination is a receipt for a past export. On activation, the desktop
+probes only the matching committed path outside session and writer locks.
+Permission and opener failures preserve it. After confirmed absence and an
+explicit recovery request, the core retires only the same owner, account,
+device, attachment and path. Existing accepted offers can reenter the normal
+download queue without writing a new consent decision. Local availability
+and verified export remain separate from historical delivery. The desktop
+keeps up to 500 manual retries per session to exclude automatic replay.
 
 The desktop automatic download worker persists accepted pending work and saved
 locations under its local user, cryptographic account and device before updating
@@ -2507,7 +2533,16 @@ envelope has a distinct local failure and cannot trigger futile eviction.
 Validation and permanent counter failures remain errors rather than capacity
 pressure. These local resource outcomes are not peer-event rejections.
 
-Draining continues until both base targets are met. Indexed expiry selection
+Maintenance also checks the same physical charge and plaintext reservations
+used for attachment admission. Once less than one transfer turn fits below the
+soft byte budget, senders can stop offering files before a write reaches the
+hard envelope. The existing maintenance owner requests draining at this boundary
+without requiring a further append. Capacity requests remain read-only.
+Draining aims for the base event count and 16 MiB of file headroom, capped at
+half the budget left after plaintext reservations. Only the expiry owner frees
+plaintext leases. Those leases alone cannot trigger encrypted mailbox eviction.
+
+Indexed expiry selection
 precedes least-recently-touched capacity selection. At most one selected mailbox
 is pending physical reclamation, preventing unchanged physical charge from
 causing repeated over-selection. Role pending state and repository retirement

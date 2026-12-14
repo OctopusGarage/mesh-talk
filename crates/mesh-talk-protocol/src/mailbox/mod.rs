@@ -11,6 +11,7 @@ use hkdf::Hkdf;
 use sha2::Sha256;
 use zeroize::Zeroize;
 
+pub mod peer;
 mod segments;
 const DOMAIN: &[u8] = b"mesh-talk-post-office-opaque-v2";
 const FEDERATED_DOMAIN: &[u8] = b"mesh-talk-post-office-opaque-v3";

@@ -439,7 +439,7 @@ it("offers evidence-specific recovery guidance and safe connection navigation", 
     if (target === "recovery-settings")
       expect(
         document.querySelector(`[data-testid="${target}"]`)?.textContent,
-      ).toContain("connection:setting-post-office");
+      ).toContain("delivery:setting-post-office");
     await act(async () =>
       document
         .querySelector<HTMLButtonElement>(`[data-testid="${target}"] button`)!

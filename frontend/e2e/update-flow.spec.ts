@@ -38,7 +38,16 @@ test("About checks a stable release and guides a verified manual install", async
           is_newer: true,
           release_url:
             "https://github.com/OctopusGarage/mesh-talk/releases/tag/v0.4.0",
-          notes: "Faster transfers and clearer status",
+          notes: [
+            "### What's new",
+            "- Faster transfers and clearer status",
+            "- Save a copy of a sent file.",
+            "### Fixes",
+            "- Restore drafts after restarting.",
+            "- Keep your place when new messages arrive.",
+            "### Known issues",
+            "- Older devices may show less detail.",
+          ].join("\n"),
           package_name: "mesh-talk_v0.4.0_linux_x86_64.zip",
           package_size: 10485760,
           edition: "default",
@@ -62,6 +71,16 @@ test("About checks a stable release and guides a verified manual install", async
   await expect(
     page.getByText("Faster transfers and clearer status"),
   ).toBeVisible();
+  const notes = page.getByTestId("update-notes");
+  await expect(
+    notes.getByText("Older devices may show less detail."),
+  ).toBeVisible();
+  await expect(notes.getByText(/Keep your place/)).toHaveCount(0);
+  await notes.getByRole("button", { name: "Show more changes" }).press("Enter");
+  await expect(notes.getByText(/Keep your place/)).toBeVisible();
+  await expectDialogFitsViewport(page, "about-dialog");
+  await notes.getByRole("button", { name: "Show fewer changes" }).click();
+  await expect(notes.getByText(/Keep your place/)).toHaveCount(0);
   await page.getByTestId("download-update").click();
   expect(
     await page.evaluate(

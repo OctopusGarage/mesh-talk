@@ -55,7 +55,7 @@ test("post-office preference is on by default and persists across settings reope
 }) => {
   await enterChat(page);
   await openSidebarMenuAction(page, "sidebar-nav-settings");
-  await selectSettingsCategory(page, "connection");
+  await selectSettingsCategory(page, "delivery");
   const relay = page.getByRole("switch", { name: "Use post-office relays" });
   await expect(relay).toHaveAttribute("aria-checked", "true");
   await expect(page.getByTestId("post-office-status")).toHaveText(
@@ -68,7 +68,7 @@ test("post-office preference is on by default and persists across settings reope
   );
   await page.getByRole("button", { name: "Close" }).click();
   await openSidebarMenuAction(page, "sidebar-nav-settings");
-  await selectSettingsCategory(page, "connection");
+  await selectSettingsCategory(page, "delivery");
   await expect(relay).toHaveAttribute("aria-checked", "false");
 });
 
@@ -85,7 +85,9 @@ test("bridge discovery is off by default and requires post-office relays", async
   await expect(bridge).toHaveAttribute("aria-checked", "false");
   await bridge.click();
   await expect(bridge).toHaveAttribute("aria-checked", "true");
+  await selectSettingsCategory(page, "delivery");
   await relay.click();
+  await selectSettingsCategory(page, "connection");
   await expect(bridge).toBeDisabled();
   await page.getByRole("button", { name: "Close" }).click();
   await openSidebarMenuAction(page, "sidebar-nav-settings");
@@ -99,7 +101,8 @@ test("selecting a directly routed post office persists across settings reopen", 
 }) => {
   await enterChat(page, "tester", "/?data=post-office");
   await openSidebarMenuAction(page, "sidebar-nav-settings");
-  await selectSettingsCategory(page, "connection");
+  await selectSettingsCategory(page, "delivery");
+  await page.getByText("Advanced delivery settings").click();
   await expect(page.getByTestId("post-office-status")).toHaveText(
     "Post office available",
   );
@@ -116,7 +119,8 @@ test("selecting a directly routed post office persists across settings reopen", 
   await expect(preferred).toHaveValue("66666666666666666666666666666666");
   await page.getByRole("button", { name: "Close" }).click();
   await openSidebarMenuAction(page, "sidebar-nav-settings");
-  await selectSettingsCategory(page, "connection");
+  await selectSettingsCategory(page, "delivery");
+  await page.getByText("Advanced delivery settings").click();
   await expect(preferred).toHaveValue("66666666666666666666666666666666");
 });
 
@@ -202,25 +206,31 @@ test("relay directions persist independently and physical LAN scope gates bridge
     name: "Discover peers through a post office",
     exact: true,
   });
-  await expect(send).toHaveAttribute("aria-checked", "true");
-  await expect(receive).toHaveAttribute("aria-checked", "true");
   await expect(scope).toHaveValue("routed");
   await bridge.click();
   await expect(bridge).toHaveAttribute("aria-checked", "true");
+  await selectSettingsCategory(page, "delivery");
+  await page.getByText("Advanced delivery settings").click();
+  await expect(send).toHaveAttribute("aria-checked", "true");
   await send.click();
-  await scope.selectOption("local");
   await expect(receive).toHaveAttribute("aria-checked", "true");
+  await selectSettingsCategory(page, "connection");
+  await scope.selectOption("local");
   await expect(bridge).toBeDisabled();
   await page.getByRole("button", { name: "Close" }).click();
   await openSidebarMenuAction(page, "sidebar-nav-settings");
-  await selectSettingsCategory(page, "connection");
+  await selectSettingsCategory(page, "delivery");
+  await page.getByText("Advanced delivery settings").click();
   await expect(send).toHaveAttribute("aria-checked", "false");
   await expect(receive).toHaveAttribute("aria-checked", "true");
+  await selectSettingsCategory(page, "connection");
   await expect(scope).toHaveValue("local");
   await expect(bridge).toHaveAttribute("aria-checked", "true");
   await scope.selectOption("routed");
   await expect(bridge).toBeEnabled();
   await expect(bridge).toHaveAttribute("aria-checked", "true");
+  await selectSettingsCategory(page, "delivery");
+  await page.getByText("Advanced delivery settings").click();
   await page
     .getByRole("switch", { name: "Use post-office relays", exact: true })
     .click();

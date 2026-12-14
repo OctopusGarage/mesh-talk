@@ -16,6 +16,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Semaphore;
 
 mod mailbox_watch;
+mod progressive;
 
 type ChunkClaims = std::sync::Mutex<std::collections::HashSet<(Author, u32)>>;
 type PendingChunks = std::sync::Mutex<
@@ -1031,18 +1032,38 @@ impl Node {
         let browser_submit = first.strip_prefix(super::browser_access::SUBMIT);
         let browser_pull = first.strip_prefix(super::browser_access::PULL);
         if browser_submit.is_some() || browser_pull.is_some() {
-            let receipt = {
-                let _guard = self.privacy.gate.read().await;
-                channel
-                    .peer_announcement()
-                    .and_then(|gateway| match browser_submit {
-                        Some(body) => self.receive_browser_message(gateway, body),
-                        None => self.browser_reply(gateway, browser_pull?),
-                    })
-            };
-            if let Some(receipt) = receipt {
-                let _ = channel.send(&receipt).await;
-            }
+            let _ = tokio::time::timeout(SERVE_IDLE_TIMEOUT, async {
+                let receipt = {
+                    let _guard = self.privacy.gate.read().await;
+                    channel
+                        .peer_announcement()
+                        .and_then(|gateway| match browser_submit {
+                            Some(body) => self.receive_browser_message(gateway, body),
+                            None => self.browser_reply(gateway, browser_pull?),
+                        })
+                };
+                if let Some(receipt) = receipt {
+                    let _ = channel.send(&receipt).await;
+                }
+            })
+            .await;
+            return;
+        }
+        if first.starts_with(mesh_talk_protocol::mailbox::peer::PREFIX) {
+            let _ = tokio::time::timeout(
+                SERVE_IDLE_TIMEOUT,
+                self.serve_peer_mailbox(&mut channel, &first),
+            )
+            .await;
+            return;
+        }
+        if first.starts_with(progressive::THUMBNAIL) {
+            let _ = tokio::time::timeout(SERVE_IDLE_TIMEOUT, async {
+                if let Some(bytes) = self.thumbnail_response(&store, &first).await {
+                    let _ = channel.send(&bytes).await;
+                }
+            })
+            .await;
             return;
         }
         if first == super::files::IMAGE_FRAME_PROBE {
@@ -1402,6 +1423,13 @@ impl Node {
         authorized: impl Fn() -> bool + Send,
     ) -> Result<Served, super::session::SessionError> {
         use super::session::raw_file::{self, ReceiveOutcome};
+        if let Err(error) = self.check_attachment_space(&manifest) {
+            if matches!(&error, crate::eventlog::LogError::Io(e) if e.kind() == std::io::ErrorKind::StorageFull)
+            {
+                let _ = raw_file::reject_capacity(channel).await;
+            }
+            return Err(error.into());
+        }
         let conv = manifest.file_conv();
         let mode = manifest.transfer_mode();
         let chunks = manifest.chunk_count();
@@ -1825,10 +1853,11 @@ impl Node {
                             self.relay_receive_allowed(&public)
                         } else {
                             public == *source
-                                || parent.is_some_and(|channel| {
-                                    self.plain_group_replica_current(channel, &public)
-                                        .unwrap_or(false)
-                                })
+                                || self.network_assistance().receive_files
+                                    && parent.is_some_and(|channel| {
+                                        self.plain_group_replica_current(channel, &public)
+                                            .unwrap_or(false)
+                                    })
                         }
                 };
                 if !authorized() {
@@ -2244,10 +2273,14 @@ impl Node {
                 notify: false,
             });
         }
+        self.check_attachment_space(manifest)?;
         let complete = if manifest.uses_verified_ranges() {
             match self.pull_direct_file(manifest, cursor).await {
                 Ok(complete) => complete,
                 Err(failure) => {
+                    if failure == super::session::raw_file::NativePullFailure::LocalStorage {
+                        self.note_file_progress_change();
+                    }
                     self.observe_native_pull_failure(failure);
                     false
                 }
@@ -2899,7 +2932,11 @@ impl Node {
         }
         let mut peers = Vec::new();
         for (peer, channel_allowed) in candidates {
-            if channel_allowed
+            if (channel_allowed
+                && (self.network_assistance().receive_files
+                    || original == Some(&peer.public)
+                    || self.certified_sibling(&peer.public)
+                    || files.has_author(file, Author::from_ed25519(peer.public.ed25519_pub))?))
                 || (!channel_bound
                     && files.has_author(file, Author::from_ed25519(peer.public.ed25519_pub))?)
             {

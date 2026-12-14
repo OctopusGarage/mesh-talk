@@ -1,6 +1,7 @@
+import { visibleRelayNotice } from "./attachmentCustody";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { Image, ImageOff } from "lucide-react";
+import { HardDrive, Image, ImageOff } from "lucide-react";
 import { useAppBrand } from "@/lib/appIconTheme";
 import { humanSize } from "@/lib/format";
 import type { AttachmentPayloadMode, FileStatus } from "@/lib/types";
@@ -35,11 +36,7 @@ export function PostOfficeCustodyDeadline({ status }: { status?: FileStatus }) {
           }),
     [deadline, i18n.resolvedLanguage],
   );
-  const notice =
-    !status?.short_custody_elapsed &&
-    (!status?.custody_confirmed || status.group_custody_pending)
-      ? status?.relay_notice
-      : undefined;
+  const notice = visibleRelayNotice(status);
   if (!date && !notice) return null;
   return (
     <>
@@ -94,7 +91,17 @@ export function ImageWaitSurface() {
           />
         </svg>
       ) : (
-        <Image size={24} strokeWidth={1.5} />
+        <svg
+          width="24"
+          height="12"
+          viewBox="0 0 24 12"
+          fill="currentColor"
+          className="image-wait-dots"
+        >
+          <circle cx="4" cy="6" r="2" />
+          <circle cx="12" cy="6" r="2" />
+          <circle cx="20" cy="6" r="2" />
+        </svg>
       )}
     </span>
   );
@@ -119,6 +126,49 @@ export function ReceiveProgress({
   const ratio = hasProgress ? Math.min(1, done / total) : 0;
   const percent = hasProgress ? Math.floor(ratio * 100) : undefined;
   const receiving = hasProgress && done > 0;
+
+  const shortfall = status?.receive_space_shortfall ?? 0;
+  if (
+    !preparing &&
+    !status?.ready &&
+    !status?.unavailable &&
+    (status?.consent === "accepted" || status?.consent === "pending") &&
+    Number.isFinite(shortfall) &&
+    shortfall > 0
+  ) {
+    const pending = status.consent === "pending";
+    return (
+      <span
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        data-testid="receive-space"
+        className="flex min-w-0 items-start gap-2 py-1 text-xs leading-relaxed"
+      >
+        <HardDrive
+          size={16}
+          aria-hidden
+          className="mt-0.5 shrink-0 text-signal"
+        />
+        <span className="min-w-0 break-words">
+          <strong className="block font-medium">
+            {t(pending ? "files.spaceNeeded" : "files.spacePaused")}
+            {!pending &&
+              receiving &&
+              percent !== undefined &&
+              percent < 100 && (
+                <span className="tabular-nums"> · {percent}%</span>
+              )}
+          </strong>
+          <span className="text-muted-foreground">
+            {t(pending ? "files.spaceBefore" : "files.spaceResume", {
+              amount: `${Math.ceil(shortfall / 1048576)} MiB`,
+            })}
+          </span>
+        </span>
+      </span>
+    );
+  }
 
   if (presentation === "image") {
     const terminalKey = status?.unavailable

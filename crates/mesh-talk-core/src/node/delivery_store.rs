@@ -1,5 +1,6 @@
 //! Encrypted delivery transaction journal and immutable outbox metadata.
 
+mod file_card_codec;
 mod group_file;
 mod retained_requests;
 pub use retained_requests::REQUEST_RETRY_WINDOW_DAYS;
@@ -335,7 +336,7 @@ impl From<&OutgoingDelivery> for CompletedDelivery {
 }
 
 /// Bounded immutable chunk work and retained fanout scopes, without file keys.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct FileCard {
     pub(crate) id: EventId,
     pub(crate) conversation: ConversationId,

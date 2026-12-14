@@ -25,8 +25,71 @@ pub struct GroupFileSharingStatus {
 
 const OVERRIDE: u8 = 4;
 
+/// Local restrictions apply on top of signed group permissions. No group event
+/// is emitted when the device pauses assistance or changes source preferences.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkAssistance {
+    pub enabled: bool,
+    pub messages: bool,
+    pub files: bool,
+    #[serde(default)]
+    pub metered_files: bool,
+    /// Require an explicit group sharing declaration before serving cached attachments.
+    #[serde(default)]
+    pub sharers_only: bool,
+    pub receive_messages: bool,
+    pub receive_files: bool,
+    pub receive_calls: bool,
+}
+
+impl Default for NetworkAssistance {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            messages: true,
+            files: true,
+            metered_files: false,
+            sharers_only: false,
+            receive_messages: true,
+            receive_files: true,
+            receive_calls: true,
+        }
+    }
+}
+
+impl NetworkAssistance {
+    fn restrictions(self) -> u8 {
+        u8::from(!self.enabled)
+            | (u8::from(!self.messages) << 1)
+            | (u8::from(!self.files) << 2)
+            | (u8::from(!self.receive_messages) << 3)
+            | (u8::from(!self.receive_files) << 4)
+            | (u8::from(!self.receive_calls) << 5)
+            | (u8::from(self.metered_files) << 6)
+            | (u8::from(self.sharers_only) << 7)
+    }
+    fn from_restrictions(bits: u8) -> Self {
+        Self {
+            enabled: bits & 1 == 0,
+            messages: bits & 2 == 0,
+            files: bits & 4 == 0,
+            metered_files: bits & 64 != 0,
+            sharers_only: bits & 128 != 0,
+            receive_messages: bits & 8 == 0,
+            receive_files: bits & 16 == 0,
+            receive_calls: bits & 32 == 0,
+        }
+    }
+    pub fn shares_messages(self) -> bool {
+        self.enabled && self.messages
+    }
+    pub fn shares_files(self) -> bool {
+        self.enabled && self.files
+    }
+}
+
 #[derive(Default)]
-pub(super) struct GroupFileSharingPolicy(AtomicU8);
+pub(super) struct GroupFileSharingPolicy(AtomicU8, AtomicU8);
 
 impl GroupFileSharingPolicy {
     fn status(&self) -> GroupFileSharingStatus {
@@ -74,13 +137,30 @@ impl GroupFileSharingPolicy {
 }
 
 impl Node {
+    pub fn network_assistance(&self) -> NetworkAssistance {
+        NetworkAssistance::from_restrictions(self.group_file_sharing.1.load(Ordering::Acquire))
+    }
+
+    pub fn set_network_assistance(&self, policy: NetworkAssistance) {
+        let bits = policy.restrictions();
+        if self.group_file_sharing.1.swap(bits, Ordering::AcqRel) != bits {
+            self.restrict_call_assistance();
+            self.note_group_file_sharing_change();
+            self.file_pull_notify.notify_one();
+        }
+    }
+
     pub fn group_file_sharing_status(&self) -> GroupFileSharingStatus {
-        self.group_file_sharing.status()
+        let mut status = self.group_file_sharing.status();
+        let policy = self.network_assistance();
+        status.paused = !policy.shares_files() || (status.paused && !policy.metered_files);
+        status
     }
 
     /// Update this runtime's cost observation. A changed class expires overrides.
     pub fn set_network_cost(&self, cost: NetworkCost) {
         if self.group_file_sharing.observe(cost) {
+            self.restrict_call_assistance();
             self.note_group_file_sharing_change();
         }
     }
@@ -114,17 +194,18 @@ impl Node {
         file: &ConversationId,
         peer: &PublicIdentity,
     ) -> Result<bool, crate::eventlog::LogError> {
-        if !self.group_file_sharing_status().paused || self.certified_sibling(peer) {
+        let paused = self.group_file_sharing_status().paused;
+        if (!paused && !self.network_assistance().sharers_only) || self.certified_sibling(peer) {
             return Ok(false);
         }
-        for scope in self.manifest_scopes(*file) {
-            if self
-                .channels
-                .lock()
-                .expect("channels lock")
-                .state(&scope?.parent)
-                .is_some()
-            {
+        let member = peer.user_id();
+        for (index, scope) in self.manifest_scopes(*file).enumerate() {
+            if index >= 64 {
+                return Ok(true);
+            }
+            let group = scope?.parent;
+            let book = self.channels.lock().expect("channels lock");
+            if book.state(&group).is_some() && (paused || !book.replica_declared(group, &member)) {
                 return Ok(true);
             }
         }
@@ -135,6 +216,16 @@ impl Node {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn network_assistance_keeps_source_and_contribution_choices_independent() {
+        for bits in 0..=u8::MAX {
+            let policy = NetworkAssistance::from_restrictions(bits);
+            assert_eq!(policy.restrictions(), bits);
+            assert_eq!(policy.shares_files(), bits & 5 == 0);
+            assert_eq!(policy.shares_messages(), bits & 3 == 0);
+        }
+    }
 
     #[test]
     fn network_cost_override_expires_on_change_and_rejects_stale_observation() {

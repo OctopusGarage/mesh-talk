@@ -55,7 +55,9 @@ for (const viewport of [
         shortcuts: "#setting-screenshot-capture",
         appearance: '[data-testid="theme-picker"]',
         notifications: "#setting-notifications",
-        connection: "#setting-post-office",
+        connection: "#setting-discovery-scope",
+        delivery: "#setting-post-office",
+        assistance: "#setting-assistance-enabled",
         privacy: "#setting-privacy-level",
         integrations: "#setting-local-agent-access",
         files: '[data-testid="global-attachment-receive"]',
@@ -217,9 +219,10 @@ test("relay dependencies explain disabled controls and retain saved preferences"
   });
   const preferred = page.locator("#setting-bridge-hub");
   await bridge.click();
+  await selectSettingsCategory(page, "delivery");
+  await page.getByText("Advanced delivery settings").click();
   await send.click();
   await relay.click();
-  await expect(bridge).toBeDisabled();
   await expect(send).toBeDisabled();
   await expect(receive).toBeDisabled();
   await expect(preferred).toBeDisabled();
@@ -230,11 +233,16 @@ test("relay dependencies explain disabled controls and retain saved preferences"
       )
       .first(),
   ).toBeVisible();
+  await selectSettingsCategory(page, "connection");
+  await expect(bridge).toBeDisabled();
+  await selectSettingsCategory(page, "delivery");
   await relay.click();
-  await expect(bridge).toBeEnabled();
-  await expect(bridge).toHaveAttribute("aria-checked", "true");
+  await page.getByText("Advanced delivery settings").click();
   await expect(send).toHaveAttribute("aria-checked", "false");
   await expect(receive).toHaveAttribute("aria-checked", "true");
+  await selectSettingsCategory(page, "connection");
+  await expect(bridge).toBeEnabled();
+  await expect(bridge).toHaveAttribute("aria-checked", "true");
   await page.getByTestId("invisible-switch").click();
   await page.getByTestId("invisible-confirm").click();
   await expect(bridge).toBeDisabled();
@@ -615,3 +623,75 @@ test("authenticator setup retries the Windows password prompt before displaying 
   await panel.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(panel.getByRole("textbox")).toHaveCount(0);
 });
+
+test("pausing assistance keeps incoming sources and saved upload choices separate", async ({
+  page,
+}) => {
+  await enterChat(page);
+  await openSidebarMenuAction(page, "sidebar-nav-settings");
+  await selectSettingsCategory(page, "assistance");
+  const master = page.locator("#setting-assistance-enabled");
+  const files = page.locator("#setting-assistance-files");
+  await expect(files).toHaveValue("auto");
+  await files.selectOption("always");
+  await expect(files).toHaveValue("always");
+  await master.click();
+  await expect(files).toBeDisabled();
+  await selectSettingsCategory(page, "delivery");
+  const receive = page.locator("#setting-assistance-receive_files");
+  await expect(receive).toBeChecked();
+  await receive.click();
+  await expect(receive).not.toBeChecked();
+  await selectSettingsCategory(page, "assistance");
+  await expect(master).not.toBeChecked();
+  await master.click();
+  await expect(files).toBeEnabled();
+  await expect(files).toHaveValue("always");
+  await selectSettingsCategory(page, "delivery");
+  await expect(receive).not.toBeChecked();
+});
+
+for (const width of [1280, 390]) {
+  test(`settings search opens the requested control without changing values at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 620 });
+    await enterChat(page);
+    await openSidebarMenuAction(page, "sidebar-nav-settings");
+    const dialog = page.getByTestId("settings-dialog");
+    const search = dialog.getByRole("combobox", { name: "Search settings" });
+    await search.fill("does not exist");
+    await expect(dialog.getByText("No matching settings")).toBeVisible();
+    await search.press("Escape");
+    await expect(search).toHaveValue("");
+    await expect(dialog).toBeVisible();
+    await search.fill("through post offices");
+    await expect(dialog.getByRole("option")).toHaveCount(2);
+    await search.press("ArrowDown");
+    await expect(dialog.getByRole("option", { selected: true })).toContainText(
+      "Receive",
+    );
+    await search.press("Enter");
+    const receive = page.locator("#setting-post-office-receive");
+    await expect(receive).toBeFocused();
+    await expect(receive).toBeChecked();
+    await expect(receive).toBeInViewport();
+    await search.fill("send through");
+    await dialog.getByRole("listbox").getByRole("option").click();
+    await expect(page.locator("#setting-post-office-send")).toBeFocused();
+    await search.fill("language");
+    await search.press("Enter");
+    await expect(page.getByTestId("settings-language-select")).toBeFocused();
+    await page.getByTestId("settings-language-select").selectOption("zh-Hans");
+    const zhSearch = dialog.getByRole("combobox", {
+      name: zhHans.settings.search,
+    });
+    await zhSearch.fill(zhHans.settings.chatLayout.size);
+    await zhSearch.press("Enter");
+    await expect(page.locator("#setting-chat-layout")).toBeFocused();
+    await zhSearch.fill(zhHans.settings.assist.files);
+    await zhSearch.press("Enter");
+    await expect(page.locator("#setting-assistance-files")).toBeFocused();
+    await expectDialogFitsViewport(page, "settings-dialog");
+  });
+}

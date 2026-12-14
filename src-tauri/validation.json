@@ -2,6 +2,31 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "desktop-peer-mailbox",
+      "paths": [
+        "src-tauri/src/settings.rs",
+        "src-tauri/src/runtime_bootstrap.rs"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk",
+          "filters": [
+            "peer_mailbox"
+          ]
+        }
+      ],
+      "capability": {
+        "summary": "Deliver private messages through an explicitly approved LAN device.",
+        "guide": "docs/network-design-reference.md#client-mailboxes",
+        "invariants": [
+          {
+            "name": "Require a signed recipient grant and separate local consent for each role. Volunteer storage cannot confirm recipient delivery.",
+            "reference": "docs/network-design-reference.md#client-mailboxes"
+          }
+        ]
+      }
+    },
+    {
       "id": "linux-media-permissions",
       "paths": ["src-tauri/src/linux_media_permissions.rs"],
       "rust": [{"package": "mesh-talk", "filters": ["linux_media_permissions::tests::"]}],
@@ -57,6 +82,10 @@
         "guide": "docs/ARCHITECTURE.md#device-local-attachment-exports",
         "invariants": [
           {
+            "name": "Original send locations stay device-local and separate from saved copies. Reveal checks owner and source availability and cannot satisfy attachment recovery.",
+            "reference": "docs/ARCHITECTURE.md#device-local-attachment-exports"
+          },
+          {
             "name": "An interrupted manual export restores a receipt only for its verified publication. Recovery preserves the selected destination and keeps transfer inputs until the receipt commits. Owner and device changes isolate queued work and receipts.",
             "reference": "docs/ARCHITECTURE.md#device-local-attachment-exports"
           }
@@ -107,7 +136,10 @@
         {
           "package": "mesh-talk",
           "filters": [
-            "settings::tests::old_settings_json_without_the_new_fields_loads_with_defaults"
+            "settings::tests::old_settings_json_without_the_new_fields_loads_with_defaults",
+            "settings::tests::network_assistance_is_device_local_and_survives_reopen",
+            "settings::tests::voice_relay_consent_is_local_and_must_be_explicit",
+            "owner_commands::tests::registered_group_voice_commands_enforce_scope_and_retire_handles"
           ]
         }
       ],
@@ -513,6 +545,8 @@
       "id": "desktop-startup-identity",
       "paths": [
         "src-tauri/src/customization_packs.rs",
+        "src-tauri/src/customization_packs/personal.rs",
+        "src-tauri/src/customization_packs/archive.rs",
         "src-tauri/src/device_profile.rs",
         "src-tauri/src/chat_commands/state.rs",
         "src-tauri/src/runtime_bootstrap/publication.rs",
@@ -538,6 +572,10 @@
         "summary": "Expose IDs-only startup appearance observation under exact desktop session, startup ticket and app-lock authority.",
         "guide": "docs/CUSTOMIZATION_PACKS.md#account-scoped-startup-appearance",
         "invariants": [
+          {
+            "name": "The account-owned pack database preserves exact ZIP bytes and pinned personal images across edits, failed commits and reopening. Only the last reference releases shared artwork.",
+            "reference": "docs/CUSTOMIZATION_PACKS.md#personal-stickers"
+          },
           {
             "name": "Pending, failed, canceled and replaced startups cannot disclose retired identity; observing early identity does not admit runtime commands.",
             "reference": "docs/ARCHITECTURE.md"
@@ -632,7 +670,7 @@
       ],
       "consumers": ["frontend-message-favorites"],
       "capability": {
-        "summary": "Adapt independent Favorites queries and durable mutations with exact session/runtime authority and explicit retained-file access.",
+        "summary": "Adapt Favorites queries, verified imports, storage moves and budget changes under exact session authority. Expose attachment status independently from message capture.",
         "guide": "docs/favorites.md",
         "invariants": [
           {
@@ -1076,7 +1114,7 @@
       ],
       "consumers": ["desktop-session"],
       "capability": {
-        "summary": "Create consistent manual encrypted backups with one acknowledged reusable local recovery key, then verify and transactionally restore into a new local profile.",
+        "summary": "Create consistent manual encrypted backups and optional split local migrations with one acknowledged reusable local recovery key, then verify and transactionally restore into a new local profile.",
         "guide": "docs/backup-recovery.md",
         "invariants": [
           {
@@ -1273,6 +1311,7 @@
       "consumers": ["frontend-updates"],
       "paths": [
         "src-tauri/src/updates.rs",
+        ".github/release-notes.md",
         "src-tauri/src/updates/",
         "docs/updates.md",
         "src-tauri/examples/native-update-eval.rs",
@@ -1714,6 +1753,8 @@
     {
       "id": "desktop-inline-media-preview",
       "paths": [
+        "src-tauri/src/chat_commands/playback.rs",
+        "src-tauri/tauri.conf.json",
         "src-tauri/src/chat_commands/files.rs",
         "src-tauri/src/lib.rs",
         "src-tauri/src/image_text.rs"
@@ -1723,6 +1764,10 @@
           "package": "mesh-talk",
           "filters": [
             "chat_commands::files::tests::local_image_dimensions_requires_current_owner_and_reads_selected_source",
+            "chat_commands::playback::tests::",
+            "owner_commands::tests::registered_camera_video_stages_binary_under_the_recorded_name",
+            "chat_commands::files::tests::camera_video_accepts_only_known_containers",
+            "owner_commands::tests::registered_video_reader_serves_only_accepted_ranges_in_the_owning_window",
             "chat_commands::files::tests::preview_decode_wait_times_out_without_releasing_actual_work_capacity",
             "app_lock::tests::locked_commands_allow_only_unlock_and_preferences",
             "commands::tests::attachment_ipc_enforces_bounded_queries_and_persists_receive_policy",

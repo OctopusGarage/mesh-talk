@@ -720,11 +720,15 @@ pub async fn owner_delivery_statuses(
                             done: progress.done,
                             total: progress.total,
                             delivered: progress.delivered,
-                            consent: progress.consent.map(|decision| match decision {
-                                mesh_talk_core::node::ReceiveDecision::Pending => "pending",
-                                mesh_talk_core::node::ReceiveDecision::Declined => "declined",
-                                mesh_talk_core::node::ReceiveDecision::Accepted => "accepted",
-                            }),
+                            consent: if progress.mixed_devices {
+                                Some("mixed")
+                            } else {
+                                progress.consent.map(|decision| match decision {
+                                    mesh_talk_core::node::ReceiveDecision::Pending => "pending",
+                                    mesh_talk_core::node::ReceiveDecision::Declined => "declined",
+                                    mesh_talk_core::node::ReceiveDecision::Accepted => "accepted",
+                                })
+                            },
                         }
                     }),
                 })
@@ -1316,6 +1320,10 @@ mod tests {
                     crate::chat_commands::read_file,
                     crate::chat_commands::read_media,
                     crate::chat_commands::read_media_preview,
+                    crate::chat_commands::early_thumbnail,
+                    crate::chat_commands::open_video_reader,
+                    crate::chat_commands::activate_video_reader,
+                    crate::chat_commands::close_video_reader,
                     crate::trust::mark_verified,
                     crate::trust::get_trust,
                     crate::avatars::get_avatars,
@@ -1363,6 +1371,7 @@ mod tests {
                     crate::chat_commands::send_dm,
                     crate::chat_commands::call_ice_servers,
                     crate::chat_commands::send_call_signal,
+                    crate::chat_commands::group_voice_fanout_status,
                     crate::chat_commands::group_voice_fanout_candidates,
                     crate::chat_commands::group_voice_fanout_open,
                     crate::chat_commands::group_voice_fanout_connect,
@@ -1393,6 +1402,8 @@ mod tests {
                     crate::chat_commands::save_file,
                     crate::chat_commands::save_file_to_dir,
                     crate::chat_commands::downloads::download_projection,
+                    crate::chat_commands::write_camera_video,
+                    crate::chat_commands::delete_temp_file,
                     crate::chat_commands::write_temp_file,
                     super::owner_create_channel,
                     super::owner_new_account_group_operation_id,
@@ -1419,6 +1430,12 @@ mod tests {
                     crate::lan_review::owner_revoke_lan_review,
                     crate::message_favorites::owner_inspect_message_favorites,
                     crate::message_favorites::owner_favorite_file_available,
+                    crate::message_favorites::owner_favorite_storage,
+                    crate::message_favorites::owner_favorite_file_status,
+                    crate::message_favorites::owner_retain_favorite_file,
+                    crate::message_favorites::owner_favorite_progress,
+                    crate::message_favorites::owner_set_favorite_budget,
+                    crate::message_favorites::owner_move_favorite_storage,
                     crate::message_favorites::owner_read_favorite_file,
                     crate::message_favorites::owner_save_favorite_file,
                     super::owner_node_identity,
@@ -1978,6 +1995,14 @@ mod tests {
                 .unwrap(),
             json!([device])
         );
+        let mut status = scope.clone();
+        status["automatic"] = json!(true);
+        let observed = fixture
+            .invoke("group_voice_fanout_status", status.clone())
+            .unwrap();
+        assert_eq!(observed["forwarding"], false);
+        status["owner"] = json!("bob");
+        assert!(fixture.invoke("group_voice_fanout_status", status).is_err());
         scope["meeting"] = json!("");
         assert_eq!(
             fixture
@@ -2944,6 +2969,101 @@ mod tests {
     }
 
     #[test]
+    fn registered_video_reader_serves_only_accepted_ranges_in_the_owning_window() {
+        use mesh_talk_core::file::FileKind;
+        use tauri::{Manager, http::Request};
+        let sender = Fixture::new();
+        let receiver = Fixture::new();
+        let link = |f: &Fixture| {
+            let state = f.node.0.blocking_read();
+            let runtime = state.as_ref().unwrap();
+            let handle = runtime.handle();
+            let announcement = handle.signed_announce("fixture", runtime.listen_tcp_port());
+            (handle, announcement)
+        };
+        let (source, source_ad) = link(&sender);
+        let (target, target_ad) = link(&receiver);
+        receiver.announce_peer(source_ad);
+        sender.announce_peer(target_ad);
+        target.set_attachment_global_auto(false).unwrap();
+        let path = sender.root.path().join("sample.mp4");
+        let bytes: Vec<u8> = (0..65536).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&path, &bytes).unwrap();
+        let file = tauri::async_runtime::block_on(async {
+            let (_, file) = source
+                .enqueue_file_to_account(&target.account_id(), &path, FileKind::File)
+                .await
+                .unwrap();
+            tokio::time::timeout(std::time::Duration::from_secs(20), async {
+                while target.attachment_consent_status(file).unwrap().is_none() {
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .expect("incoming video offer");
+            file
+        });
+        let args = serde_json::json!({"fileConv":hex::encode(file.as_bytes())});
+        assert!(receiver.invoke("open_video_reader", args.clone()).is_err());
+        target.decide_attachment(file, true).unwrap();
+        assert!(receiver.invoke("early_thumbnail", args.clone()).is_err());
+        let token = receiver
+            .invoke("open_video_reader", args)
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let request = |window: &str, method: &str, range: &str| {
+            let req = Request::builder()
+                .method(method)
+                .header("Range", range)
+                .body(Vec::new())
+                .unwrap();
+            tauri::async_runtime::block_on(crate::chat_commands::test_video_response(
+                &receiver.app_state,
+                &receiver.node,
+                &token,
+                window,
+                req,
+            ))
+        };
+        assert!(request("other", "GET", "bytes=0-3").is_err());
+        assert!(request("main", "POST", "bytes=0-3").is_err());
+        let invalid = request("main", "GET", "bytes=65536-").unwrap();
+        assert_eq!(invalid.status(), 416);
+        assert_eq!(invalid.headers()["content-range"], "bytes */65536");
+        let head = request("main", "HEAD", "bytes=0-").unwrap();
+        assert!(head.body().is_empty());
+        assert_eq!(head.headers()["content-length"], "65536");
+        assert_eq!(head.headers()["content-type"], "video/mp4");
+        let read = request("main", "GET", "bytes=11-33").unwrap();
+        assert_eq!(read.status(), 206);
+        assert_eq!(read.headers()["content-range"], "bytes 11-33/65536");
+        assert_eq!(read.headers()["cache-control"], "no-store");
+        assert_eq!(read.body().as_slice(), &bytes[11..34]);
+        let args = serde_json::json!({"token":token});
+        receiver
+            .invoke("activate_video_reader", args.clone())
+            .unwrap();
+        assert_eq!(
+            request("main", "GET", "bytes=-8")
+                .unwrap()
+                .body()
+                .as_slice(),
+            &bytes[65528..]
+        );
+        receiver.invoke("close_video_reader", args.clone()).unwrap();
+        assert!(request("main", "GET", "bytes=0-3").is_err());
+        assert!(receiver.invoke("activate_video_reader", args).is_err());
+        crate::app_lock::lock_app(
+            receiver.webview.state::<AppState>(),
+            receiver.webview.state::<crate::app_lock::AppLock>(),
+        )
+        .unwrap();
+        assert!(request("main", "HEAD", "bytes=0-").is_err());
+    }
+
+    #[test]
     fn registered_group_attachment_receipts_require_current_owner_and_valid_selection() {
         use tauri::Manager;
         let fixture = Fixture::new();
@@ -2957,6 +3077,21 @@ mod tests {
         assert_eq!(
             empty,
             serde_json::json!({"entries": [], "next_cursor": null})
+        );
+        let mut direct = valid.clone();
+        direct["direct"] = serde_json::json!(true);
+        assert_eq!(
+            fixture
+                .invoke("group_attachment_receipts", direct.clone())
+                .unwrap(),
+            empty
+        );
+        direct["owner"] = serde_json::json!("replacement");
+        assert_eq!(
+            fixture
+                .invoke("group_attachment_receipts", direct)
+                .unwrap_err()["kind"],
+            "authorization"
         );
         let mut wrong_owner = valid.clone();
         wrong_owner["owner"] = serde_json::json!("replacement");
@@ -4006,12 +4141,62 @@ mod tests {
         assert_eq!(restored["paths"][id], serde_json::json!(interrupted));
         assert_eq!(receipt().as_deref(), interrupted.to_str());
 
+        // Original locations never replace the export receipt or disclose the
+        // path in a profile-open response. Resolve it only on user activation.
+        let original_root = tempfile::tempdir().unwrap();
+        let original = original_root.path().join("manual.bin");
+        std::fs::write(&original, payload).unwrap();
+        let lookup = serde_json::json!({"kind":"original","scope":missing["scope"],"id":id});
+        let mut register = lookup.clone();
+        register["path"] = serde_json::json!(original);
+        assert_eq!(open(register.clone()), serde_json::json!([id]));
+        assert_eq!(open(lookup.clone()), serde_json::json!(original));
+        let reopened = open(serde_json::json!({"kind":"open"}));
+        assert_eq!(reopened["originals"], serde_json::json!([id]));
+        assert_eq!(reopened["paths"], restored["paths"]);
+        assert!(
+            !reopened
+                .to_string()
+                .contains(&serde_json::json!(original).to_string())
+        );
+        register["path"] = serde_json::json!(source);
+        assert!(open(register).is_null());
+        assert!(
+            fixture
+                .invoke(
+                    "download_projection",
+                    serde_json::json!({
+                        "owner":"alice","change":{"kind":"original","id":id,"scope":"other-device"}
+                    })
+                )
+                .is_err()
+        );
+        std::fs::remove_file(&original).unwrap();
+        assert!(open(lookup).is_null());
+
         std::fs::write(&interrupted, b"user edit after restore").unwrap();
         let again = open(serde_json::json!({"kind":"open"}));
         assert_eq!(again["paths"], restored["paths"]);
         assert_eq!(
             std::fs::read(&interrupted).unwrap(),
             b"user edit after restore"
+        );
+        let mut check = serde_json::json!({"kind":"check_saved","scope":missing["scope"],"id":id,"expected":interrupted,"recover":false});
+        assert_eq!(open(check.clone()), "present");
+        std::fs::remove_file(&interrupted).unwrap();
+        assert_eq!(open(check.clone()), "missing");
+        assert_eq!(receipt().as_deref(), interrupted.to_str());
+        check["recover"] = true.into();
+        let mut stale = check.clone();
+        stale["expected"] = serde_json::json!(previous);
+        assert_eq!(open(stale), "changed");
+        assert_eq!(open(check.clone()), "retired");
+        assert_eq!(open(check), "changed");
+        assert!(receipt().is_none());
+        assert!(
+            open(serde_json::json!({"kind":"open"}))["paths"]
+                .get(id)
+                .is_none()
         );
     }
 
@@ -4083,6 +4268,43 @@ mod tests {
                 .invoke("owner_favorite_file_available", available.clone())
                 .unwrap(),
             true
+        );
+        assert_eq!(
+            fixture
+                .invoke("owner_favorite_file_status", available.clone())
+                .unwrap(),
+            "retained"
+        );
+        let summary = fixture
+            .invoke(
+                "owner_favorite_storage",
+                serde_json::json!({"owner":"alice"}),
+            )
+            .unwrap();
+        assert_eq!(summary["bytes"], bytes.len());
+        assert_eq!(summary["files"][0]["file_conv"], *file_conv);
+        assert!(
+            fixture
+                .invoke(
+                    "owner_set_favorite_budget",
+                    serde_json::json!({"owner":"bob","budgetBytes":1})
+                )
+                .is_err()
+        );
+        fixture
+            .invoke(
+                "owner_set_favorite_budget",
+                serde_json::json!({"owner":"alice","budgetBytes":1}),
+            )
+            .unwrap();
+        assert_eq!(
+            fixture
+                .invoke(
+                    "owner_favorite_storage",
+                    serde_json::json!({"owner":"alice"})
+                )
+                .unwrap()["budget_bytes"],
+            1
         );
         // The registered command's raw response is decoded as an array by invoke.
         assert_eq!(
@@ -4648,7 +4870,13 @@ mod tests {
                     )
                     .is_err()
             );
-            for read in ["read_media", "read_media_preview", "read_file"] {
+            for read in [
+                "read_media",
+                "read_media_preview",
+                "read_file",
+                "early_thumbnail",
+                "open_video_reader",
+            ] {
                 assert!(
                     fixture
                         .invoke(read, serde_json::json!({"fileConv":accepted["fileConv"]}))
@@ -5071,6 +5299,44 @@ mod tests {
             },
         )
         .map(|body| body.deserialize::<serde_json::Value>().unwrap())
+    }
+
+    #[test]
+    fn registered_camera_video_stages_binary_under_the_recorded_name() {
+        let fixture = Fixture::new();
+        let write = |name: &'static str| {
+            let mut request = tauri::webview::InvokeRequest {
+                cmd: "write_camera_video".into(),
+                callback: tauri::ipc::CallbackFn(0),
+                error: tauri::ipc::CallbackFn(1),
+                url: if cfg!(windows) {
+                    "http://tauri.localhost"
+                } else {
+                    "tauri://localhost"
+                }
+                .parse()
+                .unwrap(),
+                body: tauri::ipc::InvokeBody::Raw(b"....ftypisom".to_vec()),
+                headers: Default::default(),
+                invoke_key: tauri::test::INVOKE_KEY.into(),
+            };
+            request
+                .headers
+                .insert("x-video-name", name.parse().unwrap());
+            tauri::test::get_ipc_response(&fixture.webview, request)
+        };
+        assert!(write("../video-1.mp4").is_err());
+        assert!(write("video-1.webm").is_err());
+        let path = write("video-1.mp4")
+            .unwrap()
+            .deserialize::<String>()
+            .unwrap();
+        assert!(std::path::Path::new(&path).ends_with("video-1.mp4"));
+        assert_eq!(std::fs::read(&path).unwrap(), b"....ftypisom");
+        fixture
+            .invoke("delete_temp_file", serde_json::json!({"path":path}))
+            .unwrap();
+        assert!(!std::path::Path::new(&path).exists());
     }
 
     #[test]

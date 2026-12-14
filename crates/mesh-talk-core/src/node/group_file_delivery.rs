@@ -24,7 +24,7 @@ pub struct GroupAttachmentReceipts {
 
 pub struct GroupAttachmentReceipt {
     device_key: [u8; 32],
-    control_id: EventId,
+    control_id: Option<EventId>,
     pub device_id: String,
     pub decision: ReceiveDecision,
     pub completed: bool,
@@ -32,6 +32,97 @@ pub struct GroupAttachmentReceipt {
 }
 
 impl Node {
+    /// Read the exact outgoing DM card. No roster queries, network probes or
+    /// mailbox work. The outbox tracks payload retirement separately from the
+    /// message receipt, even when the recipient has already seen the offer.
+    pub fn private_attachment_receipts(
+        &self,
+        file: ConversationId,
+        id: EventId,
+        after: Option<[u8; 32]>,
+    ) -> Result<GroupAttachmentReceipts, LogError> {
+        const LIMIT: usize = 16;
+        let own = self.account_id();
+        let (conversation, total, mut devices) = {
+            let delivery = self.delivery.lock().expect("delivery lock");
+            let Some(card) = delivery.file_card(id).filter(|card| {
+                card.file_conversation == file
+                    && card.completion_binding.is_none()
+                    && !delivery.file_erased(card.conversation, id)
+                    && delivery.status_in(card.conversation, id).is_some()
+            }) else {
+                return Ok(GroupAttachmentReceipts::default());
+            };
+            let mut devices = BTreeMap::new();
+            for destination in &card.destinations {
+                let binding = &destination.binding;
+                let key = binding.device.ed25519_pub;
+                if binding.account.as_deref() == Some(own.as_str())
+                    || binding.device == self.identity.public()
+                    || after.is_some_and(|cursor| key <= cursor)
+                {
+                    continue;
+                }
+                devices.insert(
+                    key,
+                    (
+                        binding.device.user_id(),
+                        binding.event_id,
+                        destination.active,
+                    ),
+                );
+                if devices.len() > LIMIT + 1 {
+                    devices.pop_last();
+                }
+            }
+            (card.conversation, card.chunk_count, devices)
+        };
+        if self
+            .recalls
+            .lock()
+            .expect("recalls mutex")
+            .contains(conversation, id)?
+        {
+            return Ok(GroupAttachmentReceipts::default());
+        }
+        let next = if devices.len() > LIMIT {
+            devices.pop_last();
+            devices.last_key_value().map(|(key, _)| *key)
+        } else {
+            None
+        };
+        let mut entries = Vec::with_capacity(devices.len());
+        for (device_key, (device_id, manifest, active)) in devices {
+            let decision = if active {
+                self.private_attachment_decision(id, manifest)?
+                    .unwrap_or(ReceiveDecision::Pending)
+            } else {
+                ReceiveDecision::Accepted
+            };
+            let progress = if active && decision == ReceiveDecision::Accepted && total > 0 {
+                self.outgoing_file_acks
+                    .lock()
+                    .expect("file progress lock")
+                    .get(&(id, manifest))
+                    .map(|done| FileProgress {
+                        done: (*done).min(total),
+                        total,
+                    })
+            } else {
+                None
+            };
+            entries.push(GroupAttachmentReceipt {
+                device_key,
+                device_id,
+                control_id: None,
+                decision,
+                completed: !active,
+                progress,
+            });
+        }
+        Ok(GroupAttachmentReceipts { entries, next })
+    }
+
     /// A live read of the recipient's durable state for the original sender.
     /// It carries no completion authority and is never published through a relay.
     pub(in crate::node) fn direct_group_file_progress(
@@ -207,7 +298,7 @@ impl Node {
                 if entry.decision == ReceiveDecision::Accepted
                     && !entry.completed
                     && let Some((sampled_control, sample)) = live.get(&entry.device_key)
-                    && entry.control_id == *sampled_control
+                    && entry.control_id == Some(*sampled_control)
                 {
                     entry.progress = Some(*sample);
                 }
@@ -238,7 +329,7 @@ impl Node {
             .map(|row| {
                 let decision = row.decision;
                 GroupAttachmentReceipt {
-                    control_id: row.event,
+                    control_id: Some(row.event),
                     device_key: decision.recipient.ed25519_pub,
                     device_id: decision.recipient.user_id(),
                     decision: decision.decision,
@@ -428,6 +519,12 @@ impl Node {
             let sharing = || {
                 !is_replica
                     || (!self.group_file_sharing_status().paused
+                        && (!self.network_assistance().sharers_only
+                            || self.certified_sibling(&recipient)
+                            || self.channel_replica_declared(
+                                retained.event.conversation_id,
+                                &recipient.user_id(),
+                            ))
                         && self
                             .plain_group_replica_current(
                                 retained.event.conversation_id,

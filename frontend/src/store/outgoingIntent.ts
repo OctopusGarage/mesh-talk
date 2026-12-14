@@ -14,6 +14,7 @@ export {
 } from "./outgoingIntent/groupOperations";
 import { submitGroupMessageIntent } from "./outgoingIntent/groupOperations";
 import type { AccountGroupOperationStatus } from "@/lib/types";
+import { rememberOriginal } from "@/lib/savedDownloads";
 import { readWithDeadline } from "@/lib/readDeadline";
 import { chat } from "@/lib/api/chat";
 import { errorMessage, sendFailReason } from "@/lib/error";
@@ -252,6 +253,7 @@ export async function refreshDeliveryStatuses(
               done: 0,
               total: 0,
               delivered: true,
+              offerOnly: true,
             });
         }
       }
@@ -384,6 +386,16 @@ export function settleGroupSendIntents(
         : {},
     );
     if (next === null) releaseOutgoingMediaPreview(clientId);
+    if (
+      lease.current() &&
+      next?.id &&
+      next.file?.fileConv &&
+      intent.payload.kind === "file" &&
+      !intent.payload.protection &&
+      !intent.payload.expiresAtMs &&
+      get().intents[clientId]?.message.id === next.id
+    )
+      rememberOriginal(lease.owner!, next.file.fileConv, intent.payload.path);
     // Complete the durable identity before fallible composer cleanup.
     if (status.phase.kind === "committed" && lease.current())
       intent.onAccepted?.();
@@ -745,6 +757,14 @@ export async function dispatchIntent(
       const hadIntent = !!get().intents[clientId];
       update(accepted);
       if (!lease.current()) return false;
+      if (
+        payload.kind === "file" &&
+        !payload.protection &&
+        !payload.expiresAtMs &&
+        accepted.file?.fileConv &&
+        get().intents[clientId]?.message.id === accepted.id
+      )
+        rememberOriginal(owner, accepted.file.fileConv, payload.path);
       get().onAccountMessageCommitted?.(c.id);
       if (!hadIntent) return true;
     }

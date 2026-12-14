@@ -204,8 +204,16 @@ export function inspectFailure({ run, repository, server = "https://github.com",
   return { summary: lines.join("\n") + "\n", rerunJob };
 }
 
+// workflow_dispatch owns GITHUB_EVENT_PATH. Read the API response separately.
+export function dispatchedRun({ MESH_FAILED_RUN, MESH_FAILED_RUN_ID }) {
+  assert.ok(MESH_FAILED_RUN, "missing failed run file");
+  const run = JSON.parse(readFileSync(MESH_FAILED_RUN, "utf8"));
+  assert.ok(positiveId(run?.id) && String(run.id) === MESH_FAILED_RUN_ID, "failed run ID mismatch");
+  return run;
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const run = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8")).workflow_run;
+  const run = dispatchedRun(process.env);
   try {
     const { summary, rerunJob } = inspectFailure({
       run,

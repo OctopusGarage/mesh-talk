@@ -680,6 +680,7 @@ fn registered_local_recovery_and_cloud_generation_checks_share_the_same_authorit
             .to_string(),
         key.clone(),
         false,
+        recovery::BackupMode::Standard,
         Some(old + 1),
         None,
     ))
@@ -1168,6 +1169,75 @@ fn backup_status_is_private_durable_and_reports_corruption_without_changing_the_
         .root
         .path()
         .join("users/fixture-user/meta/backup_status.enc");
+    let storage = FileManager::new(fixture.root.path().to_path_buf());
+    let mut legacy: BackupStatus = storage
+        .read_encrypted_file("fixture-user", "meta/backup_status.enc", PASSWORD)
+        .unwrap();
+    let selection = json!({"favoriteFiles": ["01".repeat(32), "02".repeat(32)]});
+    legacy.preview.favorite_files = 1;
+    legacy.preview.covered_favorite_files = vec![[1; 32]];
+    // Freeze the previous positional writer independently of today's preview.
+    let old_receipt = (
+        &legacy.destination,
+        (
+            &legacy.preview.account_id,
+            legacy.preview.created_at_ms,
+            legacy.preview.messages,
+            legacy.preview.channels,
+            legacy.preview.file_cards,
+            legacy.preview.media_files,
+            legacy.preview.missing_media,
+            legacy.preview.favorites,
+            legacy.preview.favorite_files,
+            legacy.preview.missing_favorite_files,
+        ),
+        legacy.archive_bytes,
+        vec![[1u8; 32]],
+    );
+    storage
+        .write_encrypted_file(
+            "fixture-user",
+            "meta/backup_status.enc",
+            &old_receipt,
+            PASSWORD,
+        )
+        .unwrap();
+    let old = fixture.invoke("backup_status", selection.clone()).unwrap();
+    assert_eq!(old["covered_favorite_files"], json!(["01".repeat(32)]));
+    assert_eq!(old["archive_bytes"], created["archive_bytes"]);
+    assert_eq!(old["preview"]["favorite_files"], 1);
+    assert_eq!(old["preview"]["migration"], false);
+
+    legacy.preview.migration = true;
+    legacy.preview.portable_documents = 3;
+    legacy.preview.portable_preferences = 2;
+    storage
+        .write_encrypted_file(
+            "fixture-user",
+            "meta/backup_status.enc",
+            &legacy.clone().into_stored(),
+            PASSWORD,
+        )
+        .unwrap();
+    let queried = fixture.invoke("backup_status", selection.clone()).unwrap();
+    assert_eq!(queried["preview"]["migration"], true);
+    assert_eq!(queried["preview"]["portable_documents"], 3);
+    assert_eq!(queried["preview"]["portable_preferences"], 2);
+    assert_eq!(queried["covered_favorite_files"], json!(["01".repeat(32)]));
+    assert!(queried["preview"].get("covered_favorite_files").is_none());
+    assert!(
+        fixture
+            .invoke("backup_status", json!({}))
+            .unwrap()
+            .get("covered_favorite_files")
+            .is_none()
+    );
+    storage
+        .write_encrypted_file("fixture-user", "meta/backup_status.enc", &legacy, PASSWORD)
+        .unwrap();
+    let previous = fixture.invoke("backup_status", selection).unwrap();
+    assert!(previous.get("covered_favorite_files").is_none());
+    assert_eq!(previous["archive_bytes"], created["archive_bytes"]);
     std::fs::write(&status_path, b"damaged status metadata").unwrap();
     assert_eq!(
         fixture.invoke("backup_status", json!({})).unwrap_err()["kind"],

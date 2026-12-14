@@ -953,6 +953,23 @@ async fn scan_addresses_counted(
     visibility: &DiscoveryVisibility,
     visited: &mut usize,
 ) -> bool {
+    // Linux can charge unresolved neighbours to the sending socket until ARP
+    // expires. Keep that pressure off the listener used for routed challenges.
+    // First-sight replies target the configured discovery port, not this port.
+    #[cfg(target_os = "linux")]
+    let sweep = {
+        let Ok(mut bind) = socket.local_addr() else {
+            return false;
+        };
+        bind.set_port(0);
+        let Ok(sender) = UdpSocket::bind(bind).await else {
+            return false;
+        };
+        sender
+    };
+    #[cfg(target_os = "linux")]
+    let socket = &sweep;
+
     for (index, target) in targets.into_iter().enumerate() {
         if index != 0 {
             tokio::time::sleep(SCAN_PACKET_SPACING).await;
@@ -1650,6 +1667,37 @@ mod tests {
             known_discovery_targets(&roster, 47475),
             vec!["127.0.0.1:47475".parse().unwrap()]
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn fallback_sweep_leaves_linux_routed_sender_independent() {
+        let listener = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let target = peer.local_addr().unwrap();
+        let visibility = DiscoveryVisibility::default();
+        assert!(scan_addresses(&listener, b"scan", [target, target], &visibility).await);
+        let receive = || async {
+            let mut data = [0; 16];
+            let (len, source) =
+                tokio::time::timeout(Duration::from_secs(2), peer.recv_from(&mut data))
+                    .await
+                    .unwrap()
+                    .unwrap();
+            (data[..len].to_vec(), source)
+        };
+        let (bytes, source) = receive().await;
+        let bound = listener.local_addr().unwrap();
+        assert_eq!(source.ip(), bound.ip());
+        assert_ne!(source.port(), bound.port());
+        assert_eq!(bytes, b"scan");
+        assert_eq!(receive().await, (bytes, source));
+        visibility
+            .with_routed_send(listener.send_to(b"query", target))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(receive().await, (b"query".to_vec(), bound));
     }
 
     #[tokio::test]
