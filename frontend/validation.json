@@ -12,6 +12,7 @@
       ],
       "frontend": [
         "src/features/chat/drive/DriveDialog.test.ts",
+        "src/features/chat/drive/DriveActions.test.ts",
         "src/features/chat/Sidebar.test.ts"
       ],
       "capability": {
