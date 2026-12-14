@@ -125,7 +125,7 @@ impl Node {
         };
         for device in candidates.into_iter().take(3) {
             if self
-                .fetch_forum_body_for(&device, id, Some(author),false)
+                .fetch_forum_body_for(&device, id, Some(author), false)
                 .await
                 .is_ok()
             {
@@ -204,9 +204,12 @@ impl Node {
     ) -> Result<(), NodeError> {
         let _policy = self.privacy.gate.write().await;
         authorize(&mut || {
-            if self.forum_store.sharing_scope()? != scope {
+            let previous = self.forum_store.sharing_scope()?;
+            if previous != scope {
                 self.forum_store.set_sharing_scope(scope)?;
-                self.forum_catalog.sharing_changed();
+                if scope == ForumSharingScope::Off || previous == ForumSharingScope::AllEligible {
+                    self.forum_catalog.sharing_restricted();
+                }
             }
             Ok(())
         })
@@ -328,6 +331,10 @@ impl Node {
         Ok(())
     }
 
+    pub fn nearby_cache_bytes(&self) -> Result<u64, NodeError> {
+        Ok(self.forum_store.reader_cache_bytes()?)
+    }
+
     pub fn nearby_clear_cache(&self) -> Result<(), NodeError> {
         Ok(self.forum_store.clear_reader_cache()?)
     }
@@ -418,7 +425,8 @@ impl Node {
                 .forum_store
                 .incomplete_saved(&cert.account_ed25519_pub)?
             {
-                self.fetch_forum_body_for(device, id, Some(&author),true).await?;
+                self.fetch_forum_body_for(device, id, Some(&author), true)
+                    .await?;
             }
         }
         Ok(())

@@ -13,6 +13,8 @@ pub const WATCH_INDEX: &[u8] = b"MTFP\x02watch";
 pub const INDEX_CHANGED: &[u8] = b"MTFP\x02changed";
 pub const PAGE_SIZE: usize = 32;
 pub const MAX_BODY_BYTES: usize = 8192;
+/// Cached post ID, revision and content digest for conditional status requests.
+pub type KnownRevision = ([u8; 16], u64, [u8; 32]);
 mod content;
 pub mod replica;
 pub use content::*;
@@ -52,7 +54,7 @@ pub enum Request {
         offset: u32,
     },
     StatusWithDigest {
-        known: Vec<([u8; 16], u64, [u8; 32])>,
+        known: Vec<KnownRevision>,
     },
 }
 

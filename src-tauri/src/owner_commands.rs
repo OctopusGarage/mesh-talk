@@ -1409,6 +1409,7 @@ mod tests {
                     crate::chat_commands::nearby_favorite,
                     crate::chat_commands::nearby_favorites,
                     crate::chat_commands::nearby_remove_bookmark,
+                    crate::chat_commands::nearby_cache_bytes,
                     crate::chat_commands::nearby_clear_cache,
                     crate::chat_commands::nearby_set_saved_note,
                     crate::chat_commands::nearby_conflicts,

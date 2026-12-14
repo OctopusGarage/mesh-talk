@@ -47,9 +47,14 @@ impl ForumStore {
     /// Background status and body fetches may update an existing cache row. A
     /// concurrent clear/remove must not recreate an evicted row or orphan media.
     pub(crate) fn reconcile_saved(
-        &self, peer:&[u8;32],author:&[u8;32],summary:&ForumSummary,body:Option<&str>,images:&[Vec<u8>]
-    )->Result<()> {
-        signing::verify(summary,peer,author,body)?;
+        &self,
+        peer: &[u8; 32],
+        author: &[u8; 32],
+        summary: &ForumSummary,
+        body: Option<&str>,
+        images: &[Vec<u8>],
+    ) -> Result<()> {
+        signing::verify(summary, peer, author, body)?;
         self.write(|db|{
             let row:Option<Vec<u8>>=db.query_row("SELECT latest FROM nearby_forum_favorite WHERE account=?1 AND author=?2 AND id=?3",
                 params![self.account,author,summary.post_id],|r|r.get(0)).optional()?;
@@ -72,15 +77,26 @@ impl ForumStore {
         summary: &ForumSummary,
         body: Option<&str>,
     ) -> Result<()> {
-        let previous: Option<Vec<u8>> = db.query_row(
-            "SELECT latest FROM nearby_forum_favorite WHERE account=?1 AND author=?2 AND id=?3",
-            params![self.account, summary.certificate.account_ed25519_pub, summary.post_id],
-            |row| row.get(0),
-        ).optional()?;
-        let Some(previous) = previous else { return Ok(()) };
+        let previous: Option<Vec<u8>> = db
+            .query_row(
+                "SELECT latest FROM nearby_forum_favorite WHERE account=?1 AND author=?2 AND id=?3",
+                params![
+                    self.account,
+                    summary.certificate.account_ed25519_pub,
+                    summary.post_id
+                ],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(previous) = previous else {
+            return Ok(());
+        };
         let previous = decode(&previous)?;
-        if previous.withdrawn || previous.created_at_ms != summary.created_at_ms
-            || (!summary.withdrawn && (previous.revision, previous.digest) > (summary.revision, summary.digest)) {
+        if previous.withdrawn
+            || previous.created_at_ms != summary.created_at_ms
+            || (!summary.withdrawn
+                && (previous.revision, previous.digest) > (summary.revision, summary.digest))
+        {
             return Ok(());
         }
         let raw = encode(summary)?;
@@ -175,6 +191,16 @@ impl ForumStore {
         Ok(())
     }
 
+    pub(crate) fn reader_cache_bytes(&self) -> Result<u64> {
+        self.read(|db| {
+            Ok(db.query_row(
+                "SELECT coalesce(sum(charge),0) FROM nearby_forum_reader WHERE account=?1",
+                [self.account],
+                |row| row.get(0),
+            )?)
+        })
+    }
+
     pub(crate) fn clear_reader_cache(&self) -> Result<()> {
         self.write(|db| {
             db.execute(
@@ -209,7 +235,7 @@ impl ForumStore {
     pub(crate) fn favorite_revisions(
         &self,
         author: &[u8; 32],
-    ) -> Result<Vec<([u8; 16], u64, [u8; 32])>> {
+    ) -> Result<Vec<mesh_talk_protocol::forum::KnownRevision>> {
         self.read(|db|{
             let mut stmt=db.prepare_cached("SELECT latest FROM nearby_forum_favorite WHERE account=?1 AND author=?2 AND withdrawn=0")?;
             let rows=stmt.query_map(params![self.account,author],|r|r.get::<_,Vec<u8>>(0))?;

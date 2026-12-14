@@ -362,6 +362,17 @@ pub async fn nearby_set_saved_note(
 }
 
 #[tauri::command]
+pub async fn nearby_cache_bytes(
+    app: tauri::State<'_, AppState>,
+    state: tauri::State<'_, NodeState>,
+    owner: String,
+) -> Result<u64, CommandError> {
+    RuntimeAdmission::capture(&app, &state, &owner)?
+        .blocking(move |runtime, _| Ok(runtime.handle().nearby_cache_bytes()?))
+        .await
+}
+
+#[tauri::command]
 pub async fn nearby_clear_cache(
     app: tauri::State<'_, AppState>,
     state: tauri::State<'_, NodeState>,
@@ -493,6 +504,22 @@ mod tests {
             String::new(),
         );
         let lease = session.capture().unwrap();
+        let grant = dropped_image::DroppedImages::default();
+        let (lock_signal, allowed) = watch::channel(());
+        let path = std::path::PathBuf::from("sample.jpg");
+        let paths = std::slice::from_ref(&path);
+        grant.record((lease.clone(), "first".into()), allowed.clone(), paths);
+        assert!(grant.consume(&lease, "different", &path).is_err());
+        assert!(
+            grant
+                .consume(&lease, "first", std::path::Path::new("other.jpg"))
+                .is_err()
+        );
+        grant.consume(&lease, "first", &path).unwrap();
+        assert!(grant.consume(&lease, "first", &path).is_err());
+        grant.record((lease.clone(), "first".into()), allowed, paths);
+        lock_signal.send_replace(());
+        assert!(grant.consume(&lease, "first", &path).is_err());
         let views = NearbyView::default();
         let lock = crate::app_lock::AppLock::default();
         let mut lifetime = ViewLifetime {

@@ -103,7 +103,8 @@ function NearbyContents({ onRetry }: { onRetry: () => void }) {
   const [preparing, setPreparing] = useState(false);
   const [savedOpen, setSavedOpen] = useState(false);
   const [notice, setNotice] = useState("");
-  const [clearConfirm, setClearConfirm] = useState(false);
+  const [cacheBytes, setCacheBytes] = useState<number | null>(null);
+  const clearConfirm = cacheBytes !== null;
   const [withdraw, setWithdraw] = useState(false);
   const view = useRef<{
     api: ReturnType<typeof nearbyApi>;
@@ -502,13 +503,16 @@ function NearbyContents({ onRetry }: { onRetry: () => void }) {
                   disabled={busy || refreshing}
                   onClick={() => {
                     if (!clearConfirm) {
-                      setClearConfirm(true);
+                      void act(async (c) => {
+                        const bytes = await c.api.cacheBytes();
+                        if (c.current()) setCacheBytes(bytes);
+                      });
                       return;
                     }
                     void act(async (c) => {
                       await c.api.clearCache();
                       if (c.current()) {
-                        setClearConfirm(false);
+                        setCacheBytes(null);
                         await c.snapshot(0);
                       }
                     });
@@ -516,11 +520,17 @@ function NearbyContents({ onRetry }: { onRetry: () => void }) {
                 >
                   {t(clearConfirm ? "nearby.clearConfirm" : "nearby.clear")}
                 </Button>
+                {typeof cacheBytes === "number" && (
+                  <span className="self-center text-sm text-muted-foreground">
+                    {new Intl.NumberFormat(undefined, {
+                      style: "unit",
+                      unit: "byte",
+                      unitDisplay: "short",
+                    }).format(cacheBytes)}
+                  </span>
+                )}
                 {clearConfirm && (
-                  <Button
-                    variant="ghost"
-                    onClick={() => setClearConfirm(false)}
-                  >
+                  <Button variant="ghost" onClick={() => setCacheBytes(null)}>
                     {t("common.cancel")}
                   </Button>
                 )}
@@ -532,7 +542,10 @@ function NearbyContents({ onRetry }: { onRetry: () => void }) {
               )}
               <ul className="divide-y">
                 {board.posts.map((p) => (
-                  <li key={p.author + ":" + p.id} className="flex items-center gap-2">
+                  <li
+                    key={p.author + ":" + p.id}
+                    className="flex items-center gap-2"
+                  >
                     <button
                       type="button"
                       disabled={busy}
@@ -558,10 +571,18 @@ function NearbyContents({ onRetry }: { onRetry: () => void }) {
                       </span>
                     </button>
                     {!p.owned && !p.cached && (
-                      <Button variant="outline" disabled={busy} onClick={() => void act(async (c) => {
-                        await c.api.bookmark(p.device, p.id);
-                        if (c.current()) setNotice(t("nearby.bookmarked"));
-                      })}>{t("nearby.bookmark")}</Button>
+                      <Button
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() =>
+                          void act(async (c) => {
+                            await c.api.bookmark(p.device, p.id);
+                            if (c.current()) setNotice(t("nearby.bookmarked"));
+                          })
+                        }
+                      >
+                        {t("nearby.bookmark")}
+                      </Button>
                     )}
                   </li>
                 ))}

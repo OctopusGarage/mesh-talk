@@ -33,7 +33,12 @@ impl DroppedImages {
         });
         *self.0.lock().expect("forum drops lock") = grant;
     }
-    fn consume(&self, owner: &SessionLease, view: &str, path: &Path) -> Result<(), CommandError> {
+    pub(super) fn consume(
+        &self,
+        owner: &SessionLease,
+        view: &str,
+        path: &Path,
+    ) -> Result<(), CommandError> {
         let mut guard = self.0.lock().expect("forum drops lock");
         let grant = guard.as_mut().ok_or_else(closed)?;
         if &grant.owner.0 != owner
@@ -51,7 +56,8 @@ impl DroppedImages {
     }
 }
 pub(crate) fn remember_forum_drop(app: &AppState, paths: &[PathBuf]) {
-    if let Some(owner) = app.nearby_view.0.borrow().clone()
+    if !app.app_lock().is_locked()
+        && let Some(owner) = app.nearby_view.0.borrow().clone()
         && let Ok(lock) = app.app_lock().subscribe_authorization()
     {
         app.nearby_view.1.record(owner, lock, paths);

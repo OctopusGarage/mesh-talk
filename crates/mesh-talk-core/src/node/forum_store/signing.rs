@@ -39,7 +39,6 @@ fn signed_bytes(s: &ForumSummary) -> Vec<u8> {
 }
 
 #[cfg(test)]
-#[cfg(test)]
 pub(super) fn sign(
     identity: &DeviceIdentity,
     certificate: &DeviceCertificate,

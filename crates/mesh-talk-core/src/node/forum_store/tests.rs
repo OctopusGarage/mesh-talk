@@ -392,6 +392,18 @@ fn saved_versions_survive_cache_clear_restart_and_withdrawal() {
     store.clear_reader_cache().unwrap();
     let copy = store.saved_post(&account_id, id).unwrap().unwrap();
     assert!(copy.latest.withdrawn);
+    store
+        .cache(&peer, &issuer, &second, Some("second"))
+        .unwrap();
+    assert!(store.snapshot().unwrap().is_empty());
+    assert!(
+        store
+            .saved_post(&account_id, id)
+            .unwrap()
+            .unwrap()
+            .latest
+            .withdrawn
+    );
     assert_eq!(copy.body.as_deref(), Some("second"));
     assert!(store.cached_ids(&peer).unwrap().is_empty());
     store.remove_saved(&account_id, id).unwrap();

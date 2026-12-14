@@ -50,7 +50,7 @@ impl ForumCatalog {
         self.sharing_epoch.load(Ordering::Acquire)
     }
 
-    pub(super) fn sharing_changed(&self) {
+    pub(super) fn sharing_restricted(&self) {
         let mut readers = self.readers.lock().expect("forum catalog lock");
         self.sharing_epoch.fetch_add(1, Ordering::AcqRel);
         readers.waiting.clear();

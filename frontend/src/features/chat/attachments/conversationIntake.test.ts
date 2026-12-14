@@ -1888,3 +1888,17 @@ it("does not admit video into a protected capture", async () => {
   expect(intake.stagedScreenshot).toBeNull();
   expect(intake.cameraOpen).toBe(true);
 });
+
+it("leaves native file drops to the open nearby board", async () => {
+  const modal = document.createElement("div");
+  modal.dataset.nearbyBoard = "";
+  document.body.append(modal);
+  try {
+    await act(async () =>
+      native.drop!({ payload: { type: "drop", paths: ["/native/forum.jpg"] } }),
+    );
+    expect(useChat.getState().sendFile).not.toHaveBeenCalled();
+  } finally {
+    modal.remove();
+  }
+});

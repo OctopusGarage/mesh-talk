@@ -371,7 +371,7 @@ impl Node {
                             snapshot_generation
                                 .get_or_insert_with(|| self.forum_catalog.generation());
                         }
-                        let mut rows = self.forum_store.page(before)?;
+                        let mut rows = self.forum_store.page_for_reader(before, v2)?;
                         for (_, summary) in &mut rows {
                             self.forum_serve_summary(summary)?;
                         }
@@ -410,7 +410,10 @@ impl Node {
                         digest,
                     } => match self.forum_store.record(id)? {
                         Some((mut s, Some(body)))
-                            if !s.withdrawn && s.revision == revision && s.digest == digest =>
+                            if !s.withdrawn
+                                && s.revision == revision
+                                && s.digest == digest
+                                && (v2 || !forum::is_signed_markdown(&s, &body)) =>
                         {
                             self.forum_serve_summary(&mut s)?;
                             Response::Body(Box::new(s), body)
@@ -550,7 +553,7 @@ impl Node {
         &self,
         link: &ForumLink,
         channel: &mut Channel,
-        known: &[([u8; 16], u64, [u8; 32])],
+        known: &[mesh_talk_protocol::forum::KnownRevision],
         saved_only: bool,
     ) -> Result<(), NodeError> {
         for ids in known.chunks(PAGE_SIZE) {
@@ -616,7 +619,7 @@ impl Node {
         &self,
         device: &str,
         author: &str,
-        known: Vec<([u8; 16], u64, [u8; 32])>,
+        known: Vec<mesh_talk_protocol::forum::KnownRevision>,
     ) -> Result<(), NodeError> {
         if known.is_empty() {
             return Ok(());

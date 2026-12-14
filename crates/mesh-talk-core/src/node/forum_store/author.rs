@@ -248,11 +248,19 @@ impl ForumStore {
     pub(crate) fn record(&self, id: [u8; 16]) -> Result<Option<(ForumSummary, Option<String>)>> {
         self.read(|db| self.original_on(db, id))
     }
+    #[cfg(test)]
     pub(crate) fn page(&self, before: Option<i64>) -> Result<Vec<(i64, ForumSummary)>> {
+        self.page_for_reader(before, true)
+    }
+    pub(crate) fn page_for_reader(
+        &self,
+        before: Option<i64>,
+        rich_content: bool,
+    ) -> Result<Vec<(i64, ForumSummary)>> {
         self.read(|db| {
             let mut stmt = db.prepare_cached(
                 "SELECT ordinal,summary FROM nearby_forum_original
-                 WHERE account=?1 AND device=?2 AND body IS NOT NULL AND ordinal<?3
+                 WHERE account=?1 AND device=?2 AND body IS NOT NULL AND ordinal<?3 AND (?5 OR markdown=0)
                  ORDER BY ordinal DESC LIMIT ?4",
             )?;
             let rows = stmt.query_map(
@@ -260,7 +268,7 @@ impl ForumStore {
                     self.account,
                     self.device,
                     before.unwrap_or(i64::MAX),
-                    mesh_talk_protocol::forum::PAGE_SIZE as i64
+                    mesh_talk_protocol::forum::PAGE_SIZE as i64, rich_content
                 ],
                 |r| Ok((r.get(0)?, r.get::<_, Vec<u8>>(1)?)),
             )?;
@@ -274,7 +282,7 @@ impl ForumStore {
 
     pub(crate) fn changed_with_digest(
         &self,
-        known: &[([u8; 16], u64, [u8; 32])],
+        known: &[mesh_talk_protocol::forum::KnownRevision],
     ) -> Result<Vec<ForumSummary>> {
         if known.len() > mesh_talk_protocol::forum::PAGE_SIZE {
             return Err(LogError::InvalidPageBudget);
@@ -309,7 +317,7 @@ impl ForumStore {
         self.read(|db| {
             let mut stmt = db.prepare_cached(
                 "SELECT summary FROM nearby_forum_original
-                 WHERE account=?1 AND device=?2 AND id=?3 AND revision>?4",
+                 WHERE account=?1 AND device=?2 AND id=?3 AND revision>?4 AND markdown=0",
             )?;
             let mut changes = Vec::new();
             for (id, revision) in known {

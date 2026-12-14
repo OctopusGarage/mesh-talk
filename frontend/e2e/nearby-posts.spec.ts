@@ -27,6 +27,7 @@ test("publishes Markdown with selected and pasted images and opens its saved cop
     };
     let scope = "off",
       row: NearbyPost | null = null,
+      remote: NearbyPost | null = null,
       detail: Detail | null = null,
       saved:
         | ({
@@ -43,7 +44,7 @@ test("publishes Markdown with selected and pasted images and opens its saved cop
             sharing: scope !== "off",
             peers: [],
             more: false,
-            posts: row ? [row] : [],
+            posts: [...(row ? [row] : []), ...(remote ? [remote] : [])],
           };
         case "nearby_scope":
           scope = String(args.scope);
@@ -68,19 +69,31 @@ test("publishes Markdown with selected and pasted images and opens its saved cop
             updated: 0,
             revision: 1,
           };
+          remote = {
+            ...row,
+            owned: false,
+            device: "peer_device",
+            author: "acc_peer",
+            id: "remote-copy",
+            preview: "Published by peer",
+          };
           return;
         case "nearby_read":
           return detail;
         case "nearby_bookmark":
-          if (!detail || !row) throw Error("Missing original");
+          if (!detail || !remote || args.id !== remote.id)
+            throw Error("Missing remote post");
           saved = {
             ...structuredClone(detail),
-            post: { ...row },
+            post: { ...remote },
             withdrawn: false,
             saved_revision: 1,
           };
           return;
+        case "nearby_cache_bytes":
+          return 1024;
         case "nearby_clear_cache":
+          remote = null;
           return;
         case "nearby_favorites":
           return [saved ? [{ ...saved, body: null, images: [] }] : [], false];
@@ -114,13 +127,11 @@ test("publishes Markdown with selected and pasted images and opens its saved cop
     ctx.fillRect(0, 0, 8, 8);
     return canvas.toDataURL("image/png").split(",")[1];
   });
-  await dialog
-    .locator("input[type=file]")
-    .setInputFiles({
-      name: "blue.png",
-      mimeType: "image/png",
-      buffer: Buffer.from(png, "base64"),
-    });
+  await dialog.locator("input[type=file]").setInputFiles({
+    name: "blue.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(png, "base64"),
+  });
   await expect(text).toHaveValue(/!\[blue\.png\]\(mesh-image:[a-f0-9]{64}\)/);
   await text.evaluate(async (field) => {
     const canvas = document.createElement("canvas");
@@ -158,6 +169,8 @@ test("publishes Markdown with selected and pasted images and opens its saved cop
       .poll(() => image.evaluate((el) => (el as HTMLImageElement).naturalWidth))
       .toBeGreaterThan(0);
   }
+  await dialog.getByRole("button", { name: "Back to posts" }).click();
+  await dialog.getByRole("button", { name: /Published by peer/ }).click();
   await dialog.getByRole("button", { name: "Save post", exact: true }).click();
   await expect(dialog.getByText("Post added to saved posts")).toBeVisible();
   await dialog.getByRole("button", { name: "Back to posts" }).click();
@@ -167,11 +180,14 @@ test("publishes Markdown with selected and pasted images and opens its saved cop
   await dialog
     .getByRole("button", { name: "Clear browsing cache and keep saved posts?" })
     .click();
+  await expect(
+    dialog.getByRole("button", { name: /Published by peer/ }),
+  ).toHaveCount(0);
   await context.setOffline(true);
   await dialog
     .getByRole("button", { name: "Saved posts", exact: true })
     .click();
-  await dialog.getByRole("button", { name: /Image journal/ }).click();
+  await dialog.getByRole("button", { name: /Published by peer/ }).click();
   await expect(
     dialog.getByRole("heading", { name: "Image journal" }),
   ).toBeVisible();

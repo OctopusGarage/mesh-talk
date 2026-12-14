@@ -53,20 +53,23 @@ pub(super) fn initialize(db: &Connection) -> Result<()> {
 }
 
 fn validate_image(image: &ForumImage, data: &[u8]) -> Result<()> {
-    if data.len() != image.bytes as usize || <[u8; 32]>::from(Sha256::digest(data)) != image.digest
+    if !data.starts_with(&[0xff, 0xd8])
+        || !data.ends_with(&[0xff, 0xd9])
+        || data.len() != image.bytes as usize
+        || <[u8; 32]>::from(Sha256::digest(data)) != image.digest
     {
         return Err(LogError::CorruptId);
     }
-    let reader =
+    let mut reader =
         image::ImageReader::with_format(std::io::Cursor::new(data), image::ImageFormat::Jpeg);
-    let (width, height) = reader
-        .into_dimensions()
-        .map_err(|_| reject("Invalid forum JPEG"))?;
-    if width == 0 || height == 0 || width > 1024 || height > 1024 {
-        return Err(reject("Forum image exceeds 1024 pixels"));
-    }
-    image::load_from_memory_with_format(data, image::ImageFormat::Jpeg)
-        .map_err(|_| reject("Incomplete forum JPEG"))?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(1024);
+    limits.max_image_height = Some(1024);
+    limits.max_alloc = Some(16 * 1024 * 1024);
+    reader.limits(limits);
+    reader
+        .decode()
+        .map_err(|_| reject("Invalid or oversized forum JPEG"))?;
     Ok(())
 }
 

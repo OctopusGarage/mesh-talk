@@ -107,7 +107,8 @@ impl ForumStore {
             if mesh_talk_protocol::forum::is_signed_markdown(summary, body) {
                 let retained: bool = db.query_row(
                     "SELECT EXISTS(SELECT 1 FROM nearby_forum_image_owner WHERE body=?1)",
-                    [body], |row| row.get(0),
+                    [body],
+                    |row| row.get(0),
                 )?;
                 if retained {
                     self.install_replica_images_on(db, body, images)?;
@@ -303,14 +304,19 @@ impl ForumStore {
     pub(crate) fn known_account_posts(
         &self,
         author: &[u8; 32],
-    ) -> Result<Vec<([u8; 16], u64, [u8; 32])>> {
+    ) -> Result<Vec<mesh_talk_protocol::forum::KnownRevision>> {
         self.read(|db|{
             let mut stmt=db.prepare_cached("SELECT summary FROM nearby_forum_reader
                 WHERE account=?1 AND author_key=?2 AND withdrawn=0 AND accessed>?3
                 UNION ALL SELECT latest FROM nearby_forum_favorite WHERE account=?1 AND author=?2 AND withdrawn=0")?;
             let rows=stmt.query_map(params![self.account,author,cache_clock().saturating_sub(TTL_MS)],|r|r.get::<_,Vec<u8>>(0))?;
             let mut known=std::collections::BTreeMap::new();
-            for row in rows {let summary=decode(&row?)?;known.insert(summary.post_id,(summary.revision,summary.digest));}
+            for row in rows {
+                let summary = decode(&row?)?;
+                let version = (summary.revision, summary.digest);
+                let current = known.entry(summary.post_id).or_insert(version);
+                *current = version.max(*current);
+            }
             Ok(known.into_iter().map(|(id,(rev,digest))|(id,rev,digest)).collect())
         })
     }
@@ -320,12 +326,21 @@ impl ForumStore {
         author: &[u8; 32],
         id: [u8; 16],
     ) -> Result<Option<ForumSummary>> {
-        self.read(|db|{
-            let raw:Option<Vec<u8>>=db.query_row("SELECT data FROM (
-                SELECT summary AS data,revision,withdrawn FROM nearby_forum_reader WHERE account=?1 AND author_key=?2 AND id=?3 AND accessed>?4
-                UNION ALL SELECT latest,revision,withdrawn FROM nearby_forum_favorite WHERE account=?1 AND author=?2 AND id=?3)
-                ORDER BY withdrawn DESC,revision DESC LIMIT 1",params![self.account,author,id,cache_clock().saturating_sub(TTL_MS)],|r|r.get(0)).optional()?;
-            raw.as_deref().map(decode).transpose()
+        self.read(|db| {
+            let mut stmt = db.prepare_cached(
+                "SELECT summary FROM nearby_forum_reader WHERE account=?1 AND author_key=?2 AND id=?3 AND accessed>?4
+                 UNION ALL SELECT latest FROM nearby_forum_favorite WHERE account=?1 AND author=?2 AND id=?3"
+            )?;
+            let mut rows = stmt.query(params![self.account, author, id, cache_clock().saturating_sub(TTL_MS)])?;
+            let mut best = None;
+            while let Some(row) = rows.next()? {
+                let summary = decode(&row.get::<_, Vec<u8>>(0)?)?;
+                let order = |s: &ForumSummary| (s.withdrawn, s.revision, s.digest);
+                if best.as_ref().is_none_or(|old| order(&summary) > order(old)) {
+                    best = Some(summary);
+                }
+            }
+            Ok(best)
         })
     }
 

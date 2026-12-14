@@ -387,12 +387,29 @@ it("discards an edit when the post leaves the current page", async () => {
   await click("Edit");
   board = {
     ...board,
-    posts: [{ ...post, device: "other-device", preview: "Another post" }],
+    posts: [
+      {
+        ...post,
+        id: "different-post",
+        device: "other-device",
+        preview: "Another post",
+      },
+    ],
   };
   await act(async () => useContactPolicy.setState({ contacts: {} }));
   await click("Another post");
   expect(document.querySelector("textarea")).toBeNull();
   expect(document.body.textContent).toContain("Last verified copy");
+});
+
+it("keeps the verified reader open when a sibling serves the same account post", async () => {
+  await click("Nearby posts");
+  await click("Latest preview");
+  board = { ...board, posts: [{ ...post, device: "sibling-device" }] };
+  await act(async () => useContactPolicy.setState({ contacts: {} }));
+  expect(document.querySelector("textarea")).toBeNull();
+  expect(document.body.textContent).toContain("Last verified copy");
+  expect(button("Back to posts")).toBeDefined();
 });
 
 it("retains the signed saved copy across a browsing cache clear and removes it explicitly", async () => {
@@ -406,6 +423,7 @@ it("retains the signed saved copy across a browsing cache clear and removes it e
     images: [],
   };
   vi.mocked(invoke).mockImplementation((cmd, args, opt) => {
+    if (cmd === "nearby_cache_bytes") return Promise.resolve(1024);
     if (cmd === "nearby_clear_cache") {
       board = { ...board, posts: [] };
       return Promise.resolve();

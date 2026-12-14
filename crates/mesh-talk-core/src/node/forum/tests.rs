@@ -125,6 +125,14 @@ async fn routed_scope_edits_notify_one_registered_reader_and_revoke_live_reads()
         reader.forum_store.replica_images(&body).unwrap(),
         vec![jpeg]
     );
+    assert!(
+        author
+            .forum_store
+            .page_for_reader(None, false)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(author.forum_store.changed(&[(id, 1)]).unwrap().is_empty());
     drop(hints);
     let (_, mut channel) = reader.forum_connect(&device).await.unwrap().unwrap();
     author

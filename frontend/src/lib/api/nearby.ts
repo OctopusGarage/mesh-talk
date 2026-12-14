@@ -85,6 +85,7 @@ export function nearbyApi(owner: string, view: string) {
       invoke<void>("nearby_set_saved_note", { owner, author, id, note }),
     removeBookmark: (author: string, id: string) =>
       invoke<void>("nearby_remove_bookmark", { owner, author, id }),
+    cacheBytes: () => invoke<number>("nearby_cache_bytes", { owner }),
     clearCache: () => invoke<void>("nearby_clear_cache", { owner }),
     favorites: (offset: number) =>
       invoke<[NearbyFavorite[], boolean]>("nearby_favorites", {
