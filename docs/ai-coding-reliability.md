@@ -2647,6 +2647,13 @@ observe a failed hover while the current page remains visible, then verify
 activation. For the retry path hold the dependency unavailable through the
 visible error, restore it and verify one additional request from Retry.
 
+When a sidebar and a dialog read the same command, wait for the sidebar's
+initial result before injecting a failure. The dialog can read before its
+portal appears and repeat that read on remount. Keep the fault active across
+those reads. For [connection recovery](../frontend/e2e/connection-recovery.spec.ts),
+restore the command before reopening and reject the held reads only after
+fresh details appear.
+
 Bind executable probes to the owning package, target kind and complete test
 identity, and require exactly one runnable match. A matching binary basename is
 not authority: Cargo can emit library and binary targets with the same name,

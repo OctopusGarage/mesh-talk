@@ -1162,6 +1162,7 @@
         "frontend/src/store/chat.test.ts",
         "frontend/src/store/chatRuntimeEffects.ts",
         "frontend/src/store/rosterRefresh.ts",
+        "frontend/e2e/helpers/connection-details.ts",
         "frontend/e2e/connection-recovery.spec.ts",
         "frontend/src/store/chatExpiry.ts"
       ],
@@ -3697,6 +3698,7 @@
     {
       "id": "frontend-exact-search-acceptance",
       "paths": [
+        "frontend/e2e/helpers/connection-details.ts",
         "frontend/e2e/break-ui.spec.ts",
         "frontend/src/features/chat/SearchDialog.tsx",
         "frontend/src/features/chat/useConversationViewport.ts",
@@ -3944,6 +3946,7 @@
       "paths": [
         "frontend/src/store/chat.ts",
         "frontend/src/store/chat.test.ts",
+        "frontend/e2e/helpers/connection-details.ts",
         "frontend/e2e/connection-recovery.spec.ts"
       ],
       "browser": ["e2e/connection-recovery.spec.ts"]
