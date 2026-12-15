@@ -373,3 +373,57 @@ it("blocks creation if a selected account disappears", async () => {
     await act(async () => dialog.unmount());
   }
 });
+
+it("rechecks the deadline on submit and never falls back to a permanent group", async () => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const now = vi
+    .spyOn(Date, "now")
+    .mockReturnValue(new Date(2030, 0, 1, 11, 59).getTime());
+  state.createChannel.mockClear();
+  try {
+    await act(async () => root.render(createElement(CreateChannelDialog)));
+    const temporary = host.querySelector<HTMLInputElement>(
+      'input[type="checkbox"]',
+    )!;
+    const create = () =>
+      [...host.querySelectorAll("button")].find(
+        (b) => b.textContent === "Create",
+      )!;
+    await act(async () => {
+      host
+        .querySelector<HTMLButtonElement>('button[aria-pressed="false"]')!
+        .click();
+      temporary.click();
+    });
+    expect(create().disabled).toBe(false);
+    await act(async () => {
+      const mode = host.querySelector("select")!;
+      mode.value = "until";
+      mode.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await act(async () => {
+      const until = host.querySelector<HTMLInputElement>(
+        'input[type="datetime-local"]',
+      )!;
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(until, "2030-01-01T12:00");
+      until.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(create().disabled).toBe(false);
+    now.mockReturnValue(new Date(2030, 0, 1, 12, 0).getTime());
+    await act(async () => create().click());
+    expect(state.createChannel).not.toHaveBeenCalled();
+    expect(temporary.checked).toBe(true);
+    expect(host.querySelector('[role="alert"]')).not.toBeNull();
+    expect(create().disabled).toBe(true);
+    await act(async () => temporary.click());
+    expect(host.querySelector('input[type="datetime-local"]')).toBeNull();
+    expect(create().disabled).toBe(true);
+  } finally {
+    now.mockRestore();
+    await act(async () => root.unmount());
+  }
+});

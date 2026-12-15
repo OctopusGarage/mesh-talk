@@ -121,11 +121,16 @@ export function CreateChannelDialog({
 
   const submit = async () => {
     const rule = toTemporaryChat(lifetime);
+    if (rule === null) {
+      // Time may have crossed the chosen deadline since the last render.
+      // Refresh inline validation without a timer or clearing the user's input.
+      setLifetime({ ...lifetime });
+      return;
+    }
     if (
       (!rule && !name.trim()) ||
       ids.length === 0 ||
       missingSelection ||
-      rule === null ||
       (closeTemporary && !rule)
     )
       return;
