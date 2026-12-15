@@ -2165,3 +2165,154 @@ mod selected_source_request_latency;
 mod selected_same_source_control_latency;
 
 mod selected_queued_source_control_latency;
+
+#[tokio::test]
+async fn temporary_chat_rules_and_terminal_cleanup() {
+    use crate::node::TemporaryChat;
+    let dir = tempfile::tempdir().unwrap();
+    let mut owner = node(dir.path(), &Account::generate());
+    let create =
+        |rule| owner.create_account_chat_if("short", vec![], Some(rule), |commit| commit());
+    assert!(create(TemporaryChat::Until { at_ms: 1 }).await.is_err());
+    assert!(
+        create(TemporaryChat::Idle {
+            duration_ms: 120000,
+            max_lifetime_ms: Some(60000)
+        })
+        .await
+        .is_err()
+    );
+    let fixed = create(TemporaryChat::Duration { duration_ms: 60000 })
+        .await
+        .unwrap();
+    let end = owner.expiry_now() + 300000;
+    let until = create(TemporaryChat::Until { at_ms: end }).await.unwrap();
+    let idle = create(TemporaryChat::Idle {
+        duration_ms: 120000,
+        max_lifetime_ms: Some(180000),
+    })
+    .await
+    .unwrap();
+    let info = |id| owner.temporary_chat_info(id).unwrap().unwrap();
+    let before = info(idle);
+    assert_eq!(info(until).expires_at_ms, end);
+    assert_eq!(before.hard_deadline_ms, Some(before.created_at_ms + 180000));
+    owner
+        .send_channel_message(idle, b"shortlived")
+        .await
+        .unwrap();
+    assert!(info(idle).expires_at_ms > before.expires_at_ms);
+    owner
+        .send_channel_message(fixed, b"temporaryneedle")
+        .await
+        .unwrap();
+    assert_eq!(info(fixed).expires_at_ms, info(fixed).created_at_ms + 60000);
+    assert_eq!(
+        owner.search_recent("temporaryneedle").unwrap().hits.len(),
+        1
+    );
+    owner.dissolve_channel(idle).await.unwrap();
+    owner.await_channel_metadata(idle).await.unwrap();
+    assert_eq!(info(idle).expires_at_ms, 0);
+    assert!(owner.channel_history(idle, 10).unwrap().is_empty());
+    let deadline = info(fixed).expires_at_ms;
+    Arc::get_mut(&mut owner).unwrap().expiry_clock_start = (std::time::Instant::now(), deadline);
+    assert!(owner.channel_history(fixed, 10).unwrap().is_empty());
+    assert!(
+        owner
+            .search_recent("temporaryneedle")
+            .unwrap()
+            .hits
+            .is_empty()
+    );
+    assert!(owner.send_channel_message(fixed, b"late").await.is_err());
+    assert!(owner.channel_metadata(fixed).is_err());
+    assert!(owner.group_recall_policy(fixed).is_err());
+    assert!(
+        owner
+            .set_group_recall_mode_if(fixed, true, None, |commit| commit())
+            .await
+            .is_err()
+    );
+    assert!(
+        owner
+            .set_channel_announcement_if(fixed, Some("late"), None, |commit| commit())
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        owner
+            .list_channels()
+            .unwrap()
+            .into_iter()
+            .map(|c| c.id)
+            .collect::<Vec<_>>(),
+        vec![until]
+    );
+    owner.clean_temporary_chats().unwrap();
+    owner.clean_temporary_chats().unwrap();
+    let remaining: i64 = owner
+        .storage
+        .database()
+        .read(|c| {
+            Ok(c.query_row(
+                "SELECT count(*) FROM temporary_chats WHERE dirty=1",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(remaining, 0);
+}
+
+#[tokio::test]
+async fn temporary_chat_invitation_carries_fixed_deadline_and_owner_authority() {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = node(&dir.path().join("owner"), &Account::generate());
+    let peer = node(&dir.path().join("peer"), &Account::generate());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let privacy = dir.path().join("privacy");
+    std::fs::create_dir_all(&privacy).unwrap();
+    configure(&peer, &privacy, address.port());
+    owner.roster.lock().unwrap().update(
+        &peer.signed_announce("peer", address.port()),
+        address.ip(),
+        &owner.user_id(),
+    );
+    let server = inbound_server(peer.clone(), listener);
+    let end = owner.expiry_now() + 3600000;
+    let id = owner
+        .create_account_chat_if(
+            "temporary",
+            vec![peer.account_id()],
+            Some(crate::node::TemporaryChat::Until { at_ms: end }),
+            |commit| commit(),
+        )
+        .await
+        .unwrap();
+    for event in owner.log.lock().unwrap().events(&id).unwrap() {
+        peer.log.lock().unwrap().append(event).unwrap();
+    }
+    peer.await_channel_metadata(id).await.unwrap();
+    assert_eq!(
+        peer.temporary_chat_info(id).unwrap().unwrap().expires_at_ms,
+        end
+    );
+    assert!(
+        peer.list_channels()
+            .unwrap()
+            .iter()
+            .any(|c| c.id == id && c.pending_invite)
+    );
+    assert!(peer.dissolve_channel(id).await.is_err());
+    peer.accept_channel_invite(id).await.unwrap();
+    owner.dissolve_channel(id).await.unwrap();
+    for event in owner.log.lock().unwrap().events(&id).unwrap() {
+        peer.log.lock().unwrap().append(event).unwrap();
+    }
+    peer.await_channel_metadata(id).await.unwrap();
+    assert!(peer.list_channels().unwrap().iter().all(|c| c.id != id));
+    assert!(peer.send_channel_message(id, b"late").await.is_err());
+    server.abort();
+}

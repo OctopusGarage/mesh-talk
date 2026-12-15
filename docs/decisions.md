@@ -3,8 +3,40 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Preserve verified chat state across one missed identity observation
+
+Use [desktop identity recovery](scheduled-work.md#desktop-identity-recovery)
+for transient read pressure. Keep runtime identity separate from receipt mode.
+A wake can request verification but cannot authorize a session.
+
+## Treat the sidebar Wi-Fi name as a display hint
+
+Keep one missed name read separate from evidence that the device lost its
+interfaces. Follow the [sidebar refresh policy](scheduled-work.md) and retire
+old observations on network changes. Discovery and routing remain independent.
+
+## Preserve receive progress under connection pressure
+
+Keep the existing socket limits. Share outbound admission fairly between
+[short encrypted pulls and mailbox drains](attachment-transfer.md) and other
+work. Local contention cannot penalize a relay. A pending group projection
+blocks its own authority and prevents a partial watch from declaring quiet.
+
+## Acquire Mac chat media only on demand
+
+The [Mac media picker](help/topics/send-files.md#choose-photos-and-videos-on-mac)
+defaults to the filtered system file dialog. Only the separate **Photo Library…**
+action requests access to recent Mac Photos captures. Keep camera capture,
+phone pairing and screen control out of both selection paths. No photo sync is required for local files.
+Keep device discovery out of startup and idle. Sort by
+capture date for browsing and preserve click order for sending. Keep system
+selection and local files available without broad library access. A retired
+conversation must release its selection and staged copies.
+
 ## Separate drive access from attachment delivery
 
+Per-file public grants reuse authenticated device discovery and on-demand drive reads.
+They may last until revoked. No public listing is pushed to peers or stored at an office.
 A personal grant allows an authorized reader to request a file from its
 publisher. Sending an independent copy uses ordinary attachment admission.
 Members can explicitly retain a separately encrypted group file. Each host
@@ -285,6 +317,22 @@ in all chat surfaces and continue using native fonts on other platforms.
 The [presentation contract](module-boundaries.md#windows-country-flag-presentation)
 owns selection, provenance and acceptance.
 
+## Keep temporary chats separate from ordinary history
+
+Create an independent account group even for two people. Bind its lifetime to
+the signed invitation and reuse owner dissolution for early closure. Enforce
+expiry on reads and sends while the existing maintenance worker reclaims
+managed history. See [temporary chats](help/topics/channels.md#temporary-chats).
+
+## Separate message timers from local retention
+
+The composer remembers a send duration per conversation in this device's
+account settings. Only the resulting message deadline travels with the send.
+Local retention controls reads and presentation at second precision while
+the existing periodic job reclaims storage. Preserve the previous cutoff when
+extending retention to avoid restoring hidden data. See
+[retention and backup](settings.md#retention-and-backup).
+
 ## Keep ordinary chat composition compact
 
 Use the composer’s existing tools control for protected messages and expiry.
@@ -466,7 +514,8 @@ Use the native empty-contact deadline as positive evidence of no history.
 Missing last-seen evidence alone does not establish an elapsed deadline.
 Order offline contacts by chat history first, then most recent observation,
 with unknown times last and stable ties. Summarize only folded rows and their
-unread total. Expansion is local to the signed-in session.
+unread total. Place the disclosure after the visible contacts so expanding
+it leaves those contacts in place. Expansion is local to the signed-in session.
 
 ## Scope the first collaborative whiteboard to a direct call
 
@@ -804,6 +853,15 @@ per-call changes to host routing tables. Group meetings reuse the sealed
 device-addressed envelope and independently require both devices to have
 accepted membership in the named group at each endpoint. See [call deployment](post-office-federation.md#one-to-one-call-deployment).
 
+## Keep nearby publishing in Mesh Talk
+
+Nearby Posts uses Mesh Talk accounts and Foundation-backed secure sessions.
+The author account owns the revision history; authorized synchronized devices
+can publish it under their own explicit sharing scopes. LAN opt-ins retain
+their original audience on upgrade. Readers retain private offline copies.
+A saved copy survives a withdrawal, identified as withdrawn, and cannot be
+served by the reader. See [Nearby posts](communication-channels.md#nearby-posts).
+
 ## Keep local GUI validation off the developer’s foreground desktop
 
 Local automation shares the developer’s keyboard and pointer. Select background-safe
@@ -829,6 +887,21 @@ localized or imported library name. The preview follows the visible card's
 lifetime and reuses the selected gallery's image. Keep the catalog metadata-only.
 On narrow screens, wrap library choices and scroll the gallery vertically.
 Library management uses the dialog body and returns to the selected library.
+
+## Bind unlimited recall to the original send
+
+Keep the two-minute default. Private chats require a request and a matching
+acceptance from the other account. The requesting account automatically confirms
+a still-open proposal. Certified devices share these decisions even when message
+history sync is disabled. Either participant can stop future use.
+Only the current owner changes group policy. A stop preserves earlier grants
+and a later start never upgrades unmarked messages. Preserve the author check,
+expiry, membership checks and visible tombstones. The conversation shows a
+persistent warning and eligible messages keep an individual indicator.
+A local recall reports a request, without implying removal on every device.
+Filter expired results at read time, including placeholders, independently
+of scheduled cleanup.
+See [Unlimited recall](help/topics/delivery.md#unlimited-recall).
 
 ## Recall ordinary file messages
 
@@ -982,11 +1055,19 @@ within the existing signed-chunk format. Direct sends prefer the negotiated
 original-author page on eligible transfers and retain the existing reconciliation
 fallback. Push and pull share the [receive-window contract](performance-requirements.md#outgoing-file-preparation)
 with the native attachment repository. Ordinary encrypted media can share
-ordered pages after the required first-image check. Retain per-event checks
+ordered pages after the required first-chunk format check. Retain per-event checks
 for special visibility, protected images and sticker aliases. Choose the
 [storage kind](attachment-transfer.md#chat-images-and-video) before signing a
-new offer so over-budget inline previews do not create a second media copy.
+new offer while keeping automatic receipt limits independent of storage.
 Preserve the original digest on retries of existing group operations.
+
+Keep the signed media intent distinct from automatic receipt, playback and
+export. The [chat media policy](attachment-transfer.md#chat-images-and-video)
+admits bounded video by default with an account-local opt-out. Preserve verified
+photos and videos in encrypted local history within the media protocol budget,
+including larger items subject to file consent. Archive the exact staged bytes
+before publication. Keep exported copies independent of chat cleanup. A poster
+failure leaves playback available.
 
 Keep [partial media reads](attachment-transfer.md#preview-an-incomplete-attachment)
 ephemeral. Only the original author supplies an independent image derivative.

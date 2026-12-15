@@ -44,6 +44,7 @@ fn generic_access(domain: AccountDocumentDomain) -> Result<(), CommandError> {
     if matches!(
         domain,
         AccountDocumentDomain::GroupControl
+            | AccountDocumentDomain::RecallAgreement
             | AccountDocumentDomain::PublicProfile
             | AccountDocumentDomain::GroupActivity
     ) {

@@ -158,11 +158,37 @@ impl Node {
 
     /// The offer ID is the reader's authority for the lifetime of a playback.
     pub fn video_offer(&self, file: ConversationId) -> Result<(EventId, u64, String), NodeError> {
-        let (m, offer, _) = self.preview_offer(file)?;
+        let m = self
+            .active_attachment_manifest(file)?
+            .filter(eligible)
+            .ok_or_else(unavailable)?;
+        let local = if m.kind() == Some(crate::file::FileKind::Media) && self.media.contains(file) {
+            let author = Author::from_ed25519(self.identity.public().ed25519_pub);
+            let row = self
+                .files
+                .lock()
+                .expect("files lock")
+                .offers(Some(file), Some(author))
+                .next()
+                .transpose()?;
+            row.filter(|row| {
+                !self
+                    .delivery
+                    .lock()
+                    .expect("delivery lock")
+                    .manifest_event_erased(row.event)
+            })
+        } else {
+            None
+        };
+        let offer = match local {
+            Some(row) => row.event,
+            None => self.preview_offer(file)?.1,
+        };
         let mime = mime_from_name(m.name());
         if !matches!(
             mime.as_str(),
-            "video/mp4" | "video/webm" | "video/quicktime" | "video/x-m4v"
+            "video/mp4" | "video/webm" | "video/quicktime" | "video/x-m4v" | "video/ogg"
         ) {
             return Err(unavailable());
         }
@@ -182,6 +208,21 @@ impl Node {
             || start.checked_add(len).is_none_or(|end| end > binding.1)
         {
             return Err(unavailable());
+        }
+        if self.media.contains(file) {
+            let store = self.media.clone();
+            let permit = self.runtime_work.admit().ok_or_else(unavailable)?;
+            let read = permit
+                .spawn_blocking(move || store.playback_range(file, binding.1, start..start + len))
+                .await
+                .map_err(|_| unavailable())?
+                .into_inner();
+            if self.video_offer(file)? != binding {
+                return Err(unavailable());
+            }
+            if let Ok(bytes) = read {
+                return Ok(bytes);
+            }
         }
         let (m, id, peer) = self.preview_offer(file)?;
         if id != offer {
@@ -347,5 +388,23 @@ mod tests {
             assert!(b.early_thumbnail(file).await.is_err());
         }
         server.abort();
+        let camera = source.path().join("camera.MOV");
+        std::fs::write(&camera, &bytes).unwrap();
+        let (_, local) = a
+            .enqueue_file_to_account(&b.account_id(), &camera, FileKind::Media)
+            .await
+            .unwrap();
+        std::fs::remove_file(camera).unwrap();
+        let (event, size, _) = a.video_offer(local).unwrap();
+        assert_eq!(size, bytes.len() as u64);
+        assert_eq!(
+            a.video_range(local, event, 65530, 37).await.unwrap(),
+            bytes[65530..65567]
+        );
+        assert_eq!(
+            a.video_range(local, event, size - 9, 9).await.unwrap(),
+            bytes[bytes.len() - 9..]
+        );
+        assert!(a.video_range(local, event, size, 1).await.is_err());
     }
 }

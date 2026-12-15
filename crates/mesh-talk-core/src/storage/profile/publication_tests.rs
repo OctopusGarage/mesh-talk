@@ -6,6 +6,20 @@ use crate::{
 };
 
 #[test]
+fn profile_publication_preserves_an_existing_target() {
+    let dir = tempfile::tempdir().unwrap();
+    let candidate = dir.path().join("candidate");
+    let target = dir.path().join("profile.db");
+    std::fs::write(&candidate, b"first").unwrap();
+    publication_files::publish_absent(&candidate, &target).unwrap();
+    assert!(!candidate.exists());
+    std::fs::write(&candidate, b"second").unwrap();
+    assert!(publication_files::publish_absent(&candidate, &target).is_err());
+    assert_eq!(std::fs::read(&target).unwrap(), b"first");
+    assert_eq!(std::fs::read(&candidate).unwrap(), b"second");
+}
+
+#[test]
 fn relay_profile_applies_its_bounded_pager_budget_on_create_and_reopen() {
     let dir = tempfile::tempdir().unwrap();
     let device = DeviceIdentity::generate();

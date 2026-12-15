@@ -123,8 +123,8 @@ impl Write for ChecksumWriter<'_> {
 /// keep their original kind for recovery, forwarding and export.
 pub(in crate::node) fn encrypted_send_kind(kind: FileKind, mime: &str, size: u64) -> FileKind {
     if kind == FileKind::Media
-        && ((mime.starts_with("image/") && size > super::media_store::INLINE_IMAGE_LIMIT)
-            || (mime.starts_with("video/") && size > 50 * 1024 * 1024))
+        && (mime.starts_with("image/") || mime.starts_with("video/"))
+        && size > super::session::MAX_HAVE_IDS_TOTAL as u64 * CHUNK_SIZE as u64
     {
         FileKind::File
     } else {
@@ -752,6 +752,8 @@ impl Node {
                 .take()
                 .ok_or_else(|| NodeError::Authorization("accept is single-use".into()))?;
 
+            let _policy = self.recall_policy_commit.lock().expect("recall policy");
+            self.ensure_manifest_recall_links(target.as_deref(), peers)?;
             let mut store = self.delivery.lock().expect("delivery lock not poisoned");
             self.recover_delivery(&mut store).map_err(NodeError::Log)?;
             let clock = super::node::now_millis();
@@ -1255,6 +1257,8 @@ impl Node {
     ) -> Result<crate::eventlog::EventId, NodeError> {
         super::expiry_policy::validate_outgoing(expires_at_ms)?;
         use super::delivery_store::OutgoingDelivery;
+        let _policy = self.recall_policy_commit.lock().expect("recall policy");
+        self.ensure_manifest_recall_links(target_account.as_deref(), peers)?;
         let mut store = self.delivery.lock().expect("delivery lock not poisoned");
         self.recover_delivery(&mut store).map_err(NodeError::Log)?;
         let clock = super::node::now_millis();
@@ -1571,6 +1575,7 @@ impl Node {
     ) -> Result<(EventId, ConversationId), NodeError> {
         authorize(&mut || Ok(()))?;
         self.await_channel_metadata(channel).await?;
+        self.require_live_chat(channel)?;
         super::expiry_policy::validate_outgoing(expires_at_ms)?;
         {
             let book = self.channels.lock().expect("channels mutex not poisoned");
@@ -2161,13 +2166,6 @@ impl Node {
             delivery.remember_staged_chain(file_conv, staged_chain, &log)?;
         }
 
-        // Only inline offers need a second encrypted copy after chunk retirement.
-        if kind == FileKind::Media {
-            // Best-effort: a media-store write failure must not fail the send (the chunked
-            // transfer is the source of truth on the wire); we just lose the durable preview.
-            let _ = self.media.store_from_path(file_conv, &name, path);
-        }
-
         let manifest = FileManifestV3 {
             image_dimensions,
             v2: FileManifestV2 {
@@ -2184,6 +2182,14 @@ impl Node {
             },
             kind,
         };
+        if kind == FileKind::Media {
+            // The camera/import path may already have changed. Archive the exact
+            // staged bytes before publishing the card or releasing its source.
+            let prepared = self.prepare_chat_media(&outgoing_manifest(&manifest))?;
+            self.media
+                .publish_prepared(prepared)
+                .map_err(|error| NodeError::File(format!("publish media: {error}")))?;
+        }
         unpublished.retain();
         Ok((manifest, file_conv))
     }
@@ -2247,7 +2253,7 @@ impl Node {
                 return Err(NodeError::File("preview input budget or type".into()));
             }
             if manifest.protection().is_some()
-                || self.expired_received_file(file_conv)?
+                || self.hidden_received_file(file_conv)?
                 || matches!(
                     self.attachment_consent_status(file_conv)?,
                     Some(super::ReceiveDecision::Pending | super::ReceiveDecision::Declined)
@@ -2289,7 +2295,7 @@ impl Node {
         let Some(manifest) = self.files.lock().expect("files lock").manifest(file_conv)? else {
             return Ok(None);
         };
-        if manifest.protection().is_some() || self.expired_received_file(file_conv)? {
+        if manifest.protection().is_some() || self.hidden_received_file(file_conv)? {
             return Ok(None);
         }
         let Some(bytes) = self.media.read(file_conv) else {
@@ -2388,6 +2394,27 @@ impl Node {
         true
     }
 
+    fn prepare_chat_media(
+        &self,
+        manifest: &AnyManifest,
+    ) -> Result<super::media_store::PreparedMediaWrite, NodeError> {
+        let file = manifest.file_conv();
+        let mut reader = chunks::PlaintextChunks::new(self, manifest)?;
+        let prepared = self
+            .media
+            .prepare_from_reader_if(file, manifest.name(), &mut reader, manifest.size(), || {
+                if self.runtime_work.is_closed() {
+                    return Err(std::io::Error::other("participant runtime is stopping"));
+                }
+                Ok(())
+            })
+            .map_err(|error| NodeError::File(format!("prepare media: {error}")))?;
+        reader
+            .finish()
+            .map_err(|error| NodeError::File(format!("verify media: {error}")))?;
+        Ok(prepared)
+    }
+
     fn store_received_media(&self, manifest: &AnyManifest) -> Result<(), NodeError> {
         let file = manifest.file_conv();
         if self.expired_received_file(file)? {
@@ -2398,16 +2425,7 @@ impl Node {
             // Preserve that decoded-format check before publication.
             self.read_file_internal(file)?;
         }
-        let mut reader = chunks::PlaintextChunks::new(self, manifest)?;
-        let prepared = self
-            .media
-            .prepare_from_reader_if(file, manifest.name(), &mut reader, manifest.size(), || {
-                Ok(())
-            })
-            .map_err(|error| NodeError::File(format!("prepare media: {error}")))?;
-        reader
-            .finish()
-            .map_err(|error| NodeError::File(format!("verify media: {error}")))?;
+        let prepared = self.prepare_chat_media(manifest)?;
         // File-row deletion and media maintenance use this same reference lock.
         // A changed/deleted accepted manifest cannot publish prepared bytes.
         let _rows = self.received_files.lock().expect("received files lock");
@@ -2709,7 +2727,12 @@ impl Node {
                     manifest.chunk_size().unwrap_or(CHUNK_SIZE as u32),
                 ))
                 .min(manifest.size());
-            estimated_signed_attachment_storage(payload, remaining)
+            let signed = estimated_signed_attachment_storage(payload, remaining);
+            if super::media_store::manifest_is_media(manifest) {
+                signed.saturating_add(super::media_store::encrypted_size(manifest.size()))
+            } else {
+                signed
+            }
         } else {
             let store = super::raw_receive_store::NodeRawReceiveStore::new(self.storage.clone());
             store
@@ -2756,6 +2779,9 @@ impl Node {
     /// [`Node::save_file`], which streams to disk.
     pub fn read_file(&self, file_conv: ConversationId) -> Result<Vec<u8>, NodeError> {
         self.reject_protected_file(file_conv)?;
+        if self.history_hidden_through().is_some() && self.hidden_received_file(file_conv)? {
+            return Err(NodeError::File("file expired".into()));
+        }
         self.read_file_internal(file_conv)
     }
 
@@ -3106,8 +3132,12 @@ impl Node {
                 .store_from_path(file_conv, manifest.name(), dest)
                 .map_err(|e| NodeError::File(format!("preserve personal file: {e}")))?;
         }
-        // The file is fully reassembled + verified on disk: reclaim its chunk events.
-        if commit_completion && !legacy {
+        // An export can race history publication. Only the media completion
+        // owner may retire chunks while the encrypted archive is missing.
+        if commit_completion
+            && !legacy
+            && (!super::media_store::manifest_is_media(&manifest) || self.media.contains(file_conv))
+        {
             let candidates = chain
                 .map(|proof| self.file_chain_candidates(cards, &proof))
                 .unwrap_or_default();
@@ -3260,7 +3290,7 @@ mod mime_tests {
         };
         for (mime, limit) in [("image/jpeg", 16_u64 << 20), ("video/mp4", 50_u64 << 20)] {
             assert_eq!(encrypted_send_kind(Media, mime, limit), Media);
-            assert_eq!(encrypted_send_kind(Media, mime, limit + 1), File);
+            assert_eq!(encrypted_send_kind(Media, mime, limit + 1), Media);
             assert_eq!(encrypted_send_kind(File, mime, limit), File);
             let large = 20_u64 << 30;
             assert!(check_file_size(large, encrypted_send_kind(Media, mime, large)).is_ok());
@@ -3442,6 +3472,37 @@ mod indexed_file_payload_tests {
             CHUNK_SIZE as u64 * u64::from(count),
             count,
         )
+    }
+
+    #[test]
+    fn camera_media_archives_staged_bytes_even_if_source_changes() {
+        let directory = tempfile::tempdir().unwrap();
+        let (node, _) = retained_file(directory.path(), 1);
+        let path = directory.path().join("video-1797224700248.MOV");
+        let bytes = vec![7; CHUNK_SIZE];
+        std::fs::write(&path, &bytes).unwrap();
+        let (_, file) = node
+            .stage_file(&path, FileKind::Media, |_| {
+                std::fs::write(&path, vec![9; CHUNK_SIZE]).unwrap();
+            })
+            .unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(node.media.read(file).unwrap(), bytes);
+    }
+
+    #[test]
+    fn camera_media_rejects_unavailable_history_before_publication() {
+        let directory = tempfile::tempdir().unwrap();
+        let (node, _) = retained_file(directory.path(), 1);
+        let path = directory.path().join("camera.mp4");
+        std::fs::write(&path, [7; 128]).unwrap();
+        let root = node.media.root();
+        std::fs::rename(&root, root.with_extension("offline")).unwrap();
+        let before = node.log.lock().unwrap().conversations().unwrap();
+        assert!(node.stage_file(&path, FileKind::Media, |_| {}).is_err());
+        assert_eq!(node.log.lock().unwrap().conversations().unwrap(), before);
+        let (_, file) = node.stage_file(&path, FileKind::File, |_| {}).unwrap();
+        assert!(!node.media.contains(file));
     }
 
     #[test]

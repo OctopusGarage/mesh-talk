@@ -143,3 +143,48 @@ it("scrolls to an unmounted section row and does not steal focus from the compos
     element.remove();
   }
 });
+
+it("routes arrow keys to the local virtual index across the offline section and channels", async () => {
+  const element = document.createElement("div");
+  const root = createRoot(element);
+  const offline = vi.fn();
+  const channels = vi.fn();
+  function Probe() {
+    const nav = useConversationNavigation(1, 2, 105, 100);
+    nav.virtualOfflineRef.current = {
+      scrollToIndex: offline,
+    } as unknown as NonNullable<typeof nav.virtualOfflineRef.current>;
+    nav.virtualChannelsRef.current = {
+      scrollToIndex: channels,
+    } as unknown as NonNullable<typeof nav.virtualChannelsRef.current>;
+    return createElement(
+      "nav",
+      { ref: nav.attachNav, onKeyDown: nav.onNavKeyDown },
+      ...[3, 103].map((position) =>
+        createElement("button", {
+          key: position,
+          "data-conv-option": true,
+          "data-nav-position": position,
+        }),
+      ),
+    );
+  }
+  try {
+    await act(async () => root.render(createElement(Probe)));
+    for (const button of element.querySelectorAll("button")) {
+      button.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
+      );
+    }
+    expect(offline).toHaveBeenCalledExactlyOnceWith({
+      index: 0,
+      align: "center",
+    });
+    expect(channels).toHaveBeenCalledExactlyOnceWith({
+      index: 0,
+      align: "center",
+    });
+  } finally {
+    await act(async () => root.unmount());
+  }
+});

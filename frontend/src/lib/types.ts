@@ -76,6 +76,7 @@ export interface HistoryItem {
   wall_clock: number;
   reply_to: string | null;
   file: HistoryFileInfo | null; // present when this line is a file/media message
+  unlimited_recall?: boolean;
   recalled: boolean; // true when recalled → render a placeholder, no content
   recalled_text: string | null; // our own recalled text, for "re-edit" (null otherwise)
   sticker: string | null; // animated-sticker id when this message is a sticker
@@ -270,7 +271,19 @@ export interface ChannelRecovery {
   phase: "waiting_for_peer" | "catching_up" | "peer_checked";
   checked_at?: number | null;
 }
+export type TemporaryChat =
+  | { mode: "idle"; duration_ms: number; max_lifetime_ms?: number }
+  | { mode: "duration"; duration_ms: number }
+  | { mode: "until"; at_ms: number };
+export interface TemporaryChatInfo {
+  created_at_ms: number;
+  idle_ms: number | null;
+  hard_deadline_ms: number | null;
+  expires_at_ms: number;
+}
+
 export interface ChannelInfo {
+  temporary?: TemporaryChatInfo | null;
   account_access?: AccountGroupAccessInfo | null;
   /** Historical local membership belonging to an account other than the active one. */
   previous_account?: string | null;
@@ -453,6 +466,11 @@ export interface AppSettings extends Partial<ChatLayout> {
   last_user: string | null;
   /** Keep chat history for at most this many days (0 = forever); older messages are erased. */
   retention_days: number;
+  retention_seconds?: number;
+  hidden_through_ms?: number;
+  conversation_expiry?: Record<string, number>;
+  message_sound?: boolean;
+  message_tone?: string;
   /** Voice/video calls (experimental, 1:1, LAN-only). Default off; opt-in via Settings. */
   calls_enabled: boolean;
   voice_relay?: VoiceRelay;
@@ -571,6 +589,7 @@ export interface FavoriteInfo {
 // --- Tauri events (src-tauri/src/events.rs) ---
 
 export interface DmReceivedEvent {
+  authored_at?: number;
   received_via?: ReceivedVia;
   protection?: MessageProtection | null;
   /** Logical account message ID, matching history; legacy hosts may omit it. */
@@ -699,6 +718,7 @@ export interface FileStatus {
 
 export interface AttachmentReceivePolicy {
   global_auto: boolean;
+  video_auto: boolean;
   contact_auto: boolean | null;
 }
 

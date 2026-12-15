@@ -2,6 +2,31 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "protocol-nearby-posts",
+      "paths": [
+        "crates/mesh-talk-protocol/src/forum.rs",
+        "crates/mesh-talk-protocol/src/forum/"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk-protocol",
+          "filters": [
+            "forum::"
+          ]
+        }
+      ],
+      "capability": {
+        "summary": "Publish account-owned posts and preserve verified offline revisions across permitted networks.",
+        "guide": "docs/communication-channels.md#nearby-posts",
+        "invariants": [
+          {
+            "name": "Only a currently eligible direct author session serves originals; stale revisions and reader copies cannot become new publications.",
+            "reference": "docs/communication-channels.md#nearby-posts"
+          }
+        ]
+      }
+    },
+    {
       "id": "application-protocol-compatibility",
       "paths": [
         "crates/mesh-talk-protocol/"

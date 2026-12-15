@@ -26,6 +26,7 @@ export interface ConversationListRow {
   conv: Conversation;
   pinned: boolean;
   channel: boolean;
+  temporary?: boolean;
   subtitle: string;
   prioritizeSubtitle: boolean;
   personal?: boolean;
@@ -114,6 +115,7 @@ export function conversationList(
     const row: ConversationListRow = {
       id,
       channel: true,
+      ...(c.temporary && { temporary: true }),
       renameName: c.name,
       deletable: !c.previous_account && (left || dissolved),
       conv: {
@@ -154,7 +156,6 @@ const MAX_VISIBLE_OFFLINE = 5;
 export function groupContacts(
   rows: readonly ConversationListRow[],
   presence: PresenceMap,
-  expanded = false,
 ) {
   const visible: ConversationListRow[] = [];
   const offline: ConversationListRow[] = [];
@@ -182,8 +183,10 @@ export function groupContacts(
       (seconds != null && seconds >= OFFLINE_FOLD_AGE_SECS) ||
       recentCount >= MAX_VISIBLE_OFFLINE;
     if (fold) folded.push(row);
-    else recentCount++;
-    if (expanded || !fold) visible.push(row);
+    else {
+      recentCount++;
+      visible.push(row);
+    }
   }
   return { visible, folded };
 }

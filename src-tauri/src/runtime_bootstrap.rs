@@ -158,6 +158,13 @@ pub(crate) fn spawn_node_runtime<R: tauri::Runtime>(
                     .enable_direct_files(std::sync::Arc::new(move || {
                         let _ = direct_app.emit("direct-file-changed", ());
                     }));
+                let session = integration_state.session().clone();
+                let generation = authority.lease.generation();
+                let lock = integration_state.app_lock().clone();
+                runtime.handle().set_forum_host_guard(move || {
+                    session.generation() == generation && !lock.is_locked()
+                });
+                relay_settings.install_history(&runtime.handle());
                 // The conservative default remains effective if startup loses
                 // its session, settings revision, or unlocked authority.
                 let _ = crate::settings::prepare_origin_for_publication(

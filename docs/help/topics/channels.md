@@ -2,6 +2,32 @@
 
 Start a group conversation and review its members from the conversation header.
 
+## Temporary chats
+
+Choose **Temporary chat** when creating a group and invite one or more accounts.
+It has its own history, separate from your regular conversations. Participants
+need a version that understands temporary invitations. Check the notice above
+the conversation before accepting.
+
+- **After inactivity** defaults to three days without a new message. Text,
+  stickers and attachments restart the interval from their original send
+  time. Reads, reactions and reconnecting do not. You can also set a maximum
+  lifetime from creation.
+- **After creation** sets a fixed duration. A day is 24 hours.
+- **At a specific time** uses your local time. Everyone sees the same deadline
+  in their own time zone.
+
+The lifetime and owner are fixed at creation. The creator can choose **End
+chat now** in the members dialog and confirm to end the chat for everyone.
+Offline members learn about early closure when they synchronize. A device
+that missed recent activity can initially hide an idle conversation until
+it catches up. Deleted history may be unavailable.
+
+Expired conversations disappear from lists and search. Devices reclaim
+managed history during routine cleanup. Temporary messages cannot be saved
+to Favorites. Files saved separately, forwarded copies and screenshots may
+survive.
+
 ## Group photo and personal overrides
 
 Open the member control in the conversation header to see **Group photo**.

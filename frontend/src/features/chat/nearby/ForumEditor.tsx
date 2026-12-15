@@ -1,0 +1,244 @@
+import {
+  useRef,
+  useState,
+  useEffect,
+  useLayoutEffect,
+  type FormEvent,
+} from "react";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import type { nearbyApi } from "@/lib/api/nearby";
+import { useTranslation } from "react-i18next";
+import { Button } from "@/components/ui/button";
+import { Eye, ImagePlus } from "lucide-react";
+import { ForumBody } from "./ForumBody";
+import {
+  packForumBody,
+  maxImages,
+  prepareForumImage,
+  type ForumImage,
+} from "./forumContent";
+
+import { titledText } from "./postPresentation";
+export interface ForumDraft {
+  title: string;
+  text: string;
+  images: ForumImage[];
+  markdown: boolean;
+  id: string;
+  revision: number;
+}
+
+export function ForumEditor({
+  draft,
+  api,
+  disabled,
+  onChange,
+  onBusy,
+  onError,
+}: {
+  draft: ForumDraft;
+  api: ReturnType<typeof nearbyApi>;
+  disabled: boolean;
+  onChange: (draft: ForumDraft) => void;
+  onBusy: (busy: boolean) => void;
+  onError: (error: string) => void;
+}) {
+  const { t } = useTranslation();
+  const [preview, setPreview] = useState(false);
+  const packed =
+    preview &&
+    packForumBody(
+      titledText(draft.text, draft.title, draft.markdown),
+      draft.markdown,
+      draft.images,
+    );
+  const input = useRef<HTMLTextAreaElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  const working = useRef(false);
+  const add = async (files: (File | string)[]) => {
+    const field = input.current;
+    if (!field || disabled || working.current || !files.length) return;
+    const existing = draft.images.filter((i) =>
+      draft.text.includes(`](mesh-image:${i.digest})`),
+    );
+    if (existing.length + files.length > maxImages) {
+      onError(t("nearby.imageLimit"));
+      return;
+    }
+    working.current = true;
+    onBusy(true);
+    const { selectionStart: start, selectionEnd: end } = field;
+    try {
+      const images = existing.slice(),
+        tags = [];
+      for (const source of files) {
+        const file =
+          typeof source === "string"
+            ? new File(
+                [await api.droppedImage(source)],
+                source.split(/[\\/]/).pop() ?? "image",
+              )
+            : source;
+        if (!field.isConnected) return;
+
+        const image = await prepareForumImage(file);
+        if (!images.some((i) => i.digest === image.digest)) images.push(image);
+        const alt = file.name.replace(/[[\]\r\n]/g, " ").slice(0, 80);
+        tags.push(`![${alt}](mesh-image:${image.digest})`);
+      }
+      if (field.isConnected)
+        onChange({
+          ...draft,
+          markdown: true,
+          images,
+          text:
+            draft.text.slice(0, start) +
+            tags.join("\n") +
+            draft.text.slice(end),
+        });
+    } catch {
+      if (field.isConnected) onError(t("nearby.imageError"));
+    } finally {
+      working.current = false;
+      onBusy(false);
+    }
+  };
+  const native = useRef(add);
+  useLayoutEffect(() => {
+    native.current = add;
+  });
+  useEffect(() => {
+    if (!("__TAURI_INTERNALS__" in window)) return;
+    let active = true;
+    const listener = getCurrentWebview()
+      .onDragDropEvent(({ payload }) => {
+        if (!active || payload.type !== "drop") return;
+        const rect = input.current?.getBoundingClientRect();
+        if (!rect) return;
+        const x = payload.position.x / window.devicePixelRatio,
+          y = payload.position.y / window.devicePixelRatio;
+        if (
+          x >= rect.left &&
+          x <= rect.right &&
+          y >= rect.top &&
+          y <= rect.bottom
+        )
+          void native.current(payload.paths);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+      void listener.then((stop) => stop?.());
+    };
+  }, []);
+  const change = (e: FormEvent<HTMLTextAreaElement>) =>
+    onChange({ ...draft, text: e.currentTarget.value });
+  return (
+    <>
+      {!preview && (
+        <label className="grid gap-1 text-sm font-medium">
+          {t("nearby.postTitle")}
+          <input
+            className="w-full rounded-md border bg-background px-3 py-2 font-display text-base"
+            autoFocus
+            maxLength={80}
+            value={draft.title}
+            disabled={disabled}
+            onChange={(e) => onChange({ ...draft, title: e.target.value })}
+          />
+        </label>
+      )}
+      <div className="overflow-hidden rounded-lg border bg-background">
+        <div className="flex items-center justify-between gap-2 border-b bg-muted/30 px-3 py-1">
+          <span className="text-sm font-medium">{t("nearby.text")}</span>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            disabled={disabled || !draft.text}
+            aria-pressed={preview}
+            onClick={() => setPreview(!preview)}
+          >
+            <Eye size={15} />
+            {t("messageFavorites.preview")}
+          </Button>
+        </div>
+        {packed && (
+          <div className="min-h-40 p-3">
+            <ForumBody
+              body={packed.body}
+              images={packed.data}
+              markdown={packed.markdown}
+            />
+          </div>
+        )}
+        <label hidden={preview}>
+          <span className="sr-only">{t("nearby.text")}</span>
+          <textarea
+            ref={input}
+            disabled={disabled}
+            value={draft.text}
+            onChange={change}
+            rows={7}
+            maxLength={8192}
+            className="block w-full resize-y bg-transparent p-3 text-sm leading-6 focus-visible:outline-ring focus-visible:-outline-offset-2"
+            onPaste={(e) => {
+              const files = Array.from(e.clipboardData.files);
+              if (files.length) {
+                e.preventDefault();
+                void add(files);
+              }
+            }}
+            onDragOver={(e) => {
+              if (e.dataTransfer.types.includes("Files")) e.preventDefault();
+            }}
+            onDrop={(e) => {
+              if (e.dataTransfer.types.includes("Files")) {
+                e.preventDefault();
+                void add(Array.from(e.dataTransfer.files));
+              }
+            }}
+          />
+        </label>
+        <div className="flex items-center justify-between gap-3 border-t px-3 py-1">
+          <label className="flex items-center gap-1 text-sm">
+            <input
+              type="checkbox"
+              className="accent-primary"
+              checked={draft.markdown}
+              disabled={
+                disabled ||
+                draft.images.some((i) => draft.text.includes(i.digest))
+              }
+              onChange={(e) =>
+                onChange({ ...draft, markdown: e.target.checked })
+              }
+            />
+            Markdown
+          </label>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={disabled || preview}
+            onClick={() => picker.current?.click()}
+          >
+            <ImagePlus size={16} />
+            {t("nearby.addImage")}
+          </Button>
+          <input
+            ref={picker}
+            type="file"
+            multiple
+            hidden
+            accept="image/jpeg,image/png,image/webp"
+            onChange={(e) => {
+              void add(Array.from(e.target.files ?? []));
+              e.target.value = "";
+            }}
+          />
+        </div>
+      </div>
+    </>
+  );
+}

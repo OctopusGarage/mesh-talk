@@ -320,9 +320,15 @@ export function MembersDialog({ dissolved = false }: { dissolved?: boolean }) {
           data-testid="dissolve-channel-dialog"
         >
           <DialogHeader>
-            <DialogTitle>{t("members.dissolve")}</DialogTitle>
+            <DialogTitle>
+              {t(channel?.temporary ? "temporary.end" : "members.dissolve")}
+            </DialogTitle>
             <DialogDescription>
-              {t("members.dissolveConfirm")}
+              {t(
+                channel?.temporary
+                  ? "temporary.confirm"
+                  : "members.dissolveConfirm",
+              )}
             </DialogDescription>
           </DialogHeader>
           <GroupControlStatus
@@ -349,7 +355,7 @@ export function MembersDialog({ dissolved = false }: { dissolved?: boolean }) {
                 );
               }}
             >
-              {t("members.dissolve")}
+              {t(channel?.temporary ? "temporary.end" : "members.dissolve")}
             </Button>
           </div>
         </DialogContent>
@@ -638,6 +644,7 @@ export function MembersDialog({ dissolved = false }: { dissolved?: boolean }) {
                           </Button>
                         )}
                         {isOwner &&
+                          !channel?.temporary &&
                           !memberIsOwner &&
                           group.accountId &&
                           group.devices.some((device) => !device.pending) && (
@@ -856,7 +863,7 @@ export function MembersDialog({ dissolved = false }: { dissolved?: boolean }) {
                 data-testid="dissolve-channel-trigger"
                 onClick={() => setConfirming(channelId)}
               >
-                {t("members.dissolve")}
+                {t(channel?.temporary ? "temporary.end" : "members.dissolve")}
               </Button>
             )}
             <div className="border-t pt-3">
@@ -895,7 +902,9 @@ export function MembersDialog({ dissolved = false }: { dissolved?: boolean }) {
                 </div>
               ) : isOwner ? (
                 <p className="text-xs text-muted-foreground">
-                  {t("members.transferBeforeLeave")}
+                  {channel?.temporary
+                    ? t("temporary.notice")
+                    : t("members.transferBeforeLeave")}
                 </p>
               ) : accountAccess !== undefined &&
                 !canParticipateChannel(authority) ? null : channelId !== null &&

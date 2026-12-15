@@ -16,14 +16,6 @@ use std::{
 };
 use tokio::net::TcpStream;
 
-#[derive(Clone, Copy)]
-enum DialMode<'a> {
-    Background,
-    Interactive,
-    Watch,
-    DirectFile { account: &'a str, network: u64 },
-}
-
 /// Captured before operation guards, so even a later error/cancellation retires
 /// those guards before publishing an actual policy-generation dependency change.
 pub(super) struct ProfilePolicyWake<'a> {
@@ -120,6 +112,15 @@ impl PrivacyControl {
 fn denied() -> io::Error {
     io::Error::new(io::ErrorKind::PermissionDenied, "privacy operation denied")
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DialPurpose<'a> {
+    DirectFile { account: &'a str, network: u64 },
+    Ordinary,
+    Interactive,
+    MailboxWatch,
+    Forum { serving: bool },
+}
+
 impl Node {
     pub(super) fn profile_policy_wake(&self) -> ProfilePolicyWake<'_> {
         ProfilePolicyWake {
@@ -1578,7 +1579,7 @@ impl Node {
             addr,
             expected,
             priority,
-            DialMode::Background,
+            DialPurpose::Ordinary,
             super::session_pool::AuthenticationAdmission::Backpressure,
         )
         .await
@@ -1596,7 +1597,7 @@ impl Node {
             addr,
             expected,
             super::session_pool::AuthenticationPriority::Ordinary,
-            DialMode::Background,
+            DialPurpose::Ordinary,
             admission,
         )
         .await
@@ -1613,7 +1614,7 @@ impl Node {
             addr,
             expected,
             super::session_pool::AuthenticationPriority::Ordinary,
-            DialMode::Interactive,
+            DialPurpose::Interactive,
             super::session_pool::AuthenticationAdmission::Backpressure,
         )
         .await
@@ -1630,7 +1631,7 @@ impl Node {
             addr,
             expected,
             super::session_pool::AuthenticationPriority::Ordinary,
-            DialMode::DirectFile { account, network },
+            DialPurpose::DirectFile { account, network },
             super::session_pool::AuthenticationAdmission::Backpressure,
         )
         .await
@@ -1647,7 +1648,23 @@ impl Node {
             addr,
             expected,
             super::session_pool::AuthenticationPriority::Ordinary,
-            DialMode::Watch,
+            DialPurpose::MailboxWatch,
+            super::session_pool::AuthenticationAdmission::Backpressure,
+        )
+        .await
+    }
+
+    pub(in crate::node) async fn forum_dial(
+        &self,
+        addr: std::net::SocketAddr,
+        expected: &PublicIdentity,
+        serving: bool,
+    ) -> Result<SecureChannel<TcpStream>, TransportError> {
+        self.privacy_dial_budgeted(
+            addr,
+            expected,
+            super::session_pool::AuthenticationPriority::Ordinary,
+            DialPurpose::Forum { serving },
             super::session_pool::AuthenticationAdmission::Backpressure,
         )
         .await
@@ -1658,7 +1675,7 @@ impl Node {
         addr: std::net::SocketAddr,
         expected: &PublicIdentity,
         priority: super::session_pool::AuthenticationPriority,
-        mode: DialMode<'_>,
+        purpose: DialPurpose<'_>,
         admission: super::session_pool::AuthenticationAdmission,
     ) -> Result<SecureChannel<TcpStream>, TransportError> {
         // One caller owns every route attempt and the disclosure lease. Keep
@@ -1666,7 +1683,7 @@ impl Node {
         // fresh full deadline for each capacity wait or candidate wave.
         tokio::time::timeout(
             super::route_timing::MAX_AUTHENTICATION_DEADLINE,
-            self.privacy_dial_inner(addr, expected, priority, mode, admission),
+            self.privacy_dial_inner(addr, expected, priority, purpose, admission),
         )
         .await
         .map_err(|_| TransportError::Noise("dial deadline exceeded".into()))?
@@ -1677,7 +1694,7 @@ impl Node {
         addr: std::net::SocketAddr,
         expected: &PublicIdentity,
         priority: super::session_pool::AuthenticationPriority,
-        mode: DialMode<'_>,
+        purpose: DialPurpose<'_>,
         admission: super::session_pool::AuthenticationAdmission,
     ) -> Result<SecureChannel<TcpStream>, TransportError> {
         #[cfg(test)]
@@ -1711,13 +1728,20 @@ impl Node {
         }
         #[cfg(test)]
         self.trace_account_client(expected, || "dial_policy_admitted".into());
-        let mut candidates = self.privacy_route_candidates(addr, expected, announce.as_ref());
-        let interactive = matches!(mode, DialMode::Interactive | DialMode::DirectFile { .. });
-        let watch = matches!(mode, DialMode::Watch);
+        let interactive = matches!(
+            purpose,
+            DialPurpose::Interactive | DialPurpose::DirectFile { .. }
+        );
+        let watch = purpose == DialPurpose::MailboxWatch;
+        let mut candidates = if let DialPurpose::Forum { serving } = purpose {
+            self.forum_dial_candidates(expected, serving)
+        } else {
+            self.privacy_route_candidates(addr, expected, announce.as_ref())
+        };
         // The general dialer also knows historical addresses. A live file
         // needs fresh discovery for each candidate, including staggered dials.
-        let route_allowed = |candidate| match mode {
-            DialMode::DirectFile { account, network } => {
+        let route_allowed = |candidate| match purpose {
+            DialPurpose::DirectFile { account, network } => {
                 self.direct_file_endpoint(expected, account, candidate, network)
             }
             _ => true,
@@ -1742,7 +1766,9 @@ impl Node {
         // 200ms instead of serially spending a whole handshake deadline there.
         // Futures are owned here: returning/cancellation drops every loser.
         use futures_util::{StreamExt, stream::FuturesUnordered};
+        let peer_account = announce.as_ref().and_then(Announce::account_id);
         let attempt = |candidate| {
+            let peer_account = &peer_account;
             let own = own.as_ref();
             let transitions = transitions.as_slice();
             async move {
@@ -1796,6 +1822,8 @@ impl Node {
                     });
                     let permits = if watch {
                         self.sessions.watch_outbound().await?
+                    } else if matches!(admission, super::session_pool::AuthenticationAdmission::Receive) {
+                        self.sessions.receive_outbound().await?
                     } else {
                         self.sessions.outbound().await?
                     };
@@ -1825,6 +1853,10 @@ impl Node {
                             });
                             stream.set_nodelay(true)?;
                             crate::transport::net::set_tcp_keepalive(&stream);
+                            if let DialPurpose::Forum { serving } = purpose
+                                && (!self.forum_host_available() || !self.forum_socket_eligible(stream.local_addr()?, stream.peer_addr()?, expected, peer_account.as_deref(), self.forum_effective_scope(serving))) {
+                                return Err(TransportError::AdmissionDenied);
+                            }
                             let publicly_visible = self.publicly_visible_at(stream.peer_addr()?);
                             #[cfg(test)]
                             self.trace_account_client(expected, || "dial_noise_begin".into());

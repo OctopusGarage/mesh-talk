@@ -177,6 +177,27 @@
         "The responder is bound to the authenticated device and checks current group authority, original author, exact offer and acceptance before reading durable progress.",
         "The sender associates a size-qualified transient response with the exact retained signed control. A declined, unreachable, or foreign device cannot supply a completed receipt through a progress sample."
       ]
+    },
+    {
+      "id": "MT-ATTACH-008",
+      "name": "Recent Mac photos, ordered selection and privacy boundaries",
+      "subject_file": "src-tauri/macos/MediaPicker.m",
+      "context_files": [
+        "src-tauri/macos/MediaPickerTests.m",
+        "src-tauri/src/chat_commands/files.rs",
+        "frontend/src/lib/api/chat.ts",
+        "src-tauri/src/mac_media.rs",
+        "frontend/src/features/chat/attachments/useAttachmentIntake.ts",
+        "src-tauri/entitlements.plist",
+        "docs/help/topics/send-files.md"
+      ],
+      "min_score": 0.9,
+      "scenario": "Choose photos and videos, verify a filtered file dialog without Photos access, then cancel. Open Photo Library explicitly, quickly switch filters, select a movie then a photo, remove one, and switch conversations during import. Repeat with denied access, a protected message and cloud-only items. Distinguish source evidence from real signed Mac behavior.",
+      "rubric": [
+        "Recents show newest captures first. Verify the bounded fetch, thumbnail work, stale-result guards, selection order and removal across filters. No hardware discovery, cable choice or promise of direct wireless device access.",
+        "Check that picking media never triggers pairing, screen control or camera access. Check fallback to system and local selection, explicit confirmation for the Photos batch, protected media restrictions, temporary path validation and cleanup of late results.",
+        "Check that the fixture tests actual production sorting and selection with no foreground window or library permission request. Identify limits of mock evidence and avoid inferring visual quality, iCloud latency or actual device acceptance from source."
+      ]
     }
   ]
 }

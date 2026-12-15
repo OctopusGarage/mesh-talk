@@ -499,6 +499,14 @@ impl Node {
         authorize: impl FnOnce(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
     ) -> Result<AccountGroupOperationStatus, NodeError> {
         self.ensure_group_operation_account(expected_account)?;
+        self.require_live_chat(group)?;
+        if super::super::temporary::marked(group)
+            && matches!(operation, AccountGroupOperation::TransferOwnership { .. })
+        {
+            return Err(NodeError::Channel(
+                "temporary chat ownership is fixed".into(),
+            ));
+        }
         let operation = match operation {
             AccountGroupOperation::Rename { name } => AccountGroupOperation::Rename {
                 name: normalize_simple_name(&name)?,

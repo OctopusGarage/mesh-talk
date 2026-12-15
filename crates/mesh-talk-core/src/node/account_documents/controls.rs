@@ -350,7 +350,10 @@ impl Node {
         let value: Control = serde_json::from_slice(document.payload()).map_err(|_| {
             crate::eventlog::LogError::CorruptFile("invalid selected recall control".into())
         })?;
-        Ok(value.remove)
+        drop(store);
+        Ok(value.remove
+            && (!matches!(value.witness, Witness::Observed { .. })
+                || self.permits_observed_recall(peer, target, value.wall)?))
     }
 
     pub(in crate::node) fn private_dm_control_revision(&self) -> (u64, [u8; 32]) {
@@ -420,6 +423,14 @@ impl Node {
         else {
             return Ok(false);
         };
+        if event.kind == EventKind::React && self.receive_recall_policy(&actor, &plain, conv, id)? {
+            self.log
+                .lock()
+                .expect("log mutex")
+                .repository()?
+                .complete_control(id)?;
+            return Ok(true);
+        }
         let (sender, recipient, target, emoji, remove) = if event.kind == EventKind::React {
             let Some(env) = crate::node::ReactionEnvelope::decode(&plain) else {
                 return Ok(false);
@@ -589,6 +600,11 @@ impl Node {
                 }
                 let value: Control =
                     serde_json::from_slice(document.payload()).map_err(|_| invalid())?;
+                if matches!(value.witness, Witness::Observed { .. })
+                    && !self.permits_observed_recall(peer, target, value.wall)?
+                {
+                    continue;
+                }
                 check_source()?;
                 self.recalls.lock().expect("recalls mutex").record(
                     account_conversation_id(&self.account_id(), peer),

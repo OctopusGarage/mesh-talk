@@ -1242,6 +1242,89 @@ mod tests {
         );
     }
 
+    #[test]
+    fn registered_nearby_posts_keep_local_edits_owner_scoped() {
+        use serde_json::json;
+        let fixture = Fixture::new();
+        let open = json!({"owner":"alice","view":"first","open":true});
+        let board = || {
+            fixture
+                .invoke("nearby_board", json!({"owner":"alice","view":"first"}))
+                .unwrap()
+        };
+        assert_eq!(
+            fixture.invoke("nearby_board", open.clone()).unwrap()["sharing"],
+            false
+        );
+        assert!(
+            fixture
+                .invoke("nearby_write", json!({"owner":"bob","body":"wrong user"}))
+                .is_err()
+        );
+        fixture
+            .invoke("nearby_write", json!({"owner":"alice","body":"first post"}))
+            .unwrap();
+        let post = board()["posts"][0].clone();
+        let read = json!({"owner":"alice","view":"first","device":post["device"],"id":post["id"]});
+        assert_eq!(
+            fixture.invoke("nearby_read", read.clone()).unwrap()["body"],
+            "first post"
+        );
+        fixture
+            .invoke(
+                "nearby_write",
+                json!({"owner":"alice","id":post["id"],"revision":1,"body":"edited"}),
+            )
+            .unwrap();
+        assert!(
+            fixture
+                .invoke(
+                    "nearby_write",
+                    json!({"owner":"alice","id":post["id"],"revision":1,"body":"stale"})
+                )
+                .is_err()
+        );
+        fixture
+            .invoke("nearby_share", json!({"owner":"alice","enabled":true}))
+            .unwrap();
+        assert_eq!(board()["scope"], "lan");
+        fixture
+            .invoke(
+                "nearby_scope",
+                json!({"owner":"alice","scope":"all_eligible"}),
+            )
+            .unwrap();
+        assert_eq!(board()["scope"], "all_eligible");
+        fixture.invoke("nearby_bookmark", read.clone()).unwrap();
+        let saved = json!({"owner":"alice","author":post["author"],"id":post["id"]});
+        let mut note = saved.clone();
+        note["note"] = json!("read later");
+        fixture.invoke("nearby_set_saved_note", note).unwrap();
+        assert_eq!(board()["sharing"], true);
+        fixture
+            .invoke(
+                "nearby_write",
+                json!({"owner":"alice","id":post["id"],"revision":2,"body":null}),
+            )
+            .unwrap();
+        fixture
+            .invoke("nearby_clear_cache", json!({"owner":"alice"}))
+            .unwrap();
+        let copy = fixture.invoke("nearby_favorite", saved.clone()).unwrap();
+        assert_eq!(copy["withdrawn"], true);
+        assert_eq!(copy["body"], "edited");
+        assert_eq!(copy["note"], "read later");
+        fixture.invoke("nearby_remove_bookmark", saved).unwrap();
+        assert!(board()["posts"].as_array().unwrap().is_empty());
+        assert!(fixture.invoke("nearby_read", read).is_err());
+        fixture.invoke("nearby_close", open).unwrap();
+        assert!(
+            fixture
+                .invoke("nearby_board", json!({"owner":"alice","view":"first"}))
+                .is_err()
+        );
+    }
+
     struct Fixture {
         root: tempfile::TempDir,
         app_state: AppState,
@@ -1315,6 +1398,22 @@ mod tests {
                     root.path().join("settings.json"),
                 ))
                 .invoke_handler(tauri::generate_handler![
+                    crate::chat_commands::nearby_board,
+                    crate::chat_commands::nearby_close,
+                    crate::chat_commands::nearby_read,
+                    crate::chat_commands::nearby_refresh,
+                    crate::chat_commands::nearby_write,
+                    crate::chat_commands::nearby_share,
+                    crate::chat_commands::nearby_scope,
+                    crate::chat_commands::nearby_bookmark,
+                    crate::chat_commands::nearby_favorite,
+                    crate::chat_commands::nearby_favorites,
+                    crate::chat_commands::nearby_remove_bookmark,
+                    crate::chat_commands::nearby_cache_bytes,
+                    crate::chat_commands::nearby_clear_cache,
+                    crate::chat_commands::nearby_set_saved_note,
+                    crate::chat_commands::nearby_conflicts,
+                    crate::chat_commands::nearby_resolve,
                     crate::chat_commands::search,
                     crate::chat_commands::channel_history,
                     crate::chat_commands::read_file,
@@ -1386,6 +1485,8 @@ mod tests {
                     crate::chat_commands::react_account,
                     crate::chat_commands::delete_message,
                     crate::chat_commands::recall_message,
+                    crate::chat_commands::recall_policy,
+                    crate::chat_commands::change_recall_policy,
                     crate::chat_commands::clear_conversation,
                     crate::chat_commands::start_linking,
                     crate::chat_commands::stop_linking,
@@ -2101,6 +2202,27 @@ mod tests {
             .unwrap();
         assert_eq!(row["account_access"]["account_id"], account);
         assert_eq!(row["account_access"]["role"], "owner");
+        assert!(row["temporary"].is_null());
+        let temporary_id = fixture.invoke("owner_create_channel", serde_json::json!({
+            "owner":"alice", "expectedAccount":account, "name":"Temporary room", "memberAccountIds":[],
+            "temporary":{"mode":"duration","duration_ms":60000},
+        })).unwrap();
+        let rows = fixture
+            .invoke("list_channels", serde_json::json!({}))
+            .unwrap();
+        let room = rows
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["channel_id"] == temporary_id)
+            .unwrap();
+        let rule = &room["temporary"];
+        assert_eq!(
+            rule["expires_at_ms"].as_u64().unwrap() - rule["created_at_ms"].as_u64().unwrap(),
+            60000
+        );
+        assert_eq!(rule["hard_deadline_ms"], rule["expires_at_ms"]);
+        assert!(rule["idle_ms"].is_null());
         let count = rows.as_array().unwrap().len();
         for (owner, expected_account) in [
             ("other", account.as_str()),
@@ -5752,6 +5874,21 @@ mod tests {
             cleared["announcement"]["revision"],
             saved["announcement"]["revision"]
         );
+        let rule = serde_json::json!({"owner":"alice","expectedAccount":account,"convId":channel,"isChannel":true,"decision":"enable","revision":null});
+        assert_eq!(
+            invoke("recall_policy", rule.clone()).unwrap()["enabled"],
+            false
+        );
+        invoke("change_recall_policy", rule.clone()).unwrap();
+        let mut current = invoke("recall_policy", rule.clone()).unwrap();
+        for _ in 0..128 {
+            if current["loading"] == false {
+                break;
+            }
+            current = invoke("recall_policy", rule.clone()).unwrap();
+        }
+        assert_eq!(current["enabled"], true);
+        assert!(invoke("change_recall_policy", rule.clone()).is_err());
         eprintln!(
             "metadata IPC phase=lock-start elapsed={:?}",
             started.elapsed()
@@ -5761,6 +5898,10 @@ mod tests {
             fixture.webview.state::<crate::app_lock::AppLock>(),
         )
         .unwrap();
+        assert_eq!(
+            invoke("change_recall_policy", rule).unwrap_err()["kind"],
+            "authorization"
+        );
         assert_eq!(
             invoke("channel_metadata", args).unwrap_err()["kind"],
             "authorization"

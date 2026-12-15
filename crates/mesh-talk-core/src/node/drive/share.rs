@@ -53,6 +53,12 @@ fn account(node: &Node, ch: &Channel) -> Option<String> {
     peer.account_id
         .filter(|a| node.account_id_for_device(public).as_ref() == Some(a))
 }
+#[derive(Clone, Copy, Default, PartialEq)]
+struct PublicAudience {
+    lan: bool,
+    reachable: bool,
+}
+
 impl Node {
     // Resolve group state outside SQL. A request never supplies its own audience.
     fn drive_audience(
@@ -61,6 +67,7 @@ impl Node {
         public: &crate::identity::device::PublicIdentity,
         id: Option<&str>,
         filter: Option<&str>,
+        network: PublicAudience,
     ) -> Result<String, NodeError> {
         // Linked-device pulls have a separate opt-in. Never bulk import a
         // group feed simply because the receiving device belongs to me.
@@ -80,6 +87,12 @@ impl Node {
             Ok(rows.collect::<Result<Vec<_>, _>>()?)
         })?;
         let mut audience = vec![reader.to_owned()];
+        if network.lan {
+            audience.push("public:lan".into());
+        }
+        if network.reachable {
+            audience.push("public:reachable".into());
+        }
         for group in groups.into_iter().take(128) {
             let Some(channel) = super::super::favorites::conversation(&group) else {
                 continue;
@@ -104,8 +117,9 @@ impl Node {
         public: &crate::identity::device::PublicIdentity,
         offset: u32,
         group: Option<String>,
+        network: PublicAudience,
     ) -> Result<Vec<DriveEntry>, NodeError> {
-        let mut audience = self.drive_audience(reader, public, None, group.as_deref())?;
+        let mut audience = self.drive_audience(reader, public, None, group.as_deref(), network)?;
         if let Some(group) = group {
             let allowed: Vec<String> =
                 serde_json::from_str(&audience).map_err(|_| unavailable())?;
@@ -152,11 +166,14 @@ impl Node {
         id: &str,
         revision: i64,
         capability: Option<&str>,
+        network: PublicAudience,
     ) -> Option<Object> {
         let uuid = Uuid::parse_str(id).ok()?;
         let audience = match capability {
             Some(grant) => serde_json::to_string(&[grant]).ok()?,
-            None => self.drive_audience(reader, public, Some(id), None).ok()?,
+            None => self
+                .drive_audience(reader, public, Some(id), None, network)
+                .ok()?,
         };
         self.drive_read(|c,owner|{
             let sql="SELECT d.size,d.secret,d.digest FROM drive_v1 d JOIN drive_grant_v1 g
@@ -183,6 +200,18 @@ impl Node {
         let Some(reader) = account(self, ch) else {
             return;
         };
+        let link = super::super::forum::ForumLink::new(self, ch, false).ok();
+        let audience = || {
+            use super::super::ForumSharingScope;
+            let Some(link) = &link else {
+                return PublicAudience::default();
+            };
+            PublicAudience {
+                lan: link.permits_scope(self, ForumSharingScope::Lan),
+                reachable: link.permits_scope(self, self.forum_effective_scope(false)),
+            }
+        };
+        let network = audience();
         let _ = timeout(TIME, async {
             let node = self.clone();
             let who = reader.clone();
@@ -199,12 +228,12 @@ impl Node {
                         None
                     };
                     let rows = tokio::task::spawn_blocking(move || {
-                        node.shared_entries(&who, &public, offset, group)
+                        node.shared_entries(&who, &public, offset, group, network)
                     })
                     .await
                     .ok()?
                     .ok()?;
-                    if account(self, ch).as_ref() != Some(&reader) {
+                    if network != audience() || account(self, ch).as_ref() != Some(&reader) {
                         return None;
                     }
                     ch.send(&serde_json::to_vec(&rows).ok()?).await.ok()?;
@@ -227,7 +256,14 @@ impl Node {
                     let access = capability.clone();
                     let key = id.clone();
                     let record = tokio::task::spawn_blocking(move || {
-                        node.authorized_object(&who, &public, &key, revision, access.as_deref())
+                        node.authorized_object(
+                            &who,
+                            &public,
+                            &key,
+                            revision,
+                            access.as_deref(),
+                            network,
+                        )
                     })
                     .await
                     .ok()??;
@@ -238,6 +274,9 @@ impl Node {
                     let key = mesh_storage::EncryptionKey::from_derived_key(record.key);
                     let mut left = record.size;
                     let mut frame = vec![0; BLOCK + 16];
+                    if network != audience() || account(self, ch).as_ref() != Some(&reader) {
+                        return None;
+                    }
                     ch.send(&serde_json::to_vec(&(left, record.digest)).ok()?)
                         .await
                         .ok()?;
@@ -252,11 +291,19 @@ impl Node {
                         let (node, who, key) = (self.clone(), reader.clone(), id.clone());
                         let access = capability.clone();
                         if !tokio::task::spawn_blocking(move || {
-                            node.authorized_object(&who, &public, &key, revision, access.as_deref())
-                                .is_some()
+                            node.authorized_object(
+                                &who,
+                                &public,
+                                &key,
+                                revision,
+                                access.as_deref(),
+                                network,
+                            )
+                            .is_some()
                         })
                         .await
                         .ok()?
+                            || network != audience()
                             || account(self, ch).as_ref() != Some(&reader)
                         {
                             return None;

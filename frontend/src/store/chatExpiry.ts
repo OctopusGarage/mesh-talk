@@ -1,15 +1,30 @@
 import { scheduleRefreshDeadline } from "@/lib/recoveryRefresh";
 import type { ChatState } from "./chat";
 
-type ExpiryState = Pick<
-  ChatState,
-  | "messages"
-  | "intents"
-  | "ledger"
-  | "incomingFiles"
-  | "searchTarget"
-  | "expiryNow"
->;
+export type HistoryPolicy = { windowMs: number; hiddenThrough: number };
+export function visibleUntil(
+  row: { wallClock?: number; expiresAtMs?: number | null },
+  policy?: HistoryPolicy,
+) {
+  const expiry = row.expiresAtMs ?? Infinity;
+  if (!policy || row.wallClock == null) return expiry;
+  if (policy.hiddenThrough > 0 && row.wallClock <= policy.hiddenThrough)
+    return 0;
+  return policy.windowMs
+    ? Math.min(expiry, row.wallClock + policy.windowMs)
+    : expiry;
+}
+
+type ExpiryState = Partial<Pick<ChatState, "channels">> &
+  Pick<
+    ChatState,
+    | "messages"
+    | "intents"
+    | "ledger"
+    | "incomingFiles"
+    | "searchTarget"
+    | "expiryNow"
+  >;
 
 /** One actual-deadline registration per chat owner. No data means no timer and no clock
  * publication. The host retains authoritative expiry; this retires presentation. */
@@ -17,6 +32,7 @@ export function startChatExpiry(ports: {
   get: () => ExpiryState;
   current: () => boolean;
   expire: (now: number) => void;
+  policy?: () => HistoryPolicy;
 }) {
   const wallStart = Date.now();
   const monotonicStart = performance.now();
@@ -32,24 +48,23 @@ export function startChatExpiry(ports: {
   const nextDeadline = () => {
     const state = ports.get();
     let next = Infinity;
+    const policy = ports.policy?.();
     const take = (at: number | null | undefined) => {
       if (at != null && Number.isFinite(at)) next = Math.min(next, at);
     };
+    for (const channel of state.channels ?? [])
+      take(channel.temporary?.expires_at_ms);
     for (const rows of Object.values(state.messages))
-      for (const row of rows) take(row.expiresAtMs);
+      for (const row of rows) take(visibleUntil(row, policy));
     for (const intent of Object.values(state.intents))
       take(intent.message.expiresAtMs);
     for (const entries of Object.values(state.ledger))
       for (const entry of Object.values(entries))
-        if (!entry.suppressed) take(entry.expiresAtMs);
-    for (const file of state.incomingFiles) take(file.expiresAtMs);
+        if (!entry.suppressed) take(visibleUntil(entry, policy));
+    for (const file of state.incomingFiles) take(visibleUntil(file, policy));
     if (state.searchTarget && "context" in state.searchTarget)
       for (const message of state.searchTarget.context)
-        if (
-          message.expiresAtMs != null &&
-          message.expiresAtMs > state.expiryNow
-        )
-          take(message.expiresAtMs);
+        take(visibleUntil(message, policy));
     return next;
   };
   const schedule = () => {

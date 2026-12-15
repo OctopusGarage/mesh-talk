@@ -169,6 +169,9 @@ impl SelectedControl {
         control: Control,
     ) -> Result<Option<Self>, LogError> {
         let phase = match &control {
+            Control::RecallMode { .. } => Phase::Publication(Box::new(
+                index.authority().start_owner_authorization(&header)?,
+            )),
             Control::Publish {
                 keys, ciphertext, ..
             } => {
@@ -325,6 +328,7 @@ impl SelectedControl {
             return Verdict::Reject;
         };
         match &self.control {
+            Control::RecallMode { .. } => Verdict::Publication(author, author_id),
             Control::Publish { keys, .. } => {
                 let mut recipients = HashSet::new();
                 if keys.entries.iter().any(|entry| {
@@ -358,6 +362,9 @@ impl SelectedControl {
     fn commit(&self, index: &Index<'_>, verdict: Verdict) -> Result<(), LogError> {
         index.write(|c| {
             match (&self.control, verdict) {
+                (Control::RecallMode {enabled}, Verdict::Publication(..)) => {
+                    c.execute("INSERT OR IGNORE INTO group_recall_rules VALUES(?1,?2,?3,?4)",params![self.job.as_slice(),self.header.id.as_bytes().as_slice(),self.rank,enabled])?;
+                }
                 (Control::Publish { field, .. }, Verdict::Publication(author, account)) => {
                     c.execute("INSERT OR IGNORE INTO group_metadata_publications VALUES(?1,?2,?3,?4,?5,?6,?7)",
                         params![self.job.as_slice(), self.header.id.as_bytes().as_slice(), self.rank,

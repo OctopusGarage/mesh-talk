@@ -182,6 +182,32 @@ async fn loopback_lists_only_granted_files_and_rechecks_on_download() {
     let third = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let other = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let unlocked = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let guard = unlocked.clone();
+    alice.set_forum_host_guard(move || guard.load(std::sync::atomic::Ordering::Acquire));
+    for (node, dir, socket) in [
+        (&alice, &a, &listener),
+        (&bob, &b, &other),
+        (&charlie, &c, &third),
+    ] {
+        let announce = node.signed_announce("peer", socket.local_addr().unwrap().port());
+        node.configure_privacy(
+            dir.path(),
+            "pw",
+            &announce,
+            Arc::new(crate::discovery::DiscoveryVisibility::with_inventory(
+                true,
+                || {
+                    vec![crate::discovery::scope::LanInterface {
+                        address: std::net::Ipv4Addr::LOCALHOST.into(),
+                        prefix: 8,
+                        index: Some(1),
+                    }]
+                },
+            )),
+        )
+        .unwrap();
+    }
     for (receiver, sender, port) in [
         (&bob, &alice, listener.local_addr().unwrap().port()),
         (&charlie, &alice, listener.local_addr().unwrap().port()),
@@ -194,6 +220,16 @@ async fn loopback_lists_only_granted_files_and_rechecks_on_download() {
             &sender.signed_announce("peer", port),
             "127.0.0.1".parse().unwrap(),
             &receiver.user_id(),
+        );
+    }
+    let routed = charlie.signed_announce("peer", third.local_addr().unwrap().port());
+    {
+        let mut roster = alice.roster.lock().unwrap();
+        roster.forget(&routed.public());
+        roster.update_routed(
+            &routed,
+            std::net::Ipv4Addr::LOCALHOST.into(),
+            &alice.user_id(),
         );
     }
     let servers = [
@@ -235,6 +271,93 @@ async fn loopback_lists_only_granted_files_and_rechecks_on_download() {
         .find(|e| e.name == "visible")
         .unwrap()
         .id;
+    let public_id = list(&alice, false)
+        .into_iter()
+        .find(|e| e.name == "private")
+        .unwrap()
+        .id;
+    let shared = || run(&alice, SharedList { offset: 0 }).unwrap().entries;
+    assert!(shared().is_empty());
+    let publish = |scope: &str| {
+        run(
+            &alice,
+            Grant {
+                id: public_id.clone(),
+                revision: 1,
+                account: scope.into(),
+                expires: catalog::UNTIL_REVOKED,
+            },
+        )
+        .unwrap()
+    };
+    publish("public:lan");
+    assert_eq!(shared().len(), 1);
+    assert_eq!(
+        bob.drive_browse(&source, &device, 0)
+            .await
+            .unwrap()
+            .entries
+            .len(),
+        1
+    );
+    assert!(
+        charlie
+            .drive_browse(&source, &device, 0)
+            .await
+            .unwrap()
+            .entries
+            .is_empty()
+    );
+    publish("public:reachable");
+    let discovered = charlie.drive_browse(&source, &device, 0).await.unwrap();
+    assert_eq!(discovered.entries.len(), 1);
+    assert_eq!(discovered.entries[0].id, public_id);
+    let target = c.path().join("public-download");
+    charlie
+        .drive_download(&source, &device, public_id.clone(), 1, &target, |f| f())
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read(&target).unwrap(), bytes);
+    std::fs::remove_file(&target).unwrap();
+    unlocked.store(false, std::sync::atomic::Ordering::Release);
+    assert!(
+        charlie
+            .drive_browse(&source, &device, 0)
+            .await
+            .unwrap()
+            .entries
+            .is_empty()
+    );
+    assert!(
+        charlie
+            .drive_download(&source, &device, public_id.clone(), 1, &target, |f| f())
+            .await
+            .is_err()
+    );
+    unlocked.store(true, std::sync::atomic::Ordering::Release);
+    publish("public:lan");
+    assert!(
+        charlie
+            .drive_download(&source, &device, public_id.clone(), 1, &target, |f| f())
+            .await
+            .is_err()
+    );
+    run(
+        &alice,
+        RemoveGrant {
+            id: public_id.clone(),
+            revision: 1,
+            account: "public:lan".into(),
+            expires: catalog::UNTIL_REVOKED,
+        },
+    )
+    .unwrap();
+    assert!(shared().is_empty());
+    assert!(
+        bob.drive_download(&source, &device, public_id.clone(), 1, &target, |f| f())
+            .await
+            .is_err()
+    );
     let make = |recipient, once, ttl| {
         run(
             &alice,

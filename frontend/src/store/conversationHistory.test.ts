@@ -4,6 +4,10 @@ import { createStore } from "zustand/vanilla";
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 
+import {
+  refreshDeliveryStatuses,
+  type OutgoingIntentContext,
+} from "./outgoingIntent";
 import type { Conversation } from "./conversationModel";
 import { useAuth } from "./auth";
 import {
@@ -49,6 +53,50 @@ beforeEach(() => {
     user: { id: "host", username: "alice", display_name: "Alice" },
     generation: 0,
   });
+});
+
+it("projects receipts for an outgoing row first loaded during an older receipt read", async () => {
+  const store = createStore<ConversationHistoryContext & OutgoingIntentContext>(
+    (set, get) => ({
+      ...session().getState(),
+      active: conversation,
+      cacheOrder: [key],
+      statusBusy: false,
+      myId: "me",
+      myAccountId: "mine",
+      setError: vi.fn(),
+      reload: () => reloadConversation(set, get),
+      refreshStatuses: (c, invalidate) =>
+        refreshDeliveryStatuses(set, get, c, invalidate),
+    }),
+  );
+  const items = [{ ...row("text"), from_me: true }];
+  const batches: string[][] = [];
+  let release!: () => void;
+  invoke.mockImplementation(
+    async (command: string, args: { ids: string[] }) => {
+      if (command === "owner_account_history") return [...items];
+      if (command !== "owner_delivery_statuses") return [];
+      batches.push(args.ids);
+      if (batches.length === 1)
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      return args.ids.map((id) => ({ id, status: "awaiting" }));
+    },
+  );
+  const older = store.getState().reload();
+  await vi.waitFor(() => expect(batches).toEqual([["text"]]));
+  items.push({ ...row("offline-file"), from_me: true });
+  await store.getState().reload();
+  await store.getState().reload();
+  release();
+  await older;
+  expect(batches).toEqual([["text"], ["text", "offline-file"]]);
+  expect(store.getState().messages[key].map((m) => m.delivery)).toEqual([
+    "awaiting",
+    "awaiting",
+  ]);
 });
 
 it("times out a coverage read, scans later conversations and ignores its late response", async () => {

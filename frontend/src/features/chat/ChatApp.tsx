@@ -13,6 +13,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { CircleAlert, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { AccountProtectionNotice } from "./AccountProtectionNotice";
+import { SidebarContactDialogs } from "./HiddenContactsDialog";
 import { Sidebar } from "./Sidebar";
 import { ConversationView } from "./ConversationView";
 import { CallDialog } from "./CallDialog";
@@ -214,7 +215,11 @@ export function ChatApp() {
           data-testid="chat-shell"
           className="relative flex min-h-0 flex-1 overflow-hidden"
         >
-          <Sidebar />
+          <SidebarContactDialogs
+            scope={`${owner}:${generation}:${presenceRun}:${presenceIdentity}`}
+          >
+            <Sidebar />
+          </SidebarContactDialogs>
           <ConversationView />
           {owner && ready && (
             <DirectTransfers

@@ -81,7 +81,7 @@ export function startAutomaticDownloads() {
           typeof file.fromName === "string" &&
           typeof file.size === "number" &&
           !file.protection &&
-          typeof file.media === "boolean" &&
+          file.media === false &&
           !known.has(file.fileConv),
       );
       valid.forEach((file) => pending.set(file.fileConv, file));
@@ -130,8 +130,7 @@ export function startAutomaticDownloads() {
 
   const candidates = () => {
     for (const file of useChat.getState().incomingFiles) {
-      if (!file.protection && (!file.media || !file.mime.startsWith("image/")))
-        pending.set(file.fileConv, file);
+      if (!file.protection && !file.media) pending.set(file.fileConv, file);
     }
     for (const fileConv of pending.keys()) {
       const status = useFileAvailability.getState().statuses[fileConv];

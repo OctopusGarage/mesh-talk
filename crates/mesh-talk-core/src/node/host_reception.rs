@@ -105,8 +105,30 @@ impl Node {
             .reception_effects
             .page(after, through, limit, self.expiry_now())?;
         let mut receipts = Vec::with_capacity(page.rows.len());
-        for fact in page.rows {
-            let metadata = fact.metadata;
+        let cutoff = self.history_hidden_through();
+        for mut fact in page.rows {
+            if self.temporary_hidden(fact.source.conversation)? {
+                continue;
+            }
+            let mut metadata = fact.metadata;
+            if fact
+                .entry
+                .as_ref()
+                .is_some_and(|entry| cutoff.is_some_and(|at| entry.wall_clock <= at))
+            {
+                // Preserve terminal batch evidence but never replay an expired payload.
+                if !metadata.batch_complete
+                    || metadata.batch_id.is_none()
+                    || matches!(
+                        fact.source.kind,
+                        ReceptionKind::DirectMessage | ReceptionKind::File
+                    )
+                {
+                    continue;
+                }
+                metadata.reception_only = true;
+                fact.entry = None;
+            }
             if fact.source.kind == ReceptionKind::File {
                 if let Some(entry) = fact.entry
                     && let Some(file) = self.received_file_for_reception(&entry, &metadata)?
@@ -151,6 +173,7 @@ impl Node {
                     .routing_peer(&metadata.from_device)
                     .map_or_else(|| metadata.from_device.clone(), |peer| peer.name);
                 receipts.push(HostReception::DirectMessage(ReceivedDm {
+                    authored_at: entry.wall_clock,
                     received_via: if metadata.own_device {
                         None
                     } else {
@@ -330,6 +353,14 @@ mod tests {
         };
         assert_eq!(dm.message_id, Some(EventId::new([101; 32])));
         assert_eq!(dm.text, b"message-1");
+        assert_eq!(dm.authored_at, 100);
+        node.set_local_history_policy(1000, 0);
+        let hidden = node
+            .reception_page(output, None, ReceptionLimit::default())
+            .unwrap();
+        assert!(hidden.receipts.is_empty());
+        assert!(hidden.complete);
+        node.set_local_history_policy(0, 0);
         let next = first.next;
         node.acknowledge_reception(ReceptionConsumer::CliOutput, output, next)
             .unwrap();

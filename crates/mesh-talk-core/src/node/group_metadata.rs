@@ -51,6 +51,8 @@ pub struct ChannelMetadata {
     pub announcement: Option<ChannelMetadataValue>,
     pub announcement_pending: bool,
     pub announcement_history: Vec<ChannelMetadataValue>,
+    pub recall_revision: Option<String>,
+    pub unlimited_recall: bool,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ChannelMetadataValue {
@@ -76,6 +78,10 @@ enum Control {
         recipient: PublicIdentity,
         sealed_key: Vec<u8>,
     },
+    // Owner policy, like group history admission. No message content or member list.
+    RecallMode {
+        enabled: bool,
+    },
 }
 fn encode(control: &Control) -> Result<Vec<u8>, NodeError> {
     let mut bytes = b"MTGM1".to_vec();
@@ -91,6 +97,21 @@ fn encode(control: &Control) -> Result<Vec<u8>, NodeError> {
         ));
     }
     Ok(bytes)
+}
+/// Replay the saved parent view only. A current index may already include
+/// rule changes or ownership transfers outside this committed action.
+pub(in crate::node) fn saved_recall_grant(
+    view: &super::join_history::View<'_>,
+    target: EventId,
+) -> Option<EventId> {
+    for event in view.canonical_prefix(target)?.iter().rev() {
+        if let Some(Control::RecallMode { enabled }) = decode(event)
+            && view.owner_authorized(event)
+        {
+            return enabled.then_some(event.id);
+        }
+    }
+    None
 }
 fn decode(event: &Event) -> Option<Control> {
     if event.kind != EventKind::ChannelMetadata || event.ciphertext.len() > MAX_CONTROL {
@@ -217,8 +238,88 @@ impl Node {
             .clear();
     }
 
+    pub(super) fn recall_index_ready(&self, channel: ConversationId) -> Result<bool, LogError> {
+        let log = self.log.lock().expect("log lock");
+        self.recall_index_ready_locked(&log, channel)
+    }
+
+    pub(super) fn recall_index_ready_locked(
+        &self,
+        log: &crate::eventlog::PersistentEventLog,
+        channel: ConversationId,
+    ) -> Result<bool, LogError> {
+        if !log.requires_channel_v5(&channel)? {
+            return Ok(true);
+        }
+        let mut budget = indexed::Budget::default();
+        let indexed::Progress::Ready(index) =
+            indexed::Index::open(self, log.repository()?, channel, &mut budget)?
+        else {
+            return Ok(false);
+        };
+        index.advance(&mut budget)
+    }
+
+    // Only the signed mode is visible before joining. Never hydrate group
+    // photos, announcement keys or text for an invitation.
+    pub fn group_recall_policy(
+        &self,
+        channel: ConversationId,
+    ) -> Result<super::RecallPolicy, NodeError> {
+        self.require_live_chat(channel)?;
+        let (invited, can_manage) = {
+            let book = self.channels.lock().expect("channels lock");
+            let state = book
+                .state(&channel)
+                .ok_or_else(|| NodeError::Channel("unknown channel".into()))?;
+            let invited = state.pending_invite() && self.channel_identity_matches_account(state);
+            if !invited && !self.channel_identity_is_current(state)? {
+                return Err(NodeError::Authorization("membership required".into()));
+            }
+            (
+                invited,
+                !invited && self.channel_identity_can_manage(state)?,
+            )
+        };
+        let mut value = super::RecallPolicy {
+            can_manage,
+            ..Default::default()
+        };
+        let log = self.log.lock().expect("log lock");
+        if !log.requires_channel_v5(&channel)? {
+            return Ok(value);
+        }
+        value.loading = true;
+        let mut budget = indexed::Budget::default();
+        if !self.prepare_metadata_projection(log.repository()?, channel, &mut budget)? {
+            return Ok(value);
+        }
+        if !invited {
+            self.selected_metadata_state(channel)?;
+        }
+        let indexed::Progress::Ready(index) =
+            indexed::Index::open(self, log.repository()?, channel, &mut budget)?
+        else {
+            return Ok(value);
+        };
+        if !index.advance(&mut budget)? {
+            return Ok(value);
+        }
+        if let Some((id, enabled)) = index.recall_rule()? {
+            value.revision = Some(id.to_hex());
+            value.enabled = enabled;
+            if !invited {
+                value.changes = index.recall_changes()?;
+            }
+        }
+        index.check_source()?;
+        value.loading = false;
+        Ok(value)
+    }
+
     pub fn channel_metadata(&self, channel: ConversationId) -> Result<ChannelMetadata, NodeError> {
         use indexed::Progress;
+        self.require_live_chat(channel)?;
         #[cfg(test)]
         {
             let hook = self
@@ -286,6 +387,10 @@ impl Node {
         let cover_id = index.publications(Field::Cover, 1)?.first().copied();
         let announcements = index.publications(Field::Announcement, MAX_HISTORY)?;
         let mut value = ChannelMetadata::default();
+        if let Some((id, enabled)) = index.recall_rule()? {
+            value.recall_revision = Some(id.to_hex());
+            value.unlimited_recall = enabled;
+        }
         if let Some(id) = cover_id {
             let publication = match index.load(id, &mut budget)? {
                 Progress::Ready(value) => value,
@@ -359,6 +464,63 @@ impl Node {
         )
         .await
     }
+    pub async fn set_group_recall_mode_if(
+        self: &std::sync::Arc<Self>,
+        channel: ConversationId,
+        enabled: bool,
+        expected: Option<&str>,
+        authorize: impl FnOnce(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
+    ) -> Result<(), NodeError> {
+        let mut recipients = None;
+        super::message_actions::commit_control_if(authorize, || {
+            let _membership = self
+                .channel_membership_commit
+                .lock()
+                .expect("channel membership commit lock");
+            self.require_live_chat(channel)?;
+            if !self.channel_can_manage(channel)? {
+                return Err(NodeError::Authorization(
+                    "only the current owner can change recall policy".into(),
+                ));
+            }
+            let (source, state) = {
+                let log = self.log.lock().expect("log lock");
+                let mut budget = indexed::Budget::default();
+                let indexed::Progress::Ready(index) =
+                    indexed::Index::open(self, log.repository()?, channel, &mut budget)?
+                else {
+                    return Err(NodeError::RequestConflict);
+                };
+                if !index.advance(&mut budget)? {
+                    return Err(NodeError::RequestConflict);
+                }
+                let current = index.recall_rule()?;
+                if current.map(|(id, _)| id.to_hex()).as_deref() != expected
+                    || current.is_some_and(|(_, on)| on) == enabled
+                {
+                    return Err(NodeError::RequestConflict);
+                }
+                let state = self.selected_metadata_state(channel)?;
+                if state.is_dissolved() {
+                    return Err(NodeError::RequestConflict);
+                }
+                index.check_source()?;
+                (index.source, state)
+            };
+            self.append_channel_control_from_source(
+                &source,
+                EventKind::ChannelMetadata,
+                encode(&Control::RecallMode { enabled })?,
+            )?;
+            let _ = self.channel_changes.send(channel);
+            recipients = Some(state.members().to_vec());
+            Ok(())
+        })?;
+        if let Some(members) = recipients {
+            self.distribute_channel(channel, &members).await;
+        }
+        Ok(())
+    }
     async fn set_channel_metadata_if(
         self: &std::sync::Arc<Self>,
         channel: ConversationId,
@@ -374,6 +536,7 @@ impl Node {
                 .channel_membership_commit
                 .lock()
                 .expect("channel membership commit lock");
+            self.require_live_chat(channel)?;
             if !self.channel_can_manage(channel)? {
                 return Err(NodeError::Authorization(
                     "only the active group owner can publish group metadata".into(),

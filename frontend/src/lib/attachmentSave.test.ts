@@ -5,6 +5,7 @@ const m = vi.hoisted(() => ({
   save: vi.fn(),
   open: vi.fn(),
   saveFile: vi.fn(),
+  saveAndOpenVideo: vi.fn(),
   saveFileToDir: vi.fn(),
   remember: vi.fn(),
   savedPath: vi.fn(),
@@ -29,7 +30,11 @@ vi.mock("@/lib/api/messageFavorites", () => ({
   },
 }));
 vi.mock("@/lib/api", () => ({
-  chat: { saveFile: m.saveFile, saveFileToDir: m.saveFileToDir },
+  chat: {
+    saveAndOpenVideo: m.saveAndOpenVideo,
+    saveFile: m.saveFile,
+    saveFileToDir: m.saveFileToDir,
+  },
 }));
 vi.mock("./downloadProjection", () => ({ nativeDownloads: () => m.native }));
 vi.mock("./download", () => ({
@@ -371,4 +376,26 @@ describe("missing exports", () => {
     expect(m.save).not.toHaveBeenCalled();
     expect(report).toHaveBeenCalledOnce();
   });
+});
+
+it("opens only a confirmed video export after rechecking readiness", async () => {
+  const video = {
+    fileConv: "fc",
+    name: "clip.mp4",
+    mime: "video/mp4",
+    media: true,
+  };
+  const lease = { current: () => true };
+  const action = () =>
+    saveAttachment(video, lease, { mode: "as", openVideo: true });
+  m.save.mockResolvedValueOnce(null);
+  expect(await action()).toBeNull();
+  expect(m.saveAndOpenVideo).not.toHaveBeenCalled();
+  m.save.mockResolvedValue("/chosen/clip.mp4");
+  expect(await action()).toBe("/chosen/clip.mp4");
+  expect(m.saveAndOpenVideo).toHaveBeenCalledExactlyOnceWith(
+    "fc",
+    "/chosen/clip.mp4",
+  );
+  expect(m.saveFile).not.toHaveBeenCalled();
 });

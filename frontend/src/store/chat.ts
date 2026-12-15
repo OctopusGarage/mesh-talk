@@ -12,10 +12,11 @@ import type { RosterTicket } from "@/lib/syncInvalidation";
 import { groupOperationObservation } from "./outgoingIntent/groupOperations";
 import { receptionKinds } from "@/lib/api/reception";
 import {
+  scheduleRefreshDeadline,
   startRecoveryRefresh,
   RECOVERY_REFRESH_MS,
 } from "@/lib/recoveryRefresh";
-import { startChatExpiry } from "./chatExpiry";
+import { visibleUntil, startChatExpiry } from "./chatExpiry";
 import {
   reception as receptionApi,
   type HostReception,
@@ -44,7 +45,7 @@ import {
   setPushStateSupport,
   supportsPushState,
 } from "@/lib/syncInvalidation";
-import { readWithDeadline } from "@/lib/readDeadline";
+import { NativeReadUnavailable, readWithDeadline } from "@/lib/readDeadline";
 import { releaseOutgoingMediaPreview } from "./outgoingMediaPreviews";
 import { notifyIncomingFileDismissed } from "@/lib/incomingFileDismissal";
 import { saveAttachment } from "@/lib/attachmentSave";
@@ -54,6 +55,8 @@ import { createChannelRefresh } from "./channelRefresh";
 import { chat } from "@/lib/api/chat";
 import { contactPolicy, favorites as favoritesApi } from "@/lib/api/contacts";
 import { errorMessage } from "@/lib/error";
+import { useSettings } from "./settings";
+import { createMessageAlert } from "@/lib/ringtones";
 import { subscribeNodeEvents } from "@/lib/events";
 import {
   loadPendingUnread,
@@ -151,6 +154,7 @@ export type {
 const INCOMING_FILES_CAP = 300;
 
 export interface IncomingFile {
+  wallClock?: number;
   conversationKey?: string;
   messageId?: string | null;
   protection?: import("@/lib/types").MessageProtection | null;
@@ -258,6 +262,7 @@ function applyVerifiedIdentity(
         (state.deliveryRuntime && state.deliveryRuntime === identity.runtime_id
           ? state.receptionCursor
           : null),
+      installedRuntime: identity.runtime_id ?? null,
       deliveryRuntime: identity.supports_bounded_delivery
         ? (identity.runtime_id ?? null)
         : null,
@@ -465,6 +470,8 @@ export interface ChatState
   /** Native startup ticket; distinct from the frontend run and account identity. */
   startupId: string | null;
   receptionCursor: ReceptionCursor | null;
+  /** Runtime identity exists independently of the bounded receipt protocol. */
+  installedRuntime: string | null;
   deliveryRuntime: string | null;
   rosterRequest: number;
   favoritesRequest: number;
@@ -603,6 +610,7 @@ function emptySessionData() {
     bootRequest: 0,
     startupId: null,
     receptionCursor: null,
+    installedRuntime: null,
     deliveryRuntime: null,
     statusBusy: false,
     groupOperations: {},
@@ -789,7 +797,7 @@ const refreshContactRows = createRosterRefresh({
         identity.account_id !== state.myAccountId ||
         identity.device_id !== state.myId ||
         (identity.runtime_id !== undefined &&
-          identity.runtime_id !== state.deliveryRuntime)
+          identity.runtime_id !== state.installedRuntime)
       )
         return;
       accountObservationFloor = observation;
@@ -816,6 +824,18 @@ function accountRosterProjection(peers: PeerInfo[]): string {
         JSON.stringify([user_id, account_id, name, post_office, online]),
       )
       .sort(),
+  );
+}
+
+function transientIdentityRead(error: unknown) {
+  return (
+    error instanceof NativeReadUnavailable ||
+    (typeof error === "object" &&
+      error !== null &&
+      "kind" in error &&
+      error.kind === "internal" &&
+      "message" in error &&
+      error.message === "runtime admission timed out")
   );
 }
 
@@ -853,22 +873,46 @@ async function refreshRosterSnapshot(
         if (!requestCurrent()) return;
       }
     }
-    let identity;
-    try {
-      identity =
-        observed?.identity ??
-        (await readWithDeadline(() => chat.ownerIdentity(lease.owner!)));
-    } catch {
-      if (get().rosterRequest === request && !hasPending())
-        set({ ready: false });
+    // Only a live session can tolerate a missed observation. Keep the original
+    // native permit charged and allow one fresh read in the same roster lane.
+    const canRecheck = () =>
+      requestCurrent() &&
+      get().ready &&
+      observation >= publishedIdentityObservation;
+    const readIdentity = () =>
+      readWithDeadline(() => chat.ownerIdentity(lease.owner!));
+    let identity = observed?.identity;
+    if (!identity) {
+      try {
+        identity = await readIdentity();
+      } catch (error) {
+        if (!canRecheck()) return;
+        if (!transientIdentityRead(error)) {
+          set({ ready: false });
+          return;
+        }
+        await new Promise<void>((resolve) =>
+          scheduleRefreshDeadline(BOOT_POLL_MS, resolve),
+        );
+        if (!canRecheck()) return;
+        try {
+          identity = await readIdentity();
+        } catch {
+          if (canRecheck()) set({ ready: false });
+          return;
+        }
+      }
+    }
+    if (!requestCurrent() || !get().ready) return;
+    if (identity.owner !== lease.owner) {
+      set({ ready: false });
       return;
     }
-    if (!requestCurrent()) return;
     if (
       identity.device_id !== get().myId ||
       identity.account_id !== get().myAccountId ||
       (identity.runtime_id !== undefined &&
-        identity.runtime_id !== get().deliveryRuntime)
+        identity.runtime_id !== get().installedRuntime)
     ) {
       // Runtime/account replacement can happen without a host logout. Invalidate
       // old in-flight conversation work; the run's owned ticker performs fresh boot.
@@ -1293,13 +1337,10 @@ export const useChat = create<ChatState>((rawSet, get) => ({
         waitForBootHint,
       );
       if (ok && lease.current()) void get().loadFavorites();
-      if (lease.current() && get().bootRequest === bootRequest)
-        set({ bootBusy: false });
-      // Exhausted the boot window without the node coming up — surface it so the UI can
-      // offer a retry instead of sitting on "starting…" forever. (Skip if cancelled by
-      // teardown, so a logout mid-boot doesn't flash a spurious failure.)
-      if (!ok && !cancelled && get().bootRequest === bootRequest)
-        set({ bootFailed: true });
+      // Publish one outcome so the control timer selects the right recovery
+      // interval without observing an idle, still-starting intermediate state.
+      if (!cancelled && lease.current() && get().bootRequest === bootRequest)
+        set({ bootBusy: false, bootFailed: !ok });
     })();
 
     let delivery: ReturnType<
@@ -1512,22 +1553,43 @@ export const useChat = create<ChatState>((rawSet, get) => ({
       void delivery?.wake();
     };
     synchronizeDelivery();
+    const policy = () => useSettings.getState().local;
     const expiry = startChatExpiry({
+      policy,
       get,
       current: lease.current,
       expire: (now) => {
+        const local = policy();
+        const target = get().searchTarget;
+        const context =
+          target && "context" in target
+            ? target.context.filter((row) => visibleUntil(row, local) > now)
+            : null;
         const expiredFiles = get().incomingFiles.filter(
-          (file) => file.expiresAtMs != null && file.expiresAtMs <= now,
+          (file) => visibleUntil(file, local) <= now,
         );
         set((state) => ({
-          ...expireConversationMessages(state, now),
-          ...receptionPatch(state, expireReception(state, now)),
+          ...expireConversationMessages(state, now, local),
+          ...(target &&
+          "context" in target &&
+          context &&
+          context.length !== target.context.length
+            ? { searchTarget: { ...target, context } }
+            : {}),
+          ...receptionPatch(state, expireReception(state, now, local)),
           incomingFiles: expiredFiles.length
             ? state.incomingFiles.filter(
-                (file) => file.expiresAtMs == null || file.expiresAtMs > now,
+                (file) => visibleUntil(file, local) > now,
               )
             : state.incomingFiles,
           expiryNow: now,
+          ...(state.channels.some(
+            (c) => c.temporary && c.temporary.expires_at_ms <= now,
+          ) && {
+            channels: state.channels.filter(
+              (c) => !c.temporary || c.temporary.expires_at_ms > now,
+            ),
+          }),
         }));
         for (const file of expiredFiles)
           notifyIncomingFileDismissed(file.fileConv);
@@ -1541,12 +1603,87 @@ export const useChat = create<ChatState>((rawSet, get) => ({
         lease.current() && get().ready ? get().accounts : [],
       );
     const expire = expiry.refresh;
+    const alert = createMessageAlert();
+    const stopPolicy = useSettings.subscribe((current, old) => {
+      if (
+        current.owner !== old.owner ||
+        current.local.tone !== old.local.tone ||
+        !current.local.sound ||
+        !current.notificationsEnabled
+      )
+        alert.stop();
+      if (
+        current.local.windowMs !== old.local.windowMs ||
+        current.local.hiddenThrough !== old.local.hiddenThrough
+      )
+        expiry.refresh();
+    });
     const stopExpiryObservation = useChat.subscribe((state, previous) => {
+      if (state.channels !== previous.channels && lease.current()) {
+        const temporary = previous.channels.filter((c) => c.temporary);
+        if (temporary.length) {
+          const activeIds = new Set(
+            state.channels.filter((c) => !c.dissolved).map((c) => c.channel_id),
+          );
+          for (const { channel_id: id } of temporary) {
+            if (activeIds.has(id)) continue;
+            const key = "channel:" + id;
+            if (lease.owner)
+              useDrafts.getState().discard(lease.owner, lease.generation, key);
+            rawSet((current) => ({
+              ...deletedChatState(current, key),
+              channels: current.channels.some((c) => c.channel_id === id)
+                ? current.channels.filter((c) => c.channel_id !== id)
+                : current.channels,
+              incomingFiles: current.incomingFiles.filter(
+                (f) => f.conversationKey !== key,
+              ),
+              ...(current.active &&
+                convKey(current.active) === key && {
+                  active: null,
+                  members: [],
+                  channelOwner: "",
+                  searchTarget: null,
+                  historyError: null,
+                  activeRequest: current.activeRequest + 1,
+                  loading: false,
+                }),
+            }));
+          }
+        }
+        expiry.schedule();
+      }
       if (
         state.accounts !== previous.accounts ||
         state.ready !== previous.ready
       )
         observeContactDeadline();
+      if (
+        state.messages !== previous.messages &&
+        state.active?.kind === "channel"
+      ) {
+        const channel = state.channels.find(
+          (c) => c.channel_id === state.active?.id,
+        );
+        const info = channel?.temporary;
+        if (channel && info?.idle_ms) {
+          const key = convKey(state.active);
+          if (state.messages[key] !== previous.messages[key]) {
+            const rows = state.messages[key];
+            const latest = rows?.[rows.length - 1];
+            if (
+              latest?.id &&
+              !latest.pending &&
+              !latest.failed &&
+              !latest.call &&
+              !latest.announcement &&
+              latest.wallClock + info.idle_ms > info.expires_at_ms &&
+              info.expires_at_ms !== info.hard_deadline_ms
+            )
+              void state.refreshChannels(channel.channel_id);
+          }
+        }
+      }
       if (
         state.messages !== previous.messages ||
         state.intents !== previous.intents ||
@@ -1559,11 +1696,24 @@ export const useChat = create<ChatState>((rawSet, get) => ({
       }
     });
     observeContactDeadline();
+    let lastRecoveryHint = -Infinity;
+    const hintRecovery = () => {
+      if (
+        !lease.current() ||
+        get().ready ||
+        get().bootBusy ||
+        performance.now() - lastRecoveryHint < BOOT_RECOVERY_INTERVAL_MS
+      )
+        return;
+      lastRecoveryHint = performance.now();
+      get().retryBoot(get().bootFailed);
+    };
     const resumeReception = () => {
       if (
         typeof document === "undefined" ||
         document.visibilityState !== "hidden"
       ) {
+        hintRecovery();
         wakeReception();
         if (lease.current() && get().ready)
           void refreshGroupOperationIntents(rawSet, get);
@@ -1618,15 +1768,21 @@ export const useChat = create<ChatState>((rawSet, get) => ({
     );
     const controlObservation = groupOperationObservation(rawSet, get);
     let controlTimer: ReturnType<typeof setTimeout> | undefined;
+    let bootTimerArmed = false;
     const scheduleControl = () => {
+      // Group demand may change continuously while the node is down.
+      if (bootTimerArmed && !get().ready && !get().bootBusy) return;
+      bootTimerArmed = false;
       if (controlTimer !== undefined) clearTimeout(controlTimer);
       controlTimer = undefined;
       if (cancelled || !lease.current()) return;
       const state = get();
       if (!state.ready && state.bootBusy) return;
+      bootTimerArmed = !state.ready;
       controlTimer = setTimeout(
         () => {
           controlTimer = undefined;
+          bootTimerArmed = false;
           if (cancelled || !lease.current()) return;
           if (get().ready)
             void refreshGroupOperationIntents(rawSet, get, false);
@@ -1682,7 +1838,7 @@ export const useChat = create<ChatState>((rawSet, get) => ({
                   value.identity.device_id !== get().myId ||
                   value.identity.account_id !== get().myAccountId ||
                   (value.identity.runtime_id !== undefined &&
-                    value.identity.runtime_id !== get().deliveryRuntime)
+                    value.identity.runtime_id !== get().installedRuntime)
                 )
                   throw new Error("Roster source identity changed");
                 return value;
@@ -1716,6 +1872,16 @@ export const useChat = create<ChatState>((rawSet, get) => ({
       );
     };
     const unlisten = subscribeNodeEvents({
+      onMessageAlert: () => {
+        const { local, owner, notificationsEnabled } = useSettings.getState();
+        if (
+          lease.current() &&
+          owner === lease.owner &&
+          notificationsEnabled !== false &&
+          local.sound
+        )
+          alert.play(local.tone);
+      },
       onReceptionWake: (scope) => {
         // Runtime installation emits this wake. It can accelerate a fresh
         // identity read, and only that read can confirm the current runtime.
@@ -1728,6 +1894,7 @@ export const useChat = create<ChatState>((rawSet, get) => ({
           if (wakeBoot) wakeBoot();
           else pendingBootHint = true;
         }
+        if (scope.owner === lease.owner) hintRecovery();
         if (matchesRuntime(scope)) wakeReception();
       },
       onRosterChanged: (scope) => {
@@ -1846,6 +2013,7 @@ export const useChat = create<ChatState>((rawSet, get) => ({
       if (controlTimer !== undefined) clearTimeout(controlTimer);
       stopExpiryObservation();
       contactExpiry.stop();
+      stopPolicy();
       expiry.stop();
       if (typeof window !== "undefined") {
         window.removeEventListener("focus", expire);
@@ -1855,6 +2023,7 @@ export const useChat = create<ChatState>((rawSet, get) => ({
         document.removeEventListener?.("visibilitychange", expire);
         document.removeEventListener?.("visibilitychange", resumeReception);
       }
+      alert.stop();
       unlisten();
       if (get().runEpoch === lease.run) {
         resetOutgoingMediaPreviews();
@@ -2750,6 +2919,7 @@ function get_handleDm(set: Set, get: Get, e: DmReceivedEvent) {
         state,
         receiveIdentity(state, key, {
           event_id: messageId,
+          authored_at: e.authored_at,
           received_via: e.received_via,
           arrival_kind: "live",
           own_device: accountId === state.myAccountId || e.from === state.myId,
@@ -2767,7 +2937,10 @@ function get_handleChannel(set: Set, get: Get, e: ChannelMessageEvent) {
   const state = get();
   if (
     state.ready &&
-    !state.channels.some((channel) => channel.channel_id === e.channel_id) &&
+    !state.channels.some(
+      (channel) =>
+        channel.channel_id === e.channel_id && !channel.temporary?.idle_ms,
+    ) &&
     !state.personalConversationStates[`channel:${e.channel_id}`]?.hidden
   )
     void state.refreshChannels(e.channel_id);
@@ -2812,6 +2985,12 @@ function get_handleChannel(set: Set, get: Get, e: ChannelMessageEvent) {
 }
 
 function get_handleFile(set: Set, get: Get, e: FileReceivedEvent) {
+  if (
+    e.is_channel &&
+    !e.reception_only &&
+    get().channels.some((c) => c.channel_id === e.conv && c.temporary?.idle_ms)
+  )
+    void get().refreshChannels(e.conv);
   const peer = get().peers.find((p) => p.user_id === e.from);
   const own =
     e.own_device ||
@@ -2858,6 +3037,7 @@ function get_handleFile(set: Set, get: Get, e: FileReceivedEvent) {
           fromName: peer?.name || e.from,
           conversationKey: key ?? undefined,
           messageId: e.event_id,
+          wallClock: e.authored_at,
           expiresAtMs: e.expires_at_ms,
           name: e.name,
           size: e.size,

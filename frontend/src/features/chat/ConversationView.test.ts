@@ -2,6 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, expect, it, vi } from "vitest";
 import i18n from "@/lib/i18n";
+import { useSettings } from "@/store/settings";
 import { useDrafts } from "@/store/drafts";
 import type { ChannelMemberInfo, PeerInfo } from "@/lib/types";
 
@@ -49,6 +50,20 @@ const { chatState, policyState } = vi.hoisted(() => ({
   },
 }));
 
+vi.mock("@/store/settings", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/store/settings")>();
+  return {
+    ...actual,
+    useSettings: Object.assign(
+      (
+        selector: (
+          state: ReturnType<typeof actual.useSettings.getState>,
+        ) => unknown,
+      ) => selector(actual.useSettings.getState()),
+      actual.useSettings,
+    ),
+  };
+});
 vi.mock("@/store/drafts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/store/drafts")>();
   return {
@@ -88,9 +103,6 @@ vi.mock("@/store/contactPolicy", () => ({
 vi.mock("@/lib/motion", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/motion")>()),
   useMotionOK: () => false,
-}));
-vi.mock("@/lib/platform", () => ({
-  needsCustomWindowControls: () => false,
 }));
 vi.mock("./DiagnosticsDialog", () => ({
   DiagnosticsDialog: () => null,
@@ -243,6 +255,7 @@ it("starts group voice with direct or office-reachable accepted member devices",
 });
 
 beforeEach(async () => {
+  useSettings.setState({ preferenceState: "loaded" });
   useDrafts.setState({
     owner: null,
     generation: 0,
@@ -322,6 +335,18 @@ it("replaces the unlock spinner with recovery when startup fails", () => {
   expect(html).toContain(i18n.t("diagnostics.revealLogs"));
   expect(html).not.toContain(i18n.t("conversation.unlockingTitle"));
 });
+
+it.each(["loading", "failed"] as const)(
+  "guards sending while saved expiry preferences are %s",
+  (preferenceState) => {
+    chatState.active = { kind: "account", id: "alice", name: "Alice" };
+    useSettings.setState({ preferenceState });
+    const html = renderToStaticMarkup(createElement(ConversationView));
+    expect(html).not.toContain("<textarea");
+    if (preferenceState === "failed")
+      expect(html).toContain(i18n.t("common.retry"));
+  },
+);
 
 it.each(["owner", "member"] as const)(
   "renders the real composer for a shared account %s while its signer is unavailable",

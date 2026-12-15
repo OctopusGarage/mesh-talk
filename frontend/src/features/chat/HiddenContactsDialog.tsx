@@ -1,4 +1,10 @@
-import { useMemo, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useMemo,
+  useState,
+} from "react";
 import { EyeOff, Search, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
@@ -120,6 +126,48 @@ export function HideContactDialog({
   );
 }
 
+type ContactAction = { kind: "hide" | "delete"; account: string; name: string };
+const RequestContactAction = createContext<
+  ((action: ContactAction) => void) | null
+>(null);
+
+/** Presence changes can move or unmount the row while its confirmation is open. */
+export function SidebarContactDialogs({
+  scope,
+  children,
+}: {
+  scope: string;
+  children: React.ReactNode;
+}) {
+  const [pending, setPending] = useState<
+    (ContactAction & { scope: string }) | null
+  >(null);
+  const request = useCallback(
+    (action: ContactAction) => setPending({ ...action, scope }),
+    [scope],
+  );
+  const action = pending?.scope === scope ? pending : null;
+  const close = () => setPending(null);
+  return (
+    <RequestContactAction.Provider value={request}>
+      {children}
+      {action?.kind === "delete" && (
+        <DeleteContactDialog
+          account={action.account}
+          name={action.name}
+          onClose={close}
+        />
+      )}
+      {action?.kind === "hide" && (
+        <HideContactDialog
+          contact={{ account_id: action.account, name: action.name }}
+          onClose={close}
+        />
+      )}
+    </RequestContactAction.Provider>
+  );
+}
+
 /** Adds a shortcut without changing the narrow sidebar's row layout. Settings is the discoverable keyboard path. */
 export function ContactContextMenu({
   account,
@@ -135,55 +183,41 @@ export function ContactContextMenu({
   children: React.ReactNode;
 }) {
   const { t } = useTranslation();
-  const [confirm, setConfirm] = useState(false);
-  const [deleteConfirm, setDeleteConfirm] = useState(false);
+  const request = useContext(RequestContactAction);
   const ready = useChat((s) => s.ready);
   const loaded = useContactPolicy((s) => s.loaded);
   const myAccountId = useChat((s) => s.myAccountId);
   return (
-    <>
-      <ContextMenu onOpenChange={onOpenChange}>
-        <ContextMenuTrigger asChild data-context-menu>
-          {children}
-        </ContextMenuTrigger>
-        <ContextMenuContent>
-          {actions}
+    <ContextMenu onOpenChange={onOpenChange}>
+      <ContextMenuTrigger asChild data-context-menu>
+        {children}
+      </ContextMenuTrigger>
+      <ContextMenuContent>
+        {actions}
+        <ContextMenuItem
+          data-testid={`hide-contact-menu-${account}`}
+          disabled={!loaded || account === myAccountId}
+          onSelect={() => {
+            useContactPolicy.getState().clearSaveError();
+            request?.({ kind: "hide", account, name });
+          }}
+        >
+          <EyeOff className="mr-2 h-4 w-4" />
+          {t("contactVisibility.hide")}
+        </ContextMenuItem>
+        {account !== myAccountId && (
           <ContextMenuItem
-            data-testid={`hide-contact-menu-${account}`}
-            disabled={!loaded || account === myAccountId}
-            onSelect={() => {
-              useContactPolicy.getState().clearSaveError();
-              setConfirm(true);
-            }}
+            data-testid={`delete-contact-menu-${account}`}
+            disabled={!ready || !loaded}
+            className="text-destructive focus:text-destructive"
+            onSelect={() => request?.({ kind: "delete", account, name })}
           >
-            <EyeOff className="mr-2 h-4 w-4" />
-            {t("contactVisibility.hide")}
+            <Trash2 className="mr-2 h-4 w-4" />
+            {t("contactDeletion.delete")}
           </ContextMenuItem>
-          {account !== myAccountId && (
-            <ContextMenuItem
-              data-testid={`delete-contact-menu-${account}`}
-              disabled={!ready || !loaded}
-              className="text-destructive focus:text-destructive"
-              onSelect={() => setDeleteConfirm(true)}
-            >
-              <Trash2 className="mr-2 h-4 w-4" />
-              {t("contactDeletion.delete")}
-            </ContextMenuItem>
-          )}
-        </ContextMenuContent>
-      </ContextMenu>
-      {deleteConfirm && (
-        <DeleteContactDialog
-          account={account}
-          name={name}
-          onClose={() => setDeleteConfirm(false)}
-        />
-      )}
-      <HideContactDialog
-        contact={confirm ? { account_id: account, name } : null}
-        onClose={() => setConfirm(false)}
-      />
-    </>
+        )}
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }
 

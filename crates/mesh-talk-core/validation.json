@@ -30,6 +30,85 @@
       }
     },
     {
+      "id": "core-temporary-chats",
+      "paths": [
+        "crates/mesh-talk-core/src/channel/model.rs",
+        "crates/mesh-talk-core/src/node/temporary.rs",
+        "crates/mesh-talk-core/src/node/channel/checkpoint/replay.rs",
+        "crates/mesh-talk-core/src/node/account_group/tests.rs",
+        "crates/mesh-talk-core/src/node/expiry_policy.rs",
+        "crates/mesh-talk-core/src/node/queries.rs",
+        "crates/mesh-talk-core/src/node/lifecycle.rs",
+        "crates/mesh-talk-core/src/node/host_reception.rs",
+        "crates/mesh-talk-core/src/node/transcript_repository/mod.rs",
+        "crates/mesh-talk-core/src/node/channels.rs",
+        "crates/mesh-talk-core/src/node/account_group/operations/execution.rs",
+        "crates/mesh-talk-core/src/node/channel/projection.rs",
+        "crates/mesh-talk-core/src/node/outgoing_message.rs",
+        "crates/mesh-talk-core/src/node/files/channel_receive.rs",
+        "crates/mesh-talk-core/src/node/search.rs"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk-core",
+          "filters": [
+            "temporary_chat_",
+            "new_group_invites_one_account_and_starts_with_account_owner_authority",
+            "delete_clear_and_prune_erase_local_history"
+          ]
+        }
+      ],
+      "capability": {
+        "summary": "Create temporary account groups with a fixed policy and shared owner closure.",
+        "guide": "docs/help/topics/channels.md#temporary-chats",
+        "invariants": [
+          {
+            "name": "Inactivity follows authored messages. Fixed deadlines and owner closure cannot be extended by replay. Expired chats are hidden before cleanup.",
+            "reference": "docs/help/topics/channels.md#temporary-chats"
+          }
+        ]
+      },
+      "escalation": [
+        "Verify native account invitation, offline catch-up, file access, early closure and the creation dialog on supported clients."
+      ]
+    },
+    {
+      "id": "core-nearby-posts",
+      "paths": [
+        "crates/mesh-talk-core/src/node/forum.rs",
+        "crates/mesh-talk-core/src/node/forum/",
+        "crates/mesh-talk-core/src/node/forum_local.rs",
+        "crates/mesh-talk-core/src/node/forum_store.rs",
+        "crates/mesh-talk-core/src/node/forum_store/",
+        "crates/mesh-talk-core/src/node/forum_catalog.rs",
+        "crates/mesh-talk-core/src/node/forum_saved_sync.rs",
+        "crates/mesh-talk-core/src/node/account_sync/forum.rs"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk-core",
+          "filters": [
+            "node::forum::tests::",
+            "node::forum_store::tests::",
+            "node::account_sync::forum::tests::"
+          ]
+        }
+      ],
+      "capability": {
+        "summary": "Publish account-owned posts and preserve verified offline revisions across permitted networks.",
+        "guide": "docs/communication-channels.md#nearby-posts",
+        "invariants": [
+          {
+            "name": "Only a currently eligible direct author session serves originals; stale revisions and reader copies cannot become new publications.",
+            "reference": "docs/communication-channels.md#nearby-posts"
+          }
+        ]
+      },
+      "escalation": [
+        "Exercise two physical LAN devices and a routed-only peer, then pause sharing, move networks and verify cached reads after restart."
+      ]
+    },
+    {
       "id": "core-drive",
       "paths": [
         "crates/mesh-talk-core/src/node/drive/",
@@ -39,16 +118,17 @@
       "rust": [
         {
           "package": "mesh-talk-core",
-          "filters": [
-            "node::drive::",
-            "postoffice::drive::"
-          ]
+          "filters": ["node::drive::", "postoffice::drive::"]
         }
       ],
       "capability": {
         "summary": "Store private files and serve selected direct shares and office publications.",
         "guide": "docs/mesh-drive.md",
         "invariants": [
+          {
+            "name": "Public file reads require a live discovery-eligible connection matching the stored scope. Revoking access invalidates stale downloads.",
+            "reference": "docs/mesh-drive.md#sharing"
+          },
           {
             "name": "A link never lists the file. Its digest, account scope, expiry, single-use claim and revocation gate access before plaintext release.",
             "reference": "docs/mesh-drive.md#temporary-links"
@@ -104,9 +184,7 @@
       "rust": [
         {
           "package": "mesh-talk-core",
-          "filters": [
-            "peer_mailbox"
-          ]
+          "filters": ["peer_mailbox"]
         }
       ],
       "capability": {
@@ -198,7 +276,10 @@
       "rust": [
         {
           "package": "mesh-talk-core",
-          "filters": ["request_ledger_", "outgoing_request_retries_are_durable_and_conflicts_are_rejected"]
+          "filters": [
+            "request_ledger_",
+            "outgoing_request_retries_are_durable_and_conflicts_are_rejected"
+          ]
         }
       ],
       "consumers": ["integration-service"],
@@ -223,7 +304,9 @@
       "rust": [
         {
           "package": "mesh-talk-core",
-          "filters": ["replay_across_reopen_preserves_exactly_one_copy_per_event"]
+          "filters": [
+            "replay_across_reopen_preserves_exactly_one_copy_per_event"
+          ]
         }
       ]
     },
@@ -244,7 +327,9 @@
           ]
         }
       ],
-      "escalation": ["Run scripts/channel-compat-rehearsal.sh for real pre-replica CLI compatibility evidence."]
+      "escalation": [
+        "Run scripts/channel-compat-rehearsal.sh for real pre-replica CLI compatibility evidence."
+      ]
     },
     {
       "id": "core-automatic-file-export",
@@ -357,6 +442,8 @@
       "id": "core-publication-admission",
       "paths": [
         "crates/mesh-talk-core/src/node/channels.rs",
+        "crates/mesh-talk-core/src/node/recall/policy.rs",
+        "crates/mesh-talk-core/src/node/recall/policy/tests.rs",
         "crates/mesh-talk-core/src/node/group_metadata.rs",
         "crates/mesh-talk-core/src/node/group_metadata_tests.rs",
         "crates/mesh-talk-core/src/node/profile_io.rs",
@@ -367,6 +454,10 @@
         {
           "package": "mesh-talk-core",
           "filters": [
+            "node::recall::policy::tests::",
+            "recall_mode_binds_only_messages_between_signed_owner_changes",
+            "direct_group_recall_must_respect_expiry_even_with_owner_grant",
+            "search_context_rejects_recall_and_expiry_and_scrubs_neighbor_recalled_text",
             "profile_publication_requires_host_commit",
             "skipped_group_commit_rejects_creation_and_rename",
             "signed_channel_replica_preference_survives_restart_and_ignores_outsiders",
@@ -430,15 +521,11 @@
     },
     {
       "id": "core-account-security",
-      "paths": [
-        "crates/mesh-talk-core/src/identity/account_security.rs"
-      ],
+      "paths": ["crates/mesh-talk-core/src/identity/account_security.rs"],
       "rust": [
         {
           "package": "mesh-talk-core",
-          "filters": [
-            "identity::account_security::"
-          ]
+          "filters": ["identity::account_security::"]
         }
       ]
     },
@@ -1008,7 +1095,10 @@
       "rust": [
         {
           "package": "mesh-talk-core",
-          "filters": ["node::privacy::tests::", "personal_admission_rejects_direct_and_relay_ingress_by_author_account"]
+          "filters": [
+            "node::privacy::tests::",
+            "personal_admission_rejects_direct_and_relay_ingress_by_author_account"
+          ]
         }
       ],
       "capability": {
@@ -1868,7 +1958,10 @@
       "id": "core-discovery",
       "paths": ["crates/mesh-talk-core/src/discovery/"],
       "rust": [
-        { "package": "mesh-talk-protocol", "filters": ["discovery::"] },
+        {
+          "package": "mesh-talk-protocol",
+          "filters": ["discovery::"]
+        },
         {
           "package": "mesh-talk-core",
           "filters": [
@@ -1918,11 +2011,12 @@
     },
     {
       "id": "core-eventlog",
-      "paths": [
-        "crates/mesh-talk-core/src/eventlog/"
-      ],
+      "paths": ["crates/mesh-talk-core/src/eventlog/"],
       "rust": [
-        { "package": "mesh-talk-protocol", "filters": ["legacy_event::"] },
+        {
+          "package": "mesh-talk-protocol",
+          "filters": ["legacy_event::"]
+        },
         {
           "package": "mesh-talk-core",
           "filters": [
@@ -2021,8 +2115,8 @@
     {
       "id": "core-file",
       "paths": [
-      "crates/mesh-talk-core/src/file/",
-      "crates/mesh-talk-core/README.md"
+        "crates/mesh-talk-core/src/file/",
+        "crates/mesh-talk-core/README.md"
       ],
       "rust": [
         {
@@ -2043,7 +2137,10 @@
         "crates/mesh-talk-core/src/node/account_sync.rs"
       ],
       "rust": [
-        { "package": "mesh-talk-protocol", "filters": ["account::", "device::"] },
+        {
+          "package": "mesh-talk-protocol",
+          "filters": ["account::", "device::"]
+        },
         {
           "package": "mesh-talk-core",
           "filters": [
@@ -2100,7 +2197,10 @@
         "crates/mesh-talk-core/tests/indexed_relay_cli.rs"
       ],
       "rust": [
-        { "package": "mesh-talk-protocol", "filters": ["mailbox::"] },
+        {
+          "package": "mesh-talk-protocol",
+          "filters": ["mailbox::"]
+        },
         {
           "package": "mesh-talk-core",
           "filters": [
@@ -2182,7 +2282,7 @@
             "reference": "docs/post-office-federation.md#indexed-relay-runtime-and-resource-bounds"
           },
           {
-            "name": "One subscribed-before-inspection supervisor paces retention, digest and cleanup slices despite self wakes; idle performs no historical scan or policy write, faulted storage stops admission, and cooperative shutdown joins sessions, discovery and gateway proxies before lease release. Archive-only deferred failures retain original causes and independent 100 ms\u20135 s retry eligibility without blocking publication staging or other work classes; repeated identical diagnostics do not write again, constructor best-effort is limited to explicit deferral, and provenance/authoritative failures remain errors.",
+            "name": "One subscribed-before-inspection supervisor paces retention, digest and cleanup slices despite self wakes; idle performs no historical scan or policy write, faulted storage stops admission, and cooperative shutdown joins sessions, discovery and gateway proxies before lease release. Archive-only deferred failures retain original causes and independent 100 ms–5 s retry eligibility without blocking publication staging or other work classes; repeated identical diagnostics do not write again, constructor best-effort is limited to explicit deferral, and provenance/authoritative failures remain errors.",
             "reference": "docs/post-office-federation.md#indexed-relay-runtime-and-resource-bounds"
           },
           {
@@ -2209,7 +2309,10 @@
       "rust": [
         {
           "package": "mesh-talk-core",
-          "filters": ["ratchet::", "dm_messages_are_forward_secret_over_the_ratchet"]
+          "filters": [
+            "ratchet::",
+            "dm_messages_are_forward_secret_over_the_ratchet"
+          ]
         }
       ],
       "escalation": [
@@ -2329,9 +2432,7 @@
           }
         ]
       },
-      "paths": [
-        "crates/mesh-talk-core/src/storage/"
-      ],
+      "paths": ["crates/mesh-talk-core/src/storage/"],
       "rust": [
         {
           "package": "mesh-talk-core",
@@ -2357,9 +2458,7 @@
     },
     {
       "id": "core-transport",
-      "paths": [
-        "crates/mesh-talk-core/src/transport/"
-      ],
+      "paths": ["crates/mesh-talk-core/src/transport/"],
       "rust": [
         {
           "package": "mesh-talk-core",
@@ -3041,7 +3140,10 @@
       "rust": [
         {
           "package": "mesh-talk-core",
-          "filters": ["node::account_documents::"]
+          "filters": [
+            "node::account_documents::",
+            "recovery_confirms_only_still_open_accepted_requests"
+          ]
         }
       ],
       "consumers": ["desktop-private-device-hostnames"],
@@ -3234,7 +3336,10 @@
         "crates/mesh-talk-core/src/node/channel/checkpoint/work.rs"
       ],
       "rust": [
-        { "package": "mesh-talk-protocol", "filters": ["legacy_event::"] },
+        {
+          "package": "mesh-talk-protocol",
+          "filters": ["legacy_event::"]
+        },
         {
           "package": "mesh-talk-core",
           "filters": [
@@ -3255,6 +3360,10 @@
         "summary": "Publish owner-authorized encrypted shared group photos and current announcements while preserving private photo overrides and independent field revisions.",
         "guide": "docs/help/topics/channels.md",
         "invariants": [
+          {
+            "name": "Only the owner changes group recall. A matching signed grant on the original message survives a later stop without upgrading earlier messages.",
+            "reference": "docs/help/topics/delivery.md#unlimited-recall"
+          },
           {
             "name": "Only the current accepted owner account publishes; former-owner forks cannot replace transferred metadata. Current field keys reach accepted new members through retained holders independently of pre-join message history, without sharing sender chains.",
             "reference": "docs/help/topics/channels.md"
@@ -3736,6 +3845,8 @@
             "node::account_file_repository::tests::",
             "runtime_metadata_",
             "receive_retry_reuses_complete_ids_until_queue_evidence_changes",
+            "delete_clear_and_prune_erase_local_history",
+            "demand_pages_preserve_logical_identity_and_independent_autosave_ack",
             "rank_header_reuse_rechecks_finite_cutoff_and_current_order",
             "published_generation_observes_committed_source_and_retirement",
             "published_stub_checks_current_file_type_length_and_bytes",
@@ -3775,6 +3886,10 @@
         "summary": "Serve production participant history, recall, archive, and exact deletion state from profile-owned indexed stores with bounded metadata discovery and selected-body reads.",
         "guide": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets",
         "invariants": [
+          {
+            "name": "Local retention filters selection before body reads and drops expired reception content without blocking cursor progress.",
+            "reference": "docs/settings.md#retention-and-backup"
+          },
           {
             "name": "Full history generation commits candidate metadata in bounded header pages while preserving lifecycle checks and refusing unfinished rank ranges. Reopening unchanged history reuses the ready ranks without another write commit.",
             "reference": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets"
@@ -3917,7 +4032,7 @@
         "guide": "docs/testing-feedback-loop.md#ci-ownership-and-browser-sharding",
         "invariants": [
           {
-            "name": "Encrypted media resumes from an authorized original prefix, verifies automatic image headers before batching and avoids a second media copy for oversized file cards.",
+            "name": "Encrypted media resumes from an authorized original prefix, verifies automatic image headers before batching and preserves verified chat media independently of exports and attachment retention.",
             "reference": "docs/attachment-transfer.md#chat-images-and-video"
           },
           {
@@ -4057,6 +4172,11 @@
             "displaced_file_dispatch_preserves_only_a_current_relay_and_source_prefix",
             "node::session::mailbox_watch::",
             "node::serving::mailbox_watch::",
+            "mailbox_discovery_keeps_current_groups_when_another_projection_is_stale",
+            "short_receive_keeps_one_ordinary_turn_ahead_under_tcp_pressure",
+            "inline_image_pull_uses_receive_capacity_while_ordinary_dials_are_queued",
+            "receive_admission_cancellation_and_timeout_release_both_queues",
+            "bounded_relay_batches_eventually_visit_a_healthy_tail_after_four_failures",
             "node::serving::post_office_drain_schedule_tests::",
             "profile_publisher_",
             "profile_republish_actual_relay_scope_preserves_heartbeats_and_admits_recovery",
@@ -4157,6 +4277,11 @@
     {
       "id": "core-inline-media-preview",
       "paths": [
+        "crates/mesh-talk-core/src/node/attachment_consent.rs",
+        "crates/mesh-talk-core/src/node/attachment_consent/indexed.rs",
+        "crates/mesh-talk-core/src/node/file_consent.rs",
+        "crates/mesh-talk-core/src/node/media_store.rs",
+        "crates/mesh-talk-core/src/node/privacy_sync.rs",
         "crates/mesh-talk-core/src/node/files.rs",
         "crates/mesh-talk-core/src/node/files/image_frame.rs",
         "crates/mesh-talk-core/src/file/manifest.rs"
@@ -4165,6 +4290,15 @@
         {
           "package": "mesh-talk-core",
           "filters": [
+            "encrypted_media_windows_keep_first_image_admission_and_consent",
+            "encrypted_media_storage_boundaries",
+            "camera_media_",
+            "failed_media_persistence_remains_pending_until_storage_recovers",
+            "encrypted_media_oversized_group_offer_reuses_history_copy",
+            "progressive_reads_are_ephemeral_bound_and_revocable",
+            "indexed_attachment_policy_preserves_accounts_and_stale_generations",
+            "attachment_offer_waits_for_exact_recipient_approval",
+            "encrypted_media_resumes_verified_export_over_loopback",
             "media_lands_in_durable_store_survives_prune_and_restart",
             "two_nodes_transfer_a_file_in_a_channel",
             "node::files::image_frame::tests::",
@@ -4178,6 +4312,10 @@
         "summary": "Derive bounded ordinary static thumbnails without changing stored originals or receive authority.",
         "guide": "docs/module-boundaries.md#inline-media-presentation",
         "invariants": [
+          {
+            "name": "Bounded encrypted chat video respects contact and exact decisions and validates the first decrypted container header. File selection keeps file consent.",
+            "reference": "docs/attachment-transfer.md#chat-images-and-video"
+          },
           {
             "name": "Ordinary static previews are bounded derived images with current consent, expiry and immutable-source rechecks; originals and protected reveals retain independent access paths.",
             "reference": "docs/module-boundaries.md#inline-media-presentation"

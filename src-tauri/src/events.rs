@@ -272,6 +272,9 @@ fn notify_if_unfocused<R: Runtime>(
 
     if let Err(e) = crate::notifications::send(app_handle, &title, &body) {
         log::warn!("Failed to show notification: {e}");
+    } else if !focused && settings.message_sound {
+        // Reuse the existing mute, mention and catch-up policy. No message content crosses here.
+        let _ = app_handle.emit_to("main", "message-alert", ());
     }
 }
 
@@ -387,6 +390,7 @@ pub fn emit_call_signal<R: Runtime>(
 
 #[derive(serde::Serialize, Clone)]
 pub struct DmReceivedEvent {
+    pub authored_at: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub received_via: Option<mesh_talk_core::node::ReceivedVia>,
     pub protection: Option<mesh_talk_core::node::MessageProtection>,
@@ -522,6 +526,7 @@ pub struct FileReceivedEvent {
 
 pub(crate) fn dm_event(dm: mesh_talk_core::node::ReceivedDm) -> DmReceivedEvent {
     DmReceivedEvent {
+        authored_at: dm.authored_at,
         received_via: dm.received_via,
         protection: dm.protection,
         message_id: dm.message_id.map(|id| id.to_hex()),
@@ -1181,6 +1186,7 @@ mod notification_policy_tests {
             emit_dm_received(
                 app.handle(),
                 ReceivedDm {
+                    authored_at: 1,
                     received_via: None,
                     message_id: identity,
                     protection: None,
@@ -1270,6 +1276,7 @@ mod notification_policy_tests {
             (Some(ReceivedVia::LinkedDevice), Some("linked_device")),
         ] {
             let event = dm_event(ReceivedDm {
+                authored_at: 1,
                 received_via: source,
                 message_id: None,
                 from_account: None,
@@ -1303,6 +1310,7 @@ mod notification_policy_tests {
         emit_dm_received(
             app.handle(),
             mesh_talk_core::node::ReceivedDm {
+                authored_at: 1,
                 received_via: None,
                 message_id: Some(mesh_talk_core::eventlog::EventId::new([3; 32])),
                 from_account: None,

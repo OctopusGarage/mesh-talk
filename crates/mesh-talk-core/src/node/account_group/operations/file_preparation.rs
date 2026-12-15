@@ -555,17 +555,27 @@ impl Node {
                     .group_operations
                     .lock()
                     .expect("group operation journal mutex");
-                // A pre-upgrade operation can already bind the oversized Media
-                // kind. Only replay it if every original input still matches.
+                // Earlier versions downgraded oversized photos to files. Preserve
+                // that digest only for an existing operation with identical inputs.
                 let mut logical_payload = logical_payload.clone();
                 let mut logical_digest = logical_digest;
-                if requested_kind != kind {
+                let legacy_photo = requested_kind == FileKind::Media
+                    && kind == FileKind::Media
+                    && transfer_mode.is_encrypted()
+                    && logical_payload.logical.protection.is_none()
+                    && size > crate::node::media_store::INLINE_IMAGE_LIMIT
+                    && logical_payload.logical.mime.starts_with("image/");
+                if requested_kind != kind || legacy_photo {
                     let prior = journal
                         .file_preparation(id)
                         .and_then(|p| p.descriptor.as_ref().map(|d| d.logical_digest))
                         .or_else(|| journal.entries.get(&id).map(|e| e.reference.digest));
                     if prior.is_some_and(|digest| digest != logical_digest) {
-                        logical_payload.logical.kind = requested_kind;
+                        logical_payload.logical.kind = if legacy_photo {
+                            FileKind::File
+                        } else {
+                            requested_kind
+                        };
                         logical_digest = digest_for(&logical_payload)?;
                     }
                 }
@@ -1837,7 +1847,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn encrypted_media_oversized_group_offer_retries_without_media_copy() {
+    async fn encrypted_media_oversized_group_offer_reuses_history_copy() {
         let (dir, node, account, group, _, _, _) = fixture();
         let path = dir.path().join("large.png");
         std::fs::File::create(&path)
@@ -1862,8 +1872,8 @@ mod tests {
         let manifest =
             crate::node::files::validated_manifest(&payload.descriptor.as_ref().unwrap().manifest)
                 .unwrap();
-        assert_eq!(manifest.kind(), Some(FileKind::File));
-        assert!(!node.has_media(manifest.file_conv()));
+        assert_eq!(manifest.kind(), Some(FileKind::Media));
+        assert!(node.has_media(manifest.file_conv()));
         assert!(prepare().await.unwrap() == payload);
         std::fs::write(&path, b"changed").unwrap();
         assert!(prepare().await.is_err());

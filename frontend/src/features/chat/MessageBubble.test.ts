@@ -362,3 +362,89 @@ it.each([true, false])(
     expect(html).toContain(fromMe ? "rounded-bl-sm" : "rounded-br-sm");
   },
 );
+
+it("preserves the large video frame without opening pending bytes or changing attachment intent", () => {
+  attachmentStatus.value = {
+    file_conv: "clip",
+    total: 10,
+    done: 0,
+    ready: false,
+    consent: "pending",
+    transfer_mode: "encrypted",
+  };
+  try {
+    for (const media of [true, false]) {
+      const html = renderReactions([], false, undefined, "", {
+        fromMe: false,
+        file: {
+          fileConv: "clip",
+          name: "movie.mp4",
+          mime: "video/mp4",
+          size: 60 << 20,
+          media,
+        },
+      });
+      expect(html.includes("large-video-frame")).toBe(media);
+      expect(html).toContain("receive-file");
+      expect(html).not.toContain("<video");
+    }
+  } finally {
+    attachmentStatus.value = undefined;
+  }
+});
+
+it("only opens the sender's large chat video reader after local publication", () => {
+  try {
+    for (const ready of [false, true]) {
+      attachmentStatus.value = {
+        file_conv: "clip",
+        total: 10,
+        done: ready ? 10 : 0,
+        ready,
+        consent: "accepted",
+        transfer_mode: "encrypted",
+      };
+      for (const media of [false, true]) {
+        const html = renderReactions([], false, undefined, "", {
+          fromMe: true,
+          file: {
+            fileConv: "clip",
+            name: "camera.MOV",
+            mime: "video/quicktime",
+            size: 60 << 20,
+            media,
+          },
+        });
+        expect(html.includes("data-video-reader")).toBe(ready && media);
+      }
+    }
+  } finally {
+    attachmentStatus.value = undefined;
+  }
+});
+
+it("keeps the recall marker on eligible history and clears it on tombstones", () => {
+  const marker = 'aria-label="The sender can recall this message at any time"';
+  const render = (content: Partial<ChatMessage>) =>
+    renderReactions([], false, undefined, "history", {
+      wallClock: 1,
+      ...content,
+    });
+  expect(render({})).not.toContain(marker);
+  expect(render({ unlimitedRecall: true })).toContain(marker);
+  expect(render({ unlimitedRecall: true, recalled: true })).not.toContain(
+    marker,
+  );
+});
+
+it("reports a recall request without claiming remote removal or exposing the original", () => {
+  const html = renderReactions([], false, undefined, "private original", {
+    fromMe: true,
+    recalled: true,
+    recalledText: "private original",
+  });
+  const notice = "Recall requested. Others may still see the message.";
+  expect(html).toContain(`aria-label="${notice}"`);
+  expect(html).toContain(`>${notice}</span>`);
+  expect(html).not.toContain("private original");
+});

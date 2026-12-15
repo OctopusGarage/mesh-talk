@@ -49,6 +49,8 @@ mod linked_account;
 #[cfg(any(target_os = "linux", test))]
 mod linux_media_permissions;
 pub mod logger;
+#[cfg(target_os = "macos")]
+mod mac_media;
 mod marketplace;
 pub mod message_favorites;
 pub mod message_forwarding;
@@ -351,7 +353,22 @@ pub fn run_tauri_configured(
         })
         // Close-to-tray: if "minimize to tray" is on, hide instead of exiting so the
         // node runtime stays alive and keeps receiving. Quit (tray menu) is the real exit.
+        .on_webview_event(|webview, event| {
+            if webview.label() == "main"
+                && let tauri::WebviewEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) =
+                    event
+                && let Some(app) = webview.try_state::<AppState>()
+            {
+                crate::chat_commands::remember_forum_drop(&app, paths);
+            }
+        })
         .on_window_event(|window, event| {
+            if window.label() == "main"
+                && let WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event
+                && let Some(app) = window.try_state::<AppState>()
+            {
+                crate::chat_commands::remember_forum_drop(&app, paths);
+            }
             crate::window_visibility::observe_window_event(window, event);
             #[cfg(target_os = "windows")]
             if matches!(event, WindowEvent::Resized(_) | WindowEvent::Focused(_)) {
@@ -538,6 +555,8 @@ pub fn run_tauri_configured(
                 crate::chat_commands::set_group_file_sharing_override,
                 crate::chat_commands::set_channel_history_policy,
                 crate::chat_commands::channel_metadata,
+                crate::chat_commands::recall_policy,
+                crate::chat_commands::change_recall_policy,
                 crate::chat_commands::set_channel_cover,
                 crate::chat_commands::set_channel_announcement,
                 crate::chat_commands::channel_custody_statuses,
@@ -610,9 +629,32 @@ pub fn run_tauri_configured(
                 crate::chat_commands::probe_peer_endpoint,
                 crate::chat_commands::register_sticker_source,
                 crate::chat_commands::pending_sticker_sources,
+                #[cfg(target_os = "macos")]
+                mac_media::pick_mac_media,
+                #[cfg(target_os = "macos")]
+                mac_media::cancel_mac_media,
                 crate::chat_commands::write_camera_video,
                 crate::chat_commands::write_temp_file,
                 crate::chat_commands::save_whiteboard_snapshot,
+                crate::chat_commands::nearby_board,
+                crate::chat_commands::nearby_close,
+                crate::chat_commands::nearby_refresh,
+                crate::chat_commands::nearby_read,
+                crate::chat_commands::nearby_dropped_image,
+                crate::chat_commands::nearby_share,
+                crate::chat_commands::nearby_bookmark,
+                crate::chat_commands::nearby_remove_bookmark,
+                crate::chat_commands::nearby_set_saved_note,
+                crate::chat_commands::nearby_cache_bytes,
+                crate::chat_commands::nearby_clear_cache,
+                crate::chat_commands::nearby_favorites,
+                crate::chat_commands::nearby_favorite,
+                crate::chat_commands::nearby_conflicts,
+                crate::chat_commands::nearby_conflict_images,
+                crate::chat_commands::nearby_resolve,
+                crate::chat_commands::nearby_scope,
+                crate::chat_commands::nearby_watch,
+                crate::chat_commands::nearby_write,
                 crate::chat_commands::delete_temp_file,
                 crate::chat_commands::capture_screen,
                 crate::chat_commands::screenshot_available,
