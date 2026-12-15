@@ -69,8 +69,12 @@ Empty conversation and no-selection states have a quiet concentric motif, a clea
 
 Group member lists show people, their presence and account role. Device counts, routing identities and per-device sharing state stay out of the list. Personal sharing options live in Group settings.
 
-People use one concise status line: Online, Online · slow connection, or Offline
-with recent local observation history. Do not add a long quality paragraph.
+Direct chat headers and contact rows show presence on the avatar. Hovering
+the avatar or reading its accessible description gives the same status as the
+profile. Reserve the contact subtitle for drafts and the latest visible message
+summary. Center the name when neither exists. Keep protection and local
+concealment in previews and their tooltips. Profiles and group member lists
+use one concise status line with recent local observation history when offline.
 Physical LAN observations expire at 15 seconds; cross-network observations keep
 Online for 120 seconds from their last valid public observation. Fresh device
 evidence remains independently bounded. A slow quality hint clears after thirty

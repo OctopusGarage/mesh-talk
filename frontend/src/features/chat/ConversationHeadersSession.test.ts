@@ -57,6 +57,12 @@ it("rejects a pending verified crest response after the same owner signs in agai
     expect(
       host.querySelector("[data-verified]")?.getAttribute("data-verified"),
     ).toBe("false");
+    const profile = host.querySelector(
+      '[data-testid="conversation-member-profile"]',
+    );
+    expect(profile?.textContent).not.toContain("Offline");
+    expect(profile?.getAttribute("title")).toBe("Offline");
+    expect(profile?.getAttribute("aria-description")).toBe("Offline");
     expect(api.getTrust).toHaveBeenCalledTimes(2);
   } finally {
     await act(async () => root.unmount());
@@ -95,6 +101,12 @@ it("retries a trust read after node identity recovery with unchanged owner and f
       finish({ verified: false, fingerprint_changed: false });
       root.render(createElement(DmHeader, { id: "alice", name: "Alice" }));
     });
+    const profile = host.querySelector(
+      '[data-testid="conversation-member-profile"]',
+    );
+    expect(profile?.textContent).not.toContain("Offline");
+    expect(profile?.getAttribute("title")).toBe("Offline");
+    expect(profile?.getAttribute("aria-description")).toBe("Offline");
     expect(api.getTrust).toHaveBeenCalledTimes(2);
     expect(
       host.querySelector("[data-verified]")?.getAttribute("data-verified"),

@@ -542,6 +542,12 @@ after transaction and checkpoint costs have been measured. See the
 
 ## Show online contacts first in the sidebar
 
+Keep the [contact subtitle](../frontend/DESIGN.md) for draft or message
+previews. Avatar dots and their descriptions carry presence. If the transcript
+is absent, a visible contact can read one latest item under the current
+desktop owner, with two reads in flight across the sidebar. Discard the
+excerpt on exit and leave unread state and the transcript cache untouched.
+
 Keep pinned conversations, Message Yourself, online and reconnecting contacts
 visible. Show up to five other offline contacts by default. Always fold
 never-chatted contacts and those last seen more than ten minutes ago.

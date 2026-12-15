@@ -504,8 +504,9 @@ test("failed refresh announces unavailability, expires evidence, and recovers", 
       .getByRole("status")
       .filter({ hasText: "Presence updates unavailable" }),
   ).toBeVisible();
-  await expect(page.getByTestId("conversation-member-profile")).toContainText(
-    "Offline",
+  await expect(page.getByTestId("conversation-member-profile")).toHaveAttribute(
+    "aria-description",
+    /^Offline/,
     { timeout: 10000 },
   );
   await page.evaluate(() => {
@@ -513,7 +514,8 @@ test("failed refresh announces unavailability, expires evidence, and recovers", 
       window as unknown as { __mockPresenceFailure: (failed: boolean) => void }
     ).__mockPresenceFailure(false);
   });
-  await expect(page.getByTestId("conversation-member-profile")).toContainText(
+  await expect(page.getByTestId("conversation-member-profile")).toHaveAttribute(
+    "aria-description",
     "Online",
   );
   await expect(
@@ -540,7 +542,8 @@ test("expired presence reconnects without green status or an offline prompt, the
       },
     });
   }, BOB);
-  await expect(page.getByTestId("conversation-member-profile")).toContainText(
+  await expect(page.getByTestId("conversation-member-profile")).toHaveAttribute(
+    "aria-description",
     "Slow connection",
   );
   await expect(page.getByTestId("connection-status")).toContainText(
@@ -555,8 +558,9 @@ test("expired presence reconnects without green status or an offline prompt, the
       window as unknown as { __mockPresenceFailure: (failed: boolean) => void }
     ).__mockPresenceFailure(true);
   });
-  await expect(page.getByTestId("conversation-member-profile")).toContainText(
-    "Offline",
+  await expect(page.getByTestId("conversation-member-profile")).toHaveAttribute(
+    "aria-description",
+    /^Offline/,
     { timeout: 12000 },
   );
   await page.evaluate((account) => {
@@ -573,7 +577,8 @@ test("expired presence reconnects without green status or an offline prompt, the
     });
     mock.__mockPresenceFailure(false);
   }, BOB);
-  await expect(page.getByTestId("conversation-member-profile")).toContainText(
+  await expect(page.getByTestId("conversation-member-profile")).toHaveAttribute(
+    "aria-description",
     "Online",
   );
   await expect(page.getByTestId("connection-status")).toContainText(
@@ -616,19 +621,22 @@ test("cross-network presence stays online for two minutes with one concise quali
   });
   // Exercise elapsed-time expiry without replaying every background poll.
   await page.clock.fastForward(31_000);
-  await expect(page.getByTestId("conversation-member-profile")).toContainText(
-    "Online",
+  await expect(page.getByTestId("conversation-member-profile")).toHaveAttribute(
+    "aria-description",
+    /^Online/,
   );
   await expect(page.getByTestId("connection-status")).not.toContainText(
     "Searching",
   );
   await expect(page.getByTestId("stranded-prompt")).toHaveCount(0);
   await page.clock.fastForward(86_000);
-  await expect(page.getByTestId("conversation-member-profile")).toContainText(
-    "Online",
+  await expect(page.getByTestId("conversation-member-profile")).toHaveAttribute(
+    "aria-description",
+    /^Online/,
   );
   await expect(page.getByTestId("stranded-prompt")).toHaveCount(0);
-  await expect(page.getByTestId("conversation-member-profile")).toContainText(
+  await expect(page.getByTestId("conversation-member-profile")).toHaveAttribute(
+    "aria-description",
     "Online · slow connection",
   );
   await expect(page.getByTestId("connection-quality")).toHaveCount(0);
@@ -639,8 +647,9 @@ test("cross-network presence stays online for two minutes with one concise quali
   ).toHaveCount(0);
   await page.screenshot({ path: "test-results/cross-network-two-minutes.png" });
   await page.clock.runFor(4000);
-  await expect(page.getByTestId("conversation-member-profile")).toContainText(
-    "Offline",
+  await expect(page.getByTestId("conversation-member-profile")).toHaveAttribute(
+    "aria-description",
+    /^Offline/,
   );
 });
 
@@ -678,12 +687,14 @@ test("pure LAN presence expires promptly without a long network-quality notice",
     ).__mockPresenceFailure(true),
   );
   await page.clock.runFor(13_000);
-  await expect(page.getByTestId("conversation-member-profile")).toContainText(
+  await expect(page.getByTestId("conversation-member-profile")).toHaveAttribute(
+    "aria-description",
     "Online",
   );
   await page.clock.runFor(2100);
-  await expect(page.getByTestId("conversation-member-profile")).toContainText(
-    "Offline",
+  await expect(page.getByTestId("conversation-member-profile")).toHaveAttribute(
+    "aria-description",
+    /^Offline/,
   );
   await expect(page.getByTestId("connection-quality")).toHaveCount(0);
 });
@@ -708,7 +719,10 @@ test("a fresh LAN observation clears the routed slow hint without a thirty-secon
       },
     });
   }, BOB);
-  await expect(profile).toContainText("Online · slow connection");
+  await expect(profile).toHaveAttribute(
+    "aria-description",
+    "Online · slow connection",
+  );
   await page.evaluate((account) => {
     (
       window as unknown as { __mockSetPresence: (map: PresenceMap) => void }
@@ -730,8 +744,10 @@ test("a fresh LAN observation clears the routed slow hint without a thirty-secon
       },
     });
   }, BOB);
-  await expect(profile).not.toContainText("slow connection", { timeout: 5000 });
-  await expect(profile).toContainText("Online");
+  await expect(profile).toHaveAttribute("aria-description", "Online", {
+    timeout: 5000,
+  });
+  await expect(profile).not.toContainText("Online");
 });
 
 test("offline disclosure keeps the five most recently seen chats and orders the rest before new contacts", async ({

@@ -965,6 +965,10 @@
     {
       "id": "frontend-offline-contacts",
       "paths": [
+        "frontend/src/features/chat/sidebar/useContactPreview.ts",
+        "frontend/src/features/chat/sidebar/ConversationRow.tsx",
+        "frontend/src/features/chat/sidebar/ConversationRow.test.ts",
+        "frontend/src/features/chat/sidebar/ConversationSection.tsx",
         "frontend/src/features/chat/Sidebar.tsx",
         "frontend/src/features/chat/Sidebar.test.ts",
         "frontend/src/features/chat/sidebar/conversationList.ts",
@@ -973,6 +977,7 @@
         "frontend/src/features/chat/sidebar/useConversationNavigation.test.ts"
       ],
       "frontend": [
+        "src/features/chat/sidebar/ConversationRow.test.ts",
         "src/features/chat/Sidebar.test.ts",
         "src/features/chat/sidebar/conversationList.test.ts",
         "src/features/chat/sidebar/useConversationNavigation.test.ts"
@@ -981,6 +986,10 @@
         "summary": "Expand offline contacts below the visible direct messages.",
         "guide": "docs/decisions.md#show-online-contacts-first-in-the-sidebar",
         "invariants": [
+          {
+            "name": "Direct contact previews preserve draft and message privacy, never substitute presence text, and read at most one latest item per uncached visible row without opening the conversation.",
+            "reference": "docs/decisions.md#show-online-contacts-first-in-the-sidebar"
+          },
           {
             "name": "Only folded contacts contribute to the unread summary. Opening the section preserves navigation positions across virtualized lists.",
             "reference": "docs/decisions.md#show-online-contacts-first-in-the-sidebar"
