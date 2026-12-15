@@ -927,3 +927,104 @@ async fn reconciling_local_owner_without_a_ready_peer_retains_the_original_inten
         "the original waiting intent must commit exactly once after public synchronization"
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn temporary_chat_expands_and_restores_the_remaining_peer() {
+    async fn copy(from: &Node, to: &Arc<Node>, group: ConversationId) {
+        let events = from.log.lock().unwrap().events(&group).unwrap();
+        for event in events {
+            to.log.lock().unwrap().append(event).unwrap();
+        }
+        to.await_channel_metadata(group).await.unwrap();
+    }
+
+    let mut f = fixture(false).await;
+    let owner = &f.nodes[0];
+    let first = &f.nodes[3];
+    let third = &f.nodes[1];
+    let end = owner.expiry_now() + 3600000;
+    let group = owner
+        .create_account_chat_if(
+            "initial",
+            vec![first.account_id()],
+            Some(crate::node::TemporaryChat::Until { at_ms: end }),
+            |commit| commit(),
+        )
+        .await
+        .unwrap();
+    copy(owner, first, group).await;
+    first.accept_channel_invite(group).await.unwrap();
+    copy(first, owner, group).await;
+    assert_eq!(owner.temporary_chat_peer(group), Some(first.account_id()));
+    owner.rename_channel(group, "edited").await.unwrap();
+    owner
+        .send_channel_message(group, b"before invitation")
+        .await
+        .unwrap();
+    let account = owner.account_id();
+    let id = owner.new_account_group_operation_id(&account).unwrap();
+    owner
+        .submit_account_group_operation(
+            &account,
+            id,
+            group,
+            AccountGroupOperation::Invite {
+                target_account_id: third.account_id(),
+            },
+        )
+        .unwrap();
+    f._servers.spawn(owner.clone().run_account_history_loop());
+    tokio::time::timeout(std::time::Duration::from_secs(8), async {
+        loop {
+            let status = owner
+                .account_group_operation_status(&account, id)
+                .unwrap()
+                .unwrap();
+            if status.phase == AccountGroupOperationPhase::Committed {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    owner.await_channel_metadata(group).await.unwrap();
+    assert_eq!(owner.temporary_chat_peer(group), Some(first.account_id()));
+    assert!(
+        owner
+            .log
+            .lock()
+            .unwrap()
+            .events(&group)
+            .unwrap()
+            .iter()
+            .all(|event| event.kind != EventKind::ChannelJoinHistory),
+        "no pre-invitation plaintext may be offered to the third account"
+    );
+    copy(owner, third, group).await;
+    third.accept_channel_invite(group).await.unwrap();
+    copy(third, owner, group).await;
+    assert_eq!(owner.temporary_chat_peer(group), None);
+    assert_eq!(owner.channel_member_account_sets(group).unwrap().0.len(), 3);
+    owner
+        .remove_channel_account_members_if(group, &first.account_id(), |commit| commit())
+        .await
+        .unwrap();
+    owner.await_channel_metadata(group).await.unwrap();
+    assert_eq!(owner.temporary_chat_peer(group), Some(third.account_id()));
+    assert_eq!(
+        owner
+            .temporary_chat_info(group)
+            .unwrap()
+            .unwrap()
+            .expires_at_ms,
+        end
+    );
+    assert!(
+        owner
+            .list_channels()
+            .unwrap()
+            .iter()
+            .any(|c| c.id == group && c.name == "edited")
+    );
+}

@@ -55,6 +55,8 @@
       "id": "frontend-temporary-chats",
       "paths": [
         "frontend/src/features/chat/TemporaryChat.tsx",
+        "frontend/src/features/chat/MembersDialog.test.ts",
+        "frontend/src/features/chat/ConversationViewIdle.test.ts",
         "frontend/src/features/chat/sidebar/conversationList.ts",
         "frontend/src/features/chat/Sidebar.tsx",
         "frontend/src/features/chat/channelPermissions.ts",
@@ -87,7 +89,7 @@
         "src/store/channelActions.test.ts"
       ],
       "capability": {
-        "summary": "Keep signed temporary pairs distinct from mutable groups and expose direct actions only after both accounts accept.",
+        "summary": "Switch temporary chat controls with accepted account membership, preserve legacy fixed pairs and exclude prior history from invitations.",
         "guide": "docs/help/topics/channels.md#temporary-chats",
         "invariants": [
           {

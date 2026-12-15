@@ -24,12 +24,12 @@ enum AccountGroupExecutionInfo {
 }
 
 impl AccountGroupAccessInfo {
-    fn read(
+    fn from_access(
         node: &mesh_talk_core::node::Node,
-        group: mesh_talk_core::eventlog::ConversationId,
+        access: Option<mesh_talk_core::node::AccountGroupAccess>,
     ) -> Self {
         use mesh_talk_core::node::{AccountGroupExecution, AccountGroupRole};
-        let Ok(access) = node.account_group_access(group) else {
+        let Some(access) = access else {
             // A failed observation must not fall back to cached positive device
             // authority. Other groups remain available while this one reconciles.
             return Self {
@@ -108,30 +108,25 @@ pub async fn list_channels(
                     !(personal.hidden && personal.local_cleanup_complete)
                 })
                 .map(|c| {
+                    let previous_account = node.channel_previous_account(c.id)?;
+                    let access = if previous_account.is_some() {
+                        node.account_group_access(c.id).ok()
+                    } else {
+                        match node.listed_account_group_access(c.id) {
+                            Ok(None) => return Ok(None),
+                            Ok(Some(access)) => Some(access),
+                            Err(_) => None,
+                        }
+                    };
                     let reference = node.channel_shared_reference(c.id);
                     let temporary = node.temporary_chat_info(c.id)?;
-                    let temporary_peer = if temporary.is_some_and(|info| info.fixed_pair)
-                        && reference.is_none()
-                        && !c.pending_invite
-                    {
-                        // A missing membership projection disables direct actions for
-                        // this row without failing the entire conversation list.
-                        node.channel_member_account_sets(c.id).ok().and_then(
-                            |(mut accounts, unbound)| {
-                                if unbound.is_empty()
-                                    && accounts.len() == 2
-                                    && accounts.remove(rt.account_id())
-                                {
-                                    accounts.pop_first()
-                                } else {
-                                    None
-                                }
-                            },
-                        )
-                    } else {
-                        None
-                    };
-                    Ok(ChannelInfo {
+                    let temporary_peer =
+                        if temporary.is_some() && reference.is_none() && !c.pending_invite {
+                            node.temporary_chat_peer(c.id)
+                        } else {
+                            None
+                        };
+                    Ok(Some(ChannelInfo {
                         temporary,
                         temporary_peer,
                         metadata: node.channel_metadata(c.id).ok().map(|mut metadata| {
@@ -149,8 +144,8 @@ pub async fn list_channels(
                             .and_then(|r| r.owner_account_id.clone())
                             .or_else(|| node.channel_owner_account_id(c.id)),
                         can_manage: reference.is_none() && node.channel_can_manage(c.id)?,
-                        account_access: Some(AccountGroupAccessInfo::read(&node, c.id)),
-                        previous_account: node.channel_previous_account(c.id)?,
+                        account_access: Some(AccountGroupAccessInfo::from_access(&node, access)),
+                        previous_account,
                         shared_reference: reference.is_some(),
                         reference_members_complete: reference
                             .as_ref()
@@ -167,8 +162,9 @@ pub async fn list_channels(
                         left: c.left,
                         pending_invite: c.pending_invite,
                         recovery: rt.channel_recovery(c.id),
-                    })
+                    }))
                 })
+                .filter_map(Result::transpose)
                 .collect()
         })
         .await
@@ -309,9 +305,12 @@ pub async fn channel_members(
                     .and_then(|r| r.owner_account_id.clone())
                     .or_else(|| node.channel_owner_account_id(channel)),
                 can_manage: reference.is_none() && node.channel_can_manage(channel)?,
-                account_access: include_account_access
-                    .unwrap_or(true)
-                    .then(|| AccountGroupAccessInfo::read(&node, channel)),
+                account_access: include_account_access.unwrap_or(true).then(|| {
+                    AccountGroupAccessInfo::from_access(
+                        &node,
+                        node.account_group_access(channel).ok(),
+                    )
+                }),
                 members,
             })
         })

@@ -68,7 +68,7 @@ export function CreateChannelDialog({
   initialAccount?: string;
   closeTemporary?: () => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const motionOK = useMotionOK();
   const rawPeers = useChat((s) => s.peers);
   const myAccountId = useChat((s) => s.myAccountId);
@@ -95,7 +95,22 @@ export function CreateChannelDialog({
   );
   const temporary = toTemporaryChat(lifetime);
   const [open, setOpen] = useState(!!closeTemporary);
-  const [name, setName] = useState("");
+  // Freeze the suggestion for this form, including retries. Never publish
+  // local aliases or a message excerpt as a default shared title.
+  const suggestTitle = () =>
+    t("temporary.title") +
+    " · " +
+    new Intl.DateTimeFormat(i18n.language, {
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(new Date());
+  const [suggestion, setSuggestion] = useState(() =>
+    closeTemporary ? suggestTitle() : "",
+  );
+  const [name, setName] = useState<string | null>(null);
+  const title = name?.trim() || suggestion;
   const [selected, setSelected] = useState<Record<string, boolean>>(() =>
     initialAccount ? { [initialAccount]: true } : {},
   );
@@ -104,7 +119,8 @@ export function CreateChannelDialog({
 
   const close = () => {
     setOpen(false);
-    setName("");
+    setName(null);
+    setSuggestion("");
     setSelected({});
     setLifetime(defaultLifetime);
     setCreateError(null);
@@ -128,25 +144,18 @@ export function CreateChannelDialog({
       return;
     }
     if (
-      (!rule && !name.trim()) ||
+      !title ||
       ids.length === 0 ||
       missingSelection ||
       (closeTemporary && !rule)
     )
       return;
-    // Never publish local aliases, contact details or a message excerpt.
-    const title =
-      name.trim() ||
-      t("temporary.title") +
-        " · " +
-        new Date().toISOString().slice(0, 19).replace("T", " ") +
-        " UTC";
     setCreateError(null);
     setBusy(true);
     try {
       const created = await (rule
         ? createChannel(title, ids, rule)
-        : createChannel(name.trim(), ids));
+        : createChannel(title, ids));
       if (!created) return;
       close();
     } catch (error) {
@@ -206,7 +215,13 @@ export function CreateChannelDialog({
               ? "createChannel.namePlaceholder"
               : "temporary.optionalTitle",
           )}
-          value={name}
+          value={name ?? suggestion}
+          onFocus={(event) => {
+            if (name === null && suggestion) event.currentTarget.select();
+          }}
+          onBlur={() => {
+            if (suggestion && !name?.trim()) setName(null);
+          }}
           onChange={(e) => setName(e.target.value)}
           aria-label={t(
             lifetime.mode === "normal"
@@ -219,7 +234,14 @@ export function CreateChannelDialog({
         <TemporaryOptions
           locked={!!closeTemporary}
           value={lifetime}
-          onChange={setLifetime}
+          onChange={(next) => {
+            if (next.mode === "normal") setSuggestion("");
+            else if (lifetime.mode === "normal") {
+              setSuggestion(suggestTitle());
+              if (!name?.trim()) setName(null);
+            }
+            setLifetime(next);
+          }}
           disabled={busy}
         />
         <div className="space-y-1.5">
@@ -333,7 +355,7 @@ export function CreateChannelDialog({
           </Button>
           <Button
             disabled={
-              (!temporary && !name.trim()) ||
+              !title ||
               selectedCount === 0 ||
               missingSelection ||
               busy ||

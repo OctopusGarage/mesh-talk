@@ -3260,6 +3260,13 @@ pub(in crate::node) mod tests {
                 );
             }
         }
+        for node in [&reference, &executor] {
+            assert_eq!(
+                node.listed_account_group_access(group).unwrap().is_none(),
+                input == AccountSelfControlInput::Decline,
+                "only a declined empty invitation disappears from the chat list"
+            );
+        }
         // The exact accepted effect is already retained above. Complete only
         // this owner's selected metadata before checking its derived authority.
         owner.await_channel_metadata(group).await.unwrap();
@@ -3307,6 +3314,14 @@ pub(in crate::node) mod tests {
         // group before asserting the role recovered from its original controls.
         reference.await_channel_metadata(group).await.unwrap();
         assert_eq!(
+            reference
+                .listed_account_group_access(group)
+                .unwrap()
+                .is_none(),
+            input == AccountSelfControlInput::Decline,
+            "reopening must preserve the invitation decision"
+        );
+        assert_eq!(
             reference.account_group_access(group).unwrap().role,
             if accepted_after {
                 AccountGroupRole::Member
@@ -3320,6 +3335,22 @@ pub(in crate::node) mod tests {
                 .unwrap(),
             status
         );
+        if input == AccountSelfControlInput::Decline {
+            // A restored transcript from an earlier lifetime must remain
+            // accessible even if this device only observed the latest decline.
+            reference
+                .sentlog
+                .lock()
+                .unwrap()
+                .record(group, 1, 1, b"earlier membership")
+                .unwrap();
+            let retained = reference
+                .listed_account_group_access(group)
+                .unwrap()
+                .unwrap();
+            assert_eq!(retained.role, AccountGroupRole::Left);
+            assert!(retained.sources.is_empty());
+        }
         if let Some(public) = offline_public {
             assert!(
                 reference

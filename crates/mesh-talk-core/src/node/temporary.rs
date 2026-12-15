@@ -88,14 +88,10 @@ impl TemporaryChat {
         };
         let mut id = *crate::channel::new_channel_id().as_bytes();
         id[..PREFIX.len()].copy_from_slice(PREFIX);
-        let marker = if meta.members.len() == 2 {
-            id[..PAIR.len()].copy_from_slice(PAIR);
-            crate::channel::model::PAIR_GENESIS
-        } else {
-            crate::channel::model::TEMPORARY_GENESIS
-        };
+        // MTCT2 remains read-only for legacy fixed pairs. New chats use the
+        // mutable invitation format regardless of the initial account count.
         let bytes = [
-            marker,
+            crate::channel::model::TEMPORARY_GENESIS,
             &idle.to_be_bytes(),
             &hard.to_be_bytes(),
             &meta.encode(),
@@ -154,6 +150,17 @@ pub(super) fn project_on(
     Ok(())
 }
 impl Node {
+    /// Only accepted account bindings determine the current direct target.
+    /// Never infer a peer from device count, presence or an incomplete projection.
+    pub fn temporary_chat_peer(&self, id: ConversationId) -> Option<String> {
+        if !marked(id) {
+            return None;
+        }
+        let own = self.account_id();
+        let book = self.channels.lock().expect("channels mutex not poisoned");
+        book.state(&id)?.accepted_pair_peer(&own).map(str::to_owned)
+    }
+
     pub fn temporary_chat_info(
         &self,
         id: ConversationId,
@@ -227,6 +234,15 @@ impl Node {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn temporary_chat_legacy_pair_remains_immutable() {
+        let mut bytes = [0; 32];
+        bytes[..PAIR.len()].copy_from_slice(PAIR);
+        assert!(require_mutable_members(ConversationId::new(bytes)).is_err());
+        bytes[PREFIX.len()] = 0;
+        assert!(require_mutable_members(ConversationId::new(bytes)).is_ok());
+    }
 
     #[test]
     fn temporary_chat_replay_uses_signed_activity_and_never_reopens_after_end() {

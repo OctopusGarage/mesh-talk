@@ -33,6 +33,7 @@ import {
   DialogDescription,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { IdentityCrest } from "@/components/identity";
 import {
@@ -125,6 +126,7 @@ export function MembersDialog({ dissolved = false }: { dissolved?: boolean }) {
   const localOwner = useAuth((s) => s.user?.id);
   const authGeneration = useAuth((s) => s.generation);
   const runtimeScope = useChat((s) => `${s.runEpoch}:${s.identityEpoch}`);
+  const renameChannel = useChat((s) => s.renameChannel);
   const addMember = useChat((s) => s.addMember);
   const removeMember = useChat((s) => s.removeMember);
   const removeMemberAccount = useChat((s) => s.removeMemberAccount);
@@ -432,6 +434,38 @@ export function MembersDialog({ dissolved = false }: { dissolved?: boolean }) {
             )}
         </DialogHeader>
 
+        {open &&
+          !settingsOpen &&
+          isOwner &&
+          channel?.temporary &&
+          !sharedReference && (
+            <form
+              key={`${channel.channel_id}:${channel.name}`}
+              className="flex items-center gap-2"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const title = String(
+                  new FormData(event.currentTarget).get("title") ?? "",
+                ).trim();
+                if (!busy && title && title !== channel.name)
+                  void operation.run(() =>
+                    renameChannel(channel.channel_id, title),
+                  );
+              }}
+            >
+              <Input
+                name="title"
+                required
+                pattern=".*\S.*"
+                defaultValue={channel.name}
+                aria-label={t("sidebar.renameChannelTitle")}
+                disabled={busy}
+              />
+              <Button type="submit" variant="outline" disabled={busy}>
+                {t("common.save")}
+              </Button>
+            </form>
+          )}
         <GroupControlStatus
           outcome={operation.outcome}
           cancelRequested={operation.cancelRequested}
@@ -471,7 +505,7 @@ export function MembersDialog({ dissolved = false }: { dissolved?: boolean }) {
               )}
             {channelId && (
               <GroupPreferences
-                showHistory={capabilities.manageMembers}
+                showHistory={!channel?.temporary}
                 key={`${channelId}:${localOwner}:${authGeneration}:${runtimeScope}:${myId}`}
                 channelId={channelId}
                 myId={myId}
@@ -494,6 +528,15 @@ export function MembersDialog({ dissolved = false }: { dissolved?: boolean }) {
           </>
         ) : (
           <>
+            {isOwner &&
+              channel?.temporary &&
+              capabilities.manageMembers &&
+              memberAccounts.length === 1 &&
+              memberAccounts[0].accountId === myAccountId && (
+                <p className="text-sm text-muted-foreground">
+                  {t("temporary.alone")}
+                </p>
+              )}
             <motion.div
               initial={animateMembers ? "hidden" : false}
               animate="visible"
