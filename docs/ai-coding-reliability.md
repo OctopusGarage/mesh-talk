@@ -2880,6 +2880,11 @@ metadata, legacy decode and remount through the inline-media regressions.
 
 ### Fixtures that bypass production paths
 
+When multiple devices can answer account discovery, resolve the acting device
+from the committed grant before exercising a device-bound action. Fixture order
+does not identify the authorized device. The [temporary chat transition test](../crates/mesh-talk-core/src/node/account_group/tests/owner_targets.rs)
+keeps both siblings eligible and accepts on the signed invitation target.
+
 Retained attachment bytes and a committed offer do not establish receive consent.
 Before testing export publication or recovery, record acceptance through the
 normal receive decision path. When a case injects a failure after publication,

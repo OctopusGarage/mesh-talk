@@ -941,7 +941,7 @@ async fn temporary_chat_expands_and_restores_the_remaining_peer() {
     let mut f = fixture(false).await;
     let owner = &f.nodes[0];
     let first = &f.nodes[3];
-    let third = &f.nodes[1];
+    let third_account = &f.nodes[1].account;
     let end = owner.expiry_now() + 3600000;
     let group = owner
         .create_account_chat_if(
@@ -969,7 +969,7 @@ async fn temporary_chat_expands_and_restores_the_remaining_peer() {
             id,
             group,
             AccountGroupOperation::Invite {
-                target_account_id: third.account_id(),
+                target_account_id: f.nodes[1].account_id(),
             },
         )
         .unwrap();
@@ -1001,6 +1001,18 @@ async fn temporary_chat_expands_and_restores_the_remaining_peer() {
             .all(|event| event.kind != EventKind::ChannelJoinHistory),
         "no pre-invitation plaintext may be offered to the third account"
     );
+    // Either sibling can win capability discovery. Accept on the device
+    // actually bound by the committed invitation, independent of fixture order.
+    let projection = owner.account_group_projection(group).unwrap();
+    let invitation = projection
+        .authority
+        .account_grant(&third_account.public().ed25519_pub)
+        .expect("third account must have a grant");
+    assert!(invitation.pending);
+    let third = f.nodes[1..=2]
+        .iter()
+        .find(|node| node.identity.public() == invitation.original.public())
+        .expect("the signed invitation must target a device of the third account");
     copy(owner, third, group).await;
     third.accept_channel_invite(group).await.unwrap();
     copy(third, owner, group).await;
