@@ -418,3 +418,19 @@ it("does not install a late personal sidebar save into another login", async () 
   await saving;
   expect(useSettings.getState().personalCollapsed).toBe(false);
 });
+
+it("rejects a personal sidebar write for a different settings owner", async () => {
+  const previous = useSettings.getState().owner;
+  try {
+    useSettings.setState({ owner: "other-profile" });
+    await expect(
+      useSettings.getState().savePersonalCollapsed(true),
+    ).rejects.toThrow("Settings session changed");
+    expect(invoke).not.toHaveBeenCalledWith(
+      "set_app_settings",
+      expect.anything(),
+    );
+  } finally {
+    useSettings.setState({ owner: previous });
+  }
+});

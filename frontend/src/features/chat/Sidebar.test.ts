@@ -769,3 +769,87 @@ it("shows own presence only for the current owner's confirmed visibility", async
     usePrivacy.getState().reset();
   }
 });
+
+it("keeps the personal row on failure and restores keyboard focus after saving a retry", async () => {
+  const original = useSettings.getState();
+  const open = vi.spyOn(chatState, "open");
+  chatState.active = { kind: "account", id: "my-account", name: "Me" };
+  const save = vi
+    .fn(async (collapsed: boolean) => {
+      useSettings.setState({ personalCollapsed: collapsed });
+    })
+    .mockRejectedValueOnce(new Error("disk full"));
+  useSettings.setState({
+    owner: "owner",
+    personalCollapsed: false,
+    savePersonalCollapsed: save,
+  });
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const button = (id: string) =>
+    host.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)!;
+  const toggle = () => button("personal-toggle");
+  try {
+    await act(async () => root.render(createElement(Sidebar)));
+    await act(async () => toggle().click());
+    expect(host.textContent).toContain(i18n.t("sidebar.personalSaveFailed"));
+    expect(toggle().getAttribute("aria-expanded")).toBe("true");
+    await act(async () => {
+      toggle().focus();
+      toggle().click();
+    });
+    expect(document.activeElement).toBe(toggle());
+    expect(toggle().getAttribute("aria-expanded")).toBe("false");
+    expect(host.textContent).not.toContain(
+      i18n.t("sidebar.personalSaveFailed"),
+    );
+    await act(async () => button("direct-messages-toggle").click());
+    expect(button("direct-messages-toggle").getAttribute("aria-expanded")).toBe(
+      "false",
+    );
+    await act(async () => button("direct-messages-toggle").click());
+    expect(button("personal-shortcut").getAttribute("aria-current")).toBe(
+      "true",
+    );
+    await act(async () => button("personal-shortcut").click());
+    expect(open).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "my-account" }),
+    );
+    await act(async () => toggle().click());
+    expect(save.mock.calls).toEqual([[true], [true], [false]]);
+    expect(toggle().getAttribute("aria-expanded")).toBe("true");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    open.mockRestore();
+    useSettings.setState(original);
+  }
+});
+it("keeps the unread review at its opening height while sources change", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const height = vi
+    .spyOn(HTMLElement.prototype, "offsetHeight", "get")
+    .mockReturnValue(340);
+  try {
+    await act(async () => root.render(createElement(Sidebar)));
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>(
+          '[data-testid="unread-review-trigger"]',
+        )!
+        .click(),
+    );
+    const review = document.querySelector<HTMLElement>(
+      '[data-testid="unread-review"]',
+    )!;
+    expect(review.style.height).toBe("340px");
+    height.mockReturnValue(200);
+    await act(async () => root.render(createElement(Sidebar)));
+    expect(review.style.height).toBe("340px");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    height.mockRestore();
+  }
+});

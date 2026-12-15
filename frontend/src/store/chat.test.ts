@@ -3027,7 +3027,7 @@ describe("conversation cache LRU", () => {
 });
 
 describe("send", () => {
-  it("refuses a full optimistic queue synchronously so the composer can retain its draft", () => {
+  it("refuses a full optimistic queue synchronously so the composer can retain its draft", async () => {
     invoke.mockImplementation((cmd: string) =>
       cmd === "owner_enqueue_text"
         ? new Promise(() => {})
@@ -3046,6 +3046,15 @@ describe("send", () => {
       ]),
     );
     useChat.setState({ intents: full });
+    await expect(
+      useChat
+        .getState()
+        .sendFile("/tmp/clip.mov", true, undefined, undefined, undefined, {}),
+    ).rejects.toThrow("Attachment was not queued");
+    await useChat.getState().sendFile("/tmp/clip.mov", true);
+    expect(
+      invoke.mock.calls.some(([cmd]) => cmd === "owner_enqueue_file"),
+    ).toBe(false);
     expect(useChat.getState().admitText("keep this draft", null)).toBe(false);
     expect(useChat.getState().messages["account:target"]).toHaveLength(1);
     expect(
@@ -3349,6 +3358,31 @@ describe("send", () => {
     expect(rows.find((m) => m.id === "second")?.delivery).toBe("delivered");
   });
 
+  it("returns staged ownership immediately on handoff and rejects a detached composer", async () => {
+    const send = () =>
+      useChat
+        .getState()
+        .sendFile("/tmp/clip.mp4", true, undefined, undefined, undefined, {});
+    useChat.setState({ active: null });
+    await expect(send()).rejects.toThrow("Attachment was not queued");
+    await expect(
+      useChat.getState().sendFile("/tmp/clip.mp4", true),
+    ).resolves.toBeUndefined();
+    invoke.mockImplementation((cmd: string) =>
+      cmd === "owner_enqueue_file"
+        ? new Promise(() => {})
+        : Promise.resolve([]),
+    );
+    useChat.setState({
+      active: { kind: "account", id: "target", name: "Target" },
+    });
+    await send();
+    expect(useChat.getState().messages["account:target"][0]).toMatchObject({
+      pending: true,
+      file: { media: true },
+    });
+  });
+
   it("sends a video without waiting for an image header read", async () => {
     invoke.mockImplementation((cmd: string) =>
       cmd === "owner_enqueue_file"
@@ -3552,6 +3586,69 @@ describe("send", () => {
         ([cmd]) => cmd === "owner_submit_account_group_file",
       ),
     ).toHaveLength(2);
+  });
+
+  it("keeps the unconfirmed group upload distinct across repeated history reads until its event is known", async () => {
+    const active = { kind: "channel", id: "group", name: "Group" } as const;
+    const key = convKey(active);
+    useChat.setState({ active });
+    const status = committedGroupMessage("upload", active.id, "photo", "file");
+    let release!: (value: typeof status) => void;
+    const reply = new Promise<typeof status>((resolve) => {
+      release = resolve;
+    });
+    let submitted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      submitted = resolve;
+    });
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "owner_new_account_group_operation_id") return "upload";
+      if (cmd === "owner_submit_account_group_file") {
+        submitted();
+        return reply;
+      }
+      if (cmd === "owner_account_group_operation_status")
+        throw new Error("status offline");
+      if (cmd === "channel_history")
+        return [
+          {
+            id: "photo",
+            from_me: true,
+            who: "me",
+            text: "",
+            wall_clock: 1,
+            file: {
+              name: "clip.mov",
+              size: 123,
+              mime: "video/quicktime",
+              file_conv: "content",
+            },
+          },
+        ];
+      return [];
+    });
+    const sending = useChat.getState().sendFile("/tmp/clip.mov", false);
+    await started;
+    const clientId = useChat.getState().messages[key][0].clientId!;
+    try {
+      for (let i = 0; i < 2; i++) {
+        await requestConversationReload(useChat.setState, useChat.getState);
+        const rows = useChat.getState().messages[key];
+        expect(rows.filter((row) => row.id === "photo")).toHaveLength(1);
+        expect(rows.find((row) => row.clientId === clientId)).toMatchObject({
+          pending: true,
+          awaitingFileIdentity: true,
+        });
+        expect(useChat.getState().intents[clientId].message.id).toBeFalsy();
+      }
+    } finally {
+      release(status);
+      await sending;
+    }
+    await useChat.getState().reload();
+    expect(useChat.getState().messages[key].map((row) => row.id)).toEqual([
+      "photo",
+    ]);
   });
 
   it("resolves a group photo from a committed ticket while the submit reply is outstanding", async () => {
