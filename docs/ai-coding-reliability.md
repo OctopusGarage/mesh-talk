@@ -3144,6 +3144,11 @@ When capture and playback capabilities differ, assert each direction independent
 The [call media scenarios](../frontend/e2e/call-media.spec.ts) require the participant
 without a camera to decode the remote video in both caller and callee roles.
 
+For calendar-dependent UI assertions, anchor the browser clock before
+navigation in the configured time zone. The [message log audit](../frontend/e2e/ui-audit-message-log.spec.ts)
+checks same-day timestamp grouping and crosses local midnight within the
+same five-minute window to isolate the calendar boundary.
+
 ### Deterministic stalls and recovery
 
 Use barriers, deferred promises, injected provider/storage stalls and controlled
