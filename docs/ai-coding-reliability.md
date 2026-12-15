@@ -670,6 +670,11 @@ scenario checks that two listeners bind to the resulting downstream grant.
 
 ## R05: Bounded work must also make progress
 
+Check the serialized size at the narrowest delivery boundary, including
+text encoding, signatures and envelopes. For replaceable signed state, test
+that a previously stored oversized record cannot block a later valid update.
+The avatar loopback regression exercises both publication and peer receipt.
+
 When a preflight check can stop a producer, verify that recovery does not
 depend on the refused operation reaching a later admission gate. Exercise the
 boundary with no further writes from that producer, including reopen and an

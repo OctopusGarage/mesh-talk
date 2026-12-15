@@ -13738,7 +13738,21 @@ async fn setting_an_avatar_propagates_to_a_peer_account_over_loopback() {
 
     tokio::spawn(Arc::clone(&bob_node).run_accept_loop(bob_listener));
 
-    let avatar = b"data:image/jpeg;base64,QUJD".to_vec();
+    // A legacy avatar was valid in storage but could never fit the wire.
+    let oversized =
+        crate::node::profile::ProfilePayload::new(&alice_acct, Some(vec![1; 66_771]), 1).encode();
+    let peer = bob_node.identity.public();
+    assert!(
+        alice_node
+            .append_profile_publication(&peer, &oversized, None)
+            .is_err()
+    );
+    let conv = crate::node::conversation::dm_conversation_id(&alice_node.identity.public(), &peer);
+    let sealed = crate::dm::seal(&alice_node.identity, &peer.x25519_pub, &oversized).unwrap();
+    alice_node
+        .append_event(conv, crate::eventlog::event::EventKind::Profile, sealed)
+        .unwrap();
+    let avatar = vec![2; 48 * 1024];
     alice_node.set_avatar(Some(avatar.clone())).await.unwrap();
 
     // Bob ends up with Alice's avatar keyed by Alice's ACCOUNT id.
@@ -13750,7 +13764,7 @@ async fn setting_an_avatar_propagates_to_a_peer_account_over_loopback() {
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
-    assert_eq!(got, Some(avatar.clone()), "bob received alice's avatar");
+    assert!(got.as_ref() == Some(&avatar), "bob received alice's avatar");
 
     let profile_conv = crate::node::conversation::dm_conversation_id(
         &alice_node.identity.public(),
@@ -13814,6 +13828,29 @@ async fn setting_an_avatar_propagates_to_a_peer_account_over_loopback() {
         Some(newer),
         "the newer avatar is preserved"
     );
+
+    // Publishing a signed card must not need a history drain. The contact
+    // confirms both the current card and its linked compatibility projection.
+    alice_node.set_profile_display_name("Alice").unwrap();
+    let contact = alice_node.routing_peer(&bob_node.user_id()).unwrap();
+    alice_node
+        .prepare_current_profile_delivery(&contact)
+        .unwrap()
+        .unwrap();
+    let records = alice_node.contact_profile_records(&contact, conv).unwrap();
+    assert_eq!(records[1].parents, vec![records[0].id]);
+    assert!(alice_node.deliver_profile_to(&contact, conv).await);
+    for record in records {
+        assert!(
+            bob_node
+                .log
+                .lock()
+                .unwrap()
+                .get(&record.id)
+                .unwrap()
+                .is_some()
+        );
+    }
 }
 
 // An oversized avatar is rejected at the publish boundary (never sealed/appended).

@@ -1,3 +1,4 @@
+import { AVATAR_URL_LIMIT, presetToAvatarDataUrl } from "@/lib/avatarImage";
 import { create } from "zustand";
 import { avatars as avatarsApi } from "@/lib/api";
 import { captureRuntimeOwner } from "./ownership";
@@ -252,19 +253,26 @@ export const useAvatars = create<AvatarsState>((set, get) => ({
     // with the user's edits, including changes to different contacts.
     const task = pendingWrite.then(async () => {
       if (!lease.current()) return;
+      let publishingOwn = false;
       try {
         await avatarsApi.set(lease.owner!, id, dataUrl, ownId || undefined);
         // Setting/clearing OUR OWN avatar propagates it to peers (signed profile).
-        if (currentEdit() && id === ownId)
+        if (currentEdit() && id === ownId) {
+          publishingOwn = true;
           await avatarsApi.publish(lease.owner!, ownId, dataUrl);
+        }
       } catch (error) {
         // Reconcile a current failure before reporting it. An older request
         // cannot roll back or report an error over a newer user intent.
         if (currentEdit()) {
           finishEdit(id, revision);
-          await get().load(lease.current);
-          if (lease.current() && latestIntents.get(id) === revision)
-            throw error;
+          // The mirror already contains the attempted photo when publishing
+          // fails. Only the signed profile knows whether that edit committed.
+          const latest = () =>
+            lease.current() && latestIntents.get(id) === revision;
+          if (publishingOwn) await get().loadPeers(latest);
+          else await get().load(latest);
+          if (latest()) throw error;
         }
       } finally {
         finishEdit(id, revision);
@@ -286,22 +294,41 @@ export const useAvatars = create<AvatarsState>((set, get) => ({
     if (!active()) return;
     const revision = localRevision;
     if (!peersLoaded && !(await get().loadPeers(active))) return;
-    if (!active() || revision !== localRevision || get().ownId !== ownId)
-      return;
-    const mine =
-      ownId && !get().ownProfileSeen ? get().local[ownId] : undefined;
-    if (!mine || pendingEdits.has(ownId)) return;
+    // Applying a signed snapshot queues removal of the old private mirror.
+    // Let that write finish before capturing the repair's revision.
+    if (
+      get().ownProfileSeen &&
+      (get().received[ownId]?.length ?? 0) > AVATAR_URL_LIMIT
+    )
+      await pendingWrite;
+    if (!active() || get().ownId !== ownId) return;
+    const signed = get().ownProfileSeen;
+    if (!signed && revision !== localRevision) return;
+    const repairRevision = localRevision;
+    const mine = signed ? get().received[ownId] : get().local[ownId];
+    if (!ownId || !mine || pendingEdits.has(ownId)) return;
+    const oversized = mine.length > AVATAR_URL_LIMIT;
+    if (signed && !oversized) return;
+    // Repair only our own oversized legacy image, once on identity load.
+    // Never fetch a remote URL from a received profile or overwrite a new edit.
+    const unchanged = () =>
+      active() &&
+      repairRevision === localRevision &&
+      get().ownId === ownId &&
+      signed === get().ownProfileSeen &&
+      !pendingEdits.has(ownId) &&
+      (signed ? get().received[ownId] : get().local[ownId]) === mine;
     const task = pendingWrite.then(async () => {
-      if (
-        active() &&
-        revision === localRevision &&
-        get().ownId === ownId &&
-        !get().ownProfileSeen &&
-        !pendingEdits.has(ownId) &&
-        get().local[ownId] === mine
-      ) {
+      if (unchanged()) {
         try {
-          await avatarsApi.publish(lease.owner!, ownId, mine);
+          if (oversized && !/^data:image\/(jpeg|png|webp);base64,/i.test(mine))
+            return;
+          const photo = oversized
+            ? await presetToAvatarDataUrl(mine, "cover")
+            : mine;
+          if (!unchanged()) return;
+          await avatarsApi.publish(lease.owner!, ownId, photo);
+          if (oversized && unchanged()) get().mergeReceived(ownId, photo);
         } catch {
           // A later startup or edit will retry publication.
         }

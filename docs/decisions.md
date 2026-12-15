@@ -3,6 +3,21 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Keep signed avatar revisions deliverable
+
+Limit new desktop avatar data URLs to 48 KiB, leaving room for signed profile
+metadata and encrypted delivery. Preserve the historical 128 KiB read limit.
+On identity load, only the owner can repair an oversized photo, with at most
+six JPEG encodes and no idle timer. A new edit or owner change cancels stale
+work. Signed revisions can travel independently of prior chat history, while
+a legacy projection still depends on its signed card. Keep oversized legacy
+records locally and skip them when preparing a sync page.
+
+For direct contact publication, reuse the retained pair sealed for that
+device and request a durable receipt for each record within the existing
+publisher deadline. Fall back to reconciliation for incompatible peers.
+Keep linked-device reconciliation bidirectional and preserve relay retries.
+
 ## Start remote control with linked PCs
 
 Prove viewing and input between two same-account desktop clients before

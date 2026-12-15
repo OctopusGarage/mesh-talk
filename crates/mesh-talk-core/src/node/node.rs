@@ -2112,11 +2112,14 @@ impl Node {
         {
             return Err(NodeError::Channel("channel is dissolved".into()));
         }
+        // Account-signed updates are ordered by profile revision. A new
+        // publication must not depend on an untransferable old avatar.
         let independent_profile = kind == EventKind::Profile
-            && self.linked_devices().iter().any(|device| {
-                super::conversation::dm_conversation_id(&self.identity.public(), &device.public)
-                    == channel
-            });
+            && (profile.as_ref().is_some_and(|p| p.payload.is_some())
+                || self.linked_devices().iter().any(|device| {
+                    super::conversation::dm_conversation_id(&self.identity.public(), &device.public)
+                        == channel
+                }));
         // Accepted immutable intents reserve their author's sequence even before
         // installation. Serialize every local allocation with that reservation.
         let mut delivery = self.delivery.lock().expect("delivery lock not poisoned");
@@ -2202,6 +2205,11 @@ impl Node {
             kind,
             ciphertext,
         );
+        if publication.is_some() && !super::session::event_fits_frame(&event) {
+            return Err(NodeError::InvalidInput(
+                "profile exceeds transport frame".into(),
+            ));
+        }
         if event.kind == EventKind::FileManifest && !super::session::event_fits_frame(&event) {
             return Err(NodeError::File(
                 "file manifest exceeds transport frame".into(),

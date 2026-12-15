@@ -233,17 +233,84 @@ impl Node {
             == ProfilePublicationOutcome::Complete
     }
 
+    // A contact may have more missing history than a single compatibility
+    // turn can drain. Send the current signed card and its avatar projection
+    // in order, using only records already sealed for this particular peer.
+    pub(super) fn contact_profile_records(
+        &self,
+        peer: &PeerRecord,
+        conv: ConversationId,
+    ) -> Option<[Event; 2]> {
+        if peer.post_office
+            || peer.account_id.as_deref()? == self.account_id()
+            || conv != dm_conversation_id(&self.identity.public(), &peer.public)
+            || !self.known_account_allowed(&peer.public)
+        {
+            return None;
+        }
+        let card = self.account_profile(&self.account_id()).ok()??;
+        let avatar = self.account_profiles.current()?;
+        if avatar.updated_at != card.revision {
+            return None;
+        }
+        let load = |wire: &[u8], parent: Option<EventId>| {
+            let key = self.profile_publication_key(&peer.public, wire, parent);
+            self.log
+                .lock()
+                .expect("log lock not poisoned")
+                .retained_profile_publication(&key)
+                .ok()
+                .flatten()
+                .filter(|event| {
+                    event.kind == EventKind::Profile
+                        && event.conversation_id == conv
+                        && event.author.ed25519_pub() == &self.identity.public().ed25519_pub
+                        && event.parents.as_slice() == parent.as_slice()
+                })
+        };
+        let primary = load(&card.encode(), None)?;
+        let projection = load(&avatar.encode(), Some(primary.id))?;
+        Some([primary, projection])
+    }
+
+    async fn deliver_current_profile(
+        self: &Arc<Self>,
+        peer: &PeerRecord,
+        conv: ConversationId,
+    ) -> Result<(), super::session::SessionError> {
+        if let Some(records) = self.contact_profile_records(peer, conv) {
+            let mut channel = self.privacy_sync_dial(peer.addr, &peer.public).await?;
+            for event in &records {
+                if !self.known_account_allowed(&peer.public) {
+                    return Err(super::session::SessionError::ResourceUnavailable);
+                }
+                if !matches!(
+                    super::session::push_signed_record(&mut channel, event).await,
+                    Ok(true)
+                ) {
+                    drop(channel);
+                    return self.deliver_direct(peer, conv).await;
+                }
+            }
+            self.recycle_sync_channel(channel);
+            return Ok(());
+        }
+        self.deliver_direct(peer, conv).await
+    }
+
     pub(in crate::node) async fn deliver_profile_observing(
         self: &std::sync::Arc<Self>,
         peer: &PeerRecord,
         conv: ConversationId,
     ) -> ProfilePublicationOutcome {
         let direct = async {
-            let delivered = Box::pin(
-                self.adaptive_control_timeout(&peer.public, self.deliver_direct(peer, conv)),
-            )
-            .await
-            .is_some_and(|result| result.is_ok());
+            let delivered =
+                Box::pin(self.adaptive_control_timeout(
+                    &peer.public,
+                    self.deliver_current_profile(peer, conv),
+                ))
+                .await
+                .is_some_and(|result| result.is_ok());
             if delivered {
                 // Reconciliation can pull a newer sibling profile while pushing
                 // ours. Apply it before recording this publication as complete.

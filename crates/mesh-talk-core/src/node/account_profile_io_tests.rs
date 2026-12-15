@@ -1022,16 +1022,26 @@ fn profile_publication_reuse_rejects_message_parents_when_independent_is_require
         crate::node::conversation::dm_conversation_id(&node.identity.public(), &peer.public);
     node.append_event(conversation, crate::eventlog::EventKind::Message, vec![1])
         .unwrap();
-    node.prepare_current_profile_delivery(&peer)
-        .unwrap()
-        .unwrap();
     let wire = node
         .account_profile(&account.account_id())
         .unwrap()
         .unwrap()
         .encode();
     let key = node.profile_publication_key(&peer.public, &wire, None);
-    let log = node.log.lock().unwrap();
+    // Recreate a legacy publication. Current writers already omit message parents.
+    let mut log = node.log.lock().unwrap();
+    let (parents, lamport) = log.prepare(&conversation).unwrap();
+    let legacy = crate::eventlog::event::Event::new(
+        &node.identity,
+        conversation,
+        2,
+        parents,
+        lamport,
+        1,
+        crate::eventlog::EventKind::Profile,
+        crate::dm::seal(&node.identity, &peer.public.x25519_pub, &wire).unwrap(),
+    );
+    log.append_profile_publication(legacy, &key).unwrap();
     assert!(
         node.retained_profile_publication(&log, &key, conversation, None, false)
             .unwrap()

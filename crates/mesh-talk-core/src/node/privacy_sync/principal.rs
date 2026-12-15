@@ -1421,6 +1421,14 @@ impl Preparation {
                 accepted
             }
         };
+        // Older clients retained signed avatars larger than a sync frame.
+        // Keep them locally, but never let one block a newer profile page.
+        if header.kind == EventKind::Profile
+            && header.encoded_bytes
+                > crate::transport::MAX_PLAINTEXT - crate::eventlog::sync::SYNC_MARGIN
+        {
+            return Ok(self.advance());
+        }
         if accepted {
             let own = header.author.ed25519_pub() == &store.node.identity.public().ed25519_pub;
             let device_policy = store.node.device_sync_policy();

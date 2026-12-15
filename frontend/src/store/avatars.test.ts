@@ -557,3 +557,73 @@ it("bounds avatar strings by bytes as well as profile count", () => {
   ).toBeLessThanOrEqual(64 * 1024 * 1024);
   expect(received["peer-299"]).toBe(photo);
 });
+
+it.each(["signed-photo", null])(
+  "restores the signed avatar (%s) when publication fails after the local write",
+  async (avatar) => {
+    invoke.mockImplementation(async (command: string) => {
+      if (command === "publish_avatar") throw new Error("publication failed");
+      if (command === "get_avatars") return { own: "unpublished" };
+      if (command === "peer_profile_avatar")
+        return { account_id: "own", avatar };
+    });
+    await expect(
+      useAvatars.getState().setAvatar("own", "unpublished"),
+    ).rejects.toThrow("publication failed");
+    const state = useAvatars.getState();
+    expect(state.local.own).toBeUndefined();
+    expect(state.received.own).toBe(avatar ?? undefined);
+    expect(state.ownProfileSeen).toBe(true);
+  },
+);
+
+it("repairs an oversized signed own avatar once without touching a contact override", async () => {
+  const image = await import("@/lib/avatarImage");
+  const encode = vi
+    .spyOn(image, "presetToAvatarDataUrl")
+    .mockResolvedValue("smaller");
+  const old = "data:image/jpeg;base64," + "A".repeat(66748);
+  useAvatars.setState({ received: { own: old }, ownProfileSeen: true });
+  invoke.mockImplementation(async (command: string) =>
+    command === "get_avatars" ? { contact: old } : undefined,
+  );
+  try {
+    await useAvatars.getState().reassertOwn(() => true, true);
+    await useAvatars.getState().reassertOwn(() => true, true);
+    expect(encode).toHaveBeenCalledTimes(1);
+    expect(invoke.mock.calls.filter(([c]) => c === "publish_avatar")).toEqual([
+      [
+        "publish_avatar",
+        { owner: "host", expectedAccount: "own", avatar: "smaller" },
+      ],
+    ]);
+    expect(useAvatars.getState().received.own).toBe("smaller");
+    expect(useAvatars.getState().local.contact).toBe(old);
+  } finally {
+    encode.mockRestore();
+  }
+});
+
+it("reduces JPEG quality only until the full avatar URL fits", async () => {
+  const { extractAvatar, AVATAR_URL_LIMIT } = await import("@/lib/avatarImage");
+  const encode = vi
+    .fn()
+    .mockReturnValueOnce(
+      "data:image/jpeg;base64," + "A".repeat(AVATAR_URL_LIMIT),
+    )
+    .mockReturnValue("data:image/jpeg;base64,YQ==");
+  vi.stubGlobal("document", {
+    createElement: () => ({
+      getContext: () => ({ drawImage: vi.fn() }),
+      toDataURL: encode,
+    }),
+  });
+  try {
+    expect(
+      extractAvatar({} as HTMLImageElement, { x: 0, y: 0, size: 256 }),
+    ).toBe("data:image/jpeg;base64,YQ==");
+    expect(encode).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

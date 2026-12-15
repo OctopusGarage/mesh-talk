@@ -668,6 +668,7 @@
         "frontend/src/store/packs.test.ts",
         "frontend/src/components/identity/AvatarEditMenu.tsx",
         "frontend/src/components/identity/AvatarEditMenu.test.ts",
+        "frontend/src/lib/avatarImage.ts",
         "frontend/src/store/avatars.ts",
         "frontend/src/store/avatars.test.ts",
         "frontend/src/store/packs.ts",
