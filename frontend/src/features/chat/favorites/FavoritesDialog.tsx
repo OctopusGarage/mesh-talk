@@ -7,6 +7,7 @@ import { Star } from "lucide-react";
 import { useChat } from "@/store/chat";
 const FavoritesContents = deferredView(
   async () => (await import("./FavoritesContents")).default,
+  "wide",
 );
 export function FavoritesDialog() {
   const { t } = useTranslation();
@@ -20,10 +21,11 @@ export function FavoritesDialog() {
           data-testid="open-message-favorites"
           variant="ghost"
           disabled={!ready}
-          className="@container h-auto min-h-8 w-full min-w-0 justify-start gap-2.5 whitespace-normal px-2 py-1.5 text-start text-[13px] leading-5"
+          title={t("messageFavorites.title")}
+          className="sidebar-shortcut"
         >
           <Star className="h-4 w-4" aria-hidden="true" />
-          <span className="truncate @max-[13rem]:text-xs @max-[13rem]:leading-5">
+          <span className="max-w-full truncate">
             {t("messageFavorites.title")}
           </span>
         </Button>

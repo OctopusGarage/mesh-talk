@@ -585,3 +585,77 @@ async function checkReceiptPage(isChannel: boolean) {
     vi.unstubAllGlobals();
   }
 }
+
+it("cancels only the matching pending group file and disables a repeated request", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const previous = useChat.getState();
+  const props = menuProps();
+  const m = {
+    ...props.m,
+    id: null,
+    clientId: "local",
+    text: "",
+    pending: true,
+    metadataPending: true,
+    file: {
+      name: "note.txt",
+      media: false,
+      size: 0,
+      mime: "text/plain",
+      fileConv: "",
+    },
+  };
+  const ticket = {
+    id: "upload",
+    account_id: "me",
+    group: "team",
+    kind: "file",
+    stage: "submitting",
+    observation: 0,
+  } as const;
+  const cancelGroupOperation = vi.fn().mockResolvedValue({ kind: "stale" });
+  const rootElement = document.createElement("div");
+  const root = createRoot(rootElement);
+  try {
+    useChat.setState({
+      cancelGroupOperation,
+      intents: {
+        local: {
+          operationId: ticket.id,
+          conversation: { kind: "channel", id: "team", name: "Team" },
+          message: m,
+          payload: { kind: "file", path: "note.txt", media: false },
+        },
+      },
+      groupOperations: {},
+    });
+    await act(async () =>
+      root.render(h(MessageBubble, { ...props, m, isChannel: true })),
+    );
+    const action = () =>
+      Array.from(rootElement.querySelectorAll("button")).find(
+        (b) => b.textContent === "Cancel",
+      );
+    expect(action()).toBeUndefined();
+    await act(async () =>
+      useChat.setState({ groupOperations: { upload: ticket } }),
+    );
+    await act(async () => action()!.click());
+    expect(cancelGroupOperation).toHaveBeenCalledWith("upload");
+    await act(async () =>
+      useChat.setState({
+        groupOperations: { upload: { ...ticket, cancelRequested: true } },
+      }),
+    );
+    expect(action()).toBeUndefined();
+    expect(
+      Array.from(rootElement.querySelectorAll("button")).some(
+        (b) => b.disabled && b.textContent?.includes("Cancel"),
+      ),
+    ).toBe(true);
+  } finally {
+    await act(async () => root.unmount());
+    useChat.setState(previous, true);
+    vi.unstubAllGlobals();
+  }
+});

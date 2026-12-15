@@ -473,7 +473,10 @@ export default function Contents({
       </DialogContent>
     );
   return (
-    <DialogContent className="flex max-h-[90dvh] max-w-3xl flex-col gap-0 overflow-hidden p-0 [scrollbar-gutter:auto]">
+    <DialogContent
+      frame="workspace"
+      className="flex flex-col gap-0 overflow-hidden p-0 [scrollbar-gutter:auto]"
+    >
       <DialogHeader className="shrink-0 border-b py-4 pl-5 pr-12">
         <DialogTitle className="flex items-center gap-2">
           {editor === "send" ? (

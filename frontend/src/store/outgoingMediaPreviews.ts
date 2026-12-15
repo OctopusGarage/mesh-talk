@@ -92,7 +92,7 @@ function releasePreviews(key?: string) {
   else scheduleExpiry(entries);
 }
 
-/** Retain the exact locally submitted image for the optimistic message. */
+/** Retain the exact locally submitted media for the optimistic message. */
 export function retainOutgoingMediaPreview(
   key: string,
   blob: Blob,
@@ -105,8 +105,11 @@ export function retainOutgoingMediaPreview(
   const bytes = blob.size;
   const canCreate =
     bytes > 0 &&
-    bytes <= maxPreviewBytes &&
-    blob.type.startsWith("image/") &&
+    ((bytes <= maxPreviewBytes && blob.type.startsWith("image/")) ||
+      (bytes <= maxRetainedBytes &&
+        blob.type.startsWith("video/") &&
+        typeof File !== "undefined" &&
+        blob instanceof File)) &&
     typeof urlApi?.createObjectURL === "function" &&
     typeof urlApi.revokeObjectURL === "function" &&
     current();

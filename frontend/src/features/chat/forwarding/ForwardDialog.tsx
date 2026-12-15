@@ -206,7 +206,8 @@ export function ForwardDialog({
       }}
     >
       <DialogContent
-        className="max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] min-w-0 max-w-lg overflow-x-hidden overflow-y-auto"
+        frame="form"
+        className="min-w-0 overflow-x-hidden"
         data-testid="forward-dialog"
       >
         <DialogHeader>

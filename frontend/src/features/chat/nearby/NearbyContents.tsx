@@ -303,7 +303,8 @@ export default function NearbyContents({ onRetry }: { onRetry: () => void }) {
   return (
     <DialogContent
       data-nearby-board=""
-      className="flex max-h-[min(88dvh,48rem)] max-w-xl flex-col gap-0 overflow-hidden p-0 [scrollbar-gutter:auto]"
+      frame="reader"
+      className="flex flex-col gap-0 overflow-hidden p-0 [scrollbar-gutter:auto]"
     >
       <DialogHeader className="shrink-0 border-b px-5 py-4 pr-12">
         <DialogTitle className="flex items-center gap-2">

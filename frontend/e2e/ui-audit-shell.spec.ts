@@ -48,10 +48,12 @@ test("shell and sidebar meet baseline layout and interaction invariants", async 
     "Search messages",
   );
   const files = page.getByTestId("sidebar-action-files");
-  await expect(files).toHaveText("Files");
+  await expect(files).toHaveText("Received");
   await expect(files).toHaveAccessibleName("Received files");
   await expect(files).toHaveAttribute("title", "Received files");
-  await expect(page.getByTestId("lan-online-count")).toContainText("online");
+  await expect(page.getByTestId("lan-online-count")).toHaveText("1", {
+    useInnerText: true,
+  });
   await expect(page.getByTestId("lan-online-count")).toHaveAttribute(
     "aria-label",
     "People observed online by this client: 1",
@@ -222,6 +224,13 @@ for (const language of [
       localStorage.setItem("mesh-talk-sidebar-width", "230");
     }, language);
     await enterChat(page);
+    const labels = page.getByTestId("sidebar-shortcuts").locator("button span");
+    await expect(labels).toHaveCount(3);
+    for (const label of await labels.all()) {
+      expect(
+        await label.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+      ).toBe(true);
+    }
     const marks = page.locator('[data-testid="sidebar"] svg[data-stage]');
     await expect(marks).toHaveCount(2);
     for (const mark of await marks.all()) {
@@ -290,7 +299,7 @@ test("stage icons explain themselves on hover and focus without changing navigat
     ["My drive", "preview", "still being refined"],
   ]) {
     const action = sidebar.getByRole("button", { name, exact: true });
-    await expect(action).toHaveText(name);
+    await expect(action).toHaveText(name === "My drive" ? "Drive" : "Nearby");
     await expect(
       action.locator('svg[data-stage="' + stage + '"]'),
     ).toBeVisible();

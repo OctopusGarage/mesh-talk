@@ -1463,6 +1463,7 @@ function AttachmentChoices({
   const [encrypted, setEncrypted] = useState(true);
   const routes = useDirectDevices(direct?.owner, direct?.account);
   const available = !!routes.devices?.length;
+  const showDirect = !!routes.displayDevices?.length;
   const group = useId();
   const control =
     "mt-1 size-3.5 shrink-0 accent-signal focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
@@ -1470,7 +1471,10 @@ function AttachmentChoices({
   return (
     <>
       {direct && !personal && (
-        <fieldset className="mb-1 border-b px-2 pt-1 pb-2">
+        <fieldset
+          aria-busy={!routes.devices}
+          className="mb-1 border-b px-2 pt-1 pb-2"
+        >
           <legend className="sr-only">{t("composer.transferMode")}</legend>
           <div className="flex gap-1">
             {[false, true].map((fast) => {
@@ -1509,9 +1513,9 @@ function AttachmentChoices({
           <p className="mt-2 px-1 text-xs text-muted-foreground">
             {t(live ? "direct.hint" : "direct.standardHint")}
           </p>
-          {!live && !available && (
+          {!live && !showDirect && (
             <p className="mt-1 px-1 text-xs text-muted-foreground">
-              {t(routes.devices ? "direct.offline" : "common.loading")}
+              {t(routes.displayDevices ? "direct.offline" : "common.loading")}
             </p>
           )}
         </fieldset>
@@ -1566,8 +1570,9 @@ function AttachmentChoices({
           {personal && (
             <div className="border-t px-3 py-2 text-xs text-muted-foreground">
               <p>{t("direct.personalHint")}</p>
-              {available && (
+              {showDirect && (
                 <Button
+                  disabled={!available}
                   className="mt-1 w-full"
                   variant="ghost"
                   data-testid="composer-mode-direct"

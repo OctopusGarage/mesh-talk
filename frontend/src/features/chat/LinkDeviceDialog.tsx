@@ -573,7 +573,10 @@ function OwnedLinkDeviceDialog({
   if (phoneUrl)
     return (
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent data-testid="link-device-dialog">
+        <DialogContent
+          data-testid="link-device-dialog"
+          className="phone-pairing transition-none"
+        >
           <DialogHeader>
             <DialogTitle>{t("linkDevice.phone")}</DialogTitle>
             <DialogDescription>
@@ -581,7 +584,7 @@ function OwnedLinkDeviceDialog({
               {myAccountId && shortId(myAccountId, 12)}
             </DialogDescription>
           </DialogHeader>
-          <section className="flex flex-col items-center gap-3 text-center">
+          <div className="phone-pairing-code flex min-w-0 flex-col items-center gap-3 text-center">
             {contactPeers.length > 0 && (
               <select
                 aria-label={t("linkDevice.phoneTarget")}
@@ -611,6 +614,8 @@ function OwnedLinkDeviceDialog({
               marginSize={4}
               className="max-w-full h-auto"
             />
+          </div>
+          <section className="flex min-w-0 flex-col items-center gap-3 text-center [overflow-wrap:anywhere]">
             <p className="text-sm">{t("linkDevice.scanPhone")}</p>
             {rootHash && rootInfo(rootHash)}
             {fingerprint && (

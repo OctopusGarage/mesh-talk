@@ -1498,6 +1498,11 @@ later cancellation in that exchange takes precedence. The
 [recall policy tests](../crates/mesh-talk-core/src/node/recall/policy/tests.rs)
 exercise offline cancellation, stop and linked devices with history disabled.
 
+Gate only the action that depends on an optional grant. Group sends preserve
+normal membership checks while the policy index catches up. Never attach a
+grant from a partial index. See `ordinary_send_does_not_wait_for_recall_index`
+and the [recall UI tests](../frontend/src/features/chat/RecallMode.test.ts).
+
 For scoped lookups, capture the result and its authorization scope from the
 same record under one read guard. Release the data lock before checking live
 authority for that scope. The integration service's
@@ -1556,6 +1561,21 @@ object. Cosmetic profile refreshes must not restart inactivity timers, republish
 call state or count as user input. The mounted [App regressions](../frontend/src/App.test.ts)
 exercise metadata updates, actual input and same-owner session replacement.
 
+<a id="stable-dialog-frames"></a>
+**Stable dialog frames.** Choose a shared `DialogContent` frame for asynchronous
+collections and give the same frame to `deferredView` for lazy loading. A maximum
+height alone still lets short content move a centered dialog. Reserve space
+before the first read and keep long results scrollable at minimum window size.
+Debounce typing independently of opening. Preserve only owner- and query-matched
+rows while refreshing. The [Favorites scenario](../frontend/e2e/message-favorites.spec.ts)
+holds a list invocation at the mock boundary and compares bounds across
+loading, results, empty search and detail. Extend the
+[dialog audit](../frontend/e2e/ui-audit-dialogs.spec.ts) for new collection surfaces.
+
+Keep a pairing QR and its quiet zone fully visible on first paint and across
+the short-window breakpoint. Check scrollport intersection as well as square
+bounds in the [sidebar pairing regression](../frontend/e2e/audit-fixes.spec.ts).
+
 <a id="desktop-choice-rows"></a>
 **Desktop choice rows.** Popovers can autofocus a checked radio even when a
 pointer opens the menu. A label-level `focus-within` ring then frames the entire
@@ -1575,6 +1595,14 @@ virtualized row can remain mounted outside its scroll container. For transient
 row actions, dismiss the menu when its anchor leaves view and release any
 observer on close. The [message log regression](../frontend/e2e/ui-audit-message-log.spec.ts)
 checks that scrolling back does not reopen the picker.
+
+Background refresh must not replace settled content with a loading placeholder
+on each invalidation. Keep presentation scoped to the same owner and resource,
+and gate dependent actions on the latest result. In the
+[attachment menu test](../frontend/e2e/composer-layout.spec.ts), hold the
+device lookup open and compare the menu rectangle before, during and after
+an unchanged result. Exercise reversed responses and runtime replacement in
+`ComposerAdmission.test.ts`.
 
 A closing popup's delayed cleanup can outlive a newer popup's focus ownership.
 Default restoration may act only while focus is neutral or still belongs to the
@@ -1734,9 +1762,12 @@ Observe each published list, including when history precedes the submit reply.
 For a new outgoing file during an unresolved send, reuse the bounded operation
 observer. Match only committed identities before exposing the list. Two sends
 of the same photo retain distinct client IDs through out-of-order refreshes.
-When neither the submit response nor operation status is available, keep
-pending group uploads outside the timeline. Exercise a conversation switch
-during this gap and verify that only the real event renders as a message.
+Show outgoing attachments in the message log as soon as the local intent owns
+the source. Release the staged composer batch at handoff. If a new outgoing
+group file appears before either the submit response or the matching operation
+status, collapse unresolved previews to an inline sending status without
+assigning an event or discarding a retry source. Exercise conversation switches,
+subsequent drafts and delayed replies in [automatic delivery](../frontend/e2e/automatic-delivery.spec.ts).
 Use measured progress only while active and never infer transfer from missing metadata.
 
 **Evidence:** hold IPC unresolved beyond the observation deadline, attempt a
@@ -3147,9 +3178,9 @@ failure plus later-case execution with joined descendants; never disable the
 watchdog or use retries to qualify a failure.
 
 Transport reuse must not force file-card presentation onto conversation media.
-Expression and photo sending keep content unobscured and status in the message
-footer; local previews and completed byte counts never establish recipient
-receipt. Removing a visible progress widget must not retire authoritative
+Keep stickers unobscured. A small corner ring on a photo or video may show
+measured preparation or upload progress. Keep delivery in the footer.
+Local previews and completed byte counts never establish recipient receipt. Removing a visible progress widget must not retire authoritative
 approval, byte or custody observation after an early file-offer receipt. The
 [media rendering controls](../frontend/src/features/chat/MessageBubble.media.test.ts)
 and [actual photo/file journeys](../frontend/e2e/file-send-progress.spec.ts)

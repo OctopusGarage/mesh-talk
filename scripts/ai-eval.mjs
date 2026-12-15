@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -36,7 +36,8 @@ function parseArgs(argv) {
 function printHelp() {
   console.log(`Usage: node scripts/ai-eval.mjs [--suite path] [--report path] [--case ID] [--list]
 
-Runs the real AI eval suite. Configure a model provider with:
+Locally, use the newest stable Codex CLI on PATH and its preferred visible model.
+CI requires an explicit provider. Override local discovery with:
   AI_EVAL_COMMAND='claude -p --output-format text --permission-mode dontAsk'
 
 The command receives the full eval prompt on stdin and must print a JSON object:
@@ -95,32 +96,78 @@ ${context}
 Return only the JSON object for this case.`;
 }
 
-function configuredProvider() {
-  const command = process.env.AI_EVAL_COMMAND?.trim();
-  if (!command) {
-    throw new Error(
-      "No AI eval model provider configured. Set AI_EVAL_COMMAND to a non-interactive model command. You may wrap OPENAI_API_KEY, ANTHROPIC_API_KEY, Codex, Claude Code, OpenAI CLI, or a local model behind that command.",
-    );
+// Probe once per run. Keep the executable and catalog choice fixed across cases.
+function localCodex() {
+  const candidates = [];
+  for (const dir of new Set((process.env.PATH ?? "").split(delimiter))) {
+    if (!isAbsolute(dir)) continue;
+    const paths = process.platform === "win32"
+      ? [join(dir, "codex.exe"), join(dir, "node_modules", "@openai", "codex", "bin", "codex.js")]
+      : [join(dir, "codex")];
+    for (const path of paths) {
+      if (!existsSync(path)) continue;
+      const [file, ...args] = path.endsWith(".js") ? [process.execPath, path] : [path];
+      const probe = spawnSync(file, [...args, "--version"], {
+        cwd: ROOT, encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"],
+      });
+      const version = probe.stdout?.trim().match(/^codex-cli (\d+\.\d+\.\d+)$/)?.[1];
+      if (probe.status === 0 && version) candidates.push({ file, args, version });
+    }
   }
+  const cli = candidates.sort((a, b) => b.version.localeCompare(a.version, "en", { numeric: true }))[0];
+  if (!cli) throw new Error("No stable Codex CLI found on PATH. Install Codex or set AI_EVAL_COMMAND.");
 
-  return command;
+  const catalog = spawnSync(cli.file, [...cli.args, "debug", "models"], {
+    cwd: ROOT, encoding: "utf8", timeout: 30000, maxBuffer: 10 * 1024 * 1024,
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  let model;
+  if (catalog.status === 0) {
+    try {
+      model = JSON.parse(catalog.stdout).models
+        .filter((entry) => entry.visibility === "list" && entry.supported_in_api !== false &&
+          typeof entry.slug === "string" && entry.slug.trim() && Number.isFinite(entry.priority))
+        .sort((a, b) => a.priority - b.priority)[0]?.slug;
+    } catch {
+      // Never include provider output or prompt content in diagnostics.
+    }
+  }
+  if (!model) throw new Error(`Codex ${cli.version} returned no usable model catalog. Check codex login status and codex debug models, or set AI_EVAL_COMMAND.`);
+  console.log(`AI eval using Codex ${cli.version} (${model})`);
+  return {
+    file: cli.file,
+    args: [...cli.args, "exec", "--ignore-user-config", "--ephemeral", "--sandbox", "read-only", "--disable", "multi_agent", "--model", model, "-"],
+    summary: { provider: "codex", cli_version: cli.version, model },
+  };
 }
 
-function commandProvider(command, prompt) {
-  const result = spawnSync(command, {
+function configuredProvider() {
+  const command = process.env.AI_EVAL_COMMAND?.trim();
+  if (command) return { file: command, args: [], summary: { provider: "command" } };
+  if (process.env.CI) throw new Error("CI requires an explicit AI_EVAL_COMMAND.");
+  return localCodex();
+}
+
+function commandProvider(provider, prompt) {
+  const codex = provider.summary.provider === "codex";
+  const result = spawnSync(provider.file, provider.args, {
     cwd: ROOT,
     input: prompt,
-    shell: true,
+    shell: !codex,
     encoding: "utf8",
     maxBuffer: 10 * 1024 * 1024,
     env: process.env,
   });
 
-  if (result.error) throw result.error;
+  if (result.error) throw new Error(`Provider launch failed (${result.error.code})`);
   if (result.status !== 0) {
-    throw new Error(`AI_EVAL_COMMAND exited with ${result.signal ?? result.status}`);
+    const status = result.signal ?? result.status;
+    if (!codex) throw new Error(`AI_EVAL_COMMAND exited with ${status}`);
+    const hint = result.stderr.split("\n").some((line) =>
+      line.startsWith("ERROR: ") && line.includes('"model_not_in_accessible_catalog"'))
+      ? " (model unavailable for this CLI and account)" : "";
+    throw new Error(`codex exec exited with ${status}${hint}`);
   }
-
   return result.stdout.trim();
 }
 
@@ -214,7 +261,7 @@ function main() {
   const failed = results.filter((result) => result.errors.length > 0);
   const report = {
     summary: {
-      provider: "command",
+      ...provider.summary,
       started_at: startedAt,
       finished_at: new Date().toISOString(),
       total: results.length,

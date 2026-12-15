@@ -1,10 +1,14 @@
-import { waitForChatShell, revealComposerAttachments } from "./helpers/session";
+import {
+  BOB,
+  enterChat,
+  CHANNEL,
+  waitForChatShell,
+  revealComposerAttachments,
+} from "./helpers/session";
 import { selectSettingsCategory } from "./helpers/settings";
 import { openSidebarMenuAction } from "./helpers/sidebar-actions";
 import { test, expect } from "./tauri-mock";
 import type { Page } from "@playwright/test";
-
-const BOB = { account: "acc_bob_bbbb2222" };
 
 async function enterBobDm(page: Page) {
   await page.goto("/");
@@ -20,6 +24,92 @@ async function enterBobDm(page: Page) {
 }
 
 test.use({ viewport: { width: 1100, height: 800 } });
+
+test("group chat stays usable when recall verification fails", async ({
+  page,
+}) => {
+  await enterChat(page);
+  await page.evaluate(() => {
+    (
+      window as unknown as { __mockFailNext: (command: string) => void }
+    ).__mockFailNext("recall_policy");
+  });
+  await page.getByTestId(`conversation-row-${CHANNEL.id}`).click();
+  await page
+    .getByRole("button", { name: "Unlimited recall", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("verify recall rules");
+  await expect(page.getByTestId("recall-mode-banner")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.getByTestId("composer-input").fill("ordinary group message");
+  await page.getByTestId("composer-send").click();
+  await expect(
+    page
+      .getByTestId("message-bubble")
+      .filter({ hasText: "ordinary group message" }),
+  ).toBeVisible();
+});
+
+for (const [kind, id] of [
+  ["private", BOB.account],
+  ["group", CHANNEL.id],
+]) {
+  test(`${kind} chat keeps the enabled reminder and sends through a failed refresh`, async ({
+    page,
+  }) => {
+    await enterChat(page);
+    await page.evaluate((channelId) => {
+      const host = window as unknown as {
+        __TAURI_INTERNALS__: {
+          invoke(
+            command: string,
+            args?: Record<string, unknown>,
+          ): Promise<unknown>;
+        };
+        __mockEmit(event: string, payload: unknown): void;
+        refreshRecall(): Promise<void>;
+      };
+      const invoke = host.__TAURI_INTERNALS__.invoke.bind(
+        host.__TAURI_INTERNALS__,
+      );
+      let fail = false;
+      host.__TAURI_INTERNALS__.invoke = async (command, args) => {
+        if (command !== "recall_policy") return invoke(command, args);
+        if (fail) throw new Error("verification unavailable");
+        return { ...((await invoke(command, args)) as object), enabled: true };
+      };
+      host.refreshRecall = async () => {
+        const identity = (await invoke("owner_node_identity", {
+          owner: "u_self",
+        })) as object;
+        fail = true;
+        host.__mockEmit("channel-changed", {
+          ...identity,
+          channel_id: channelId,
+        });
+      };
+    }, CHANNEL.id);
+    await page.getByTestId(`conversation-row-${id}`).click();
+    const reminder = page.getByTestId("recall-mode-banner");
+    await expect(reminder).toContainText("Unlimited recall is on");
+    const input = page.getByTestId("composer-input");
+    await input.fill("continue chatting");
+    await page.evaluate(() =>
+      (window as unknown as { refreshRecall(): Promise<void> }).refreshRecall(),
+    );
+    await expect(input).toBeFocused();
+    await input.press("Enter");
+    await expect(
+      page
+        .getByTestId("message-bubble")
+        .filter({ hasText: "continue chatting" }),
+    ).toBeVisible();
+    await expect(reminder).toContainText("Unlimited recall is on");
+    await reminder.click();
+    await expect(page.getByRole("dialog")).toContainText("verify recall rules");
+  });
+}
 
 test("recall a freshly-sent message → it becomes a placeholder", async ({
   page,

@@ -678,6 +678,31 @@ export function MediaPreview({
         className="absolute inset-0 h-full w-full select-none object-contain"
       />
     ) : null;
+  if (
+    video &&
+    outgoing &&
+    !readOnly &&
+    localPreview?.current() &&
+    !url &&
+    !cachedPoster &&
+    !available
+  ) {
+    return (
+      <div className={frameClass} {...frameProps}>
+        <video
+          key={localPreview.url}
+          data-testid="outgoing-video-preview"
+          src={localPreview.url}
+          aria-label={displayName}
+          className="size-full object-contain"
+          preload="metadata"
+          playsInline
+          controls
+          onError={() => localPreview.release()}
+        />
+      </div>
+    );
+  }
   if (video && !withinCap) return unpreviewable("files.largeVideo");
   if (video && previewFailed && !url && !cachedPoster)
     return (

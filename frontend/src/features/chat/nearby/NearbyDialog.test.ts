@@ -42,8 +42,9 @@ let root: Root;
 let host: HTMLElement;
 let read: () => Promise<{ body: string; revision: number }>;
 const button = (label: string) => {
-  const match = [...document.querySelectorAll("button")].find((b) =>
-    b.textContent?.includes(label),
+  const match = [...document.querySelectorAll("button")].find(
+    (b) =>
+      b.getAttribute("aria-label") === label || b.textContent?.includes(label),
   );
   expect(match, label).toBeDefined();
   return match!;

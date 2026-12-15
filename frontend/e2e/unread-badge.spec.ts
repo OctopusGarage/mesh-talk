@@ -127,7 +127,13 @@ test("incoming unread count reaches the OS badge and clears on read and logout",
         exact: true,
       }),
   ).toBeVisible();
+  const direct = page.getByTestId("direct-messages-toggle");
+  await direct.click();
+  await expect(direct.getByText("1", { exact: true })).toBeVisible();
   await incoming("new while focused");
+  await expect(direct.getByText("2", { exact: true })).toBeVisible();
+  await direct.click();
+  await expect(direct.getByText("2", { exact: true })).toHaveCount(0);
   await expect.poll(latestCount).toEqual({ count: 3, owner: "u_self" });
   await expect(
     page
@@ -867,12 +873,15 @@ test("unread review clears undiscovered senders and hidden channels without hidi
   await expect(
     panel.getByText("Waiting to identify sender", { exact: true }),
   ).toBeVisible();
+  const openingFrame = await panel.boundingBox();
   await panel.getByTestId("clear-unread-pending:unknown-source").click();
+  expect(await panel.boundingBox()).toEqual(openingFrame);
   await expect.poll(() => latestBadgeCount(page)).toBe(1);
   await panel
     .getByRole("button", { name: "Mark all as read", exact: true })
     .click();
   await expect(panel.getByText("You're all caught up.")).toBeVisible();
+  expect(await panel.boundingBox()).toEqual(openingFrame);
   await expect.poll(() => latestBadgeCount(page)).toBe(0);
   await page.evaluate(() => {
     (

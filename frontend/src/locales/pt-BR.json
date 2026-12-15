@@ -384,6 +384,11 @@
     "newUsernamePlaceholder": "Escolha um nome de usuário local"
   },
   "sidebar": {
+    "collapsePersonal": "Recolher conversa pessoal",
+    "expandPersonal": "Expandir conversa pessoal",
+    "personalSaveFailed": "Não foi possível salvar a visualização. Tente novamente.",
+    "driveShortcut": "Unidade",
+    "nearbyShortcut": "Perto",
     "mentionedYou": "[Mencionou você]",
     "hideChannel": "Ocultar canal",
     "hiddenChannels": "Canais ocultos ({{count}})",
@@ -1191,7 +1196,7 @@
     "shortCustodyUntil": "Prazo de custódia no correio, se armazenado: {{date}}",
     "shortCustodyElapsed": "O prazo previsto pela política atual de custódia curta terminou. O remetente ou outra fonte autorizada ainda pode fornecer o arquivo.",
     "custodyConfirmed": "Um correio confirmou anteriormente a custódia do arquivo completo para um destinatário.",
-    "shortLabel": "Arquivos",
+    "shortLabel": "Recebidos",
     "received": "Arquivos recebidos",
     "nothingReceived": "Nada recebido ainda.",
     "couldntSave": "Não foi possível salvar o arquivo: {{error}}",

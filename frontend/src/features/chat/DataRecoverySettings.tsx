@@ -293,12 +293,15 @@ function BackupDialog({
           {t("recovery.createBackup")}
         </Button>
       </DialogTrigger>
-      <DialogContent className="flex max-h-[min(42rem,calc(100vh-2rem))] max-w-lg flex-col gap-0 overflow-clip p-0">
+      <DialogContent
+        frame="form"
+        className="flex flex-col gap-0 overflow-clip p-0"
+      >
         <DialogHeader className="shrink-0 p-6 pb-4">
           <DialogTitle>{t("recovery.createBackup")}</DialogTitle>
           <DialogDescription>{t("recovery.simpleIntro")}</DialogDescription>
         </DialogHeader>
-        <div className="min-h-0 space-y-5 overflow-y-auto px-6 pb-4 text-sm">
+        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 pb-4 text-sm">
           {!created && (
             <>
               <div className="space-y-2">

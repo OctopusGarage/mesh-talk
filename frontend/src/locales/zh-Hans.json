@@ -384,6 +384,11 @@
     "newUsernamePlaceholder": "设置本地用户名"
   },
   "sidebar": {
+    "collapsePersonal": "收起「给自己发消息」",
+    "expandPersonal": "展开「给自己发消息」",
+    "personalSaveFailed": "未能保存侧栏布局，请重试。",
+    "driveShortcut": "网盘",
+    "nearbyShortcut": "附近",
     "mentionedYou": "[有人@我]",
     "hideChannel": "隐藏频道",
     "hiddenChannels": "已隐藏频道（{{count}}）",
@@ -1191,7 +1196,7 @@
     "shortCustodyUntil": "若邮局已托管，截止时间为 {{date}}",
     "shortCustodyElapsed": "按当前短期托管策略，邮局期限已过。发送方或其他授权来源仍可提供文件。",
     "custodyConfirmed": "邮局曾确认已为至少一位收件人托管完整文件。",
-    "shortLabel": "文件",
+    "shortLabel": "已收文件",
     "received": "已接收的文件",
     "nothingReceived": "尚未接收到任何文件。",
     "couldntSave": "无法保存文件：{{error}}",

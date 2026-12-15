@@ -45,7 +45,7 @@
         "guide": "docs/attachment-transfer.md#live-direct-transfer",
         "invariants": [
           {
-            "name": "Disable direct transfer without a current device and recheck the selected device before sending. Encryption defaults on without downgrade. Optional SHA-256 defaults off. An authenticated save receipt completes the send. Personal downloads must match a live authorized card and its digest. Recall blocks subsequent release.",
+            "name": "Keep controls in place during same-account route refresh. Disable direct transfer without a current device and recheck the selected device before sending. Encryption defaults on without downgrade. Optional SHA-256 defaults off. An authenticated save receipt completes the send. Personal downloads must match a live authorized card and its digest. Recall blocks subsequent release.",
             "reference": "docs/attachment-transfer.md#live-direct-transfer"
           }
         ]
@@ -169,6 +169,8 @@
     {
       "id": "frontend-chat-layout",
       "paths": [
+        "frontend/src/features/chat/Sidebar.tsx",
+        "frontend/e2e/sidebar-row-layout.spec.ts",
         "frontend/src/lib/chatLayout.ts",
         "frontend/src/features/chat/settings/AppearanceSettings.tsx",
         "frontend/src/features/chat/settings/ChatLayoutSettings.tsx",
@@ -194,6 +196,10 @@
         "summary": "Apply device-local chat reading preferences to direct and channel history.",
         "guide": "docs/help/topics/appearance.md#adjust-chat-layout",
         "invariants": [
+          {
+            "name": "Message Yourself defaults to expanded. Collapsing only this row leaves a bookmark, preserves other contacts and restores the acknowledged device-local choice after sign-in.",
+            "reference": "docs/settings.md#personal-chat-in-the-sidebar"
+          },
           {
             "name": "Changing position preserves message ownership and chronology. Spacing and size are independent, and the active reading anchor, live edge and composer draft survive layout changes. Saving failures preserve the acknowledged profile choice.",
             "reference": "docs/help/topics/appearance.md#adjust-chat-layout"
@@ -444,6 +450,7 @@
         "frontend/e2e/helpers/ui-audit.ts",
         "frontend/e2e/helpers/sidebar-actions.ts",
         "frontend/e2e/ui-audit-dialogs.spec.ts",
+        "frontend/e2e/ui-audit-dialogs.spec.ts-snapshots/",
         "frontend/e2e/minimum-window.spec.ts"
       ],
       "frontend": [
@@ -833,6 +840,10 @@
         "guide": "docs/favorites.md",
         "invariants": [
           {
+            "name": "Opening Favorites starts a visible read immediately. Loading, search, empty results and detail navigation preserve the viewport and only matching rows remain visible.",
+            "reference": "docs/favorites.md#collection-and-metadata"
+          },
+          {
             "name": "File cards and retained contents have independent outcomes. Only retained files enable preview and export. Visible copy progress stops on settlement, and storage shows scoped backup and replica evidence.",
             "reference": "docs/favorites.md#lifetime-and-files"
           },
@@ -1143,6 +1154,10 @@
     {
       "id": "frontend-outgoing",
       "paths": [
+        "frontend/src/features/chat/TransferBar.tsx",
+        "frontend/src/features/chat/MessageBubble.tsx",
+        "frontend/src/features/chat/attachments/useAttachmentIntake.ts",
+        "frontend/src/store/conversationModel.ts",
         "frontend/src/features/chat/ConversationView.tsx",
         "frontend/src/features/chat/ConversationView.test.ts",
         "frontend/e2e/automatic-delivery.spec.ts",
@@ -1162,6 +1177,10 @@
         "src/store/chat.test.ts",
         "src/store/outgoingIntent.test.ts",
         "src/store/outgoingMediaPreviews.test.ts",
+        "src/features/chat/attachments/conversationIntake.test.ts",
+        "src/features/chat/TransferBar.test.ts",
+        "src/features/chat/deliveryFooter.test.ts",
+        "src/features/chat/MessageBubble.media.test.ts",
         "src/lib/imageDimensions.test.ts",
         "src/lib/pack.test.ts"
       ],
@@ -1176,7 +1195,7 @@
         "guide": "docs/module-boundaries.md#coordinated-state-owners",
         "invariants": [
           {
-            "name": "Automatic and explicit history refreshes retire committed group file placeholders by exact event ID without reordering or resubmitting same-name sends.",
+            "name": "Staged files release the composer on local handoff and render in the log. Automatic and explicit history refreshes retire committed group file placeholders by exact event ID without reordering or resubmitting same-name sends.",
             "reference": "docs/ai-coding-reliability.md#r07-observation-is-not-mutation-ownership"
           },
           {
@@ -1757,6 +1776,10 @@
         "summary": "Consume scoped push invalidations with bounded read recovery, fair snapshot publication and batched preference convergence.",
         "guide": "docs/network-design-reference.md#push-driven-reconciliation-and-recovery",
         "invariants": [
+          {
+            "name": "Phone pairing keeps the contact selector above a fully visible square QR at minimum desktop size and retires the invitation on dismissal.",
+            "reference": "docs/decisions.md#keep-phone-pairing-scannable-at-minimum-desktop-size"
+          },
           {
             "name": "Device linking makes account replacement explicit, invalidates stale consent, prepares source preferences before complete-sync enrollment, excludes mailbox-only peers and preserves scoped recovery",
             "reference": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization"
@@ -3002,7 +3025,7 @@
         "guide": "docs/help/topics/channels.md#group-announcements",
         "invariants": [
           {
-            "name": "Private unlimited recall requires mutual consent. Only a group owner can change group policy. A persistent warning and original send grants survive ordinary view refresh. Account changes invalidate prior consent views. A local recall does not prove remote removal.",
+            "name": "Private unlimited recall requires mutual consent. Only a group owner can change group policy. Background checks never interrupt ordinary chat. Invitations require verification. A persistent warning and original send grants survive ordinary view refresh. Account changes invalidate prior consent views. A local recall does not prove remote removal.",
             "reference": "docs/help/topics/delivery.md#unlimited-recall"
           },
           {
@@ -3119,7 +3142,7 @@
       "escalation": [
         "Run media-scroll, media-recovery, media-lifecycle, chat, protected-message and visual browser scenarios. Verify cold mixed-row scrolling on native desktop hardware, tracking shared visible rows through upward and downward momentum. Verify image/lightbox rendering in native WKWebView; Chromium with mocked IPC does not establish native scrolling or decoder behavior. Geometry polls must retain unavailable measurements as pending, capture positive baselines and reuse coherent visible image/frame samples. A transient unavailable measurement must recover and permanent absence must fail without weakening exact geometry, cache reuse or assertion budgets.",
         "Verify pending image frame dimensions before/after decoding and video source dimensions before/after player metadata, including cached remount, portrait and oversized sources. Confirm actual WKWebView geometry and frame timing separately. Video players and native controls must remain outside shared-element transforms from the first frame; keep opacity feedback, autoplay, Escape, focus restoration and rapid reopening. Separate fresh-process startup from repeat opens, record visibility and media presentation counters, and exclude hidden-window samples from performance comparisons.",
-        "Run e2e/stickers.spec.ts and e2e/file-send-progress.spec.ts for original 128px unframed sticker stages, unobscured photo preparation and continued byte-status refresh after an early offer receipt. Keep real file progress, incoming-media controls and native preview ownership intact."
+        "Run e2e/stickers.spec.ts and e2e/file-send-progress.spec.ts for original 128px unframed sticker stages, measured media progress without a blocking overlay and continued byte-status refresh after an early offer receipt. Keep real file progress, incoming-media controls and native preview ownership intact."
       ]
     },
     {
@@ -3214,12 +3237,22 @@
       "id": "frontend-unread-recovery",
       "paths": [
         "frontend/e2e/group-reception.spec.ts",
+        "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-argentina-760x620.png",
+        "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-barcelona-1280x800.png",
+        "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-barcelona-760x620.png",
+        "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-light-1280x800.png",
+        "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-messi-760x620.png",
+        "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-nature-760x620.png",
+        "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-oled-1280x800.png",
+        "frontend/e2e/ui-visual-regression.spec.ts-snapshots/conversation-empty-dark-1280x800.png",
+        "frontend/e2e/ui-visual-regression.spec.ts-snapshots/no-peers-dark-1280x800.png",
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-argentina-1280x800.png",
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-cat-acrylic-1280x800.png",
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-cat-acrylic-1280x800-darwin.png",
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-light-760x620-linux.png",
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-dark-760x620-linux.png",
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-oled-760x620-linux.png",
+        "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-cat-acrylic-760x620.png",
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-cat-acrylic-760x620-linux.png",
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-messi-1280x800.png",
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-nature-1280x800.png",
@@ -3232,6 +3265,7 @@
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-dark-760x620-win32-yahei.png",
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-oled-760x620-win32-yahei.png",
         "frontend/e2e/sidebar-row-layout.spec.ts",
+        "frontend/e2e/lan-count.spec.ts",
         "frontend/src/store/reception.ts",
         "frontend/src/store/reception.test.ts",
         "frontend/src/store/chat.ts",
@@ -3326,7 +3360,7 @@
       },
       "escalation": [
         "Initial group history uses exact row identity/text and visible geometry within the caller's original remaining deadline. Run absent/hidden, expired caller and post-sample expiry controls plus queued recovery with frames held; check observer/frame cleanup. Keep all subsequent live/read, anchor, focus and navigation assertions; browser readiness does not identify the cause of hosted rendering latency.",
-        "Run frontend/e2e/ui-audit-shell.spec.ts and frontend/e2e/sidebar-row-layout.spec.ts for compact tool labels, full accessible names, side-by-side geometry and a single visible keyboard focus target in normal and forced colors. Run frontend/e2e/unread-badge.spec.ts and relevant e2e/ui-visual-regression.spec.ts cases for unread review, keyboard focus, narrow/short windows and light/dark layouts. Browser mocks verify IPC requests, not physical Dock/tray appearance; real packaged macOS/Linux badge repaint and logout evidence remain separate native acceptance. Windows count badges retain their documented unsupported behavior."
+        "Run frontend/e2e/lan-count.spec.ts for the observed count, hover and keyboard hints and touch label. Run frontend/e2e/ui-audit-shell.spec.ts and frontend/e2e/sidebar-row-layout.spec.ts for minimum conversation height, shortcut order, direct-message folding and restored offline expansion, compact tool labels, full accessible names, side-by-side geometry and a single visible keyboard focus target in normal and forced colors. Run frontend/e2e/unread-badge.spec.ts and relevant e2e/ui-visual-regression.spec.ts cases for unread review, keyboard focus, narrow/short windows and light/dark layouts. Browser mocks verify IPC requests, not physical Dock/tray appearance; real packaged macOS/Linux badge repaint and logout evidence remain separate native acceptance. Windows count badges retain their documented unsupported behavior."
       ]
     },
     {
@@ -3990,6 +4024,8 @@
     {
       "id": "frontend-composer-input-acceptance",
       "paths": [
+        "frontend/src/features/chat/useDirectDevices.ts",
+        "frontend/src/features/chat/DirectTransfer.tsx",
         "frontend/src/features/chat/Composer.tsx",
         "frontend/src/features/chat/ComposerAdmission.test.ts",
         "frontend/e2e/composer-layout.spec.ts",

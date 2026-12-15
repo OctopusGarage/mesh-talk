@@ -2,6 +2,50 @@ import { test, expect, type FavoriteAttachmentMock } from "./tauri-mock";
 import type { Page } from "@playwright/test";
 import { BOB, CHANNEL, enterChat, openBobDm } from "./helpers/session";
 
+test("Favorites holds its frame through a delayed read, search and detail", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 820, height: 620 });
+  await enterChat(page, "tester", "/?data=favorites-attachment");
+  await page.evaluate(() => {
+    const host = window as unknown as {
+      __TAURI_INTERNALS__: {
+        invoke: (command: string, args: unknown) => Promise<unknown>;
+      };
+      releaseList: () => void;
+    };
+    const gate = new Promise<void>((resolve) => {
+      host.releaseList = resolve;
+    });
+    const invoke = host.__TAURI_INTERNALS__.invoke;
+    host.__TAURI_INTERNALS__.invoke = async (command, args) => {
+      if (command === "owner_list_message_favorites") await gate;
+      return invoke(command, args);
+    };
+  });
+  await page.getByTestId("open-message-favorites").click();
+  const dialog = page.getByTestId("message-favorites");
+  const list = dialog.locator("[aria-busy]").first();
+  await expect(list).toHaveAttribute("aria-busy", "true");
+  const frame = await dialog.boundingBox();
+  expect(frame).not.toBeNull();
+  await page.evaluate(() =>
+    (window as unknown as { releaseList: () => void }).releaseList(),
+  );
+  const item = page.getByTestId("favorite-item").first();
+  await expect(item).toBeVisible();
+  expect(await dialog.boundingBox()).toEqual(frame);
+  const search = page.getByTestId("favorites-search");
+  await search.fill("definitely-not-a-saved-note");
+  await expect(item).toBeHidden();
+  await expect(list).toHaveAttribute("aria-busy", "false");
+  expect(await dialog.boundingBox()).toEqual(frame);
+  await search.clear();
+  await item.click();
+  await expect(dialog).toContainText("Keep for the field report");
+  expect(await dialog.boundingBox()).toEqual(frame);
+});
+
 test("collects related messages with searchable overall and individual notes", async ({
   page,
 }, testInfo) => {
@@ -104,7 +148,7 @@ test("single favorites preserve original navigation and selection resets between
   await expect(page.getByTestId("favorite-selection-toolbar")).toBeHidden();
 });
 
-test("Favorites and Nearby posts open independently by keyboard in a narrow window", async ({
+test("Favorites, Drive and Nearby posts open independently by keyboard in a narrow window", async ({
   page,
 }, testInfo) => {
   await page.setViewportSize({ width: 760, height: 640 });
@@ -120,6 +164,13 @@ test("Favorites and Nearby posts open independently by keyboard in a narrow wind
   await page.screenshot({ path: testInfo.outputPath("favorites-narrow.png") });
   await page.keyboard.press("Escape");
   await expect(trigger).toBeFocused();
+  await page.keyboard.press("Tab");
+  const drive = page.getByRole("button", { name: "My drive", exact: true });
+  await expect(drive).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(drive).toBeFocused();
   await page.keyboard.press("Tab");
   const nearby = page.getByRole("button", { name: "Nearby posts" });
   await expect(nearby).toBeFocused();

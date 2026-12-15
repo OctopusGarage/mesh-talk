@@ -1,5 +1,5 @@
 import { test, expect } from "./tauri-mock";
-import { BOB, CHANNEL, enterChat } from "./helpers/session";
+import { BOB, CHANNEL, enterChat, waitForChatShell } from "./helpers/session";
 
 test("short conversation names stay visible beside message times at minimum sidebar width", async ({
   page,
@@ -93,4 +93,131 @@ test("conversation selection and keyboard focus paint separate targets", async (
     }
     await avatar.focus();
   }
+});
+
+test("compact shortcuts leave room for conversations and folded contacts leave keyboard navigation", async ({
+  page,
+}) => {
+  await enterChat(page);
+  const nav = page.getByTestId("conversation-nav");
+  for (const height of [520, 620, 720, 800]) {
+    await page.setViewportSize({ width: 760, height });
+    const box = await nav.boundingBox();
+    expect(box!.height).toBeGreaterThanOrEqual(height - 320);
+    const header = page.getByTestId("self-identity");
+    expect(
+      await header.evaluate((el) => el.scrollHeight <= el.clientHeight),
+    ).toBe(true);
+  }
+  const toggle = page.getByTestId("direct-messages-toggle");
+  const offline = page.getByTestId("offline-contacts-toggle");
+  await offline.click();
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(offline).toBeHidden();
+  await expect(
+    page.getByTestId(`conversation-row-${BOB.account}`),
+  ).toBeHidden();
+  const group = page.getByTestId(`conversation-row-${CHANNEL.id}`);
+  await expect(group).toHaveAttribute("data-nav-position", "1");
+  await expect(group).toBeInViewport();
+  await toggle.press("Enter");
+  await expect(offline).toHaveAttribute("aria-expanded", "true");
+  await expect(
+    page.getByTestId(`conversation-row-${BOB.account}`),
+  ).toBeVisible();
+});
+
+test("personal chat collapses independently, keeps a shortcut and retries a failed save", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 760, height: 520 });
+  await page.addInitScript(() =>
+    localStorage.setItem("mesh-talk-sidebar-width", "230"),
+  );
+  await enterChat(page);
+  const toggle = page.getByTestId("personal-toggle");
+  const self = page.getByTestId("conversation-row-acc_self_aaaa1111");
+  const bob = page.getByTestId(`conversation-row-${BOB.account}`);
+  const shortcut = page.getByTestId("personal-shortcut");
+  await expect(self).toBeVisible();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await page.evaluate(() => {
+    const ipc = (
+      window as unknown as {
+        __TAURI_INTERNALS__: {
+          invoke: (
+            cmd: string,
+            args: Record<string, unknown>,
+          ) => Promise<unknown>;
+        };
+      }
+    ).__TAURI_INTERNALS__;
+    const invoke = ipc.invoke;
+    let fail = true;
+    ipc.invoke = async (cmd, args) => {
+      if (
+        cmd === "set_app_settings" &&
+        (args.patch as { personal_chat_collapsed?: boolean })
+          ?.personal_chat_collapsed &&
+        fail
+      ) {
+        fail = false;
+        throw new Error("disk full");
+      }
+      return invoke(cmd, args);
+    };
+  });
+  await toggle.click();
+  await expect(
+    page.getByText("Couldn’t save the sidebar layout. Try again."),
+  ).toBeVisible();
+  await expect(self).toBeVisible();
+  await toggle.press("Enter");
+  await expect(shortcut).toBeVisible();
+  await expect(toggle).toBeFocused();
+  const direct = page.getByTestId("direct-messages-toggle");
+  const title = await direct.locator("span").first().boundingBox();
+  const arrow = await direct.locator("svg").boundingBox();
+  expect(title!.height).toBeLessThan(20);
+  expect(arrow!.x - (title!.x + title!.width)).toBeLessThanOrEqual(8);
+  expect((await toggle.boundingBox())!.x + 32).toBeLessThanOrEqual(230);
+  await shortcut.hover();
+  await expect(page.getByRole("tooltip")).toHaveText("Message Yourself");
+  await page.mouse.move(400, 300);
+  await expect(self).toHaveCount(0);
+  await expect(bob).toHaveAttribute("data-nav-position", "1");
+  await expect(page.getByTestId("direct-messages-toggle")).toHaveAttribute(
+    "aria-expanded",
+    "true",
+  );
+  await bob.press("ArrowDown");
+  await expect(
+    page.getByTestId(`conversation-row-${CHANNEL.id}`),
+  ).toBeFocused();
+  await page.getByTestId("sidebar-overflow").click();
+  await page.getByTestId("sidebar-sign-out").click();
+  await page.getByTestId("login-tab-signin").click();
+  await page.getByTestId("login-username").fill("tester");
+  await page.getByTestId("login-password").fill("password123");
+  await page.getByTestId("login-submit").click();
+  await waitForChatShell(page);
+  await expect(shortcut).toBeVisible();
+  await expect(self).toHaveCount(0);
+  await page
+    .getByTestId("sidebar")
+    .screenshot({ path: test.info().outputPath("personal-compact.png") });
+  await shortcut.click();
+  await expect(shortcut).toHaveAttribute("aria-current", "true");
+  await expect(self).toHaveCount(0);
+  await toggle.press("Enter");
+  await expect(self).toHaveAttribute("aria-current", "true");
+  await expect(toggle).toBeFocused();
+  await expect(bob).toHaveAttribute("data-nav-position", "2");
+  await expect(shortcut).toHaveCount(0);
+  await toggle.click();
+  await expect(shortcut).toBeVisible();
+  await page.mouse.move(400, 300);
+  await expect(page.getByRole("tooltip")).toBeHidden();
+  await expect(toggle).not.toBeFocused();
 });

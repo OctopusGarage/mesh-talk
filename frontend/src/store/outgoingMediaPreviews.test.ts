@@ -310,3 +310,13 @@ it("reclaims a retired message row on its producer invalidation without waiting 
   expect(revokeUrl).toHaveBeenCalledExactlyOnceWith("blob:outgoing-1");
   expect(vi.getTimerCount()).toBe(0);
 });
+
+it("retains selected clips within the shared budget and revokes them on reset", () => {
+  const clip = new File(["clip"], "movie.mp4", { type: "video/mp4" });
+  retainOutgoingMediaPreview("clip", clip, ownerCurrent);
+  expect(createUrl).toHaveBeenCalledWith(clip);
+  const entry = getOutgoingMediaPreview("clip")!;
+  resetOutgoingMediaPreviews();
+  expect(entry.current()).toBe(false);
+  expect(revokeUrl).toHaveBeenCalledWith(entry.url);
+});

@@ -467,7 +467,7 @@ it.each(["file", "reaction", "recall"] as const)(
   },
 );
 
-it("keeps pending group uploads separate without revealing protected names or counting failures", () => {
+it("keeps pending group files inside the virtual log without a second upload tray", () => {
   chatState.active = { kind: "channel", id: "group", name: "Group" };
   chatState.channels = [
     { channel_id: "group", owner: "local", name: "Group", member_count: 3 },
@@ -494,8 +494,8 @@ it("keeps pending group uploads separate without revealing protected names or co
     ],
   };
   const html = renderToStaticMarkup(createElement(ConversationView));
-  expect(html.match(/data-testid="group-upload"/g)).toHaveLength(3);
-  expect(html.match(/photo.jpg/g)).toHaveLength(2);
+  expect(html).not.toContain('data-testid="group-upload"');
+  expect(html).toContain('role="log"');
+  expect(html).not.toContain("File details pending");
   expect(html).not.toContain("private.jpg");
-  expect(html).toContain(i18n.t("protectedMessage.label"));
 });

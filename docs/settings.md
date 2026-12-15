@@ -11,6 +11,15 @@ settings to confirm the value before editing it again.
 
 Installation startup and account sign-in load their respective native settings files. A missing file uses defaults. Unreadable or invalid settings stop that activation and preserve the original file for recovery. Older documents retain their values and receive defaults for omitted fields.
 
+## Personal chat in the sidebar
+
+Message Yourself starts expanded. Use the double chevron on its row to
+collapse it. The bookmark beside Direct messages opens the same conversation
+without expanding the row. Use the adjacent double chevron to restore the row.
+The native profile stores this choice per local account on this device,
+independently of the temporary Direct messages disclosure. Failed writes leave
+the last saved layout in place. Opening a conversation never changes this setting.
+
 ## Categories
 
 Categories follow three navigation groups. Narrow windows retain the same order in

@@ -31,7 +31,7 @@ after the updated copy is served publicly.
 
 ```bash
 node --test tools/help/discovery.test.mjs
-AI_EVAL_COMMAND='<non-interactive model command>' node scripts/ai-eval.mjs --suite docs/evals/public-discovery-ai-eval-suite.json --report target/geo/copy-eval.json
+node scripts/ai-eval.mjs --suite docs/evals/public-discovery-ai-eval-suite.json --report target/geo/copy-eval.json
 ```
 
 These are stable, repeatable cases for both the deterministic AI regression smoke gate and
@@ -63,8 +63,8 @@ Run:
 
 ```bash
 make eval-smoke
-AI_EVAL_COMMAND='<non-interactive model command>' make ai-eval
-AI_EVAL_COMMAND='<non-interactive model command>' node scripts/ai-eval.mjs --suite docs/evals/linked-device-sync-ai-eval-suite.json --report target/ai-eval/linked-device-sync-report.json
+make ai-eval
+node scripts/ai-eval.mjs --suite docs/evals/linked-device-sync-ai-eval-suite.json --report target/ai-eval/linked-device-sync-report.json
 ```
 
 Cases can declare `context_files` alongside their primary `subject_file`. The
@@ -104,15 +104,14 @@ tests, `scripts/diagnostics/tray-geometry-report.test.mjs`, and
 and source judgments do not prove native OS menu interaction or focus behavior.
 
 ```bash
-AI_EVAL_COMMAND='<non-interactive model command>' node scripts/ai-eval.mjs --suite docs/evals/tray-menu-ai-eval-suite.json --report target/ai-eval/tray-menu-report.json
+node scripts/ai-eval.mjs --suite docs/evals/tray-menu-ai-eval-suite.json --report target/ai-eval/tray-menu-report.json
 ```
 
 ## Release notes
 
 Use the [editor prompt](prompts/release-notes.md) for new changelog entries.
 Run the [release copy suite](release-notes-ai-eval-suite.json) after changing
-the template, rendering logic or reviewed notes. From the repository root,
-with `AI_EVAL_COMMAND` configured as described above, run
+the template, rendering logic or reviewed notes. Run these commands from the repository root.
 
 ```sh
 node --test scripts/diagnostics/release-notes.test.mjs &&
@@ -157,7 +156,7 @@ and media paths. Run it with the model-backed runner:
 node scripts/ai-eval.mjs --suite docs/evals/personal-calls-ai-eval-suite.json --report target/ai-eval/personal-calls.json
 ```
 
-Configure `AI_EVAL_COMMAND` as above. For executable media acceptance, use the
+For executable media acceptance, use the
 [two-site deployment and validation guide](../post-office-federation.md#one-to-one-call-deployment).
 
 ## Attachment transfer
@@ -170,7 +169,7 @@ runtime checks. Model findings supplement the loopback, browser and desktop
 evidence.
 
 ```bash
-AI_EVAL_COMMAND='<non-interactive model command>' node scripts/ai-eval.mjs --suite docs/evals/attachment-transfer-ai-eval-suite.json --report target/ai-eval/attachment-transfer-report.json
+node scripts/ai-eval.mjs --suite docs/evals/attachment-transfer-ai-eval-suite.json --report target/ai-eval/attachment-transfer-report.json
 ```
 
 For Mac photo selection, run the source review above with `--case MT-ATTACH-008`.
@@ -194,7 +193,7 @@ context. These judgments supplement executable Rust and browser regressions;
 they do not establish delivery or visual correctness by themselves.
 
 ```bash
-AI_EVAL_COMMAND='<non-interactive model command>' node scripts/ai-eval.mjs --suite docs/evals/group-reception-ai-eval-suite.json --report target/ai-eval/group-reception-report.json
+node scripts/ai-eval.mjs --suite docs/evals/group-reception-ai-eval-suite.json --report target/ai-eval/group-reception-report.json
 ```
 
 The recovery-presentation case supplies the relevant top-level sections of
@@ -220,7 +219,7 @@ state machine, and original directory freshness. It complements the default
 agent-workflow suite; model judgments do not replace unit or loopback evidence.
 
 ```bash
-AI_EVAL_COMMAND='<non-interactive model command>' node scripts/ai-eval.mjs --suite docs/evals/person-presence-ai-eval-suite.json --report target/ai-eval/person-presence-report.json
+node scripts/ai-eval.mjs --suite docs/evals/person-presence-ai-eval-suite.json --report target/ai-eval/person-presence-report.json
 ```
 
 ## Protected messages
@@ -241,16 +240,32 @@ contexts include delegated production owners; source judgments supplement unit,
 real-process and browser evidence and cannot certify native OS authentication.
 
 ```bash
-AI_EVAL_COMMAND='<non-interactive model command>' node scripts/ai-eval.mjs --suite docs/evals/protected-messages-ai-eval-suite.json --report target/ai-eval/protected-messages-report.json
+node scripts/ai-eval.mjs --suite docs/evals/protected-messages-ai-eval-suite.json --report target/ai-eval/protected-messages-report.json
 ```
 
 ## Evaluation workflow and limits
 
 `make eval-smoke` checks deterministic repository contracts and required scenario
-wiring without calling a model. `make ai-eval` runs the source cases above using
-the non-interactive command configured in `AI_EVAL_COMMAND`. To use an HTTP
-provider, configure that command to call it. The runner exits with an error
-when the command is missing. It requires a score in the range 0–1 and written
+wiring without calling a model. Local `make ai-eval` and `node scripts/ai-eval.mjs`
+send the selected prompts and source context to the signed-in Codex account
+unless you supply a different provider. Use `--list` to inspect cases offline.
+
+Each local run chooses the newest stable Codex CLI installed on an absolute
+PATH entry. It queries that executable's `codex debug models` catalog and uses
+the highest-priority visible API-supported model. Catalog priority reflects
+the provider's recommendation, not release chronology. The runner never
+installs software. It uses read-only ephemeral `codex exec` with user config
+ignored, so a pinned model cannot override discovery. All cases in one run
+share the same selection. The report records `cli_version` and `model`.
+
+Set `AI_EVAL_COMMAND` to override discovery with an explicit non-interactive
+command that reads the prompt on stdin and returns the verdict JSON on stdout.
+CI still requires that explicit provider. If discovery fails, check PATH,
+`codex login status` and the selected CLI's catalog. A null score means no
+usable verdict was received. A numeric score below the threshold is a completed
+evaluation that failed its rubric.
+
+The runner requires a score in the range 0–1 and written
 evidence for a passing verdict, and records the supplied source paths per case. Exit success alone does not establish
 runtime messaging, native UI behavior or usability.
 
@@ -284,7 +299,7 @@ observed interaction results and recheck affected journeys after changes.
 
 ```bash
 node scripts/ai-eval.mjs --suite docs/evals/desktop-ux-ai-eval-suite.json --list
-AI_EVAL_COMMAND='<non-interactive model command>' node scripts/ai-eval.mjs --suite docs/evals/desktop-ux-ai-eval-suite.json --report target/ai-eval/desktop-ux.json
+node scripts/ai-eval.mjs --suite docs/evals/desktop-ux-ai-eval-suite.json --report target/ai-eval/desktop-ux.json
 ```
 
 ### Triggers, full smoke and human review
@@ -323,7 +338,7 @@ Model source review complements real loopback and browser assertions; it does no
 prove native webview behavior or recipient delivery.
 
 ```bash
-AI_EVAL_COMMAND='<non-interactive model command>' node scripts/ai-eval.mjs --suite docs/evals/local-agent-access-ai-eval-suite.json --report target/ai-eval/local-agent-access-report.json
+node scripts/ai-eval.mjs --suite docs/evals/local-agent-access-ai-eval-suite.json --report target/ai-eval/local-agent-access-report.json
 ```
 
 The normal Rust suite runs `deterministic_provider_exercises_help_retry_and_disabled_service`
@@ -363,7 +378,7 @@ regression: the SDK calls its pre-exit hook before ShellExecute can fail, so the
 application must not retire native resources at that point.
 
 ```bash
-AI_EVAL_COMMAND='<non-interactive model command>' node scripts/ai-eval.mjs --suite docs/evals/desktop-updates-ai-eval-suite.json --report target/ai-eval/desktop-updates-report.json
+node scripts/ai-eval.mjs --suite docs/evals/desktop-updates-ai-eval-suite.json --report target/ai-eval/desktop-updates-report.json
 ```
 
 The score is a source review. Real signed application replacement, authorization
@@ -446,7 +461,7 @@ notification permission and linked-device browser scenarios. Native OS wakeups,
 energy and CPU require separate packaged-app measurements.
 
 ```bash
-AI_EVAL_COMMAND='<non-interactive model command>' node scripts/ai-eval.mjs --suite docs/evals/scheduled-work-ai-eval-suite.json --report target/ai-eval/scheduled-work-report.json
+node scripts/ai-eval.mjs --suite docs/evals/scheduled-work-ai-eval-suite.json --report target/ai-eval/scheduled-work-report.json
 ```
 
 The [one-to-one window sharing suite](window-sharing-ai-eval-suite.json) reviews

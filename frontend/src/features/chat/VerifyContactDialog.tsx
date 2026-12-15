@@ -210,10 +210,7 @@ export function VerifyContactDialog({
           </Button>
         </DialogTrigger>
       </ControlHint>
-      <DialogContent
-        className="max-h-[85dvh] overflow-y-auto"
-        data-testid="verify-dialog"
-      >
+      <DialogContent frame="panel" data-testid="verify-dialog">
         <DialogHeader>
           <DialogTitle>{t("verify.title")}</DialogTitle>
           <DialogDescription>

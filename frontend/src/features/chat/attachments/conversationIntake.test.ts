@@ -450,18 +450,27 @@ it("preserves paste filenames and MIME/extension classification", async () => {
     "/tmp/staged",
     true,
     null,
+    undefined,
+    undefined,
+    { imageDimensions: undefined },
   );
   expect(useChat.getState().sendFile).toHaveBeenNthCalledWith(
     2,
     "/tmp/staged",
     true,
     null,
+    undefined,
+    undefined,
+    { imageDimensions: undefined },
   );
   expect(useChat.getState().sendFile).toHaveBeenNthCalledWith(
     3,
     "/tmp/staged",
     false,
     null,
+    undefined,
+    undefined,
+    { imageDimensions: undefined },
   );
 });
 it("rejects files above the IPC limit before reading and reports the original message", async () => {
@@ -723,6 +732,9 @@ it("allows a new intentional batch to reuse a File from an abandoned partial bat
     "/tmp/intentional-resend",
     true,
     null,
+    undefined,
+    undefined,
+    { imageDimensions: undefined },
   );
 });
 function IntakeProbe({ translate }: { translate: typeof i18n.t }) {
@@ -872,6 +884,10 @@ it("preserves files pasted into the real Composer while an earlier batch succeed
   expect(useChat.getState().sendFile).toHaveBeenCalledExactlyOnceWith(
     "/tmp/first",
     true,
+    undefined,
+    undefined,
+    undefined,
+    { imageDimensions: undefined },
   );
 });
 
@@ -902,6 +918,9 @@ it("preserves the selected expiry through picker and paste intake after merging 
       "/tmp/pasted.png",
       true,
       null,
+      undefined,
+      undefined,
+      { imageDimensions: undefined },
     );
     expect(composer.expiryDurationMs).toBeNull();
   } finally {
@@ -1775,6 +1794,7 @@ it("reuses staged image bytes for the optimistic preview without another native 
   await act(async () => composer.onPasteFiles!([selected]));
   const calls = vi.mocked(useChat.getState().sendFile).mock.calls;
   const args = calls[calls.length - 1];
+  expect(args[5]).toEqual({ imageDimensions: [32, 32] });
   const preview = args[3]!;
   expect(preview.type).toBe("image/png");
   expect(preview.size).toBe(header.length);
@@ -1798,6 +1818,9 @@ it("sends oversized-pixel images without creating an optimistic original decode"
     "/tmp/large-pixels.png",
     true,
     null,
+    undefined,
+    undefined,
+    { imageDimensions: undefined },
   );
 });
 
@@ -1878,6 +1901,10 @@ it("keeps confirmed videos in the draft and submits the binary payload as media"
   expect(useChat.getState().sendFile).toHaveBeenCalledWith(
     "/cache/video-1.mp4",
     true,
+    undefined,
+    video,
+    undefined,
+    { imageDimensions: undefined },
   );
 });
 

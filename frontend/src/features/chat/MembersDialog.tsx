@@ -395,7 +395,7 @@ export function MembersDialog({ dissolved = false }: { dissolved?: boolean }) {
           <Users className="h-4 w-4" />
         </Button>
       </DialogTrigger>
-      <DialogContent>
+      <DialogContent frame="panel">
         <DialogHeader>
           <DialogTitle className="flex min-w-0 flex-wrap items-baseline gap-2">
             {settingsOpen ? t("members.groupSettings") : t("members.title")}
