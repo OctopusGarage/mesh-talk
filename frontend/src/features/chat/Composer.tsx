@@ -1,3 +1,5 @@
+import { DirectSend } from "./DirectTransfer";
+import { useDirectDevices } from "./useDirectDevices";
 import { useStickerActions } from "./useStickerActions";
 import type { AttachmentTransferMode } from "@/lib/types";
 import { decodeCodeBlock, encodeCodeBlock } from "@/lib/codeBlock";
@@ -159,6 +161,7 @@ export function Composer({
   onDraftChange,
   onAttach,
   allowPlainTransfer,
+  directRecipient,
   onCamera,
   onVoice,
   onAttachDirectory,
@@ -199,6 +202,7 @@ export function Composer({
   onVoice?: () => void;
   onAttach?: (mode?: AttachmentTransferMode) => void;
   allowPlainTransfer?: boolean;
+  directRecipient?: { owner: string; account: string; name: string };
   onAttachDirectory?: (mode?: AttachmentTransferMode) => void;
   /** Send copied files after the user presses Enter or Send. */
   onPasteFiles?: (files: File[]) => Promise<void>;
@@ -255,6 +259,7 @@ export function Composer({
   const [expiryOpen, setExpiryOpen] = useState(false);
   const [protectionOpen, setProtectionOpen] = useState(false);
   const [screenshotMenuOpen, setScreenshotMenuOpen] = useState(false);
+  const [directOpen, setDirectOpen] = useState(false);
   const [mediaMenu, setMediaMenu] = useState<"camera" | "files" | null>(null);
   const [showTools, setShowTools] = useState(false);
   const [pendingSend, setPendingSend] = useState<"text" | "files" | null>(null);
@@ -617,6 +622,12 @@ export function Composer({
       data-testid="composer"
       className="composer-dock border-t bg-[hsl(var(--composer-surface))] px-4 pb-3 pt-3"
     >
+      {directOpen &&
+        directRecipient &&
+        !protection &&
+        expiryDurationMs == null && (
+          <DirectSend {...directRecipient} close={() => setDirectOpen(false)} />
+        )}
       {(protection || (onExpiryDurationChange && expiryDurationMs != null)) && (
         <div className="mx-auto mb-1 flex max-w-[820px] flex-wrap items-center gap-x-3">
           {onExpiryDurationChange && expiryDurationMs != null && (
@@ -1074,6 +1085,14 @@ export function Composer({
                   )}
                   allowPlain={!!allowPlainTransfer && !protection}
                   blocked={!!protection}
+                  direct={
+                    mediaMenu === "files" &&
+                    directRecipient &&
+                    !protection &&
+                    expiryDurationMs == null
+                      ? { ...directRecipient, open: () => setDirectOpen(true) }
+                      : undefined
+                  }
                   file={onAttach}
                   folder={onAttachDirectory}
                   close={() => setMediaMenu(null)}
@@ -1394,19 +1413,26 @@ export function Composer({
 // carry a plaintext choice into a later attachment.
 function AttachmentChoices({
   allowPlain,
+  direct,
   blocked,
   file,
   folder,
   close,
 }: {
   allowPlain: boolean;
+  direct?: { owner: string; account: string; open: () => void };
   blocked: boolean;
   file?: (mode?: AttachmentTransferMode) => void;
   folder?: (mode?: AttachmentTransferMode) => void;
   close: () => void;
 }) {
   const { t } = useTranslation();
-  const [plain, setPlain] = useState(false);
+  const [mode, setMode] = useState<"encrypted" | "plain" | "direct">(
+    "encrypted",
+  );
+  const { devices } = useDirectDevices(direct?.owner, direct?.account);
+  const available = !!direct && !!devices?.length;
+  const live = mode === "direct";
   const group = useId();
   return (
     <>
@@ -1417,7 +1443,7 @@ function AttachmentChoices({
           </legend>
           {[false, true].map((isPlain) => {
             const Icon = isPlain ? LockOpen : Lock;
-            const selected = plain === isPlain;
+            const selected = !live && (mode === "plain") === isPlain;
             return (
               <label
                 key={String(isPlain)}
@@ -1459,7 +1485,7 @@ function AttachmentChoices({
                   type="radio"
                   name={group}
                   checked={selected}
-                  onChange={() => setPlain(isPlain)}
+                  onChange={() => setMode(isPlain ? "plain" : "encrypted")}
                   data-testid={
                     isPlain ? "composer-mode-plain" : "composer-mode-encrypted"
                   }
@@ -1468,6 +1494,47 @@ function AttachmentChoices({
               </label>
             );
           })}
+          {direct && (
+            <label
+              className={cn(
+                "flex items-start gap-3 rounded-md px-3 py-2",
+                available
+                  ? "cursor-pointer hover:bg-accent/50"
+                  : "cursor-not-allowed text-muted-foreground",
+              )}
+            >
+              <Zap
+                aria-hidden="true"
+                className={cn(
+                  "mt-0.5 size-4 shrink-0",
+                  available && "text-signal",
+                )}
+              />
+              <span className="min-w-0 flex-1 text-[13px] font-medium leading-5">
+                {t("direct.title")}
+                <span className="mt-0.5 block text-xs font-normal leading-4 text-muted-foreground">
+                  <span role="status">
+                    {t(
+                      available
+                        ? "direct.hint"
+                        : devices
+                          ? "direct.offline"
+                          : "common.loading",
+                    )}
+                  </span>
+                </span>
+              </span>
+              <input
+                type="radio"
+                name={group}
+                disabled={!available}
+                checked={live}
+                onChange={() => setMode("direct")}
+                data-testid="composer-mode-direct"
+                className="mt-1 size-3.5 shrink-0 accent-signal focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              />
+            </label>
+          )}
         </fieldset>
       )}
       {[
@@ -1478,7 +1545,7 @@ function AttachmentChoices({
           id: "composer-attach",
         },
         {
-          action: folder,
+          action: live ? undefined : folder,
           icon: FolderUp,
           label: t("composer.attachDirectory"),
           id: "composer-attach-directory",
@@ -1489,12 +1556,13 @@ function AttachmentChoices({
             <Button
               key={id}
               variant="ghost"
-              disabled={blocked}
+              disabled={blocked || (live && !available)}
               data-testid={id}
               className="h-10 w-full justify-start gap-3 px-3"
               onClick={() => {
                 close();
-                if (allowPlain && plain) action("plainTcp");
+                if (live) direct?.open();
+                else if (allowPlain && mode === "plain") action("plainTcp");
                 else action();
               }}
             >

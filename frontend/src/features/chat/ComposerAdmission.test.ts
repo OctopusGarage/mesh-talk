@@ -4,8 +4,14 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import "@/lib/i18n";
 import { Composer } from "./Composer";
+import { useChat } from "@/store/chat";
 import { packMetadata, usePacks } from "@/store/packs";
 import type { StickerPack } from "@/lib/pack";
+const directList = vi.hoisted(() => vi.fn());
+vi.mock("@tauri-apps/api/core", async (original) => ({
+  ...(await original<typeof import("@tauri-apps/api/core")>()),
+  invoke: directList,
+}));
 vi.mock("@/lib/motion", async (original) => ({
   ...(await original<typeof import("@/lib/motion")>()),
   useMotionOK: () => false,
@@ -796,4 +802,64 @@ it("keeps voice beside Send and scopes plaintext to one file or folder choice", 
   await press("attachments");
   await press("attach");
   expect(file).toHaveBeenLastCalledWith();
+});
+
+it("offers direct transfer only for eligible private files and resets on dismissal", async () => {
+  const control = (id: string) =>
+    document.querySelector<HTMLInputElement>(`[data-testid="composer-${id}"]`);
+  const press = (id: string) => act(async () => control(id)!.click());
+  directList.mockResolvedValue([{ id: "device", name: "Bob" }]);
+  for (const eligible of [true, false]) {
+    await act(async () =>
+      root.render(
+        createElement(Composer, {
+          key: String(eligible),
+          onSend: send,
+          placeholder: "Message",
+          mentionNames: [],
+          onAttach: vi.fn(),
+          onAttachDirectory: vi.fn(),
+          allowPlainTransfer: true,
+          directRecipient: eligible
+            ? { owner: "me", account: "peer", name: "Bob" }
+            : undefined,
+        }),
+      ),
+    );
+    await press("more-tools");
+    await press("attachments");
+    if (eligible) {
+      await press("mode-direct");
+      expect(control("mode-direct")!.checked).toBe(true);
+      expect(control("attach-directory")).toBeNull();
+      const previous = useChat.getState().peers;
+      directList.mockResolvedValue([]);
+      await act(async () =>
+        useChat.setState({
+          peers: [
+            {
+              user_id: "device",
+              account_id: "peer",
+              name: "Bob",
+              post_office: false,
+              addr: "relay",
+              directly_reachable: false,
+            },
+          ],
+        }),
+      );
+      expect(control("mode-direct")!.disabled).toBe(true);
+      expect(control("attach")!.disabled).toBe(true);
+      await press("mode-plain");
+      expect(control("attach")!.disabled).toBe(false);
+      await press("attachments");
+      await act(async () => useChat.setState({ peers: previous }));
+      await press("attachments");
+      expect(control("mode-encrypted")!.checked).toBe(true);
+      expect(control("mode-direct")!.disabled).toBe(true);
+      await press("mode-direct");
+      expect(control("mode-encrypted")!.checked).toBe(true);
+    } else expect(control("mode-direct")).toBeNull();
+    await press("attachments");
+  }
 });

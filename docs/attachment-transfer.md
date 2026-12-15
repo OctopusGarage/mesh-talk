@@ -8,6 +8,48 @@ authorization and custody invariants. The [decision log](decisions.md#chunk-addr
 records compatibility choices. The [performance requirements](performance-requirements.md#outgoing-file-preparation)
 own regression budgets and measurement requirements.
 
+## Live direct transfer
+
+A private conversation can offer one ordinary file to one directly discovered
+device. The desktop selects a fresh route for its certified account and opens a
+dedicated Noise session pinned to that device. Both endpoints enforce personal
+privacy and account admission. A supporting receiver must approve a destination
+before the first byte. An unsupported or unreachable peer ends this attempt.
+No ordinary attachment, account fan-out, office grant or automatic retry is created.
+
+The open picker checks the backend device list again on roster changes and
+around file selection. Disable direct transfer when there is no eligible device.
+A routed discovery result may cross LANs. A post-office directory entry alone
+cannot authorize a connection. Each candidate in the bounded dial must still
+have fresh direct discovery for that device and account after admission waits.
+A network change during setup invalidates the attempt. The authenticated
+connection and receiver approval establish actual availability.
+
+The authenticated v1 offer binds the name, size and checksum choice. Only the
+exact body length travels in plaintext. The final authenticated frame carries
+either a completion marker or SHA-256 of the streamed bytes, as requested.
+Verification defaults off for every send. Neither mode conceals the payload.
+The sender checks the open source length and modification time again. These
+checks cannot guarantee a snapshot when another process edits the source.
+
+With SHA-256 off, Linux and macOS send the open file with `sendfile`.
+Each 512 KiB range rechecks admission
+after the policy wait. A failed native write retires the connection because
+the peer may have received a prefix. Windows, other platforms and sends with SHA-256
+use a two-block reader queue. The receiver always uses a two-block writer
+queue. Both queues use 512 KiB blocks. File workers hold runtime work permits
+and cannot publish. The receiving device owns the temporary file
+beside the chosen destination. Only a successful final frame, current session,
+lock revision and policy can publish without overwriting. The sender needs the
+authenticated save receipt. Losing that receipt can leave a saved file with an
+unconfirmed sender. Publication does not promise power-loss durability.
+
+Four active sessions per participant share a twelve-row in-memory projection,
+with one live session per peer per direction. Progress wakes are coalesced at
+200 ms per session. Decision waits expire after two minutes and body waits after
+30 seconds of inactivity per block. Cancellation closes the queues and retirement
+clears session state. No background scans, polling or history are required.
+
 ## Shared lifecycle
 
 1. **Stage and offer.** The sender prepares a profile-owned source and sends a

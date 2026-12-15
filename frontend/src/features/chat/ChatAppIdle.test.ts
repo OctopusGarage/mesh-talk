@@ -27,6 +27,7 @@ vi.mock("./Sidebar", () => ({
   },
 }));
 vi.mock("./ConversationView", () => ({ ConversationView: () => null }));
+vi.mock("./DirectTransfer", () => ({ DirectTransfers: () => null }));
 vi.mock("./CallDialog", () => ({ CallDialog: () => null }));
 vi.mock("./AccountProtectionNotice", () => ({
   AccountProtectionNotice: () => null,

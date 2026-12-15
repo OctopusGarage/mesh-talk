@@ -16,6 +16,14 @@ use std::{
 };
 use tokio::net::TcpStream;
 
+#[derive(Clone, Copy)]
+enum DialMode<'a> {
+    Background,
+    Interactive,
+    Watch,
+    DirectFile { account: &'a str, network: u64 },
+}
+
 /// Captured before operation guards, so even a later error/cancellation retires
 /// those guards before publishing an actual policy-generation dependency change.
 pub(super) struct ProfilePolicyWake<'a> {
@@ -1570,8 +1578,7 @@ impl Node {
             addr,
             expected,
             priority,
-            false,
-            false,
+            DialMode::Background,
             super::session_pool::AuthenticationAdmission::Backpressure,
         )
         .await
@@ -1589,8 +1596,7 @@ impl Node {
             addr,
             expected,
             super::session_pool::AuthenticationPriority::Ordinary,
-            false,
-            false,
+            DialMode::Background,
             admission,
         )
         .await
@@ -1607,8 +1613,24 @@ impl Node {
             addr,
             expected,
             super::session_pool::AuthenticationPriority::Ordinary,
-            true,
-            false,
+            DialMode::Interactive,
+            super::session_pool::AuthenticationAdmission::Backpressure,
+        )
+        .await
+    }
+
+    pub(super) async fn privacy_dial_direct_file(
+        &self,
+        addr: std::net::SocketAddr,
+        expected: &PublicIdentity,
+        account: &str,
+        network: u64,
+    ) -> Result<SecureChannel<TcpStream>, TransportError> {
+        self.privacy_dial_budgeted(
+            addr,
+            expected,
+            super::session_pool::AuthenticationPriority::Ordinary,
+            DialMode::DirectFile { account, network },
             super::session_pool::AuthenticationAdmission::Backpressure,
         )
         .await
@@ -1625,8 +1647,7 @@ impl Node {
             addr,
             expected,
             super::session_pool::AuthenticationPriority::Ordinary,
-            false,
-            true,
+            DialMode::Watch,
             super::session_pool::AuthenticationAdmission::Backpressure,
         )
         .await
@@ -1637,8 +1658,7 @@ impl Node {
         addr: std::net::SocketAddr,
         expected: &PublicIdentity,
         priority: super::session_pool::AuthenticationPriority,
-        interactive: bool,
-        watch: bool,
+        mode: DialMode<'_>,
         admission: super::session_pool::AuthenticationAdmission,
     ) -> Result<SecureChannel<TcpStream>, TransportError> {
         // One caller owns every route attempt and the disclosure lease. Keep
@@ -1646,7 +1666,7 @@ impl Node {
         // fresh full deadline for each capacity wait or candidate wave.
         tokio::time::timeout(
             super::route_timing::MAX_AUTHENTICATION_DEADLINE,
-            self.privacy_dial_inner(addr, expected, priority, interactive, watch, admission),
+            self.privacy_dial_inner(addr, expected, priority, mode, admission),
         )
         .await
         .map_err(|_| TransportError::Noise("dial deadline exceeded".into()))?
@@ -1657,8 +1677,7 @@ impl Node {
         addr: std::net::SocketAddr,
         expected: &PublicIdentity,
         priority: super::session_pool::AuthenticationPriority,
-        interactive: bool,
-        watch: bool,
+        mode: DialMode<'_>,
         admission: super::session_pool::AuthenticationAdmission,
     ) -> Result<SecureChannel<TcpStream>, TransportError> {
         #[cfg(test)]
@@ -1693,6 +1712,17 @@ impl Node {
         #[cfg(test)]
         self.trace_account_client(expected, || "dial_policy_admitted".into());
         let mut candidates = self.privacy_route_candidates(addr, expected, announce.as_ref());
+        let interactive = matches!(mode, DialMode::Interactive | DialMode::DirectFile { .. });
+        let watch = matches!(mode, DialMode::Watch);
+        // The general dialer also knows historical addresses. A live file
+        // needs fresh discovery for each candidate, including staggered dials.
+        let route_allowed = |candidate| match mode {
+            DialMode::DirectFile { account, network } => {
+                self.direct_file_endpoint(expected, account, candidate, network)
+            }
+            _ => true,
+        };
+        candidates.retain(|candidate| route_allowed(*candidate));
         let recipient_delivery = matches!(
             admission,
             super::session_pool::AuthenticationAdmission::RecipientDelivery
@@ -1777,6 +1807,9 @@ impl Node {
                         async {
                             #[cfg(test)]
                             self.trace_account_client(expected, || "dial_tcp_connect_begin".into());
+                            if !route_allowed(candidate) {
+                                return Err(TransportError::AdmissionDenied);
+                            }
                             let stream = TcpStream::connect(candidate).await?;
                             #[cfg(test)]
                             self.trace_account_client(expected, || "dial_tcp_connect_end".into());

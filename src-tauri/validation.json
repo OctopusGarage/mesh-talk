@@ -2,6 +2,33 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "desktop-direct-file",
+      "paths": [
+        "src-tauri/src/chat_commands/direct_file.rs"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk",
+          "filters": [
+            "chat_commands::direct_file::"
+          ]
+        }
+      ],
+      "consumers": [
+        "frontend-direct-file"
+      ],
+      "capability": {
+        "summary": "Transfer one plaintext file to one online private device with optional integrity verification.",
+        "guide": "docs/attachment-transfer.md#live-direct-transfer",
+        "invariants": [
+          {
+            "name": "Only explicit consent permits a body. SHA-256 starts off per offer. An authenticated save receipt completes the send.",
+            "reference": "docs/attachment-transfer.md#live-direct-transfer"
+          }
+        ]
+      }
+    },
+    {
       "id": "desktop-drive",
       "paths": [
         "src-tauri/src/drive.rs"

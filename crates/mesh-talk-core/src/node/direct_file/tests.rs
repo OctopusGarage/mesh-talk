@@ -1,0 +1,268 @@
+use super::*;
+use crate::{
+    discovery::{Announce, visibility::DiscoveryVisibility},
+    identity::{account::Account, device::DeviceIdentity},
+    node::test_support::node_with_files,
+};
+use tokio::{net::TcpListener, sync::Notify};
+
+fn allow() -> Authority {
+    Arc::new(|commit| commit())
+}
+async fn wait(node: &Node, wake: &Notify, phase: &str) -> Transfer {
+    timeout(Duration::from_secs(12), async {
+        loop {
+            let next = wake.notified();
+            let views = node.direct_file_transfers();
+            if let Some(t) = views.iter().find(|t| t.phase == phase) {
+                return t.clone();
+            }
+            assert!(
+                !views.iter().any(|t| t.phase == "failed"),
+                "unexpected failure awaiting {phase}"
+            );
+            next.await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("waiting for {phase}"))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_device_offer_requires_consent_and_completes_both_modes() {
+    let ad = tempfile::tempdir().unwrap();
+    let bd = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let alice = DeviceIdentity::generate();
+    let bob = DeviceIdentity::generate();
+    let alice_account = Account::generate();
+    let bob_account = Account::generate();
+    let ap = Announce::new_with_account(&alice, &alice_account, "Alice", 1234);
+    let bp = Announce::new_with_account(
+        &bob,
+        &bob_account,
+        "Bob",
+        listener.local_addr().unwrap().port(),
+    );
+    let (a, _, _) = node_with_files(ad.path(), alice, alice_account, &bp);
+    let (b, _, mut normal) = node_with_files(bd.path(), bob, bob_account, &ap);
+    let aw = Arc::new(Notify::new());
+    let bw = Arc::new(Notify::new());
+    for (n, dir, proof, wake) in [(&a, &ad, &ap, aw.clone()), (&b, &bd, &bp, bw.clone())] {
+        n.configure_privacy(
+            dir.path(),
+            "pw",
+            proof,
+            Arc::new(DiscoveryVisibility::new(true)),
+        )
+        .unwrap();
+        n.enable_direct_files(Arc::new(move || wake.notify_one()));
+    }
+    let addr = listener.local_addr().unwrap();
+    let generation = *a.network_changes.borrow();
+    assert!(a.direct_file_endpoint(&bp.public(), &b.account_id(), addr, generation));
+    a.network_changes.send_modify(|revision| *revision += 1);
+    assert!(!a.direct_file_endpoint(&bp.public(), &b.account_id(), addr, generation));
+    assert!(
+        a.privacy_dial_direct_file(addr, &bp.public(), &b.account_id(), generation)
+            .await
+            .is_err()
+    );
+
+    // A directory can advertise an online account without a direct route.
+    let relay_only = Announce::new_with_account(
+        &DeviceIdentity::generate(),
+        &Account::generate(),
+        "Relay only",
+        addr.port(),
+    );
+    let relay_account = relay_only.account_id().unwrap();
+    a.roster
+        .lock()
+        .unwrap()
+        .update_relayed(&relay_only, addr, &a.user_id());
+    assert!(a.roster.lock().unwrap().get(&relay_only.user_id).is_some());
+    assert!(a.direct_file_devices(&relay_account).is_empty());
+    assert!(
+        a.start_direct_file(
+            relay_account,
+            relay_only.user_id.clone(),
+            ad.path().join("missing"),
+            false,
+            allow()
+        )
+        .await
+        .is_err_and(|e| e.kind() == io::ErrorKind::PermissionDenied)
+    );
+    let task = tokio::spawn(b.clone().run_accept_loop(listener));
+    let source = ad.path().join("example.bin");
+    let destination = bd.path().join("result.bin");
+    // Distinct offsets expose repeated ranges and a short final native write.
+    let data: Vec<u8> = (0..1024 * 1024 + 29).map(|i| (i % 251) as u8).collect();
+    std::fs::write(&source, &data).unwrap();
+    assert_eq!(a.direct_file_devices(&b.account_id()).len(), 1);
+    assert!(
+        a.start_direct_file(
+            a.account_id(),
+            bp.user_id.clone(),
+            source.clone(),
+            false,
+            allow()
+        )
+        .await
+        .is_err()
+    );
+    for (mode, expected) in [
+        (false, "declined"),
+        (false, "saved"),
+        (true, "saved"),
+        (true, "failed"),
+        (false, "cancelled"),
+    ] {
+        let id = a
+            .start_direct_file(
+                b.account_id(),
+                bp.user_id.clone(),
+                source.clone(),
+                mode,
+                allow(),
+            )
+            .await
+            .unwrap();
+        let offer = wait(&b, &bw, "offer").await;
+        assert_eq!(offer.checksum, mode);
+        assert_eq!(offer.account, a.account_id());
+        assert!(!destination.exists());
+        match expected {
+            "cancelled" => b.cancel_direct_file(offer.id).unwrap(),
+            "declined" => b.answer_direct_file(offer.id, None).unwrap(),
+            "failed" => {
+                std::fs::write(&destination, b"keep").unwrap();
+                b.answer_direct_file(offer.id, Some((destination.clone(), allow())))
+                    .unwrap();
+            }
+            _ => b
+                .answer_direct_file(offer.id, Some((destination.clone(), allow())))
+                .unwrap(),
+        }
+        wait(&b, &bw, expected).await;
+        wait(
+            &a,
+            &aw,
+            match expected {
+                "saved" => "sent",
+                "declined" => "declined",
+                _ => "failed",
+            },
+        )
+        .await;
+        if expected == "saved" {
+            assert_eq!(std::fs::read(&destination).unwrap(), data);
+        } else if expected == "failed" {
+            assert_eq!(std::fs::read(&destination).unwrap(), b"keep");
+        } else {
+            assert!(!destination.exists())
+        }
+        if destination.exists() {
+            std::fs::remove_file(&destination).unwrap();
+        }
+        a.cancel_direct_file(id).unwrap();
+        b.cancel_direct_file(offer.id).unwrap();
+    }
+    // A live source can change while the destination picker is open. Even
+    // without a digest the sender must withhold completion on a size change.
+    for changed in [true, false] {
+        if !changed {
+            std::fs::write(&source, []).unwrap();
+        }
+        let id = a
+            .start_direct_file(
+                b.account_id(),
+                bp.user_id.clone(),
+                source.clone(),
+                false,
+                allow(),
+            )
+            .await
+            .unwrap();
+        let offer = wait(&b, &bw, "offer").await;
+        if changed {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(&source)
+                .unwrap()
+                .set_len(data.len() as u64 + 1)
+                .unwrap();
+        }
+        b.answer_direct_file(offer.id, Some((destination.clone(), allow())))
+            .unwrap();
+        if changed {
+            wait(&a, &aw, "failed").await;
+            wait(&b, &bw, "failed").await;
+            assert!(!destination.exists());
+        } else {
+            wait(&a, &aw, "sent").await;
+            wait(&b, &bw, "saved").await;
+            assert_eq!(std::fs::metadata(&destination).unwrap().len(), 0);
+            std::fs::remove_file(&destination).unwrap();
+        }
+        a.cancel_direct_file(id).unwrap();
+        b.cancel_direct_file(offer.id).unwrap();
+    }
+    // Drive the real wire protocol with a corrupt digest, and with authority
+    // revoked while the sender is holding the final authenticated frame.
+    for revoke in [false, true] {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let valid = Arc::new(AtomicBool::new(true));
+        let flag = valid.clone();
+        let guard: Authority = Arc::new(move |commit| {
+            if !flag.load(Ordering::SeqCst) {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            commit()
+        });
+        let mut wire = a
+            .privacy_dial_interactive(addr, &bp.public())
+            .await
+            .unwrap();
+        wire.send(&[PREFIX, &[1], &3u64.to_be_bytes(), b"abc.bin"].concat())
+            .await
+            .unwrap();
+        let offer = wait(&b, &bw, "offer").await;
+        b.answer_direct_file(offer.id, Some((destination.clone(), guard)))
+            .unwrap();
+        assert_eq!(wire.recv().await.unwrap(), ACCEPT);
+        wire.direct_file_block(&mut [1, 2, 3], true).await.unwrap();
+        let digest = ring::digest::digest(&ring::digest::SHA256, &[1, 2, 3]);
+        if revoke {
+            valid.store(false, Ordering::SeqCst);
+        }
+        let _ = wire
+            .send(if revoke { digest.as_ref() } else { &[0; 32] })
+            .await;
+        wait(&b, &bw, "failed").await;
+        assert!(!destination.exists());
+        b.cancel_direct_file(offer.id).unwrap();
+    }
+    assert!(normal.try_recv().is_err());
+    task.abort();
+    let _ = task.await;
+    // Discovery can outlive the TCP listener. No automatic resend or custody.
+    let id = a
+        .start_direct_file(b.account_id(), bp.user_id.clone(), source, false, allow())
+        .await
+        .unwrap();
+    let unavailable = wait(&a, &aw, "offline").await;
+    assert_eq!(unavailable.id, id);
+    assert_eq!(unavailable.done, 0);
+    a.cancel_direct_file(id).unwrap();
+    assert!(a.direct_file_transfers().is_empty());
+}
+
+#[test]
+fn rejects_unsafe_offers() {
+    for name in ["", "..", "a/b", "a\\b", "bad\nname", "a:b"] {
+        assert!(validate(name, 1).is_err())
+    }
+    assert!(validate("x", crate::file::MAX_TRANSFER_BYTES + 1).is_err());
+}

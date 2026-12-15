@@ -214,6 +214,7 @@ impl Node {
     ) -> Option<tokio::task::JoinHandle<()>> {
         let permit = self.runtime_work.admit();
         self.runtime_work.close();
+        self.direct_files.stop();
         let views = self.take_prepared_sync_views();
         if views.is_empty() {
             return None;

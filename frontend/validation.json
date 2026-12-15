@@ -2,6 +2,28 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "frontend-direct-file",
+      "paths": [
+        "frontend/src/features/chat/DirectTransfer.tsx",
+        "frontend/src/features/chat/useDirectDevices.ts",
+        "frontend/src/features/chat/DirectTransfer.test.ts"
+      ],
+      "frontend": [
+        "src/features/chat/DirectTransfer.test.ts",
+        "src/features/chat/ComposerAdmission.test.ts"
+      ],
+      "capability": {
+        "summary": "Transfer one plaintext file to one online private device with optional integrity verification.",
+        "guide": "docs/attachment-transfer.md#live-direct-transfer",
+        "invariants": [
+          {
+            "name": "Disable direct transfer without a current device and recheck the selected device before sending. SHA-256 starts off per offer. An authenticated save receipt completes the send.",
+            "reference": "docs/attachment-transfer.md#live-direct-transfer"
+          }
+        ]
+      }
+    },
+    {
       "id": "frontend-drive",
       "escalation": [
         "Run e2e/mesh-drive.spec.ts for desktop selection and replica recovery."

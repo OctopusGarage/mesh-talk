@@ -96,6 +96,21 @@ test("composer reveals secondary actions on demand", async ({ page }) => {
       await rows.last().click();
       await expect(plain).toBeChecked();
       await expectFlatRows();
+      const direct = page.getByTestId("composer-mode-direct");
+      await expect(direct).toBeEnabled();
+      await page.keyboard.press("ArrowDown");
+      await expect(direct).toBeChecked();
+      await expect(direct).toBeFocused();
+      await expect(direct).toHaveCSS("outline-style", "solid");
+      await expect(direct.locator("..")).toHaveCSS("outline-style", "none");
+      await expect(page.getByTestId("composer-attach-directory")).toHaveCount(
+        0,
+      );
+      await plain.click();
+      await direct.click();
+      await expect(direct).toBeChecked();
+      await page.keyboard.press("ArrowUp");
+      await expect(plain).toBeChecked();
       await page.keyboard.press("ArrowUp");
       await expect(encrypted).toBeChecked();
       await expect(encrypted).toBeFocused();

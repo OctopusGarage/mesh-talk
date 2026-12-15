@@ -1,0 +1,71 @@
+import { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { useChat } from "@/store/chat";
+
+interface Device {
+  id: string;
+  name: string;
+}
+type Action =
+  | { kind: "devices"; account: string }
+  | { kind: "list" }
+  | {
+      kind: "send";
+      account: string;
+      device: string;
+      path: string;
+      checksum: boolean;
+    }
+  | { kind: "answer"; id: string; path: string | null }
+  | { kind: "cancel"; id: string };
+export function directFileCommand<T = void>(owner: string, action: Action) {
+  return invoke<T>("owner_direct_file", { owner, action });
+}
+
+export async function directDevices(owner: string, account: string) {
+  const rows = await directFileCommand<Device[]>(owner, {
+    kind: "devices",
+    account,
+  });
+  return Array.isArray(rows) ? rows : [];
+}
+
+// Read permissions and discovery deadlines from the backend. The roster
+// invalidates the open picker without polling or probing the network.
+export function useDirectDevices(owner?: string, account?: string) {
+  const routes = useChat((s) =>
+    !account
+      ? ""
+      : s.peers
+          .filter((p) => p.account_id === account)
+          .map((p) =>
+            [
+              p.user_id,
+              p.addr,
+              p.online,
+              p.directly_reachable,
+              p.discovered_on_lan,
+            ].join("/"),
+          )
+          .join("|"),
+  );
+  const [attempt, retry] = useState(0);
+  const key = JSON.stringify([owner, account, routes, attempt]);
+  const [snapshot, setSnapshot] = useState<{ key: string; rows: Device[] }>();
+  useEffect(() => {
+    if (!owner || !account) return;
+    let active = true;
+    void directDevices(owner, account)
+      .catch(() => [])
+      .then((rows) => {
+        if (active) setSnapshot({ key, rows });
+      });
+    return () => {
+      active = false;
+    };
+  }, [owner, account, key]);
+  return {
+    devices: snapshot?.key === key ? snapshot.rows : undefined,
+    refresh: () => retry((n) => n + 1),
+  };
+}

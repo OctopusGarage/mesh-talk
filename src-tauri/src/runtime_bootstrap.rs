@@ -152,6 +152,12 @@ pub(crate) fn spawn_node_runtime<R: tauri::Runtime>(
         .await
         {
             Ok(runtime) => {
+                let direct_app = app_handle.clone();
+                runtime
+                    .handle()
+                    .enable_direct_files(std::sync::Arc::new(move || {
+                        let _ = direct_app.emit("direct-file-changed", ());
+                    }));
                 // The conservative default remains effective if startup loses
                 // its session, settings revision, or unlocked authority.
                 let _ = crate::settings::prepare_origin_for_publication(

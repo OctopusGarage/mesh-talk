@@ -53,6 +53,20 @@ devices show download progress while they report it. **Received** means the
 device has verified the complete attachment. An offline device can still show
 its most recent signed receipt.
 
+## Send directly to one device
+
+In a private chat, choose the paperclip, **Direct transfer**, then **Attach a file**.
+Choose the receiving device and optionally turn on **Verify file integrity with
+SHA-256**. The checkbox starts off each time. Choose one file to send. The
+recipient has two minutes to select **Save as** and choose a new filename.
+Both devices need a compatible version and a direct connection.
+
+Anyone along the network path can read this file. With verification off,
+changes to the contents may go undetected. Use encrypted attachments for
+sensitive files. The transfer panel lasts for the current session. Direct
+transfers cannot be retrieved from chat history, resumed, forwarded by a post
+office or downloaded on other devices. If interrupted, send the file again.
+
 ## Find a file you sent
 
 On the computer you sent from, click the folder icon on a file card to

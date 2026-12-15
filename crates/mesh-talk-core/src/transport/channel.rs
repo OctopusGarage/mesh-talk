@@ -434,6 +434,28 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SecureChannel<S> {
 }
 
 impl SecureChannel<tokio::net::TcpStream> {
+    /// One bounded body block on a dedicated live transfer. After a partial
+    /// operation the caller must retire the connection, never resume framing.
+    pub(crate) async fn direct_file_block(
+        &mut self,
+        block: &mut [u8],
+        sending: bool,
+    ) -> std::io::Result<()> {
+        use tokio::io::AsyncWriteExt;
+        if !self.io_admitted() || self.pairing_only() || block.len() > 512 * 1024 {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        if sending {
+            self.stream_mut()?.write_all(block).await?;
+        } else {
+            self.stream_mut()?.read_exact(block).await?;
+        }
+        if !self.io_admitted() {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(())
+    }
+
     /// Read the exact payload length negotiated by the authenticated file protocol.
     pub(crate) async fn read_plain_file_chunk<'a>(
         &mut self,
@@ -464,8 +486,31 @@ impl SecureChannel<tokio::net::TcpStream> {
         offset: u64,
         len: usize,
     ) -> Result<(), TransportError> {
+        self.send_file_block(
+            file,
+            offset,
+            len,
+            std::time::Duration::from_secs(10),
+            || Ok(()),
+        )
+        .await
+    }
+
+    /// Recheck the live sender after waiting for the policy gate and before
+    /// submitting a bounded native write. Cancellation retires this socket.
+    pub(crate) async fn send_file_block(
+        &mut self,
+        file: &std::fs::File,
+        offset: u64,
+        len: usize,
+        limit: std::time::Duration,
+        authorize: impl FnOnce() -> std::io::Result<()> + Send,
+    ) -> Result<(), TransportError> {
+        if self.pairing_only() {
+            return Err(TransportError::AdmissionDenied);
+        }
         let admission = self.io_admission.clone();
-        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::time::timeout(limit, async {
             let _guard = match &admission {
                 Some(admission) => Some(admission.gate.read().await),
                 None => None,
@@ -473,6 +518,7 @@ impl SecureChannel<tokio::net::TcpStream> {
             if !self.io_admitted() {
                 return Err(TransportError::AdmissionDenied);
             }
+            authorize()?;
             let stream = self.stream.take().ok_or_else(retired_stream)?;
             #[cfg(windows)]
             let stream = super::plain_file::transmit_file(
@@ -580,7 +626,7 @@ fn kernel_send_file_range(
 ) -> std::io::Result<usize> {
     use std::os::fd::AsRawFd as _;
     // Both descriptors remain open throughout the syscall. The offset and
-    // count are local, and the source is a read-only snapshot for this transfer.
+    // count are local. Live transfers read the original file through an open handle.
     #[cfg(target_os = "linux")]
     {
         let mut offset = offset as libc::off_t;

@@ -1029,6 +1029,12 @@ impl Node {
         if is_relay && !self.relay_allowed(channel.peer_identity()) {
             return;
         }
+        if let Some(request) = first.strip_prefix(super::direct_file::PREFIX) {
+            if !is_relay {
+                Box::pin(self.receive_direct_file(channel, request)).await;
+            }
+            return;
+        }
         if let Some(request) = first.strip_prefix(super::drive::PREFIX) {
             self.serve_drive(&mut channel, request).await;
             return;

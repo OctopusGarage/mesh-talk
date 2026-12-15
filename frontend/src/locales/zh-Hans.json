@@ -600,6 +600,25 @@
     "imageDetails": "照片 · {{size}}",
     "image": "照片"
   },
+  "direct": {
+    "title": "极速直传",
+    "hint": "仅发给一台在线设备。沿途可读取明文内容，不支持离线接收或断点续传。",
+    "device": "接收设备",
+    "offline": "当前无法直连对方设备。极速直传不支持邮局中转，请改用普通附件。",
+    "pick": "选择文件并发送…",
+    "check": "使用 SHA-256 校验文件完整性",
+    "unchecked": "关闭校验时，文件内容被篡改可能无法察觉。",
+    "noHash": "未校验",
+    "offer": "收到明文直传请求。请仅接收可信文件。",
+    "connecting": "正在连接…",
+    "waiting": "等待对方接收…",
+    "transferring": "正在直传…",
+    "declined": "已拒绝",
+    "cancelled": "已取消",
+    "sent": "对方已保存",
+    "saved": "文件已保存",
+    "failed": "直传失败，请检查双方的连接、应用版本和保存位置。"
+  },
   "composer": {
     "expireAfterSend": "发送后到期",
     "keep": "不过期",

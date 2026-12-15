@@ -600,6 +600,25 @@
     "imageDetails": "相片 · {{size}}",
     "image": "相片"
   },
+  "direct": {
+    "title": "極速直傳",
+    "hint": "只傳畀一部在線裝置。沿途可以睇到明文內容，唔支援離線接收或者續傳。",
+    "device": "接收裝置",
+    "offline": "而家連唔到對方裝置。極速直傳唔支援郵局中轉，請改用普通附件。",
+    "pick": "揀檔案傳送…",
+    "check": "用 SHA-256 驗證檔案完整性",
+    "unchecked": "唔驗證可能察覺唔到檔案俾人改過。",
+    "noHash": "未驗證",
+    "offer": "收到明文直傳要求。請只接收可信嘅檔案。",
+    "connecting": "連線中…",
+    "waiting": "等緊對方接收…",
+    "transferring": "直傳中…",
+    "declined": "已拒絕",
+    "cancelled": "已取消",
+    "sent": "對方已儲存",
+    "saved": "檔案已儲存",
+    "failed": "直傳失敗，請檢查雙方連線、應用程式版本同儲存位置。"
+  },
   "composer": {
     "expireAfterSend": "傳送後到期",
     "keep": "唔會過期",

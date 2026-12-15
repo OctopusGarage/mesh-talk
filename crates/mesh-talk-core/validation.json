@@ -2,6 +2,34 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "core-direct-file",
+      "paths": [
+        "crates/mesh-talk-core/src/node/direct_file.rs",
+        "crates/mesh-talk-core/src/node/direct_file/"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk-core",
+          "filters": [
+            "node::direct_file::"
+          ]
+        }
+      ],
+      "consumers": [
+        "desktop-direct-file"
+      ],
+      "capability": {
+        "summary": "Transfer one plaintext file to one online private device with optional integrity verification.",
+        "guide": "docs/attachment-transfer.md#live-direct-transfer",
+        "invariants": [
+          {
+            "name": "Only fresh direct routes qualify, including after admission waits. Only explicit consent permits a body. SHA-256 starts off per offer. An authenticated save receipt completes the send.",
+            "reference": "docs/attachment-transfer.md#live-direct-transfer"
+          }
+        ]
+      }
+    },
+    {
       "id": "core-drive",
       "paths": [
         "crates/mesh-talk-core/src/node/drive/",

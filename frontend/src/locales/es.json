@@ -600,6 +600,25 @@
     "imageDetails": "Foto · {{size}}",
     "image": "Foto"
   },
+  "direct": {
+    "title": "Transferencia directa",
+    "hint": "En texto claro a un dispositivo conectado. Cualquiera en la ruta puede leer el archivo. Sin entrega sin conexión ni reanudación.",
+    "device": "Dispositivo receptor",
+    "offline": "No hay conexión directa con el dispositivo. La transferencia directa no admite intermediarios. Elige un archivo adjunto normal.",
+    "pick": "Elegir archivo y enviar…",
+    "check": "Verificar la integridad con SHA-256",
+    "unchecked": "Sin verificación, los cambios podrían pasar inadvertidos.",
+    "noHash": "Sin verificar",
+    "offer": "Solicitud de archivo sin cifrar. Acepta solo archivos de confianza.",
+    "connecting": "Conectando…",
+    "waiting": "Esperando aprobación…",
+    "transferring": "Transfiriendo…",
+    "declined": "Rechazado",
+    "cancelled": "Cancelado",
+    "sent": "Guardado por el destinatario",
+    "saved": "Archivo guardado",
+    "failed": "Error de transferencia. Comprueba la conexión, las versiones y el destino."
+  },
   "composer": {
     "expireAfterSend": "Caducar tras enviar",
     "keep": "Sin caducidad",

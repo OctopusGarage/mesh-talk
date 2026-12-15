@@ -600,6 +600,25 @@
     "imageDetails": "Photo · {{size}}",
     "image": "Photo"
   },
+  "direct": {
+    "title": "Direct transfer",
+    "hint": "Plaintext to one online device. Anyone on the network path can read the file. No offline delivery or resume.",
+    "device": "Receiving device",
+    "offline": "No direct connection to this device. Direct transfer cannot use a post office. Choose a regular attachment instead.",
+    "pick": "Choose a file to send…",
+    "check": "Verify file integrity with SHA-256",
+    "unchecked": "Without verification, changes to the data may go undetected.",
+    "noHash": "No checksum",
+    "offer": "Incoming plaintext file. Only accept files you trust.",
+    "connecting": "Connecting…",
+    "waiting": "Waiting for approval…",
+    "transferring": "Transferring…",
+    "declined": "Declined",
+    "cancelled": "Cancelled",
+    "sent": "Saved by recipient",
+    "saved": "File saved",
+    "failed": "Direct transfer failed. Check both devices, app versions and the save location."
+  },
   "composer": {
     "expireAfterSend": "Expire after send",
     "keep": "No expiry",

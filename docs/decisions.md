@@ -888,6 +888,20 @@ Explicit local migration also includes eligible attachment bytes and portable
 account documents and preferences. The destination creates a new device.
 Google Drive and standard exports retain their existing budgets and formats. See [Backup and recovery](backup-recovery.md).
 
+## Direct transfer in a private conversation
+
+Use a [single-device live session](attachment-transfer.md#live-direct-transfer)
+when the sender selects Direct transfer. Keep encrypted attachments as the
+default. Direct transfer uses plaintext with optional streaming SHA-256, off
+by default per offer. Its completion evidence is a save receipt from that
+device. It has no recoverable message or custody obligation.
+
+Use bounded `sendfile` on macOS and Linux when verification is off. Keep
+Windows live sends buffered because `TransmitFile` consistently increased
+elapsed time in paired Windows 11 to macOS LAN tests. Retain buffered
+reception and hash the exact outgoing bytes in the reader when verification
+is enabled. The wire format is unchanged.
+
 ## Chunk-addressed file transfer protocol (v2)
 
 The [attachment transfer architecture](attachment-transfer.md) is the current

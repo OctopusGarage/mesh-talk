@@ -600,6 +600,25 @@
     "imageDetails": "Foto · {{size}}",
     "image": "Foto"
   },
+  "direct": {
+    "title": "Transferência direta",
+    "hint": "Envio sem criptografia para um dispositivo online. Qualquer pessoa no caminho pode ler o arquivo. Sem entrega offline ou retomada.",
+    "device": "Dispositivo receptor",
+    "offline": "Sem conexão direta com o dispositivo. A transferência direta não aceita retransmissão. Escolha um anexo comum.",
+    "pick": "Escolher arquivo e enviar…",
+    "check": "Verificar a integridade com SHA-256",
+    "unchecked": "Sem verificação, alterações podem passar despercebidas.",
+    "noHash": "Sem verificação",
+    "offer": "Pedido de arquivo sem criptografia. Aceite apenas arquivos confiáveis.",
+    "connecting": "Conectando…",
+    "waiting": "Aguardando aprovação…",
+    "transferring": "Transferindo…",
+    "declined": "Recusado",
+    "cancelled": "Cancelado",
+    "sent": "Salvo pelo destinatário",
+    "saved": "Arquivo salvo",
+    "failed": "Falha na transferência. Confira a conexão, as versões e a pasta de destino."
+  },
   "composer": {
     "expireAfterSend": "Expirar após o envio",
     "keep": "Sem expiração",
