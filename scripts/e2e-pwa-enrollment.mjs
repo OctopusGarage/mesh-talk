@@ -1164,6 +1164,9 @@ try {
     peerLines,
     /(account message sent|account send failed:.*)/,
   ).then((line) => assert.equal(line, "account message sent"));
+  // The sender reports local acceptance even when delivery is still pending.
+  // Corrupt a pull only after the gateway has observed this specific reply.
+  await nextMatch(/from .*: (Native reply for phone)$/);
   alteredReplies.set("/v1/account-chat", (wire) => {
     assert.ok(wire.length > 128);
     return wire.slice(0, -2) + (wire.endsWith("00") ? "ff" : "00");

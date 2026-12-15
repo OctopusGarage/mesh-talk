@@ -2679,6 +2679,12 @@ send timeout or qualify production behavior under network pressure.
 
 ### Test selection and browser observations
 
+When injecting a fault into a reply, first observe the matching message at
+the serving endpoint. Sender acceptance can precede delivery. The
+[phone recovery fixture](../scripts/e2e-pwa-enrollment.mjs) waits for the
+gateway's incoming message before corrupting a pull. Keep the browser's
+recovery deadline and duplicate check independent of that prerequisite.
+
 For preloaded views, distinguish speculative failure from a failed user action.
 A single aborted request may already have recovered before the click. In the
 [settings recovery regression](../frontend/e2e/settings-recovery.spec.ts),
