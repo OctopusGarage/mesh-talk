@@ -500,6 +500,12 @@ impl Node {
     ) -> Result<AccountGroupOperationStatus, NodeError> {
         self.ensure_group_operation_account(expected_account)?;
         self.require_live_chat(group)?;
+        if matches!(
+            operation.kind(),
+            AccountGroupOperationKind::Invite | AccountGroupOperationKind::RemoveAccount
+        ) {
+            super::super::temporary::require_mutable_members(group)?;
+        }
         if super::super::temporary::marked(group)
             && matches!(operation, AccountGroupOperation::TransferOwnership { .. })
         {

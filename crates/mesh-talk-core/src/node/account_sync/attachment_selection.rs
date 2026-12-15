@@ -48,11 +48,40 @@ impl Node {
             }
         };
         let files = self.files.lock().expect("files mutex not poisoned").files();
+        let (limit, requests) = {
+            let policy = self.account_sync_policy.lock().unwrap();
+            (
+                policy.transfer.current.automatic_mib,
+                policy.transfer.requests.clone(),
+            )
+        };
+        let own = self.account_id();
+        let personal = account_conversation_id(&own, &own);
         let mut recall_context = None;
         for file in files {
             let file = file?;
             if self.media.contains(file) {
                 continue;
+            }
+            if let Some(mib) = limit
+                && !requests.contains(file.as_bytes())
+            {
+                let headers = self.received_files.lock().unwrap().file_headers(
+                    &file,
+                    None,
+                    super::super::transcript_repository::TranscriptPageLimit::default(),
+                )?;
+                if headers.rows.iter().any(|h| h.conversation == personal)
+                    && (mib == 0
+                        || self
+                            .files
+                            .lock()
+                            .unwrap()
+                            .manifest(file)?
+                            .is_some_and(|m| m.size() > u64::from(mib) * 1024 * 1024))
+                {
+                    continue;
+                }
             }
             if recall_context.is_none() {
                 recall_context = Some(self.account_file_recall_context()?);

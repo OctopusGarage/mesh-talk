@@ -25,6 +25,7 @@ export interface IdentityCrestProps {
   wrapName?: boolean;
   /** Optional presence; when set, a PresenceDot overlays the glyph. */
   status?: PresenceStatus;
+  statusLabel?: string;
   variant?: "compact" | "large";
   /** When set, the glyph becomes an editable avatar (set/remove photo) keyed by this id. */
   editAvatarId?: string;
@@ -46,6 +47,7 @@ export function IdentityCrest({
   hideId = false,
   wrapName = false,
   status,
+  statusLabel,
   variant = "compact",
   editAvatarId,
   editAvatarLabel,
@@ -60,6 +62,7 @@ export function IdentityCrest({
       size={glyphSize}
       verified={verified}
       title={name}
+      className={statusLabel ? "pointer-events-none" : undefined}
     />
   );
   return (
@@ -80,11 +83,12 @@ export function IdentityCrest({
           <PresenceDot
             status={status}
             label={
-              status === "online" ||
+              statusLabel ??
+              (status === "online" ||
               status === "offline" ||
               status === "reconnecting"
                 ? t(`presence.${status}`)
-                : undefined
+                : undefined)
             }
             size={large ? "lg" : "md"}
             className="pointer-events-none absolute -bottom-0.5 -right-0.5"

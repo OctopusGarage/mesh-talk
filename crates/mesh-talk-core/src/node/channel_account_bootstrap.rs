@@ -86,6 +86,8 @@ pub(super) enum AccountGroupRequest {
         channel: ConversationId,
         after: Option<String>,
     },
+    // Append only. Older group endpoints cannot acknowledge fixed invitations.
+    FixedPairCapability,
 }
 #[derive(Serialize, Deserialize)]
 pub(super) enum AccountGroupResponse {
@@ -588,6 +590,10 @@ impl super::Node {
                 return Ok(());
             }
             let response = match request {
+                AccountGroupRequest::FixedPairCapability => AccountGroupResponse::Capability {
+                    version: 2,
+                    proof: Box::new(self.own_group_proof()),
+                },
                 AccountGroupRequest::Capability => AccountGroupResponse::Capability {
                     version: 1,
                     proof: Box::new(self.own_group_proof()),

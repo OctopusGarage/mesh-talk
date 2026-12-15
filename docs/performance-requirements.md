@@ -64,6 +64,18 @@ memory and return to idle on packaged desktops with repeated retakes.
 
 ### Outgoing file preparation
 
+An open multiple-device picker or expanded personal download queries at most
+eight direct device labels per roster snapshot. Closed cards start no probes
+or timers. A live invitation releases the losing sockets before the first
+body block. Keep at most two manual personal downloads active in the desktop
+process. Each direct pull uses one 512 KiB stream buffer per endpoint, a
+verified export on the source and a private staging directory on the receiver.
+Release temporary files on success, disconnect and verification failure.
+Personal automatic downloads use the existing attachment scheduler, with up
+to 128 explicit file requests persisted per local account. The loopback
+control uses a 524,303-byte body and checks the final short block, export
+identity and rejection after recall. It establishes no throughput or RSS bound.
+
 File and folder choices create no idle work. Only a confirmed folder selection
 starts packing. Within the existing staging worker, budget one temporary archive
 (up to the directory limit) alongside the staged transfer. Drop the archive on

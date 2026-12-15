@@ -278,3 +278,152 @@ it("filters large invite lists without clearing selected accounts", async () => 
     await act(async () => root.unmount());
   }
 });
+
+it("starts a preselected temporary chat without sharing a local nickname", async () => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const close = vi.fn();
+  state.createChannel.mockClear().mockResolvedValue(true);
+  try {
+    await act(async () =>
+      root.render(
+        createElement(CreateChannelDialog, {
+          initialAccount: "einstein",
+          closeTemporary: close,
+        }),
+      ),
+    );
+    expect(
+      host.querySelector('select[aria-label="Temporary chat"]'),
+    ).toBeTruthy();
+    expect(host.querySelectorAll('input[type="checkbox"]')).toHaveLength(1);
+    await act(async () => {
+      [...host.querySelectorAll("button")]
+        .find((b) => b.textContent === "Create")!
+        .click();
+    });
+    expect(state.createChannel).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /^Temporary chat · \d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC$/,
+      ),
+      ["einstein"],
+      { mode: "idle", duration_ms: 259200000 },
+    );
+    expect(close).toHaveBeenCalledOnce();
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("clears the selection, name and lifetime together on cancel", async () => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(createElement(CreateChannelDialog)));
+    await act(async () => {
+      host
+        .querySelector<HTMLButtonElement>('button[aria-pressed="false"]')!
+        .click();
+      const input = host.querySelector("input")!;
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(input, "Private");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+    });
+    await act(async () => {
+      [...host.querySelectorAll("button")]
+        .find((b) => b.textContent === "Cancel")!
+        .click();
+    });
+    expect(host.querySelector("input")!.value).toBe("");
+    expect(host.querySelector('button[aria-pressed="true"]')).toBeNull();
+    expect(
+      host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked,
+    ).toBe(false);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("blocks creation if a selected account disappears", async () => {
+  const peers = state.peers;
+  const props = { initialAccount: "einstein", closeTemporary: vi.fn() };
+  const host = document.createElement("div");
+  const dialog = createRoot(host);
+  try {
+    await act(async () =>
+      dialog.render(createElement(CreateChannelDialog, props)),
+    );
+    state.peers = [];
+    await act(async () =>
+      dialog.render(createElement(CreateChannelDialog, props)),
+    );
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+      "unavailable",
+    );
+    expect(
+      [...host.querySelectorAll("button")].find(
+        (b) => b.textContent === "Create",
+      )!.disabled,
+    ).toBe(true);
+  } finally {
+    state.peers = peers;
+    await act(async () => dialog.unmount());
+  }
+});
+
+it("rechecks the deadline on submit and never falls back to a permanent group", async () => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const now = vi
+    .spyOn(Date, "now")
+    .mockReturnValue(new Date(2030, 0, 1, 11, 59).getTime());
+  state.createChannel.mockClear();
+  try {
+    await act(async () => root.render(createElement(CreateChannelDialog)));
+    const temporary = host.querySelector<HTMLInputElement>(
+      'input[type="checkbox"]',
+    )!;
+    const create = () =>
+      [...host.querySelectorAll("button")].find(
+        (b) => b.textContent === "Create",
+      )!;
+    await act(async () => {
+      host
+        .querySelector<HTMLButtonElement>('button[aria-pressed="false"]')!
+        .click();
+      temporary.click();
+    });
+    expect(create().disabled).toBe(false);
+    await act(async () => {
+      const mode = host.querySelector("select")!;
+      mode.value = "until";
+      mode.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await act(async () => {
+      const until = host.querySelector<HTMLInputElement>(
+        'input[type="datetime-local"]',
+      )!;
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(until, "2030-01-01T12:00");
+      until.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(create().disabled).toBe(false);
+    now.mockReturnValue(new Date(2030, 0, 1, 12, 0).getTime());
+    await act(async () => create().click());
+    expect(state.createChannel).not.toHaveBeenCalled();
+    expect(temporary.checked).toBe(true);
+    expect(host.querySelector('[role="alert"]')).not.toBeNull();
+    expect(create().disabled).toBe(true);
+    await act(async () => temporary.click());
+    expect(host.querySelector('input[type="datetime-local"]')).toBeNull();
+    expect(create().disabled).toBe(true);
+  } finally {
+    now.mockRestore();
+    await act(async () => root.unmount());
+  }
+});

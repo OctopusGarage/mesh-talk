@@ -1,3 +1,5 @@
+import { DirectSend, TransferPresets } from "./DirectTransfer";
+import { useDirectDevices } from "./useDirectDevices";
 import { deferredView } from "./deferredView";
 import {
   CameraCaptureDialog,
@@ -13,6 +15,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import {
+  type ReactElement,
   useCallback,
   useId,
   useLayoutEffect,
@@ -30,9 +33,7 @@ import {
   X,
   CornerUpLeft,
   Paperclip,
-  LockOpen,
   Zap,
-  Lock,
   FolderUp,
   Smile,
   Sticker as StickerIcon,
@@ -63,6 +64,23 @@ import {
 const StickerPicker = deferredView(
   async () => (await import("./StickerPicker")).StickerPicker,
 );
+
+// Each entry point needs its own trigger for positioning and Escape focus.
+function ComposerMenu({
+  trigger,
+  children,
+}: {
+  trigger: ReactElement;
+  children: (close: () => void) => ReactElement;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>{trigger}</PopoverTrigger>
+      {children(() => setOpen(false))}
+    </Popover>
+  );
+}
 
 const expiryOptions = [
   [null, "composer.keep"],
@@ -165,6 +183,7 @@ export function Composer({
   onDraftChange,
   onAttach,
   allowPlainTransfer,
+  directRecipient,
   onCamera,
   onVoice,
   onAttachDirectory,
@@ -206,6 +225,7 @@ export function Composer({
   onVoice?: () => void;
   onAttach?: (mode?: AttachmentTransferMode) => void;
   allowPlainTransfer?: boolean;
+  directRecipient?: { owner: string; account: string; name: string };
   onAttachDirectory?: (mode?: AttachmentTransferMode) => void;
   /** Send copied files after the user presses Enter or Send. */
   onPasteFiles?: (files: File[]) => Promise<void>;
@@ -260,9 +280,8 @@ export function Composer({
     import("@/lib/types").MessageProtection | undefined
   >(initialProtection);
   const [sendRejected, setSendRejected] = useState(false);
-  const [expiryOpen, setExpiryOpen] = useState(false);
-  const [protectionOpen, setProtectionOpen] = useState(false);
   const [screenshotMenuOpen, setScreenshotMenuOpen] = useState(false);
+
   const [mediaMenu, setMediaMenu] = useState<"camera" | "files" | null>(null);
   const [showTools, setShowTools] = useState(false);
   const [pendingSend, setPendingSend] = useState<"text" | "files" | null>(null);
@@ -617,6 +636,68 @@ export function Composer({
       detectMention(el.value, el.selectionStart ?? el.value.length);
   };
 
+  const renderExpiryMenu = (close: () => void) => (
+    <PopoverContent side="top" align="start">
+      <fieldset className="grid" disabled={queuing || admissionPending}>
+        <legend className="sr-only">{t("composer.expireAfterSend")}</legend>
+        {expiryOptions.map(([duration, key]) => (
+          <button
+            type="button"
+            key={key}
+            aria-pressed={expiryDurationMs === duration}
+            className="flex items-center justify-between gap-3 rounded-md px-3 py-2 text-left text-sm hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+            onClick={() => {
+              if (sendPendingRef.current || admissionPending) return;
+              onExpiryDurationChange?.(duration);
+              close();
+              ref.current?.focus();
+            }}
+          >
+            {t(key)}
+            {expiryDurationMs === duration && (
+              <Check aria-hidden="true" className="h-4 w-4 text-signal" />
+            )}
+          </button>
+        ))}
+      </fieldset>
+    </PopoverContent>
+  );
+
+  const renderProtectionMenu = (close: () => void) => (
+    <PopoverContent className="w-56 p-1" side="top" align="end">
+      <div role="group" aria-label={t("protectedMessage.label")}>
+        {(["normal", "click", "authenticate"] as const).map((mode) => (
+          <button
+            key={mode}
+            type="button"
+            aria-pressed={(protection ?? "normal") === mode}
+            data-testid={`composer-protection-${mode}`}
+            disabled={queuing || admissionPending}
+            onClick={() => {
+              if (sendPendingRef.current || admissionPending) return;
+              setProtection(mode === "normal" ? undefined : mode);
+              onProtectionChange?.(mode === "normal" ? undefined : mode);
+              close();
+              ref.current?.focus();
+            }}
+            className="flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+          >
+            {t(
+              mode === "normal"
+                ? "protectedMessage.normal"
+                : mode === "click"
+                  ? "protectedMessage.open"
+                  : "protectedMessage.modeVerify",
+            )}
+            {(protection ?? "normal") === mode && (
+              <Shield aria-hidden="true" className="h-3.5 w-3.5 text-signal" />
+            )}
+          </button>
+        ))}
+      </div>
+    </PopoverContent>
+  );
+
   const expiryLabel = expiryOptions.find(
     ([duration]) => duration === expiryDurationMs,
   )?.[1];
@@ -628,39 +709,47 @@ export function Composer({
       {(protection || (onExpiryDurationChange && expiryDurationMs != null)) && (
         <div className="mx-auto mb-1 flex max-w-[820px] flex-wrap items-center gap-x-3">
           {onExpiryDurationChange && expiryDurationMs != null && (
-            <button
-              type="button"
-              disabled={queuing || admissionPending}
-              className="inline-flex items-center gap-1.5 rounded-md px-1 py-1 text-xs hover:bg-accent"
-              onClick={() => {
-                setExpiryOpen(true);
-              }}
+            <ComposerMenu
+              trigger={
+                <button
+                  type="button"
+                  disabled={queuing || admissionPending}
+                  className="inline-flex items-center gap-1.5 rounded-md px-1 py-1 text-xs hover:bg-accent"
+                >
+                  <Timer className="h-3.5 w-3.5" />
+                  {t("composer.expireAfterSend")} ·{" "}
+                  {expiryLabel
+                    ? t(expiryLabel)
+                    : `${expiryDurationMs / 1000} s`}
+                </button>
+              }
             >
-              <Timer className="h-3.5 w-3.5" />
-              {t("composer.expireAfterSend")} ·{" "}
-              {expiryLabel ? t(expiryLabel) : `${expiryDurationMs / 1000} s`}
-            </button>
+              {renderExpiryMenu}
+            </ComposerMenu>
           )}
           {protection && (
             <div className="flex items-center gap-1 text-xs">
-              <button
-                type="button"
-                className="inline-flex items-center gap-1.5 rounded-md px-1 py-1 hover:bg-accent"
-                disabled={queuing || admissionPending}
-                onClick={() => {
-                  setProtectionOpen(true);
-                }}
+              <ComposerMenu
+                trigger={
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1.5 rounded-md px-1 py-1 hover:bg-accent"
+                    disabled={queuing || admissionPending}
+                  >
+                    <Shield className="h-3.5 w-3.5 shrink-0 text-signal" />
+                    <span>
+                      {t(
+                        protection === "click"
+                          ? "protectedMessage.open"
+                          : "protectedMessage.modeVerify",
+                      )}{" "}
+                      · {t("protectedMessage.textOnly")}
+                    </span>
+                  </button>
+                }
               >
-                <Shield className="h-3.5 w-3.5 shrink-0 text-signal" />
-                <span>
-                  {t(
-                    protection === "click"
-                      ? "protectedMessage.open"
-                      : "protectedMessage.modeVerify",
-                  )}{" "}
-                  · {t("protectedMessage.textOnly")}
-                </span>
-              </button>
+                {renderProtectionMenu}
+              </ComposerMenu>
               <button
                 type="button"
                 aria-label={t("protectedMessage.normal")}
@@ -744,7 +833,7 @@ export function Composer({
         </div>
       )}
 
-      <div className="group relative mx-auto max-w-[820px]">
+      <div className="relative mx-auto max-w-[820px]">
         {stickerNotice && (
           <div
             role="status"
@@ -1092,6 +1181,14 @@ export function Composer({
                   )}
                   allowPlain={!!allowPlainTransfer && !protection}
                   blocked={!!protection}
+                  direct={
+                    mediaMenu === "files" &&
+                    directRecipient &&
+                    !protection &&
+                    expiryDurationMs == null
+                      ? directRecipient
+                      : undefined
+                  }
                   file={onAttach}
                   folder={onAttachDirectory}
                   close={() => setMediaMenu(null)}
@@ -1138,8 +1235,8 @@ export function Composer({
               <Code2 className="h-4 w-4" aria-hidden="true" />
             </Button>
           )}
-          <Popover open={protectionOpen} onOpenChange={setProtectionOpen}>
-            <PopoverTrigger asChild>
+          <ComposerMenu
+            trigger={
               <Button
                 type="button"
                 variant="ghost"
@@ -1157,48 +1254,13 @@ export function Composer({
               >
                 <Shield className="h-4 w-4" aria-hidden="true" />
               </Button>
-            </PopoverTrigger>
-            <PopoverContent className="w-56 p-1" side="top" align="end">
-              <div role="group" aria-label={t("protectedMessage.label")}>
-                {(["normal", "click", "authenticate"] as const).map((mode) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    aria-pressed={(protection ?? "normal") === mode}
-                    data-testid={`composer-protection-${mode}`}
-                    disabled={queuing || admissionPending}
-                    onClick={() => {
-                      if (sendPendingRef.current || admissionPending) return;
-                      setProtection(mode === "normal" ? undefined : mode);
-                      onProtectionChange?.(
-                        mode === "normal" ? undefined : mode,
-                      );
-                      setProtectionOpen(false);
-                      ref.current?.focus();
-                    }}
-                    className="flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-                  >
-                    {t(
-                      mode === "normal"
-                        ? "protectedMessage.normal"
-                        : mode === "click"
-                          ? "protectedMessage.open"
-                          : "protectedMessage.modeVerify",
-                    )}
-                    {(protection ?? "normal") === mode && (
-                      <Shield
-                        aria-hidden="true"
-                        className="h-3.5 w-3.5 text-signal"
-                      />
-                    )}
-                  </button>
-                ))}
-              </div>
-            </PopoverContent>
-          </Popover>
+            }
+          >
+            {renderProtectionMenu}
+          </ComposerMenu>
           {onExpiryDurationChange && (
-            <Popover open={expiryOpen} onOpenChange={setExpiryOpen}>
-              <PopoverTrigger asChild>
+            <ComposerMenu
+              trigger={
                 <Button
                   type="button"
                   variant="ghost"
@@ -1211,40 +1273,10 @@ export function Composer({
                 >
                   <Timer className="h-4 w-4" aria-hidden="true" />
                 </Button>
-              </PopoverTrigger>
-              <PopoverContent side="top" align="start">
-                <fieldset
-                  className="grid"
-                  disabled={queuing || admissionPending}
-                >
-                  <legend className="sr-only">
-                    {t("composer.expireAfterSend")}
-                  </legend>
-                  {expiryOptions.map(([duration, key]) => (
-                    <button
-                      type="button"
-                      key={key}
-                      aria-pressed={expiryDurationMs === duration}
-                      className="flex items-center justify-between gap-3 rounded-md px-3 py-2 text-left text-sm hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
-                      onClick={() => {
-                        if (sendPendingRef.current || admissionPending) return;
-                        onExpiryDurationChange(duration);
-                        setExpiryOpen(false);
-                        ref.current?.focus();
-                      }}
-                    >
-                      {t(key)}
-                      {expiryDurationMs === duration && (
-                        <Check
-                          aria-hidden="true"
-                          className="h-4 w-4 text-signal"
-                        />
-                      )}
-                    </button>
-                  ))}
-                </fieldset>
-              </PopoverContent>
-            </Popover>
+              }
+            >
+              {renderExpiryMenu}
+            </ComposerMenu>
           )}
         </div>
 
@@ -1368,6 +1400,7 @@ export function Composer({
             size="icon"
             data-testid="composer-send"
             aria-label={t("composer.send")}
+            title={codeBlock ? t("codeBlock.hint") : t("redesign.keyboardHint")}
             className={cn(
               "h-9 w-9 shrink-0 rounded-md bg-signal text-primary-foreground",
             )}
@@ -1401,9 +1434,7 @@ export function Composer({
             {t("composer.queuing")}
           </p>
         ) : (
-          <p className="mt-1.5 h-4 text-right text-[11px] text-muted-foreground opacity-0 motion-safe:transition-opacity group-focus-within:opacity-100">
-            {t("redesign.keyboardHint")}
-          </p>
+          <div aria-hidden="true" className="mt-1.5 h-4" />
         )}
       </div>
     </div>
@@ -1414,114 +1445,141 @@ export function Composer({
 // carry a plaintext choice into a later attachment.
 function AttachmentChoices({
   allowPlain,
+  direct,
   blocked,
   file,
   folder,
   close,
 }: {
   allowPlain: boolean;
+  direct?: { owner: string; account: string; name: string };
   blocked: boolean;
   file?: (mode?: AttachmentTransferMode) => void;
   folder?: (mode?: AttachmentTransferMode) => void;
   close: () => void;
 }) {
   const { t } = useTranslation();
-  const [plain, setPlain] = useState(false);
+  const [live, setLive] = useState(false);
+  const [encrypted, setEncrypted] = useState(true);
+  const routes = useDirectDevices(direct?.owner, direct?.account);
+  const available = !!routes.devices?.length;
   const group = useId();
+  const control =
+    "mt-1 size-3.5 shrink-0 accent-signal focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+  const personal = direct && !allowPlain;
   return (
     <>
-      {allowPlain && (
-        <fieldset className="mb-1 border-b pb-1">
-          <legend className="px-3 pt-2 pb-1 text-xs font-medium text-muted-foreground">
-            {t("composer.transferMode")}
-          </legend>
-          {[false, true].map((isPlain) => {
-            const Icon = isPlain ? LockOpen : Lock;
-            const selected = plain === isPlain;
-            return (
-              <label
-                key={String(isPlain)}
-                className="flex cursor-pointer items-start gap-3 rounded-md px-3 py-2 hover:bg-accent/50"
-              >
-                <Icon
-                  aria-hidden="true"
+      {direct && !personal && (
+        <fieldset className="mb-1 border-b px-2 pt-1 pb-2">
+          <legend className="sr-only">{t("composer.transferMode")}</legend>
+          <div className="flex gap-1">
+            {[false, true].map((fast) => {
+              const Icon = fast ? Zap : Paperclip;
+              return (
+                <label
+                  key={String(fast)}
                   className={cn(
-                    "mt-0.5 size-4 shrink-0",
-                    selected && isPlain && "text-destructive",
+                    "flex flex-1 items-center justify-center gap-2 rounded-md p-2 text-[13px] font-medium",
+                    fast && !available
+                      ? "cursor-not-allowed text-muted-foreground"
+                      : "cursor-pointer hover:bg-accent/50",
+                    live === fast && "bg-accent text-signal",
                   )}
-                />
-                <span className="min-w-0 flex-1 text-[13px] font-medium leading-5">
-                  <span className="flex flex-wrap items-baseline gap-x-2">
-                    {t(isPlain ? "files.plaintextMode" : "files.encryptedMode")}
-                    <span
-                      title={
-                        isPlain ? t("composer.plainSpeedDetail") : undefined
-                      }
-                      className="inline-flex items-center gap-1 text-xs font-normal text-muted-foreground"
-                    >
-                      {isPlain && (
-                        <Zap aria-hidden="true" className="size-3 shrink-0" />
-                      )}
-                      {t(
-                        isPlain
-                          ? "composer.plainSpeed"
-                          : "composer.recommendedMode",
-                      )}
-                    </span>
-                  </span>
-                  <span className="mt-0.5 block text-xs font-normal leading-4 text-muted-foreground">
-                    {t(
-                      isPlain ? "composer.plainHint" : "composer.encryptedHint",
-                    )}
-                  </span>
-                </span>
-                <input
-                  type="radio"
-                  name={group}
-                  checked={selected}
-                  onChange={() => setPlain(isPlain)}
-                  data-testid={
-                    isPlain ? "composer-mode-plain" : "composer-mode-encrypted"
-                  }
-                  className="mt-1 size-3.5 shrink-0 accent-signal focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                />
-              </label>
-            );
-          })}
+                >
+                  <Icon aria-hidden="true" className="size-4 shrink-0" />
+                  {t(fast ? "direct.title" : "direct.standard")}
+                  <input
+                    type="radio"
+                    name={group}
+                    className={control}
+                    checked={live === fast}
+                    disabled={fast && !available}
+                    onChange={() => {
+                      setLive(fast);
+                      setEncrypted(true);
+                    }}
+                    data-testid={
+                      fast ? "composer-mode-direct" : "composer-mode-standard"
+                    }
+                  />
+                </label>
+              );
+            })}
+          </div>
+          <p className="mt-2 px-1 text-xs text-muted-foreground">
+            {t(live ? "direct.hint" : "direct.standardHint")}
+          </p>
+          {!live && !available && (
+            <p className="mt-1 px-1 text-xs text-muted-foreground">
+              {t(routes.devices ? "direct.offline" : "common.loading")}
+            </p>
+          )}
         </fieldset>
       )}
-      {[
-        {
-          action: file,
-          icon: Paperclip,
-          label: t("composer.attach"),
-          id: "composer-attach",
-        },
-        {
-          action: folder,
-          icon: FolderUp,
-          label: t("composer.attachDirectory"),
-          id: "composer-attach-directory",
-        },
-      ].map(
-        ({ action, icon: Icon, label, id }) =>
-          action && (
-            <Button
-              key={id}
-              variant="ghost"
-              disabled={blocked}
-              data-testid={id}
-              className="h-10 w-full justify-start gap-3 px-3"
-              onClick={() => {
-                close();
-                if (allowPlain && plain) action("plainTcp");
-                else action();
-              }}
-            >
-              <Icon />
-              {label}
+      {live && direct ? (
+        <>
+          {personal && (
+            <Button variant="ghost" onClick={() => setLive(false)}>
+              ← {t("direct.standard")}
             </Button>
-          ),
+          )}
+          <DirectSend {...direct} routes={routes} close={close} />
+        </>
+      ) : (
+        <>
+          {allowPlain && (
+            <TransferPresets encrypted={encrypted} change={setEncrypted} />
+          )}
+          {[
+            {
+              action: file,
+              icon: Paperclip,
+              label: t("composer.attach"),
+              id: "composer-attach",
+            },
+            {
+              action: folder,
+              icon: FolderUp,
+              label: t("composer.attachDirectory"),
+              id: "composer-attach-directory",
+            },
+          ].map(
+            ({ action, icon: Icon, label, id }) =>
+              action && (
+                <Button
+                  key={id}
+                  variant="ghost"
+                  disabled={blocked}
+                  data-testid={id}
+                  className="h-10 w-full justify-start gap-3 px-3"
+                  onClick={() => {
+                    close();
+                    if (allowPlain && !encrypted) action("plainTcp");
+                    else action();
+                  }}
+                >
+                  <Icon />
+                  {label}
+                </Button>
+              ),
+          )}
+          {personal && (
+            <div className="border-t px-3 py-2 text-xs text-muted-foreground">
+              <p>{t("direct.personalHint")}</p>
+              {available && (
+                <Button
+                  className="mt-1 w-full"
+                  variant="ghost"
+                  data-testid="composer-mode-direct"
+                  onClick={() => setLive(true)}
+                >
+                  <Zap className="size-4" />
+                  {t("direct.sendNow")}
+                </Button>
+              )}
+            </div>
+          )}
+        </>
       )}
     </>
   );

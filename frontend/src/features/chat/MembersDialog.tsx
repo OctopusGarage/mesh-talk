@@ -1,7 +1,11 @@
 import { DeleteChatDialog } from "./DeleteChatDialog";
 import { GroupControlStatus, PendingGroupControls } from "./GroupControlStatus";
 import { useGroupControlOperation } from "./useGroupControlOperation";
-import { canManageChannel, canParticipateChannel } from "./channelPermissions";
+import {
+  channelCapabilities,
+  canManageChannel,
+  canParticipateChannel,
+} from "./channelPermissions";
 import { ChannelMetadataSettings } from "./ChannelMetadataSettings";
 import {
   channelMemberAccounts,
@@ -90,6 +94,7 @@ export function MembersDialog({ dissolved = false }: { dissolved?: boolean }) {
   const channel = useChat((s) =>
     s.channels?.find((item) => item.channel_id === channelId),
   );
+  const capabilities = channelCapabilities(channel);
   const sharedReference = channel?.shared_reference === true;
   const accountAccess =
     liveSnapshot?.account_access !== undefined
@@ -449,20 +454,24 @@ export function MembersDialog({ dissolved = false }: { dissolved?: boolean }) {
               <ArrowLeft className="h-4 w-4" />
               {t("members.backToMembers")}
             </Button>
-            {!sharedReference && open && channelId && (
-              <ChannelMetadataSettings
-                key={`${channelId}:${localOwner}:${authGeneration}:${runtimeScope}:${myId}:metadata`}
-                channelId={channelId}
-                canManage={
-                  isOwner &&
-                  !channel?.archived &&
-                  !channel?.left &&
-                  !channel?.pending_invite
-                }
-              />
-            )}
+            {capabilities.groupSettings &&
+              !sharedReference &&
+              open &&
+              channelId && (
+                <ChannelMetadataSettings
+                  key={`${channelId}:${localOwner}:${authGeneration}:${runtimeScope}:${myId}:metadata`}
+                  channelId={channelId}
+                  canManage={
+                    isOwner &&
+                    !channel?.archived &&
+                    !channel?.left &&
+                    !channel?.pending_invite
+                  }
+                />
+              )}
             {channelId && (
               <GroupPreferences
+                showHistory={capabilities.manageMembers}
                 key={`${channelId}:${localOwner}:${authGeneration}:${runtimeScope}:${myId}`}
                 channelId={channelId}
                 myId={myId}
@@ -640,28 +649,31 @@ export function MembersDialog({ dissolved = false }: { dissolved?: boolean }) {
                             {t("members.pendingAcceptance")}
                           </span>
                         )}
-                        {isOwner && !memberIsOwner && !group.accountId && (
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            title={t("common.remove")}
-                            aria-label={`${t("common.remove")} ${name}`}
-                            disabled={busy}
-                            onClick={() =>
-                              channelId &&
-                              setPendingRemoval({
-                                channelId,
-                                id: m.user_id,
-                                name,
-                                account: false,
-                              })
-                            }
-                          >
-                            <X className="h-4 w-4" />
-                          </Button>
-                        )}
                         {isOwner &&
-                          !channel?.temporary &&
+                          capabilities.manageMembers &&
+                          !memberIsOwner &&
+                          !group.accountId && (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              title={t("common.remove")}
+                              aria-label={`${t("common.remove")} ${name}`}
+                              disabled={busy}
+                              onClick={() =>
+                                channelId &&
+                                setPendingRemoval({
+                                  channelId,
+                                  id: m.user_id,
+                                  name,
+                                  account: false,
+                                })
+                              }
+                            >
+                              <X className="h-4 w-4" />
+                            </Button>
+                          )}
+                        {isOwner &&
+                          capabilities.transferOwnership &&
                           !memberIsOwner &&
                           group.accountId &&
                           group.devices.some((device) => !device.pending) && (
@@ -685,28 +697,31 @@ export function MembersDialog({ dissolved = false }: { dissolved?: boolean }) {
                               <Crown className="h-4 w-4" />
                             </Button>
                           )}
-                        {isOwner && !memberIsOwner && group.accountId && (
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="h-11 w-11 shrink-0 text-muted-foreground hover:text-destructive"
-                            title={t("common.remove")}
-                            aria-label={`${t("common.remove")} ${name}`}
-                            data-testid={`member-remove-account-${group.accountId}`}
-                            disabled={removing || transferring}
-                            onClick={() =>
-                              channelId &&
-                              setPendingRemoval({
-                                channelId,
-                                id: group.accountId!,
-                                name,
-                                account: true,
-                              })
-                            }
-                          >
-                            <X className="h-4 w-4" />
-                          </Button>
-                        )}
+                        {isOwner &&
+                          capabilities.manageMembers &&
+                          !memberIsOwner &&
+                          group.accountId && (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="h-11 w-11 shrink-0 text-muted-foreground hover:text-destructive"
+                              title={t("common.remove")}
+                              aria-label={`${t("common.remove")} ${name}`}
+                              data-testid={`member-remove-account-${group.accountId}`}
+                              disabled={removing || transferring}
+                              onClick={() =>
+                                channelId &&
+                                setPendingRemoval({
+                                  channelId,
+                                  id: group.accountId!,
+                                  name,
+                                  account: true,
+                                })
+                              }
+                            >
+                              <X className="h-4 w-4" />
+                            </Button>
+                          )}
                       </div>
                     </motion.div>
                   );
@@ -760,7 +775,7 @@ export function MembersDialog({ dissolved = false }: { dissolved?: boolean }) {
               </div>
             )}
 
-            {isOwner && addable.length > 0 && (
+            {isOwner && capabilities.manageMembers && addable.length > 0 && (
               <details className="space-y-1.5">
                 <summary className="cursor-pointer py-2 text-sm font-medium">
                   {t("members.addPeer")}
@@ -833,7 +848,11 @@ export function MembersDialog({ dissolved = false }: { dissolved?: boolean }) {
               }}
             >
               <Settings className="h-4 w-4" />
-              {t("members.groupSettings")}
+              {t(
+                capabilities.groupSettings
+                  ? "members.groupSettings"
+                  : "members.yourPreferences",
+              )}
             </Button>
           </>
         )}

@@ -17,7 +17,7 @@ import type { PresenceStatus } from "@/lib/presence";
 import { errorMessage } from "@/lib/error";
 import { captureRuntimeOwner } from "./ownership";
 
-import { openContactLastSeen } from "@/lib/contactLastSeen";
+import { openContactLastSeen, openDeviceLastSeen } from "@/lib/contactLastSeen";
 import type { AccountInfo } from "@/lib/types";
 
 type ContactScope = { account: string; contacts: () => readonly AccountInfo[] };
@@ -25,9 +25,19 @@ let activeHistory:
   | {
       owner: string;
       account: string;
+      devices: ReturnType<typeof openDeviceLastSeen>;
       journal: ReturnType<typeof openContactLastSeen>;
     }
   | undefined;
+
+export function ensureDeviceHistory(
+  owner: string,
+  account: string,
+  ids: string[],
+) {
+  if (activeHistory?.owner === owner && activeHistory.account === account)
+    activeHistory.devices.ensureRoster(ids);
+}
 
 export function forgetContactLastSeen(
   owner: string,
@@ -48,6 +58,11 @@ type PresenceFailure =
   | { kind: "timeout" }
   | { kind: "invalid" };
 interface PresenceState {
+  deviceHistory?: {
+    owner: string;
+    account: string;
+    entries: ReadonlyMap<string, number>;
+  };
   map: PresenceMap;
   unavailable: boolean;
   failure: PresenceFailure | null;
@@ -263,13 +278,19 @@ export const usePresence = create<PresenceState>((set, get) => ({
       ?.catch(() => {});
     activeHistory = undefined;
     epoch++;
-    set({ map: EMPTY, unavailable: false, failure: null });
+    set({
+      deviceHistory: undefined,
+      map: EMPTY,
+      unavailable: false,
+      failure: null,
+    });
   },
   start: (scope) => {
     const lease = captureRuntimeOwner();
     get().clear();
     const session = ++epoch;
     let cancelled = false;
+    const current = () => !cancelled && epoch === session && lease.current();
     let nextPoll = 0;
     let lastApplied = 0;
     let inFlight = 0;
@@ -281,7 +302,22 @@ export const usePresence = create<PresenceState>((set, get) => ({
         ? openContactLastSeen(lease.owner, scope.account, lease.current)
         : undefined;
     if (journal && scope && lease.owner) {
-      activeHistory = { owner: lease.owner, account: scope.account, journal };
+      const owner = lease.owner;
+      const devices = openDeviceLastSeen(
+        owner,
+        scope.account,
+        current,
+        (entries) =>
+          set({
+            deviceHistory: {
+              owner,
+              account: scope.account,
+              entries: new Map(entries),
+            },
+          }),
+      );
+      activeHistory = { owner, account: scope.account, journal, devices };
+      devices.checkpoint(Math.floor(Date.now() / 1000));
       void journal
         .load()
         .then(() => {
@@ -319,7 +355,6 @@ export const usePresence = create<PresenceState>((set, get) => ({
     >();
     let baselineAt = performance.now();
     let expiryTimer: ReturnType<typeof setTimeout> | undefined;
-    const current = () => !cancelled && epoch === session && lease.current();
     const age = () =>
       agePresence(
         baseline,
@@ -467,6 +502,11 @@ export const usePresence = create<PresenceState>((set, get) => ({
             const latency = Math.max(
               0,
               Math.floor((performance.now() - requested) / 1000),
+            );
+            activeHistory?.devices.observe(
+              next[scope.account]?.devices ?? [],
+              now,
+              latency,
             );
             let immediate = false;
             for (const { account_id: id } of scope.contacts()) {

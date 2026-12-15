@@ -59,6 +59,7 @@ impl AccountGroupAccessInfo {
 #[derive(Serialize)]
 pub struct ChannelInfo {
     pub temporary: Option<mesh_talk_core::node::TemporaryChatInfo>,
+    pub temporary_peer: Option<String>,
     pub metadata: Option<mesh_talk_core::node::ChannelMetadata>,
     pub channel_id: String, // hex
     pub name: String,
@@ -108,8 +109,31 @@ pub async fn list_channels(
                 })
                 .map(|c| {
                     let reference = node.channel_shared_reference(c.id);
+                    let temporary = node.temporary_chat_info(c.id)?;
+                    let temporary_peer = if temporary.is_some_and(|info| info.fixed_pair)
+                        && reference.is_none()
+                        && !c.pending_invite
+                    {
+                        // A missing membership projection disables direct actions for
+                        // this row without failing the entire conversation list.
+                        node.channel_member_account_sets(c.id).ok().and_then(
+                            |(mut accounts, unbound)| {
+                                if unbound.is_empty()
+                                    && accounts.len() == 2
+                                    && accounts.remove(rt.account_id())
+                                {
+                                    accounts.pop_first()
+                                } else {
+                                    None
+                                }
+                            },
+                        )
+                    } else {
+                        None
+                    };
                     Ok(ChannelInfo {
-                        temporary: node.temporary_chat_info(c.id)?,
+                        temporary,
+                        temporary_peer,
                         metadata: node.channel_metadata(c.id).ok().map(|mut metadata| {
                             // The summary serves recent publication cards; detailed IPC retains the bounded history.
                             let remove = metadata.announcement_history.len().saturating_sub(20);

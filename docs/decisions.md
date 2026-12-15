@@ -3,6 +3,30 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Position floating controls at their visible owner
+
+Each composer entry point owns its trigger and shares the menu choices.
+Popovers and hints hide when clipped away from their anchors. A reaction
+picker closes when its message action leaves view, even if virtualization
+retains the row. See the [desktop choice rules](ai-coding-reliability.md#desktop-choice-rows).
+
+## Hide inactive devices only in Message Yourself
+
+The [device list](help/topics/link-devices.md) uses the existing inventory refresh
+and a local account's native observation history. Keep one timestamp per certified
+sibling, including hidden siblings, so restart cannot reset the 72-hour window.
+Only live device evidence advances it. Certificate membership, synchronization
+and access remain independent of this display rule.
+
+## Keep device names independent of attachment settings
+
+The current account installation owns its [device name](help/topics/link-devices.md#name-this-device).
+The profile and device list share one editor. The name is private to linked
+devices unless the user explicitly shares it with authorized contacts. Keep
+the existing encrypted record layout, but merge field-specific updates under
+the local policy lock. Only changes to download policy invalidate pending
+attachment work. Renaming a device must leave the account nickname intact.
+
 ## Keep find and navigation inside the active desktop surface
 
 Use the [desktop interaction rules](../frontend/DESIGN.md) for shared dialogs.
@@ -24,7 +48,9 @@ Measure the static import graph and the warmup cost together.
 
 Use [Early access](settings.md#early-access) for capabilities that may disappear
 or still need real-world validation. Calling is generally available with a saved
-opt-out. Label Nearby posts and My drive once at their main entry points.
+opt-out. Mark Nearby posts and My drive with quiet stage icons at their main
+entry points. Keep the feature name readable and disclose stage text on hover
+or keyboard focus. Use the same icons in settings.
 Keep details such as automatic copies under the parent feature. Sharing and
 automatic copies require separate decisions. Never use a maturity label to grant access.
 
@@ -344,7 +370,10 @@ owns selection, provenance and acceptance.
 
 ## Keep temporary chats separate from ordinary history
 
-Create an independent account group even for two people. Bind its lifetime to
+Create an independent account group even for two people. Fix new pairs at
+genesis so a shrinking group never acquires private actions. Expose account
+actions only for the accepted peer resolved by native membership. Keep live
+transfers and calls independent of chat history and expiry. Bind its lifetime to
 the signed invitation and reuse owner dissolution for early closure. Enforce
 expiry on reads and sends while the existing maintenance worker reclaims
 managed history. See [temporary chats](help/topics/channels.md#temporary-chats).
@@ -531,6 +560,12 @@ after transaction and checkpoint costs have been measured. See the
 [storage design](ARCHITECTURE.md#local-storage-design).
 
 ## Show online contacts first in the sidebar
+
+Keep the [contact subtitle](../frontend/DESIGN.md) for draft or message
+previews. Avatar dots and their descriptions carry presence. If the transcript
+is absent, a visible contact can read one latest item under the current
+desktop owner, with two reads in flight across the sidebar. Discard the
+excerpt on exit and leave unread state and the transcript cache untouched.
 
 Keep pinned conversations, Message Yourself, online and reconnecting contacts
 visible. Show up to five other offline contacts by default. Always fold
@@ -985,6 +1020,32 @@ Only independently retained Favorite attachments carry contents by default.
 Explicit local migration also includes eligible attachment bytes and portable
 account documents and preferences. The destination creates a new device.
 Google Drive and standard exports retain their existing budgets and formats. See [Backup and recovery](backup-recovery.md).
+
+## Direct transfer in a private conversation
+
+Message Yourself stores an encrypted attachment before any device selection.
+Each authorized linked device can later request that version from a certified
+source. Use the existing attachment policy and recall checks for both ordinary
+and direct retrieval. A direct pull must verify the retained manifest even for
+an explicitly selected plaintext stream. The immediate-send shortcut remains
+independent of card sync. Private live invitations can target one exact device
+or let the first consenting eligible device claim the single stream.
+
+Keep ordinary attachments and [single-device live sessions](attachment-transfer.md#live-direct-transfer)
+separate. Both support encrypted and plaintext bodies. Ordinary personal
+attachments always stay encrypted. A live send to another certified device
+or a private peer requires explicit acceptance and a save receipt. It has
+no recoverable message or custody obligation. Use authenticated Noise frames
+by default, require explicit plaintext selection and never downgrade.
+Whole-file SHA-256 is optional independently of frame authentication.
+A routed LAN or VPN can supply the direct device connection. A post office
+cannot relay it. The app does not assert how the VPN carries packets.
+
+Use bounded `sendfile` on macOS and Linux for plaintext without SHA-256. Keep
+Windows live sends buffered because `TransmitFile` consistently increased
+elapsed time in paired Windows 11 to macOS LAN tests. Retain buffered
+reception and hash the exact outgoing bytes in the reader when verification
+is enabled. Legacy plaintext framing is unchanged.
 
 ## Chunk-addressed file transfer protocol (v2)
 

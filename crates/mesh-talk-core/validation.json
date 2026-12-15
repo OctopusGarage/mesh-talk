@@ -2,10 +2,45 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "core-direct-file",
+      "paths": [
+        "crates/mesh-talk-core/src/node/account_sync/personal_pull.rs",
+        "crates/mesh-talk-core/src/node/direct_file.rs",
+        "crates/mesh-talk-core/src/node/direct_file/"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk-core",
+          "filters": [
+            "personal_pull_verifies_both_transports_and_refuses_recalled_cards",
+            "sender_can_recall_pending_ordinary_attachment",
+            "ordinary_group_file_recall_retires_the_manifest",
+            "node::direct_file::"
+          ]
+        }
+      ],
+      "consumers": [
+        "desktop-direct-file"
+      ],
+      "capability": {
+        "summary": "Send one live file to the accepting device or retrieve an existing personal card from a certified sibling.",
+        "guide": "docs/attachment-transfer.md#live-direct-transfer",
+        "invariants": [
+          {
+            "name": "Only fresh direct routes qualify, including after admission waits. Only explicit consent permits a body. Encryption defaults on without downgrade. Optional SHA-256 defaults off. An authenticated save receipt completes the send. Personal downloads must match a live authorized card and its digest. Recall blocks subsequent release.",
+            "reference": "docs/attachment-transfer.md#live-direct-transfer"
+          }
+        ]
+      }
+    },
+    {
       "id": "core-temporary-chats",
       "paths": [
         "crates/mesh-talk-core/src/channel/model.rs",
         "crates/mesh-talk-core/src/node/temporary.rs",
+        "crates/mesh-talk-core/src/node/channel_account_bootstrap.rs",
+        "crates/mesh-talk-core/src/node/channels/account_invitation.rs",
+        "crates/mesh-talk-core/src/node/account_group/operations.rs",
         "crates/mesh-talk-core/src/node/channel/checkpoint/replay.rs",
         "crates/mesh-talk-core/src/node/account_group/tests.rs",
         "crates/mesh-talk-core/src/node/expiry_policy.rs",
@@ -31,7 +66,7 @@
         }
       ],
       "capability": {
-        "summary": "Create temporary account groups with a fixed policy and shared owner closure.",
+        "summary": "Keep signed temporary pairs distinct from mutable groups and expose direct actions only after both accounts accept.",
         "guide": "docs/help/topics/channels.md#temporary-chats",
         "invariants": [
           {

@@ -38,7 +38,11 @@ beforeEach(() => {
     peers: [],
     ready: true,
   });
-  usePresence.setState({ map: {}, unavailable: false });
+  usePresence.setState({
+    map: {},
+    unavailable: false,
+    deviceHistory: undefined,
+  });
   vi.spyOn(chat, "getDeviceSyncStatus").mockResolvedValue([]);
   vi.spyOn(chat, "getDeviceHostnames").mockResolvedValue({});
   host = document.createElement("div");
@@ -278,4 +282,59 @@ it("can retry a failed safety-number read by reopening the disclosure", async ()
   await act(async () => trigger.click());
   expect(safety).toHaveBeenCalledTimes(2);
   expect(panel.textContent).toContain("recovered");
+});
+
+it("hides only offline siblings at 72 hours, without implying unlinking", async () => {
+  const now = 1900000000;
+  vi.spyOn(Date, "now").mockReturnValue(now * 1000);
+  vi.mocked(chat.getDeviceSyncStatus).mockResolvedValue([
+    status("a"),
+    status("b"),
+  ]);
+  const entries = new Map([
+    ["a", now - 259200],
+    ["b", now - 259199],
+  ]);
+  const history = { owner: "owner", account: "our-account", entries };
+  usePresence.setState({ deviceHistory: history });
+  await render();
+  const panel = await open();
+  expect(panel.querySelector('[data-device-id="a"]')).toBeNull();
+  expect(panel.querySelector('[data-device-id="b"]')).not.toBeNull();
+  vi.mocked(Date.now).mockReturnValue((now + 1) * 1000);
+  await act(async () => {
+    usePresence.setState({ deviceHistory: { ...history } });
+  });
+  expect(panel.querySelector('[data-device-id="b"]')).toBeNull();
+  expect(panel.textContent).not.toContain("No other linked devices yet");
+  expect(panel.textContent).toContain("This device");
+  await act(async () => {
+    usePresence.setState({
+      map: {
+        "our-account": {
+          online: true,
+          last_seen_secs: 0,
+          devices: [
+            {
+              user_id: "a",
+              evidence: [
+                {
+                  source: "authenticated",
+                  expires_in_secs: 10,
+                  last_seen_secs: 0,
+                },
+              ],
+            },
+          ],
+        },
+      },
+    });
+  });
+  expect(panel.querySelector('[data-device-id="a"]')?.textContent).toContain(
+    "Online",
+  );
+  await act(async () => {
+    usePresence.setState({ deviceHistory: { ...history, owner: "different" } });
+  });
+  expect(panel.querySelector('[data-device-id="b"]')).not.toBeNull();
 });

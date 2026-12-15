@@ -217,11 +217,25 @@ for (const language of [
   "ko",
 ]) {
   test(`sidebar actions fit in ${language}`, async ({ page }) => {
-    await page.addInitScript(
-      (nextLanguage) => localStorage.setItem("mesh-talk-lang", nextLanguage),
-      language,
-    );
+    await page.addInitScript((nextLanguage) => {
+      localStorage.setItem("mesh-talk-lang", nextLanguage);
+      localStorage.setItem("mesh-talk-sidebar-width", "230");
+    }, language);
     await enterChat(page);
+    const marks = page.locator('[data-testid="sidebar"] svg[data-stage]');
+    await expect(marks).toHaveCount(2);
+    for (const mark of await marks.all()) {
+      expect(
+        await mark.evaluate((icon) => {
+          const name = icon.previousElementSibling as HTMLElement;
+          return (
+            name.scrollWidth <= name.clientWidth + 1 &&
+            name.getBoundingClientRect().height <= 21
+          );
+        }),
+        language + " stage mark crowds the feature name",
+      ).toBe(true);
+    }
     const toggle = page.getByTestId("offline-contacts-toggle");
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
     await expectMinTargetSize(toggle, 32, "offline contacts");
@@ -261,3 +275,59 @@ for (const language of [
     );
   });
 }
+
+test("stage icons explain themselves on hover and focus without changing navigation", async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    localStorage.setItem("mesh-talk-sidebar-width", "230"),
+  );
+  await enterChat(page);
+  const sidebar = page.getByTestId("sidebar");
+  const tip = page.getByRole("tooltip");
+  for (const [name, stage, hint] of [
+    ["Nearby posts", "experimental", "may change or disappear"],
+    ["My drive", "preview", "still being refined"],
+  ]) {
+    const action = sidebar.getByRole("button", { name, exact: true });
+    await expect(action).toHaveText(name);
+    await expect(
+      action.locator('svg[data-stage="' + stage + '"]'),
+    ).toBeVisible();
+    await action.hover();
+    await expect(tip).toContainText(hint);
+    await page.mouse.move(720, 370);
+    await expect(tip).toHaveCount(0);
+    await action.focus();
+    await expect(tip).toContainText(hint);
+    await page.keyboard.press("Escape");
+    await expect(tip).toHaveCount(0);
+    await expect(action).toBeFocused();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  }
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(tip).toHaveCount(0);
+});
+
+test("settings and contact verification use the same keyboard hint behavior", async ({
+  page,
+}) => {
+  await enterChat(page);
+  await page.getByTestId(`conversation-row-${BOB.account}`).click();
+  const verify = page.getByTestId("verify-trigger");
+  await expect(verify).toHaveText("");
+  await verify.focus();
+  const tip = page.getByRole("tooltip");
+  await expect(tip).toContainText("Verify contact");
+  await page.keyboard.press("Escape");
+  await expect(tip).toHaveCount(0);
+  await openSidebarMenuAction(page, "sidebar-nav-settings");
+  const row = page.locator("#setting-early-access-forum");
+  await row.focus();
+  await expect(tip).toContainText("Experimental");
+  await page.keyboard.press("Escape");
+  await expect(tip).toHaveCount(0);
+  await expect(row).toBeVisible();
+  await expect(row).toBeFocused();
+});

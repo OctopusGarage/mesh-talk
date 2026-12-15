@@ -2306,7 +2306,30 @@ async fn temporary_chat_invitation_carries_fixed_deadline_and_owner_authority() 
             .any(|c| c.id == id && c.pending_invite)
     );
     assert!(peer.dissolve_channel(id).await.is_err());
+    assert!(peer.temporary_chat_info(id).unwrap().unwrap().fixed_pair);
+    assert!(
+        owner
+            .remove_channel_account_members_if(id, &peer.account_id(), |commit| commit())
+            .await
+            .is_err()
+    );
+    assert!(
+        owner
+            .add_channel_member(id, peer.identity.public())
+            .await
+            .is_err()
+    );
+    assert_eq!(owner.channel_member_account_sets(id).unwrap().0.len(), 1);
     peer.accept_channel_invite(id).await.unwrap();
+    peer.await_channel_metadata(id).await.unwrap();
+    let (accounts, unknown) = peer.channel_member_account_sets(id).unwrap();
+    assert!(unknown.is_empty());
+    assert_eq!(
+        accounts,
+        [owner.account_id(), peer.account_id()]
+            .into_iter()
+            .collect()
+    );
     owner.dissolve_channel(id).await.unwrap();
     for event in owner.log.lock().unwrap().events(&id).unwrap() {
         peer.log.lock().unwrap().append(event).unwrap();

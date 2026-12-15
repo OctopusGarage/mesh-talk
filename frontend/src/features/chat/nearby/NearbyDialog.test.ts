@@ -112,7 +112,10 @@ it("opens only on demand, shows cached fallback status, closes the matching view
   expect(document.querySelector('[role="dialog"]')).toBeNull();
   await click("Nearby posts");
   const stage = i18n.t("earlyAccess.experimental");
-  expect(host.querySelector("button")?.textContent).toContain(stage);
+  expect(host.querySelector("button")?.textContent).not.toContain(stage);
+  expect(
+    host.querySelector('button svg[data-stage="experimental"]'),
+  ).not.toBeNull();
   const dialog = document.querySelector('[role="dialog"]');
   expect(dialog).not.toBeNull();
   expect(dialog?.querySelector("h2")?.textContent).not.toContain(stage);

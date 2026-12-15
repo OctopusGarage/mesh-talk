@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { motion } from "framer-motion";
-import { Check, Plus, Loader2, Users } from "lucide-react";
+import { Hourglass, Check, Plus, Loader2, Users } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
   Dialog,
@@ -29,10 +29,45 @@ import { peerAccountKey } from "@/lib/rosterProjection";
 import { displayIdentity } from "@/lib/displayIdentity";
 import { VirtualRosterList } from "./VirtualRosterList";
 
-import { defaultLifetime, toTemporaryChat } from "./temporaryLifetime";
+import {
+  type Lifetime,
+  defaultLifetime,
+  toTemporaryChat,
+} from "./temporaryLifetime";
 import { TemporaryOptions } from "./TemporaryChat";
 
-export function CreateChannelDialog() {
+export function TemporaryLauncher({ account }: { account?: string }) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button
+        variant="ghost"
+        size="icon"
+        className="h-8 w-8"
+        title={t("temporary.title")}
+        aria-label={t("temporary.title")}
+        onClick={() => setOpen(true)}
+      >
+        <Hourglass className="h-4 w-4" />
+      </Button>
+      {open && (
+        <CreateChannelDialog
+          initialAccount={account}
+          closeTemporary={() => setOpen(false)}
+        />
+      )}
+    </>
+  );
+}
+
+export function CreateChannelDialog({
+  initialAccount,
+  closeTemporary,
+}: {
+  initialAccount?: string;
+  closeTemporary?: () => void;
+}) {
   const { t } = useTranslation();
   const motionOK = useMotionOK();
   const rawPeers = useChat((s) => s.peers);
@@ -55,32 +90,65 @@ export function CreateChannelDialog() {
   const animatePeers = motionOK && peers.length <= MAX_STAGGER_ITEMS;
   const createChannel = useChat((s) => s.createChannel);
 
-  const [lifetime, setLifetime] = useState(defaultLifetime);
+  const [lifetime, setLifetime] = useState<Lifetime>(() =>
+    closeTemporary ? { ...defaultLifetime, mode: "idle" } : defaultLifetime,
+  );
   const temporary = toTemporaryChat(lifetime);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(!!closeTemporary);
   const [name, setName] = useState("");
-  const [selected, setSelected] = useState<Record<string, boolean>>({});
+  const [selected, setSelected] = useState<Record<string, boolean>>(() =>
+    initialAccount ? { [initialAccount]: true } : {},
+  );
   const [busy, setBusy] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
 
+  const close = () => {
+    setOpen(false);
+    setName("");
+    setSelected({});
+    setLifetime(defaultLifetime);
+    setCreateError(null);
+    closeTemporary?.();
+  };
   const toggle = (id: string) => setSelected((s) => ({ ...s, [id]: !s[id] }));
-  const selectedCount = peers.filter((p) => selected[peerAccountKey(p)]).length;
+  const ids = peers
+    .filter((p) => selected[peerAccountKey(p)])
+    .map(peerAccountKey);
+  const selectedCount = ids.length;
+  // Never silently turn a group into a pair when a selected contact disappears.
+  const missingSelection =
+    Object.values(selected).filter(Boolean).length !== selectedCount;
 
   const submit = async () => {
-    const ids = peers
-      .filter((p) => selected[peerAccountKey(p)])
-      .map(peerAccountKey);
-    if (!name.trim() || ids.length === 0 || temporary === null) return;
+    const rule = toTemporaryChat(lifetime);
+    if (rule === null) {
+      // Time may have crossed the chosen deadline since the last render.
+      // Refresh inline validation without a timer or clearing the user's input.
+      setLifetime({ ...lifetime });
+      return;
+    }
+    if (
+      (!rule && !name.trim()) ||
+      ids.length === 0 ||
+      missingSelection ||
+      (closeTemporary && !rule)
+    )
+      return;
+    // Never publish local aliases, contact details or a message excerpt.
+    const title =
+      name.trim() ||
+      t("temporary.title") +
+        " · " +
+        new Date().toISOString().slice(0, 19).replace("T", " ") +
+        " UTC";
     setCreateError(null);
     setBusy(true);
     try {
-      const created = await (temporary
-        ? createChannel(name.trim(), ids, temporary)
+      const created = await (rule
+        ? createChannel(title, ids, rule)
         : createChannel(name.trim(), ids));
       if (!created) return;
-      setOpen(false);
-      setName("");
-      setSelected({});
+      close();
     } catch (error) {
       setCreateError(t("createChannel.failed", { error: errorMessage(error) }));
     } finally {
@@ -93,43 +161,63 @@ export function CreateChannelDialog() {
       open={open}
       onOpenChange={(next) => {
         if (busy) return;
-        setOpen(next);
-        if (next) setLifetime(defaultLifetime);
-        if (!next) setCreateError(null);
+        if (next) setOpen(true);
+        else close();
       }}
     >
-      <DialogTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-8 w-8"
-          title={t("createChannel.trigger")}
-          aria-label={t("createChannel.trigger")}
-        >
-          <Plus className="h-4 w-4" />
-        </Button>
-      </DialogTrigger>
+      {!closeTemporary && (
+        <DialogTrigger asChild>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-8 w-8"
+            title={t("createChannel.trigger")}
+            aria-label={t("createChannel.trigger")}
+          >
+            <Plus className="h-4 w-4" />
+          </Button>
+        </DialogTrigger>
+      )}
       <DialogContent
         className="max-h-[90dvh] overflow-y-auto"
         data-testid="create-channel-dialog"
       >
         <DialogHeader>
-          <DialogTitle>{t("createChannel.title")}</DialogTitle>
+          <DialogTitle>
+            {t(
+              lifetime.mode === "normal"
+                ? "createChannel.title"
+                : "temporary.title",
+            )}
+          </DialogTitle>
           <DialogDescription>
-            {t("createChannel.description")}
+            {t(
+              lifetime.mode === "normal"
+                ? "createChannel.description"
+                : "temporary.description",
+            )}
           </DialogDescription>
         </DialogHeader>
 
         <Input
           autoFocus
-          placeholder={t("createChannel.namePlaceholder")}
+          placeholder={t(
+            lifetime.mode === "normal"
+              ? "createChannel.namePlaceholder"
+              : "temporary.optionalTitle",
+          )}
           value={name}
           onChange={(e) => setName(e.target.value)}
-          aria-label={t("createChannel.namePlaceholder")}
+          aria-label={t(
+            lifetime.mode === "normal"
+              ? "createChannel.namePlaceholder"
+              : "temporary.optionalTitle",
+          )}
           disabled={busy}
         />
 
         <TemporaryOptions
+          locked={!!closeTemporary}
           value={lifetime}
           onChange={setLifetime}
           disabled={busy}
@@ -225,6 +313,11 @@ export function CreateChannelDialog() {
           </motion.div>
         </div>
 
+        {missingSelection && (
+          <p role="alert" className="text-xs text-destructive">
+            {t("temporary.unavailable")}
+          </p>
+        )}
         {createError && (
           <p
             role="alert"
@@ -235,16 +328,16 @@ export function CreateChannelDialog() {
           </p>
         )}
         <div className="flex justify-end gap-2">
-          <Button
-            variant="ghost"
-            disabled={busy}
-            onClick={() => setOpen(false)}
-          >
+          <Button variant="ghost" disabled={busy} onClick={close}>
             {t("common.cancel")}
           </Button>
           <Button
             disabled={
-              !name.trim() || selectedCount === 0 || busy || temporary === null
+              (!temporary && !name.trim()) ||
+              selectedCount === 0 ||
+              missingSelection ||
+              busy ||
+              temporary === null
             }
             onClick={submit}
           >

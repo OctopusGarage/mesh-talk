@@ -1733,8 +1733,9 @@ owners. The frontend distinguishes this read-only reference from a backup archiv
 and removes its explanation when real validated group state arrives.
 
 `node/account_documents/device_hostname.rs` owns bounded private per-device hostname
-publication and certified-roster projection. The desktop runtime bootstrap reads
-OS hostnames; admitted sync IPC releases them only for the expected current account.
+publication and certified-roster projection. The desktop runtime bootstrap reads the local
+device label from the device policy store. Admitted sync IPC scopes label
+edits to the current installation and directory reads to the expected account.
 `PersonalDevices` renders them without changing identity, account nicknames or
 presence semantics. Hostnames reuse encrypted account-document persistence and the
 existing certified sibling transport; public discovery and profiles never carry
