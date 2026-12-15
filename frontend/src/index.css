@@ -910,6 +910,7 @@ html[data-os="macos"] [data-titlebar-inset] {
   pointer-events: none;
   overflow: hidden;
   color: hsl(var(--muted-foreground) / 0.68);
+  background: linear-gradient(135deg, hsl(var(--muted) / 0.7), transparent);
 }
 .image-wait-surface svg {
   position: relative;

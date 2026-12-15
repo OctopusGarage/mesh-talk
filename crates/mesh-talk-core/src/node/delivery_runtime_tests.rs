@@ -7134,7 +7134,10 @@ async fn real_post_office_acceptance_keeps_certified_account_delivery_awaiting()
             std::time::Instant::now() + std::time::Duration::from_secs(10),
             origin.expires_at_secs(),
         );
-        roster.set_registration_origin(&bp.user_id, endpoint, Some(origin));
+        let origin = origin
+            .into_verified(&bob.public(), super::discovery_origin::unix_now())
+            .unwrap();
+        roster.set_registration_origin(&bp.user_id, endpoint, Some(&origin));
     }
     assert_eq!(
         a.account_delivery_custody(&account, &[id]).get(&id),

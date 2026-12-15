@@ -452,6 +452,35 @@ impl Node {
     ) -> Result<Receipt, LogError> {
         self.load_mailbox_receipt_with_runtime(key, conv, None)
     }
+    // Memoize only signature verification for bytes actually read from storage.
+    // A digest collision in the slot index replaces an entry. A hit requires
+    // equality of the entire digest, including the signer and exact mailbox key.
+    fn open_receipt_hint(&self, key: &[u8], bytes: &[u8]) -> Option<Vec<u8>> {
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        hash.update(self.identity.public().ed25519_pub);
+        hash.update((key.len() as u64).to_be_bytes());
+        hash.update(key);
+        hash.update(bytes);
+        let digest: [u8; 32] = hash.finalize().into();
+        let slot = usize::from(digest[0]);
+        let hit = self
+            .opaque_upload_cache
+            .lock()
+            .expect("upload cache")
+            .verified_receipts
+            .get(slot)
+            == Some(&Some(digest));
+        if hit {
+            return bounded::<Sealed>(bytes).map(|sealed| sealed.body);
+        }
+        let body = self.open_mailbox_hint(key, bytes)?;
+        let mut cache = self.opaque_upload_cache.lock().expect("upload cache");
+        cache.verified_receipts.resize(256, None);
+        cache.verified_receipts[slot] = Some(digest);
+        Some(body)
+    }
+
     pub(super) fn load_mailbox_receipt_with_runtime(
         &self,
         key: &[u8],
@@ -479,7 +508,7 @@ impl Node {
             .expect("opaque cache")
             .get_checkpoint(key);
         if let Ok(Some(bytes)) = bytes {
-            if let Some(body) = self.open_mailbox_hint(key, &bytes)
+            if let Some(body) = self.open_receipt_hint(key, &bytes)
                 && let Some(receipt) = receipt_body(&body)
             {
                 let valid = receipt_valid(&receipt, conv, epoch, source, runtime);
@@ -1328,27 +1357,29 @@ mod tests {
 
     #[tokio::test]
     async fn validated_cold_receipt_warms_existing_owner_without_writes() {
+        use crate::eventlog::sync::network::NetworkSyncStore;
+        use crate::eventlog::{Event, EventKind};
+
         let root = tempfile::tempdir().unwrap();
         let relay_root = tempfile::tempdir().unwrap();
         let remote = DeviceIdentity::generate();
-        let proof = crate::discovery::Announce::new_with_account(
-            &remote,
-            &Account::generate(),
-            "Remote",
-            47475,
-        );
+        let remote_account = Account::generate();
+        let proof =
+            crate::discovery::Announce::new_with_account(&remote, &remote_account, "Remote", 47475);
         let (node, _, _) = crate::node::test_support::node_with_files(
             root.path(),
             DeviceIdentity::generate(),
             Account::generate(),
             &proof,
         );
+        node.cached_peer_snapshot_async().await.unwrap();
+        node.set_post_office_permissions(true, true);
         let conversation = crate::node::conversation::dm_conversation_id(
             &node.identity.public(),
             &remote.public(),
         );
         let relay = DeviceIdentity::generate();
-        let office = IndexedPostOffice::open_with_lease(
+        let mut office = IndexedPostOffice::open_with_lease(
             ProfileStorageLease::acquire(relay_root.path()).unwrap(),
             &relay_root.path().join("relay.log"),
             "pw",
@@ -1400,11 +1431,20 @@ mod tests {
                 Some(false)
             );
             assert!(state(&progress).receipt == receipt);
-            // Equal durable state must stay a no-op even with a new adapter.
-            node.save_mailbox_receipt(&mut progress).unwrap();
+            if round < 2 {
+                task.abort();
+                assert!(task.await.unwrap_err().is_cancelled());
+                assert!(
+                    node.advance_incremental_mailbox(&mut channel, &mut progress, &|| true)
+                        .await
+                        .is_err()
+                );
+            } else {
+                node.save_mailbox_receipt(&mut progress).unwrap();
+                drop(channel);
+                assert_eq!(task.await.unwrap(), 0);
+            }
             drop(progress);
-            drop(channel);
-            assert_eq!(task.await.unwrap(), 0);
             assert_eq!(
                 HINT_OPEN_ATTEMPTS.with(|count| count.get()),
                 1,
@@ -1493,6 +1533,39 @@ mod tests {
                 "quiet complete round {round} must not commit changed local rows"
             );
         }
+        let mailbox = RelayMailbox::federated(&node.identity, &remote.public()).unwrap();
+        let profile = crate::node::profile::ProfilePayload::new(&remote_account, None, 1);
+        let event = Event::new(
+            &remote,
+            conversation,
+            1,
+            vec![],
+            1,
+            0,
+            EventKind::Profile,
+            crate::dm::seal(
+                &remote,
+                &node.identity.public().x25519_pub,
+                &profile.encode(),
+            )
+            .unwrap(),
+        );
+        office.ingest(mailbox.wrap(&event).unwrap()).unwrap();
+        assert!(!node.log.lock().unwrap().has(&event.id).unwrap());
+        let (mut channel, server) = connection(&node, office, &relay).await;
+        node.opaque_mailbox_round_confirmed(
+            &mut channel,
+            &remote.public(),
+            Some(conversation),
+            mailbox,
+            None,
+            MailboxIntent::Duplex,
+        )
+        .await
+        .unwrap();
+        drop(channel);
+        server.await.unwrap();
+        assert!(node.log.lock().unwrap().has(&event.id).unwrap());
     }
 
     #[tokio::test]
@@ -1654,8 +1727,8 @@ mod tests {
         assert_eq!(node.storage.database().successful_write_commits(), writes);
         assert_eq!(
             HINT_OPEN_ATTEMPTS.with(|count| count.get()),
-            8,
-            "scheduling evidence cannot bypass authenticated receipt reads"
+            1,
+            "eight durable reads of the same sealed receipt need one signature verification"
         );
         let original = node
             .opaque_receive_cache
@@ -1664,7 +1737,11 @@ mod tests {
             .get_checkpoint(&key)
             .unwrap()
             .unwrap();
-        for variant in 0..4 {
+        assert!(
+            node.open_receipt_hint(b"another mailbox", &original)
+                .is_none()
+        );
+        for variant in 0..5 {
             let mut changed = completed.clone();
             match variant {
                 0 => changed.runtime = changed.runtime.map(|byte| byte ^ 255),
@@ -1677,6 +1754,8 @@ mod tests {
                 .unwrap();
             if variant == 3 {
                 bytes[0] ^= 255;
+            } else if variant == 4 {
+                *bytes.last_mut().unwrap() ^= 1;
             }
             node.opaque_receive_cache
                 .lock()

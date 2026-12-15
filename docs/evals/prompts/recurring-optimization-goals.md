@@ -6,10 +6,13 @@ Choose the outcome you want to review and paste its goal into a new session. Spe
 | --- | --- |
 | [Post-office performance](#post-office-performance) | Relay changes, idle-budget overruns or a fleet check |
 | [Desktop app performance](#desktop-app-performance) | Desktop or SDK changes, battery drain or slow interactions |
+| [Desktop UI and UX polish](#desktop-ui-and-ux-polish) | Monthly, before a release, or after a change to a frequently used workflow |
 | [Installer download size](#installer-download-size) | Monthly, after a size increase, or after a dependency or packaging change |
 | [SDK and application boundaries](#mesh-foundation-sdk-and-application-boundaries) | SDK upgrades or changes to communication paths |
-| [Codebase architecture and module depth](#codebase-architecture-and-module-depth) | Architecture reviews and changes that span multiple modules |
+| [Test strategy and coverage](#test-strategy-and-coverage) | Monthly, after an escaped regression, or when a capability or validation gate changes |
 | [Documentation accuracy](#documentation-accuracy-and-usability) | Changes to product behavior, commands or contributor workflows |
+| [Discovery in AI assistants](#improve-discovery-in-ai-assistants-geo) | Monthly or after changes to the public site or product positioning |
+| [Codebase architecture and module depth](#codebase-architecture-and-module-depth) | Architecture reviews and changes that span multiple modules |
 | [Architecture diagram maintenance](#architecture-diagram-maintenance) | Periodically, or after a material capability, behavior or source-reference change |
 
 ## Post-office performance

@@ -392,6 +392,7 @@
           "filters": [
             "group_recovery_reconnect_resets_idle_backoff_immediately",
             "group_recovery_closed_exchange_paces_repeat_wakes_and_allows_reconnect",
+            "early_retry_only_contacts_the_failed_member_of_a_mixed_group",
             "replica_event_upgrades_before_transfer_and_legacy_peer_closes_safely"
           ]
         }
@@ -1977,6 +1978,7 @@
     {
       "id": "core-channel-control-recovery",
       "paths": [
+        "crates/mesh-talk-core/src/eventlog/sync/range/sql.rs",
         "crates/mesh-talk-core/src/node/session/range_sync.rs",
         "crates/mesh-talk-core/src/node/channel.rs",
         "crates/mesh-talk-core/src/node/channels.rs",
@@ -1987,6 +1989,7 @@
           "package": "mesh-talk-core",
           "filters": [
             "node::session::range_sync::tests::",
+            "sql_range_matches_canonical_tree_and_rolls_back_failed_pages",
             "range_production_group_turns_converge_both_directions_and_refresh_pooled_view",
             "adding_a_channel_member_lets_them_receive_new_messages",
             "node::channels::fanout_tests::accept_owner_",
@@ -3265,7 +3268,7 @@
         "guide": "docs/network-design-reference.md#optional-registration-origin-disclosure",
         "invariants": [
           {
-            "name": "Both signatures bind the exact participant and office; optional origin never establishes physical location or transport authority",
+            "name": "Both signatures bind the exact participant and office at decode. Roster publication rechecks the participant and original lease after persistence using the same immutable proof. Optional origin never establishes physical location or transport authority",
             "reference": "docs/network-design-reference.md#optional-registration-origin-disclosure"
           },
           {
@@ -3932,7 +3935,7 @@
             "selected_history_and_archive_wait_for_admitted_recall_before_body_reads",
             "retained_channel_without_checkpoint_cannot_publish_saved_plaintext",
             "indexed_runtime_recent_history_",
-            "first_account_history_open_batches_candidate_writes",
+            "account_history_open_and_append_batch_candidate_writes",
             "node::filebook::indexed::tests::",
             "node::attachment_consent::",
             "direct_file_approval_shares_signed_revision_with_relay_delivery",
@@ -4332,7 +4335,7 @@
             "reference": "docs/ARCHITECTURE.md#3-event-log--sync-eventlog"
           },
           {
-            "name": "Four scoped upload slots preserve unfinished preparation across cancelled rounds. Two independent bounded receive-only owners never acquire history views and permit incoming processing under bulk saturation. New bulk scopes defer under productive saturation; completed or empty owners are preferred for eviction, and privacy-generation changes or 30 seconds without actual progress permit reclamation. Acquiring and validating do not renew progress; contended entries do not block unrelated admission. Evicted selection destruction occurs outside global cache admission. Validated cold receipts warm these same bounded owners without writes or deadline renewal; current-runtime rebinding follows session-only validation, while cold repair spent reset, lease ownership and recovery remain unchanged.",
+            "name": "Four scoped upload slots preserve unfinished preparation across cancelled rounds. Two independent bounded receive-only owners never acquire history views and permit incoming processing under bulk saturation. New bulk scopes defer under productive saturation; completed or empty owners are preferred for eviction, and privacy-generation changes or 30 seconds without actual progress permit reclamation. Acquiring and validating do not renew progress; contended entries do not block unrelated admission. Evicted selection destruction occurs outside global cache admission. After eviction, unchanged durable envelopes reuse signature verification in 256 fingerprint slots. A changed mailbox key or altered signature must miss. Validated cold receipts warm these same bounded owners without writes or deadline renewal; current-runtime rebinding follows session-only validation, while cold repair spent reset, lease ownership and recovery remain unchanged.",
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
           },
           {

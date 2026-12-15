@@ -957,6 +957,48 @@ mod sql_range_tests {
         range::index::{Prefix, RangeIndex, RangeRead},
     };
     #[test]
+    #[ignore = "focused encrypted range-index timing"]
+    fn measure_sql_range_insert_pages() {
+        use sha2::{Digest, Sha256};
+        let ids: Vec<[u8; 32]> = (0..1024u64)
+            .map(|n| Sha256::digest(n.to_be_bytes()).into())
+            .collect();
+        let directory = tempfile::tempdir().unwrap();
+        let db = database(&directory);
+        let repository = EventRepository::new(db.clone(), EventDomainId([1; 16])).unwrap();
+        repository.initialize_selections().unwrap();
+        let e = event(
+            &crate::identity::device::DeviceIdentity::generate(),
+            1,
+            vec![],
+            1,
+            EventKind::Message,
+        );
+        repository.append(&e).unwrap();
+        let view = repository.open_view(&e.conversation_id).unwrap();
+        let selection = repository.begin_selection(&view, 1, 512).unwrap().unwrap();
+        let mut sql = selection.range_index(0);
+        let mut page_times = Vec::with_capacity(ids.len() / 32);
+        let started = std::time::Instant::now();
+        for page in ids.chunks(32) {
+            let page_start = std::time::Instant::now();
+            sql.insert_page(page).unwrap();
+            page_times.push(page_start.elapsed());
+        }
+        let elapsed = started.elapsed();
+        assert_eq!(sql.summary(Prefix::root()).unwrap().count, ids.len());
+        page_times.sort_unstable();
+        let p95 = page_times[(page_times.len() * 95).div_ceil(100) - 1];
+        println!(
+            "indexed {} IDs in {} us, page p95 {} us, max {} us",
+            ids.len(),
+            elapsed.as_micros(),
+            p95.as_micros(),
+            page_times.last().unwrap().as_micros()
+        );
+    }
+
+    #[test]
     fn sql_range_matches_canonical_tree_and_rolls_back_failed_pages() {
         let directory = tempfile::tempdir().unwrap();
         let db = database(&directory);
@@ -977,7 +1019,9 @@ mod sql_range_tests {
         let ids: Vec<_> = (0..65u64)
             .map(|n| {
                 let mut id = [0; 32];
-                id[..8].copy_from_slice(&n.to_be_bytes());
+                // Alternate between extending the minimum and the maximum across pages.
+                let value = if n % 2 == 0 { 32 - n / 2 } else { 33 + n / 2 };
+                id[..8].copy_from_slice(&value.to_be_bytes());
                 id
             })
             .collect();
@@ -1008,6 +1052,12 @@ mod sql_range_tests {
         assert!(sql.insert_page(&[fresh, ids[0]]).is_err());
         assert!(!sql.contains(&fresh).unwrap());
         assert_eq!(sql.summary(Prefix::root()).unwrap(), prior);
+        sql.insert_page(&[fresh]).unwrap();
+        memory.insert(fresh);
+        assert_eq!(
+            sql.summary(Prefix::root()).unwrap(),
+            memory.summary(Prefix::root())
+        );
         let second = selection.range_index(1);
         assert_eq!(second.summary(Prefix::root()).unwrap().count, 0);
         drop(selection);

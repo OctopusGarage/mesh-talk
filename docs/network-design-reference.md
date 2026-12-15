@@ -495,6 +495,12 @@ for never-observed people. Lock/logout/replacement clears this history.
 
 ### Optional registration-origin disclosure
 
+A directory client verifies both origin signatures when decoding a response. It
+carries the immutable verified proof through that response's persistence barrier.
+Before publishing the route, it rechecks the exact participant and both lease
+bounds against the current clock. This evidence lives only in the response and
+does not change the wire format or authorize another registration.
+
 Registration origin is separate from the immediate directory introducer. A
 participant can opt in to sharing the identity and display name of the post
 office with which that device registered. The device-local setting defaults off,
@@ -3596,12 +3602,17 @@ a later optional retry without invalidating receive progress. Receiver-only
 pressure retains bounded FIFO fallback; these hints remain optional evidence.
 A successfully validated cold receipt warms its existing
 bounded upload or receive-only owner even when a new adapter changes no progress.
+After owner eviction, read the current stored envelope. A node may reuse signature
+verification for the exact signer, length-delimited mailbox key and envelope bytes
+using 256 process-local SHA-256 fingerprint slots. A slot collision replaces the
+old fingerprint after verification. Every read still validates the decoded receipt
+against the current conversation, revisions and runtime.
 Only after validation rejects retired session-only evidence is durable progress
 attached to the current runtime. Completed finite repair attempts additionally
 retain at most 64 lightweight scheduling fingerprints in the existing upload
 cache: each holds a key of at most 256 bytes, a 32-byte hash, captured privacy
 generation, the captured local receive-repair/source revisions and fixed five-minute
-expiry. They retain no event, receipt body, parent mapping, view or compaction lease. A freshly authenticated receipt from
+expiry. They retain no event, receipt body, parent mapping, view or compaction lease. An authenticated receipt from
 the same runtime may preserve its exact inactive spent bitmap after heavy-owner
 eviction only when this evidence still matches. Restart, changed policy or
 repair state, missing evidence and expiry retain cold normalization: clear spent

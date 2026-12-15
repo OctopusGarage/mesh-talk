@@ -488,6 +488,18 @@ row heights from available geometry and preserve the reader position during corr
 while determinate progress continues to reflect verified chunks. [Inline media presentation](module-boundaries.md#inline-media-presentation)
 owns the bounds, compatibility rules and display contract.
 
+## Qualify desktop startup and idle performance by workload
+
+Track the actionable list and the first visible retained message separately.
+Native runs showed that a responsive list can precede usable history by tens
+of seconds. The [desktop performance targets](performance-requirements.md#desktop-acceptance)
+own the reference workload, timing and treatment of failed reads. Compare desktop
+memory across builds with the same populated workload and use a tenfold history
+fixture to test scaling. An empty account also removes the
+sidebar contents and message view, so its footprint delta cannot set a universal
+desktop limit. The headless node keeps its separate private-commit budget.
+Measure recovery separately from quiet idle.
+
 ## Preserve native installer compatibility when reducing downloads
 
 Use architecture-specific DMG compression and retain standard Deflate for
@@ -842,6 +854,11 @@ admission; oversized old-peer responses are rejected before apply. Interrupted
 legacy exchanges retire their channel and do not establish convergence. No
 seven-day retention or control/key-event filter is introduced.
 
+The recovery owner retains failed member identities for early retries within a
+group. A quiet member that just completed a clean exchange is eligible again on
+a fresh group wake, route change or periodic full repair. The
+[scheduled work guide](scheduled-work.md) owns the retry bounds.
+
 ### Negotiate indexed group turns instead of truncating Have
 
 New group peers negotiate a domain-separated fingerprint capability probe before
@@ -1032,6 +1049,9 @@ See [scheduled work and recovery](scheduled-work.md).
 Drive uses connection-scoped progress hints and native authorization changes for
 active transfers. Snapshots keep their existing restart ownership through
 retirement. Bridge directory renewals run only while registration is allowed.
+Within a directory response, carry verified origin signatures across persistence
+and recheck the participant and lease at publication. The [origin disclosure
+contract](network-design-reference.md#optional-registration-origin-disclosure) owns these checks.
 See [scheduled work](scheduled-work.md) and [Drive recovery](backup-recovery.md#google-drive-backup-and-restore).
 
 ## Scope federation comparison to proven mailbox changes
@@ -1076,7 +1096,9 @@ again before committing its outcome. See [desktop resource limits](performance-r
 
 Negotiate sequential reuse separately for directory queries and federation.
 Keep the authenticated identity, endpoint and policy bound to each retained
-connection. Preserve independent round deadlines and the original presence lease.
+connection. Under TCP capacity pressure, reclaim the oldest eligible idle outbound
+connection needed for a slot and preserve other reusable routes.
+Preserve independent round deadlines and the original presence lease.
 A participant reconciliation drains a pairwise relay mailbox once and updates
 both message and receipt projections from that exchange. See the
 [relay session contract](post-office-federation.md).
