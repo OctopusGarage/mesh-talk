@@ -39,6 +39,7 @@ struct Grant {
     accept_paired: bool,
 }
 struct Office {
+    inbox: Option<super::office_lan::Inbox>,
     identity: DeviceIdentity,
     store: IndexedPostOffice,
     grants: HashSet<Scope>,
@@ -81,6 +82,7 @@ pub(super) fn router(
     grants: &std::path::Path,
     directory: Option<FederationDirectory>,
     origin: HeaderValue,
+    inbox: Option<super::office_lan::Inbox>,
 ) -> std::io::Result<Router> {
     let mut data = Vec::new();
     std::fs::File::open(grants)?
@@ -135,6 +137,7 @@ pub(super) fn router(
                 .allow_headers([header::CONTENT_TYPE]),
         )
         .with_state(Arc::new(Office {
+            inbox,
             identity,
             store,
             grants: allowed,
@@ -161,10 +164,25 @@ async fn handler(
         ));
     }
     let scope = request_scope(&body)?;
-    if office.revoked.contains(&scope)
-        || (!office.grants.contains(&scope)
-            && (!office.paired_mailbox(&scope)
-                || !valid_certificate(&scope, body["certificate"].as_str())))
+    // Requests for access use their own signed action. Even a valid application
+    // nonce can never authorize reads, deposits or presence without a grant.
+    let applying = action == "apply" || (action == "challenge" && body["apply"] == true);
+    if office.revoked.contains(&scope) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let certificate = body["certificate"].as_str();
+    if applying {
+        let account = decode::<32>(&scope.account)?;
+        if !office
+            .inbox
+            .as_ref()
+            .is_some_and(|inbox| inbox.accepts(account))
+            || !valid_certificate(&scope, certificate)
+        {
+            return Err(StatusCode::FORBIDDEN);
+        }
+    } else if !office.grants.contains(&scope)
+        && (!office.paired_mailbox(&scope) || !valid_certificate(&scope, certificate))
     {
         return Err(StatusCode::FORBIDDEN);
     }
@@ -185,7 +203,7 @@ async fn handler(
         "deposit" => {
             Some(hex::decode(field(&body, "event")?).map_err(|_| StatusCode::BAD_REQUEST)?)
         }
-        "read" | "presence" => None,
+        "read" | "presence" | "apply" => None,
         _ => return Err(StatusCode::NOT_FOUND),
     };
     let after = if action == "read" {
@@ -225,6 +243,21 @@ async fn handler(
         .is_some_and(|(s, t)| s == scope && t > Instant::now())
     {
         return Err(StatusCode::FORBIDDEN);
+    }
+    if applying {
+        let request = json!([{"role":"device","account":scope.account,"device":scope.device,"mailbox":scope.mailbox,"certificate":certificate}]);
+        return tokio::task::spawn_blocking(move || {
+            let inbox = office.inbox.as_ref().ok_or(StatusCode::FORBIDDEN)?;
+            inbox
+                .submit(request.to_string().as_bytes())
+                .map_err(|err| match err.kind() {
+                    std::io::ErrorKind::AlreadyExists => StatusCode::CONFLICT,
+                    _ => StatusCode::INTERNAL_SERVER_ERROR,
+                })?;
+            Ok(Json(json!({"pending":true})))
+        })
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     }
     if action == "presence" {
         return office.presence(&scope, field(&body, "packet")?);

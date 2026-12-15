@@ -922,12 +922,17 @@ function hintKey() {
     hex(linked.source.ed25519_pub)
   );
 }
+const officeDownloads = [];
 let shownHints;
 function renderHints(hints = []) {
+  for (const release of officeDownloads.splice(0)) release();
   shownHints = JSON.stringify(hints);
   const container = $("office-options");
   container.replaceChildren();
-  for (const hint of hints) {
+  for (const { root, ...hint } of hints) {
+    const setup = document.createElement("div");
+    setup.className = "connection-guide office-root";
+    setup.hidden = true;
     const button = document.createElement("button");
     button.type = "button";
     button.textContent =
@@ -945,14 +950,47 @@ function renderHints(hints = []) {
         const box = await federatedMailbox(device, target);
         // A trusted signing key alone does not grant access to this chat.
         // Authenticate a read before saving, without advancing the inbox cursor.
-        await mailRequest(
-          hint,
-          { ...device, certificate },
-          hex(certificate.account_ed25519_pub),
-          hex(box.id),
-          "read",
-          0,
-        );
+        const request = (action) =>
+          mailRequest(
+            hint,
+            { ...device, certificate },
+            hex(certificate.account_ed25519_pub),
+            hex(box.id),
+            action,
+            0,
+          );
+        try {
+          await request("read");
+        } catch (error) {
+          if (
+            !root ||
+            error.status !== 403 ||
+            error instanceof ConnectionProblem
+          )
+            throw error;
+          if (
+            target !== recipient ||
+            epoch !== routeEpoch ||
+            !dialog.open ||
+            !button.isConnected
+          )
+            return;
+          const result = await request("apply");
+          if (result.pending !== true) throw error;
+          if (
+            target === recipient &&
+            epoch === routeEpoch &&
+            dialog.open &&
+            button.isConnected
+          ) {
+            officeStatus.textContent = t(
+              "Access requested. After approval, tap Use backup again.",
+              "已提交申请。管理员批准后，再点「设为备用」。",
+            );
+            revealOfficeStatus();
+          }
+          return;
+        }
         if (
           target !== recipient ||
           epoch !== routeEpoch ||
@@ -975,14 +1013,53 @@ function renderHints(hints = []) {
           dialog.open &&
           button.isConnected
         ) {
-          officeStatus.textContent = describe(error, true);
+          if (root && error instanceof ConnectionProblem && !error.status) {
+            const details = setup.querySelector("details");
+            if (details) {
+              details.open = true;
+              officeStatus.textContent = describe(error, true);
+              setup.scrollIntoView({ block: "start" });
+              return;
+            }
+          }
+          officeStatus.textContent =
+            root && error.status === 409
+              ? t(
+                  "A request is pending. Ask the office operator to check it.",
+                  "已有申请待处理，请联系邮局管理员。",
+                )
+              : describe(error, true);
           revealOfficeStatus();
         }
       } finally {
         button.disabled = false;
       }
     };
-    container.append(button);
+    container.append(button, setup);
+    if (root)
+      readRoot(root, hint.url)
+        .then((ca) => {
+          if (!button.isConnected || !ca) return;
+          officeDownloads.push(
+            rootSetup(
+              setup,
+              ca,
+              t,
+              async () => {
+                if (!button.disabled) await button.onclick();
+                return "";
+              },
+              new URL(hint.url).hostname,
+            ),
+          );
+        })
+        .catch(() => {
+          setup.hidden = false;
+          setup.textContent = t(
+            "Invalid office certificate. Check with your computer.",
+            "邮局证书无效，请在电脑上检查。",
+          );
+        });
   }
   $("suggested-offices").hidden = !hints.length;
 }
@@ -1011,7 +1088,7 @@ async function renderReplies(peer, remote, office) {
       Array.isArray(rows.offices) &&
       rows.offices.length <= 8
     ) {
-      const hints = rows.offices.flatMap(({ url, key }) => {
+      const hints = rows.offices.flatMap(({ url, key, root }) => {
         try {
           const parsed = new URL(url);
           if (
@@ -1019,7 +1096,17 @@ async function renderReplies(peer, remote, office) {
             parsed.origin === url &&
             /^[a-f0-9]{64}$/.test(key)
           )
-            return [{ url, key }];
+            return [
+              {
+                url,
+                key,
+                ...(typeof root === "string" &&
+                root.length <= 1090 &&
+                parsed.hostname.endsWith(".local")
+                  ? { root }
+                  : {}),
+              },
+            ];
         } catch {}
         return [];
       });

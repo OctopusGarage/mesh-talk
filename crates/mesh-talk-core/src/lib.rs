@@ -37,6 +37,7 @@ pub mod eventlog;
 pub(crate) mod expiry;
 pub mod file;
 pub mod identity;
+pub mod lan_https;
 pub mod node;
 pub mod postoffice;
 mod protection;

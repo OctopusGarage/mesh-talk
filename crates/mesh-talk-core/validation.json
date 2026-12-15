@@ -3,7 +3,7 @@
   "contracts": [
     {
       "id": "public-post-office-browser-custody",
-      "paths": ["services/public-post-office/", "site/pwa/envelope.js", "site/pwa/mailbox.js", "site/pwa/office.js", "site/pwa/receipt.js", "scripts/validation/pwa-office-fixture.mjs", "scripts/validation/pwa-native-office-fixture.mjs", "scripts/validation/pwa-phone-pair.mjs", "crates/mesh-talk-core/src/bin/mesh-talk-node/office_http.rs"],
+      "paths": ["services/public-post-office/", "site/pwa/envelope.js", "site/pwa/mailbox.js", "site/pwa/office.js", "site/pwa/receipt.js", "scripts/validation/pwa-office-fixture.mjs", "scripts/validation/pwa-native-office-fixture.mjs", "scripts/validation/pwa-phone-pair.mjs", "crates/mesh-talk-core/src/bin/mesh-talk-node/office_http.rs", "crates/mesh-talk-core/src/bin/mesh-talk-node/office_lan.rs"],
       "node": ["services/public-post-office/custody.test.mjs"],
       "consumers": ["browser-device-enrollment"],
       "capability": {
@@ -11,7 +11,7 @@
         "guide": "docs/post-office-federation.md",
         "invariants": [{"name":"A durable custody receipt binds the post-office identity, account, mailbox, envelope and retention deadline.", "reference":"docs/post-office-federation.md#browser-access-and-public-post-office"}]
       },
-      "escalation": ["Install npm dependencies in services/public-post-office. Exercise real browser and native mailbox interop with PWA_TEST_OFFICE=1 PWA_TEST_NATIVE_OFFICE=1 node scripts/e2e-pwa-enrollment.mjs, and verify the public Worker build using a supported Node runtime."]
+      "escalation": ["Run cargo test --locked -p mesh-talk-core --bin mesh-talk-node office_ for native admission and opt-in listener settings. Verify approved, pending and revoked scopes against trusted LAN HTTPS.", "Install npm dependencies in services/public-post-office. Exercise real browser and native mailbox interop with PWA_TEST_OFFICE=1 PWA_TEST_NATIVE_OFFICE=1 node scripts/e2e-pwa-enrollment.mjs, and verify the public Worker build using a supported Node runtime."]
     },
     {
       "id": "browser-device-enrollment",
@@ -28,13 +28,14 @@
         "scripts/validation/pwa-shell.mjs",
         "crates/mesh-talk-core/tests/browser_ratchet.rs",
         "scripts/validation/pwa-ratchet-peer.mjs",
+        "crates/mesh-talk-core/src/lan_https.rs",
         "crates/mesh-talk-core/src/browser_gateway.rs"
       ],
       "rust": [
-        {"package": "mesh-talk", "filters": ["phone_certificate::tests::", "phone_tls::tests::"]},
+        {"package": "mesh-talk", "filters": ["phone_certificate::tests::"]},
         {
           "package": "mesh-talk-core",
-          "filters": ["browser_gateway::tests::", "phone_submit_shares_capacity_without_waiting_behind_the_ordinary_backlog", "node::linking::pairing_selection_tests::", "ipv4_mapped_authenticated_route_is_canonical_and_can_reply"]
+          "filters": ["lan_https::tests::", "browser_gateway::tests::", "phone_submit_shares_capacity_without_waiting_behind_the_ordinary_backlog", "node::linking::pairing_selection_tests::", "ipv4_mapped_authenticated_route_is_canonical_and_can_reply"]
         }
       ],
       "consumers": [],

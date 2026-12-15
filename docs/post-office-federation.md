@@ -400,6 +400,56 @@ checks the signed outer envelope, deduplicates by outer event ID, and returns
 a signed custody receipt. Recipient delivery requires a separate proof from
 the destination device. Public forwarding is explicit in the mobile UI.
 
+### Serve a local office over HTTPS
+
+A dedicated post office can serve the phone on a private IPv4 interface.
+This opt-in listener shares the desktop certificate implementation and the
+existing office storage, grants and shutdown supervisor. A configured loopback
+HTTP proxy takes precedence. Without either configuration the relay opens no
+browser port.
+
+For a keystore named `identity.keystore`, create an adjacent directory named
+`identity.lan-office`. Restrict it to the service account (mode 0700 on Unix,
+a private service ACL on Windows). Keep its parent owner-controlled. Place an
+empty array in `grants.json` and use a `config.json` like this:
+
+```json
+{
+  "ip": "192.168.1.20",
+  "port": 8878,
+  "host": "office.local",
+  "origin": "https://chat.example",
+  "request_account": "0123456789abcdef0123456789abcdef"
+}
+```
+
+Use a reserved LAN address, a resolvable lowercase local hostname and the
+installed PWA's exact HTTPS origin. Restrict the firewall to the intended LAN.
+Restart the service. If the interface or configuration is unavailable, the
+native relay stays up and the LAN endpoint stays closed. Correct the settings
+and restart. Each listener limits work to 16 connections with four seconds for
+TLS and 30 seconds per HTTP connection. It starts no polling task.
+
+Transfer only the public `<host>/Mesh-Talk-Phone-CA.cer` and the verified
+office signing key to the pairing computer. Obtain the key from the identity
+endpoint over HTTPS verified with that CA. Never distribute `server.pk8`.
+For each LAN suggestion below, add an optional `root` with the lowercase SHA-256
+of the DER file, a dot and the unpadded base64url DER. The computer checks the
+self-signature, name and digest before including the CA in its authenticated
+response. The user must verify the fingerprint and grant OS trust separately.
+Remove obsolete roots from the phone after retirement or certificate rotation.
+
+`request_account` is an optional 32-character Mesh Talk account ID. It permits
+only a signed application from a certified device of that account. Selecting
+a suggested LAN office first attempts a signed read. On denial the phone can
+submit the device certificate and exact mailbox with a separate signed
+`apply` action. The operator must verify the intended device and mailbox before
+adding the entry in `pending.json` to `grants.json` and restarting. Remove the
+pending file after approval or rejection. A single pending slot cannot overwrite
+another request or change grants. A pending request grants no access. Tap
+**Use backup** again after approval. Omit `request_account` to stop applications.
+The computer need not stay online once the phone has saved the route.
+
 ### Provision an office
 
 To suggest offices, set `MESH_TALK_PWA_OFFICES` on the pairing computer

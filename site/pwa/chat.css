@@ -381,7 +381,7 @@ dialog code {
   user-select: all;
   font-size: 0.9rem;
 }
-dialog button:not(.icon) {
+dialog button:not(.icon, .primary) {
   display: block;
   background: var(--soft);
   margin: 10px 0;
@@ -510,16 +510,16 @@ main {
   user-select: text;
 }
 
-#root-setup {
+:is(#root-setup, .office-root) {
   margin: 12px 0;
   padding: 4px 16px;
 }
-#root-setup code {
+:is(#root-setup, .office-root) code {
   display: block;
   font-size: 0.875rem;
   user-select: text;
 }
-#root-setup a {
+:is(#root-setup, .office-root) a {
   justify-content: center;
   border-radius: 12px;
   background: var(--accent);
@@ -527,21 +527,21 @@ main {
   text-decoration: none;
   margin: 12px 0;
 }
-#root-setup details[open] {
+:is(#root-setup, .office-root) details[open] {
   padding-bottom: 12px;
 }
 
-#root-setup ol,
+:is(#root-setup, .office-root) ol,
 #scan-guide ol {
   text-align: start;
   padding-inline-start: 1.5em;
   line-height: 1.55;
 }
-#root-setup li + li,
+:is(#root-setup, .office-root) li + li,
 #scan-guide li + li {
   margin-top: 10px;
 }
-#root-setup li::marker,
+:is(#root-setup, .office-root) li::marker,
 #scan-guide li::marker {
   color: var(--accent);
   font-weight: 600;
@@ -1309,13 +1309,13 @@ dialog textarea,
 #link.diagnosing #scan-note {
   display: none;
 }
-#root-setup code {
+:is(#root-setup, .office-root) code {
   letter-spacing: 0.025em;
   background: var(--bg);
   padding: 12px;
   border-radius: 12px;
 }
-#root-setup button {
+:is(#root-setup, .office-root) button {
   width: 100%;
   margin-block: 12px;
 }

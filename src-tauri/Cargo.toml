@@ -69,11 +69,6 @@ tempfile = { workspace = true } # atomic replacement of per-account contact poli
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"] }
 
 [target.'cfg(unix)'.dependencies]
-axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
-hyper = { version = "1", features = ["server", "http1"] }
-hyper-util = { version = "0.1", features = ["tokio", "service"] }
-time = "0.3"
-rcgen = "0.14"
 libc = "0.2"
 
 # macOS dock badge: set it directly via AppKit (NSApplication.dockTile) instead of tao's

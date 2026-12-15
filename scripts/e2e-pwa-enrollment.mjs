@@ -2,7 +2,7 @@
 import { createRequire } from "node:module";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { createHash, X509Certificate } from "node:crypto";
+import { createHash, generateKeyPairSync, X509Certificate } from "node:crypto";
 import { createSocket } from "node:dgram";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -410,6 +410,34 @@ try {
           await import("./validation/pwa-office-fixture.mjs")
         ).prepareOffice(tls, listen)
       : null;
+  const root = execFileSync(
+    "openssl",
+    [
+      "req",
+      "-x509",
+      "-newkey",
+      "ec",
+      "-pkeyopt",
+      "ec_paramgen_curve:P-256",
+      "-nodes",
+      "-days",
+      "1",
+      "-subj",
+      "/CN=Mesh Talk Phone CA (desktop.local)",
+      "-addext",
+      "basicConstraints=critical,CA:TRUE,pathlen:0",
+      "-addext",
+      "keyUsage=critical,keyCertSign,cRLSign",
+      "-keyout",
+      join(dir, "root.key"),
+      "-outform",
+      "DER",
+    ],
+    { stdio: ["ignore", "pipe", "ignore"] },
+  );
+  const digest = createHash("sha256").update(root).digest("hex");
+  const lanKeys = generateKeyPairSync("ed25519");
+  if (endpoint) endpoint.lanKeys = lanKeys;
   async function startGateway() {
     child = spawn(
       resolve(process.env.MESH_TALK_NODE || "target/debug/mesh-talk-node"),
@@ -434,7 +462,19 @@ try {
         env: {
           ...process.env,
           MESH_TALK_PWA_OFFICES: JSON.stringify(
-            endpoint ? [{ url: endpoint.office, key: endpoint.key }] : [],
+            endpoint
+              ? [
+                  { url: endpoint.office, key: endpoint.key },
+                  {
+                    url: "https://desktop.local:8878",
+                    key: lanKeys.publicKey
+                      .export({ type: "spki", format: "der" })
+                      .subarray(-32)
+                      .toString("hex"),
+                    root: digest + "." + root.toString("base64url"),
+                  },
+                ]
+              : [],
           ),
         },
       },
@@ -616,32 +656,6 @@ try {
     await page.goto(qr + suffix);
   }
   // A separate LAN identity uses the same signed challenge as the real gateway.
-  const root = execFileSync(
-    "openssl",
-    [
-      "req",
-      "-x509",
-      "-newkey",
-      "ec",
-      "-pkeyopt",
-      "ec_paramgen_curve:P-256",
-      "-nodes",
-      "-days",
-      "1",
-      "-subj",
-      "/CN=Mesh Talk Phone CA (desktop.local)",
-      "-addext",
-      "basicConstraints=critical,CA:TRUE,pathlen:0",
-      "-addext",
-      "keyUsage=critical,keyCertSign,cRLSign",
-      "-keyout",
-      join(dir, "root.key"),
-      "-outform",
-      "DER",
-    ],
-    { stdio: ["ignore", "pipe", "ignore"] },
-  );
-  const digest = createHash("sha256").update(root).digest("hex");
   const local = "https://desktop.local:8877";
   const lanQR =
     qr.replace(gateway, local) +

@@ -5,7 +5,13 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import assert from "node:assert/strict";
 import { createServer } from "node:https";
-import { createHash, randomUUID } from "node:crypto";
+import {
+  createHash,
+  randomUUID,
+  sign,
+  verify,
+  createPublicKey,
+} from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -67,6 +73,109 @@ export async function prepareOffice(tls, listen) {
 
   return Object.assign(endpoint, { office, key, secret });
 }
+async function verifyApplication(page, origin, grant, keys, tls, listen) {
+  const nonce = "cd".repeat(32);
+  let submitted = 0;
+  const local = await listen(
+    createServer(tls, async (req, res) => {
+      const headers = {
+        "access-control-allow-origin": origin,
+        "access-control-allow-methods": "POST",
+        "access-control-allow-headers": "content-type",
+      };
+      function reply(status, body) {
+        res
+          .writeHead(status, { ...headers, "content-type": "application/json" })
+          .end(JSON.stringify(body));
+      }
+      if (req.method === "OPTIONS") return reply(204, {});
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const body = JSON.parse(Buffer.concat(chunks));
+      if (req.url === "/v1/identity")
+        return reply(200, {
+          signature: sign(
+            null,
+            Buffer.from("mesh-talk-public-office-identity-v1\n" + body.client),
+            keys.privateKey,
+          ).toString("hex"),
+        });
+      if (req.url === "/v1/challenge")
+        return reply(body.apply ? 200 : 403, { nonce });
+      assert.equal(req.url, "/v1/apply");
+      const { account, device, mailbox, certificate } = grant;
+      assert.deepEqual(
+        [body.account, body.device, body.mailbox, body.certificate],
+        [account, device, mailbox, certificate],
+      );
+      assert.ok(
+        verify(
+          null,
+          Buffer.from(
+            [
+              "mesh-talk-public-office-v1",
+              "apply",
+              account,
+              device,
+              mailbox,
+              nonce,
+              "0",
+            ].join("\n"),
+          ),
+          createPublicKey({
+            key: Buffer.from("302a300506032b6570032100" + device, "hex"),
+            format: "der",
+            type: "spki",
+          }),
+          Buffer.from(body.signature, "hex"),
+        ),
+      );
+      submitted++;
+      reply(200, { pending: true });
+    }),
+  );
+  // Resolve only this synthetic mDNS hostname to the isolated HTTPS server.
+  await page.evaluate((local) => {
+    const send = window.fetch;
+    window.restoreOfficeFetch = () => {
+      window.fetch = send;
+      delete window.restoreOfficeFetch;
+    };
+    window.fetch = (input, init) => {
+      const url = new URL(input, location.href);
+      return send.call(
+        window,
+        url.origin === "https://desktop.local:8878"
+          ? local + url.pathname
+          : input,
+        init,
+      );
+    };
+  }, local);
+  try {
+    const setup = page.locator(".office-root details");
+    await setup.locator("summary").click();
+    await capturePhone(page, "lan-office-certificate");
+    assert.equal(
+      await setup.locator("a").getAttribute("download"),
+      "Mesh-Talk-desktop.local.cer",
+    );
+    await setup.locator("button").click();
+    await page
+      .locator("#office-status")
+      .filter({ hasText: /Access requested/ })
+      .waitFor();
+    assert.equal(submitted, 1);
+    assert.ok(await page.locator("#deposit").isHidden());
+    await setup.locator("summary").click();
+    console.log(
+      "Passed LAN certificate guidance, signed application and pending access isolation.",
+    );
+  } finally {
+    await page.evaluate(() => window.restoreOfficeFetch());
+  }
+}
+
 export async function verifyOffice(page, origin, tls, listen, native) {
   await page.locator("#compose:visible").waitFor();
   await page.locator("#settings").click();
@@ -125,7 +234,15 @@ export async function verifyOffice(page, origin, tls, listen, native) {
       unavailable + "/",
     );
     await page.locator("#manual-office summary").click();
-    const suggestion = page.locator("#office-options button");
+    await verifyApplication(
+      page,
+      origin,
+      grant,
+      native.endpoint.lanKeys,
+      tls,
+      listen,
+    );
+    const suggestion = page.locator("#office-options > button").first();
     assert.equal(
       await suggestion.innerText(),
       "Use backup · " + new URL(office).host,

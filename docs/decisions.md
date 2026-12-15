@@ -3,6 +3,16 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Separate LAN office access requests from mailbox permission
+
+The paired computer can recommend a LAN office and distribute its public CA.
+The phone derives its own conversation mailbox and signs an application only
+after the user selects that office. The relay stores one pending request
+separately from approved scopes. A verified read is required before saving
+a backup route. Keep TLS provisioning shared with the desktop and bind
+the listener to the existing post-office supervisor. See
+[LAN office setup](post-office-federation.md#serve-a-local-office-over-https).
+
 ## Keep page scale fixed only in the installed mobile client
 
 Use the [mobile playbook inventory](evals/README.md#mobile-pwa-acceptance-inventory) for display

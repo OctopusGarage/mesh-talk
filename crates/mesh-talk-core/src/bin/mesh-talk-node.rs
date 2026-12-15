@@ -39,6 +39,8 @@ mod file_saves;
 mod network_config;
 #[path = "mesh-talk-node/office_http.rs"]
 mod office_http;
+#[path = "mesh-talk-node/office_lan.rs"]
+mod office_lan;
 #[path = "mesh-talk-node/reception.rs"]
 mod reception;
 #[path = "mesh-talk-node/relay_runtime.rs"]
@@ -870,6 +872,7 @@ async fn run_post_office(
             grants,
             directory.clone(),
             args.pwa_origin.origin().ascii_serialization().parse()?,
+            None,
         )?;
         let (stop, mut receiver) = tokio::sync::watch::channel(false);
         background.office_http = Some((
@@ -882,6 +885,18 @@ async fn run_post_office(
                     .await;
             }),
         ));
+    } else if office_lan::attach(
+        &mut background,
+        std::path::Path::new(&args.keystore),
+        store.clone(),
+        DeviceIdentity::from_secret_bytes(ed, x),
+        directory.clone(),
+    )
+    .await
+    .is_err()
+    {
+        // A stale interface after DHCP changes must not take federation offline.
+        emit("operation=lan_office_start state=unavailable");
     }
 
     let trust = network.clone().map(IndexedRelayTrust::Network).or_else(|| {

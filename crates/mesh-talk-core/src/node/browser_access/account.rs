@@ -26,6 +26,8 @@ struct SendText {
 pub(super) struct OfficeHint {
     url: String,
     key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    root: Option<String>,
 }
 
 // Optional hints travel only inside the authenticated account response.
@@ -40,10 +42,30 @@ pub(super) fn office_hints(value: &str) -> Option<Vec<OfficeHint>> {
     }
     let mut keys = std::collections::HashSet::new();
     for hint in &mut hints {
-        hint.url = crate::browser_gateway::https_origin(&hint.url)
-            .ok()?
-            .origin()
-            .ascii_serialization();
+        let url = crate::browser_gateway::https_origin(&hint.url).ok()?;
+        hint.url = url.origin().ascii_serialization();
+        if let Some(root) = &hint.root {
+            use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+            let (digest, encoded) = root.split_once('.')?;
+            let der = URL_SAFE_NO_PAD.decode(encoded).ok()?;
+            let host = url.domain()?;
+            if !host.ends_with(".local")
+                || !(300..=768).contains(&der.len())
+                || hex::encode(Sha256::digest(&der)) != digest
+            {
+                return None;
+            }
+            let ([], cert) = x509_parser::parse_x509_certificate(&der).ok()? else {
+                return None;
+            };
+            let cn = cert.subject().iter_common_name().next()?.as_str().ok()?;
+            if !cert.is_ca()
+                || cn != format!("Mesh Talk Phone CA ({host})")
+                || cert.verify_signature(None).is_err()
+            {
+                return None;
+            }
+        }
         let mut raw = [0; 32];
         hex::decode_to_slice(&hint.key, &mut raw).ok()?;
         if !keys.insert(raw) {
