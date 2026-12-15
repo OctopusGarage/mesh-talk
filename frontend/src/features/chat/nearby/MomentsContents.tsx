@@ -1,10 +1,19 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { invoke } from "@tauri-apps/api/core";
-import { LockKeyhole, PenLine, RefreshCw, Trash2, X } from "lucide-react";
+import {
+  ImagePlus,
+  LockKeyhole,
+  PenLine,
+  RefreshCw,
+  Trash2,
+  X,
+} from "lucide-react";
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import {
+  Dialog,
+  DialogTrigger,
   DialogContent,
   DialogDescription,
   DialogHeader,
@@ -46,19 +55,42 @@ function nameOf(post: Post) {
   }).name;
 }
 
-export default function MomentsContents() {
+interface DraftProps {
+  text: string;
+  images: string[];
+  setText: (text: string) => void;
+  setImages: (images: string[]) => void;
+}
+export default function MomentsContents({
+  text,
+  images,
+  setText,
+  setImages,
+}: DraftProps) {
   const { t } = useTranslation();
   const [feed, setFeed] = useState<Feed>();
   const [filter, setFilter] = useState<Filter>(null);
   const [offset, setOffset] = useState(0);
   const [draft, setDraft] = useState(false);
-  const [text, setText] = useState("");
-  const [images, setImages] = useState<string[]>([]);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [status, setStatus] = useState("");
+  const [notice, setNotice] = useState("");
+  const fileInput = useRef<HTMLInputElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [photo, setPhoto] = useState("");
+  const restoreFeed = useRef(false);
+  function afterWrite(event: Event) {
+    if (!restoreFeed.current) return;
+    restoreFeed.current = false;
+    event.preventDefault();
+    heading.current?.focus();
+  }
+  const dirty = !!(text || images.length);
   const [busy, setBusy] = useState(false);
   const [sync, setSync] = useState(false);
   const [error, setError] = useState("");
   const [remove, setRemove] = useState("");
-  const [zoom, setZoom] = useState("");
+
   const [expanded, setExpanded] = useState("");
   const [revision, reload] = useState(0);
   const [localRevision, updateLocal] = useState(0);
@@ -89,24 +121,38 @@ export default function MomentsContents() {
         author: filter?.author ?? null,
       });
     async function load() {
-      setError("");
-      setSync(false);
+      setLoadFailed(false);
+      const checkPeers = refreshed.current !== key && offset === 0;
+      setSync(checkPeers);
       const local = await read(open);
       if (!alive) return;
       setFeed(local);
-      if (refreshed.current === key || offset !== 0) return;
-      setSync(true);
+      if (!checkPeers) return;
+      let failed = 0;
       const peers = [...local.peers];
       async function worker() {
         while (alive && peers.length) {
           const device = peers.shift();
-          await invoke("moment_refresh", { ...args, device }).catch(() => {});
+          try {
+            await invoke("moment_refresh", { ...args, device });
+          } catch {
+            failed++;
+          }
         }
       }
       await Promise.all([worker(), worker()]);
       if (!alive) return;
-      const next = await read(false);
+      const next = failed === local.peers.length ? local : await read(false);
       if (alive) {
+        setStatus(
+          !local.peers.length
+            ? "moments.noPeers"
+            : failed === local.peers.length
+              ? "moments.cached"
+              : failed
+                ? "moments.partial"
+                : "moments.updated",
+        );
         refreshed.current = key;
         setFeed(next);
         setSync(false);
@@ -115,7 +161,7 @@ export default function MomentsContents() {
     void load().catch(() => {
       if (alive) {
         setSync(false);
-        setError("nearby.actionFailed");
+        setLoadFailed(true);
       }
     });
     return () => {
@@ -128,7 +174,9 @@ export default function MomentsContents() {
     setOffset(page);
     setRemove("");
     setExpanded("");
-    setZoom("");
+    setNotice("");
+    if (!restoreFeed.current) heading.current?.focus();
+    setError("");
     panel.current?.scrollTo?.(0, 0);
   }
   async function write(id?: string) {
@@ -143,13 +191,18 @@ export default function MomentsContents() {
         remove: id ?? null,
       });
       if (session.current !== args) return;
-      setDraft(false);
-      setText("");
-      setImages([]);
+      restoreFeed.current = true;
+      if (!id) {
+        setDraft(false);
+        setText("");
+        setImages([]);
+      }
       navigate(id ? filter : null);
+      setNotice(id ? "moments.deleted" : "moments.published");
+      setFeed(undefined);
       updateLocal((v) => v + 1);
     } catch {
-      setError("nearby.actionFailed");
+      setError(id ? "moments.deleteFailed" : "moments.publishFailed");
     } finally {
       setBusy(false);
     }
@@ -159,7 +212,7 @@ export default function MomentsContents() {
     setError("");
     try {
       const image = await prepareForumImage(file);
-      setImages((old) => [...old, image.data].slice(0, 2));
+      if (session.current) setImages([...images, image.data].slice(0, 2));
     } catch {
       setError("nearby.imageError");
     } finally {
@@ -167,16 +220,39 @@ export default function MomentsContents() {
     }
   }
   const mine = { author: "me", name: t("moments.mine") };
+  const refresh = () => {
+    setSync(true);
+    navigate(filter);
+    reload((v) => v + 1);
+  };
   return (
     <DialogContent
       frame="reader"
+      onEscapeKeyDown={(event) => {
+        // The nested surface can mount before Radix registers its layer.
+        if (!draft && !remove && !photo) return;
+        event.preventDefault();
+        if (!busy) {
+          setPhoto("");
+          setRemove("");
+          setDraft(false);
+          setError("");
+        }
+      }}
       className="flex flex-col gap-0 overflow-hidden p-0"
     >
       <DialogHeader className="shrink-0 border-b px-5 py-4 pr-12">
-        <DialogTitle className="flex items-center gap-2">
+        <DialogTitle
+          ref={heading}
+          tabIndex={-1}
+          className="flex items-center gap-2"
+        >
           {t("moments.title")} <FeatureStage feature="moments" />
           {filter && (
-            <span className="truncate text-sm text-muted-foreground">
+            <span
+              className="min-w-0 truncate text-sm text-muted-foreground"
+              title={filter.name}
+            >
               {filter.name}
             </span>
           )}
@@ -184,232 +260,373 @@ export default function MomentsContents() {
         <DialogDescription>{t("moments.scope")}</DialogDescription>
       </DialogHeader>
       <div ref={panel} className="min-h-0 flex-1 overflow-y-auto px-5 pb-6">
-        {error && (
-          <p role="alert" className="py-2 text-destructive">
-            {t(error)}
-          </p>
-        )}
-        {zoom ? (
-          <button
-            type="button"
-            className="mx-auto block py-4"
-            onClick={() => setZoom("")}
-            aria-label={t("common.close")}
+        <div className="flex flex-wrap items-center gap-2 pt-3">
+          <Button
+            variant="ghost"
+            onClick={() => navigate(filter ? null : mine)}
           >
-            <img alt="" className="max-h-[65vh] object-contain" src={zoom} />
-          </button>
-        ) : draft ? (
-          <form
-            className="space-y-4 py-4"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void write();
+            {filter ? t("common.back") : mine.name}
+          </Button>
+          <Button
+            variant="ghost"
+            className="ml-auto"
+            disabled={sync || busy}
+            aria-label={t("nearby.refresh")}
+            title={t("nearby.refresh")}
+            onClick={refresh}
+          >
+            <RefreshCw className={sync ? "motion-safe:animate-spin" : ""} />
+          </Button>
+          <Dialog
+            open={draft}
+            onOpenChange={(open) => {
+              if (!busy) {
+                setDraft(open);
+                setError("");
+                setNotice("");
+              }
             }}
           >
-            <textarea
-              className="min-h-36 w-full resize-y rounded-lg border bg-background p-3"
-              maxLength={1300}
-              placeholder={t("moments.prompt")}
-              aria-label={t("moments.prompt")}
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              disabled={busy}
-            />
-            <div className="flex gap-2">
-              {images.map((data, i) => (
-                <button
-                  type="button"
-                  className="relative"
-                  key={i}
-                  disabled={busy}
-                  aria-label={t("common.remove")}
-                  onClick={() => setImages(images.filter((_, j) => i !== j))}
-                >
-                  <img
-                    className="size-24 rounded-lg object-cover"
-                    src={"data:image/jpeg;base64," + data}
-                    alt=""
-                  />
-                  <X
-                    className="absolute right-1 top-1 rounded-full bg-background"
-                    size={18}
-                  />
-                </button>
-              ))}
-            </div>
-            {images.length < 2 && (
-              <label className="block text-sm">
-                {t("nearby.addImage")}{" "}
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  disabled={busy}
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    e.target.value = "";
-                    if (file) void add(file);
-                  }}
-                />
-              </label>
-            )}
-            <p className="text-sm text-muted-foreground">
-              <LockKeyhole className="mr-1 inline" size={14} />
-              {t("moments.audience", { readers: feed?.readers ?? 0 })}
-            </p>
-            <div className="flex justify-end gap-2">
-              <Button
-                type="button"
-                variant="ghost"
-                disabled={busy}
-                onClick={() => {
-                  setDraft(false);
-                  setText("");
-                  setImages([]);
-                  setError("");
-                }}
-              >
-                {t("common.cancel")}
-              </Button>
-              <Button
-                type="submit"
-                disabled={busy || (!text.trim() && !images.length)}
-              >
-                {t("nearby.publish")}
-              </Button>
-            </div>
-          </form>
-        ) : (
-          <>
-            <div className="flex items-center gap-2 py-3">
-              <Button
-                variant="ghost"
-                onClick={() => navigate(filter ? null : mine)}
-              >
-                {filter ? t("common.back") : mine.name}
-              </Button>
-              <Button
-                variant="ghost"
-                className="ml-auto"
-                disabled={sync || busy}
-                aria-label={t("nearby.refresh")}
-                onClick={() => {
-                  navigate(filter);
-                  reload((v) => v + 1);
-                }}
-              >
-                <RefreshCw className={sync ? "animate-spin" : ""} />
-              </Button>
-              <Button disabled={!feed || busy} onClick={() => setDraft(true)}>
+            <DialogTrigger asChild>
+              <Button disabled={!feed || busy}>
                 <PenLine />
-                {t("moments.compose")}
+                {t(dirty ? "moments.resume" : "moments.compose")}
               </Button>
-            </div>
-            {feed && !feed.posts.length && (
-              <p className="py-16 text-center text-sm text-muted-foreground">
-                {t("moments.empty")}
-              </p>
-            )}
-            {feed?.posts.map((post) => {
-              const name = nameOf(post);
-              const key = post.device + post.id;
-              return (
-                <article key={key} className="border-t py-5">
-                  <div className="flex items-center gap-2">
-                    <button
-                      className="flex min-w-0 items-center gap-3 font-medium hover:underline"
-                      onClick={() =>
-                        navigate(
-                          post.owned ? mine : { author: post.author, name },
-                        )
-                      }
-                    >
-                      <Avatar id={post.author} name={name} size={36} />
-                      <span className="truncate">{name}</span>
-                    </button>
-                    <time className="ml-auto shrink-0 text-xs text-muted-foreground">
-                      {new Date(post.stamp).toLocaleString()}
-                    </time>
-                    {post.owned &&
-                      (remove === key ? (
-                        <>
-                          <Button
-                            disabled={busy}
-                            variant="destructive"
-                            onClick={() => void write(post.id)}
-                          >
-                            {t("moments.delete")}
-                          </Button>
-                          <Button variant="ghost" onClick={() => setRemove("")}>
-                            {t("common.cancel")}
-                          </Button>
-                        </>
-                      ) : (
-                        <Button
-                          variant="ghost"
-                          aria-label={t("moments.delete")}
-                          onClick={() => setRemove(key)}
+            </DialogTrigger>
+            <DialogContent
+              onCloseAutoFocus={afterWrite}
+              className="max-w-lg gap-4"
+            >
+              <DialogHeader className="pr-8">
+                <DialogTitle>{t("moments.compose")}</DialogTitle>
+                <DialogDescription>{t("moments.scope")}</DialogDescription>
+              </DialogHeader>
+              <form
+                className="min-w-0 space-y-4"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void write();
+                }}
+              >
+                <div className="rounded-lg border bg-background focus-within:border-ring">
+                  <textarea
+                    autoFocus
+                    className="block min-h-32 w-full resize-y rounded-lg bg-transparent p-3 outline-none"
+                    maxLength={1300}
+                    placeholder={t("moments.prompt")}
+                    aria-label={t("moments.prompt")}
+                    value={text}
+                    onChange={(e) => setText(e.target.value)}
+                    disabled={busy}
+                  />
+                  {images.length > 0 && (
+                    <div className="flex gap-2 px-3 pb-2">
+                      {images.map((data, i) => (
+                        <button
+                          type="button"
+                          className="relative"
+                          key={i}
+                          disabled={busy}
+                          aria-label={
+                            t("common.remove") +
+                            " · " +
+                            t("moments.photo", { number: i + 1 })
+                          }
+                          onClick={() =>
+                            setImages(images.filter((_, j) => i !== j))
+                          }
                         >
-                          <Trash2 />
-                        </Button>
+                          <img
+                            className="size-20 rounded-lg object-cover"
+                            src={"data:image/jpeg;base64," + data}
+                            alt=""
+                          />
+                          <X
+                            className="absolute right-1 top-1 rounded-full bg-background"
+                            size={18}
+                          />
+                        </button>
                       ))}
+                    </div>
+                  )}
+                  <div className="flex flex-wrap items-center gap-2 border-t p-2 text-xs text-muted-foreground">
+                    <input
+                      ref={fileInput}
+                      type="file"
+                      hidden
+                      accept="image/jpeg,image/png,image/webp"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = "";
+                        if (file) void add(file);
+                      }}
+                    />
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      disabled={busy || images.length >= 2}
+                      onClick={() => fileInput.current?.click()}
+                    >
+                      <ImagePlus />
+                      {t("nearby.addImage")}
+                    </Button>
+                    <span>{images.length}/2</span>
+                    <span className="ml-auto tabular-nums">
+                      {text.length}/1300
+                    </span>
                   </div>
-                  <div className="ml-12 space-y-2">
-                    <p dir="auto" className="whitespace-pre-wrap break-words">
-                      {post.text.length > 320 && expanded !== key
-                        ? post.text.slice(0, 320) + "…"
-                        : post.text}
-                    </p>
-                    {post.text.length > 320 && (
-                      <button
-                        className="text-sm text-primary"
-                        onClick={() => setExpanded(expanded === key ? "" : key)}
+                </div>
+                <p className="flex gap-2 text-sm text-muted-foreground">
+                  <LockKeyhole className="mt-0.5 shrink-0" size={15} />
+                  {feed?.readers
+                    ? t("moments.audience", { readers: feed.readers })
+                    : t("moments.private")}
+                </p>
+                {error && (
+                  <p role="alert" className="text-sm text-destructive">
+                    {t(error)}
+                  </p>
+                )}
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() => {
+                      setDraft(false);
+                      setError("");
+                    }}
+                  >
+                    {t(dirty ? "moments.keep" : "common.cancel")}
+                  </Button>
+                  <Button
+                    type="submit"
+                    disabled={!feed || busy || (!text.trim() && !images.length)}
+                  >
+                    {t(busy ? "common.loading" : "nearby.publish")}
+                  </Button>
+                </div>
+              </form>
+            </DialogContent>
+          </Dialog>
+        </div>
+        <div
+          role="status"
+          className="flex flex-wrap items-center gap-1 py-2 text-xs text-muted-foreground"
+        >
+          {notice && (
+            <span className="font-medium text-foreground">{t(notice)}</span>
+          )}
+          {loadFailed
+            ? t("common.loadFailed")
+            : !feed
+              ? t("common.loading")
+              : sync
+                ? t("moments.refreshing")
+                : status && (
+                    <span>
+                      {t("moments.last")} · {t(status)}
+                    </span>
+                  )}
+          {loadFailed && (
+            <Button
+              variant="outline"
+              onClick={() => {
+                heading.current?.focus();
+                updateLocal((v) => v + 1);
+              }}
+            >
+              {t("common.retry")}
+            </Button>
+          )}
+        </div>
+        {feed && !feed.posts.length && !loadFailed && !sync && (
+          <p className="py-16 text-center text-sm text-muted-foreground [overflow-wrap:anywhere]">
+            {filter
+              ? t("moments.emptyBy", { name: filter.name })
+              : t("moments.empty")}
+          </p>
+        )}
+        {feed?.posts.map((post) => {
+          const name = nameOf(post);
+          const key = post.device + post.id;
+          const date = new Date(post.stamp);
+          const chars = Array.from(post.text);
+          return (
+            <article key={key} className="border-t py-4">
+              <div className="flex items-center gap-2">
+                <button
+                  aria-label={t("moments.by", { name })}
+                  title={t("moments.by", { name })}
+                  className="flex min-w-0 items-center gap-3 text-left hover:underline"
+                  onClick={() =>
+                    navigate(post.owned ? mine : { author: post.author, name })
+                  }
+                >
+                  <Avatar id={post.author} name={name} size={36} />
+                  <span className="min-w-0">
+                    <span className="block truncate font-medium">{name}</span>
+                    <time
+                      className="block text-xs text-muted-foreground"
+                      dateTime={date.toISOString()}
+                    >
+                      {date.toLocaleString(undefined, {
+                        dateStyle: "medium",
+                        timeStyle: "short",
+                      })}
+                    </time>
+                  </span>
+                </button>
+                {post.owned && (
+                  <Dialog
+                    open={remove === key}
+                    onOpenChange={(open) => {
+                      if (!busy) {
+                        setRemove(open ? key : "");
+                        setError("");
+                      }
+                    }}
+                  >
+                    <DialogTrigger asChild>
+                      <Button
+                        className="ml-auto shrink-0 text-muted-foreground"
+                        variant="ghost"
+                        aria-label={t("moments.delete")}
                       >
-                        {t(expanded === key ? "moments.less" : "moments.more")}
-                      </button>
-                    )}
-                    <div className="flex gap-2">
-                      {post.images.map((image, i) => {
-                        const src = "data:image/jpeg;base64," + image;
-                        return (
-                          <button
-                            key={i}
-                            className="max-w-[48%] cursor-zoom-in"
-                            onClick={() => setZoom(src)}
+                        <Trash2 />
+                      </Button>
+                    </DialogTrigger>
+                    <DialogContent
+                      onCloseAutoFocus={afterWrite}
+                      className="max-w-sm"
+                    >
+                      <DialogHeader className="pr-7">
+                        <DialogTitle>{t("moments.delete")}</DialogTitle>
+                        <DialogDescription>
+                          {t("moments.confirm")}
+                        </DialogDescription>
+                      </DialogHeader>
+                      {post.text && (
+                        <p className="line-clamp-3 break-words text-sm">
+                          {post.text}
+                        </p>
+                      )}
+                      {post.images[0] && (
+                        <img
+                          alt={t("moments.photo", { number: 1 })}
+                          className="max-h-28 rounded-lg"
+                          src={"data:image/jpeg;base64," + post.images[0]}
+                        />
+                      )}
+                      {error && (
+                        <p role="alert" className="text-sm text-destructive">
+                          {t(error)}
+                        </p>
+                      )}
+                      <div className="flex flex-wrap justify-end gap-2">
+                        <Button
+                          autoFocus
+                          variant="outline"
+                          disabled={busy}
+                          onClick={() => {
+                            setRemove("");
+                            setError("");
+                          }}
+                        >
+                          {t("common.cancel")}
+                        </Button>
+                        <Button
+                          variant="destructive"
+                          disabled={busy}
+                          onClick={() => void write(post.id)}
+                        >
+                          {t(busy ? "common.loading" : "moments.delete")}
+                        </Button>
+                      </div>
+                    </DialogContent>
+                  </Dialog>
+                )}
+              </div>
+              <div className="ml-12 mt-2 space-y-2">
+                {post.text && (
+                  <p dir="auto" className="whitespace-pre-wrap break-words">
+                    {chars.length > 320 && expanded !== key
+                      ? chars.slice(0, 320).join("") + "…"
+                      : post.text}
+                  </p>
+                )}
+                {chars.length > 320 && (
+                  <button
+                    aria-expanded={expanded === key}
+                    className="text-sm text-primary"
+                    onClick={() => setExpanded(expanded === key ? "" : key)}
+                  >
+                    {t(expanded === key ? "moments.less" : "moments.more")}
+                  </button>
+                )}
+                {post.images.length > 0 && (
+                  <div className="flex gap-2">
+                    {post.images.map((image, i) => {
+                      const src = "data:image/jpeg;base64," + image;
+                      const label = t("moments.photo", { number: i + 1 });
+                      return (
+                        <Dialog
+                          key={i}
+                          open={photo === key + ":" + i}
+                          onOpenChange={(open) =>
+                            setPhoto(open ? key + ":" + i : "")
+                          }
+                        >
+                          <DialogTrigger asChild>
+                            <button className="min-w-0 cursor-zoom-in rounded-lg">
+                              <img
+                                alt={label}
+                                className="max-h-60 rounded-lg object-contain"
+                                src={src}
+                              />
+                            </button>
+                          </DialogTrigger>
+                          <DialogContent
+                            aria-describedby={undefined}
+                            className="max-w-3xl"
                           >
+                            <DialogTitle className="break-words pr-8 [overflow-wrap:anywhere]">
+                              {name} · {label}
+                            </DialogTitle>
                             <img
-                              alt={t("moments.photo", { number: i + 1 })}
-                              className="max-h-60 rounded-lg object-contain"
+                              alt={label}
+                              className="mx-auto max-h-[65dvh] w-full object-contain"
                               src={src}
                             />
-                          </button>
-                        );
-                      })}
-                    </div>
+                          </DialogContent>
+                        </Dialog>
+                      );
+                    })}
                   </div>
-                </article>
-              );
-            })}
-            <div className="flex justify-between">
-              {offset > 0 && (
-                <Button
-                  variant="ghost"
-                  onClick={() => navigate(filter, offset - 8)}
-                >
-                  {t("nearby.previous")}
-                </Button>
-              )}
-              {feed?.more && (
-                <Button
-                  className="ml-auto"
-                  variant="ghost"
-                  onClick={() => navigate(filter, offset + 8)}
-                >
-                  {t("nearby.next")}
-                </Button>
-              )}
-            </div>
-          </>
-        )}
+                )}
+              </div>
+            </article>
+          );
+        })}
+        <div className="flex flex-wrap justify-between">
+          {offset > 0 && (
+            <Button
+              variant="ghost"
+              onClick={() => navigate(filter, offset - 8)}
+            >
+              {t("nearby.previous")}
+            </Button>
+          )}
+          {feed?.more && (
+            <Button
+              className="ml-auto"
+              variant="ghost"
+              onClick={() => navigate(filter, offset + 8)}
+            >
+              {t("nearby.next")}
+            </Button>
+          )}
+        </div>
       </div>
     </DialogContent>
   );

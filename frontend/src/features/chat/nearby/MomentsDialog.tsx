@@ -9,6 +9,10 @@ const MomentsContents = deferredView(
 );
 export function MomentsDialog({ ready }: { ready: boolean }) {
   const [open, setOpen] = useState(false);
+  // Sidebar keys this owner by user, session generation and runtime. Keep
+  // unfinished content only for this session, including transient closes.
+  const [text, setText] = useState("");
+  const [images, setImages] = useState<string[]>([]);
   if (!ready && open) setOpen(false);
   return (
     <Dialog open={open && ready} onOpenChange={setOpen}>
@@ -18,7 +22,15 @@ export function MomentsDialog({ ready }: { ready: boolean }) {
         disabled={!ready}
         {...MomentsContents.intent}
       />
-      {open && ready && <MomentsContents cancelLoad={() => setOpen(false)} />}
+      {open && ready && (
+        <MomentsContents
+          text={text}
+          images={images}
+          setText={setText}
+          setImages={setImages}
+          cancelLoad={() => setOpen(false)}
+        />
+      )}
     </Dialog>
   );
 }

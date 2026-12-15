@@ -928,6 +928,31 @@
         "frontend/src/features/chat/MessageBubble.tsx",
         "frontend/src/features/chat/PersonalTransfer.test.ts"
       ]
+    },
+    {
+      "id": "MT-UX-066",
+      "name": "Read and publish private Moments",
+      "subject_file": "frontend/src/features/chat/nearby/MomentsContents.tsx",
+      "min_score": 0.85,
+      "scenario": "Open experimental Moments, read cached posts while offline, filter by author, inspect a photo, compose a post, interrupt editing, recover from failure and delete your own post.",
+      "rubric": [
+        "Identify the audience and offline copy limits before publishing. Keep readers read-only and require deliberate deletion.",
+        "Make refresh, empty and failure states understandable. Preserve edits on failure or accidental dismissal and support keyboard return from a photo or draft."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/nearby/MomentsDialog.tsx",
+        "frontend/src/features/chat/FeatureStage.tsx",
+        "frontend/src/features/chat/featureStages.ts",
+        "frontend/src/locales/en.json",
+        "frontend/src/locales/zh-Hans.json",
+        "frontend/src/index.css",
+        "frontend/e2e/moments.spec.ts",
+        "frontend/src/components/ui/dialog.tsx"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": ["moments", "nearby", "common"],
+        "frontend/src/locales/zh-Hans.json": ["moments", "nearby", "common"]
+      }
     }
   ]
 }

@@ -107,6 +107,7 @@
       "paths": [
         "frontend/src/features/chat/nearby/",
         "frontend/e2e/nearby-posts.spec.ts",
+        "frontend/e2e/moments.spec.ts",
         "frontend/src/lib/api/nearby.ts",
         "frontend/src/features/chat/Sidebar.tsx"
       ],
@@ -138,7 +139,7 @@
         ]
       },
       "escalation": [
-        "Run e2e/nearby-posts.spec.ts. Verify offline saved images after ordinary cache clearing, concurrent account edits, LAN and routed sharing, and withdrawal after reconnect."
+        "Run e2e/nearby-posts.spec.ts and e2e/moments.spec.ts. Verify offline saved images after ordinary cache clearing, concurrent account edits, LAN and routed sharing, and withdrawal after reconnect."
       ]
     },
     {
