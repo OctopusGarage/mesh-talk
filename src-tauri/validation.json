@@ -233,7 +233,7 @@
         "src-tauri/src/chat_commands/conference.rs"
       ],
       "capability": {
-        "summary": "Gate live group-voice device admission on the experimental calls preference and the current signed group membership.",
+        "summary": "Gate live group-voice device admission on the account calling preference and the current signed group membership.",
         "guide": "docs/help/topics/calls.md",
         "invariants": [
           {

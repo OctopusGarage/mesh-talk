@@ -1,7 +1,11 @@
 import { useEffect, useLayoutEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { SettingsCategory } from "./model";
-import { loadSettingsPage, type SettingsPageProps } from "./loadSettingsPage";
+import {
+  loadedSettingsPage,
+  loadSettingsPage,
+  type SettingsPageProps,
+} from "./loadSettingsPage";
 import type { ComponentType } from "react";
 type Page = ComponentType<SettingsPageProps>;
 
@@ -25,8 +29,9 @@ export function SettingsPage({
     failed: boolean;
   } | null>(null);
   const identity = props.controller.identity;
+  const warmed = loadedSettingsPage(category);
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || warmed) return;
     let current = true;
     setResult(null);
     void loadSettingsPage(category).then(
@@ -41,17 +46,17 @@ export function SettingsPage({
     return () => {
       current = false;
     };
-  }, [category, identity, attempt, enabled]);
+  }, [category, identity, attempt, enabled, warmed]);
   const current =
     result?.category === category && result.identity === identity
       ? result
       : null;
-  const Page = current?.Page;
+  const Page = warmed ?? current?.Page;
   useLayoutEffect(() => {
     if (enabled && Page) onReady();
   }, [enabled, Page, onReady]);
   if (!enabled) return null;
-  if (current?.failed)
+  if (!Page && current?.failed)
     return (
       <div role="alert" className="text-xs text-destructive">
         <p>{t("common.loadFailed")}</p>

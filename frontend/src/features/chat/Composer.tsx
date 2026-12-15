@@ -1,5 +1,11 @@
 import { DirectSend, TransferPresets } from "./DirectTransfer";
 import { useDirectDevices } from "./useDirectDevices";
+import { deferredView } from "./deferredView";
+import {
+  CameraCaptureDialog,
+  ScreenshotEditor,
+  VoiceCaptureDialog,
+} from "./chatViews";
 import { useStickerActions } from "./useStickerActions";
 import type { AttachmentTransferMode } from "@/lib/types";
 import { decodeCodeBlock, encodeCodeBlock } from "@/lib/codeBlock";
@@ -9,8 +15,6 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import {
-  lazy,
-  Suspense,
   useCallback,
   useId,
   useLayoutEffect,
@@ -56,9 +60,9 @@ import {
   AttachmentBatchError,
   removeHandedOffFiles,
 } from "./attachments/attachmentBatch";
-const StickerPicker = lazy(async () => ({
-  default: (await import("./StickerPicker")).StickerPicker,
-}));
+const StickerPicker = deferredView(
+  async () => (await import("./StickerPicker")).StickerPicker,
+);
 
 const expiryOptions = [
   [null, "composer.keep"],
@@ -824,6 +828,7 @@ export function Composer({
                     type="button"
                     role="tab"
                     id="composer-sticker-tab"
+                    {...StickerPicker.intent}
                     data-testid="composer-stickers"
                     aria-selected={expressionTab === "stickers"}
                     tabIndex={expressionTab === "stickers" ? 0 : -1}
@@ -872,29 +877,18 @@ export function Composer({
                   </div>
                 </div>
               ) : onSendSticker ? (
-                <Suspense
-                  fallback={
-                    <p
-                      role="status"
-                      className="p-3 text-sm text-muted-foreground"
-                    >
-                      {t("common.loading")}
-                    </p>
-                  }
-                >
-                  <StickerPicker
-                    selected={stickerPack}
-                    onSelect={setStickerPack}
-                    disabled={!!protection}
-                    onSend={(id, fallback, saved) => {
-                      if (saved) onSendSticker(id, fallback, saved);
-                      else onSendSticker(id, fallback);
-                      ref.current?.focus();
-                      setPanelPointerMotion(false);
-                      setExpressionTab(null);
-                    }}
-                  />
-                </Suspense>
+                <StickerPicker
+                  selected={stickerPack}
+                  onSelect={setStickerPack}
+                  disabled={!!protection}
+                  onSend={(id, fallback, saved) => {
+                    if (saved) onSendSticker(id, fallback, saved);
+                    else onSendSticker(id, fallback);
+                    ref.current?.focus();
+                    setPanelPointerMotion(false);
+                    setExpressionTab(null);
+                  }}
+                />
               ) : null}
             </motion.div>
           )}
@@ -919,6 +913,7 @@ export function Composer({
                 <Button
                   variant="ghost"
                   size="icon"
+                  {...ScreenshotEditor.intent}
                   data-testid="composer-screenshot"
                   disabled={!screenshotAvailable}
                   title={
@@ -999,6 +994,7 @@ export function Composer({
                 <Button
                   variant="ghost"
                   size="icon"
+                  {...CameraCaptureDialog.intent}
                   data-testid="composer-camera-menu"
                   className="h-9 w-9 shrink-0 text-muted-foreground"
                   title={t("composer.cameraMenu")}
@@ -1117,6 +1113,7 @@ export function Composer({
           <Button
             variant="ghost"
             size="icon"
+            {...(onSendSticker ? StickerPicker.intent : {})}
             data-testid="composer-emoji"
             data-composer-popover=""
             className={cn(
@@ -1367,6 +1364,7 @@ export function Composer({
             <Button
               variant="ghost"
               size="icon"
+              {...VoiceCaptureDialog.intent}
               data-testid="composer-voice"
               disabled={!!protection}
               className="h-9 w-9 shrink-0 text-muted-foreground"

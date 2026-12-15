@@ -284,7 +284,7 @@ HOME=/tmp/mesh-po cargo run -p mesh-talk-core --bin mesh-talk-node -- \
     the whole chat window, try several of Nature's 50 landscape wallpapers,
     toggle the optional conversation wallpaper, and switch
     among all six languages. Review privacy, retention, tray, autostart, notifications,
-    download folder, and experimental call settings. At a 760×520 window, controls should
+    download folder, and call settings. At a 760×520 window, controls should
     remain reachable and focused sections should scroll into view.
 12. **Connection.** Open **Connection**: Overview shows environment and identity; Peers
     lists the discovered roster with addresses; Logs and Troubleshoot tabs render.

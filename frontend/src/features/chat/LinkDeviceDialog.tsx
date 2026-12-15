@@ -2,7 +2,7 @@ import { isDeviceSyncInvalidation } from "@/lib/syncInvalidation";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Smartphone, KeyRound, Loader2, Copy, Check, X } from "lucide-react";
-import { QRCodeSVG } from "qrcode.react";
+import { QRCodeSVG } from "./chatViews";
 import { useTranslation } from "react-i18next";
 import {
   Dialog,
@@ -530,6 +530,7 @@ function OwnedLinkDeviceDialog({
           variant="ghost"
           size={menuItem ? "sm" : "icon"}
           className={menuItem ? "w-full justify-start gap-2.5 px-2" : undefined}
+          {...QRCodeSVG.intent}
           data-testid="sidebar-action-link"
           title={t("linkDevice.trigger")}
         >

@@ -240,3 +240,41 @@ it("submits custom hours as a fixed duration and prevents zero-length chats", as
     state.createChannel.mockReset();
   }
 });
+
+it("filters large invite lists without clearing selected accounts", async () => {
+  const rootHost = document.createElement("div");
+  const root = createRoot(rootHost);
+  const original = state.peers;
+  try {
+    state.peers = Array.from({ length: 12 }, (_, i) => ({
+      user_id: "device" + i,
+      account_id: "account" + i,
+      name: "Person " + i,
+      post_office: false,
+    }));
+    await act(async () => root.render(createElement(CreateChannelDialog)));
+    const filter = rootHost.querySelector<HTMLInputElement>(
+      'input[type="search"]',
+    )!;
+    const fill = (value: string) =>
+      act(async () => {
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )!.set!.call(filter, value);
+        filter.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    await fill(" PERSON １１ ");
+    const button = () =>
+      rootHost.querySelector<HTMLButtonElement>("button[aria-pressed]")!;
+    expect(button().textContent).toContain("Person 11");
+    await act(async () => button().click());
+    await fill("absent");
+    expect(rootHost.querySelector('[role="status"]')).not.toBeNull();
+    await fill("account11");
+    expect(button().getAttribute("aria-pressed")).toBe("true");
+  } finally {
+    state.peers = original;
+    await act(async () => root.unmount());
+  }
+});

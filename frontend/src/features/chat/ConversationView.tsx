@@ -1,3 +1,11 @@
+import {
+  ForwardDialog,
+  CameraCaptureDialog,
+  ScreenshotEditor,
+  ReactionSummaryDialog,
+  VoiceCaptureDialog,
+} from "./chatViews";
+import { warmChatViews } from "./warmChatViews";
 import { TemporaryNotice } from "./TemporaryChat";
 import { RecallMode } from "./RecallMode";
 import { Infinity as RecallIcon } from "lucide-react";
@@ -12,7 +20,6 @@ import { isTauri } from "@tauri-apps/api/core";
 import { LanReviewDialog } from "./LanReviewDialog";
 import type { FavoriteSource } from "@/lib/api/messageFavorites";
 import { useMessageArrivalMotion } from "./useMessageArrivalMotion";
-import { ReactionSummaryDialog } from "./ReactionSummaryDialog";
 import { DeleteChatDialog } from "./DeleteChatDialog";
 import {
   canParticipateChannel,
@@ -31,7 +38,6 @@ import {
   CollectionToolbar,
   FavoriteEditor,
 } from "./favorites/MessageCollection";
-import { ForwardDialog } from "./forwarding/ForwardDialog";
 import { canForward, forwardSource } from "./forwarding/selection";
 import type { ForwardSource } from "@/lib/api/messageForwarding";
 import {
@@ -64,8 +70,6 @@ import { messageSummary } from "@/lib/messagePresentation";
 import { usePacks } from "@/store/packs";
 import { needsCustomWindowControls } from "@/lib/platform";
 import { ConversationReceptionStatus } from "./ReceptionStatus";
-import { VoiceCaptureDialog } from "./VoiceCaptureDialog";
-import { CameraCaptureDialog } from "./CameraCaptureDialog";
 import { Composer } from "./Composer";
 import { useDrafts } from "@/store/drafts";
 import {
@@ -74,7 +78,6 @@ import {
   UnlockingState,
 } from "./ConversationStates";
 import { ChannelHeader, DmHeader, PersonalHeader } from "./ConversationHeaders";
-import { ScreenshotEditor } from "./ScreenshotEditor";
 import {
   estimateMessageRowHeights,
   messageRowKey,
@@ -421,6 +424,10 @@ export function ConversationView() {
     });
   };
   const ready = useChat((s) => s.ready);
+  const canWarm = ready && !!active && !!owner;
+  useEffect(() => {
+    if (canWarm) return warmChatViews();
+  }, [canWarm, owner, authGeneration, receptionScope]);
   const bootFailed = useChat((s) => s.bootFailed);
   const myName = useAuth((s) => s.user?.display_name || s.user?.username || "");
 
@@ -762,7 +769,8 @@ export function ConversationView() {
       )}
       {forwarding && (
         <ForwardDialog
-          key={conversationScope}
+          cancelLoad={() => setForwarding(null)}
+          key={`forward:${conversationScope}`}
           source={forwarding}
           onClose={() => setForwarding(null)}
           onAccepted={(result) => {
@@ -1415,12 +1423,14 @@ export function ConversationView() {
       )}
       {attachments.voiceOpen && (
         <VoiceCaptureDialog
+          cancelLoad={attachments.cancelVoice}
           onCancel={attachments.cancelVoice}
           onSend={attachments.sendVoice}
         />
       )}
       {attachments.cameraOpen && (
         <CameraCaptureDialog
+          cancelLoad={attachments.cancelCamera}
           allowVideo={attachments.cameraVideoAllowed}
           onCancel={attachments.cancelCamera}
           onConfirm={attachments.confirmCamera}
@@ -1432,6 +1442,7 @@ export function ConversationView() {
       )}
       {attachments.screenshotBytes && (
         <ScreenshotEditor
+          cancelLoad={attachments.cancelScreenshot}
           bytes={attachments.screenshotBytes}
           onCancel={attachments.cancelScreenshot}
           onSend={attachments.sendScreenshot}
@@ -1439,6 +1450,7 @@ export function ConversationView() {
       )}
       {reactionTarget?.key === key && (
         <ReactionSummaryDialog
+          cancelLoad={() => setReactionTarget(null)}
           key={`${owner}:${authGeneration}:${receptionScope}:${key}:${reactionTarget.id}`}
           conversation={active}
           target={reactionTarget.id}

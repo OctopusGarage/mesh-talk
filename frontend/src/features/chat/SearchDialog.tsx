@@ -1,3 +1,5 @@
+import { isFindShortcut, looksLikeMac } from "@/lib/platform";
+import { preserveNewerFocusOnClose } from "@/components/ui/focus-restoration";
 import { isTemporaryId } from "./temporaryLifetime";
 import {
   concealmentKey,
@@ -56,6 +58,29 @@ export function SearchDialog() {
   const generation = useAuth((s) => s.generation);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const returnTo = useRef<HTMLElement | null>(null);
+  const mac = looksLikeMac();
+  useEffect(() => {
+    if (!ready || dialogOpen) return;
+    const find = (event: KeyboardEvent) => {
+      if (!isFindShortcut(event) || event.repeat) return;
+      if (
+        document.querySelector(
+          '[role="dialog"], [role="alertdialog"], [role="menu"], [data-radix-popper-content-wrapper], [data-shortcut-recording]',
+        )
+      )
+        return;
+      event.preventDefault();
+      const active = document.activeElement;
+      returnTo.current =
+        active instanceof HTMLElement && active !== document.body
+          ? active
+          : null;
+      setDialogOpen(true);
+    };
+    window.addEventListener("keydown", find);
+    return () => window.removeEventListener("keydown", find);
+  }, [ready, dialogOpen]);
   const [results, setHits] = useState<ReferencedSearchHit[]>([]);
   const local = useSettings((state) => state.local);
   const deadlines = useMemo(
@@ -237,6 +262,7 @@ export function SearchDialog() {
         setContextError("search.contextUnavailable");
         return;
       }
+      returnTo.current = null;
       void open(conv, {
         reference,
         context: context.messages.map(fromHistoryItem),
@@ -252,6 +278,7 @@ export function SearchDialog() {
 
   // Keyboard navigation across results (↑/↓ move, Enter opens).
   const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
     if (searching || opening || searchError || hits.length === 0) return;
     if (e.key === "ArrowDown") {
       e.preventDefault();
@@ -281,7 +308,8 @@ export function SearchDialog() {
         <Button
           variant="ghost"
           data-testid="sidebar-action-search"
-          title={t("search.title")}
+          aria-keyshortcuts={mac ? "Meta+f" : "Control+f"}
+          title={t("search.title") + (mac ? "  ⌘F" : "  Ctrl+F")}
           aria-label={t("search.title")}
           disabled={!ready}
           className="h-9 w-full min-w-0 justify-start gap-2 rounded-md border border-input bg-background/45 px-2.5 text-[12px] font-normal text-muted-foreground hover:border-ring/40 hover:bg-background/70 hover:text-foreground"
@@ -293,6 +321,15 @@ export function SearchDialog() {
       <DialogContent
         className="flex max-w-lg flex-col overflow-clip"
         data-testid="search-dialog"
+        onCloseAutoFocus={(event) => {
+          const previous = returnTo.current;
+          returnTo.current = null;
+          if (!previous?.isConnected) return;
+          preserveNewerFocusOnClose(event);
+          if (event.defaultPrevented) return;
+          previous.focus({ preventScroll: true });
+          if (document.activeElement === previous) event.preventDefault();
+        }}
       >
         <DialogHeader>
           <DialogTitle>{t("search.title")}</DialogTitle>
@@ -302,6 +339,10 @@ export function SearchDialog() {
           <Input
             autoFocus
             data-testid="search-input"
+            type="search"
+            autoComplete="off"
+            spellCheck={false}
+            aria-autocomplete="list"
             placeholder={t("search.placeholder")}
             value={query}
             onChange={(e) => {
@@ -382,6 +423,7 @@ export function SearchDialog() {
           )}
           <div
             id="search-results"
+            aria-busy={searching || opening}
             role="listbox"
             aria-label={t("search.title")}
           >

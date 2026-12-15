@@ -16,11 +16,26 @@ function isTauri(): boolean {
   );
 }
 
-function looksLikeMac(): boolean {
+export function looksLikeMac(): boolean {
   if (typeof navigator === "undefined") return false;
   // The macOS WebView (WKWebView) user-agent always contains "Macintosh" / "Mac OS X".
   // (We avoid the deprecated `navigator.platform`.)
   return /Mac OS X|Macintosh/i.test(navigator.userAgent || "");
+}
+
+/** Leave Control+F to native text editing on macOS. */
+export function isFindShortcut(event: KeyboardEvent) {
+  return (
+    !event.defaultPrevented &&
+    !event.isComposing &&
+    event.keyCode !== 229 &&
+    !event.shiftKey &&
+    !event.altKey &&
+    event.key.toLowerCase() === "f" &&
+    (looksLikeMac()
+      ? event.metaKey && !event.ctrlKey
+      : event.ctrlKey && !event.metaKey)
+  );
 }
 
 /** True when the macOS overlay title bar is in effect (Tauri + Mac). */

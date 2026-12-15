@@ -181,9 +181,10 @@ it("keeps notification edits disabled during saves and system authorization", as
     host.querySelector<HTMLButtonElement>("#setting-notifications")!.disabled,
   ).toBe(true);
 });
-it("preserves experimental call and ringtone controls in the notification page", async () => {
+it("preserves call and ringtone controls in the notification page", async () => {
   controller.settings!.calls_enabled = true;
   await render();
+  expect(host.textContent).not.toContain("Experimental");
   await toggle("setting-calls");
   expect(mocks.update).toHaveBeenCalledWith(
     { calls_enabled: false },

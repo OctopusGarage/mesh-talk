@@ -26,10 +26,14 @@ vi.mock("./settings/GeneralSettings", () => {
   loaded.push("GeneralSettings");
   return {
     GeneralSettings: () =>
-      createElement("input", {
-        "data-testid": "GeneralSettings",
-        id: "setting-launch-at-login",
-      }),
+      createElement(
+        "div",
+        { "data-testid": "GeneralSettings" },
+        createElement("input", { id: "setting-launch-at-login" }),
+        createElement("h3", { id: "setting-early-access", tabIndex: -1 }),
+        createElement("li", { id: "setting-early-access-forum", tabIndex: -1 }),
+        createElement("li", { id: "setting-early-access-drive", tabIndex: -1 }),
+      ),
   };
 });
 vi.mock("./settings/AppearanceSettings", () => {
@@ -124,6 +128,7 @@ vi.mock("./settings/loadSettingsPage", async (importOriginal) => {
   const original =
     await importOriginal<typeof import("./settings/loadSettingsPage")>();
   return {
+    ...original,
     loadSettingsPage: (
       category: Parameters<typeof original.loadSettingsPage>[0],
     ) => {
@@ -133,7 +138,7 @@ vi.mock("./settings/loadSettingsPage", async (importOriginal) => {
   };
 });
 import { SettingsDialog } from "./SettingsDialog";
-it("loads only the settings category a user opens", async () => {
+it("warms a focused settings category but mounts it only after selection", async () => {
   expect(loaded).toEqual([]);
   (
     globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -166,19 +171,78 @@ it("loads only the settings category a user opens", async () => {
       ).not.toBeNull(),
     );
     expect(loaded).toEqual(["GeneralSettings"]);
-    await act(async () => {
-      (
-        document.querySelector(
-          '[data-testid="settings-nav-appearance"]',
-        ) as HTMLButtonElement
-      ).click();
+    const appearance = document.querySelector<HTMLButtonElement>(
+      '[data-testid="settings-nav-appearance"]',
+    )!;
+    await act(async () => appearance.focus());
+    await vi.waitFor(() => expect(loaded).toContain("AppearanceSettings"));
+    expect(
+      document.querySelector('[data-testid="AppearanceSettings"]'),
+    ).toBeNull();
+    const nav = appearance.closest("nav")!;
+    const buttons = Array.from(nav.querySelectorAll("button[aria-controls]"));
+    async function press(key: string) {
+      await act(async () => {
+        document.activeElement!.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      });
+    }
+    const modified = new KeyboardEvent("keydown", {
+      key: "End",
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
     });
+    appearance.dispatchEvent(modified);
+    expect(document.activeElement).toBe(appearance);
+    const icon = document.createElement("span");
+    nav.append(icon);
+    icon.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "End", bubbles: true }),
+    );
+    const extra = document.createElement("button");
+    nav.append(extra);
+    extra.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "End", bubbles: true }),
+    );
+    extra.remove();
+    icon.remove();
+    expect(document.activeElement).toBe(appearance);
+    await press("End");
+    expect(document.activeElement).toBe(buttons[buttons.length - 1]);
+    await press("Home");
+    expect(document.activeElement).toBe(buttons[0]);
+    for (const [axis, next, prev] of [
+      ["column", "ArrowDown", "ArrowUp"],
+      ["row", "ArrowRight", "ArrowLeft"],
+    ]) {
+      nav.style.flexDirection = axis;
+      await press(next);
+      expect(document.activeElement).toBe(buttons[1]);
+      await press(prev);
+      expect(document.activeElement).toBe(buttons[0]);
+    }
+    await press("a");
+    expect(document.activeElement).toBe(buttons[0]);
+    expect(
+      document.querySelector('[data-testid="GeneralSettings"]'),
+    ).not.toBeNull();
+    await act(async () => appearance.click());
     await vi.waitFor(() =>
       expect(
         document.querySelector('[data-testid="AppearanceSettings"]'),
       ).not.toBeNull(),
     );
-    expect(loaded).toEqual(["GeneralSettings", "AppearanceSettings"]);
+    expect(loaded).toEqual([
+      "GeneralSettings",
+      "AppearanceSettings",
+      "LocalAgentSettings",
+    ]);
     expect(
       document.querySelector('[data-testid="GeneralSettings"]'),
     ).toBeNull();
@@ -278,6 +342,27 @@ it("navigates settings search by keyboard and pointer without applying a value",
     key("Enter");
     expect(document.activeElement?.id).toBe("setting-launch-at-login");
     expect(search.value).toBe("");
+    for (const [query, title, target] of [
+      ["earlyAccess.title", "earlyAccess.title", "setting-early-access"],
+      [
+        "earlyAccess.experimental",
+        "nearby.title",
+        "setting-early-access-forum",
+      ],
+      ["earlyAccess.forumAlias", "nearby.title", "setting-early-access-forum"],
+      ["nearby.title", "nearby.title", "setting-early-access-forum"],
+      ["earlyAccess.preview", "meshDrive.title", "setting-early-access-drive"],
+      [
+        "earlyAccess.driveAlias",
+        "meshDrive.title",
+        "setting-early-access-drive",
+      ],
+    ] as const) {
+      type(query);
+      expect(options()[0].textContent).toContain(title);
+      key("Enter");
+      expect(document.activeElement?.id).toBe(target);
+    }
     type("settings.assist.calls");
     act(() => {
       const item = options()[0];
@@ -321,4 +406,15 @@ it("navigates settings search by keyboard and pointer without applying a value",
     Element.prototype.scrollIntoView = scroll;
     vi.unstubAllGlobals();
   }
+});
+
+it("shares an in-flight category import between navigation and activation", async () => {
+  vi.resetModules();
+  const { loadSettingsPage } = await vi.importActual<
+    typeof import("./settings/loadSettingsPage")
+  >("./settings/loadSettingsPage");
+  const first = loadSettingsPage("privacy");
+  const second = loadSettingsPage("privacy");
+  expect(second).toBe(first);
+  await first;
 });

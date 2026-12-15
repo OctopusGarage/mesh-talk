@@ -24,7 +24,7 @@ and the technical [documentation map](../README.md).
 | Capture a screenshot                    | [Screenshots](topics/screenshots.md)                 |
 | Choose where files are saved            | [Download folder](topics/download-location.md)       |
 | Start a group or catch up on messages   | [Channels](topics/channels.md)                       |
-| Try calling                             | [Experimental calls](topics/calls.md)                |
+| Try calling                             | [Calls](topics/calls.md)                |
 | Compare a contact's identity            | [Verify a contact](topics/verify-contact.md)         |
 | Add another computer                    | [Link devices](topics/link-devices.md)               |
 | Protect the screen or change visibility | [Privacy controls](topics/privacy.md)                |

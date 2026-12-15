@@ -13,8 +13,8 @@ envelopes, channel metadata and sender keys, ratchet state and headers, file man
 signed account profiles, device-pairing frames, and call-signal envelopes. The new framed
 targets try both the raw input and the expected magic prefix so mutations reach the
 payload parser as well as the framing check. Profile inputs also exercise signature
-verification when decoding succeeds. Call signaling is experimental; this target covers
-its Rust envelope decoder, not media or WebRTC behavior.
+verification when decoding succeeds. The call target covers the Rust envelope
+decoder. Media and WebRTC behavior are outside its scope.
 
 ```bash
 # Fast compile check; stable Rust is sufficient for this check.

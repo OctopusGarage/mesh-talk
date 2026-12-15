@@ -6,13 +6,20 @@ import { expect, it, vi } from "vitest";
 import { useAuth } from "@/store/auth";
 import { useChat } from "@/store/chat";
 import { startConcealment } from "@/store/messageConcealment";
+import { ForwardDialog, ReactionSummaryDialog } from "./chatViews";
 import { MessageBubble } from "./MessageBubble";
 const { invoke, copy } = vi.hoisted(() => ({ invoke: vi.fn(), copy: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@/lib/sensitiveClipboard", () => ({ copySensitiveText: copy }));
 vi.mock("./DeliveryFooter", () => ({ DeliveryFooter: () => null }));
 vi.mock("@/components/ui/context-menu", () => ({
-  ContextMenu: ({ children }: { children: ReactNode }) => children,
+  ContextMenu: ({
+    children,
+    onOpenChange,
+  }: {
+    children: ReactNode;
+    onOpenChange: (open: boolean) => void;
+  }) => h("div", { onContextMenu: () => onOpenChange(true) }, children),
   ContextMenuTrigger: ({ children }: { children: ReactNode }) => children,
   ContextMenuContent: ({ children }: { children: ReactNode }) =>
     h("menu", {}, children),
@@ -139,6 +146,37 @@ it("dispatches the ordered menu actions and conceals the original until a tempor
       ).toBe(true);
     }
     await act(async () => root.render(h(MessageBubble, props)));
+    const forward = vi
+      .spyOn(ForwardDialog, "warm")
+      .mockResolvedValue(undefined);
+    const summary = vi
+      .spyOn(ReactionSummaryDialog, "warm")
+      .mockResolvedValue(undefined);
+    try {
+      const showMenu = () =>
+        act(async () => {
+          el.querySelector("menu")!.dispatchEvent(
+            new MouseEvent("contextmenu", { bubbles: true }),
+          );
+        });
+      await showMenu();
+      expect(forward).toHaveBeenCalledOnce();
+      expect(summary).not.toHaveBeenCalled();
+      await act(async () =>
+        root.render(
+          h(MessageBubble, {
+            ...props,
+            reactions: [{ target: "m", emoji: "👍", count: 1, from_me: false }],
+          }),
+        ),
+      );
+      await showMenu();
+      expect(summary).toHaveBeenCalledOnce();
+      await act(async () => root.render(h(MessageBubble, props)));
+    } finally {
+      forward.mockRestore();
+      summary.mockRestore();
+    }
     const menu = el.querySelector("menu")!;
     expect(
       Array.from(menu.querySelectorAll("button"))

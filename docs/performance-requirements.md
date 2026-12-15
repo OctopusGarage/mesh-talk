@@ -784,6 +784,30 @@ reproduction; never describe a passing correctness test as performance acceptanc
    work. Use the [presence browser scenario](../frontend/e2e/person-presence.spec.ts)
    and native renderer sampling when the state is shown by a desktop WebView.
 
+### Chat view loading
+
+Keep conversation input, call controls and dialog triggers in the chat shell.
+After a conversation becomes usable, schedule at most three code imports
+(screenshot editor, voice message recorder and forwarding), one at a time.
+Use the shared activation observer and deadline scheduler, allowing 350 ms
+before each import and waiting for idle dispatch where available. Pause when
+hidden or minimized. Retire pending work on session change or unmount and
+unsubscribe when done. Already started imports can finish. The WebView retains
+only module code across sessions.
+
+Use menu, focus, pointer or call events for other optional views. Share pending
+imports with an immediate open. Speculative loads must never mount components,
+read account data, request permissions or initiate IPC. Keep failures local,
+allow explicit retry and discard callbacks from retired views. Delay loading
+feedback by 200 ms to avoid flashing on fast opens.
+
+Check the production manifest against the same build configuration. Count
+unique static JavaScript imports beyond the entry graph, then add the three
+warm views once. Keep the chat chunk below 700 kB and check total JavaScript
+separately. Bundle bytes do not measure native first interaction latency.
+Use cold and warm desktop opens to verify focus, input responsiveness and
+return to idle.
+
 ## Desktop resource monitor
 
 Open Diagnostics from the tray or sidebar and enable sampling in the Overview
