@@ -1543,6 +1543,14 @@ row actions, dismiss the menu when its anchor leaves view and release any
 observer on close. The [message log regression](../frontend/e2e/ui-audit-message-log.spec.ts)
 checks that scrolling back does not reopen the picker.
 
+Background refresh must not replace settled content with a loading placeholder
+on each invalidation. Keep presentation scoped to the same owner and resource,
+and gate dependent actions on the latest result. In the
+[attachment menu test](../frontend/e2e/composer-layout.spec.ts), hold the
+device lookup open and compare the menu rectangle before, during and after
+an unchanged result. Exercise reversed responses and runtime replacement in
+`ComposerAdmission.test.ts`.
+
 A closing popup's delayed cleanup can outlive a newer popup's focus ownership.
 Default restoration may act only while focus is neutral or still belongs to the
 closing content. Reuse the [shared focus owner](module-boundaries.md#dialog-focus-ownership)

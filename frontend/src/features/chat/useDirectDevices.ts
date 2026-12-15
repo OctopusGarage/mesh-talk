@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useChat } from "@/store/chat";
 
@@ -55,25 +55,48 @@ export function useDirectDevices(owner?: string, account?: string) {
               p.discovered_on_lan,
             ].join("/"),
           )
+          .sort()
           .join("|"),
   );
   const [attempt, retry] = useState(0);
-  const key = JSON.stringify([owner, account, routes, attempt]);
-  const [snapshot, setSnapshot] = useState<{ key: string; rows: Device[] }>();
+  const runtime = useChat((s) =>
+    account ? `${s.runEpoch}:${s.identityEpoch}` : "",
+  );
+  const scope = useMemo(
+    () => ({ owner, account, runtime }),
+    [owner, account, runtime],
+  );
+  // A route can change A → B → A while B is still pending. Only the latest
+  // observation can enable a transfer, even when its inputs look familiar.
+  const request = useMemo(
+    () => ({ scope, routes, attempt }),
+    [scope, routes, attempt],
+  );
+  const [snapshot, setSnapshot] = useState<{
+    request: typeof request;
+    rows: Device[];
+  }>();
   useEffect(() => {
-    if (!owner || !account) return;
+    if (!owner || !account) {
+      setSnapshot(undefined);
+      return;
+    }
     let active = true;
     void directDevices(owner, account)
       .catch(() => [])
       .then((rows) => {
-        if (active) setSnapshot({ key, rows });
+        if (active) setSnapshot({ request, rows });
       });
     return () => {
       active = false;
     };
-  }, [owner, account, key]);
+  }, [owner, account, request]);
   return {
-    devices: snapshot?.key === key ? snapshot.rows : undefined,
+    scope,
+    devices: snapshot?.request === request ? snapshot.rows : undefined,
+    // Presentation only. Do not collapse open controls during a route check.
+    displayDevices:
+      snapshot?.request.scope === scope ? snapshot.rows : undefined,
     refresh: () => retry((n) => n + 1),
   };
 }

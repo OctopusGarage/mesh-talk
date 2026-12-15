@@ -65,8 +65,10 @@ memory and return to idle on packaged desktops with repeated retakes.
 ### Outgoing file preparation
 
 An open multiple-device picker or expanded personal download queries at most
-eight direct device labels per roster snapshot. Closed cards start no probes
-or timers. A live invitation releases the losing sockets before the first
+eight direct device labels per roster snapshot. Reordering peers alone must
+not issue a new device query. Retain one display snapshot per open picker
+while rechecking eligibility. Closed cards start no probes or timers.
+A live invitation releases the losing sockets before the first
 body block. Keep at most two manual personal downloads active in the desktop
 process. Each direct pull uses one 512 KiB stream buffer per endpoint, a
 verified export on the source and a private staging directory on the receiver.

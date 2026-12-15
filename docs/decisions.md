@@ -1023,6 +1023,10 @@ Google Drive and standard exports retain their existing budgets and formats. See
 
 ## Direct transfer in a private conversation
 
+Keep the [open attachment menu](attachment-transfer.md#live-direct-transfer)
+stable while routes refresh. Previous observations may preserve layout but
+cannot authorize a transfer.
+
 Message Yourself stores an encrypted attachment before any device selection.
 Each authorized linked device can later request that version from a certified
 source. Use the existing attachment policy and recall checks for both ordinary

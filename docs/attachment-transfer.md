@@ -23,6 +23,11 @@ acceptance closes the other invitations before body I/O. No ordinary attachment,
 office grant or automatic retry is created. Already saved external copies cannot
 be recalled.
 
+The open picker keeps the last device list visible during a route refresh
+for the same owner, account and runtime. Only a current result can enable a
+direct send. A personal download also needs current source labels for that
+file. Standard attachment controls remain available during these reads.
+
 A personal card uses the existing encrypted history and attachment store.
 The dedicated personal pull request names a file conversation and protection
 mode. Only a certified sibling with attachment sharing enabled can serve an

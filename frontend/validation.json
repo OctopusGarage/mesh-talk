@@ -45,7 +45,7 @@
         "guide": "docs/attachment-transfer.md#live-direct-transfer",
         "invariants": [
           {
-            "name": "Disable direct transfer without a current device and recheck the selected device before sending. Encryption defaults on without downgrade. Optional SHA-256 defaults off. An authenticated save receipt completes the send. Personal downloads must match a live authorized card and its digest. Recall blocks subsequent release.",
+            "name": "Keep controls in place during same-account route refresh. Disable direct transfer without a current device and recheck the selected device before sending. Encryption defaults on without downgrade. Optional SHA-256 defaults off. An authenticated save receipt completes the send. Personal downloads must match a live authorized card and its digest. Recall blocks subsequent release.",
             "reference": "docs/attachment-transfer.md#live-direct-transfer"
           }
         ]
@@ -3988,6 +3988,8 @@
     {
       "id": "frontend-composer-input-acceptance",
       "paths": [
+        "frontend/src/features/chat/useDirectDevices.ts",
+        "frontend/src/features/chat/DirectTransfer.tsx",
         "frontend/src/features/chat/Composer.tsx",
         "frontend/src/features/chat/ComposerAdmission.test.ts",
         "frontend/e2e/composer-layout.spec.ts",

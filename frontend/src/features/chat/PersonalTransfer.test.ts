@@ -13,9 +13,13 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@/store/auth", () => ({
   useAuth: (select: (s: unknown) => unknown) => select({ user: { id: "me" } }),
 }));
+const roster = vi.hoisted(() => ({ addr: "first" }));
 vi.mock("@/store/chat", () => ({
   useChat: (select: (s: unknown) => unknown) =>
-    select({ myAccountId: "mine", peers: [] }),
+    select({
+      myAccountId: "mine",
+      peers: [{ account_id: "mine", user_id: "pc", addr: roster.addr }],
+    }),
   captureChatOwnership: () => ({ current }),
 }));
 vi.mock("@/store/fileAvailability", () => ({
@@ -165,3 +169,42 @@ it.each(["devices", "label", "queue", "error"])(
     expect(refresh).not.toHaveBeenCalled();
   },
 );
+
+it("keeps personal source labels visible without enabling a stale download", async () => {
+  await card(true);
+  const button = host.querySelector("button")!;
+  let complete!: (name: string) => void;
+  const pending = new Promise<string>((resolve) => {
+    complete = resolve;
+  });
+  invoke.mockImplementation(async (_, { action }) =>
+    action.kind === "devices" ? [{ id: "pc", name: "Desk" }] : pending,
+  );
+  try {
+    roster.addr = "second";
+    await act(async () =>
+      root.render(createElement(PersonalDownload, { file: "id" })),
+    );
+    expect(host.textContent).toContain("Windows");
+    expect(button.disabled).toBe(true);
+    await act(async () => complete("Desktop"));
+    expect(host.textContent).toContain("Desktop");
+    expect(button.disabled).toBe(false);
+    let renamed!: (name: string) => void;
+    const nextLabel = new Promise<string>((resolve) => {
+      renamed = resolve;
+    });
+    invoke.mockImplementation(async (_, { action }) =>
+      action.kind === "label" ? nextLabel : false,
+    );
+    await act(async () =>
+      root.render(createElement(PersonalDownload, { file: "another" })),
+    );
+    expect(host.textContent).not.toContain("Desktop");
+    expect(button.disabled).toBe(true);
+    await act(async () => renamed("Other source"));
+    expect(host.textContent).toContain("Other source");
+  } finally {
+    roster.addr = "first";
+  }
+});
