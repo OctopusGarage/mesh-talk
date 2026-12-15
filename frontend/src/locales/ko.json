@@ -384,6 +384,11 @@
     "newUsernamePlaceholder": "로컬 사용자 이름 설정"
   },
   "sidebar": {
+    "collapsePersonal": "나와의 채팅 접기",
+    "expandPersonal": "나와의 채팅 펼치기",
+    "personalSaveFailed": "사이드바 설정을 저장하지 못했습니다. 다시 시도하세요.",
+    "driveShortcut": "드라이브",
+    "nearbyShortcut": "주변",
     "mentionedYou": "[나를 언급함]",
     "hideChannel": "채널 숨기기",
     "hiddenChannels": "숨긴 채널 ({{count}})",
@@ -1191,7 +1196,7 @@
     "shortCustodyUntil": "우체국에 보관된 경우의 만료 시각: {{date}}",
     "shortCustodyElapsed": "현재 단기 보관 정책에서 정한 기한이 지났습니다. 보낸 사람이나 다른 승인된 출처에서 파일을 받을 수 있습니다.",
     "custodyConfirmed": "우체국이 수신자를 위해 전체 파일을 보관했다고 이전에 확인했습니다.",
-    "shortLabel": "파일",
+    "shortLabel": "받은 파일",
     "received": "받은 파일",
     "nothingReceived": "아직 받은 파일이 없습니다.",
     "couldntSave": "파일을 저장하지 못했습니다: {{error}}",

@@ -66,7 +66,10 @@ it("opens on demand and never shows stale personal entries over a remote listing
       i18n.t("earlyAccess.preview"),
     );
     expect(i18n.exists("meshDrive.title")).toBe(true);
-    expect(host.textContent).toContain(i18n.t("meshDrive.title"));
+    expect(host.querySelector("button")?.getAttribute("aria-label")).toBe(
+      i18n.t("meshDrive.title"),
+    );
+    expect(host.textContent).toContain(i18n.t("sidebar.driveShortcut"));
     await act(async () => {
       host.querySelector("button")!.click();
       await import("./DriveContents");

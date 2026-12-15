@@ -9,6 +9,7 @@ import type { AccountInfo, ChannelInfo } from "@/lib/types";
 
 const Contents = deferredView(
   async () => (await import("./DriveContents")).default,
+  "workspace",
 );
 
 interface Props {

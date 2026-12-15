@@ -73,13 +73,19 @@ export default function FavoritesContents({
 }) {
   const { t } = useTranslation();
   const packs = usePacks((s) => s.packs);
-  const items = useMessageFavorites((s) => s.items);
-  const loading = useMessageFavorites((s) => s.loading);
-  const error = useMessageFavorites((s) => s.error);
+  const storedItems = useMessageFavorites((s) => s.items);
+  const storedQuery = useMessageFavorites((s) => s.query);
+  const [started, setStarted] = useState(false);
+  const reading = useMessageFavorites((s) => s.loading);
+  const readError = useMessageFavorites((s) => s.error);
   const hasMore = useMessageFavorites((s) => s.hasMore);
   const [posts, setPosts] = useState(false);
   const [storage, setStorage] = useState(false);
   const [query, setQuery] = useState("");
+  const matching = storedQuery === query;
+  const items = matching ? storedItems : [];
+  const loading = !started || !matching || reading;
+  const error = started && matching ? readError : null;
   const [offset, setOffset] = useState(0);
   const [selected, setSelected] = useState<MessageFavorite | null>(null);
   const paginate =
@@ -133,6 +139,7 @@ export default function FavoritesContents({
           const store = useMessageFavorites.getState();
           if (initial) {
             initial = false;
+            setStarted(true);
             await store.load(query);
           } else {
             await store.refresh(visible);
@@ -144,10 +151,17 @@ export default function FavoritesContents({
     };
     // A hidden query stays pending. Activation reads it even if its debounce
     // elapsed while the view was parked.
-    const cancelQuery = scheduleRefreshDeadline(200, () => void reconcile());
+    const cancelQuery = query
+      ? scheduleRefreshDeadline(200, () => void reconcile())
+      : undefined;
+    // Let Strict Mode retire its probe before starting native work.
+    if (!query)
+      void Promise.resolve().then(() => {
+        if (initial) void reconcile();
+      });
     const wake = () => {
       if (!visible()) return;
-      cancelQuery();
+      cancelQuery?.();
       void reconcile();
     };
     const stopDocuments = subscribeDocumentInvalidation(
@@ -160,7 +174,7 @@ export default function FavoritesContents({
     const stopRecovery = startRecoveryRefresh(wake, { background: false });
     return () => {
       active = false;
-      cancelQuery();
+      cancelQuery?.();
       stopDocuments();
       stopRecovery();
     };
@@ -235,7 +249,8 @@ export default function FavoritesContents({
   return (
     <>
       <DialogContent
-        className="flex max-h-[85dvh] max-w-3xl flex-col overflow-clip"
+        frame="wide"
+        className="flex flex-col overflow-clip"
         data-testid="message-favorites"
       >
         <DialogHeader>
@@ -461,7 +476,10 @@ export default function FavoritesContents({
                 {t("messageFavorites.storage")}
               </Button>
             </div>
-            <div className="min-h-0 overflow-y-auto" aria-busy={loading}>
+            <div
+              className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+              aria-busy={loading}
+            >
               {error && (
                 <div role="alert" className="space-y-2 py-5 text-sm">
                   <p className="break-words text-destructive">{error}</p>
@@ -471,7 +489,7 @@ export default function FavoritesContents({
                 </div>
               )}
               {!loading && !error && items.length === 0 && (
-                <div className="px-4 py-12 text-center">
+                <div className="grid min-h-full justify-items-center content-center px-4 py-4 text-center">
                   <Star
                     className="mx-auto mb-3 h-6 w-6 text-muted-foreground"
                     aria-hidden="true"
@@ -559,7 +577,7 @@ export default function FavoritesContents({
                   {t("common.loading")}
                 </p>
               )}
-              {hasMore && (
+              {matching && hasMore && (
                 <Button
                   variant="ghost"
                   className="mt-3 w-full"

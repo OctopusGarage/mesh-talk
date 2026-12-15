@@ -384,6 +384,11 @@
     "newUsernamePlaceholder": "設定本機使用者名稱"
   },
   "sidebar": {
+    "collapsePersonal": "收合「傳訊息給自己」",
+    "expandPersonal": "展開「傳訊息給自己」",
+    "personalSaveFailed": "無法儲存側欄配置，請重試。",
+    "driveShortcut": "網盤",
+    "nearbyShortcut": "附近",
     "mentionedYou": "[有人@我]",
     "hideChannel": "隱藏頻道",
     "hiddenChannels": "已隱藏頻道（{{count}}）",
@@ -1191,7 +1196,7 @@
     "shortCustodyUntil": "若郵局已託管，截止時間為 {{date}}",
     "shortCustodyElapsed": "按目前的短期託管策略，郵局期限已過。傳送方或其他授權來源仍可提供檔案。",
     "custodyConfirmed": "郵局曾確認已為至少一位收件者託管完整檔案。",
-    "shortLabel": "檔案",
+    "shortLabel": "已收檔案",
     "received": "已接收的檔案",
     "nothingReceived": "尚未接收到任何檔案。",
     "couldntSave": "無法儲存檔案：{{error}}",

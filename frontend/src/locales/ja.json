@@ -384,6 +384,11 @@
     "newUsernamePlaceholder": "ローカルユーザー名を設定"
   },
   "sidebar": {
+    "collapsePersonal": "自分用チャットを折りたたむ",
+    "expandPersonal": "自分用チャットを展開する",
+    "personalSaveFailed": "表示を保存できませんでした。もう一度お試しください。",
+    "driveShortcut": "ドライブ",
+    "nearbyShortcut": "近く",
     "mentionedYou": "[メンションあり]",
     "hideChannel": "チャンネルを非表示",
     "hiddenChannels": "非表示のチャンネル（{{count}}）",
@@ -1191,7 +1196,7 @@
     "shortCustodyUntil": "郵便局に保管されている場合の期限：{{date}}",
     "shortCustodyElapsed": "現在の短期保管ポリシーで定めた期限が過ぎました。送信者や他の許可された送信元から引き続き取得できます。",
     "custodyConfirmed": "郵便局が受信者のためにファイル全体を保管したことを以前に確認しています。",
-    "shortLabel": "ファイル",
+    "shortLabel": "受信済み",
     "received": "受信したファイル",
     "nothingReceived": "まだ何も受信していません。",
     "couldntSave": "ファイルを保存できませんでした：{{error}}",

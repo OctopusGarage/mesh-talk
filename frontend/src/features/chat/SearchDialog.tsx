@@ -319,7 +319,8 @@ export function SearchDialog() {
         </Button>
       </DialogTrigger>
       <DialogContent
-        className="flex max-w-lg flex-col overflow-clip"
+        frame="list"
+        className="flex flex-col overflow-clip"
         data-testid="search-dialog"
         onCloseAutoFocus={(event) => {
           const previous = returnTo.current;
@@ -380,7 +381,7 @@ export function SearchDialog() {
         <div
           ref={resultsScroll}
           tabIndex={-1}
-          className="min-h-0 max-h-80 flex-1 space-y-1 overflow-y-auto"
+          className="min-h-0 flex-1 space-y-1 overflow-y-auto"
         >
           {searching && (
             <p

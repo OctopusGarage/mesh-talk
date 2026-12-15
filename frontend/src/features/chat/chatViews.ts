@@ -11,15 +11,20 @@ export const ScreenshotEditor = deferredView(
 );
 export const ForwardDialog = deferredView(
   async () => (await import("./forwarding/ForwardDialog")).ForwardDialog,
+  "form",
 );
 export const ReactionSummaryDialog = deferredView(
   async () => (await import("./ReactionSummaryDialog")).ReactionSummaryDialog,
+  "compact",
 );
 export const DiagnosticsDialog = deferredView<
   NonNullable<
     Parameters<typeof import("./DiagnosticsDialog").DiagnosticsDialog>[0]
   >
->(async () => (await import("./DiagnosticsDialog")).DiagnosticsDialog);
+>(
+  async () => (await import("./DiagnosticsDialog")).DiagnosticsDialog,
+  "report",
+);
 export const QRCodeSVG = deferredView(
   async () => (await import("qrcode.react")).QRCodeSVG,
 );

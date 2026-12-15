@@ -384,6 +384,11 @@
     "newUsernamePlaceholder": "Elige un nombre de usuario local"
   },
   "sidebar": {
+    "collapsePersonal": "Contraer el chat personal",
+    "expandPersonal": "Expandir el chat personal",
+    "personalSaveFailed": "No se guardó la vista. Inténtalo de nuevo.",
+    "driveShortcut": "Unidad",
+    "nearbyShortcut": "Cerca",
     "mentionedYou": "[Te mencionaron]",
     "hideChannel": "Ocultar canal",
     "hiddenChannels": "Canales ocultos ({{count}})",
@@ -1191,7 +1196,7 @@
     "shortCustodyUntil": "Plazo de custodia en la oficina de correo, si se almacenó: {{date}}",
     "shortCustodyElapsed": "Venció el plazo de la política actual de custodia breve. El remitente u otra fuente autorizada todavía puede proporcionar el archivo.",
     "custodyConfirmed": "Una oficina de correo confirmó previamente la custodia del archivo completo para un destinatario.",
-    "shortLabel": "Archivos",
+    "shortLabel": "Recibidos",
     "received": "Archivos recibidos",
     "nothingReceived": "Todavía no se ha recibido nada.",
     "couldntSave": "No se pudo guardar el archivo: {{error}}",

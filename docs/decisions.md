@@ -3,6 +3,13 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Keep asynchronous collections in a stable dialog frame
+
+Choose the responsive frame at the trigger and reuse it for slow module loads
+and rendered content. Data arrival, filtering and refresh must preserve the
+centered window bounds. Keep simple confirmations content-sized. See the
+[dialog regression rule](ai-coding-reliability.md#stable-dialog-frames).
+
 ## Position floating controls at their visible owner
 
 Each composer entry point owns its trigger and shares the menu choices.
@@ -558,6 +565,18 @@ Revisit connection sharing if foreground work queues behind sync, and assess a
 dedicated post-office backend if sustained custody traffic exhausts one writer
 after transaction and checkpoint costs have been measured. See the
 [storage design](ARCHITECTURE.md#local-storage-design).
+
+## Reserve sidebar space for conversations
+
+Keep Favorites, Drive and Nearby in one row with localized short labels and
+full accessible names. Keep creation controls above the scroll region. At
+normal scale in a connected session without warnings, reserve at least the
+window height minus 320 CSS pixels for conversations. Direct-message folding
+is session-local and does not change contact policy, pinning or offline
+expansion. Separately, [Message Yourself](settings.md#personal-chat-in-the-sidebar)
+defaults to expanded and keeps a compact bookmark when collapsed. The native
+account settings writer stores this explicit choice on the device. Only visible sections participate in conversation arrow navigation.
+See [sidebar layout checks](../frontend/e2e/sidebar-row-layout.spec.ts).
 
 ## Show online contacts first in the sidebar
 

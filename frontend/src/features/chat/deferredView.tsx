@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
+  type DialogFrame,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -13,6 +14,7 @@ import {
 // mounted view. Intent and opening share a single import, including on retry.
 export function deferredView<P extends object>(
   load: () => Promise<ComponentType<P>>,
+  frame?: DialogFrame,
 ) {
   type View = ComponentType<P>;
   let ready: View | undefined;
@@ -79,6 +81,7 @@ export function deferredView<P extends object>(
         }}
       >
         <DialogContent
+          frame={frame}
           aria-describedby={undefined}
           onCloseAutoFocus={(event) => event.preventDefault()}
         >

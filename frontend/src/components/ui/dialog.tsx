@@ -26,13 +26,31 @@ const DialogOverlay = React.forwardRef<
 ));
 DialogOverlay.displayName = DialogPrimitive.Overlay.displayName;
 
+// Async collections reserve the same viewport from module load through settled results.
+// Keep short dialogs intrinsic and allow scrolling at small window sizes.
+const dialogFrames = {
+  compact: "max-w-sm h-[min(22rem,85dvh)]",
+  panel: "max-w-md h-[min(38rem,85dvh)]",
+  list: "max-w-lg h-[min(32rem,85dvh)]",
+  form: "max-w-lg h-[min(42rem,85dvh)]",
+  reader: "max-w-xl h-[min(48rem,88dvh)]",
+  browser: "max-w-2xl h-[min(42rem,85dvh)]",
+  wide: "max-w-3xl h-[min(42rem,85dvh)]",
+  workspace: "max-w-3xl h-[min(48rem,90dvh)]",
+  report: "max-w-[min(50rem,calc(100vw-2rem))] h-[min(44rem,88dvh)]",
+};
+export type DialogFrame = keyof typeof dialogFrames;
+
 const DialogContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
-  React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>
+  React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & {
+    frame?: DialogFrame;
+  }
 >(
   (
     {
       className,
+      frame,
       children,
       onCloseAutoFocus,
       onKeyDown,
@@ -49,6 +67,8 @@ const DialogContent = React.forwardRef<
           ref={ref}
           className={cn(
             `dialog-surface fixed left-1/2 top-1/2 z-50 grid grid-cols-[minmax(0,1fr)] max-h-[calc(100vh-2rem)] w-[calc(100vw-2rem)] max-w-md [translate:-50%_-50%] gap-4 overflow-y-auto ${PANE_OVERSCROLL} [scrollbar-gutter:stable] rounded-xl border bg-popover p-5 shadow-elevation-lg duration-150 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0`,
+            frame && "content-start",
+            frame && dialogFrames[frame],
             className,
           )}
           {...props}

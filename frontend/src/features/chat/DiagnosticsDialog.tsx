@@ -193,7 +193,7 @@ export function DiagnosticsDialog({
       )}
       <DialogContent
         onCloseAutoFocus={onCloseAutoFocus}
-        className="max-w-[min(50rem,calc(100vw-2rem))]"
+        frame="report"
         data-testid="diagnostics-dialog"
       >
         <DialogHeader>

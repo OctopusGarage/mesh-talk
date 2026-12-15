@@ -98,7 +98,7 @@ test("outgoing capability selects acceptance, owner retirement and pixel-budget 
   const source = read(`frontend/${testPath}`);
   const obligations = new Map([
     [
-      "Automatic and explicit history refreshes retire committed group file placeholders by exact event ID without reordering or resubmitting same-name sends.",
+      "Staged files release the composer on local handoff and render in the log. Automatic and explicit history refreshes retire committed group file placeholders by exact event ID without reordering or resubmitting same-name sends.",
       {
         path: "src/store/chat.test.ts",
         title: "retires the %s group file placeholder when automatic history wins the reload race",
