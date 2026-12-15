@@ -877,6 +877,51 @@
         "frontend/src/components/ui/badge.tsx",
         "frontend/src/index.css"
       ]
+    },
+    {
+      "id": "MT-UX-063",
+      "name": "Name this device and control who sees it",
+      "subject_file": "frontend/src/features/chat/DeviceName.tsx",
+      "min_score": 0.85,
+      "scenario": "Rename the current device, cancel a second edit, then retry a failed save and reopen the profile.",
+      "rubric": [
+        "Distinguish the device name from the account nickname and make the sharing audience clear before saving.",
+        "Preserve the draft after failure and show only the saved name after cancellation."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/PersonalDevices.tsx",
+        "frontend/src/features/chat/DeviceName.test.ts"
+      ]
+    },
+    {
+      "id": "MT-UX-064",
+      "name": "Send a file to a selected device",
+      "subject_file": "frontend/src/features/chat/DirectTransfer.tsx",
+      "min_score": 0.85,
+      "scenario": "Choose a direct transfer, select a device and open the picker. Disconnect the selected device, then repeat with a reachable recipient who accepts or declines.",
+      "rubric": [
+        "Make encryption the default and explain plaintext exposure before sending. Never silently switch recipients.",
+        "Require a destination before accepting and distinguish progress, refusal, failure and completion."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/Composer.tsx",
+        "frontend/src/features/chat/DirectTransfer.test.ts"
+      ]
+    },
+    {
+      "id": "MT-UX-065",
+      "name": "Download a personal file from another device",
+      "subject_file": "frontend/src/features/chat/PersonalTransfer.tsx",
+      "min_score": 0.85,
+      "scenario": "Open a personal file card while its source is offline, then reconnect and review the download choices.",
+      "rubric": [
+        "Keep the card available and distinguish a queued download from a saved file.",
+        "Queue only encrypted transfers offline. Clear a temporary plaintext choice on dismissal and update the selected card after completion."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/MessageBubble.tsx",
+        "frontend/src/features/chat/PersonalTransfer.test.ts"
+      ]
     }
   ]
 }
