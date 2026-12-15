@@ -194,7 +194,9 @@ test("personal chat collapses independently, keeps a shortcut and retries a fail
   });
   await checkHeading();
   await expect(label).toHaveAttribute("title", "Direct messages");
-  await wideFont.evaluate((node) => node.remove());
+  await wideFont.evaluate((node) => {
+    node.parentNode?.removeChild(node);
+  });
   await shortcut.hover();
   await expect(page.getByRole("tooltip")).toHaveText("Message Yourself");
   await page.mouse.move(400, 300);
