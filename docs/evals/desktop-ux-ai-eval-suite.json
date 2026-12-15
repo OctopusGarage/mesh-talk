@@ -876,6 +876,22 @@
         "frontend/src/components/ui/badge.tsx",
         "frontend/src/index.css"
       ]
+    },
+    {
+      "id": "MT-UX-063",
+      "name": "Send and receive a live file",
+      "subject_file": "frontend/src/features/chat/DirectTransfer.tsx",
+      "min_score": 0.85,
+      "scenario": "Select a directly reachable device, review transfer protection, then accept, decline or cancel a live file offer.",
+      "rubric": [
+        "Keep the target and encryption choice clear when a route disappears or a picker returns.",
+        "Require explicit acceptance and distinguish progress, failure and confirmed completion."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/useDirectDevices.ts",
+        "frontend/src/features/chat/Composer.tsx",
+        "frontend/src/features/chat/DirectTransfer.test.ts"
+      ]
     }
   ]
 }
