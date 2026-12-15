@@ -21,6 +21,13 @@ const MAGIC: &[u8; 6] = b"MTNAME";
 /// so a malformed record can't bloat the directory).
 const MAX_NAME_BYTES: usize = 256;
 
+// Early phone clients advertised a device label as their public nickname.
+// Keep the device observation but never let that fallback displace a known
+// nickname for the account. Apply the same projection when replaying old logs.
+fn shadows_account_name(names: &HashMap<String, String>, id: &str, name: &str) -> bool {
+    name == "Mesh Talk phone" && id.starts_with("account:") && names.contains_key(id)
+}
+
 /// One peer's last-known display name.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct NameEntry {
@@ -56,6 +63,9 @@ impl NameDirectory {
         let mut last_changed = HashMap::new();
         let next_change = entries.len() as u64;
         for (index, entry) in entries.into_iter().enumerate() {
+            if shadows_account_name(&by_user, &entry.user_id, &entry.name) {
+                continue;
+            }
             last_changed.insert(entry.user_id.clone(), index as u64);
             by_user.insert(entry.user_id, entry.name);
         }
@@ -72,7 +82,10 @@ impl NameDirectory {
     /// hold the same name for this `user_id`, so steady re-announces don't grow the log;
     /// appends + updates the index on a new name or a rename.
     pub fn record(&mut self, user_id: &str, name: &str) -> Result<bool, LogError> {
-        if name.is_empty() || name.len() > MAX_NAME_BYTES {
+        if name.is_empty()
+            || name.len() > MAX_NAME_BYTES
+            || shadows_account_name(&self.by_user, user_id, name)
+        {
             return Ok(false);
         }
         if matches!(self.by_user.get(user_id), Some(cur) if cur == name) {
@@ -127,6 +140,37 @@ impl NameDirectory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_phone_label_does_not_rename_an_account_on_replay_or_live_update() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("names.log");
+        let mut names = NameDirectory::open(&path, "pw").unwrap();
+        names.record_peer_name("pc", Some("a"), "Alice").unwrap();
+        // Write exactly the former account projection, bypassing today's filter.
+        names
+            .file
+            .append(&NameEntry {
+                user_id: "account:a".into(),
+                name: "Mesh Talk phone".into(),
+            })
+            .unwrap();
+        drop(names);
+        let mut names = NameDirectory::open(&path, "pw").unwrap();
+        assert_eq!(names.name_for_account("a").as_deref(), Some("Alice"));
+        names
+            .record_peer_name("mobile", Some("a"), "Mesh Talk phone")
+            .unwrap();
+        assert_eq!(names.name_for_account("a").as_deref(), Some("Alice"));
+        assert_eq!(
+            names.name_for_user("mobile").as_deref(),
+            Some("Mesh Talk phone")
+        );
+        names
+            .record_peer_name("mobile", Some("a"), "Alicia")
+            .unwrap();
+        assert_eq!(names.name_for_account("a").as_deref(), Some("Alicia"));
+    }
 
     #[test]
     fn name_resolves_when_not_in_live_roster_and_survives_reopen() {

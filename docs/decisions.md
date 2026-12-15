@@ -470,7 +470,17 @@ own format selection and verification.
 
 Use the public account nickname from authenticated desktop replies for phone
 presence. Never publish the private device label as a nickname. Cache the name
-under the paired account and computer. A computer can deliver an older draft
+under the paired account and computer. When an upgraded office session lacks
+a name, allow one read-only request to the paired computer on a foreground
+lease per launch. Mail never waits for that request. On replay and live
+discovery, an old generic phone label cannot displace a known nickname.
+
+Native private conversations share one author sequence across messages and
+controls. Verify author, signature, conversation and sequence before consuming
+a non-text control. Advance its cursor without advancing the text ratchet,
+displaying a message or issuing a text delivery receipt.
+
+A computer can deliver an older draft
 without publishing its phone event. Such an event cannot be a parent on the
 office route. Only repair a single stranded second event with a missing first
 parent, no phone confirmation and a desktop send in local history. Preserve

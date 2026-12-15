@@ -153,10 +153,14 @@ function replyText(bytes) {
 }
 
 export async function readReply(wire, device, peer, account, state, sequence) {
-  const { id, seq, lamport, clock, ciphertext, conversation } =
-    await parseSignedMessage(wire, peer);
+  const { id, seq, lamport, clock, ciphertext, conversation, kind } =
+    await parsePeerEvent(wire, peer);
   if (seq !== sequence || !(await isReplyConversation(wire, device, peer)))
     throw Error("Unexpected reply author or sequence");
+  // Native DM controls share the signed author sequence but are sealed
+  // independently. They have no text projection or message delivery receipt.
+  if ([1, 2, 3, 4, 7, 8].includes(kind)) return null;
+  if (kind !== 0) throw Error("Unsupported private conversation event");
   const opened = await openRatchet(state, ciphertext);
   const env = reader(opened.plaintext);
   if (
@@ -192,6 +196,12 @@ export async function isReplyConversation(wire, device, peer) {
 }
 
 export async function parseSignedMessage(wire, peer) {
+  const event = await parsePeerEvent(wire, peer);
+  if (event.kind !== 0) throw Error("Expected a signed message");
+  return event;
+}
+
+async function parsePeerEvent(wire, peer) {
   const r = reader(wire),
     id = r.take(32),
     conversation = r.take(32),
@@ -203,7 +213,8 @@ export async function parseSignedMessage(wire, peer) {
   const parentBytes = r.take(32 * parentCount);
   const lamport = r.number(),
     clock = r.number();
-  if (hex(r.take(4)) !== "00000000") throw Error("Unsupported event");
+  const tag = r.take(4);
+  const kind = new DataView(tag.buffer, tag.byteOffset, 4).getUint32(0, true);
   const ciphertext = r.vec(),
     end = r.offset(),
     signature = r.vec();
@@ -217,6 +228,7 @@ export async function parseSignedMessage(wire, peer) {
     lamport,
     clock,
     ciphertext,
+    kind,
     singleParent: parentCount === 1 ? hex(parentBytes) : undefined,
   };
 }

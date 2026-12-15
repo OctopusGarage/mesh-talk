@@ -1809,6 +1809,12 @@ contract when its behavior changes. See the
 
 ### Stored data compatibility and recovery
 
+When one stream carries independently encrypted event kinds, verify the
+envelope before dispatch. Advance the shared cursor for authenticated controls
+without consuming a chat key or generating a message receipt. Exercise a
+control before the first encrypted text, a forged signature, an out-of-order
+delivery and a reload in the [phone pair fixture](../scripts/validation/pwa-phone-pair.mjs).
+
 When delivery ownership changes, exercise the old pending queue through
 acceptance, restart and the next send on the original transport. A successful
 handoff does not publish an event to the original author's log. Verify that

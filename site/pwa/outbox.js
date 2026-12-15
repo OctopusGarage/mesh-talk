@@ -127,6 +127,27 @@ async function rememberProfile(binding, name) {
   if ((await localPreference(key)) !== name) await localPreference(key, name);
 }
 
+// A restored office route can predate the account-name cache. Backfill it
+// once per launch from the paired PC, without blocking delivery or submitting
+// any text. A later foreground lease picks up the authenticated name.
+let profileLookup;
+async function officeName(binding, peer) {
+  const key = profileKey(binding);
+  const name = await localPreference(key).catch(() => undefined);
+  if (
+    !name &&
+    profileLookup !== key &&
+    binding.source.x25519_pub &&
+    document.visibilityState === "visible"
+  ) {
+    profileLookup = key;
+    void accountChat(peer)
+      .then((answer) => rememberProfile(binding, answer.displayName))
+      .catch(() => {});
+  }
+  return name;
+}
+
 // Only a selected office may publish a short-lived directory introduction.
 // Its HTTPS port describes the ingress. No LAN address is published for a phone.
 async function announceAtOffice(office, device, binding, peer, box) {
@@ -137,7 +158,7 @@ async function announceAtOffice(office, device, binding, peer, box) {
     device,
     binding.certificate,
     Number(new URL(office.url).port || 443),
-    await localPreference(profileKey(binding)).catch(() => undefined),
+    await officeName(binding, peer),
   );
   const lease = JSON.stringify({
     account,
@@ -754,6 +775,17 @@ export async function replies(peer, refresh, office, opening = false) {
                 : current.state,
               sequence,
             );
+            inbox.ahead.push(sequence);
+            while (inbox.ahead.includes(inbox.sequence)) {
+              inbox.ahead.splice(inbox.ahead.indexOf(inbox.sequence), 1);
+              inbox.sequence++;
+            }
+            if (reply === null) {
+              // Commit the authenticated control and cursor together, without
+              // changing the initial direction or advancing the text ratchet.
+              await save(confirmed);
+              continue;
+            }
             if (!inbox.messages.some((row) => row.id === reply.logicalId))
               inbox.messages.push({
                 id: reply.logicalId,
@@ -761,11 +793,6 @@ export async function replies(peer, refresh, office, opening = false) {
                 clock: reply.clock,
               });
             inbox.messages = inbox.messages.slice(-32);
-            inbox.ahead.push(sequence);
-            while (inbox.ahead.includes(inbox.sequence)) {
-              inbox.ahead.splice(inbox.ahead.indexOf(inbox.sequence), 1);
-              inbox.sequence++;
-            }
             {
               const receipt = await makeReceipt(
                 device,

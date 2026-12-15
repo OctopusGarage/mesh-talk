@@ -94,6 +94,66 @@ export async function phoneProfiles(browser, origin) {
         ),
       );
       const [first, second] = pages;
+      // A desktop can publish a profile and a reaction before the mailbox
+      // returns earlier text. Use independent native tags and real signatures.
+      await first.evaluate(
+        async ({ office, me, peer }) => {
+          const { loadDevice, savedBinding } = await import("./device.js");
+          const { federatedMailbox, wrapMail } = await import("./mailbox.js");
+          const { mailRequest } = await import("./office.js");
+          const { hex, join, digest, text, signEvent, u64 } =
+            await import("./envelope.js");
+          const { vec, parseSignedMessage } = await import("./message.js");
+          const { sealCommand } = await import("./receipt.js");
+          const device = await loadDevice(),
+            { certificate } = await savedBinding();
+          const box = await federatedMailbox(device, peer);
+          const ed = Uint8Array.from(me.public.ed25519_pub),
+            other = Uint8Array.from(peer.public.ed25519_pub);
+          const keys = hex(ed) < hex(other) ? [ed, other] : [other, ed];
+          const conversation = await digest(
+            join(text("mesh-talk-dm-conversation-v1"), ...keys),
+          );
+          for (const [seq, kind] of [
+            [3, 8],
+            [4, 3],
+          ]) {
+            const payload = await sealCommand(
+              device,
+              peer.public,
+              text("not chat text"),
+            );
+            const fields = join(
+              conversation,
+              ed,
+              u64(seq),
+              u64(0),
+              u64(seq),
+              u64(Date.now()),
+              Uint8Array.of(kind, 0, 0, 0),
+              vec(payload),
+            );
+            const event = await signEvent(fields, device.signing.privateKey);
+            const invalid = event.slice();
+            invalid[invalid.length - 1] ^= 1;
+            const error = await parseSignedMessage(invalid, me).then(
+              () => "",
+              (e) => e.message,
+            );
+            if (error !== "Invalid reply signature")
+              throw Error("Control bypassed signature verification");
+            await mailRequest(
+              office,
+              device,
+              hex(certificate.account_ed25519_pub),
+              hex(box.id),
+              "deposit",
+              await wrapMail(box, event),
+            );
+          }
+        },
+        { office, me: contacts[0], peer: contacts[1] },
+      );
       await first.reload();
       await first.locator("#message-text").fill("Waiting for the other phone");
       await first.locator("#send").click();
@@ -130,6 +190,10 @@ export async function phoneProfiles(browser, origin) {
       await second.reload();
       await quoted.waitFor();
       assert.equal(await quoted.count(), 1);
+      assert.equal(await second.getByText("not chat text").count(), 0);
+      console.log(
+        "Passed signed profile and reaction before out-of-order text, receipts, reply and reload.",
+      );
       console.log(
         "Passed independent paired PWA profiles, offline first contact, reply, receipts and reload.",
       );

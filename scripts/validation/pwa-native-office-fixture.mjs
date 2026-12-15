@@ -378,6 +378,35 @@ export async function verifyNativeOffice({
       .waitFor();
     await phones.exchange({ url: local, key: identity.publicKey });
     await restoreGateway();
+    // A phone already using a post office may never have read displayName.
+    // Remove only the synthetic cached name, then check that the next lease
+    // uses the original authenticated desktop identity without a route switch.
+    await page.evaluate(
+      async ({ url, key }) => {
+        const { localPreference, replies } = await import("./outbox.js");
+        const { savedBinding } = await import("./device.js");
+        const { hex } = await import("./wire.js");
+        const binding = await savedBinding();
+        const nameKey =
+          "profile/" +
+          hex(binding.certificate.account_ed25519_pub) +
+          "/" +
+          hex(binding.source.ed25519_pub);
+        await localPreference(nameKey, null);
+        await replies(await localPreference("last-recipient"), true, {
+          url,
+          key,
+          presence: true,
+        });
+        window.testProfileReady = async () =>
+          (await localPreference(nameKey)) === "Browser test";
+      },
+      { url: local, key: identity.publicKey },
+    );
+    await page.waitForFunction(() => window.testProfileReady());
+    console.log(
+      "Passed account nickname recovery while still using the native office.",
+    );
     await page.locator("#close").click();
     await page.locator("#refresh").click();
     await page.waitForFunction(
