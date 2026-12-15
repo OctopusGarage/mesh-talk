@@ -85,6 +85,21 @@ it("ignores a reader completion after help closes, then opens and focuses on dem
     expect(document.activeElement).toBe(
       document.querySelector('[data-testid="help-search"]'),
     );
+    const input = document.querySelector<HTMLInputElement>(
+      '[data-testid="help-search"]',
+    )!;
+    for (const isComposing of [true, false]) {
+      expect(
+        input.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "ArrowDown",
+            isComposing,
+            bubbles: true,
+            cancelable: true,
+          }),
+        ),
+      ).toBe(isComposing);
+    }
     expect(work.render).toHaveBeenCalled();
   } finally {
     await ui.close();

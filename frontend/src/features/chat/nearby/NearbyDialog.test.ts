@@ -686,3 +686,82 @@ it("refreshes only an invalidated device, refreshes all on a global change and i
   updates.onmessage(peers[0]);
   expect(invoke).toHaveBeenCalledTimes(count);
 });
+
+it("previews cache size and clears only after confirmation", async () => {
+  await click("Nearby posts");
+  vi.mocked(invoke).mockResolvedValueOnce(128);
+  await click("Clear browsing cache");
+  expect(document.body.textContent).toContain("128");
+  await click("Cancel");
+  expect(invoke).not.toHaveBeenCalledWith(
+    "nearby_clear_cache",
+    expect.anything(),
+  );
+  vi.mocked(invoke).mockResolvedValueOnce(128);
+  await click("Clear browsing cache");
+  await click("Clear browsing cache and keep saved posts?");
+  expect(invoke).toHaveBeenCalledWith("nearby_clear_cache", { owner: "owner" });
+  expect(document.body.textContent).not.toContain("128");
+});
+
+it("allows retry after a bookmark fails", async () => {
+  await click("Nearby posts");
+  await click("Saved for offline reading");
+  vi.mocked(invoke).mockRejectedValueOnce(new Error("save failed"));
+  await click("Save post");
+  expect(document.body.textContent).toContain("save failed");
+  await click("Save post");
+  expect(document.body.textContent).toContain("Post added to saved posts");
+});
+
+it("bookmarks an uncached post from the index without reading it first", async () => {
+  board.posts = [{ ...post, cached: false }];
+  await click("Nearby posts");
+  await click("Save post");
+  expect(document.body.textContent).toContain("Post added to saved posts");
+  expect(invoke).not.toHaveBeenCalledWith("nearby_read", expect.anything());
+});
+
+it("reports a failed subscription without losing cached entries", async () => {
+  board.scope = "lan";
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((cmd, args, opt) =>
+    cmd === "nearby_watch"
+      ? Promise.reject(new Error("watch unavailable"))
+      : base(cmd, args, opt),
+  );
+  await click("Nearby posts");
+  expect(document.body.textContent).toContain("watch unavailable");
+  expect(document.body.textContent).toContain("Latest preview");
+});
+
+it("ignores a read failure after account retirement", async () => {
+  read = async () => {
+    session.current = false;
+    throw new Error("stale read");
+  };
+  await click("Nearby posts");
+  await click("Saved for offline reading");
+  expect(document.body.textContent).not.toContain("stale read");
+  const before = vi.mocked(invoke).mock.calls.length;
+  await click("Saved for offline reading");
+  expect(invoke).toHaveBeenCalledTimes(before);
+});
+
+it.each(["My name", ""])(
+  "shows the current name on an owned post (%s)",
+  async (display_name) => {
+    const { useAuth } = await import("@/store/auth");
+    const previous = useAuth.getState().user;
+    try {
+      useAuth.setState({
+        user: { id: "owner", username: "mylogin", display_name },
+      });
+      board.posts = [{ ...post, owned: true }];
+      await click("Nearby posts");
+      expect(document.body.textContent).toContain(display_name || "mylogin");
+    } finally {
+      useAuth.setState({ user: previous });
+    }
+  },
+);
