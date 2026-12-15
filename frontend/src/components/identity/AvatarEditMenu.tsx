@@ -31,6 +31,7 @@ export function AvatarEditMenu({
   className,
   ariaLabel,
   category,
+  contact = false,
 }: {
   id: string;
   children: React.ReactNode;
@@ -38,6 +39,7 @@ export function AvatarEditMenu({
   ariaLabel: string;
   /** Gallery category offered alongside "upload" (personal for people, group for channels). */
   category?: AvatarGalleryCategory;
+  contact?: boolean;
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -65,8 +67,13 @@ export function AvatarEditMenu({
   }, [id]);
   const effectivePhoto = useAvatar(id);
   const privatePhoto = useAvatars((s) => s.local?.[id]);
+  const sharedPhoto = useAvatars((s) =>
+    contact && open && privatePhoto && privatePhoto === effectivePhoto
+      ? s.received?.[id]
+      : undefined,
+  );
   const hasPhoto =
-    category === "group"
+    category === "group" || contact
       ? privatePhoto !== undefined
       : effectivePhoto !== undefined;
   const setAvatar = useAvatars((s) => s.setAvatar);
@@ -151,6 +158,13 @@ export function AvatarEditMenu({
           </button>
         </PopoverTrigger>
         <PopoverContent align="start" className="w-48 p-1">
+          {contact && (
+            <p className="px-2.5 py-2 text-xs text-muted-foreground">
+              {t(
+                privatePhoto ? "avatar.privateContact" : "avatar.contactPhoto",
+              )}
+            </p>
+          )}
           {category === "group" && (
             <p className="px-2.5 py-2 text-xs text-muted-foreground">
               {t("groupMetadata.privateHelp")}
@@ -194,11 +208,17 @@ export function AvatarEditMenu({
               onClick={remove}
               className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-destructive hover:bg-accent"
             >
-              <Trash2 className="h-4 w-4" />
+              {sharedPhoto?.startsWith("data:image/") ? (
+                <img src={sharedPhoto} className="h-7 w-7 rounded-lg" alt="" />
+              ) : (
+                <Trash2 className="h-4 w-4" />
+              )}
               {t(
                 category === "group"
                   ? "groupMetadata.followGroup"
-                  : "avatar.remove",
+                  : contact
+                    ? "avatar.followContact"
+                    : "avatar.remove",
               )}
             </button>
           )}

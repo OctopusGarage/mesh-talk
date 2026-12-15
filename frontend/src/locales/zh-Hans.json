@@ -310,6 +310,9 @@
     "maximize": "最大化"
   },
   "avatar": {
+    "privateContact": "自定义头像 · 仅自己可见",
+    "followContact": "恢复联系人头像",
+    "contactPhoto": "联系人头像",
     "saveFailed": "未能保存头像，请重试。",
     "set": "设置头像…",
     "change": "更换头像…",

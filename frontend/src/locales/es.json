@@ -310,6 +310,9 @@
     "maximize": "Maximizar"
   },
   "avatar": {
+    "privateContact": "Foto personal · Solo para mi cuenta",
+    "followContact": "Usar la foto del contacto",
+    "contactPhoto": "Foto del contacto",
     "saveFailed": "No se pudo guardar la foto. Inténtalo de nuevo.",
     "set": "Establecer foto…",
     "change": "Cambiar foto…",

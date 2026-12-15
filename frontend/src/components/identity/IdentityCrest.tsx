@@ -71,6 +71,7 @@ export function IdentityCrest({
       <div className="relative shrink-0">
         {editAvatarId ? (
           <AvatarEditMenu
+            contact
             id={editAvatarId}
             ariaLabel={editAvatarLabel ?? name}
             category="personal"

@@ -310,6 +310,9 @@
     "maximize": "Maximize"
   },
   "avatar": {
+    "privateContact": "Custom photo · Only for my account",
+    "followContact": "Use contact’s photo",
+    "contactPhoto": "Contact’s photo",
     "saveFailed": "Could not save the photo. Try again.",
     "set": "Set photo…",
     "change": "Change photo…",

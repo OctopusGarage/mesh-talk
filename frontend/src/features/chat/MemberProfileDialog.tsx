@@ -102,6 +102,8 @@ function MemberProfileContent({
         <div className="rounded-xl border bg-muted/30 p-4">
           <IdentityCrest
             id={identity.id}
+            editAvatarId={target.isSelf ? undefined : (accountId ?? undefined)}
+            editAvatarLabel={t("avatar.editContact", { name })}
             name={name}
             hideId
             wrapName

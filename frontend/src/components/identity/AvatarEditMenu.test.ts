@@ -41,12 +41,13 @@ vi.mock("@/features/chat/AvatarCropDialog", () => ({
 import { AvatarEditMenu } from "./AvatarEditMenu";
 let root: Root;
 let host: HTMLDivElement;
-const render = async (id = "contact", category?: "group") =>
+const render = async (id = "contact", category?: "group" | "personal") =>
   act(async () => {
     root.render(
       createElement(AvatarEditMenu, {
         id,
         category,
+        contact: category === "personal",
         ariaLabel: "Edit photo",
         children: createElement("span", null, "Photo"),
       }),
@@ -178,4 +179,18 @@ it("keeps a newer successful choice visible when an earlier action fails", async
     ["contact", null],
     ["contact", "chosen-photo"],
   ]);
+});
+
+it("offers to follow a contact only for a private override", async () => {
+  await render("contact", "personal");
+  await open();
+  expect(document.body.textContent).toContain("Contact’s photo");
+  expect(button("Remove photo")).toBeUndefined();
+  expect(button("Use contact’s photo")).toBeUndefined();
+  mocks.local.friend = "local";
+  await render("friend", "personal");
+  await open();
+  expect(document.body.textContent).toContain("Only for my account");
+  await act(async () => button("Use contact’s photo").click());
+  expect(mocks.save).toHaveBeenCalledWith("friend", null);
 });

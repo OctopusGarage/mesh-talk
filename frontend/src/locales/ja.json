@@ -310,6 +310,9 @@
     "maximize": "最大化"
   },
   "avatar": {
+    "privateContact": "自分だけに表示される写真",
+    "followContact": "連絡先の写真に戻す",
+    "contactPhoto": "連絡先の写真",
     "saveFailed": "写真を保存できませんでした。もう一度お試しください。",
     "set": "写真を設定…",
     "change": "写真を変更…",

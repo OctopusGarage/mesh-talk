@@ -310,6 +310,9 @@
     "maximize": "최대화"
   },
   "avatar": {
+    "privateContact": "나만 보는 맞춤 사진",
+    "followContact": "연락처 사진으로 복원",
+    "contactPhoto": "연락처 사진",
     "set": "사진 설정…",
     "change": "사진 변경…",
     "remove": "사진 삭제",

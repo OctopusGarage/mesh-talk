@@ -310,6 +310,9 @@
     "maximize": "Maximizar"
   },
   "avatar": {
+    "privateContact": "Foto personalizada · Só para mim",
+    "followContact": "Usar foto do contato",
+    "contactPhoto": "Foto do contato",
     "set": "Definir foto…",
     "change": "Alterar foto…",
     "remove": "Remover foto",
