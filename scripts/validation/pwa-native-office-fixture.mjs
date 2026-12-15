@@ -429,6 +429,43 @@ export async function verifyNativeOffice({
       { url: local, key: identity.publicKey },
     );
     await page.waitForFunction(() => window.testProfileReady());
+    // Drop the sealed acknowledgement after the desktop commits. The next
+    // wake must retry the same logical IDs even without an open conversation.
+    await page.evaluate(async () => {
+      const { resumeSentHistory } = await import("./outbox.js");
+      const { savedBinding, openDatabase } = await import("./device.js");
+      const original = window.fetch;
+      let lost = false;
+      window.fetch = async (...args) => {
+        const reply = await original(...args);
+        if (reply.ok && reply.url.endsWith("/v1/account-chat")) {
+          await reply.arrayBuffer();
+          lost = true;
+          throw new TypeError("Lost history acknowledgement");
+        }
+        return reply;
+      };
+      try {
+        await resumeSentHistory(await savedBinding()).catch(() => {});
+      } finally {
+        window.fetch = original;
+      }
+      if (!lost) throw Error("Did not exercise lost acknowledgement");
+      const db = await openDatabase();
+      try {
+        const count = await new Promise((resolve, reject) => {
+          const query = db
+            .transaction("sentHistory")
+            .objectStore("sentHistory")
+            .count();
+          query.onsuccess = () => resolve(query.result);
+          query.onerror = () => reject(query.error);
+        });
+        if (count < 2) throw Error("Lost response retired pending history");
+      } finally {
+        db.close();
+      }
+    });
     // A foreground wake while still on the office should import both delivered
     // texts into the paired desktop, without another send to the contact.
     await page.evaluate(
@@ -453,6 +490,27 @@ export async function verifyNativeOffice({
     await page.waitForFunction(() => window.testHistoryReady(), undefined, {
       polling: 1000,
     });
+    await page.waitForFunction(
+      async () => {
+        const { openDatabase } = await import("./device.js");
+        const db = await openDatabase();
+        try {
+          const count = await new Promise((resolve, reject) => {
+            const request = db
+              .transaction("sentHistory")
+              .objectStore("sentHistory")
+              .count();
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error);
+          });
+          return count === 0;
+        } finally {
+          db.close();
+        }
+      },
+      undefined,
+      { polling: 250 },
+    );
     await page.evaluate(async () => {
       const { localPreference } = await import("./outbox.js");
       const { accountChat } = await import("./recipient.js");

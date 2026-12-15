@@ -506,8 +506,13 @@ outgoing office texts through the sealed account command. The desktop derives
 the sender and conversation, checks history policy and reuses account history
 import. Never resubmit a history copy to the contact. Match logical IDs across
 routes. A receipt, opening the chat, foreground return, network recovery or a
-successful desktop read can resume unfinished work. Use the existing encrypted
-32-message checkpoint and a single in-flight writer per conversation. An
+successful desktop read can resume unfinished work. Atomically move the encrypted
+draft into a separate account and peer scoped queue when retiring the outbox
+row. Retain up to 4096 pending copies independently of the 32-message view.
+Reserve room before accepting an office send. A single writer per conversation
+publishes up to 32 texts or 8192 UTF-8 bytes per request and removes acknowledged
+IDs under the conversation lock. Startup and foreground recovery use indexed
+seeks, including conversations no longer visible in the recent list. An
 authenticated phone publication wakes native siblings once per changed batch,
 including a durable prefix before an error. Ordinary sibling pulls and duplicate
 phone copies never echo a wake. Neither

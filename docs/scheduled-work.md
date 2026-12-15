@@ -196,3 +196,11 @@ A failure waits 30 seconds. Pause while sending, waiting for a
 retry, offline, hidden, in settings or outside the conversation. No worker
 polls in the background. Verify foreground receipt without a refresh in
 `scripts/e2e-pwa-enrollment.mjs`.
+
+Sent-history recovery has no timer. Startup, foreground return and connectivity
+recovery seek the first pending encrypted copy per peer. Receipts and trusted
+desktop reads can retry the current conversation. Acknowledged IDs retire in
+the same transaction as their conversation checkpoint. Pause between batches
+when hidden or offline. See [phone history](decisions.md) and the
+[operator bridge](post-office-federation.md#browser-access-and-public-post-office)
+for separate storage and notification budgets.

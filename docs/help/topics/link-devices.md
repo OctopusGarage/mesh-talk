@@ -341,10 +341,13 @@ and avoid sending the same text again.
 
 After **Delivered**, the phone can copy your outgoing office texts into
 your paired computer’s history. Keep history sync enabled on the computer.
-If it was offline, bring the chat back to the foreground when its phone
-gateway is available. The chat can stay on the office route. This recovers
-outgoing texts still in the phone’s most recent 32 messages and does not
-resend them to your contact. Other linked computers can then use normal
+If it was offline, reopen the app when its phone gateway is available.
+You can stay on the office route. New delivered texts waiting to sync stay
+encrypted on the phone even after they leave the 32-message view. If the
+queue fills, reconnect to your computer before sending more through a post
+office. Clearing site data removes unsynced copies. Earlier versions can
+only recover texts still in their recent view. Sync never resends a text
+to the contact. Other linked computers can then use normal
 account history sync.
 
 See [browser access and public post office](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/post-office-federation.md#browser-access-and-public-post-office)

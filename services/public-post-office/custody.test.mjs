@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join as pathJoin } from "node:path";
 import { officeModules } from "../../scripts/validation/pwa-office-fixture.mjs";
+import { once } from "node:events";
 import test from "node:test";
 import { Miniflare } from "miniflare";
 import { bytes, digest, hex, join, text } from "../../site/pwa/envelope.js";
@@ -162,7 +163,10 @@ test("custody survives process replacement, retries and account revocation", asy
       assert.equal((await call("challenge", owner, invalid)).status, 403);
     const readProof = await signed("read", owner, { certificate, after: 0 });
     assert.equal((await call("read", owner, readProof)).status, 200);
-    const beforeRevoke = await signed("read", owner, { certificate, after: 0 });
+    const beforeRevoke = await signed("read", owner, {
+      certificate,
+      after: 0,
+    });
     assert.equal(
       (await call("revoke", owner, { device: bridge.device }, true)).status,
       200,
@@ -184,7 +188,12 @@ test("custody survives process replacement, retries and account revocation", asy
     );
     const now = Math.floor(Date.now() / 1000);
     async function announce(account, expires, signatureOverride) {
-      const lease = JSON.stringify({ account, device: pub, mailbox, expires });
+      const lease = JSON.stringify({
+        account,
+        device: pub,
+        mailbox,
+        expires,
+      });
       const signature =
         signatureOverride ??
         hex(
@@ -200,9 +209,62 @@ test("custody survives process replacement, retries and account revocation", asy
         packet: JSON.stringify({ lease, signature }),
       });
     }
+    async function subscribe() {
+      const proof = {
+        account: owner,
+        device: pub,
+        mailbox,
+        ...(await signed("presence-bridge", owner, {
+          packet: '{"subscribe":true}',
+        })),
+      };
+      return () =>
+        runtime.dispatchFetch("https://office.test/v1/wake", {
+          headers: {
+            Upgrade: "websocket",
+            "Sec-WebSocket-Protocol":
+              "mt-wake-v1, " +
+              Buffer.from(JSON.stringify(proof)).toString("base64url"),
+          },
+        });
+    }
+    assert.equal((await (await subscribe())()).status, 403);
+    const phone = { device, pub };
+    device = await crypto.subtle.generateKey("Ed25519", false, [
+      "sign",
+      "verify",
+    ]);
+    pub = hex(
+      new Uint8Array(await crypto.subtle.exportKey("raw", device.publicKey)),
+    );
+    const listener = pub;
+    assert.equal(
+      (await call("grant", owner, { role: "bridge" }, true)).status,
+      200,
+    );
+    const connect = await subscribe();
+    const upgraded = await connect();
+    assert.equal(upgraded.status, 101);
+    const socket = upgraded.webSocket;
+    socket.accept();
+    const changed = once(socket, "message", {
+      signal: AbortSignal.timeout(5000),
+    });
+    assert.equal((await connect()).status, 403);
+    ({ device, pub } = phone);
     const valid = await announce(owner, now + 15);
     assert.equal((await call("presence", owner, valid)).status, 200);
     assert.equal((await call("presence", owner, valid)).status, 403);
+    assert.equal((await changed)[0].data, "changed");
+    const closed = once(socket, "close", {
+      signal: AbortSignal.timeout(20000),
+    });
+    assert.equal(
+      (await call("revoke", owner, { device: listener }, true)).status,
+      200,
+    );
+    assert.equal((await closed)[0].code, 1008);
+    socket.close();
     for (const invalid of [
       await announce(owner, now - 1),
       await announce(owner, now + 60),

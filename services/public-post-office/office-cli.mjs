@@ -1,9 +1,11 @@
 // Run on a host with HTTPS access to both post offices. The bridge has a
 // scoped transport credential and never receives mailbox decryption keys.
-import { readFile, open, rename } from "node:fs/promises";
+import { readFile, open, rename, unlink } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
-import { mailRequest } from "../../site/pwa/office.js";
+import { setTimeout as delay } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
+import { mailRequest, mailProof } from "../../site/pwa/office.js";
 import { hex, unhex } from "../../site/pwa/wire.js";
 import { verifyEnvelope } from "../../site/pwa/envelope.js";
 
@@ -32,7 +34,7 @@ async function generateKey(file) {
   await write(file, { publicKey, pkcs8 });
   console.log(publicKey);
 }
-async function bridge(path) {
+export async function bridgeSettings(path) {
   const config = await json(path);
   const localPath = (name) => resolve(dirname(path), name);
   const credentials = await json(localPath(config.keyFile));
@@ -56,7 +58,11 @@ async function bridge(path) {
   unhex(mailbox, 32);
   if (!mailbox.startsWith("4d544633") || local.key === remote.key)
     throw Error("Expected one federated mailbox and two distinct offices");
-  const statePath = localPath(config.cursorFile);
+  return { config, device, statePath: localPath(config.cursorFile) };
+}
+async function bridge(path, watch) {
+  const { config, device, statePath } = await bridgeSettings(path);
+  const { account, mailbox, local, remote } = config;
   const scope = JSON.stringify([account, mailbox, local.key, remote.key]);
   let state = { scope, outbound: 0, inbound: 0 };
   try {
@@ -64,81 +70,215 @@ async function bridge(path) {
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
   }
-  if (state.scope !== scope)
+  if (
+    state.scope !== scope ||
+    ![state.inbound, state.outbound].every(
+      (n) => Number.isSafeInteger(n) && n >= 0,
+    )
+  )
     throw Error("Cursor belongs to another mailbox or office");
-  for (const [direction, source, target] of [
-    ["outbound", local, remote],
-    ["inbound", remote, local],
-  ]) {
-    for (let n = 0; n < 32; n++) {
-      const { items } = await mailRequest(
-        source,
-        device,
-        account,
-        mailbox,
-        "read",
-        state[direction],
-      );
-      if (!items.length) break;
-      const item = items[0];
-      if (
-        typeof item.event !== "string" ||
-        item.event.length > 128 * 1024 ||
-        !Number.isSafeInteger(item.cursor) ||
-        item.cursor <= state[direction]
-      )
-        throw Error("Invalid mailbox page");
-      const wire = unhex(item.event, item.event.length / 2);
-      if (
-        item.id !== hex(wire.subarray(0, 32)) ||
-        !(await verifyEnvelope(wire, mailbox))
-      )
-        throw Error("Invalid opaque envelope");
-      await mailRequest(target, device, account, mailbox, "deposit", wire);
-      state[direction] = item.cursor;
-      const temp = statePath + "." + randomUUID();
-      await write(temp, state);
-      await rename(temp, statePath);
-    }
-  }
-  if (config.presence === true) {
-    try {
-      const { packet } = await mailRequest(
-        remote,
-        device,
-        account,
-        mailbox,
-        "presence-bridge",
-        "{}",
-      );
-      if (packet) {
-        const result = await mailRequest(
-          local,
+  async function round() {
+    let full = false;
+    for (const [direction, source, target] of [
+      ["outbound", local, remote],
+      ["inbound", remote, local],
+    ]) {
+      for (let n = 0; n < 32; n++) {
+        const { items } = await mailRequest(
+          source,
           device,
           account,
           mailbox,
-          "presence",
-          packet,
+          "read",
+          state[direction],
         );
-        await mailRequest(
+        if (!items.length) break;
+        const item = items[0];
+        if (
+          typeof item.event !== "string" ||
+          item.event.length > 128 * 1024 ||
+          !Number.isSafeInteger(item.cursor) ||
+          item.cursor <= state[direction]
+        )
+          throw Error("Invalid mailbox page");
+        const wire = unhex(item.event, item.event.length / 2);
+        if (
+          item.id !== hex(wire.subarray(0, 32)) ||
+          !(await verifyEnvelope(wire, mailbox))
+        )
+          throw Error("Invalid opaque envelope");
+        await mailRequest(target, device, account, mailbox, "deposit", wire);
+        const next = { ...state, [direction]: item.cursor };
+        const temp = statePath + "." + randomUUID();
+        try {
+          await write(temp, next);
+          await rename(temp, statePath);
+          state = next;
+        } catch (error) {
+          if (error.code !== "EEXIST") await unlink(temp).catch(() => {});
+          throw error;
+        }
+        if (n === 31) full = true;
+      }
+    }
+    if (config.presence === true) {
+      try {
+        const { packet } = await mailRequest(
           remote,
           device,
           account,
           mailbox,
           "presence-bridge",
-          JSON.stringify({ lease: packet, result }),
+          "{}",
         );
+        if (packet) {
+          const result = await mailRequest(
+            local,
+            device,
+            account,
+            mailbox,
+            "presence",
+            packet,
+          );
+          await mailRequest(
+            remote,
+            device,
+            account,
+            mailbox,
+            "presence-bridge",
+            JSON.stringify({ lease: packet, result }),
+          );
+        }
+      } catch {
+        // The next lease can renew presence. Never report the
+        // committed mailbox cursors as a failed transfer or log a lease.
+        process.stderr.write("Mail synced. Presence refresh unavailable.\n");
       }
-    } catch {
-      // The next scheduled round can renew presence. Never report the
-      // committed mailbox cursors as a failed transfer or log a lease.
-      process.stderr.write("Mail synced. Presence refresh unavailable.\n");
+    }
+    return full;
+  }
+  if (!watch) return round();
+  // One writer services both sources. Keep one pending bit, even under a
+  // burst, and never hold up a remote wake behind a quiet local request.
+  let pending = false,
+    wake;
+  function changed() {
+    pending = true;
+    wake?.();
+  }
+  async function reconnect(run) {
+    let backoff = 1000;
+    for (;;) {
+      try {
+        await run(() => {
+          backoff = 1000;
+        });
+      } catch (error) {
+        if (error.status === 403) throw Error("Bridge access denied");
+        if (error.status === 400 || error.status === 404)
+          throw Error("Office lacks watch support");
+      }
+      await delay(backoff);
+      backoff = Math.min(60000, backoff * 2);
     }
   }
+  let advance;
+  async function localChanges(ready) {
+    for (;;) {
+      const cursor = state.outbound;
+      const { items } = await mailRequest(
+        local,
+        device,
+        account,
+        mailbox,
+        "watch",
+        cursor,
+      );
+      ready();
+      if (items.length && state.outbound === cursor) {
+        changed();
+        await new Promise((resolve) => {
+          advance = resolve;
+        });
+      }
+    }
+  }
+  async function pump(ready) {
+    let next = 0;
+    for (;;) {
+      if (!pending)
+        await new Promise((resolve) => {
+          wake = resolve;
+        });
+      wake = undefined;
+      if (next > Date.now()) await delay(next - Date.now());
+      pending = false;
+      next = Date.now() + 6000;
+      if (await round()) changed();
+      ready();
+      advance?.();
+      advance = undefined;
+    }
+  }
+  await Promise.all([
+    reconnect(localChanges),
+    reconnect((ready) =>
+      listen(remote, device, account, mailbox, changed, ready),
+    ),
+    reconnect(async (ready) => {
+      changed();
+      await pump(ready);
+    }),
+  ]);
 }
-if (args.length !== 2 || !["keygen", "bridge"].includes(args[0]))
-  throw Error(
-    "Usage: node office-cli.mjs keygen KEY_FILE | bridge CONFIG_FILE",
+
+export async function listen(office, device, account, mailbox, changed, ready) {
+  const proof = await mailProof(
+    office,
+    device,
+    account,
+    mailbox,
+    "presence-bridge",
+    '{"subscribe":true}',
   );
-if (args[0] === "keygen") await generateKey(args[1]);
-else await bridge(resolve(args[1]));
+  const url = new URL("/v1/wake", office.url);
+  url.protocol = "wss:";
+  const socket = new WebSocket(url, [
+    "mt-wake-v1",
+    Buffer.from(JSON.stringify(proof)).toString("base64url"),
+  ]);
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => socket.close(), 15000);
+    socket.onopen = () => {
+      clearTimeout(timer);
+      ready();
+      changed();
+    };
+    socket.onmessage = (event) => {
+      if (event.data === "changed") changed();
+    };
+    socket.onerror = () => {
+      clearTimeout(timer);
+      reject(Error("Bridge notification connection failed"));
+    };
+    socket.onclose = (event) => {
+      clearTimeout(timer);
+      if (event.code === 1008 || event.code === 1000)
+        reject(
+          Object.assign(Error("Bridge subscription ended"), { status: 403 }),
+        );
+      else resolve();
+    };
+  });
+}
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(process.argv[1]).href
+) {
+  if (args.length !== 2 || !["keygen", "bridge", "watch"].includes(args[0]))
+    throw Error(
+      "Usage: node office-cli.mjs keygen KEY_FILE | bridge CONFIG_FILE | watch CONFIG_FILE",
+    );
+  if (args[0] === "keygen") await generateKey(args[1]);
+  else await bridge(resolve(args[1]), args[0] === "watch");
+}

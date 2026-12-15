@@ -11,9 +11,12 @@ async function request(office, action, body) {
     cache: "no-store",
     credentials: "omit",
     redirect: "error",
-    signal: AbortSignal.timeout(15000),
+    signal: AbortSignal.timeout(action === "watch" ? 25000 : 15000),
     referrerPolicy: "no-referrer",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      ...(action === "watch" ? { Connection: "close" } : {}),
+    },
     body: JSON.stringify(body),
   });
   if (action === "identity") return identityReply(response);
@@ -41,7 +44,7 @@ export async function checkOffice(office) {
   )
     throw Error("Post-office identity changed");
 }
-export async function mailRequest(
+export async function mailProof(
   office,
   device,
   account,
@@ -87,7 +90,7 @@ export async function mailRequest(
       ),
     ),
   );
-  const result = await request(office, action, {
+  return {
     ...context,
     nonce,
     signature,
@@ -96,8 +99,26 @@ export async function mailRequest(
       : deposit
         ? { event: hex(value) }
         : { after: value }),
-  });
-  if (deposit) {
+  };
+}
+export async function mailRequest(
+  office,
+  device,
+  account,
+  mailbox,
+  action,
+  value,
+) {
+  const proof = await mailProof(
+    office,
+    device,
+    account,
+    mailbox,
+    action,
+    value,
+  );
+  const result = await request(office, action, proof);
+  if (action === "deposit") {
     if (
       result.id !== hex(value.subarray(0, 32)) ||
       !Number.isSafeInteger(result.cursor) ||

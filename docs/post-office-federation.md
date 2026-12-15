@@ -561,8 +561,22 @@ configuration, with paths relative to the configuration file:
 }
 ```
 
-Run `node office-cli.mjs bridge /path/to/bridge.json` when a route returns,
-or invoke it from the operator's scheduler. Each invocation transfers up to
+Run one `node office-cli.mjs watch /path/to/bridge.json` process per
+configured mailbox. Use a dedicated bridge key. Both offices must support
+notifications. The public office accepts a single-use signed bridge proof
+over WSS and sends only a change hint for new mail or signed phone presence.
+A connection or reconnection also triggers catch-up. Revocation closes the
+subscription. The LAN office subscribes before checking the indexed cursor,
+holds one authenticated request per grant for up to 20 seconds (four
+concurrent watches per listener), and coalesces
+store changes over 200 ms. Quiet renewals stay local. One writer combines
+pending changes, spaces normal rounds by six seconds and retries connection
+failures with one to sixty seconds of backoff. Run the host independently
+of the paired desktop for offline access. Do not run a second writer on
+its cursor file.
+
+For a one-time transfer or older offices, run
+`node office-cli.mjs bridge /path/to/bridge.json`. Each round transfers up to
 32 envelopes in each direction, verifies the target custody receipt, and saves
 progress after each confirmed transfer. Lost responses retry the deterministic
 outer ID. The public office allows 256 envelopes or 4 MiB per account, with

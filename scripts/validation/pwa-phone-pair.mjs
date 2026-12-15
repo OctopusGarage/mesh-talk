@@ -11,6 +11,41 @@ export async function phoneProfiles(browser, origin) {
         locale: "en-US",
       });
       page.setDefaultTimeout(20000);
+      await page.goto(origin + "/mesh-talk/pwa/device.js");
+      await page.evaluate(async () => {
+        const old = indexedDB.open("mesh-talk-pwa-devices", 2);
+        old.onupgradeneeded = () => {
+          old.result.createObjectStore("identity").put("existing", "sentinel");
+          old.result.createObjectStore("sessions").put("existing", "sentinel");
+          old.result
+            .createObjectStore("outbox", { keyPath: "eventId" })
+            .put({ eventId: "sentinel" });
+        };
+        await new Promise((resolve, reject) => {
+          old.onsuccess = resolve;
+          old.onerror = reject;
+        });
+        old.result.close();
+        const { openDatabase } = await import("./device.js");
+        const db = await openDatabase();
+        const tx = db.transaction(
+          ["identity", "sessions", "outbox", "sentHistory"],
+          "readwrite",
+        );
+        for (const name of ["identity", "sessions", "outbox"]) {
+          const store = tx.objectStore(name);
+          const read = store.get("sentinel");
+          read.onsuccess = () => {
+            if (!read.result) tx.abort();
+            else store.delete("sentinel");
+          };
+        }
+        await new Promise((resolve, reject) => {
+          tx.oncomplete = resolve;
+          tx.onabort = reject;
+        });
+        db.close();
+      });
       await page.goto(origin + "/mesh-talk/pwa/");
       await page.locator("#pair button:enabled").waitFor({ state: "attached" });
       return page;
@@ -167,6 +202,46 @@ export async function phoneProfiles(browser, origin) {
       assert.equal(sent.filter((m) => m.own).length, 2);
       assert.ok(
         sent.filter((m) => m.own).every((m) => m.state === "delivered"),
+      );
+      // Evict the confirmed rows from the 32-message window while the
+      // paired computer remains offline. The durable copy must survive.
+      await pages[low].evaluate(
+        async ({ peer, office }) => {
+          const { queueText, replies } = await import("./outbox.js");
+          for (let i = 0; i < 33; i++)
+            await queueText(peer, "eviction " + i, office);
+          const visible = await replies(peer, false);
+          if (
+            visible.length !== 32 ||
+            visible.some((m) => !m.text.startsWith("eviction "))
+          )
+            throw Error("History window not evicted");
+        },
+        { peer: contacts[high], office },
+      );
+      await pages[low].reload();
+      const pending = await pages[low].evaluate(async () => {
+        const { openDatabase } = await import("./device.js");
+        const db = await openDatabase();
+        try {
+          const rows = await new Promise((resolve, reject) => {
+            const request = db
+              .transaction("sentHistory")
+              .objectStore("sentHistory")
+              .getAll();
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error);
+          });
+          return rows.map(
+            (row) => row.encrypted instanceof ArrayBuffer && !("text" in row),
+          );
+        } finally {
+          db.close();
+        }
+      });
+      assert.deepEqual(pending, [true, true]);
+      console.log(
+        "Passed encrypted sent history retention after eviction and restart.",
       );
       console.log(
         "Passed simultaneous first sends, recovery after reload and verified receipts.",

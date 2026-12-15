@@ -1,11 +1,14 @@
 // Explicit operator check. No account private key, real conversations or
 // persistent device keys are needed. Only use a dedicated development account.
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { setTimeout as delay } from "node:timers/promises";
+import { once } from "node:events";
 import { promisify } from "node:util";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
+import { listen } from "./office-cli.mjs";
 import { checkOffice, mailRequest } from "../../site/pwa/office.js";
 import {
   federatedMailbox,
@@ -77,6 +80,7 @@ export async function prepareLive(url, file) {
     grant: grant(right),
     async check(native) {
       await assert.rejects(request(left, "read", 0), denied);
+      let ended;
       try {
         await admin("grant", left);
         const payloads = Array.from({ length: 3 }, () =>
@@ -155,18 +159,112 @@ export async function prepareLive(url, file) {
         }
         assert.equal(after, cursor);
         assert.deepEqual((await request(right, "read", after)).items, []);
+        const initial = Promise.withResolvers(),
+          notice = Promise.withResolvers();
+        let opened = false;
+        ended = listen(
+          office,
+          left,
+          account,
+          mailbox,
+          () => {
+            if (opened) notice.resolve();
+            else {
+              opened = true;
+              initial.resolve();
+            }
+          },
+          () => {},
+        ).catch((error) => {
+          initial.reject(error);
+          return error;
+        });
+        await initial.promise;
         const reply = crypto.getRandomValues(new Uint8Array(64));
         await request(right, "deposit", await wrapMail(b, reply));
+        await Promise.race([
+          notice.promise,
+          new Promise((_, reject) =>
+            setTimeout(() => reject(Error("Missing mail wake")), 10000).unref(),
+          ),
+        ]);
+        console.log("Passed signed bridge wake on a new remote deposit.");
         const { items } = await request(left, "read", after);
         assert.equal(items.length, 1);
         assert.deepEqual(
           await openMail(a, unhex(items[0].event, items[0].event.length / 2)),
           reply,
         );
+        if (native) {
+          const { dir, cli, local, cert } = native;
+          const child = spawn(
+            process.execPath,
+            [cli, "watch", join(dir, "live-bridge.json")],
+            {
+              env: { ...process.env, NODE_EXTRA_CA_CERTS: cert },
+              stdio: "ignore",
+            },
+          );
+          const exit = once(child, "exit");
+          async function progress(predicate) {
+            for (let n = 0; n < 180; n++) {
+              assert.equal(child.exitCode, null, "Watch stopped early");
+              const state = JSON.parse(
+                await readFile(join(dir, "live-cursor.json"), "utf8"),
+              );
+              if (predicate(state)) return state;
+              await delay(250);
+            }
+            throw Error("Bridge failed to advance");
+          }
+          try {
+            const start = await progress((s) => s.inbound === items[0].cursor);
+            // Wait for the local echo of the initial inbound transfer to settle.
+            await progress((s) => s.outbound > start.outbound);
+            // Trust the fixture CA in the isolated sender only.
+            const { stdout } = await promisify(execFile)(
+              process.execPath,
+              [
+                "--input-type=module",
+                "-e",
+                `
+              import {bridgeSettings} from "./office-cli.mjs";
+              import {mailRequest} from "../../site/pwa/office.js";
+              const {config:{local,account,mailbox},device}=await bridgeSettings(process.argv[1]);
+              const result=await mailRequest(local,device,account,mailbox,"deposit",Buffer.from(process.argv[2],"hex"));
+              console.log(result.cursor);
+            `,
+                join(dir, "live-bridge.json"),
+                hex(
+                  await wrapMail(b, crypto.getRandomValues(new Uint8Array(64))),
+                ),
+              ],
+              {
+                cwd: new URL(".", import.meta.url),
+                env: { ...process.env, NODE_EXTRA_CA_CERTS: cert },
+                timeout: 30000,
+              },
+            );
+            await progress((s) => s.outbound >= Number(stdout));
+            const inbound = await request(
+              left,
+              "deposit",
+              await wrapMail(a, crypto.getRandomValues(new Uint8Array(64))),
+            );
+            await progress((s) => s.inbound === inbound.cursor);
+            console.log(
+              "Passed continuous bridge recovery and both local and remote wakes.",
+            );
+          } finally {
+            child.kill();
+            await exit;
+          }
+        }
       } finally {
         await Promise.all([admin("revoke", left), admin("revoke", right)]);
       }
       await assert.rejects(request(left, "read", 0), denied);
+      if (ended) assert.equal((await ended)?.status, 403);
       await assert.rejects(request(right, "read", 0), denied);
       console.log(
         "Passed live office identity, scoped access, offline backlog, retries, incremental recovery, reply and revocation.",

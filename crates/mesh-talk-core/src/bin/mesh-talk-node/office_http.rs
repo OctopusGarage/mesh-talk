@@ -47,6 +47,8 @@ struct Office {
     paired: HashSet<(String, String)>,
     revoked: HashSet<Scope>,
     directory: Option<FederationDirectory>,
+    watch_capacity: tokio::sync::Semaphore,
+    watchers: HashMap<Scope, tokio::sync::Semaphore>,
     challenges: Mutex<HashMap<String, (Scope, Instant)>>,
 }
 type Error = StatusCode;
@@ -96,6 +98,7 @@ pub(super) fn router(
     if rows.len() > 256 {
         return Err(invalid());
     }
+    let mut watchers = HashMap::new();
     let mut allowed = HashSet::new();
     let mut devices = HashSet::new();
     let mut paired = HashSet::new();
@@ -109,6 +112,7 @@ pub(super) fn router(
         }
         match grant.role.as_str() {
             "bridge" => {
+                watchers.insert(grant.scope.clone(), tokio::sync::Semaphore::new(1));
                 if grant.accept_paired {
                     paired.insert((grant.scope.account.clone(), grant.scope.mailbox.clone()));
                 }
@@ -140,6 +144,8 @@ pub(super) fn router(
             inbox,
             identity,
             store,
+            watch_capacity: tokio::sync::Semaphore::new(4),
+            watchers,
             grants: allowed,
             devices,
             paired,
@@ -203,10 +209,10 @@ async fn handler(
         "deposit" => {
             Some(hex::decode(field(&body, "event")?).map_err(|_| StatusCode::BAD_REQUEST)?)
         }
-        "read" | "presence" | "apply" => None,
+        "read" | "watch" | "presence" | "apply" => None,
         _ => return Err(StatusCode::NOT_FOUND),
     };
-    let after = if action == "read" {
+    let after = if matches!(action.as_str(), "read" | "watch") {
         body["after"]
             .as_i64()
             .filter(|a| *a >= 0)
@@ -261,6 +267,42 @@ async fn handler(
     }
     if action == "presence" {
         return office.presence(&scope, field(&body, "packet")?);
+    }
+    if action == "watch" {
+        let _permit = office
+            .watchers
+            .get(&scope)
+            .ok_or(StatusCode::FORBIDDEN)?
+            .try_acquire()
+            .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
+        // Reserve the rest of the 16 LAN connections for short operations.
+        let _capacity = office
+            .watch_capacity
+            .try_acquire()
+            .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
+        // Subscribe before the indexed read so a commit cannot fall in the gap.
+        // An unrelated change never discloses another mailbox's activity.
+        let mut changes = office.store.subscribe_changes();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            let source = office.clone();
+            let query = scope.clone();
+            let page = tokio::task::spawn_blocking(move || source.exchange(query, None, after))
+                .await
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)??;
+            if page.0["items"][0].is_object() {
+                return Ok(page);
+            }
+            if !matches!(
+                tokio::time::timeout_at(deadline, changes.changed()).await,
+                Ok(Ok(()))
+            ) {
+                return Ok(page);
+            }
+            // Coalesce busy relay commits before rechecking this scope.
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            changes.borrow_and_update();
+        }
     }
     tokio::task::spawn_blocking(move || office.exchange(scope, wire, after))
         .await

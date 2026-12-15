@@ -64,8 +64,38 @@ const actions = [
   "deposit",
   "read",
 ];
+// Transport a single-use proof in the upgrade header, never in the URL.
+// The socket carries invalidations only. Every read still needs a fresh proof.
+function subscription(request) {
+  const header = request.headers.get("Sec-WebSocket-Protocol") ?? "";
+  if (header.length > 1536 || !/^mt-wake-v1, *[a-zA-Z0-9_-]+$/.test(header))
+    return;
+  try {
+    const proof = JSON.parse(
+      atob(
+        header.split(",")[1].trim().replaceAll("-", "+").replaceAll("_", "/"),
+      ),
+    );
+    if (validId(proof?.account) && proof.packet === '{"subscribe":true}')
+      return proof;
+  } catch {
+    return;
+  }
+}
 export default {
   async fetch(request, env) {
+    if (new URL(request.url).pathname === "/v1/wake") {
+      const proof = subscription(request);
+      if (
+        request.method !== "GET" ||
+        request.headers.get("Upgrade")?.toLowerCase() !== "websocket" ||
+        request.headers.has("Origin") ||
+        !proof ||
+        !(env.ACCOUNT_KEYS ?? "").split(",").includes(proof.account)
+      )
+        return response({}, 403);
+      return env.MAIL.getByName(proof.account).fetch(request);
+    }
     const action = new URL(request.url).pathname.slice(4);
     if (
       new URL(request.url).pathname !== "/v1/" + action ||
@@ -172,6 +202,41 @@ export class AccountMail extends DurableObject {
       "CREATE TABLE IF NOT EXISTS grants(device TEXT, mailbox TEXT, PRIMARY KEY(device,mailbox)); CREATE TABLE IF NOT EXISTS challenge(nonce TEXT PRIMARY KEY, device TEXT NOT NULL, expires INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS mail(cursor INTEGER PRIMARY KEY AUTOINCREMENT, mailbox TEXT NOT NULL, id TEXT UNIQUE NOT NULL, wire BLOB NOT NULL, expires INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS mail_page ON mail(mailbox,cursor); CREATE TABLE IF NOT EXISTS rate(device TEXT PRIMARY KEY, window INTEGER, attempts INTEGER); CREATE TABLE IF NOT EXISTS settings(disabled INTEGER NOT NULL);",
     );
   }
+  async fetch(request) {
+    const b = subscription(request);
+    if (
+      !b ||
+      (await this.handle("presence-bridge", b))[0] !== 200 ||
+      !this.sql
+        .exec(
+          "SELECT 1 FROM bridges WHERE device=? AND mailbox=?",
+          b.device,
+          b.mailbox,
+        )
+        .toArray().length
+    )
+      return response({}, 403);
+    const tag = b.device + "/" + b.mailbox;
+    for (const socket of this.ctx.getWebSockets(tag))
+      socket.close(1000, "Replaced");
+    const [client, server] = Object.values(new WebSocketPair());
+    this.ctx.acceptWebSocket(server, [
+      tag,
+      "mail/" + b.mailbox,
+      "device/" + b.device,
+    ]);
+    return new Response(null, {
+      status: 101,
+      webSocket: client,
+      headers: { "Sec-WebSocket-Protocol": "mt-wake-v1" },
+    });
+  }
+  webSocketMessage(socket) {
+    socket.close(1008, "Receive only");
+  }
+  webSocketClose(socket) {
+    socket.close(1000);
+  }
   async handle(action, b) {
     const sql = this.sql;
     if (action === "disable") {
@@ -186,6 +251,8 @@ export class AccountMail extends DurableObject {
         sql.exec("DELETE FROM settings");
         sql.exec("INSERT INTO settings VALUES(1)");
       });
+      for (const socket of this.ctx.getWebSockets())
+        socket.close(1008, "Disabled");
       return [200, {}];
     }
     if (sql.exec("SELECT 1 FROM settings LIMIT 1").toArray().length)
@@ -207,6 +274,8 @@ export class AccountMail extends DurableObject {
         sql.exec("DELETE FROM challenge WHERE device=?", b.device);
         sql.exec("DELETE FROM rate WHERE device=?", b.device);
       });
+      for (const socket of this.ctx.getWebSockets("device/" + b.device))
+        socket.close(1008, "Revoked");
       return [200, {}];
     }
     if (!mailboxId(b.mailbox)) return [400, {}];
@@ -458,6 +527,20 @@ export class AccountMail extends DurableObject {
         .one();
       return [201, { id, ...receipt }];
     });
+    if (answer[0] === 201 || (action === "presence" && answer[0] === 200)) {
+      for (const socket of this.ctx.getWebSockets("mail/" + b.mailbox)) {
+        if (
+          socket.readyState !== 1 ||
+          this.ctx.getTags(socket).includes("device/" + b.device)
+        )
+          continue;
+        try {
+          socket.send("changed");
+        } catch {
+          /* Reconnect drains committed mail. */
+        }
+      }
+    }
     if (wire && answer[0] < 300 && (await this.ctx.storage.getAlarm()) === null)
       await this.ctx.storage.setAlarm(answer[1].expires);
     return answer;

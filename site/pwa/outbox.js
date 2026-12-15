@@ -447,10 +447,26 @@ export async function queueText(peer, text, office) {
         current.inbox,
       );
       const draft = await protect(key, prepared.eventId, { text, peer });
-      const tx = db.transaction(["outbox", "sessions"], "readwrite"),
+      const tx = db.transaction(
+          ["outbox", "sessions", "sentHistory"],
+          "readwrite",
+        ),
         done = committed(tx);
       const outbox = tx.objectStore("outbox");
-      if ((await result(outbox.count())) >= 256) {
+      const pending = await result(outbox.count());
+      // Reserve the history slot before accepting an office send. Receipts
+      // atomically move drafts out of the outbox, even after UI eviction.
+      if (
+        office &&
+        pending + (await result(tx.objectStore("sentHistory").count())) >= 4096
+      ) {
+        tx.abort();
+        await done.catch(() => {});
+        throw Error(
+          "Connect to your paired computer to sync sent history before sending more.",
+        );
+      }
+      if (pending >= 256) {
         tx.abort();
         await done.catch(() => {});
         throw Error(
@@ -631,54 +647,142 @@ export async function openHistory(peer) {
   );
 }
 
-// Receipt, foreground and authenticated desktop reads wake history recovery.
-// No independent timer, contact resubmission or office access. Only retained,
-// delivered phone texts qualify. Re-read the checkpoint after the network wait.
-async function mirrorSent(peer, binding, scope, lock, copies) {
+// Scope reads to one certified peer. Never hold the DM lock over a
+// desktop request. Duplicate acknowledgements are safe across tabs.
+function historyRange(scope) {
+  return IDBKeyRange.bound(scope + "/", scope + "/\uffff");
+}
+// One indexed seek per conversation on app recovery, not one scan per
+// foreground poll. Stop at the first transport failure when the PC is down.
+export async function resumeSentHistory(binding) {
+  if (!binding?.source.x25519_pub || !navigator.onLine || document.hidden)
+    return;
+  const account = await fingerprint(
+    "mesh-talk-account-v1",
+    Uint8Array.from(binding.certificate.account_ed25519_pub),
+  );
+  await navigator.locks.request(
+    "mesh-talk-pwa/history-recovery/" + account,
+    { ifAvailable: true },
+    async (owner) => {
+      if (!owner) return;
+      const db = await openDatabase();
+      try {
+        const key = await storageKey(db);
+        const range = historyRange(account);
+        let lower = range.lower;
+        while (!document.hidden && navigator.onLine) {
+          const cursor = await result(
+            db
+              .transaction("sentHistory")
+              .objectStore("sentHistory")
+              .openCursor(IDBKeyRange.bound(lower, range.upper)),
+          );
+          if (!cursor) break;
+          const { target } = await unprotect(key, cursor.key, cursor.value);
+          const scope = account + "/" + target.device;
+          if (!cursor.key.startsWith(scope + "/"))
+            throw Error("History owner changed");
+          lower = historyRange(scope).upper;
+          try {
+            await mirrorSent(
+              target,
+              binding,
+              scope,
+              "mesh-talk-pwa/dm/" + scope,
+              [],
+            );
+          } catch (error) {
+            if (!error.status || error.status >= 500) throw error;
+          }
+        }
+      } finally {
+        db.close();
+      }
+    },
+  );
+}
+
+async function mirrorSent(peer, binding, scope, lock, legacy) {
   await navigator.locks.request(
     lock + "/history",
     { ifAvailable: true },
     async (owner) => {
       if (!owner) return;
-      while (copies.length) {
-        const batch = [];
-        let bytes = 0;
-        while (copies.length) {
-          bytes += utf8(copies[0].text).length;
-          if (bytes > 8192) break;
-          batch.push(copies.shift());
-        }
-        if (!batch.length) return;
-        const answer = await accountChat(peer, undefined, batch, binding);
-        if (answer.copied !== true) return;
-        await navigator.locks.request(lock, async () => {
-          const db = await openDatabase();
-          try {
-            const last = await result(
-              db.transaction("sessions").objectStore("sessions").get(scope),
-            );
-            if (!last) return;
-            const key = await storageKey(db);
-            const current = await restore(key, scope, last);
-            const inbox = inboxForPeer(current, peer);
-            for (const row of inbox.messages)
-              if (row.outgoing && batch.some((m) => m.id === row.id))
-                row.copied = true;
-            const saved = await checkpoint(
-              key,
-              scope,
-              current.state,
-              current.next,
-              inbox,
-            );
-            const tx = db.transaction("sessions", "readwrite");
-            const done = committed(tx);
-            tx.objectStore("sessions").put(saved, scope);
-            await done;
-          } finally {
-            db.close();
+      const db = await openDatabase();
+      try {
+        const key = await storageKey(db);
+        const range = historyRange(scope);
+        for (
+          let page = 0;
+          page < 128 && navigator.onLine && !document.hidden;
+          page++
+        ) {
+          const store = db
+            .transaction("sentHistory")
+            .objectStore("sentHistory");
+          const [keys, records] = await Promise.all([
+            result(store.getAllKeys(range, 32)),
+            result(store.getAll(range, 32)),
+          ]);
+          const pending = await Promise.all(
+            records.map(async (record, i) => {
+              const { target, copy } = await unprotect(key, keys[i], record);
+              if (
+                target.device !== peer.device ||
+                target.account !== peer.account ||
+                keys[i] !== scope + "/" + copy.id
+              )
+                throw Error("History owner changed");
+              return copy;
+            }),
+          );
+          const copies = [...legacy, ...pending];
+          legacy = [];
+          if (!copies.length) return;
+          while (copies.length) {
+            if (document.hidden || !navigator.onLine) return;
+            const batch = [];
+            let bytes = 0;
+            while (copies.length && batch.length < 32) {
+              bytes += utf8(copies[0].text).length;
+              if (bytes > 8192) break;
+              batch.push(copies.shift());
+            }
+            if (!batch.length) return;
+            const answer = await accountChat(peer, undefined, batch, binding);
+            if (answer.copied !== true) return;
+            await navigator.locks.request(lock, async () => {
+              const last = await result(
+                db.transaction("sessions").objectStore("sessions").get(scope),
+              );
+              if (!last) throw Error("Conversation removed");
+              const current = await restore(key, scope, last);
+              const inbox = inboxForPeer(current, peer);
+              for (const row of inbox.messages)
+                if (row.outgoing && batch.some((m) => m.id === row.id))
+                  row.copied = true;
+              const saved = await checkpoint(
+                key,
+                scope,
+                current.state,
+                current.next,
+                inbox,
+              );
+              const tx = db.transaction(
+                ["sessions", "sentHistory"],
+                "readwrite",
+              );
+              const done = committed(tx);
+              for (const m of batch)
+                tx.objectStore("sentHistory").delete(scope + "/" + m.id);
+              tx.objectStore("sessions").put(saved, scope);
+              await done;
+            });
           }
-        });
+        }
+      } finally {
+        db.close();
       }
     },
   );
@@ -699,7 +803,7 @@ export async function replies(
   );
   const scope = account + "/" + peer.device;
   const lock = "mesh-talk-pwa/dm/" + scope;
-  let copies;
+  let copies, hasBacklog;
   const history = await navigator.locks.request(lock, async () => {
     const db = await openDatabase();
     try {
@@ -787,11 +891,17 @@ export async function replies(
             current.next,
             inbox,
           );
-          const tx = db.transaction(["sessions", "outbox"], "readwrite");
+          const tx = db.transaction(
+            ["sessions", "outbox", "sentHistory"],
+            "readwrite",
+          );
           const done = committed(tx);
           tx.objectStore("sessions").put(saved, scope);
           const store = tx.objectStore("outbox");
-          if (confirmed) store.delete(confirmed);
+          if (confirmed) {
+            store.delete(confirmed.eventId);
+            tx.objectStore("sentHistory").put(confirmed.record, confirmed.name);
+          }
           for (const [old, replacement] of replacements) {
             store.delete(old);
             store.add(replacement);
@@ -901,7 +1011,28 @@ export async function replies(
                     proof.clock
                   ) {
                     wake = true;
-                    confirmed = proof.eventId;
+                    const { text } = await unprotect(
+                      key,
+                      row.eventId,
+                      row.draft,
+                    );
+                    const name = scope + "/" + proof.logicalId;
+                    confirmed = {
+                      eventId: proof.eventId,
+                      name,
+                      record: await protect(key, name, {
+                        target: {
+                          account: peer.account,
+                          device: peer.device,
+                          public: peer.public,
+                        },
+                        copy: { id: proof.logicalId, text, clock: proof.clock },
+                      }),
+                    };
+                    const visible = inbox.messages.find(
+                      (m) => m.outgoing === proof.eventId,
+                    );
+                    if (visible) visible.historyQueued = true;
                     inbox.lastDelivery = proof.logicalId;
                   }
                 }
@@ -1007,9 +1138,18 @@ export async function replies(
         navigator.onLine &&
         !document.hidden
       ) {
+        hasBacklog = !!(await result(
+          db
+            .transaction("sentHistory")
+            .objectStore("sentHistory")
+            .getKey(historyRange(scope)),
+        ));
         copies = inbox.messages.flatMap(
-          ({ id, outgoing, copied, clock, text }, i) =>
-            outgoing && !copied && rows[i].state === "delivered"
+          ({ id, outgoing, copied, historyQueued, clock, text }, i) =>
+            outgoing &&
+            !historyQueued &&
+            !copied &&
+            rows[i].state === "delivered"
               ? [{ id, clock, text }]
               : [],
         );
@@ -1023,7 +1163,7 @@ export async function replies(
       db.close();
     }
   });
-  if (copies?.length)
+  if (hasBacklog || copies?.length)
     void mirrorSent(peer, binding, scope, lock, copies).catch(() => {
       // A failed or lost acknowledgement leaves the encrypted checkpoint eligible.
     });

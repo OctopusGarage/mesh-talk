@@ -11,13 +11,16 @@ const localDevice = "local";
 
 export function openDatabase() {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(databaseName, 2);
+    const request = indexedDB.open(databaseName, 3);
     request.onupgradeneeded = () => {
       const db = request.result;
       if (!db.objectStoreNames.contains(storeName))
         db.createObjectStore(storeName);
-      db.createObjectStore("sessions");
-      db.createObjectStore("outbox", { keyPath: "eventId" });
+      if (!db.objectStoreNames.contains("sessions"))
+        db.createObjectStore("sessions");
+      if (!db.objectStoreNames.contains("outbox"))
+        db.createObjectStore("outbox", { keyPath: "eventId" });
+      db.createObjectStore("sentHistory");
     };
     request.onerror = () => reject(request.error);
     request.onsuccess = () => {

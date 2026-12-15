@@ -1822,6 +1822,13 @@ contract when its behavior changes. See the
 
 ### Stored data compatibility and recovery
 
+Keep unfinished replication independent of the visible history window.
+Transfer ownership from the delivery queue in the same transaction that
+commits the verified receipt. Retire each copy only after its destination
+confirms import. Exercise eviction, restart and a lost acknowledgement in
+the [phone](../scripts/validation/pwa-phone-pair.mjs) and
+[office](../scripts/validation/pwa-native-office-fixture.mjs) fixtures.
+
 When one stream carries independently encrypted event kinds, verify the
 envelope before dispatch. Advance the shared cursor for authenticated controls
 without consuming a chat key or generating a message receipt. Exercise a

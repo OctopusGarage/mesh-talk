@@ -12,6 +12,7 @@ import {
 import {
   deliverPending,
   openHistory,
+  resumeSentHistory,
   hasOfficeWork,
   queueText,
   replies,
@@ -1269,7 +1270,10 @@ function resumeChat(now = false) {
 refresh.onclick = () => check(true);
 document.addEventListener("visibilitychange", () => {
   connection();
-  if (!document.hidden) resumeLink();
+  if (!document.hidden) {
+    resumeLink();
+    void resumeSentHistory(linked).catch(() => {});
+  }
   clearTimeout(timer);
   resumeChat(true);
 });
@@ -1279,6 +1283,7 @@ window.addEventListener("offline", () => {
   clearTimeout(timer);
 });
 window.addEventListener("online", () => {
+  void resumeSentHistory(linked).catch(() => {});
   panel.reset();
   connection();
   resumeChat(true);
@@ -1662,6 +1667,7 @@ async function restore() {
       }
     } else if (binding) {
       bind(binding);
+      void resumeSentHistory(binding).catch(() => {});
       const office = await localPreference("post-office");
       if (office)
         showOffices((await localPreference("office-list")) ?? [office], office);

@@ -11,7 +11,7 @@
         "guide": "docs/post-office-federation.md",
         "invariants": [{"name":"A durable custody receipt binds the post-office identity, account, mailbox, envelope and retention deadline.", "reference":"docs/post-office-federation.md#browser-access-and-public-post-office"}]
       },
-      "escalation": ["Run cargo test --locked -p mesh-talk-core --bin mesh-talk-node office_ for native admission and opt-in listener settings. Verify approved, pending and revoked scopes against trusted LAN HTTPS.", "Install npm dependencies in services/public-post-office. Exercise real browser and native mailbox interop with PWA_TEST_OFFICE=1 PWA_TEST_NATIVE_OFFICE=1 node scripts/e2e-pwa-enrollment.mjs, and verify the public Worker build using a supported Node runtime."]
+      "escalation": ["Run cargo test --locked -p mesh-talk-core --bin mesh-talk-node office_ for native admission and opt-in listener settings. Verify approved, pending and revoked scopes against trusted LAN HTTPS. Exercise watch mode with a dedicated live test account, checking local and remote deposits, single-use subscription proofs, revocation and cursor recovery.", "Install npm dependencies in services/public-post-office. Exercise real browser and native mailbox interop with PWA_TEST_OFFICE=1 PWA_TEST_NATIVE_OFFICE=1 node scripts/e2e-pwa-enrollment.mjs, and verify the public Worker build using a supported Node runtime."]
     },
     {
       "id": "browser-device-enrollment",
@@ -51,7 +51,7 @@
         ]
       },
       "escalation": [
-        "After both office routes deliver with the computer unavailable, restore the paired desktop. Verify exactly one outgoing history entry per logical ID without another contact submission. Use the opt-in live office check only with a dedicated operator test account.",
+        "Upgrade a v2 phone store, evict delivered texts from the recent window, reload and check encrypted pending copies. After both office routes deliver with the computer unavailable, restore the paired desktop. Verify exactly one outgoing history entry per logical ID without another contact submission. Use the opt-in live office check only with a dedicated operator test account.",
         "Cross first sends in the native office phone-pair fixture, interrupt the replacement deposit and reload. Verify one copy per logical message, verified delivery in both directions and rejection of a fresh bootstrap after authenticated reception.",
         "Repeat with PWA_TEST_GATEWAY_OUTAGE=http-only, PWA_TEST_OFFICE=1 and PWA_TEST_NATIVE_OFFICE=1. Confirm single delivery after upgrading a pending phone draft and the public account nickname on the recipient while desktop HTTP is unavailable.",
         "Set PWA_TEST_RECIPIENT to an unmodified 0.4.8 mesh-talk-node binary. Check the recipient for ordinary account DM and reply, retry deduplication, and office delivery with the sending desktop stopped. Verify signed directory introduction in both directions and expiry after renewal stops. Two development builds alone cannot certify recipient compatibility.",
