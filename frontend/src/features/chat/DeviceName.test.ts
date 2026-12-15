@@ -4,14 +4,19 @@ import { createRoot, type Root } from "react-dom/client";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import "@/lib/i18n";
 import { DeviceName } from "./DeviceName";
-import { PersonalDownloadLimit } from "./settings/FileSettings";
+import { FileSettings, PersonalDownloadLimit } from "./settings/FileSettings";
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("./AttachmentReceiveSettings", () => ({
   AttachmentReceiveSettings: () => null,
 }));
-vi.mock("@/store/auth", () => ({}));
-vi.mock("@/store/chat", () => ({}));
+vi.mock("@/store/auth", () => ({
+  useAuth: (select: (state: unknown) => unknown) =>
+    select({ user: { id: "me" } }),
+}));
+vi.mock("@/store/chat", () => ({
+  useChat: (select: (state: unknown) => unknown) => select({ myId: "pc" }),
+}));
 let root: Root, host: HTMLDivElement;
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -96,3 +101,79 @@ it("saves only the download threshold and validates custom sizes", async () => {
     });
   }
 });
+
+it("retries profile reads and discards a canceled edit without publishing it", async () => {
+  invoke
+    .mockRejectedValueOnce(new Error("locked"))
+    .mockResolvedValueOnce({ label: "Laptop", shareLabel: false });
+  await act(async () => root.render(createElement(DeviceName, scope)));
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('[role="alert"] button')!.click(),
+  );
+  await act(async () => host.querySelector("button")!.click());
+  await type("Private draft");
+  await act(async () => host.querySelector("button")!.click());
+  expect(host.textContent).toContain("Laptop");
+  expect(invoke).toHaveBeenCalledTimes(2);
+});
+it("retries a failed Files read and keeps the last saved limit after a rejected update", async () => {
+  invoke
+    .mockRejectedValueOnce(new Error("locked"))
+    .mockResolvedValueOnce(null)
+    .mockRejectedValueOnce(new Error("locked"));
+  await act(async () =>
+    root.render(
+      createElement(FileSettings, {
+        controller: { settings: null } as unknown as Parameters<
+          typeof FileSettings
+        >[0]["controller"],
+      }),
+    ),
+  );
+  expect(invoke).toHaveBeenCalledWith("owner_device_setting", {
+    ...scope,
+    action: { kind: "downloadLimit" },
+  });
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('[role="alert"] button')!.click(),
+  );
+  await choose("10");
+  expect(host.querySelector('[role="alert"]')).not.toBeNull();
+  expect(host.querySelector("select")!.value).toBe("all");
+  await choose("custom");
+  expect(host.querySelector("input")!.value).toBe("50");
+});
+it.each([true, false])(
+  "ignores late settings reads from a retired device (success=%s)",
+  async (success) => {
+    let finish!: () => void;
+    const old = new Promise((resolve, reject) => {
+      finish = () =>
+        success ? resolve({ label: "Old" }) : reject(new Error("retired"));
+    });
+    invoke.mockReturnValueOnce(old).mockReturnValueOnce(old);
+    await act(async () =>
+      root.render([
+        createElement(DeviceName, { ...scope, key: "old" }),
+        createElement(PersonalDownloadLimit, { ...scope, key: "limit" }),
+      ]),
+    );
+    invoke
+      .mockResolvedValueOnce({ label: "New", shareLabel: false })
+      .mockResolvedValueOnce(10);
+    await act(async () =>
+      root.render([
+        createElement(DeviceName, { owner: "me", device: "new", key: "new" }),
+        createElement(PersonalDownloadLimit, {
+          owner: "me",
+          device: "new",
+          key: "newLimit",
+        }),
+      ]),
+    );
+    await act(async () => finish());
+    expect(host.textContent).toContain("New");
+    expect(host.querySelector("select")!.value).toBe("10");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  },
+);

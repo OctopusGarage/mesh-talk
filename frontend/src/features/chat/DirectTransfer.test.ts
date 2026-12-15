@@ -300,3 +300,24 @@ it("coalesces progress events and discards outstanding reads on logout", async (
   notify();
   expect(invoke).toHaveBeenCalledTimes(3);
 });
+
+it("uses authorized device names and preserves automatic selection", async () => {
+  invoke.mockImplementation(async (_, { action }) =>
+    action.kind === "label"
+      ? action.device === "first"
+        ? "Work Mac"
+        : "Home PC"
+      : [
+          { id: "first", name: "macos" },
+          { id: "second", name: "windows" },
+        ],
+  );
+  await send("names");
+  const select = host.querySelector("select")!;
+  expect(select.value).toBe("*");
+  expect(
+    Array.from(select.options)
+      .slice(1)
+      .map((o) => o.text),
+  ).toEqual(["Work Mac", "Home PC"]);
+});

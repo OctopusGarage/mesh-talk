@@ -4,9 +4,10 @@ import { createRoot, type Root } from "react-dom/client";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import "@/lib/i18n";
 import { PersonalDownload } from "./PersonalTransfer";
-const { invoke, refresh } = vi.hoisted(() => ({
+const { invoke, refresh, current } = vi.hoisted(() => ({
   invoke: vi.fn(),
   refresh: vi.fn(),
+  current: vi.fn(),
 }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@/store/auth", () => ({
@@ -15,7 +16,7 @@ vi.mock("@/store/auth", () => ({
 vi.mock("@/store/chat", () => ({
   useChat: (select: (s: unknown) => unknown) =>
     select({ myAccountId: "mine", peers: [] }),
-  captureChatOwnership: () => ({ current: () => true }),
+  captureChatOwnership: () => ({ current }),
 }));
 vi.mock("@/store/fileAvailability", () => ({
   refreshFileAvailability: refresh,
@@ -27,6 +28,7 @@ beforeEach(() => {
   document.body.append(host);
   root = createRoot(host);
   vi.resetAllMocks();
+  current.mockReturnValue(true);
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -94,3 +96,72 @@ it("keeps offline cards and schedules only an encrypted download", async () => {
     expect(host.querySelector("input")!.checked).toBe(wanted);
   }
 });
+
+async function toggle(expanded: boolean) {
+  await act(async () => {
+    const el = host.querySelector("details")!;
+    el.open = expanded;
+    el.dispatchEvent(new Event("toggle"));
+  });
+}
+it("clears plaintext on close and treats a failed source probe as unavailable", async () => {
+  await card(true);
+  await choose("plaintext");
+  await toggle(false);
+  invoke.mockImplementation(async (_, { action }) => {
+    if (action.kind === "devices") return [{ id: "pc", name: "Desk" }];
+    throw new Error("unavailable");
+  });
+  await toggle(true);
+  expect(host.querySelector("select")!.value).toBe("encrypted");
+  expect(host.querySelector("button")!.disabled).toBe(true);
+  expect(host.querySelector('[role="alert"]')).not.toBeNull();
+});
+it.each(["queue", "download", "failure"])(
+  "ignores %s after ownership changes",
+  async (action) => {
+    await card(true);
+    invoke.mockClear();
+    current.mockReturnValueOnce(false);
+    await act(async () => host.querySelector("button")!.click());
+    expect(invoke).not.toHaveBeenCalled();
+    invoke.mockImplementationOnce(async () => {
+      current.mockReturnValue(false);
+      if (action === "failure") throw new Error("retired");
+      return true;
+    });
+    await act(async () =>
+      host
+        .querySelector<HTMLElement>(action === "queue" ? "input" : "button")!
+        .click(),
+    );
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(host.querySelector("input")!.checked).toBe(false);
+    expect(refresh).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  },
+);
+it.each(["devices", "label", "queue", "error"])(
+  "drops late %s reads after closing the card",
+  async (pending) => {
+    let finish!: () => void;
+    const late = new Promise((resolve, reject) => {
+      finish = () =>
+        pending === "error" ? reject(new Error("closed")) : resolve(true);
+    });
+    invoke.mockImplementation(async (_, { action }) => {
+      if (action.kind === (pending === "error" ? "queue" : pending))
+        return late;
+      return action.kind === "devices" ? [{ id: "pc", name: "Desk" }] : false;
+    });
+    await act(async () =>
+      root.render(createElement(PersonalDownload, { file: "id" })),
+    );
+    await toggle(true);
+    await toggle(false);
+    await act(async () => finish());
+    expect(host.querySelector("select")).toBeNull();
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(refresh).not.toHaveBeenCalled();
+  },
+);
