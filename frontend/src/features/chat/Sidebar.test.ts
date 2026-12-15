@@ -19,6 +19,8 @@ const { chatState, policyState, serialPoll } = vi.hoisted(() => ({
     unread: { "account:alice": 2 },
     pendingUnknownUnread: {},
     ledger: {},
+    deleted: {},
+    historyRequests: {},
     messages: {
       "account:alice": [{ text: "See you on the LAN" }],
     } as Record<
@@ -137,14 +139,16 @@ function expectConversation(
   html: string,
   id: string,
   name: string,
-  preview: string,
+  preview: string | null,
 ) {
   const row = html.match(
     new RegExp(`data-testid="conversation-row-${id}"[^>]*>(.*?)</button>`, "s"),
   );
   expect(row).not.toBeNull();
   expect(row?.[1]).toContain(name);
-  expect(row?.[1]).toContain(preview);
+  if (preview === null)
+    expect(row?.[1]).not.toMatch(/Online|Offline|Seen by this client/);
+  else expect(row?.[1]).toContain(preview);
 }
 
 beforeEach(async () => {
@@ -395,14 +399,14 @@ it("uses an attachment name as the latest peer preview", () => {
   expectConversation(html, "alice", "Alice", "project.pdf");
 });
 
-it("falls back to presence and member count when conversations have no messages", () => {
+it("keeps empty contacts name-only and retains group member count", () => {
   chatState.messages = {};
   chatState.channels = [
     { channel_id: "group", name: "Study", owner: "me", member_count: 3 },
   ];
   const html = renderToStaticMarkup(createElement(Sidebar));
 
-  expectConversation(html, "alice", "Alice", "Online");
+  expectConversation(html, "alice", "Alice", null);
   expectConversation(html, "group", "Study", "3 members · 0 known online");
 });
 
@@ -516,7 +520,7 @@ it.each([80, 81])(
     const html = renderToStaticMarkup(createElement(Sidebar));
     expect(html).toContain('data-nav-position="1"');
     expect(html).toContain(`data-nav-position="${count + 2}"`);
-    expectConversation(html, "person-0", "First", "Online");
+    expectConversation(html, "person-0", "First", null);
     expectConversation(html, "group", "Study", "3 members · 0 known online");
     expect(html.includes('data-testid="virtual-section"')).toBe(count === 81);
     expect(html.indexOf('conversation-row-person-1"')).toBeLessThan(

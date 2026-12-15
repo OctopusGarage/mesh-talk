@@ -1,11 +1,11 @@
+import { DirectSend, TransferPresets } from "./DirectTransfer";
+import { useDirectDevices } from "./useDirectDevices";
 import { deferredView } from "./deferredView";
 import {
   CameraCaptureDialog,
   ScreenshotEditor,
   VoiceCaptureDialog,
 } from "./chatViews";
-import { DirectSend } from "./DirectTransfer";
-import { useDirectDevices } from "./useDirectDevices";
 import { useStickerActions } from "./useStickerActions";
 import type { AttachmentTransferMode } from "@/lib/types";
 import { decodeCodeBlock, encodeCodeBlock } from "@/lib/codeBlock";
@@ -32,9 +32,7 @@ import {
   X,
   CornerUpLeft,
   Paperclip,
-  LockOpen,
   Zap,
-  Lock,
   FolderUp,
   Smile,
   Sticker as StickerIcon,
@@ -749,7 +747,7 @@ export function Composer({
         </div>
       )}
 
-      <div className="group relative mx-auto max-w-[820px]">
+      <div className="relative mx-auto max-w-[820px]">
         {stickerNotice && (
           <div
             role="status"
@@ -1381,6 +1379,7 @@ export function Composer({
             size="icon"
             data-testid="composer-send"
             aria-label={t("composer.send")}
+            title={codeBlock ? t("codeBlock.hint") : t("redesign.keyboardHint")}
             className={cn(
               "h-9 w-9 shrink-0 rounded-md bg-signal text-primary-foreground",
             )}
@@ -1414,9 +1413,7 @@ export function Composer({
             {t("composer.queuing")}
           </p>
         ) : (
-          <p className="mt-1.5 h-4 text-right text-[11px] text-muted-foreground opacity-0 motion-safe:transition-opacity group-focus-within:opacity-100">
-            {t("redesign.keyboardHint")}
-          </p>
+          <div aria-hidden="true" className="mt-1.5 h-4" />
         )}
       </div>
     </div>
@@ -1448,104 +1445,69 @@ function AttachmentChoices({
   const group = useId();
   const control =
     "mt-1 size-3.5 shrink-0 accent-signal focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
-  const ProtectionIcon = encrypted ? Lock : LockOpen;
+  const personal = direct && !allowPlain;
   return (
     <>
-      {direct && (
-        <fieldset className="mb-1 border-b pb-1">
-          <legend className="px-3 pt-2 pb-1 text-xs font-medium text-muted-foreground">
-            {t("composer.transferMode")}
-          </legend>
-          {[false, true].map((fast) => {
-            const Icon = fast ? Zap : Paperclip;
-            const disabled = fast && !available;
-            return (
-              <label
-                key={String(fast)}
-                className={cn(
-                  "flex items-start gap-3 rounded-md px-3 py-2",
-                  disabled
-                    ? "cursor-not-allowed text-muted-foreground"
-                    : "cursor-pointer hover:bg-accent/50",
-                )}
-              >
-                <Icon
-                  aria-hidden="true"
+      {direct && !personal && (
+        <fieldset className="mb-1 border-b px-2 pt-1 pb-2">
+          <legend className="sr-only">{t("composer.transferMode")}</legend>
+          <div className="flex gap-1">
+            {[false, true].map((fast) => {
+              const Icon = fast ? Zap : Paperclip;
+              return (
+                <label
+                  key={String(fast)}
                   className={cn(
-                    "mt-0.5 size-4 shrink-0",
-                    live === fast && !disabled && "text-signal",
+                    "flex flex-1 items-center justify-center gap-2 rounded-md p-2 text-[13px] font-medium",
+                    fast && !available
+                      ? "cursor-not-allowed text-muted-foreground"
+                      : "cursor-pointer hover:bg-accent/50",
+                    live === fast && "bg-accent text-signal",
                   )}
-                />
-                <span className="min-w-0 flex-1 text-[13px] font-medium leading-5">
+                >
+                  <Icon aria-hidden="true" className="size-4 shrink-0" />
                   {t(fast ? "direct.title" : "direct.standard")}
-                  <span className="mt-0.5 block text-xs font-normal leading-4 text-muted-foreground">
-                    {t(
-                      fast
-                        ? disabled && !live
-                          ? routes.devices
-                            ? "direct.offline"
-                            : "common.loading"
-                          : "direct.hint"
-                        : allowPlain
-                          ? "direct.standardHint"
-                          : "direct.personalHint",
-                    )}
-                  </span>
-                </span>
-                <input
-                  type="radio"
-                  name={group}
-                  checked={live === fast}
-                  disabled={disabled}
-                  onChange={() => {
-                    setLive(fast);
-                    setEncrypted(true);
-                  }}
-                  data-testid={
-                    fast ? "composer-mode-direct" : "composer-mode-standard"
-                  }
-                  className={control}
-                />
-              </label>
-            );
-          })}
+                  <input
+                    type="radio"
+                    name={group}
+                    className={control}
+                    checked={live === fast}
+                    disabled={fast && !available}
+                    onChange={() => {
+                      setLive(fast);
+                      setEncrypted(true);
+                    }}
+                    data-testid={
+                      fast ? "composer-mode-direct" : "composer-mode-standard"
+                    }
+                  />
+                </label>
+              );
+            })}
+          </div>
+          <p className="mt-2 px-1 text-xs text-muted-foreground">
+            {t(live ? "direct.hint" : "direct.standardHint")}
+          </p>
+          {!live && !available && (
+            <p className="mt-1 px-1 text-xs text-muted-foreground">
+              {t(routes.devices ? "direct.offline" : "common.loading")}
+            </p>
+          )}
         </fieldset>
       )}
       {live && direct ? (
-        <DirectSend {...direct} routes={routes} close={close} />
+        <>
+          {personal && (
+            <Button variant="ghost" onClick={() => setLive(false)}>
+              ← {t("direct.standard")}
+            </Button>
+          )}
+          <DirectSend {...direct} routes={routes} close={close} />
+        </>
       ) : (
         <>
           {allowPlain && (
-            <label className="flex cursor-pointer items-start gap-3 rounded-md px-3 py-2 hover:bg-accent/50">
-              <ProtectionIcon
-                aria-hidden="true"
-                className={cn(
-                  "mt-0.5 size-4 shrink-0",
-                  !encrypted && "text-destructive",
-                )}
-              />
-              <span className="min-w-0 flex-1 text-[13px] font-medium">
-                {t("files.encryptedMode")}
-                <span
-                  className={cn(
-                    "mt-0.5 block text-xs font-normal",
-                    encrypted ? "text-muted-foreground" : "text-destructive",
-                  )}
-                  role={encrypted ? undefined : "alert"}
-                >
-                  {t(
-                    encrypted ? "composer.encryptedHint" : "composer.plainHint",
-                  )}
-                </span>
-              </span>
-              <input
-                type="checkbox"
-                className={control}
-                checked={encrypted}
-                onChange={(e) => setEncrypted(e.currentTarget.checked)}
-                data-testid="composer-mode-encrypted"
-              />
-            </label>
+            <TransferPresets encrypted={encrypted} change={setEncrypted} />
           )}
           {[
             {
@@ -1579,6 +1541,22 @@ function AttachmentChoices({
                   {label}
                 </Button>
               ),
+          )}
+          {personal && (
+            <div className="border-t px-3 py-2 text-xs text-muted-foreground">
+              <p>{t("direct.personalHint")}</p>
+              {available && (
+                <Button
+                  className="mt-1 w-full"
+                  variant="ghost"
+                  data-testid="composer-mode-direct"
+                  onClick={() => setLive(true)}
+                >
+                  <Zap className="size-4" />
+                  {t("direct.sendNow")}
+                </Button>
+              )}
+            </div>
           )}
         </>
       )}

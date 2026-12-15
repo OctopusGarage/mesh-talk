@@ -21,6 +21,23 @@ setting. Suppress selection on controls and expose selectable message text
 in the action sheet. Repair only missing public files of the active revision.
 Never clear identity or outbox data to repair offline launch.
 
+## Hide inactive devices only in Message Yourself
+
+The [device list](help/topics/link-devices.md) uses the existing inventory refresh
+and a local account's native observation history. Keep one timestamp per certified
+sibling, including hidden siblings, so restart cannot reset the 72-hour window.
+Only live device evidence advances it. Certificate membership, synchronization
+and access remain independent of this display rule.
+
+## Keep device names independent of attachment settings
+
+The current account installation owns its [device name](help/topics/link-devices.md#name-this-device).
+The profile and device list share one editor. The name is private to linked
+devices unless the user explicitly shares it with authorized contacts. Keep
+the existing encrypted record layout, but merge field-specific updates under
+the local policy lock. Only changes to download policy invalidate pending
+attachment work. Renaming a device must leave the account nickname intact.
+
 ## Keep find and navigation inside the active desktop surface
 
 Use the [desktop interaction rules](../frontend/DESIGN.md) for shared dialogs.
@@ -42,7 +59,9 @@ Measure the static import graph and the warmup cost together.
 
 Use [Early access](settings.md#early-access) for capabilities that may disappear
 or still need real-world validation. Calling is generally available with a saved
-opt-out. Label Nearby posts and My drive once at their main entry points.
+opt-out. Mark Nearby posts and My drive with quiet stage icons at their main
+entry points. Keep the feature name readable and disclose stage text on hover
+or keyboard focus. Use the same icons in settings.
 Keep details such as automatic copies under the parent feature. Sharing and
 automatic copies require separate decisions. Never use a maturity label to grant access.
 
@@ -596,6 +615,12 @@ after transaction and checkpoint costs have been measured. See the
 
 ## Show online contacts first in the sidebar
 
+Keep the [contact subtitle](../frontend/DESIGN.md) for draft or message
+previews. Avatar dots and their descriptions carry presence. If the transcript
+is absent, a visible contact can read one latest item under the current
+desktop owner, with two reads in flight across the sidebar. Discard the
+excerpt on exit and leave unread state and the transcript cache untouched.
+
 Keep pinned conversations, Message Yourself, online and reconnecting contacts
 visible. Show up to five other offline contacts by default. Always fold
 never-chatted contacts and those last seen more than ten minutes ago.
@@ -1134,6 +1159,14 @@ account documents and preferences. The destination creates a new device.
 Google Drive and standard exports retain their existing budgets and formats. See [Backup and recovery](backup-recovery.md).
 
 ## Direct transfer in a private conversation
+
+Message Yourself stores an encrypted attachment before any device selection.
+Each authorized linked device can later request that version from a certified
+source. Use the existing attachment policy and recall checks for both ordinary
+and direct retrieval. A direct pull must verify the retained manifest even for
+an explicitly selected plaintext stream. The immediate-send shortcut remains
+independent of card sync. Private live invitations can target one exact device
+or let the first consenting eligible device claim the single stream.
 
 Keep ordinary attachments and [single-device live sessions](attachment-transfer.md#live-direct-transfer)
 separate. Both support encrypted and plaintext bodies. Ordinary personal

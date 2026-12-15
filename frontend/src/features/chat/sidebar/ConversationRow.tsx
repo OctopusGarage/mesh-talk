@@ -1,3 +1,4 @@
+import { useContactPreview } from "./useContactPreview";
 import { useConcealed } from "@/store/messageConcealment";
 import { GroupVoiceInviteIndicator } from "../GroupVoiceControls";
 import { useSettings } from "@/store/settings";
@@ -44,6 +45,7 @@ export function ConversationRow({
   temporary,
   channel,
   personal = false,
+  neverChatted,
   pinned,
   onTogglePin,
   onRename,
@@ -59,6 +61,7 @@ export function ConversationRow({
   temporary?: boolean;
   channel?: boolean;
   personal?: boolean;
+  neverChatted?: boolean;
   pinned: boolean;
   onTogglePin: () => void;
   onRename: () => void;
@@ -113,24 +116,30 @@ export function ConversationRow({
   // re-renders the rows whose snapshot actually changed.
   const presence = usePresenceFor(conv.id);
   const status = presenceStatus(presence);
-  const latest = history?.[history.length - 1];
+  const statusLabel = presenceLabel(presence, t);
+  const { rowRef, preview } = useContactPreview(
+    !channel &&
+      !personal &&
+      !neverChatted &&
+      !history &&
+      !isActive &&
+      !showDraft
+      ? conv.id
+      : undefined,
+    owner,
+    generation,
+  );
+  const latest = history ? history[history.length - 1] : preview;
   const { hidden } = useConcealed(convKey(conv), latest?.id);
   const lastTime = latest ? formatTime(latest.wallClock) : null;
-  const summary =
-    channel && !prioritizeSubtitle && !latest
-      ? groupPresenceLabel(presence, t)
-      : prioritizeSubtitle
-        ? subtitle
-        : (latest
-            ? hidden
-              ? t("protectedMessage.localLabel")
-              : messageSummary(latest, t, packs)
-            : "") ||
-          (personal
-            ? subtitle
-            : channel
-              ? groupPresenceLabel(presence, t)
-              : presenceLabel(presence, t));
+  const summary = prioritizeSubtitle
+    ? subtitle
+    : (latest
+        ? hidden
+          ? t("protectedMessage.localLabel")
+          : messageSummary(latest, t, packs)
+        : "") ||
+      (personal ? subtitle : channel ? groupPresenceLabel(presence, t) : "");
 
   const actions = (
     <>
@@ -205,6 +214,7 @@ export function ConversationRow({
 
   const row = (
     <div
+      ref={rowRef}
       role="group"
       aria-label={`${listPosition} / ${listSize}`}
       className={cn(
@@ -217,14 +227,21 @@ export function ConversationRow({
           type="button"
           onClick={() => setProfileOpen(true)}
           data-testid={`contact-profile-${conv.id}`}
+          title={statusLabel}
+          aria-description={statusLabel}
           aria-label={t("memberProfile.viewNamed", { name: conv.name })}
           className="relative shrink-0 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <IdentityGlyph seed={conv.id} size={36} title={conv.name} />
+          <IdentityGlyph
+            seed={conv.id}
+            size={36}
+            title={conv.name}
+            className="pointer-events-none"
+          />
           <PresenceDot
             status={status}
             size="md"
-            label={presenceLabel(presence, t)}
+            label={statusLabel}
             className="pointer-events-none absolute -bottom-0.5 -right-0.5"
           />
         </button>
@@ -277,36 +294,40 @@ export function ConversationRow({
               </span>
             )}
           </div>
-          <div
-            className="flex min-w-0 items-baseline gap-1 text-[11px] leading-4 text-muted-foreground"
-            title={[
-              mentioned ? t("sidebar.mentionedYou") : null,
-              showDraft ? `${t("drafts.label")} ${draftPreview}` : summary,
-            ]
-              .filter(Boolean)
-              .join(" ")}
-          >
-            {mentioned && (
-              <span className="shrink-0 font-medium text-destructive">
-                {t("sidebar.mentionedYou")}
-              </span>
-            )}
-            {newAnnouncement && (
-              <span className="shrink-0 font-medium text-signal">
-                {t("groupMetadata.newAnnouncement")}
-              </span>
-            )}
-            <span className="truncate">
-              {showDraft ? (
-                <>
-                  <span className="text-destructive">{t("drafts.label")}</span>{" "}
-                  {draftPreview}
-                </>
-              ) : (
-                summary
+          {(showDraft || summary || mentioned || newAnnouncement) && (
+            <div
+              className="flex min-w-0 items-baseline gap-1 text-[11px] leading-4 text-muted-foreground"
+              title={[
+                mentioned ? t("sidebar.mentionedYou") : null,
+                showDraft ? `${t("drafts.label")} ${draftPreview}` : summary,
+              ]
+                .filter(Boolean)
+                .join(" ")}
+            >
+              {mentioned && (
+                <span className="shrink-0 font-medium text-destructive">
+                  {t("sidebar.mentionedYou")}
+                </span>
               )}
-            </span>
-          </div>
+              {newAnnouncement && (
+                <span className="shrink-0 font-medium text-signal">
+                  {t("groupMetadata.newAnnouncement")}
+                </span>
+              )}
+              <span className="truncate">
+                {showDraft ? (
+                  <>
+                    <span className="text-destructive">
+                      {t("drafts.label")}
+                    </span>{" "}
+                    {draftPreview}
+                  </>
+                ) : (
+                  summary
+                )}
+              </span>
+            </div>
+          )}
         </div>
       </button>
       {muted && (

@@ -12,6 +12,7 @@ use std::{
 use tokio::{net::TcpStream, sync::oneshot, time::timeout};
 use uuid::Uuid;
 mod body;
+mod labels;
 #[cfg(test)]
 mod tests;
 
@@ -47,6 +48,7 @@ impl Protection {
         }
     }
 }
+const TAKEN: &[u8] = b"accepted-elsewhere";
 const SAVED: &[u8] = b"saved";
 const IDLE: Duration = Duration::from_secs(30);
 const DECISION: Duration = Duration::from_secs(120);
@@ -115,9 +117,11 @@ impl Transfers {
         let active = state.entries.iter().filter(|e| e.cancel.is_some());
         if state.wake.is_none()
             || active.clone().count() >= 4
-            || active
-                .into_iter()
-                .any(|e| e.view.device == view.device && e.view.incoming == view.incoming)
+            || active.into_iter().any(|e| {
+                e.view.incoming == view.incoming
+                    && (e.view.device == view.device && view.device != "*"
+                        || !view.incoming && e.view.account == view.account)
+            })
         {
             return Err(io::ErrorKind::WouldBlock.into());
         }
@@ -300,29 +304,23 @@ impl Node {
     ) -> io::Result<Uuid> {
         let permit = self.runtime_work.admit().ok_or_else(invalid)?;
         let network = *self.network_changes.borrow();
-        let peer = self
-            .roster
-            .lock()
-            .unwrap()
-            .get(&device)
-            .cloned()
-            .ok_or_else(invalid)?;
-        if !self.direct_identity_allowed(&peer.public, &account)
-            || !eligible(&peer, &account)
-            || !self.known_account_allowed(&peer.public)
-            || !self.personal_peer_allowed(&peer.public, None)
-        {
+        // "*" requests account-level acceptance. An explicit target never
+        // broadens on disconnect. Bound fanout before opening any sockets.
+        let candidates = self.roster.lock().unwrap().peers();
+        let peers: Vec<_> = candidates
+            .into_iter()
+            .filter(|peer| device == "*" || peer.public.user_id() == device)
+            .filter(|peer| {
+                eligible(peer, &account)
+                    && self.direct_identity_allowed(&peer.public, &account)
+                    && self.known_account_allowed(&peer.public)
+                    && self.personal_peer_allowed(&peer.public, None)
+            })
+            .take(9)
+            .collect();
+        if peers.is_empty() || peers.len() > 8 {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
-        let addr = peer
-            .routes
-            .iter()
-            .find(|r| {
-                peer.direct_discovery_deadline(r.addr)
-                    .is_some_and(|d| d > Instant::now())
-            })
-            .ok_or_else(invalid)?
-            .addr;
         let name = path
             .file_name()
             .and_then(|s| s.to_str())
@@ -340,7 +338,7 @@ impl Node {
             id,
             device,
             account,
-            peer: peer.name,
+            peer: peers[0].name.clone(),
             incoming: false,
             name,
             size,
@@ -354,16 +352,7 @@ impl Node {
         let node = self.clone();
         let task = async move {
             let upload = async {
-                let Ok(Ok(mut channel)) = timeout(
-                    Duration::from_secs(8),
-                    node.privacy_dial_direct_file(addr, &peer.public, &view.account, network),
-                )
-                .await
-                else {
-                    return Ok("offline");
-                };
-                node.check_direct(&channel, &view.account)?;
-                let connected = channel.tcp_peer_addr()?;
+                use futures_util::{StreamExt, stream::FuturesUnordered};
                 let file = tokio::fs::File::open(path).await?;
                 let before = file.metadata().await?;
                 if !before.is_file()
@@ -373,29 +362,58 @@ impl Node {
                     return Err(invalid());
                 }
                 auth(&mut || Ok(()))?;
-                if !node.direct_file_endpoint(&peer.public, &view.account, connected, network) {
+                let (claimed, waiting) = tokio::sync::watch::channel(false);
+                let mut pending = peers
+                    .iter()
+                    .map(|peer| node.invite_device(peer, &view, network, &auth, waiting.clone()))
+                    .collect::<FuturesUnordered<_>>();
+                let mut declined = false;
+                let mut failed = false;
+                let mut channel = loop {
+                    match pending.next().await {
+                        Some(Ok(Some(channel))) => break channel,
+                        Some(Ok(None)) => declined = true,
+                        Some(Err(e)) => failed |= e.kind() != io::ErrorKind::NotConnected,
+                        None => {
+                            return Ok(if failed {
+                                "failed"
+                            } else if declined {
+                                "declined"
+                            } else {
+                                "offline"
+                            });
+                        }
+                    }
+                };
+                // Dropping pending futures closes every other invitation before
+                // any file bytes are read. No re-election after a body starts.
+                // Bound best-effort notifications to the other devices.
+                claimed.send_replace(true);
+                let _ = timeout(Duration::from_millis(100), async {
+                    while pending.next().await.is_some() {}
+                })
+                .await;
+                drop(pending);
+                auth(&mut || Ok(()))?;
+                node.check_direct(&channel, &view.account)?;
+                if !node.direct_file_endpoint(
+                    channel.peer_identity(),
+                    &view.account,
+                    channel.tcp_peer_addr()?,
+                    network,
+                ) {
                     return Ok("offline");
                 }
-                let offer = [
-                    PREFIX,
-                    &[protection.flags(checksum)],
-                    &size.to_be_bytes(),
-                    view.name.as_bytes(),
-                ]
-                .concat();
-                channel.send(&offer).await.map_err(io::Error::other)?;
-                node.direct_files.update(id, "waiting", None, false);
-                let response = timeout(DECISION + Duration::from_secs(5), channel.recv())
-                    .await?
-                    .map_err(io::Error::other)?;
-                if response == b"decline" {
-                    return Ok("declined");
-                }
-                if *node.network_changes.borrow() != network {
-                    return Ok("offline");
-                }
-                if response != protection.acceptance() {
-                    return Err(invalid());
+                if let Some(entry) = node
+                    .direct_files
+                    .0
+                    .lock()
+                    .unwrap()
+                    .entries
+                    .iter_mut()
+                    .find(|e| e.view.id == id)
+                {
+                    entry.view.device = channel.peer_identity().user_id();
                 }
                 let digest = node
                     .upload_body(&mut channel, file.into_std().await, before, &view, &auth)
@@ -419,7 +437,68 @@ impl Node {
         Ok(id)
     }
 
-    fn check_direct(&self, c: &Channel, account: &str) -> io::Result<()> {
+    async fn invite_device(
+        &self,
+        peer: &PeerRecord,
+        view: &Transfer,
+        network: u64,
+        auth: &Authority,
+        mut claimed: tokio::sync::watch::Receiver<bool>,
+    ) -> io::Result<Option<Channel>> {
+        let offline = || io::Error::from(io::ErrorKind::NotConnected);
+        let addr = peer
+            .routes
+            .iter()
+            .find(|r| {
+                peer.direct_discovery_deadline(r.addr)
+                    .is_some_and(|d| d > Instant::now())
+            })
+            .ok_or_else(offline)?
+            .addr;
+        let mut channel = tokio::select! {
+            biased;
+            _=claimed.changed()=>return Ok(None),
+            result=timeout(Duration::from_secs(8),self.privacy_dial_direct_file(addr,&peer.public,&view.account,network))=>{
+                result.map_err(|_|offline())?.map_err(|_|offline())?
+            }
+        };
+        self.check_direct(&channel, &view.account)?;
+        auth(&mut || Ok(()))?;
+        if !self.direct_file_endpoint(
+            &peer.public,
+            &view.account,
+            channel.tcp_peer_addr()?,
+            network,
+        ) {
+            return Err(offline());
+        }
+        let offer = [
+            PREFIX,
+            &[view.protection.flags(view.checksum)],
+            &view.size.to_be_bytes(),
+            view.name.as_bytes(),
+        ]
+        .concat();
+        channel.send(&offer).await.map_err(io::Error::other)?;
+        self.direct_files.update(view.id, "waiting", None, false);
+        let response = tokio::select! {
+            biased;
+            _=claimed.changed()=>{
+                let _=channel.send(TAKEN).await;
+                return Ok(None);
+            }
+            result=timeout(DECISION+Duration::from_secs(5),channel.recv())=>result?.map_err(io::Error::other)?,
+        };
+        if response == b"decline" {
+            return Ok(None);
+        }
+        if response != view.protection.acceptance() {
+            return Err(invalid());
+        }
+        Ok(Some(channel))
+    }
+
+    pub(super) fn check_direct(&self, c: &Channel, account: &str) -> io::Result<()> {
         let proof = c.peer_announcement();
         if self.runtime_work.is_closed()
             || !c.io_admitted()
@@ -442,6 +521,24 @@ impl Node {
             return;
         };
         if self.check_direct(&channel, &account).is_err() || request.len() < 10 {
+            return;
+        }
+        if let Some(raw) = request.strip_prefix(b"personal-source") {
+            let Ok(key) = raw.try_into() else {
+                return;
+            };
+            if account == self.account_id()
+                && self.offers_personal_file(
+                    crate::eventlog::event::ConversationId::new(key),
+                    channel.peer_identity(),
+                )
+            {
+                let _ = self.reply_device_label(&mut channel, &account).await;
+            }
+            return;
+        }
+        if request == b"device-label" {
+            let _ = self.reply_device_label(&mut channel, &account).await;
             return;
         }
         let Some((protection, checksum)) = Protection::parse(request[0]) else {
@@ -475,7 +572,7 @@ impl Node {
         let download = async {
             let choice = tokio::select! {
                 result=timeout(DECISION,rx)=>result?.map_err(io::Error::other)?,
-                _=channel.watch_disconnect()=>return Err(invalid()),
+                notice=channel.recv()=>return Ok(if notice.is_ok_and(|frame| frame==TAKEN){"taken"}else{"cancelled"}),
             };
             let Some((destination, auth)) = choice else {
                 channel.send(b"decline").await.map_err(io::Error::other)?;

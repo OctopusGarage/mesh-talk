@@ -1531,6 +1531,7 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
             const fileConv = `fc_${++mid}`;
             const row = msg({
               protection: a.protection as "click" | "authenticate" | undefined,
+              wall_clock: Date.now(),
               from_me: true,
               who: SELF.device,
               file: {
@@ -1583,6 +1584,7 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
               msg({
                 protection: a.protection as
                   "click" | "authenticate" | undefined,
+                wall_clock: Date.now(),
                 from_me: true,
                 who: SELF.device,
                 file: {
@@ -2157,6 +2159,25 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
           },
 
           // device linking
+          owner_device_setting: (a) => {
+            const action = a.action as {
+              kind: string;
+              value?: unknown;
+              mib?: number | null;
+            };
+            const label = action.kind === "label" || action.kind === "rename";
+            const key =
+              "device-settings-" + SELF.device + (label ? "-label" : "-limit");
+            if (action.kind === "rename" || action.kind === "setDownloadLimit")
+              localStorage.setItem(
+                key,
+                JSON.stringify(label ? action.value : action.mib),
+              );
+            return JSON.parse(
+              localStorage.getItem(key) ??
+                (label ? '{"label":"","shareLabel":false}' : "50"),
+            );
+          },
           get_device_sync_policy: () =>
             JSON.parse(
               localStorage.getItem(`mock-device-sync-policy-${SELF.device}`) ??
@@ -2935,6 +2956,7 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
           // presence
           owner_direct_file: (a) => {
             const action = a.action as { kind: string; account?: string };
+            if (action.kind === "queue") return false;
             return action.kind === "devices"
               ? peers
                   .filter(
@@ -2984,6 +3006,16 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
               id: string;
               rows: [string, number][];
             };
+            if (op.kind === "devices") {
+              const deviceKey = key + ":devices";
+              const saved = new Map<string, number>(
+                JSON.parse(localStorage.getItem(deviceKey) ?? "[]"),
+              );
+              for (const [id, at] of op.rows)
+                saved.set(id, Math.max(at, saved.get(id) ?? 0));
+              localStorage.setItem(deviceKey, JSON.stringify([...saved]));
+              return [...saved];
+            }
             const old = JSON.parse(localStorage.getItem(key) ?? "null") as
               [string, number][] | null;
             if (op.kind === "load" || (op.kind === "import" && old)) return old;

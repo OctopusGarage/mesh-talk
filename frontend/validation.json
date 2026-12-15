@@ -2,22 +2,50 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "frontend-device-settings",
+      "paths": [
+        "frontend/src/features/chat/DeviceName.tsx",
+        "frontend/src/features/chat/DeviceName.test.ts",
+        "frontend/src/lib/api/deviceSettings.ts",
+        "frontend/src/features/chat/ProfileDialog.tsx",
+        "frontend/src/features/chat/settings/FileSettings.tsx",
+        "frontend/e2e/rename-display-name.spec.ts"
+      ],
+      "frontend": [
+        "src/features/chat/DeviceName.test.ts",
+        "src/features/chat/PersonalDevices.test.ts"
+      ],
+      "capability": {
+        "summary": "Edit this device’s name and personal download limit independently.",
+        "guide": "docs/help/topics/link-devices.md#name-this-device",
+        "invariants": [
+          {
+            "name": "Device names are private by default. Editing one device leaves the account nickname and attachment settings unchanged.",
+            "reference": "docs/decisions.md#keep-device-names-independent-of-attachment-settings"
+          }
+        ]
+      }
+    },
+    {
       "id": "frontend-direct-file",
       "paths": [
+        "frontend/src/features/chat/PersonalTransfer.tsx",
+        "frontend/src/features/chat/PersonalTransfer.test.ts",
         "frontend/src/features/chat/DirectTransfer.tsx",
         "frontend/src/features/chat/useDirectDevices.ts",
         "frontend/src/features/chat/DirectTransfer.test.ts"
       ],
       "frontend": [
+        "src/features/chat/PersonalTransfer.test.ts",
         "src/features/chat/DirectTransfer.test.ts",
         "src/features/chat/ComposerAdmission.test.ts"
       ],
       "capability": {
-        "summary": "Send one live file to a private peer or certified sibling with explicit payload protection.",
+        "summary": "Send one live file to the accepting device or retrieve an existing personal card from a certified sibling.",
         "guide": "docs/attachment-transfer.md#live-direct-transfer",
         "invariants": [
           {
-            "name": "Disable direct transfer without a current device and recheck the selected device before sending. Encryption defaults on without downgrade. Optional SHA-256 defaults off. An authenticated save receipt completes the send.",
+            "name": "Disable direct transfer without a current device and recheck the selected device before sending. Encryption defaults on without downgrade. Optional SHA-256 defaults off. An authenticated save receipt completes the send. Personal downloads must match a live authorized card and its digest. Recall blocks subsequent release.",
             "reference": "docs/attachment-transfer.md#live-direct-transfer"
           }
         ]
@@ -394,6 +422,7 @@
         "frontend/src/components/ui/dialog.tsx",
         "frontend/src/components/ui/dialog.test.ts",
         "frontend/src/lib/desktopScroll.ts",
+        "frontend/src/components/ui/control-hint.tsx",
         "frontend/src/components/ui/popover.tsx",
         "frontend/src/components/ui/context-menu.tsx",
         "frontend/src/components/ui/context-menu.test.ts",
@@ -986,6 +1015,10 @@
     {
       "id": "frontend-offline-contacts",
       "paths": [
+        "frontend/src/features/chat/sidebar/useContactPreview.ts",
+        "frontend/src/features/chat/sidebar/ConversationRow.tsx",
+        "frontend/src/features/chat/sidebar/ConversationRow.test.ts",
+        "frontend/src/features/chat/sidebar/ConversationSection.tsx",
         "frontend/src/features/chat/Sidebar.tsx",
         "frontend/src/features/chat/Sidebar.test.ts",
         "frontend/src/features/chat/sidebar/conversationList.ts",
@@ -994,6 +1027,7 @@
         "frontend/src/features/chat/sidebar/useConversationNavigation.test.ts"
       ],
       "frontend": [
+        "src/features/chat/sidebar/ConversationRow.test.ts",
         "src/features/chat/Sidebar.test.ts",
         "src/features/chat/sidebar/conversationList.test.ts",
         "src/features/chat/sidebar/useConversationNavigation.test.ts"
@@ -1002,6 +1036,10 @@
         "summary": "Expand offline contacts below the visible direct messages.",
         "guide": "docs/decisions.md#show-online-contacts-first-in-the-sidebar",
         "invariants": [
+          {
+            "name": "Direct contact previews preserve draft and message privacy, never substitute presence text, and read at most one latest item per uncached visible row without opening the conversation.",
+            "reference": "docs/decisions.md#show-online-contacts-first-in-the-sidebar"
+          },
           {
             "name": "Only folded contacts contribute to the unread summary. Opening the section preserves navigation positions across virtualized lists.",
             "reference": "docs/decisions.md#show-online-contacts-first-in-the-sidebar"
@@ -1552,6 +1590,8 @@
       "id": "frontend-presence-recovery",
       "paths": [
         "frontend/src/lib/contactLastSeen.ts",
+        "frontend/src/features/chat/PersonalDevices.tsx",
+        "frontend/src/features/chat/PersonalDevices.test.ts",
         "frontend/src/store/presence.ts",
         "frontend/src/store/presence.test.ts",
         "frontend/src/lib/presence.ts",
@@ -1567,6 +1607,7 @@
       ],
       "frontend": [
         "src/store/presence.test.ts",
+        "src/features/chat/PersonalDevices.test.ts",
         "src/lib/presenceLabels.test.ts",
         "src/features/chat/connectionState.test.ts",
         "src/features/chat/memberProfileDetails.test.ts"
@@ -1575,6 +1616,10 @@
         "summary": "Age source-specific presence presentation independently of fresh device evidence.",
         "guide": "docs/network-design-reference.md#person-presence-contract",
         "invariants": [
+          {
+            "name": "Message Yourself hides offline siblings after 72 hours on the existing refresh. Live evidence restores visibility without changing the certified roster or sync policy.",
+            "reference": "docs/decisions.md#hide-inactive-devices-only-in-message-yourself"
+          },
           {
             "name": "LAN-only presence expires at fifteen seconds; cross-network Online tolerance expires at 120 seconds from the original public observation without manufacturing fresh evidence; concise quality labels are shared; routed quality clears after thirty healthy seconds while fresh LAN clears inherited routed hints immediately; adaptive tolerance alone never establishes slow connection; fresh current-device evidence carries a real local lease for group counts and clears inherited routed quality; authoritative withdrawal bypasses tolerance",
             "reference": "docs/network-design-reference.md#person-presence-contract"
@@ -3159,6 +3204,9 @@
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-argentina-1280x800.png",
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-cat-acrylic-1280x800.png",
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-light-760x620-linux.png",
+        "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-dark-760x620-linux.png",
+        "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-oled-760x620-linux.png",
+        "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-cat-acrylic-760x620-linux.png",
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-messi-1280x800.png",
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-nature-1280x800.png",
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-dark-1280x800.png",
@@ -3612,6 +3660,17 @@
     }
   ],
   "prScenarios": [
+    {
+      "id": "frontend-device-settings-acceptance",
+      "paths": [
+        "frontend/src/features/chat/settings/FileSettings.tsx",
+        "frontend/src/features/chat/DeviceName.tsx",
+        "frontend/src/features/chat/ProfileDialog.tsx",
+        "frontend/src/lib/api/deviceSettings.ts",
+        "frontend/e2e/rename-display-name.spec.ts"
+      ],
+      "browser": ["e2e/rename-display-name.spec.ts"]
+    },
     {
       "id": "frontend-chat-layout-acceptance",
       "paths": [

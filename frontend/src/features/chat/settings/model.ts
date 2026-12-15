@@ -69,6 +69,7 @@ export const SETTINGS_CONTROLS: Record<
   },
   files: {
     "setting-attachment-receive": "files.globalReceiveMode",
+    "setting-personal-download-limit": "deviceSettings.limit",
     "setting-download-folder": "settings.downloadFolder",
   },
   history: {

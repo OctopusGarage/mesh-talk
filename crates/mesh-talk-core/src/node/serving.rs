@@ -1051,6 +1051,12 @@ impl Node {
             .await;
             return;
         }
+        if let Some(request) = first.strip_prefix(super::account_sync::personal_pull::PREFIX) {
+            if !is_relay {
+                let _ = Box::pin(self.serve_personal_pull(channel, request)).await;
+            }
+            return;
+        }
         if let Some(request) = first.strip_prefix(super::direct_file::PREFIX) {
             if !is_relay {
                 Box::pin(self.receive_direct_file(channel, request)).await;

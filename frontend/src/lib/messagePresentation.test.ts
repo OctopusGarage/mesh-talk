@@ -111,3 +111,12 @@ it.each([
     messageSummary({ file: { ...video, name: "photo.jpg", media: false } }, t),
   ).toBe("photo.jpg");
 });
+
+it("summarizes calls even when they have no text", () => {
+  expect(messageSummary({ text: "", call: { video: true } }, t)).toBe(
+    "call.video",
+  );
+  expect(messageSummary({ text: "", call: { video: false } }, t)).toBe(
+    "call.voice",
+  );
+});

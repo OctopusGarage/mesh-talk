@@ -27,15 +27,3 @@ export const featureStages = {
 >;
 export type EarlyFeature = keyof typeof featureStages;
 export const earlyFeatures = Object.keys(featureStages) as EarlyFeature[];
-
-export function stageDescription(
-  feature: EarlyFeature,
-  t: (key: string) => string,
-) {
-  const { stage } = featureStages[feature];
-  const label = t("earlyAccess." + stage);
-  return {
-    "aria-description": label,
-    title: label + " · " + t("earlyAccess." + stage + "Hint"),
-  };
-}

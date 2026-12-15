@@ -7,6 +7,13 @@ interface Device {
   name: string;
 }
 type Action =
+  | { kind: "queue"; file: string; wanted: boolean | null }
+  | { kind: "label"; account: string; device: string; file?: string }
+  | {
+      kind: "download";
+      file: string;
+      protection: "encrypted" | "plaintext" | null;
+    }
   | { kind: "devices"; account: string }
   | { kind: "list" }
   | {

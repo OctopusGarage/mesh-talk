@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { ArrowDownLeft, ArrowUpRight, X } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, Lock, Zap, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   type useDirectDevices,
@@ -29,11 +29,89 @@ interface Transfer {
     | "connecting"
     | "waiting"
     | "transferring"
+    | "taken"
     | "declined"
     | "cancelled"
     | "sent"
     | "saved"
     | "failed";
+}
+export function TransferPresets({
+  encrypted,
+  change,
+  live = false,
+  checksum = false,
+  disabled = false,
+}: {
+  encrypted: boolean;
+  change: (value: boolean) => void;
+  live?: boolean;
+  checksum?: boolean;
+  disabled?: boolean;
+}) {
+  const { t } = useTranslation();
+  const group = useId();
+  return (
+    <fieldset disabled={disabled} className={live ? "" : "border-b px-3 py-1"}>
+      <legend className="sr-only">{t("composer.transferMode")}</legend>
+      {[true, false].map((secure) => {
+        const Icon = secure ? Lock : Zap;
+        return (
+          <label
+            key={String(secure)}
+            className="flex cursor-pointer items-start gap-3 rounded-md py-2 text-[13px] hover:bg-accent/50"
+          >
+            <Icon
+              aria-hidden="true"
+              className="mt-0.5 size-4 shrink-0 text-signal"
+            />
+            <span className="min-w-0 flex-1 font-medium">
+              {t(
+                secure
+                  ? "files.encryptedMode"
+                  : live && !checksum
+                    ? "direct.fastest"
+                    : "files.plaintextMode",
+              )}
+              <span
+                className="mt-0.5 block text-xs font-normal text-muted-foreground"
+                title={
+                  !secure && !live ? t("composer.plainSpeedDetail") : undefined
+                }
+              >
+                {t(
+                  secure
+                    ? "composer.recommendedMode"
+                    : live && !checksum
+                      ? "direct.fastHint"
+                      : "composer.plainSpeed",
+                )}
+              </span>
+            </span>
+            <input
+              type="radio"
+              name={group}
+              checked={secure === encrypted}
+              onChange={() => change(secure)}
+              data-testid={
+                secure ? "composer-mode-encrypted" : "composer-mode-plain"
+              }
+              className="mt-1 size-3.5 shrink-0 accent-signal focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            />
+          </label>
+        );
+      })}
+      {!encrypted && (
+        <p
+          role="alert"
+          className="pb-2 text-xs text-amber-800 dark:text-amber-300"
+        >
+          {t(live ? "direct.plainWarning" : "composer.plainHint")}{" "}
+          {live && !checksum && t("direct.unchecked")}
+        </p>
+      )}
+    </fieldset>
+  );
 }
 export function DirectSend({
   owner,
@@ -50,10 +128,33 @@ export function DirectSend({
 }) {
   const { t } = useTranslation();
   const { devices, refresh } = routes;
-  const [device, select] = useState(devices?.length === 1 ? devices[0].id : "");
+  const [labels, setLabels] = useState<Record<string, string>>({});
+  useEffect(() => {
+    if (!devices || devices.length < 2) return;
+    let active = true;
+    for (const d of devices.slice(0, 8)) {
+      void directFileCommand<string>(owner, {
+        kind: "label",
+        account,
+        device: d.id,
+      })
+        .then((label) => {
+          if (active && typeof label === "string")
+            setLabels((prev) => ({ ...prev, [d.id]: label }));
+        })
+        .catch(() => {});
+    }
+    return () => {
+      active = false;
+    };
+  }, [devices, owner, account]);
+  const [device, select] = useState(
+    devices?.length === 1 ? devices[0].id : "*",
+  );
   const unavailable =
     !!devices &&
-    (!devices.length || (!!device && !devices.some((d) => d.id === device)));
+    (!devices.length ||
+      (device !== "*" && !devices.some((d) => d.id === device)));
   const [encrypted, encrypt] = useState(true);
   const [checksum, verify] = useState(false);
   const [error, fail] = useState(false);
@@ -68,7 +169,12 @@ export function DirectSend({
   async function currentDevice() {
     const rows = await directDevices(owner, account);
     if (!mounted.current) return false;
-    if (rows.some((row) => row.id === device)) return true;
+    if (
+      device === "*"
+        ? rows.length > 0 && rows.length <= 8
+        : rows.some((row) => row.id === device)
+    )
+      return true;
     refresh();
     fail(true);
     return false;
@@ -111,7 +217,7 @@ export function DirectSend({
           <Button
             variant="outline"
             onClick={() => {
-              select("");
+              select("*");
               fail(false);
               refresh();
             }}
@@ -121,61 +227,62 @@ export function DirectSend({
         </div>
       ) : (
         <>
-          <fieldset className="max-h-36 overflow-y-auto" disabled={busy}>
-            <legend className="mb-1 text-xs font-medium text-muted-foreground">
+          <TransferPresets
+            encrypted={encrypted}
+            change={encrypt}
+            live
+            checksum={checksum}
+            disabled={busy}
+          />
+          {devices.length > 1 && (
+            <label className="block text-xs text-muted-foreground">
               {t("direct.device")}
-            </legend>
-            {devices.map((d) => (
-              <label
-                key={d.id}
-                className="flex cursor-pointer items-center gap-3 rounded-md py-2 text-sm hover:bg-accent/50"
+              <select
+                className="mt-1 w-full rounded-md border bg-popover p-2 text-sm text-foreground"
+                value={device}
+                disabled={busy}
+                onChange={(e) => select(e.currentTarget.value)}
               >
-                <input
-                  type="radio"
-                  className="shrink-0 accent-signal focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                  name="direct-device"
-                  checked={device === d.id}
-                  onChange={() => select(d.id)}
-                />
-                <span className="min-w-0 truncate">
-                  <bdi>{d.name}</bdi> ·{" "}
-                  <span className="font-mono text-xs text-muted-foreground">
-                    {d.id.slice(0, 10)}
-                  </span>
+                <option value="*" disabled={devices.length > 8}>
+                  {t("direct.auto")}
+                </option>
+                {devices.map((d, i) => (
+                  <option key={d.id} value={d.id} title={d.id}>
+                    {labels[d.id] ?? d.name}
+                    {devices.some(
+                      (other) =>
+                        other.id !== d.id &&
+                        (labels[other.id] ?? other.name) ===
+                          (labels[d.id] ?? d.name),
+                    )
+                      ? " · " + (i + 1)
+                      : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <details className="text-xs text-muted-foreground">
+            <summary className="cursor-pointer">
+              {t("direct.advanced")}
+              {checksum ? " · SHA-256" : ""}
+            </summary>
+            <label className="mt-2 flex cursor-pointer items-start gap-2">
+              <input
+                type="checkbox"
+                className="mt-0.5 accent-signal"
+                disabled={busy}
+                checked={checksum}
+                onChange={(e) => verify(e.currentTarget.checked)}
+              />
+              <span>
+                {t("direct.wholeFile")}
+                <span className="mt-1 block">
+                  {t("direct.verifyHint")} · SHA-256
                 </span>
-              </label>
-            ))}
-          </fieldset>
-          <label className="flex cursor-pointer items-center justify-between gap-3 text-[13px]">
-            <input
-              type="checkbox"
-              className="order-last shrink-0 accent-signal focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-              disabled={busy}
-              checked={encrypted}
-              onChange={(e) => encrypt(e.currentTarget.checked)}
-            />
-            {t("files.encryptedMode")}
-          </label>
-          {!encrypted && (
-            <p role="alert" className="text-xs text-destructive">
-              {t("direct.plainWarning")}
-            </p>
-          )}
-          <label className="flex cursor-pointer items-center justify-between gap-3 text-[13px]">
-            <input
-              type="checkbox"
-              disabled={busy}
-              className="order-last shrink-0 accent-signal focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-              checked={checksum}
-              onChange={(e) => verify(e.currentTarget.checked)}
-            />
-            {t("direct.check")}
-          </label>
-          {!encrypted && !checksum && (
-            <p className="text-xs text-muted-foreground">
-              {t("direct.unchecked")}
-            </p>
-          )}
+              </span>
+            </label>
+          </details>
           {error && (
             <p role="alert" className="text-sm text-destructive">
               {t("direct.failed")}
@@ -184,7 +291,7 @@ export function DirectSend({
           <Button
             className="w-full"
             data-testid="direct-pick"
-            disabled={!device || busy}
+            disabled={(device === "*" && devices.length > 8) || busy}
             onClick={() => void choose()}
           >
             {t("direct.pick")}
@@ -332,7 +439,8 @@ export function DirectTransfers({ owner }: { owner: string }) {
               className="truncate text-xs text-muted-foreground"
               title={row.account}
             >
-              <bdi>{row.peer}</bdi> · {row.device.slice(0, 10)}
+              <bdi>{row.peer}</bdi> ·{" "}
+              {row.device === "*" ? t("direct.auto") : row.device.slice(0, 10)}
             </p>
             <p className="text-xs">
               {t(

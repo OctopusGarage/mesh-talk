@@ -57,6 +57,7 @@
       "id": "core-direct-file",
       "paths": [
         "crates/mesh-talk-core/src/node/serving.rs",
+        "crates/mesh-talk-core/src/node/account_sync/personal_pull.rs",
         "crates/mesh-talk-core/src/node/direct_file.rs",
         "crates/mesh-talk-core/src/node/direct_file/"
       ],
@@ -64,6 +65,9 @@
         {
           "package": "mesh-talk-core",
           "filters": [
+            "personal_pull_verifies_both_transports_and_refuses_recalled_cards",
+            "sender_can_recall_pending_ordinary_attachment",
+            "ordinary_group_file_recall_retires_the_manifest",
             "node::direct_file::"
           ]
         }
@@ -72,11 +76,11 @@
         "desktop-direct-file"
       ],
       "capability": {
-        "summary": "Send one live file to a private peer or certified sibling with explicit payload protection.",
+        "summary": "Send one live file to the accepting device or retrieve an existing personal card from a certified sibling.",
         "guide": "docs/attachment-transfer.md#live-direct-transfer",
         "invariants": [
           {
-            "name": "Only fresh direct routes qualify, including after admission waits. Only explicit consent permits a body. Encryption defaults on without downgrade. Optional SHA-256 defaults off. An authenticated save receipt completes the send.",
+            "name": "Only fresh direct routes qualify, including after admission waits. Only explicit consent permits a body. Encryption defaults on without downgrade. Optional SHA-256 defaults off. An authenticated save receipt completes the send. Personal downloads must match a live authorized card and its digest. Recall blocks subsequent release.",
             "reference": "docs/attachment-transfer.md#live-direct-transfer"
           }
         ]

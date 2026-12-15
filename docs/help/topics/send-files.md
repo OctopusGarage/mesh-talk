@@ -5,7 +5,7 @@ Attach a file in a conversation and control whether incoming transfers require a
 ## Send a file
 
 1. Open the intended direct conversation or channel. Expand the composer tools and choose the paperclip.
-2. Keep **Standard transfer** selected where shown. Leave **Encrypted transfer** checked for private material. Clearing it allows network observers and post offices to read parts of the payload, which can include names inside a folder. Standard transfers to yourself always use encryption.
+2. Keep **Standard transfer** selected where shown. Select **Encrypted transfer** for private material. Choosing **Unencrypted transfer** allows network observers and post offices to read parts of the payload, which can include names inside a folder. Standard transfers to yourself always use encryption.
 3. Choose **Attach a file** or **Attach a folder**. Confirming the system picker starts the transfer. The next picker defaults to encryption, even if you cancelled. Retrying the same attachment keeps its original mode.
 
 Turning off encryption can speed up standard transfers of public files.
@@ -65,19 +65,17 @@ its most recent signed receipt.
 
 ## Send directly to one device
 
-In a private chat or **Message Yourself**, choose the paperclip and select
-**Direct transfer**. If it is unavailable, check the connection or choose
+In a private chat choose the paperclip and select **Direct transfer**. In **Message Yourself**, use **Send to my device now** for a one-time transfer. If it is unavailable, check the connection or choose
 **Standard transfer**. Groups only support standard transfers.
 
-Check the receiving device in the same menu. If several are available, select
-one. Optionally turn on **Verify file integrity with SHA-256**. This checkbox
+One available device needs no selection. With several devices, the first to accept receives the file. You can also select a specific device. Choose **Speed first** only for public files on trusted networks. Under **Advanced options**, you can turn on **Verify file integrity with SHA-256**. This checkbox
 starts off each time. Select **Choose a file to send…** and pick one file. The
 recipient has two minutes to select **Save as** and choose a new filename.
 Both devices need a compatible version and a direct connection.
 
 Encryption starts on for each send. If the other device does not support
 encrypted direct transfers, update it or send an ordinary encrypted attachment.
-Turning off encryption lets anyone on the network path read the file. Without
+Choosing plaintext lets anyone on the network path read the file. Without
 SHA-256, changes to plaintext may go undetected. A direct connection can use
 a routed LAN or VPN. Sending to yourself requires another linked device and
 approval there.
@@ -130,6 +128,15 @@ own custody quota. Use a reachable compatible peer for files beyond that quota.
 Open an ordinary chat image and choose **Recognize QR code** from its image actions. Review the decoded text. A recognized web address offers a separate action to open it; scanning the image alone does not visit the address.
 
 ## Keep files across your devices
+
+In **Your devices**, enable attachment sync on both devices to share content.
+In **Settings → Files & downloads**, choose the size limit
+for automatic downloads on this device. **Never** keeps cards available for
+manual download. Expand **Download to this device** on a missing file to
+choose a method, or schedule an encrypted download when the source returns.
+Both direct modes verify the saved file against the original card. Plaintext
+exposes the contents on the network. A direct connection alone does not prove
+that the other device still has this file.
 
 Open **Message Yourself** to keep a file for yourself, even before another device is linked. In **Your devices**, choose whether linked devices synchronize history, file cards and attachment contents. Contents require an eligible trusted device that still retains them and is reachable. Synchronizing a card alone does not copy the file bytes.
 

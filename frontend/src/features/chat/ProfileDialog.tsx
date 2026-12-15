@@ -1,3 +1,4 @@
+import { DeviceName } from "./DeviceName";
 import { AccountProfilePanel } from "./AccountProfilePanel";
 import { useEffect, useState } from "react";
 import { Check, Loader2, Pencil, X } from "lucide-react";
@@ -22,7 +23,7 @@ import { useChat } from "@/store/chat";
  * the sidebar (the WeChat/Telegram pattern: tap yourself → a profile where you change your
  * photo and name). Avatar editing reuses {@link AvatarEditMenu}; the name is edited inline
  * via `useAuth.rename`. The login username and account id are shown read-only — they're the
- * stable identity, only the display name (nickname) and photo are editable.
+ * stable identity. The device name is scoped to this installation.
  */
 export function ProfileDialog({
   open,
@@ -215,6 +216,13 @@ export function ProfileDialog({
             </p>
           </dl>
         </div>
+        {open && user && myId && (
+          <DeviceName
+            key={user.id + ":" + myId}
+            owner={user.id}
+            device={myId}
+          />
+        )}
         {open && myAccountId && (
           <AccountProfilePanel
             key={`${user?.id}:${myAccountId}`}

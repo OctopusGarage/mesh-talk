@@ -653,7 +653,7 @@
       "min_score": 0.85,
       "scenario": "Review the desktop flow to change general behavior and early access.",
       "rubric": [
-        "Distinguish feature maturity from enabled state and explain unavailable options."
+        "Keep stage icons distinct from enabled state. Reveal localized explanations on hover or focus without wrapping names at minimum sidebar width. Preserve sharing and backup guidance."
       ],
       "context_files": [
         "frontend/src/features/chat/FeatureStage.tsx",
@@ -869,6 +869,7 @@
         "Keep focus and pressed states visible without moving wide rows. Preserve reduced motion and touch targets."
       ],
       "context_files": [
+        "frontend/src/components/ui/control-hint.tsx",
         "frontend/src/components/ui/input.tsx",
         "frontend/src/components/ui/label.tsx",
         "frontend/src/components/ui/switch.tsx",
@@ -879,18 +880,47 @@
     },
     {
       "id": "MT-UX-063",
-      "name": "Send and receive a live file",
-      "subject_file": "frontend/src/features/chat/DirectTransfer.tsx",
+      "name": "Name this device and control who sees it",
+      "subject_file": "frontend/src/features/chat/DeviceName.tsx",
       "min_score": 0.85,
-      "scenario": "Select a directly reachable device, review transfer protection, then accept, decline or cancel a live file offer.",
+      "scenario": "Rename the current device, cancel a second edit, then retry a failed save and reopen the profile.",
       "rubric": [
-        "Keep the target and encryption choice clear when a route disappears or a picker returns.",
-        "Require explicit acceptance and distinguish progress, failure and confirmed completion."
+        "Distinguish the device name from the account nickname and make the sharing audience clear before saving.",
+        "Preserve the draft after failure and show only the saved name after cancellation."
       ],
       "context_files": [
-        "frontend/src/features/chat/useDirectDevices.ts",
+        "frontend/src/features/chat/PersonalDevices.tsx",
+        "frontend/src/features/chat/DeviceName.test.ts"
+      ]
+    },
+    {
+      "id": "MT-UX-064",
+      "name": "Send a file to a selected device",
+      "subject_file": "frontend/src/features/chat/DirectTransfer.tsx",
+      "min_score": 0.85,
+      "scenario": "Choose a direct transfer, select a device and open the picker. Disconnect the selected device, then repeat with a reachable recipient who accepts or declines.",
+      "rubric": [
+        "Make encryption the default and explain plaintext exposure before sending. Never silently switch recipients.",
+        "Require a destination before accepting and distinguish progress, refusal, failure and completion."
+      ],
+      "context_files": [
         "frontend/src/features/chat/Composer.tsx",
         "frontend/src/features/chat/DirectTransfer.test.ts"
+      ]
+    },
+    {
+      "id": "MT-UX-065",
+      "name": "Download a personal file from another device",
+      "subject_file": "frontend/src/features/chat/PersonalTransfer.tsx",
+      "min_score": 0.85,
+      "scenario": "Open a personal file card while its source is offline, then reconnect and review the download choices.",
+      "rubric": [
+        "Keep the card available and distinguish a queued download from a saved file.",
+        "Queue only encrypted transfers offline. Clear a temporary plaintext choice on dismissal and update the selected card after completion."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/MessageBubble.tsx",
+        "frontend/src/features/chat/PersonalTransfer.test.ts"
       ]
     }
   ]

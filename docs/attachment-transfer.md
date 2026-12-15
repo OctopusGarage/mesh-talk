@@ -17,7 +17,29 @@ The desktop selects a fresh route for its certified account and opens a
 dedicated Noise session pinned to that device. Both endpoints enforce personal
 privacy and account admission. A supporting receiver must approve a destination
 before the first byte. An unsupported or unreachable peer ends this attempt.
-No ordinary attachment, account fan-out, office grant or automatic retry is created.
+An automatic private invitation races up to eight eligible devices. Explicit
+selection stays pinned. A decline only withdraws that device. The first valid
+acceptance closes the other invitations before body I/O. No ordinary attachment,
+office grant or automatic retry is created. Already saved external copies cannot
+be recalled.
+
+A personal card uses the existing encrypted history and attachment store.
+The dedicated personal pull request names a file conversation and protection
+mode. Only a certified sibling with attachment sharing enabled can serve an
+eligible self-conversation row. Revalidate that row during streaming and at
+completion. The receiver verifies its own manifest digest, then uses the
+ordinary guarded account attachment commit. A stale card cannot restore a
+recalled file. A verified export on the source and staging on the receiver
+require temporary space. The direct path never falls back to a relay.
+
+The device sync policy owner persists transfer preferences in a separate
+encrypted record beside the account policy. Newly initialized policies start
+with a 50 MiB automatic personal download limit. Existing policies retain
+unlimited size. Neither enables attachment sharing. Explicit queued requests
+override the size threshold for up to 128 files and use the existing encrypted
+sync scheduler. Successful publication clears the request. Private device labels
+use the certified account document. A direct label request can disclose the
+custom name to an authorized contact only with separate opt-in.
 
 The open picker checks the backend device list again on roster changes and
 around file selection. Disable direct transfer when there is no eligible device.

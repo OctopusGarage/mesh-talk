@@ -43,6 +43,7 @@ export function ConversationSection({
       temporary={row.temporary}
       channel={row.channel}
       personal={row.personal}
+      neverChatted={row.neverChatted}
       pinned={row.pinned}
       navIndex={virtual ? index : undefined}
       listPosition={firstPosition + index}
