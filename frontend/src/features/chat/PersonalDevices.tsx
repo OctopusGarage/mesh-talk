@@ -12,7 +12,12 @@ import {
 import { chat, type DeviceSyncStatus } from "@/lib/api/chat";
 import { useAuth } from "@/store/auth";
 import { useChat } from "@/store/chat";
-import { usePresenceFor } from "@/store/presence";
+import { DEVICE_OFFLINE_SECONDS } from "@/lib/contactLastSeen";
+import {
+  ensureDeviceHistory,
+  usePresence,
+  usePresenceFor,
+} from "@/store/presence";
 import { LinkDeviceDialog } from "./LinkDeviceDialog";
 import { useSerialPoll } from "./useSerialPoll";
 import {
@@ -50,6 +55,11 @@ function AccountDevices({
   const { t } = useTranslation();
   const peers = useChat((s) => s.peers);
   const presence = usePresenceFor(accountId);
+  const history = usePresence((s) => s.deviceHistory);
+  const seen =
+    history?.owner === owner && history.account === accountId
+      ? history.entries
+      : undefined;
   const [statuses, setStatuses] = useState<DeviceSyncStatus[] | null>(null);
   const [hostnames, setHostnames] = useState<Record<string, string>>({});
   useSerialPoll(
@@ -67,6 +77,11 @@ function AccountDevices({
     5_000,
     () => chat.getDeviceSyncStatus(owner),
     (next) => {
+      ensureDeviceHistory(
+        owner,
+        accountId,
+        next.map((s) => s.device_id).filter((id) => id !== deviceId),
+      );
       setStatuses(next);
       setFailed(false);
     },
@@ -81,8 +96,14 @@ function AccountDevices({
       ?.filter((device) => device.evidence.some((e) => e.expires_in_secs > 0))
       .map((device) => device.user_id),
   );
-  const siblings = (statuses ?? [])
-    .filter((s) => s.device_id !== deviceId)
+  // Reevaluate on the existing inventory refresh, including after wake.
+  const cutoff = Math.floor(Date.now() / 1000) - DEVICE_OFFLINE_SECONDS;
+  const linked = (statuses ?? []).filter((s) => s.device_id !== deviceId);
+  const siblings = linked
+    .filter(
+      ({ device_id: id }) =>
+        online.has(id) || (seen?.get(id) ?? Infinity) > cutoff,
+    )
     .sort(
       (a, b) =>
         Number(online.has(b.device_id)) - Number(online.has(a.device_id)) ||
@@ -174,7 +195,7 @@ function AccountDevices({
           <p role="status" className="mt-3 text-xs text-muted-foreground">
             {t("personal.devicesLoading")}
           </p>
-        ) : siblings.length === 0 ? (
+        ) : linked.length === 0 ? (
           <p className="mt-3 text-xs text-muted-foreground">
             {t("personal.noOtherDevices")}
           </p>

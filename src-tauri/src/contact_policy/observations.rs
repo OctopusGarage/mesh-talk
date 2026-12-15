@@ -20,6 +20,7 @@ pub(crate) enum Operation {
     Import { rows: Rows },
     Observe { rows: Rows },
     Forget { id: String },
+    Devices { rows: Rows },
 }
 
 fn validate(rows: &Rows, account: &str) -> Result<(), CommandError> {
@@ -59,6 +60,25 @@ fn merge(mut old: Rows, observed: Rows) -> Rows {
     old
 }
 
+// Keep the baseline for hidden siblings, or every refresh would resurrect them.
+// Roster membership bounds this local display history and remains authoritative.
+fn device_rows(
+    old: Rows,
+    observed: Rows,
+    siblings: impl Iterator<Item = String>,
+    now: u64,
+) -> Rows {
+    let history: std::collections::HashMap<_, _> = merge(old, observed).into_iter().collect();
+    let mut rows: Rows = siblings
+        .map(|id| {
+            let at = history.get(&id).copied().unwrap_or(now).min(now);
+            (id, at)
+        })
+        .collect();
+    rows.sort_unstable();
+    rows
+}
+
 fn project(
     original: &Option<Rows>,
     account: &str,
@@ -66,6 +86,7 @@ fn project(
     visible: impl Fn(&(String, u64)) -> bool,
 ) -> Result<(Option<Rows>, bool), CommandError> {
     let (mut rows, return_rows) = match operation {
+        Operation::Devices { .. } => unreachable!("separate device history"),
         Operation::Load => (original.clone(), true),
         Operation::Import { rows } if original.is_none() => {
             validate(&rows, account)?;
@@ -140,10 +161,15 @@ pub(super) async fn access_admitted(
             "Invalid observation account".into(),
         ));
     }
+    let prefix = if matches!(operation, Operation::Devices { .. }) {
+        "device-last-seen"
+    } else {
+        "last-seen"
+    };
     let path = config_store::account_path(
         &crate::data_dir(),
         &owner,
-        &format!("last-seen-{account}.json"),
+        &format!("{prefix}-{account}.json"),
     )
     .ok_or_else(|| CommandError::InvalidInput("Invalid local owner".into()))?;
     tokio::task::spawn_blocking(move || {
@@ -168,10 +194,26 @@ pub(super) async fn access_admitted(
                 .conversation_personal_state(&DocumentConversation::Account(id.clone()))
                 .hidden
         };
-        let (rows, return_rows) = project(&original, &account, operation, visible)?;
+        let (rows, return_rows) = if let Operation::Devices { rows } = operation {
+            validate(&rows, &account)?;
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_err(|e| CommandError::Internal(e.to_string()))?
+                .as_secs();
+            let siblings = handle
+                .linked_devices()
+                .into_iter()
+                .map(|device| device.public.user_id())
+                .filter(|id| id != rt.user_id());
+            let next = device_rows(original.clone().unwrap_or_default(), rows, siblings, now);
+            (Some(next), true)
+        } else {
+            project(&original, &account, operation, visible)?
+        };
         let write = rows
             .as_ref()
             .filter(|next| original.as_ref() != Some(next))
+            .filter(|next| original.is_some() || !next.is_empty() || prefix == "last-seen")
             .map(|next| config_store::prepare_account_write(&path, next))
             .transpose()?;
         admission.checked_at_lock_revision(rt, revision, || {
@@ -188,6 +230,19 @@ pub(super) async fn access_admitted(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn device_history_seeds_once_and_only_advances_for_observed_siblings() {
+        let siblings = || ["b", "a"].into_iter().map(String::from);
+        let first = device_rows(vec![], vec![], siblings(), 10);
+        let later = device_rows(first.clone(), vec![], siblings(), 300_000);
+        assert_eq!(first, later);
+        let live = vec![("a".into(), 2), ("b".into(), 299_999), ("other".into(), 99)];
+        assert_eq!(
+            device_rows(later, live, siblings(), 300_000),
+            vec![("a".into(), 10), ("b".into(), 299_999)]
+        );
+    }
 
     #[test]
     fn import_load_observe_and_forget_preserve_visibility_and_initialization() {

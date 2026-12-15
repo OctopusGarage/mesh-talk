@@ -1852,7 +1852,7 @@
     "fileCardSaved": "Ficha del archivo guardada en este dispositivo",
     "devices": "Dispositivos",
     "onlineCount": "{{count}} en línea",
-    "devicesDescription": "Dispositivos vinculados a esta cuenta, incluidos los que están desconectados.",
+    "devicesDescription": "Tras 3 días sin conexión, los dispositivos se ocultan y siguen vinculados.",
     "thisDevice": "Este dispositivo",
     "linkedDevice": "Dispositivo vinculado",
     "noOtherDevices": "Todavía no hay otros dispositivos vinculados",

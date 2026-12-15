@@ -1,4 +1,4 @@
-import { openContactLastSeen } from "@/lib/contactLastSeen";
+import { openContactLastSeen, openDeviceLastSeen } from "@/lib/contactLastSeen";
 import { createRosterObservation } from "@/lib/rosterObservation";
 import i18n, { i18nReady, prepareAccountLanguage } from "@/lib/i18n";
 import type { PresenceMap } from "@/lib/types";
@@ -1666,4 +1666,105 @@ it("publishes the first second past ten minutes during IPC silence without anoth
   } finally {
     stop();
   }
+});
+
+it("persists returning siblings outside the device panel without renewing offline or self rows", async () => {
+  const account = "a".repeat(32),
+    sibling = "b".repeat(32),
+    self = "c".repeat(32),
+    offline = "d".repeat(32);
+  const now = Math.floor(Date.now() / 1000);
+  const saved = new Map([
+    [sibling, now - 300000],
+    [offline, now - 300000],
+  ]);
+  const writes: [string, number][][] = [];
+  observations.mockReset().mockImplementation(async ({ operation }) => {
+    if (operation.kind !== "devices") return [];
+    if (operation.rows.length) writes.push(operation.rows);
+    for (const [id, at] of operation.rows) saved.set(id, at);
+    return [...saved];
+  });
+  getPresence
+    .mockResolvedValueOnce({
+      [account]: {
+        online: true,
+        last_seen_secs: 0,
+        devices: [
+          {
+            user_id: self,
+            evidence: [
+              { source: "self", last_seen_secs: 0, expires_in_secs: 15 },
+            ],
+          },
+          {
+            user_id: sibling,
+            evidence: [
+              {
+                source: "authenticated",
+                last_seen_secs: 3,
+                expires_in_secs: 12,
+              },
+            ],
+          },
+          {
+            user_id: offline,
+            evidence: [
+              { source: "local", last_seen_secs: 30, expires_in_secs: 0 },
+            ],
+          },
+        ],
+      },
+    })
+    .mockResolvedValue({});
+  const scope = { account, contacts: () => [] };
+  let stop = usePresence.getState().start(scope);
+  try {
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(writes).toEqual([[[sibling, now - 3]]]);
+    stop();
+    expect(usePresence.getState().deviceHistory).toBeUndefined();
+    stop = usePresence.getState().start(scope);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(usePresence.getState().deviceHistory?.entries).toEqual(
+      new Map([
+        [sibling, now - 3],
+        [offline, now - 300000],
+      ]),
+    );
+    expect(writes).toHaveLength(1);
+  } finally {
+    stop();
+  }
+});
+
+it("retries unavailable device history on existing refreshes and retires stale replies", async () => {
+  const publish = vi.fn();
+  let current = true;
+  const history = openDeviceLastSeen(
+    "alice",
+    "a".repeat(32),
+    () => current,
+    publish,
+  );
+  observations
+    .mockReset()
+    .mockRejectedValueOnce(new Error("unavailable"))
+    .mockResolvedValueOnce([["b".repeat(32), 10]]);
+  history.checkpoint(100);
+  await vi.advanceTimersByTimeAsync(0);
+  history.observe([], 159, 0);
+  expect(publish).not.toHaveBeenCalled();
+  expect(observations).toHaveBeenCalledTimes(1);
+  history.observe([], 160, 0);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(publish).toHaveBeenCalledWith(new Map([["b".repeat(32), 10]]));
+  observations.mockImplementationOnce(async () => {
+    current = false;
+    return [];
+  });
+  history.ensureRoster(["c".repeat(32)]);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(observations).toHaveBeenCalledTimes(3);
+  expect(publish).toHaveBeenCalledTimes(1);
 });

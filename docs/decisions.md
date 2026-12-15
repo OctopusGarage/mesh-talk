@@ -3,6 +3,14 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Hide inactive devices only in Message Yourself
+
+The [device list](help/topics/link-devices.md) uses the existing inventory refresh
+and a local account's native observation history. Keep one timestamp per certified
+sibling, including hidden siblings, so restart cannot reset the 72-hour window.
+Only live device evidence advances it. Certificate membership, synchronization
+and access remain independent of this display rule.
+
 ## Keep find and navigation inside the active desktop surface
 
 Use the [desktop interaction rules](../frontend/DESIGN.md) for shared dialogs.

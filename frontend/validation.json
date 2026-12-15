@@ -1531,6 +1531,8 @@
       "id": "frontend-presence-recovery",
       "paths": [
         "frontend/src/lib/contactLastSeen.ts",
+        "frontend/src/features/chat/PersonalDevices.tsx",
+        "frontend/src/features/chat/PersonalDevices.test.ts",
         "frontend/src/store/presence.ts",
         "frontend/src/store/presence.test.ts",
         "frontend/src/lib/presence.ts",
@@ -1546,6 +1548,7 @@
       ],
       "frontend": [
         "src/store/presence.test.ts",
+        "src/features/chat/PersonalDevices.test.ts",
         "src/lib/presenceLabels.test.ts",
         "src/features/chat/connectionState.test.ts",
         "src/features/chat/memberProfileDetails.test.ts"
@@ -1554,6 +1557,10 @@
         "summary": "Age source-specific presence presentation independently of fresh device evidence.",
         "guide": "docs/network-design-reference.md#person-presence-contract",
         "invariants": [
+          {
+            "name": "Message Yourself hides offline siblings after 72 hours on the existing refresh. Live evidence restores visibility without changing the certified roster or sync policy.",
+            "reference": "docs/decisions.md#hide-inactive-devices-only-in-message-yourself"
+          },
           {
             "name": "LAN-only presence expires at fifteen seconds; cross-network Online tolerance expires at 120 seconds from the original public observation without manufacturing fresh evidence; concise quality labels are shared; routed quality clears after thirty healthy seconds while fresh LAN clears inherited routed hints immediately; adaptive tolerance alone never establishes slow connection; fresh current-device evidence carries a real local lease for group counts and clears inherited routed quality; authoritative withdrawal bypasses tolerance",
             "reference": "docs/network-design-reference.md#person-presence-contract"

@@ -1852,7 +1852,7 @@
     "fileCardSaved": "ファイル情報をこのデバイスに保存済み",
     "devices": "デバイス",
     "onlineCount": "{{count}} 台がオンライン",
-    "devicesDescription": "このアカウントにリンクされたデバイス。現在オフラインのものも含みます。",
+    "devicesDescription": "オフラインのまま 3 日経つと非表示になります。リンクは維持されます。",
     "thisDevice": "このデバイス",
     "linkedDevice": "リンク済みデバイス",
     "noOtherDevices": "他のリンク済みデバイスはまだありません",

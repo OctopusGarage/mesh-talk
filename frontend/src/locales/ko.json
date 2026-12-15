@@ -1852,7 +1852,7 @@
     "fileCardSaved": "이 기기에 파일 카드 저장됨",
     "devices": "기기",
     "onlineCount": "온라인 {{count}}대",
-    "devicesDescription": "현재 오프라인인 기기를 포함하여 이 계정에 연결된 기기입니다.",
+    "devicesDescription": "오프라인 상태가 3일 지나면 목록에서 숨겨지며 연결은 유지됩니다.",
     "thisDevice": "이 기기",
     "linkedDevice": "연결된 기기",
     "noOtherDevices": "아직 다른 연결된 기기가 없습니다",

@@ -1852,7 +1852,7 @@
     "fileCardSaved": "檔案資訊已儲存在此裝置上",
     "devices": "裝置",
     "onlineCount": "{{count}} 台在線",
-    "devicesDescription": "此帳號已連結的裝置，包括目前離線的裝置。",
+    "devicesDescription": "離線滿 3 天後隱藏，仍保持連結。",
     "thisDevice": "目前裝置",
     "linkedDevice": "已連結裝置",
     "noOtherDevices": "尚無其他已連結裝置",

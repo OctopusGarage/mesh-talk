@@ -2971,6 +2971,16 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
               id: string;
               rows: [string, number][];
             };
+            if (op.kind === "devices") {
+              const deviceKey = key + ":devices";
+              const saved = new Map<string, number>(
+                JSON.parse(localStorage.getItem(deviceKey) ?? "[]"),
+              );
+              for (const [id, at] of op.rows)
+                saved.set(id, Math.max(at, saved.get(id) ?? 0));
+              localStorage.setItem(deviceKey, JSON.stringify([...saved]));
+              return [...saved];
+            }
             const old = JSON.parse(localStorage.getItem(key) ?? "null") as
               [string, number][] | null;
             if (op.kind === "load" || (op.kind === "import" && old)) return old;

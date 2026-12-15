@@ -1852,7 +1852,7 @@
     "fileCardSaved": "文件信息已保存在此设备上",
     "devices": "设备",
     "onlineCount": "{{count}} 台在线",
-    "devicesDescription": "此账号已关联的设备，包括当前离线的设备。",
+    "devicesDescription": "离线满 3 天后隐藏，仍保持关联。",
     "thisDevice": "当前设备",
     "linkedDevice": "已关联设备",
     "noOtherDevices": "尚无其他已关联设备",
