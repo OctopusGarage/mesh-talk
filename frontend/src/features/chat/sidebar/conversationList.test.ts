@@ -331,29 +331,32 @@ it("reserves five slots for the most recently seen offline chats, with stable ti
   ]);
 });
 
-it("keeps the accepted peer's local name out of the shared temporary title", () => {
-  const pair = channel("Topic", {
-    temporary_peer: "bob",
-    temporary: {
-      fixed_pair: true,
-      created_at_ms: 1,
-      expires_at_ms: 2,
-      idle_ms: null,
-      hard_deadline_ms: 2,
-    },
-    account_access: {
-      account_id: "me",
-      role: "owner",
-      execution: { kind: "local" },
-    },
-  });
-  const list = conversationList(
-    [account("bob")],
-    [pair],
-    {},
-    i18n.getFixedT("en"),
-    "me",
-  );
-  expect(list.channelRows[0].conv.name).toBe("bob · Topic");
-  expect(list.channelRows[0].renameName).toBe("Topic");
-});
+it.each([true, false])(
+  "uses only the temporary title for fixed_pair=%s",
+  (fixed_pair) => {
+    const pair = channel("Topic", {
+      temporary_peer: "bob",
+      temporary: {
+        fixed_pair,
+        created_at_ms: 1,
+        expires_at_ms: 2,
+        idle_ms: null,
+        hard_deadline_ms: 2,
+      },
+      account_access: {
+        account_id: "me",
+        role: "owner",
+        execution: { kind: "local" },
+      },
+    });
+    const list = conversationList(
+      [account("bob")],
+      [pair],
+      { bob: { pinned: false, custom_alias: "Bobby" } },
+      i18n.getFixedT("en"),
+      "me",
+    );
+    expect(list.channelRows[0].conv.name).toBe("Topic");
+    expect(list.channelRows[0].renameName).toBe("Topic");
+  },
+);

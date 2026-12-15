@@ -80,7 +80,8 @@ vi.mock("./Composer", () => ({
   },
 }));
 vi.mock("./ConversationHeaders", () => ({
-  ChannelHeader: () => null,
+  ChannelHeader: ({ name }: { name: string }) =>
+    createElement("span", { "data-testid": "channel-name" }, name),
   DmHeader: () => null,
   PersonalHeader: () => null,
   ConversationBio: () => null,
@@ -989,7 +990,10 @@ it("routes live transfers only to the accepted temporary peer and clears the rou
     ready: true,
     loading: false,
   });
-  const root = createRoot(document.createElement("div"));
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const title = () =>
+    host.querySelector('[data-testid="channel-name"]')?.textContent;
   observed.composer.mockClear();
   try {
     await act(async () => root.render(createElement(ConversationView)));
@@ -999,13 +1003,21 @@ it("routes live transfers only to the accepted temporary peer and clears the rou
       useChat.setState({ channels: [{ ...pair, temporary_peer: "bob" }] }),
     );
     expect(recipient()).toMatchObject({ owner: "owner", account: "bob" });
+    expect(title()).toBe("Topic");
+    const renamed = { ...pair, name: "New topic" };
     await act(async () =>
-      useChat.setState({ channels: [{ ...pair, member_count: 3 }] }),
+      useChat.setState({ channels: [{ ...renamed, temporary_peer: "bob" }] }),
+    );
+    expect(title()).toBe("New topic");
+    await act(async () =>
+      useChat.setState({ channels: [{ ...renamed, member_count: 3 }] }),
     );
     expect(recipient()).toBeUndefined();
+    expect(title()).toBe("New topic");
     await act(async () =>
-      useChat.setState({ channels: [{ ...pair, temporary_peer: "carol" }] }),
+      useChat.setState({ channels: [{ ...renamed, temporary_peer: "carol" }] }),
     );
+    expect(title()).toBe("New topic");
     expect(recipient()).toMatchObject({ owner: "owner", account: "carol" });
   } finally {
     await act(async () => root.unmount());

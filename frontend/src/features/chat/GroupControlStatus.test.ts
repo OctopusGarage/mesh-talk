@@ -238,3 +238,30 @@ it("shows private leave cleanup without offering cancellation of a committed lea
   expect(html).not.toContain("Request cancellation");
   expect(html).not.toContain("The account action completed");
 });
+
+it("omits past rename successes without hiding pending or rejected renames", () => {
+  for (const phase of [
+    { kind: "committed" },
+    { kind: "committed" },
+    { kind: "accepted" },
+    { kind: "rejected", reason: "not_authorized" },
+  ] as const) {
+    const observation = Object.keys(state.groupOperations).length;
+    const id = String(observation);
+    state.groupOperations[id] = {
+      id,
+      account_id: "account",
+      group: "group",
+      kind: "rename",
+      stage: "observed",
+      observation,
+      status: { ...status(phase), id },
+    };
+  }
+  const html = renderToStaticMarkup(
+    createElement(PendingGroupControls, { group: "group" }),
+  );
+  expect(html).not.toContain("completed");
+  expect(html).toContain("Request cancellation");
+  expect(html).toContain('role="alert"');
+});

@@ -1,3 +1,12 @@
+// Radix focuses the trigger synchronously inside its close autofocus dispatch.
+// Retain the event only through this turn, even when no trigger takes focus.
+const restoring = new WeakMap<Document, Event>();
+
+export function isRestoringFocus(document: Document) {
+  const event = restoring.get(document);
+  return !!event && event.eventPhase !== Event.NONE;
+}
+
 /** Preserve a newer connected focus owner when Radix releases an older scope. */
 export function preserveNewerFocusOnClose(event: Event) {
   if (event.defaultPrevented) return;
@@ -12,5 +21,10 @@ export function preserveNewerFocusOnClose(event: Event) {
     !active.hasAttribute("data-radix-focus-guard") &&
     !closing.contains(active)
   )
-    event.preventDefault();
+    return event.preventDefault();
+
+  restoring.set(ownerDocument, event);
+  queueMicrotask(() => {
+    if (restoring.get(ownerDocument) === event) restoring.delete(ownerDocument);
+  });
 }

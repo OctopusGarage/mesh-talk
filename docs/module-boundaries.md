@@ -844,7 +844,9 @@ the closing dialog represents a newer focus owner and must retain focus. Documen
 body/root and Radix focus guards are neutral; ordinary and nested trigger
 restoration remain delegated to the existing focus stack. Consumer
 `onCloseAutoFocus` handlers run first and retain their cancellation behavior.
-When a context menu opens a newer popover, the old menu's deferred unmount must
+During default close autofocus, the shared hint suppresses its own opening
+while the trigger receives focus. Subsequent keyboard focus and delayed hover
+still open the hint. When a context menu opens a newer popover, the old menu's deferred unmount must
 not move focus away and dismiss that popover. Hold the actual Radix close cleanup
 until the newer popover owns focus, then verify retained focus and completion of
 the new action. Ordinary trigger restoration remains delegated to Radix.

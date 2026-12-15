@@ -7,7 +7,9 @@ Start a group conversation and review its members from the conversation header.
 Choose the hourglass beside the group list or in a private conversation.
 You can also choose **Temporary chat** when creating a group. Edit the suggested
 local date and time title or leave it unchanged. Clearing it restores the
-suggestion. Local contact aliases stay private.
+suggestion. The sidebar and header keep the same chat title as people join or
+leave. With two accepted accounts, select the name below the title to view the
+other person's profile. Local contact aliases stay private.
 
 - The creator can edit the shared title in **Members**, invite people and remove
   accounts. These changes keep the conversation and its original lifetime.

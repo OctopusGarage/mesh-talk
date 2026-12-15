@@ -74,6 +74,10 @@ test("composer reveals secondary actions on demand", async ({ page }) => {
     await reveal(page);
     for (const id of actions) await expect(page.getByTestId(id)).toBeVisible();
     if (trigger === "composer-attachments") {
+      const settings = page.getByTestId("composer-transfer-settings");
+      await expect(settings).toHaveText("Standard · Encrypted");
+      await expect(settings).toHaveAttribute("aria-expanded", "false");
+      await settings.click();
       const encrypted = page.getByTestId("composer-mode-encrypted");
       const standard = page.getByTestId("composer-mode-standard");
       const direct = page.getByTestId("composer-mode-direct");
@@ -83,6 +87,10 @@ test("composer reveals secondary actions on demand", async ({ page }) => {
       await page.getByTestId("composer-mode-plain").click();
       await expect(encrypted).not.toBeChecked();
       await expect(page.getByRole("alert")).toContainText("Public data only");
+      await settings.click();
+      await expect(settings).toHaveText("Standard · Unencrypted");
+      await expect(page.getByRole("alert")).toContainText("Public data only");
+      await settings.click();
       const expectFlatRows = async () => {
         await expect(rows).toHaveCount(2);
         for (const row of await rows.all()) {
@@ -274,10 +282,17 @@ test("unavailable direct route refresh keeps the attachment menu in place", asyn
   }, BOB);
   await revealComposerAttachments(page);
   const menu = page.locator('[data-composer-popover][role="dialog"]');
+  const settings = page.getByTestId("composer-transfer-settings");
+  await expect(settings).toHaveText("Standard · Encrypted");
+  await settings.click();
   const modes = menu
     .locator("fieldset")
     .filter({ has: page.getByTestId("composer-mode-direct") });
-  await expect(menu).toContainText("No direct connection");
+  const info = menu.getByRole("tooltip");
+  await expect(info).toBeHidden();
+  await page.getByTestId("composer-direct-info").focus();
+  await expect(info).toHaveText("Direct connection unavailable.");
+  await expect(info).toBeVisible();
   await expect
     .poll(() => menu.evaluate((el) => el.getAnimations().length))
     .toBe(0);
@@ -285,7 +300,7 @@ test("unavailable direct route refresh keeps the attachment menu in place", asyn
   await refresh.evaluate((control) => control.changeAddress());
   await expect(modes).toHaveAttribute("aria-busy", "true");
   expect(await menu.boundingBox()).toEqual(before);
-  await expect(menu).toContainText("No direct connection");
+  await expect(info).toBeVisible();
   await expect(page.getByTestId("composer-attach")).toBeEnabled();
   await refresh.evaluate((control) => control.finish());
   await expect(modes).toHaveAttribute("aria-busy", "false");

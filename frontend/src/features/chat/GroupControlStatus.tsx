@@ -137,6 +137,10 @@ export function PendingGroupControls({
         ticket.account_id === account &&
         ticket.group === group &&
         !["text", "sticker"].includes(ticket.kind) &&
+        // The submitting dialog owns success feedback. The updated title persists.
+        !(
+          ticket.kind === "rename" && ticket.status?.phase.kind === "committed"
+        ) &&
         (ticket.kind !== "file" || !terminal(ticket)),
     )
     .sort(

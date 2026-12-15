@@ -20,10 +20,14 @@ vi.mock("@/store/presence", () => ({
   presenceStatus: () => "offline",
   presenceLabel: () => "Offline",
 }));
-vi.mock("@/components/identity", () => ({
-  IdentityCrest: ({ verified }: { verified: boolean }) =>
-    createElement("span", { "data-verified": String(verified) }),
+vi.mock("@/components/identity", async () => ({
+  IdentityCrest: (await import("@/components/identity/IdentityCrest"))
+    .IdentityCrest,
   AvatarEditMenu: () => null,
+}));
+vi.mock("@/components/identity/IdentityGlyph", () => ({
+  IdentityGlyph: ({ verified }: { verified: boolean }) =>
+    createElement("span", { "data-verified": String(verified) }),
 }));
 vi.mock("./MemberProfileDialog", () => ({ MemberProfileDialog: () => null }));
 vi.mock("./PersonalDevices", () => ({ PersonalDevices: () => null }));
@@ -60,7 +64,7 @@ it("rejects a pending verified crest response after the same owner signs in agai
     const profile = host.querySelector(
       '[data-testid="conversation-member-profile"]',
     );
-    expect(profile?.textContent).not.toContain("Offline");
+    expect(profile?.textContent).toContain("Offline");
     expect(profile?.getAttribute("title")).toBe("Offline");
     expect(profile?.getAttribute("aria-description")).toBe("Offline");
     expect(api.getTrust).toHaveBeenCalledTimes(2);
@@ -104,7 +108,7 @@ it("retries a trust read after node identity recovery with unchanged owner and f
     const profile = host.querySelector(
       '[data-testid="conversation-member-profile"]',
     );
-    expect(profile?.textContent).not.toContain("Offline");
+    expect(profile?.textContent).toContain("Offline");
     expect(profile?.getAttribute("title")).toBe("Offline");
     expect(profile?.getAttribute("aria-description")).toBe("Offline");
     expect(api.getTrust).toHaveBeenCalledTimes(2);

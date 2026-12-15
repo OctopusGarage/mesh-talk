@@ -287,7 +287,12 @@ for (const language of [
 
 test("stage icons explain themselves on hover and focus without changing navigation", async ({
   page,
+  browserName,
 }) => {
+  const tab =
+    browserName === "webkit" && process.platform === "darwin"
+      ? "Alt+Tab"
+      : "Tab";
   await page.addInitScript(() =>
     localStorage.setItem("mesh-talk-sidebar-width", "230"),
   );
@@ -303,12 +308,21 @@ test("stage icons explain themselves on hover and focus without changing navigat
     await expect(
       action.locator('svg[data-stage="' + stage + '"]'),
     ).toBeVisible();
+    await action.click();
+    const dialog = page.getByRole("dialog", { name, exact: true });
+    await expect(dialog).toBeVisible();
+    await expect(tip).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(action).toBeFocused();
+    await expect(tip).toHaveCount(0);
     await action.hover();
     await expect(tip).toContainText(hint);
     await page.mouse.move(720, 370);
     await expect(tip).toHaveCount(0);
-    await action.focus();
-    await expect(tip).toContainText(hint);
+    await page.keyboard.press("Shift+" + tab);
+    await page.keyboard.press(tab);
+    await expect(action).toBeFocused();
+    await expect(tip.filter({ hasText: name })).toContainText(hint);
     await page.keyboard.press("Escape");
     await expect(tip).toHaveCount(0);
     await expect(action).toBeFocused();

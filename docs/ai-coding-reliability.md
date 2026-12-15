@@ -1545,6 +1545,12 @@ holds a list invocation at the mock boundary and compares bounds across
 loading, results, empty search and detail. Extend the
 [dialog audit](../frontend/e2e/ui-audit-dialogs.spec.ts) for new collection surfaces.
 
+**Restored focus and hints.** Keep [dialog focus ownership](module-boundaries.md#dialog-focus-ownership)
+separate from hint activation. In the [dialog tests](../frontend/src/components/ui/dialog.test.ts),
+exercise deferred close with the real trigger and assert both restored focus
+and a closed tooltip. In the [shell audit](../frontend/e2e/ui-audit-shell.spec.ts),
+verify that subsequent hover and keyboard navigation still disclose the hint.
+
 <a id="desktop-choice-rows"></a>
 **Desktop choice rows.** Popovers can autofocus a checked radio even when a
 pointer opens the menu. A label-level `focus-within` ring then frames the entire

@@ -790,8 +790,20 @@ it("keeps voice beside Send and scopes plaintext to one file or folder choice", 
     await press("attachments");
     expect(control("camera")).toBeNull();
     expect(control("image")).toBeNull();
+    expect(control("transfer-settings").textContent).toContain(
+      "Standard · Encrypted",
+    );
+    expect(control("mode-encrypted")).toBeNull();
+    await press("transfer-settings");
     expect((control("mode-encrypted") as HTMLInputElement).checked).toBe(true);
     await press("mode-plain");
+    await press("transfer-settings");
+    expect(control("transfer-settings").textContent).toContain(
+      "Standard · Unencrypted",
+    );
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+      "Public data only",
+    );
     await press(action);
     await vi.waitFor(() =>
       expect(document.activeElement).toBe(control("attachments")),
@@ -808,7 +820,7 @@ it("offers direct transfer only for eligible private files and resets on dismiss
   const control = (id: string) =>
     document.querySelector<HTMLInputElement>(`[data-testid="composer-${id}"]`);
   const press = (id: string) => act(async () => control(id)!.click());
-  directList.mockResolvedValue([{ id: "device", name: "Bob" }]);
+  directList.mockReset().mockResolvedValue([{ id: "device", name: "Bob" }]);
   for (const eligible of [true, false]) {
     await act(async () =>
       root.render(
@@ -828,6 +840,9 @@ it("offers direct transfer only for eligible private files and resets on dismiss
     );
     await press("more-tools");
     await press("attachments");
+    expect(control("mode-direct")).toBeNull();
+    if (eligible) expect(directList).not.toHaveBeenCalled();
+    await press("transfer-settings");
     if (eligible) {
       await press("mode-direct");
       expect(control("mode-direct")!.checked).toBe(true);
@@ -855,6 +870,7 @@ it("offers direct transfer only for eligible private files and resets on dismiss
       await press("attachments");
       await act(async () => useChat.setState({ peers: previous }));
       await press("attachments");
+      await press("transfer-settings");
       expect(control("mode-encrypted")!.checked).toBe(true);
       expect(control("mode-direct")!.disabled).toBe(true);
       await press("mode-direct");
@@ -930,6 +946,7 @@ it("keeps direct controls mounted but requires a fresh result even after a route
     for (const id of [
       "composer-more-tools",
       "composer-attachments",
+      "composer-transfer-settings",
       "composer-mode-direct",
     ])
       await act(async () => control(id).click());

@@ -240,7 +240,10 @@ for (const [recipient, plain] of [
           : invoke(cmd, args);
     });
     await revealComposerAttachments(page);
-    if (plain) await page.getByTestId("composer-mode-plain").click();
+    if (plain) {
+      await page.getByTestId("composer-transfer-settings").click();
+      await page.getByTestId("composer-mode-plain").click();
+    }
     await page.getByTestId("composer-attach").click();
     const file = page
       .getByRole("log")
