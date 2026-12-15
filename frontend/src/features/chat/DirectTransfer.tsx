@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { ArrowDownLeft, ArrowUpRight, Lock, Zap, X } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   type useDirectDevices,
@@ -52,42 +52,19 @@ export function TransferPresets({
   const { t } = useTranslation();
   const group = useId();
   return (
-    <fieldset disabled={disabled} className={live ? "" : "border-b px-3 py-1"}>
-      <legend className="sr-only">{t("composer.transferMode")}</legend>
-      {[true, false].map((secure) => {
-        const Icon = secure ? Lock : Zap;
-        return (
+    <fieldset disabled={disabled} className="min-w-0">
+      <legend className="text-xs font-medium text-muted-foreground">
+        {t("direct.encryption")}
+      </legend>
+      <div className="grid grid-cols-2 gap-1">
+        {[true, false].map((secure) => (
           <label
             key={String(secure)}
-            className="flex cursor-pointer items-start gap-3 rounded-md py-2 text-[13px] hover:bg-accent/50"
+            title={
+              !secure && !live ? t("composer.plainSpeedDetail") : undefined
+            }
+            className="flex cursor-pointer items-center gap-2 rounded-md py-2 text-[13px] font-medium hover:bg-accent/50"
           >
-            <Icon
-              aria-hidden="true"
-              className="mt-0.5 size-4 shrink-0 text-signal"
-            />
-            <span className="min-w-0 flex-1 font-medium">
-              {t(
-                secure
-                  ? "files.encryptedMode"
-                  : live && !checksum
-                    ? "direct.fastest"
-                    : "files.plaintextMode",
-              )}
-              <span
-                className="mt-0.5 block text-xs font-normal text-muted-foreground"
-                title={
-                  !secure && !live ? t("composer.plainSpeedDetail") : undefined
-                }
-              >
-                {t(
-                  secure
-                    ? "composer.recommendedMode"
-                    : live && !checksum
-                      ? "direct.fastHint"
-                      : "composer.plainSpeed",
-                )}
-              </span>
-            </span>
             <input
               type="radio"
               name={group}
@@ -96,18 +73,20 @@ export function TransferPresets({
               data-testid={
                 secure ? "composer-mode-encrypted" : "composer-mode-plain"
               }
-              className="mt-1 size-3.5 shrink-0 accent-signal focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              className="size-3.5 shrink-0 accent-signal focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             />
+            <span className="min-w-0 [overflow-wrap:anywhere]">
+              {t(secure ? "direct.encryptedShort" : "direct.plainShort")}
+            </span>
           </label>
-        );
-      })}
-      {!encrypted && (
+        ))}
+      </div>
+      {live && !encrypted && (
         <p
           role="alert"
           className="pb-2 text-xs text-amber-800 dark:text-amber-300"
         >
-          {t(live ? "direct.plainWarning" : "composer.plainHint")}{" "}
-          {live && !checksum && t("direct.unchecked")}
+          {t("direct.plainWarning")} {!checksum && t("direct.unchecked")}
         </p>
       )}
     </fieldset>

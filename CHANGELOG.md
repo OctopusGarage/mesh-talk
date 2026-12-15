@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.4.9
+
+### What's new
+
+- Start a temporary chat with an expiry time. You can rename it and invite
+  more people. Older fixed pairs still have fixed membership.
+- Send one file directly to a connected device. The recipient must accept.
+  Direct transfers leave no chat history and cannot resume.
+- Save files and folders in My drive (Preview). Back them up separately.
+  Regular chat backups exclude drive files.
+- Write Nearby posts offline (Experimental). Sharing starts off on each device.
+
+### Improvements
+
+- Voice and video calls are on by default. If you previously turned them off,
+  the update keeps your choice.
+- Attach files and folders with encryption on by default. Expand the transfer
+  settings to change it for one send. A warning stays visible if you turn
+  encryption off.
+
+### Fixes
+
+- Direct chats show when this device last saw an offline contact, if known.
+- Temporary chat titles stay consistent as people join or leave.
+- Closing Drive or Nearby no longer opens a tooltip over the sidebar.
+
 ## 0.4.8
 
 ### Files and media

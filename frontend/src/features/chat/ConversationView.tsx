@@ -596,7 +596,7 @@ export function ConversationView() {
     ? t("personal.title")
     : active.kind === "account"
       ? (peerName ?? active.name)
-      : displayName(favorites, active.id, active.name);
+      : displayName(favorites, active.id, activeChannel?.name ?? active.name);
   const recipient =
     peer && peerName ? { account: peer, name: peerName } : undefined;
 
@@ -655,10 +655,10 @@ export function ConversationView() {
       >
         {isPersonal ? (
           <PersonalHeader />
-        ) : peer && peerName ? (
-          <DmHeader id={peer} name={peerName} />
         ) : isChannel ? (
           <ChannelHeader
+            temporary={!!activeChannel?.temporary}
+            temporaryPeer={recipient}
             id={active.id}
             name={headerName}
             memberCount={activeChannel?.member_count ?? members.length}
@@ -721,10 +721,7 @@ export function ConversationView() {
           )}
       </header>
       {activeChannel?.temporary && (
-        <TemporaryNotice
-          info={activeChannel.temporary}
-          title={peer ? activeChannel.name : undefined}
-        />
+        <TemporaryNotice info={activeChannel.temporary} />
       )}
       {!isPersonal && owner && myAccountId && (!readOnly || pendingInvite) && (
         <RecallMode

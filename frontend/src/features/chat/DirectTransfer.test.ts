@@ -244,7 +244,7 @@ it("keeps the picker closed if the route lookup no longer returns devices", asyn
   await act(async () => host.querySelector("button")!.click());
   expect(open).not.toHaveBeenCalled();
   expect(host.querySelector('[role="alert"]')?.textContent).toContain(
-    "No direct connection",
+    "Direct connection unavailable.",
   );
 });
 it("shows a failed send and refreshes devices without resending", async () => {

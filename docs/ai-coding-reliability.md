@@ -1566,6 +1566,12 @@ object. Cosmetic profile refreshes must not restart inactivity timers, republish
 call state or count as user input. The mounted [App regressions](../frontend/src/App.test.ts)
 exercise metadata updates, actual input and same-owner session replacement.
 
+**Compact sidebar labels.** Reserve space for adjacent actions and constrain
+the label to one line when wrapping would move those controls. Keep the full
+accessible name and expose truncated text on hover. The
+[sidebar layout test](../frontend/e2e/sidebar-row-layout.spec.ts) checks the
+minimum width with both normal and widened text to cover font differences.
+
 <a id="stable-dialog-frames"></a>
 **Stable dialog frames.** Choose a shared `DialogContent` frame for asynchronous
 collections and give the same frame to `deferredView` for lazy loading. A maximum
@@ -1580,6 +1586,12 @@ loading, results, empty search and detail. Extend the
 Keep a pairing QR and its quiet zone fully visible on first paint and across
 the short-window breakpoint. Check scrollport intersection as well as square
 bounds in the [sidebar pairing regression](../frontend/e2e/audit-fixes.spec.ts).
+
+**Restored focus and hints.** Keep [dialog focus ownership](module-boundaries.md#dialog-focus-ownership)
+separate from hint activation. In the [dialog tests](../frontend/src/components/ui/dialog.test.ts),
+exercise deferred close with the real trigger and assert both restored focus
+and a closed tooltip. In the [shell audit](../frontend/e2e/ui-audit-shell.spec.ts),
+verify that subsequent hover and keyboard navigation still disclose the hint.
 
 <a id="desktop-choice-rows"></a>
 **Desktop choice rows.** Popovers can autofocus a checked radio even when a
@@ -3005,6 +3017,12 @@ behind passing stability assertions. Exercise local optimistic sends, late
 metadata, legacy decode and remount through the inline-media regressions.
 
 ### Fixtures that bypass production paths
+
+For synthetic file pastes, verify the file count on the dispatched event and
+that the composer prevented default handling. Firefox can drop the supplied
+files when constructing a synthetic clipboard event. Restore the transfer on
+that event only and keep the real paste handler and send flow under test.
+See the [private and group photo scenarios](../frontend/e2e/automatic-delivery.spec.ts).
 
 When multiple devices can answer account discovery, resolve the acting device
 from the committed grant before exercising a device-bound action. Fixture order

@@ -36,6 +36,12 @@ test("idle discovery shows its status without continuously animating the sidebar
       ),
     )
     .toBe(0);
+  await openBobDm(page);
+  await expect(
+    page
+      .getByTestId("conversation-member-profile")
+      .getByText("Offline · Seen by this client 2m ago"),
+  ).toBeVisible();
 });
 
 test("registration office survives a different introducer and expires during IPC failure", async ({
@@ -747,7 +753,7 @@ test("a fresh LAN observation clears the routed slow hint without a thirty-secon
   await expect(profile).toHaveAttribute("aria-description", "Online", {
     timeout: 5000,
   });
-  await expect(profile).not.toContainText("Online");
+  await expect(profile.getByText("Online", { exact: true })).toBeVisible();
 });
 
 test("offline disclosure keeps the five most recently seen chats and orders the rest before new contacts", async ({

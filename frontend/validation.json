@@ -29,6 +29,7 @@
     {
       "id": "frontend-direct-file",
       "paths": [
+        "frontend/src/features/chat/Composer.tsx",
         "frontend/src/features/chat/PersonalTransfer.tsx",
         "frontend/src/features/chat/PersonalTransfer.test.ts",
         "frontend/src/features/chat/DirectTransfer.tsx",
@@ -45,7 +46,7 @@
         "guide": "docs/attachment-transfer.md#live-direct-transfer",
         "invariants": [
           {
-            "name": "Keep controls in place during same-account route refresh. Disable direct transfer without a current device and recheck the selected device before sending. Encryption defaults on without downgrade. Optional SHA-256 defaults off. An authenticated save receipt completes the send. Personal downloads must match a live authorized card and its digest. Recall blocks subsequent release.",
+            "name": "Open standard attachments with collapsed settings and visible file and folder actions. Keep plaintext warnings visible when collapsed. Keep controls in place during same-account route refresh. Disable direct transfer without a current device and recheck the selected device before sending. Encryption defaults on without downgrade. Optional SHA-256 defaults off. An authenticated save receipt completes the send. Personal downloads must match a live authorized card and its digest. Recall blocks subsequent release.",
             "reference": "docs/attachment-transfer.md#live-direct-transfer"
           }
         ]
@@ -54,6 +55,8 @@
     {
       "id": "frontend-temporary-chats",
       "paths": [
+        "frontend/src/features/chat/ConversationHeaders.tsx",
+        "frontend/src/features/chat/GroupControlStatus.tsx",
         "frontend/src/features/chat/TemporaryChat.tsx",
         "frontend/src/features/chat/MembersDialog.test.ts",
         "frontend/src/features/chat/ConversationViewIdle.test.ts",
@@ -76,6 +79,8 @@
       "frontend": [
         "src/store/chat.test.ts",
         "src/features/chat/TemporaryChat.test.ts",
+        "src/features/chat/ConversationHeaders.test.ts",
+        "src/features/chat/GroupControlStatus.test.ts",
         "src/features/chat/sidebar/conversationList.test.ts",
         "src/features/chat/Sidebar.test.ts",
         "src/features/chat/channelPermissions.test.ts",
@@ -93,7 +98,7 @@
         "guide": "docs/help/topics/channels.md#temporary-chats",
         "invariants": [
           {
-            "name": "Inactivity follows authored messages. Fixed deadlines and owner closure cannot be extended by replay. Expired chats are hidden before cleanup.",
+            "name": "Temporary titles follow the current channel through renames and membership changes. The accepted peer only supplies the subtitle and direct controls. Inactivity follows authored messages. Fixed deadlines and owner closure cannot be extended by replay. Expired chats are hidden before cleanup.",
             "reference": "docs/help/topics/channels.md#temporary-chats"
           }
         ]
@@ -462,7 +467,7 @@
         "guide": "docs/module-boundaries.md#dialog-focus-ownership",
         "invariants": [
           {
-            "name": "Default dialog close restoration preserves a newer connected focus owner outside the closing content; ordinary and nested trigger restoration, consumer handlers and neutral document/focus-guard behavior remain intact.",
+            "name": "Restoring trigger focus keeps hints closed until deliberate focus or hover. Default dialog close restoration preserves a newer connected focus owner outside the closing content; ordinary and nested trigger restoration, consumer handlers and neutral document/focus-guard behavior remain intact.",
             "reference": "docs/module-boundaries.md#dialog-focus-ownership"
           }
         ]
@@ -1633,12 +1638,14 @@
         "frontend/DESIGN.md",
         "frontend/e2e/person-presence.spec.ts",
         "frontend/src/components/identity/IdentityCrest.tsx",
+        "frontend/src/features/chat/ConversationHeaders.tsx",
         "frontend/src/features/chat/MemberProfileDialog.tsx",
         "frontend/src/features/chat/memberProfileDetails.ts",
         "frontend/src/features/chat/memberProfileDetails.test.ts"
       ],
       "frontend": [
         "src/store/presence.test.ts",
+        "src/features/chat/ConversationHeadersSession.test.ts",
         "src/features/chat/PersonalDevices.test.ts",
         "src/lib/presenceLabels.test.ts",
         "src/features/chat/connectionState.test.ts",
@@ -1648,6 +1655,10 @@
         "summary": "Age source-specific presence presentation independently of fresh device evidence.",
         "guide": "docs/network-design-reference.md#person-presence-contract",
         "invariants": [
+          {
+            "name": "Direct-message headers show the current status and any known offline observation age without hovering.",
+            "reference": "docs/decisions.md#keep-direct-message-presence-visible"
+          },
           {
             "name": "Message Yourself hides offline siblings after 72 hours on the existing refresh. Live evidence restores visibility without changing the certified roster or sync policy.",
             "reference": "docs/decisions.md#hide-inactive-devices-only-in-message-yourself"
@@ -3862,6 +3873,8 @@
     {
       "id": "frontend-presence-acceptance",
       "paths": [
+        "frontend/src/components/identity/IdentityCrest.tsx",
+        "frontend/src/features/chat/ConversationHeaders.tsx",
         "frontend/src/features/chat/sidebar/conversationList.ts",
         "frontend/src/features/chat/sidebar/useConversationNavigation.ts",
         "frontend/src/features/chat/sidebar/useConversationNavigation.test.ts",
@@ -4558,6 +4571,7 @@
       "id": "frontend-floating-controls-acceptance",
       "paths": [
         "frontend/src/components/ui/popover.tsx",
+        "frontend/src/components/ui/focus-restoration.ts",
         "frontend/src/components/ui/control-hint.tsx"
       ],
       "browser": [

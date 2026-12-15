@@ -25,6 +25,7 @@ export interface IdentityCrestProps {
   wrapName?: boolean;
   /** Optional presence; when set, a PresenceDot overlays the glyph. */
   status?: PresenceStatus;
+  /** Visible subtitle and accessible label for the presence dot. */
   statusLabel?: string;
   variant?: "compact" | "large";
   /** When set, the glyph becomes an editable avatar (set/remove photo) keyed by this id. */
@@ -117,6 +118,14 @@ export function IdentityCrest({
             />
           )}
         </div>
+        {statusLabel && (
+          <span
+            aria-hidden="true"
+            className="block truncate text-xs text-muted-foreground"
+          >
+            {statusLabel}
+          </span>
+        )}
         {!hideId && (
           <span
             className={cn(

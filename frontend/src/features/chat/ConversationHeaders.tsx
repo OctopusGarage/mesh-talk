@@ -3,7 +3,7 @@ import { captureRuntimeOwner } from "@/store/ownership";
 import { useAccountProfile } from "@/store/accountProfiles";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Bookmark } from "lucide-react";
+import { Bookmark, Hourglass } from "lucide-react";
 import { AvatarEditMenu, IdentityCrest } from "@/components/identity";
 import { GroupAvatar } from "@/components/GroupAvatar";
 import { chat as chatApi } from "@/lib/api";
@@ -130,7 +130,39 @@ export function DmHeader({ id, name }: { id: string; name: string }) {
   );
 }
 
-/** Channel header — a mesh/group glyph + name + member count. */
+function TemporaryPeerSubtitle({
+  account,
+  name,
+  status,
+}: {
+  account: string;
+  name: string;
+  status: string;
+}) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const label = name + " · " + status;
+  return (
+    <>
+      <button
+        type="button"
+        data-testid="conversation-member-profile"
+        title={label}
+        className="block max-w-full truncate rounded-sm text-left text-xs text-muted-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+        onClick={() => setOpen(true)}
+      >
+        <span className="sr-only">{t("memberProfile.view")} </span>
+        {label}
+      </button>
+      <MemberProfileDialog
+        target={open ? { name, accountId: account } : null}
+        onOpenChange={setOpen}
+      />
+    </>
+  );
+}
+
+/** Keep the channel identity when a temporary pair gains direct controls. */
 export function ChannelHeader({
   id,
   name,
@@ -142,10 +174,14 @@ export function ChannelHeader({
   previousAccount = false,
   memberCount,
   accountAccess,
+  temporary = false,
+  temporaryPeer,
 }: {
   id: string;
   name: string;
   memberCount: number;
+  temporary?: boolean;
+  temporaryPeer?: { account: string; name: string };
   sharedReference?: boolean;
   accountAccess?: AccountGroupAccessInfo | null;
   previousAccount?: boolean;
@@ -155,7 +191,7 @@ export function ChannelHeader({
   pendingInvite: boolean;
 }) {
   const { t } = useTranslation();
-  const presence = usePresenceFor(id);
+  const presence = usePresenceFor(temporaryPeer?.account ?? id);
   const roleKnown = accountAccess !== undefined;
   const referenceOnly =
     sharedReference && (!accountAccess || accountAccess.role === "unknown");
@@ -192,36 +228,50 @@ export function ChannelHeader({
           className="truncate font-display font-semibold tracking-tight"
           title={name}
         >
+          {temporary && (
+            <Hourglass
+              aria-label={t("temporary.title")}
+              className="mr-1 inline size-3.5 align-text-bottom text-signal"
+            />
+          )}
           {name}
         </div>
-        <div
-          className="text-xs text-muted-foreground"
-          data-testid={readiness ? "group-execution-readiness" : undefined}
-          role={readiness ? "status" : undefined}
-          title={
-            referenceOnly || previousAccount
-              ? undefined
-              : t("presence.knownOnlineHint")
-          }
-        >
-          {previousAccount
-            ? t("conversation.previousAccountChannel")
-            : referenceOnly
-              ? `${t("conversation.sharedReference")} · ${t("conversation.members", { count: memberCount })}`
-              : (roleKnown ? accountAccess?.role === "dissolved" : dissolved)
-                ? t("conversation.dissolvedChannel")
-                : !roleKnown && archived
-                  ? t("conversation.archivedChannel")
-                  : (roleKnown ? accountAccess?.role === "left" : left)
-                    ? t("conversation.leftChannel")
-                    : (
-                          roleKnown
-                            ? accountAccess?.role === "invited"
-                            : pendingInvite
-                        )
-                      ? t("conversation.pendingInvite")
-                      : (readiness ?? groupPresenceLabel(presence, t))}
-        </div>
+        {temporaryPeer && !readiness ? (
+          <TemporaryPeerSubtitle
+            key={JSON.stringify([id, temporaryPeer.account])}
+            status={presenceLabel(presence, t)}
+            {...temporaryPeer}
+          />
+        ) : (
+          <div
+            className="text-xs text-muted-foreground"
+            data-testid={readiness ? "group-execution-readiness" : undefined}
+            role={readiness ? "status" : undefined}
+            title={
+              referenceOnly || previousAccount
+                ? undefined
+                : t("presence.knownOnlineHint")
+            }
+          >
+            {previousAccount
+              ? t("conversation.previousAccountChannel")
+              : referenceOnly
+                ? `${t("conversation.sharedReference")} · ${t("conversation.members", { count: memberCount })}`
+                : (roleKnown ? accountAccess?.role === "dissolved" : dissolved)
+                  ? t("conversation.dissolvedChannel")
+                  : !roleKnown && archived
+                    ? t("conversation.archivedChannel")
+                    : (roleKnown ? accountAccess?.role === "left" : left)
+                      ? t("conversation.leftChannel")
+                      : (
+                            roleKnown
+                              ? accountAccess?.role === "invited"
+                              : pendingInvite
+                          )
+                        ? t("conversation.pendingInvite")
+                        : (readiness ?? groupPresenceLabel(presence, t))}
+          </div>
+        )}
       </div>
     </div>
   );

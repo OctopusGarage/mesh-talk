@@ -33,6 +33,11 @@ import {
   X,
   CornerUpLeft,
   Paperclip,
+  ChevronDown,
+  Info,
+  Lock,
+  LockOpen,
+  SlidersHorizontal,
   Zap,
   FolderUp,
   Smile,
@@ -1169,7 +1174,8 @@ export function Composer({
               </PopoverTrigger>
               <PopoverContent
                 align="start"
-                className="w-80 max-w-[calc(100vw-1rem)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto"
+                side="top"
+                className="w-74"
                 data-composer-popover=""
                 aria-label={t("composer.attachments")}
               >
@@ -1461,43 +1467,75 @@ function AttachmentChoices({
   const { t } = useTranslation();
   const [live, setLive] = useState(false);
   const [encrypted, setEncrypted] = useState(true);
-  const routes = useDirectDevices(direct?.owner, direct?.account);
+  const [expanded, setExpanded] = useState(false);
+  const personal = direct && !allowPlain;
+  const target = expanded || personal ? direct : undefined;
+  const routes = useDirectDevices(target?.owner, target?.account);
   const available = !!routes.devices?.length;
   const showDirect = !!routes.displayDevices?.length;
   const group = useId();
-  const control =
-    "mt-1 size-3.5 shrink-0 accent-signal focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
-  const personal = direct && !allowPlain;
+  const SummaryIcon = expanded
+    ? SlidersHorizontal
+    : encrypted
+      ? Lock
+      : LockOpen;
+  const summary = [
+    t("direct.standardShort"),
+    t(encrypted ? "direct.encryptedShort" : "direct.plainShort"),
+  ].join(" · ");
   return (
     <>
-      {direct && !personal && (
-        <fieldset
-          aria-busy={!routes.devices}
-          className="mb-1 border-b px-2 pt-1 pb-2"
+      {allowPlain && !live && (
+        <Button
+          type="button"
+          variant="ghost"
+          data-testid="composer-transfer-settings"
+          aria-expanded={expanded}
+          aria-label={
+            expanded
+              ? t("direct.settings")
+              : t("direct.settings") + " · " + summary
+          }
+          className={cn(
+            "h-auto min-h-10 w-full justify-start whitespace-normal px-3 text-left leading-snug",
+            !encrypted && "text-amber-800 dark:text-amber-300",
+          )}
+          onClick={() => setExpanded(!expanded)}
         >
-          <legend className="sr-only">{t("composer.transferMode")}</legend>
-          <div className="flex gap-1">
+          <SummaryIcon aria-hidden />
+          <span className="min-w-0 flex-1">
+            {expanded ? t("direct.settings") : summary}
+          </span>
+          <ChevronDown
+            aria-hidden
+            className={expanded ? "rotate-180" : undefined}
+          />
+        </Button>
+      )}
+      {expanded && direct && allowPlain && (
+        <fieldset aria-busy={!routes.devices} className="min-w-0 px-3 pb-2">
+          <legend className="text-xs font-medium text-muted-foreground">
+            {t("composer.transferMode")}
+          </legend>
+          <div className="relative grid grid-cols-2 gap-1">
             {[false, true].map((fast) => {
-              const Icon = fast ? Zap : Paperclip;
+              const unavailable = fast && !available;
               return (
                 <label
                   key={String(fast)}
                   className={cn(
-                    "flex flex-1 items-center justify-center gap-2 rounded-md p-2 text-[13px] font-medium",
-                    fast && !available
+                    "group flex items-center gap-2 rounded-md py-2 text-[13px] font-medium",
+                    unavailable
                       ? "cursor-not-allowed text-muted-foreground"
                       : "cursor-pointer hover:bg-accent/50",
-                    live === fast && "bg-accent text-signal",
                   )}
                 >
-                  <Icon aria-hidden="true" className="size-4 shrink-0" />
-                  {t(fast ? "direct.title" : "direct.standard")}
                   <input
                     type="radio"
                     name={group}
-                    className={control}
+                    className="size-3.5 shrink-0 accent-signal focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                     checked={live === fast}
-                    disabled={fast && !available}
+                    disabled={unavailable}
                     onChange={() => {
                       setLive(fast);
                       setEncrypted(true);
@@ -1506,18 +1544,46 @@ function AttachmentChoices({
                       fast ? "composer-mode-direct" : "composer-mode-standard"
                     }
                   />
+                  <span
+                    className={cn(
+                      "min-w-0 [overflow-wrap:anywhere]",
+                      unavailable && "opacity-70",
+                    )}
+                  >
+                    {t(fast ? "direct.directShort" : "direct.standardShort")}
+                  </span>
+                  {unavailable && !live && (
+                    <>
+                      <span
+                        tabIndex={0}
+                        data-testid="composer-direct-info"
+                        role="img"
+                        aria-label={t("direct.directShort")}
+                        aria-describedby={group}
+                        className="rounded-sm focus-visible:outline-2 focus-visible:outline-ring"
+                      >
+                        <Info className="size-3.5" aria-hidden />
+                      </span>
+                      <span
+                        id={group}
+                        role="tooltip"
+                        className="pointer-events-none absolute inset-x-0 top-full z-10 hidden rounded-md bg-foreground px-2 py-1 text-xs text-background group-hover:block group-focus-within:block"
+                      >
+                        {t(
+                          routes.displayDevices
+                            ? "direct.offline"
+                            : "common.loading",
+                        )}
+                      </span>
+                    </>
+                  )}
                 </label>
               );
             })}
           </div>
-          <p className="mt-2 px-1 text-xs text-muted-foreground">
+          <p className="text-xs text-muted-foreground">
             {t(live ? "direct.hint" : "direct.standardHint")}
           </p>
-          {!live && !showDirect && (
-            <p className="mt-1 px-1 text-xs text-muted-foreground">
-              {t(routes.displayDevices ? "direct.offline" : "common.loading")}
-            </p>
-          )}
         </fieldset>
       )}
       {live && direct ? (
@@ -1532,7 +1598,24 @@ function AttachmentChoices({
       ) : (
         <>
           {allowPlain && (
-            <TransferPresets encrypted={encrypted} change={setEncrypted} />
+            <div className="border-b">
+              {expanded && (
+                <div className="px-3 pb-1">
+                  <TransferPresets
+                    encrypted={encrypted}
+                    change={setEncrypted}
+                  />
+                </div>
+              )}
+              {!encrypted && (
+                <p
+                  role="alert"
+                  className="px-3 pb-2 text-xs text-amber-800 dark:text-amber-300"
+                >
+                  {t("composer.plainHint")}
+                </p>
+              )}
+            </div>
           )}
           {[
             {
