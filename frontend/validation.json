@@ -3000,7 +3000,7 @@
         "guide": "docs/help/topics/channels.md#group-announcements",
         "invariants": [
           {
-            "name": "Private unlimited recall requires mutual consent. Only a group owner can change group policy. A persistent warning and original send grants survive ordinary view refresh. Account changes invalidate prior consent views. A local recall does not prove remote removal.",
+            "name": "Private unlimited recall requires mutual consent. Only a group owner can change group policy. Background checks never interrupt ordinary chat. Invitations require verification. A persistent warning and original send grants survive ordinary view refresh. Account changes invalidate prior consent views. A local recall does not prove remote removal.",
             "reference": "docs/help/topics/delivery.md#unlimited-recall"
           },
           {

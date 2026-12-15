@@ -448,6 +448,7 @@
     {
       "id": "core-publication-admission",
       "paths": [
+        "crates/mesh-talk-core/src/node/outgoing_message.rs",
         "crates/mesh-talk-core/src/node/channels.rs",
         "crates/mesh-talk-core/src/node/recall/policy.rs",
         "crates/mesh-talk-core/src/node/recall/policy/tests.rs",
@@ -462,6 +463,7 @@
           "package": "mesh-talk-core",
           "filters": [
             "node::recall::policy::tests::",
+            "ordinary_send_does_not_wait_for_recall_index",
             "recall_mode_binds_only_messages_between_signed_owner_changes",
             "direct_group_recall_must_respect_expiry_even_with_owner_grant",
             "search_context_rejects_recall_and_expiry_and_scrubs_neighbor_recalled_text",
@@ -3368,7 +3370,7 @@
         "guide": "docs/help/topics/channels.md",
         "invariants": [
           {
-            "name": "Only the owner changes group recall. A matching signed grant on the original message survives a later stop without upgrading earlier messages.",
+            "name": "Only the owner changes group recall. A pending policy index cannot reject ordinary sends or supply an extra grant. A matching signed grant on the original message survives a later stop without upgrading earlier messages.",
             "reference": "docs/help/topics/delivery.md#unlimited-recall"
           },
           {

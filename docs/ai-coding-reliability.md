@@ -1465,6 +1465,11 @@ later cancellation in that exchange takes precedence. The
 [recall policy tests](../crates/mesh-talk-core/src/node/recall/policy/tests.rs)
 exercise offline cancellation, stop and linked devices with history disabled.
 
+Gate only the action that depends on an optional grant. Group sends preserve
+normal membership checks while the policy index catches up. Never attach a
+grant from a partial index. See `ordinary_send_does_not_wait_for_recall_index`
+and the [recall UI tests](../frontend/src/features/chat/RecallMode.test.ts).
+
 For scoped lookups, capture the result and its authorization scope from the
 same record under one read guard. Release the data lock before checking live
 authority for that scope. The integration service's

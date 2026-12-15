@@ -958,6 +958,9 @@ Only the current owner changes group policy. A stop preserves earlier grants
 and a later start never upgrades unmarked messages. Preserve the author check,
 expiry, membership checks and visible tombstones. The conversation shows a
 persistent warning and eligible messages keep an individual indicator.
+Ordinary chat remains usable during recall reconciliation. Show verification
+progress and retry in recall details, or at invitation acceptance where the
+decision depends on the rules. Keep confirmed warnings visible during refresh.
 A local recall reports a request, without implying removal on every device.
 Filter expired results at read time, including placeholders, independently
 of scheduled cleanup.
