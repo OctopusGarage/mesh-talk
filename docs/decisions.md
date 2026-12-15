@@ -497,6 +497,10 @@ receipt, mailbox cursor and session together. Resume deposits through the
 selected office after releasing the conversation lock. Never restart an
 established receiving chain.
 
+For phone chat history, order the latest 32 messages by send time before
+trimming the window or choosing a preview. Keep equal timestamps stable.
+Post-office cursor order governs retrieval and cryptographic processing only.
+
 ## Resume saved phone deliveries in the foreground
 
 Use the existing conversation timer for both reading and reconnecting.
@@ -1381,7 +1385,3 @@ receipt reports attachment retention separately. Use the transfer size limit for
 streaming, the inline limit for preview and the archive limit for backup. Keep
 the logical capacity budget optional and never evict live files automatically.
 See [Favorite lifetime and storage](favorites.md#lifetime-and-files).
-
-For phone chat history, order the latest 32 messages by send time before
-trimming the window or choosing a preview. Keep equal timestamps stable.
-Post-office cursor order governs retrieval and cryptographic processing only.
