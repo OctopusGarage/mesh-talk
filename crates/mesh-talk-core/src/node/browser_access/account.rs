@@ -184,6 +184,9 @@ impl BrowserAccess {
         let reply = serde_json::json!({
             "nonce":hex::encode(nonce),"account":command.account, "online":online,
             "accepted":accepted.map(|id| id.to_hex()), "delivered":accepted.is_some_and(delivered),
+            // Only the local account profile is authoritative. A peer name may
+            // itself have come from a linked device's discovery announcement.
+            "displayName": self.node.profile_display_name(&self.node.account_id()).ok().flatten(),
             "messages":messages, "offices":self.offices
         });
         let mut plaintext = DOMAIN.to_vec();

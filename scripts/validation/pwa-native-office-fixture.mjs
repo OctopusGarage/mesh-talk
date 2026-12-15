@@ -221,10 +221,10 @@ export async function verifyNativeOffice({
     peer.stdin.write("/peers\n");
     await readMatch(
       peerLines,
-      new RegExp("peer (" + phoneId + ") Mesh Talk phone "),
+      new RegExp("peer (" + phoneId + ") Browser test "),
     );
     console.log(
-      "Passed phone directory introduction on the ordinary recipient without manual verification.",
+      "Passed phone directory introduction with the paired account name while the desktop gateway is unavailable.",
     );
     peer.stdin.write(
       "/account-msg " + account + " Reply through native post office\n",
@@ -317,13 +317,14 @@ export async function verifyNativeOffice({
       envelopes[0][1].slice(0, -128) === envelopes[1][1].slice(0, -128),
       "unchanged encrypted envelope after switching offices",
     );
+    // Require actual native delivery before any bridge can replay the copy.
+    await readMatch(peerLines, /(Direct native office delivery)/);
     await bridge();
     await page.locator("#offices").selectOption(identity.publicKey);
     await page.waitForFunction(
       (key) => document.querySelector("#office-key").value === key,
       identity.publicKey,
     );
-    await readMatch(peerLines, /(Direct native office delivery)/);
     peer.stdin.write(
       "/account-msg " + account + " Direct native office reply\n",
     );

@@ -1,7 +1,6 @@
 //! Starts the account-scoped node runtime and publishes its inbound events.
 //! Session authority and runtime installation stay together at this boundary.
 
-#[cfg(unix)]
 mod phone_tls;
 mod publication;
 

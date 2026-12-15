@@ -217,7 +217,7 @@ Use a stable HTTPS app origin with the PWA at `/mesh-talk/pwa/`. Choose a separa
 - `MESH_TALK_PWA_ORIGIN` is the exact trusted PWA origin, without a path.
 - `MESH_TALK_PWA_PORT` is the loopback port, default `8877`.
 
-For built-in LAN HTTPS on macOS or Linux, set `MESH_TALK_PWA_LAN_IP` to the
+For built-in LAN HTTPS on macOS, Windows or Linux, set `MESH_TALK_PWA_LAN_IP` to the
 computer’s private IPv4 address and use its resolvable local name with an
 explicit port, such as `https://desktop.local:8877`, for `MESH_TALK_PWA_URL`.
 The URL selects the port (1024 or higher). No loopback proxy is needed.
@@ -225,7 +225,7 @@ If DHCP changes the address, update the bind address and restart. Leave
 the variable unset for the existing reverse proxy mode.
 
 The app provisions one identity per local hostname under
-`phone-tls/<hostname>/` in the native data directory. For manual transfer, copy only
+`phone-tls/<hostname>/` in the native data directory. On Windows, keep this directory in your private user profile with restricted permissions. For manual transfer, copy only
 `Mesh-Talk-Phone-CA.cer` from your own computer over a trusted channel.
 Never transfer the directory or server key. Verify the root fingerprint
 independently before enabling trust. The server fingerprint in the QR
@@ -328,7 +328,9 @@ Tap refresh to check sooner. Retry an unconfirmed computer submission on
 the original route to avoid sending twice.
 
 While the chat is open, a compatible office can share your online status
-with its directory. Closing the chat stops renewal. **Held by post office**
+and the public account name last synced from your computer with its directory.
+The private device name stays separate. After changing your account name, open
+a chat through **My PC** to refresh it. Closing the chat stops renewal. **Held by post office**
 means the office has a copy and delivery is still pending.
 See [browser access and public post office](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/post-office-federation.md#browser-access-and-public-post-office)
 for operator setup.

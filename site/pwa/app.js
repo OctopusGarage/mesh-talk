@@ -11,6 +11,7 @@ import {
 } from "./connection.js";
 import {
   deliverPending,
+  openHistory,
   hasOfficeWork,
   queueText,
   replies,
@@ -816,7 +817,7 @@ function previewFor(peer) {
     : (previews.get(chatKey(peer)) ?? t("Resume chat", "继续上次对话"));
 }
 async function openChat(peer, restore = false) {
-  const rows = await replies(peer, false);
+  const rows = await openHistory(peer);
   if (!restore) await localPreference("last-recipient", peer);
   if (!recipient || chatKey(recipient) !== chatKey(peer)) {
     field.value = drafts.get(chatKey(peer)) ?? "";

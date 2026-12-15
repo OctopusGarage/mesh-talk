@@ -1,4 +1,4 @@
-import { phoneAnnouncement, gatewayChallenge } from "./recipient.js";
+import { gatewayChallenge } from "./recipient.js";
 import { loadDevice, saveBinding, savedBinding } from "./device.js";
 
 import { bytes, utf8, join } from "./wire.js";
@@ -128,6 +128,5 @@ export async function enroll(text, verified) {
     gateway: gateway.origin,
     source: invitation.source,
     certificate: cert,
-    announcement: await phoneAnnouncement(device, cert),
   });
 }

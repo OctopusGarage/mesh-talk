@@ -456,6 +456,18 @@ own format selection and verification.
   current decision. Keep feature contracts and operating instructions in their
   owning guides.
 
+## Keep phone presence and delivery tied to the correct identity
+
+Use the public account nickname from authenticated desktop replies for phone
+presence. Never publish the private device label as a nickname. Cache the name
+under the paired account and computer. A computer can deliver an older draft
+without publishing its phone event. Such an event cannot be a parent on the
+office route. Only repair a single stranded second event with a missing first
+parent, no phone confirmation and a desktop send in local history. Preserve
+the logical message, ratchet ciphertext and time. Use a fresh author sequence
+and atomically replace the signed event and its checkpoint on chat open.
+Keep ordinary retries on the original event.
+
 ## Resume saved phone deliveries in the foreground
 
 Use the existing conversation timer for both reading and reconnecting.

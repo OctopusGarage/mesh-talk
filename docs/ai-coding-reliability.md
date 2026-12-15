@@ -1791,6 +1791,13 @@ contract when its behavior changes. See the
 
 ### Stored data compatibility and recovery
 
+When delivery ownership changes, exercise the old pending queue through
+acceptance, restart and the next send on the original transport. A successful
+handoff does not publish an event to the original author's log. Verify that
+the next event has resolvable parents and that the recipient sees each message
+once. The HTTP-only upgrade case in `scripts/e2e-pwa-enrollment.mjs` covers
+this boundary with the native office enabled.
+
 Treat positional bincode fields and enum discriminants as persisted identifiers,
 including nested records. A default on an inserted field cannot recover an
 untagged sequence. Freeze the previous writer's bytes independently of the new

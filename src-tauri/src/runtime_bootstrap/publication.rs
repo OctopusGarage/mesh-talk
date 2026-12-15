@@ -68,7 +68,6 @@ pub(super) async fn install<R: tauri::Runtime>(
                     installation.clone(),
                 );
             }
-            #[cfg(unix)]
             Some(ip) => {
                 if let Some(ip) = ip.to_str().and_then(|ip| ip.parse().ok()) {
                     super::phone_tls::attach(
@@ -81,8 +80,6 @@ pub(super) async fn install<R: tauri::Runtime>(
                     );
                 }
             }
-            #[cfg(not(unix))]
-            Some(_) => {}
         }
     }
     if let Ok(cursor) = receipt_head {

@@ -9,7 +9,13 @@ import {
   phoneAnnouncement,
   verifyRecipient,
 } from "./recipient.js";
-import { prepareText, readReply, isReplyConversation } from "./message.js";
+import {
+  parseSignedMessage,
+  signedMessage,
+  prepareText,
+  readReply,
+  isReplyConversation,
+} from "./message.js";
 import { startRatchet } from "./ratchet.js";
 import { fingerprint, hex, unhex, utf8 } from "./wire.js";
 
@@ -103,6 +109,24 @@ function inboxForPeer(current, peer) {
   return inbox;
 }
 
+// A device label is private. Only reuse the public profile received in a
+// verified desktop reply. Older gateways can omit it without blocking mail.
+function profileKey(binding) {
+  return (
+    "profile/" +
+    hex(binding.certificate.account_ed25519_pub) +
+    "/" +
+    hex(binding.source.ed25519_pub)
+  );
+}
+
+async function rememberProfile(binding, name) {
+  if (typeof name !== "string" || !name.trim() || utf8(name).length > 256)
+    return;
+  const key = profileKey(binding);
+  if ((await localPreference(key)) !== name) await localPreference(key, name);
+}
+
 // Only a selected office may publish a short-lived directory introduction.
 // Its HTTPS port describes the ingress. No LAN address is published for a phone.
 async function announceAtOffice(office, device, binding, peer, box) {
@@ -113,6 +137,7 @@ async function announceAtOffice(office, device, binding, peer, box) {
     device,
     binding.certificate,
     Number(new URL(office.url).port || 443),
+    await localPreference(profileKey(binding)).catch(() => undefined),
   );
   const lease = JSON.stringify({
     account,
@@ -160,6 +185,104 @@ async function announceAtOffice(office, device, binding, peer, box) {
     : false;
 }
 
+// Early builds advanced the phone chain before an old pending draft was
+// accepted as a desktop DM. That desktop event cannot be a phone DM parent.
+// An acknowledged or still queued first phone event always owns its chain.
+async function missingFirst(db, current, parent) {
+  const inbox = current.inbox;
+  return (
+    parent &&
+    !inbox.lastDelivery &&
+    inbox.messages.some((m) => m.native && m.own) &&
+    !inbox.messages.some((m) => m.outgoing === parent) &&
+    !(await result(
+      db.transaction("outbox").objectStore("outbox").getKey(parent),
+    ))
+  );
+}
+
+// Repair only the single stranded successor on chat open. Never rewind the
+// ratchet or sign conflicting events at the same sequence. Keep the exact
+// ciphertext, logical id and clock, and replace the queue and head atomically.
+async function repairFirstOfficeMessage(
+  db,
+  key,
+  scope,
+  current,
+  peer,
+  account,
+) {
+  const head = current.next,
+    inbox = current.inbox;
+  if (
+    head?.seq !== 3 ||
+    !head.parent ||
+    inbox.lastDelivery ||
+    !inbox.messages.some((m) => m.native && m.own)
+  )
+    return;
+  const msg = inbox.messages.find((m) => m.outgoing === head.parent);
+  if (!msg) return;
+  const row = await result(
+    db.transaction("outbox").objectStore("outbox").get(head.parent),
+  );
+  if (
+    row?.route !== "office" ||
+    row.sequence !== 2 ||
+    row.logicalId !== msg.id ||
+    row.account !== account ||
+    row.recipient !== peer.device
+  )
+    return;
+  const device = await loadDevice();
+  const author = new Uint8Array(
+    await crypto.subtle.exportKey("raw", device.signing.publicKey),
+  );
+  const old = await parseSignedMessage(row.event, {
+    public: { ed25519_pub: author },
+  });
+  if (
+    old.seq !== 2 ||
+    hex(old.id) !== head.parent ||
+    !(await isReplyConversation(row.event, device, peer)) ||
+    !(await missingFirst(db, current, old.singleParent))
+  )
+    return;
+  const draft = await unprotect(key, head.parent, row.draft);
+  const replacement = await signedMessage(
+    device,
+    author,
+    old.conversation,
+    old.ciphertext,
+    { seq: head.seq, lamport: head.lamport },
+    old.clock,
+  );
+  const updated = await protect(key, replacement.eventId, draft);
+  msg.outgoing = replacement.eventId;
+  current.next = replacement.next;
+  const saved = await checkpoint(
+    key,
+    scope,
+    current.state,
+    current.next,
+    inbox,
+  );
+  const tx = db.transaction(["sessions", "outbox"], "readwrite"),
+    done = committed(tx);
+  tx.objectStore("sessions").put(saved, scope);
+  const queue = tx.objectStore("outbox");
+  queue.delete(head.parent);
+  queue.add({
+    ...row,
+    event: replacement.event,
+    eventId: replacement.eventId,
+    sequence: head.seq,
+    draft: updated,
+    custody: undefined,
+  });
+  await done;
+}
+
 export async function queueText(peer, text, office) {
   if (!text.length || utf8(text).length > 8192)
     throw Error("Message must contain 1–8192 UTF-8 bytes");
@@ -189,6 +312,12 @@ export async function queueText(peer, text, office) {
             next: null,
           };
       current.inbox = inboxForPeer(current, peer);
+      if (
+        office &&
+        current.next?.seq === 2 &&
+        (await missingFirst(db, current, current.next.parent))
+      )
+        delete current.next.parent;
       const id = hex(crypto.getRandomValues(new Uint8Array(32)));
       const prepared = !office
         ? {
@@ -392,7 +521,17 @@ export async function deliverPending(office, target) {
   });
 }
 
-export async function replies(peer, refresh, office) {
+export async function openHistory(peer) {
+  // Match submission lock order. If another tab is sending, show history
+  // immediately and defer the one-time repair to the next open.
+  return navigator.locks.request(
+    "mesh-talk-pwa/submission",
+    { ifAvailable: true },
+    (lock) => replies(peer, false, undefined, !!lock),
+  );
+}
+
+export async function replies(peer, refresh, office, opening = false) {
   const binding = await savedBinding();
   if (!binding) throw Error("Link this phone first");
   const account = await fingerprint(
@@ -419,9 +558,12 @@ export async function replies(peer, refresh, office) {
             next: null,
           };
       const inbox = inboxForPeer(current, peer);
+      if (opening)
+        await repairFirstOfficeMessage(db, key, scope, current, peer, account);
       let presence, offices;
       if (refresh && !office) {
         const answer = await accountChat(peer);
+        await rememberProfile(binding, answer.displayName).catch(() => {});
         presence = answer.online;
         offices = answer.offices;
         // Reconcile only the desktop projection. Never discard pending drafts or

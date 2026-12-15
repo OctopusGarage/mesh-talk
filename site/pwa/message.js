@@ -199,7 +199,8 @@ export async function parseSignedMessage(wire, peer) {
     seq = r.number();
   if (hex(author) !== hex(peer.public.ed25519_pub))
     throw Error("Unexpected message author");
-  r.take(32 * r.number());
+  const parentCount = r.number();
+  const parentBytes = r.take(32 * parentCount);
   const lamport = r.number(),
     clock = r.number();
   if (hex(r.take(4)) !== "00000000") throw Error("Unsupported event");
@@ -209,5 +210,13 @@ export async function parseSignedMessage(wire, peer) {
   r.finish();
   if (!(await verifyEvent(id, wire.subarray(32, end), author, signature)))
     throw Error("Invalid reply signature");
-  return { id, conversation, seq, lamport, clock, ciphertext };
+  return {
+    id,
+    conversation,
+    seq,
+    lamport,
+    clock,
+    ciphertext,
+    singleParent: parentCount === 1 ? hex(parentBytes) : undefined,
+  };
 }

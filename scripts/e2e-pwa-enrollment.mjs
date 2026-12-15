@@ -610,6 +610,8 @@ try {
       "Message queued in another tab",
       "Offline restart recovery",
       "Relaunch online",
+      "Offline custody via public office",
+      "Upgraded pending message",
       "Direct native office delivery",
     ])
       if (line.includes(text))
@@ -1475,6 +1477,34 @@ try {
     const { verifyOffice } =
       await import("./validation/pwa-office-fixture.mjs");
     const httpOnly = process.env.PWA_TEST_GATEWAY_OUTAGE === "http-only";
+    if (httpOnly && process.env.PWA_TEST_NATIVE_OFFICE === "1") {
+      // Model an upgrade with an old untagged phone event retried via the
+      // desktop and its successor already signed against that missing parent.
+      await page.evaluate(async () => {
+        const { queueText, localPreference, deliverPending } =
+          await import("./outbox.js");
+        const { openDatabase } = await import("./device.js");
+        const peer = await localPreference("last-recipient");
+        const id = await queueText(peer, "Upgraded pending message", true);
+        await queueText(peer, "Offline custody via public office", true);
+        const db = await openDatabase();
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction("outbox", "readwrite");
+          const store = tx.objectStore("outbox"),
+            get = store.get(id);
+          get.onsuccess = () => {
+            const row = get.result;
+            delete row.route;
+            store.put(row);
+          };
+          tx.oncomplete = resolve;
+          tx.onabort = () => reject(tx.error);
+        });
+        db.close();
+        await deliverPending(undefined, peer);
+      });
+      await readMatch(peerLines, /(Upgraded pending message)/);
+    }
     if (httpOnly) {
       httpUnavailable = true;
     } else {
@@ -1495,12 +1525,15 @@ try {
       cert,
     });
     if (process.env.PWA_TEST_NATIVE_OFFICE !== "1") await restoreGateway();
-    else
+    else {
+      assert.equal(observed.get("Offline custody via public office"), 1);
+      if (httpOnly) assert.equal(observed.get("Upgraded pending message"), 1);
       assert.equal(
         observed.get("Direct native office delivery"),
         1,
         "one visible message after cross-office retry",
       );
+    }
     console.log(
       "Passed office custody and retrieval across Worker restart with " +
         (httpOnly

@@ -26,7 +26,12 @@ function announcementBytes(record, ed, x, account) {
 }
 
 // Port zero binds the author's identity without advertising a dialable endpoint.
-export async function phoneAnnouncement(device, certificate, port = 0) {
+export async function phoneAnnouncement(
+  device,
+  certificate,
+  port = 0,
+  name = "",
+) {
   const publicBytes = async (key) =>
     new Uint8Array(await crypto.subtle.exportKey("raw", key.publicKey));
   const ed = await publicBytes(device.signing);
@@ -35,7 +40,7 @@ export async function phoneAnnouncement(device, certificate, port = 0) {
     user_id: await fingerprint("mesh-talk-id-v1", ed),
     ed25519_pub: [...ed],
     x25519_pub: [...x],
-    name: "Mesh Talk phone",
+    name,
     tcp_port: port,
     post_office: false,
     account_cert: certificate,
