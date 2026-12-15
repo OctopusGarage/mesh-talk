@@ -23,6 +23,7 @@ import { federatedMailbox } from "./mailbox.js";
 import { hex, unhex } from "./wire.js";
 import {
   GatewayError,
+  accountChat,
   findRecipient,
   listContacts,
   gatewayChallenge,
@@ -406,6 +407,7 @@ function openDetails() {
   showRoute();
   panel.refresh();
   dialog.showModal();
+  if (officeRoute && $("office-settings").open) void refreshSuggestions();
   dialog.scrollTop = 0;
   if (history.state?.view !== "details")
     history.pushState({ view: "details" }, "");
@@ -413,6 +415,7 @@ function openDetails() {
 $("settings").onclick = $("forwarding").onclick = openDetails;
 $("close").onclick = () => dialog.close();
 dialog.onclose = () => {
+  stopHintRefresh();
   hideGrant();
   if (history.state?.view === "details") history.back();
   schedule();
@@ -945,6 +948,7 @@ function renderHints(hints = []) {
     button.textContent =
       t("Use backup · ", "设为备用 · ") + new URL(hint.url).host;
     button.onclick = async () => {
+      stopHintRefresh();
       const target = recipient,
         epoch = routeEpoch;
       button.disabled = true;
@@ -1079,6 +1083,98 @@ function showRoute() {
       ? t("Computer · Backup available", "电脑 · 已设置备用邮局")
       : t("Using your computer", "正在使用你的电脑");
 }
+async function updateHints(offices) {
+  if (!Array.isArray(offices) || offices.length > 8)
+    throw Error("Invalid office list");
+  const hints = offices.flatMap((row) => {
+    try {
+      const { url, key, root } = row;
+      const parsed = new URL(url);
+      if (
+        parsed.protocol === "https:" &&
+        parsed.origin === url &&
+        /^[a-f0-9]{64}$/.test(key)
+      )
+        return [
+          {
+            url,
+            key,
+            ...(typeof root === "string" &&
+            root.length <= 1090 &&
+            parsed.hostname.endsWith(".local")
+              ? { root }
+              : {}),
+          },
+        ];
+    } catch {}
+    return [];
+  });
+  if (hints.length !== offices.length) throw Error("Invalid office suggestion");
+  if (JSON.stringify(hints) !== shownHints) {
+    renderHints(hints);
+    await localPreference(hintKey(), hints);
+  }
+  return hints.length;
+}
+
+// Office pulls never supply desktop recommendations. Refresh on demand using
+// the existing sealed read, without switching routes or advancing inbox state.
+const hintStatus = $("hint-status");
+const refreshOffices = $("refresh-offices");
+let hintSession = 0,
+  hintRead;
+function stopHintRefresh() {
+  hintSession++;
+  refreshOffices.disabled = false;
+  hintStatus.hidden = true;
+}
+async function refreshSuggestions() {
+  if (
+    !recipient ||
+    !dialog.open ||
+    !$("office-settings").open ||
+    refreshOffices.disabled
+  )
+    return;
+  const session = hintSession,
+    peer = recipient,
+    epoch = routeEpoch;
+  const current = () =>
+    session === hintSession &&
+    recipient === peer &&
+    routeEpoch === epoch &&
+    dialog.open &&
+    $("office-settings").open;
+  refreshOffices.disabled = true;
+  hintStatus.hidden = false;
+  hintStatus.textContent = t("Checking your computer…", "正在从电脑获取邮局…");
+  try {
+    if (!hintRead || hintRead.peer !== peer || hintRead.binding !== linked) {
+      const request = accountChat(peer, undefined, undefined, linked).finally(
+        () => {
+          if (hintRead?.request === request) hintRead = undefined;
+        },
+      );
+      hintRead = { peer, binding: linked, request };
+    }
+    const { offices } = await hintRead.request;
+    if (!current()) return;
+    const count = await updateHints(offices);
+    if (current())
+      hintStatus.textContent = count
+        ? t("Office list updated.", "邮局列表已更新。")
+        : t("Your computer has no suggested offices.", "电脑暂未推荐邮局。");
+  } catch {
+    if (current())
+      hintStatus.textContent = t(
+        "Couldn’t update the list. Open Mesh Talk on your paired computer, join its Wi-Fi and try again.",
+        "更新失败。请在已配对电脑上打开 Mesh Talk，手机连接同一 Wi-Fi 后重试。",
+      );
+  } finally {
+    if (session === hintSession) refreshOffices.disabled = false;
+  }
+}
+refreshOffices.onclick = refreshSuggestions;
 async function renderReplies(peer, remote, office, foreground = false) {
   const rows = remote
     ? await panel.watch(office, () =>
@@ -1091,39 +1187,10 @@ async function renderReplies(peer, remote, office, foreground = false) {
     (!remote || officeRoute === office)
   ) {
     paint(rows);
-    if (
-      remote &&
-      !office &&
-      Array.isArray(rows.offices) &&
-      rows.offices.length <= 8
-    ) {
-      const hints = rows.offices.flatMap(({ url, key, root }) => {
-        try {
-          const parsed = new URL(url);
-          if (
-            parsed.protocol === "https:" &&
-            parsed.origin === url &&
-            /^[a-f0-9]{64}$/.test(key)
-          )
-            return [
-              {
-                url,
-                key,
-                ...(typeof root === "string" &&
-                root.length <= 1090 &&
-                parsed.hostname.endsWith(".local")
-                  ? { root }
-                  : {}),
-              },
-            ];
-        } catch {}
-        return [];
-      });
-      if (JSON.stringify(hints) !== shownHints) {
-        renderHints(hints);
-        await localPreference(hintKey(), hints);
-        if (recipient !== peer || officeRoute !== office) return;
-      }
+    if (remote && !office && Array.isArray(rows.offices)) {
+      // Invalid optional recommendations must never interrupt ordinary chat.
+      await updateHints(rows.offices).catch(() => {});
+      if (recipient !== peer || officeRoute !== office) return;
     }
     if (remote) connection();
     if (remote && active() && typeof rows.presence === "number") {
@@ -1556,6 +1623,10 @@ function hideGrant() {
 }
 for (const id of ["manual-office", "office-settings", "device-settings"]) {
   $(id).ontoggle = () => {
+    if (id === "office-settings") {
+      if (!$(id).open) stopHintRefresh();
+      else if (officeRoute) void refreshSuggestions();
+    }
     if ($(id).open && dialog.open) $(id).scrollIntoView({ block: "start" });
     else if (id !== "device-settings") hideGrant();
   };

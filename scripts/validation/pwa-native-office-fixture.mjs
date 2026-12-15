@@ -619,7 +619,58 @@ export async function verifyNativeOffice({
           history.state?.view === "chat" &&
           !document.getElementById("details").open,
       );
+      if (action === "use-office") {
+        // Model a phone that saved the LAN list before a public office was added.
+        await page.evaluate(async () => {
+          const { savedBinding } = await import("./device.js");
+          const { localPreference } = await import("./outbox.js");
+          const { hex } = await import("./wire.js");
+          const b = await savedBinding();
+          const key =
+            "paired-offices/" +
+            hex(b.certificate.account_ed25519_pub) +
+            "/" +
+            hex(b.source.ed25519_pub);
+          const hints = await localPreference(key);
+          if (hints.length !== 2) throw Error("Expected two desktop hints");
+          await localPreference(key, hints.slice(1));
+        });
+        await page.reload();
+        await page.locator("#compose:visible").waitFor();
+      }
       await page.locator("#forwarding").click();
+      if (action === "use-office") {
+        const choices = page.locator("#office-options > button");
+        assert.equal(await choices.count(), 1);
+        await page.locator("#office-settings > summary").click();
+        await page.getByText("Office list updated.", { exact: true }).waitFor();
+        assert.equal(await choices.count(), 2);
+        assert.equal(
+          await choices.first().innerText(),
+          "Use backup · " + new URL(office).host,
+        );
+        await page.evaluate(() => {
+          const original = window.fetch;
+          window.fetch = (...args) => {
+            if (String(args[0]).endsWith("/v1/account-chat")) {
+              window.fetch = original;
+              return Promise.reject(new TypeError("PC unavailable"));
+            }
+            return original(...args);
+          };
+        });
+        await page.locator("#refresh-offices").click();
+        await page
+          .locator("#hint-status")
+          .filter({ hasText: "Couldn’t update" })
+          .waitFor();
+        assert.equal(await choices.count(), 2);
+        await page.locator("#refresh-offices").click();
+        await page.getByText("Office list updated.", { exact: true }).waitFor();
+        console.log(
+          "Passed stale office list recovery, offline retention and retry without leaving the selected office.",
+        );
+      }
       await page
         .locator("#nodes li.current")
         .getByText(expected, { exact: true })

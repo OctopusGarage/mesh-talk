@@ -310,6 +310,10 @@ local HTTP grant. Revoke its grants separately at any configured post office.
 A fresh one-time invitation is required to authorize the device again.
 
 For offline custody, open **Connection details → Post-office access**.
+While using an office, opening this section checks your paired computer for
+new suggestions without changing the route. If an office is missing, open
+Mesh Talk on that computer, join its Wi-Fi and tap **Refresh offices from my PC**.
+An unavailable computer leaves the last verified list in place.
 If your computer suggests a post office, tap **Use backup** beside its
 address. The phone checks access for this chat before saving. If you see
 403, ask the operator to check mailbox access, then tap the suggestion again.
