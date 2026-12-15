@@ -13,6 +13,7 @@ import {
   deliverPending,
   openHistory,
   resumeSentHistory,
+  verifySentHistory,
   hasOfficeWork,
   queueText,
   replies,
@@ -401,12 +402,81 @@ function bind(binding) {
     t("Paired computer · ", "已配对电脑 · ") + binding.gateway;
   show("choose");
 }
+let deliveredCopy,
+  historyCheck,
+  detailsSession = 0;
+async function checkSentCopy() {
+  const label = $("history-sync");
+  const session = ++detailsSession;
+  const peer = recipient,
+    binding = linked,
+    copy = deliveredCopy;
+  label.hidden = true;
+  if (screen !== "chat" || !peer || !binding || copy?.peer !== peer || !copy.id)
+    return;
+  const current = () =>
+    session === detailsSession &&
+    dialog.open &&
+    peer === recipient &&
+    binding === linked &&
+    deliveredCopy?.id === copy.id;
+  label.hidden = false;
+  label.textContent = t(
+    "Checking the last delivered post office message on My PC…",
+    "正在检查最近经邮局送达的消息是否已同步到电脑…",
+  );
+  try {
+    if (
+      !historyCheck ||
+      historyCheck.peer !== peer ||
+      historyCheck.id !== copy.id ||
+      historyCheck.binding !== binding
+    ) {
+      const request = verifySentHistory(peer, binding, copy.id).finally(() => {
+        if (historyCheck?.request === request) historyCheck = undefined;
+      });
+      historyCheck = { peer, binding, id: copy.id, request };
+    }
+    const result = await historyCheck.request;
+    if (!current()) return;
+    label.textContent =
+      result === "confirmed"
+        ? t(
+            "My PC has the last delivered post office message.",
+            "最近经邮局送达的消息已同步到电脑。",
+          )
+        : result === "disabled"
+          ? t("History sync is off on My PC.", "电脑未开启聊天记录同步。")
+          : t(
+              "The message is missing from recent PC history.",
+              "电脑最近的聊天记录中未找到这条消息。",
+            );
+  } catch (error) {
+    if (!current()) return;
+    label.textContent =
+      error.status === 403
+        ? t(
+            "My PC denied history sync. Check linked devices and contact access.",
+            "电脑拒绝同步，请检查已关联设备和联系人权限。",
+          )
+        : error instanceof ConnectionProblem && !error.status
+          ? t(
+              "History sync pending. Reconnect to your computer’s Wi-Fi and reopen details.",
+              "等待同步。连接电脑所在的 Wi-Fi 后重新打开详情。",
+            )
+          : t(
+              "Couldn’t verify PC history. Reopen details to retry.",
+              "无法确认电脑上的记录，重新打开详情可重试。",
+            );
+  }
+}
 function openDetails() {
   if (dialog.open || sending) return;
   clearTimeout(timer);
   showRoute();
   panel.refresh();
   dialog.showModal();
+  void checkSentCopy();
   if (officeRoute && $("office-settings").open) void refreshSuggestions();
   dialog.scrollTop = 0;
   if (history.state?.view !== "details")
@@ -415,6 +485,7 @@ function openDetails() {
 $("settings").onclick = $("forwarding").onclick = openDetails;
 $("close").onclick = () => dialog.close();
 dialog.onclose = () => {
+  detailsSession++;
   stopHintRefresh();
   hideGrant();
   if (history.state?.view === "details") history.back();
@@ -855,6 +926,11 @@ async function openChat(peer, restore = false) {
   if (retry.hidden) check();
 }
 function paint(rows, bottom = false) {
+  const changed =
+    deliveredCopy?.id !== rows.lastDelivery ||
+    deliveredCopy?.peer !== recipient;
+  deliveredCopy = { peer: recipient, id: rows.lastDelivery };
+  if (changed && dialog.open) void checkSentCopy();
   const history = $("history"),
     list = $("reply-list");
   const follow = bottom || tools.nearEnd();

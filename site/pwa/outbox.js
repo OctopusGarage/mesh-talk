@@ -703,10 +703,24 @@ export async function resumeSentHistory(binding) {
   );
 }
 
-async function mirrorSent(peer, binding, scope, lock, legacy) {
+// Explicit checks join any in-flight copy before reading the desktop projection.
+// An earlier lost reply must not turn a refresh into a second contact send.
+export async function verifySentHistory(peer, binding, id) {
+  const account = await fingerprint(
+    "mesh-talk-account-v1",
+    Uint8Array.from(binding.certificate.account_ed25519_pub),
+  );
+  const scope = account + "/" + peer.device;
+  await mirrorSent(peer, binding, scope, "mesh-talk-pwa/dm/" + scope, [], true);
+  const answer = await accountChat(peer, undefined, undefined, binding);
+  if (answer.messages.some((m) => m.own && m.id === id)) return "confirmed";
+  return answer.historySync === false ? "disabled" : "unconfirmed";
+}
+
+async function mirrorSent(peer, binding, scope, lock, legacy, wait = false) {
   await navigator.locks.request(
     lock + "/history",
-    { ifAvailable: true },
+    { ifAvailable: !wait },
     async (owner) => {
       if (!owner) return;
       const db = await openDatabase();
@@ -1129,7 +1143,12 @@ export async function replies(
             : pending.custody?.receipt.expires > Date.now()
               ? "held"
               : "queued";
-          return { text: row.text, clock: row.clock, state, own: true };
+          return {
+            text: row.text,
+            clock: row.clock,
+            state,
+            own: true,
+          };
         }),
       );
       if (
@@ -1156,6 +1175,7 @@ export async function replies(
       }
       rows.recover =
         refresh && office && inbox.recoveryHead?.office === office.key;
+      rows.lastDelivery = inbox.lastDelivery;
       rows.presence = presence;
       rows.offices = offices;
       return rows;

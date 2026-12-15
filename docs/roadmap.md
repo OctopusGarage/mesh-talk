@@ -231,6 +231,31 @@ A fallback gateway can return only mail it has obtained. Show local queueing,
 durable post-office custody and authenticated recipient delivery separately.
 Resume foreground sync after suspension. Consider lock-screen push separately.
 
+### Independent sent history for linked devices (planned)
+
+Today an office delivery still relies on the phone reaching its paired computer
+to publish sent history. Remove that dependency for new messages. At first
+submission prepare a separate signed, encrypted account copy with the same
+logical ID, conversation, original time and retention rules. Only certified
+devices allowed to sync history may open it. Use the existing account sync
+and mailbox mechanisms. Keep the roster and content out of office metadata.
+Track contact custody, recipient delivery and history import independently.
+A history failure must never retry the contact send or claim a successful import.
+
+Use a scoped mailbox change notification after durable deposit. Treat online
+presence as a wake hint only. On reconnect or a missed notification, resume
+from each device's durable cursor with bounded pages and quotas. Validate
+membership, revocation, history policy, expiration and suppressions at import.
+Acknowledge only after commit. Deduplicate across LAN and public offices,
+direct phone repair and native sibling sync. A contact may return an original
+verifiable encrypted copy for repair, never author our sent history from text.
+
+Test with the phone terminated after both deposits and the paired PC offline.
+Reconnect two eligible devices separately. Require one outgoing row per device
+and one delivery to the contact, including after a lost acknowledgement,
+replayed notifications and office restart. Reject revoked devices and forged
+copies. Verify no idle history polling and no resurrection of deleted messages.
+
 ### Feasibility and acceptance
 
 1. Install on a physical iPhone and Android phone. Verify LAN DNS (including

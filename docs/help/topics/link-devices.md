@@ -346,7 +346,10 @@ and avoid sending the same text again.
 After **Delivered**, the phone can copy your outgoing office texts into
 your paired computer’s history. Keep history sync enabled on the computer.
 If it was offline, reopen the app when its phone gateway is available.
-You can stay on the office route. New delivered texts waiting to sync stay
+You can stay on the office route. Open chat details to retry the copy and
+check the most recent office delivery against the computer’s last 32 messages.
+An older message outside this window can remain unconfirmed. **Delivered**
+only confirms the contact received it. New delivered texts waiting to sync stay
 encrypted on the phone even after they leave the 32-message view. If the
 queue fills, reconnect to your computer before sending more through a post
 office. Clearing site data removes unsynced copies. Earlier versions can

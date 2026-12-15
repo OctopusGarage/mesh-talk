@@ -424,6 +424,10 @@ export async function verifyNativeOffice({
     const online = page.locator("#subtitle").filter({ hasText: /^Online$/ });
     await online.waitFor({ timeout: 25000 });
     await page.locator("#settings").click();
+    await page
+      .locator("#history-sync")
+      .filter({ hasText: /History sync pending|Couldn’t verify PC history/ })
+      .waitFor();
     await online.waitFor({ state: "detached", timeout: 19000 });
     console.log(
       "Passed visible native presence and expiry while renewal is paused.",
@@ -605,6 +609,10 @@ export async function verifyNativeOffice({
       () => !document.querySelector("#refresh").disabled,
     );
     await page.locator("#settings").click();
+    await page
+      .locator("#history-sync")
+      .filter({ hasText: "My PC has the last delivered post office message." })
+      .waitFor();
     await page
       .locator("#nodes li.current")
       .getByText("Same-account PC · Loopback")
