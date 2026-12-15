@@ -3243,6 +3243,7 @@
             "node::discovery_origin::tests::",
             "node::bridge_directory::tests::",
             "node::bridge_client::tests::",
+            "node::serving::mailbox_watch::",
             "node::postbox::tests::",
             "postoffice::federation::tests::",
             "discovery::roster::"

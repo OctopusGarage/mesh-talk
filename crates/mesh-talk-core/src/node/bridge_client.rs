@@ -627,6 +627,11 @@ impl Node {
         if changed_route || newly_eligible {
             self.delivery_notify.notify_one();
         }
+        // A parked watch covers only the mailbox IDs captured before its drain.
+        // Rebuild that set after publication, never on an unchanged lease renewal.
+        if newly_eligible {
+            self.post_office_receive_notify.notify_one();
+        }
         Some(ids)
     }
 
@@ -1599,19 +1604,28 @@ mod tests {
         };
         let policy = BridgePolicyStamp::capture(&node);
         let woke = || node.delivery_notify.notified().now_or_never().is_some();
+        let receive_woke = || {
+            node.post_office_receive_notify
+                .notified()
+                .now_or_never()
+                .is_some()
+        };
         woke();
+        receive_woke();
         *node.peer_snapshot_hook.lock().unwrap() =
             Some(Box::new(|| panic!("empty reply persisted peers")));
         node.publish_bridge_response(&relay, vec![], None, Instant::now(), &policy)
             .await
             .unwrap();
         assert!(!woke());
+        assert!(!receive_woke());
         assert!(node.peer_snapshot_hook.lock().unwrap().take().is_some());
         for (proofs, expected) in [(vec![proof.clone()], true), (vec![proof.clone()], false)] {
             node.publish_bridge_response(&relay, proofs, None, Instant::now(), &policy)
                 .await
                 .unwrap();
             assert_eq!(woke(), expected);
+            assert_eq!(receive_woke(), expected);
         }
         for (port, expected) in [(47003, true), (47003, false), (47004, true)] {
             node.publish_bridge_response(
@@ -1625,6 +1639,7 @@ mod tests {
             .unwrap();
             assert_eq!(woke(), expected);
         }
+        assert!(!receive_woke(), "gateway-only changes keep mailbox scopes");
         // A route that returns after recovery authorization expired is new work.
         node.bridge_dm_pull_peers
             .lock()
@@ -1634,6 +1649,7 @@ mod tests {
             .await
             .unwrap();
         assert!(woke());
+        assert!(receive_woke());
     }
 
     #[tokio::test]

@@ -3265,7 +3265,11 @@ socket; a partially read encrypted frame is never recycled. Local committed
 business changes and explicit network, mailbox-policy and peer-verification
 changes invalidate quiet admission; restricted selection, transport hints and
 channel scheduling writes cannot feed their own receive loop. Routine roster
-heartbeats do not restart valid watch operations.
+heartbeats do not restart valid watch operations. A newly eligible device,
+including one returning after directory expiry, invalidates the previous mailbox
+selection after its proof is persisted and policy rechecked. The existing receive
+owner coalesces these notifications and rebuilds the scope set. Renewing a live
+lease or changing only the gateway port adds no receive work.
 
 Notification sockets have a separate four-socket outgoing budget per participant,
 including raced routes, alongside the existing eight ordinary TCP slots. Relays

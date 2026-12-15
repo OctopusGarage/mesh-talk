@@ -764,6 +764,12 @@ small status page cannot sort the whole retained history.
 
 ### Missed wakes and incomplete observations
 
+A watch can observe only the scopes captured at subscription. When a verified
+directory introduction adds a mailbox, wake the receiver after the eligibility
+change commits, even if the relay address is unchanged. Exercise the first
+introduction, renewal and re-entry after expiry in
+`directory_renewals_only_wake_delivery_for_usable_changes`.
+
 When replacing fast polling with sparse recovery, preserve the progress that the
 old poll accidentally supplied. A completed record is not active demand, but a
 failed read, deferred capacity, unfinished page or invalidation arriving during a
