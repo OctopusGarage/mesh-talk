@@ -987,3 +987,61 @@ it("routes live transfers only to the accepted temporary peer and clears the rou
     vi.unstubAllGlobals();
   }
 });
+
+it("keeps contact controls distinct and closes the temporary form on a DM switch", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const before = useChat.getState();
+  const auth = useAuth.getState();
+  const rootHost = document.createElement("div");
+  document.body.append(rootHost);
+  const root = createRoot(rootHost);
+  const errors = vi.spyOn(console, "error");
+  try {
+    useAuth.setState({
+      user: { id: "me", username: "me", display_name: "Me" },
+    });
+    useChat.setState({
+      active: { kind: "account", id: "bob", name: "Bob" },
+      myAccountId: "me",
+      ready: true,
+      loading: false,
+    });
+    await act(async () => root.render(createElement(ConversationView)));
+    const launch = () =>
+      rootHost.querySelector<HTMLButtonElement>(
+        'button[aria-label="Temporary chat"]',
+      )!;
+    await act(async () => launch().click());
+    expect(
+      document.querySelector('[data-testid="create-channel-dialog"]'),
+    ).not.toBeNull();
+    await act(async () =>
+      useChat.setState({
+        active: { kind: "account", id: "carol", name: "Carol" },
+      }),
+    );
+    expect(
+      document.querySelector('[data-testid="create-channel-dialog"]'),
+    ).toBeNull();
+    await act(async () => launch().click());
+    const dialog = document.querySelector(
+      '[data-testid="create-channel-dialog"]',
+    )!;
+    await act(async () => {
+      [...dialog.querySelectorAll("button")]
+        .find((b) => b.textContent === "Cancel")!
+        .click();
+    });
+    expect(
+      document.querySelector('[data-testid="create-channel-dialog"]'),
+    ).toBeNull();
+    expect(errors.mock.calls.flat().join(" ")).not.toContain("same key");
+  } finally {
+    await act(async () => root.unmount());
+    rootHost.remove();
+    useChat.setState(before, true);
+    useAuth.setState(auth, true);
+    errors.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});

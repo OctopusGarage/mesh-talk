@@ -50,6 +50,7 @@ import {
 import { useFavoriteMembership } from "./favorites/useFavoriteMembership";
 import { displayIdentity } from "@/lib/displayIdentity";
 import {
+  Fragment,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -713,20 +714,17 @@ export function ConversationView() {
           />
         )}
         {recipient && (
-          <>
+          <Fragment key={conversationScope}>
             {active.kind === "account" && (
-              <TemporaryLauncher key={active.id} account={active.id} />
+              <TemporaryLauncher account={active.id} />
             )}
-            <AttachmentReceiveSettings
-              key={recipient.account}
-              account={recipient.account}
-            />
+            <AttachmentReceiveSettings account={recipient.account} />
             <CallButtons accountId={recipient.account} name={recipient.name} />
             <VerifyContactDialog
               accountId={recipient.account}
               name={recipient.name}
             />
-          </>
+          </Fragment>
         )}
         {isChannel &&
           !previousAccount &&
