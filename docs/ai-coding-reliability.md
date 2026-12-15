@@ -2913,6 +2913,12 @@ metadata, legacy decode and remount through the inline-media regressions.
 
 ### Fixtures that bypass production paths
 
+For synthetic file pastes, verify the file count on the dispatched event and
+that the composer prevented default handling. Firefox can drop the supplied
+files when constructing a synthetic clipboard event. Restore the transfer on
+that event only and keep the real paste handler and send flow under test.
+See the [private and group photo scenarios](../frontend/e2e/automatic-delivery.spec.ts).
+
 When multiple devices can answer account discovery, resolve the acting device
 from the committed grant before exercising a device-bound action. Fixture order
 does not identify the authorized device. The [temporary chat transition test](../crates/mesh-talk-core/src/node/account_group/tests/owner_targets.rs)

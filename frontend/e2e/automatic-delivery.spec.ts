@@ -1077,7 +1077,7 @@ for (const group of [true, false]) {
       await page.getByTestId("conversation-row-chan_team_dddd4444").click();
     else await openBobDm(page);
     const input = page.getByTestId("composer-input");
-    await input.evaluate(async (element, group) => {
+    const paste = await input.evaluate(async (element, group) => {
       const host = window as unknown as {
         __mockDeferNext(command: string): void;
       };
@@ -1092,14 +1092,22 @@ for (const group of [true, false]) {
       );
       const data = new DataTransfer();
       data.items.add(new File([blob], "inline.png", { type: "image/png" }));
-      element.dispatchEvent(
-        new ClipboardEvent("paste", {
-          bubbles: true,
-          cancelable: true,
-          clipboardData: data,
-        }),
-      );
+      const event = new ClipboardEvent("paste", {
+        bubbles: true,
+        cancelable: true,
+        clipboardData: data,
+      });
+      // Firefox drops the supplied files when constructing a synthetic paste.
+      if (!event.clipboardData?.files.length) {
+        Object.defineProperty(event, "clipboardData", { value: data });
+      }
+      element.dispatchEvent(event);
+      return {
+        files: event.clipboardData?.files.length,
+        prevented: event.defaultPrevented,
+      };
     }, group);
+    expect(paste).toEqual({ files: 1, prevented: true });
     await expect(page.getByTestId("composer-pending-files")).toBeVisible();
     await input.press("Enter");
     const pending = page
