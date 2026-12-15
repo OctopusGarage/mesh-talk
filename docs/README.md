@@ -120,6 +120,7 @@ subscriptions and incoming HTTP webhooks are later stages.
 | Doc                                                                                           | What it covers                                                                                                 |
 | --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
 | [`AGENTS.md`](../AGENTS.md)                                                                   | Repository guidelines for AI agents / contributors — structure, build/test commands, conventions.              |
+| [Plugin requirements](plugin-requirements.md) | Deferred design for optional applications, marketplace distribution and compatibility. |
 | [`docs/event-driven-design.md`](event-driven-design.md)                                      | Event catalog, listener registration, lifecycle, recovery, and scheduling design.                               |
 | [`docs/scheduled-work.md`](scheduled-work.md)                                                | Scheduled-work owners, registration contracts, retry, recovery, and lifecycle verification.                    |
 | [`docs/performance-requirements.md`](performance-requirements.md)                             | Low-power resource budgets, demand-driven work, bounded retention and performance regression evidence.         |
