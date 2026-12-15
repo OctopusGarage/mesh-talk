@@ -427,3 +427,27 @@ it("reads on viewport entry and discards replies after the row leaves", async ()
     vi.unstubAllGlobals();
   }
 });
+
+it("retires an unopened message preview at its deadline without rereading history", async () => {
+  vi.useFakeTimers();
+  try {
+    const read = vi
+      .spyOn(chat, "ownerHistory")
+      .mockResolvedValue([
+        { ...lastMessage("Time limited"), expires_at_ms: Date.now() + 1000 },
+      ]);
+    const row = await renderContact();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(999);
+    });
+    expect(row.textContent).toContain("Time limited");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(row.textContent).toBe("Bob");
+    expect(row.innerHTML).not.toContain("Time limited");
+    expect(read).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});

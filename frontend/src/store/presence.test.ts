@@ -27,6 +27,7 @@ import {
 } from "@/lib/syncInvalidation";
 import {
   agePresence,
+  ensureDeviceHistory,
   forgetContactLastSeen,
   hasReconnectingPresence,
   presenceStatus,
@@ -1767,4 +1768,65 @@ it("retries unavailable device history on existing refreshes and retires stale r
   await vi.advanceTimersByTimeAsync(0);
   expect(observations).toHaveBeenCalledTimes(3);
   expect(publish).toHaveBeenCalledTimes(1);
+});
+
+it("refreshes only missing siblings in the current owner's roster", async () => {
+  const account = "a".repeat(32),
+    known = "b".repeat(32),
+    added = "c".repeat(32);
+  const devices = vi
+    .fn()
+    .mockResolvedValueOnce([[known, 15]])
+    .mockResolvedValueOnce([
+      [known, 15],
+      [added, 42],
+    ]);
+  observations
+    .mockReset()
+    .mockImplementation(async ({ operation }) =>
+      operation.kind === "devices" ? devices() : [],
+    );
+  getPresence.mockResolvedValue({});
+  const stop = usePresence.getState().start({ account, contacts: () => [] });
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    ensureDeviceHistory("other", account, [added]);
+    ensureDeviceHistory("alice", "f".repeat(32), [added]);
+    ensureDeviceHistory("alice", account, [known]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(devices).toHaveBeenCalledTimes(1);
+    ensureDeviceHistory("alice", account, [known, added]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(devices).toHaveBeenCalledTimes(2);
+    expect(usePresence.getState().deviceHistory?.entries.get(added)).toBe(42);
+  } finally {
+    stop();
+  }
+});
+
+it("skips invalid, duplicate and older device evidence without checkpoint churn", async () => {
+  const account = "a".repeat(32),
+    id = "b".repeat(32);
+  const publish = vi.fn();
+  const history = openDeviceLastSeen("alice", account, () => true, publish);
+  observations.mockReset().mockResolvedValue([[id, 100]]);
+  history.checkpoint(100);
+  await vi.advanceTimersByTimeAsync(0);
+  const evidence = [
+    { source: "local" as const, last_seen_secs: 0, expires_in_secs: 15 },
+  ];
+  history.observe(
+    [
+      { user_id: account, evidence },
+      { user_id: "invalid", evidence },
+    ],
+    160,
+    0,
+  );
+  history.observe([{ user_id: id, evidence }], 100, 0);
+  history.observe([{ user_id: id, evidence }], 101, 2);
+  history.checkpoint(170);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(observations).toHaveBeenCalledTimes(1);
+  expect(publish).toHaveBeenCalledExactlyOnceWith(new Map([[id, 100]]));
 });
