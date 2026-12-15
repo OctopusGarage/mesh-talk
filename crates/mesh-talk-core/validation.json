@@ -391,6 +391,7 @@
           "package": "mesh-talk-core",
           "filters": [
             "group_recovery_reconnect_resets_idle_backoff_immediately",
+            "group_recovery_closed_exchange_paces_repeat_wakes_and_allows_reconnect",
             "replica_event_upgrades_before_transfer_and_legacy_peer_closes_safely"
           ]
         }
@@ -3908,6 +3909,8 @@
           "package": "mesh-talk-core",
           "filters": [
             "node::search::tests::account_ever_history_",
+            "file_receive_runtime_rotation_falls_back_above_its_bound",
+            "file_receive_discovery_preserves_account_epochs_and_undiscovered_work",
             "node::conversation::tests::",
             "receipt_retirement",
             "retained_receipt_waits_for_original_then_authenticates_again",

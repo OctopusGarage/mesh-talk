@@ -3,6 +3,13 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Share channel transport backoff across recovery triggers
+
+A targeted wake and a fallback sweep can select the same failed member in
+one turn. Use the existing bounded retry schedule before peer admission so
+other replicas can proceed. Keep the [network recovery contract](network-design-reference.md)
+independent of foreground sends and delivery receipts.
+
 ## Keep phone pairing scannable at minimum desktop size
 
 Keep the contact selector directly above the QR. In short desktop windows

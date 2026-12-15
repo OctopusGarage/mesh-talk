@@ -1012,6 +1012,13 @@ Metadata readiness comes from source-checked index completion, never a read-only
 cache miss. A successful retry after a failed read separately refreshes the UI
 without creating another channel-recovery input.
 
+Targeted and fallback member pulls share up to 256 transient transport failure
+hints per node. A failed channel and device pair backs off for 3–60 seconds
+on unchanged endpoints, network and privacy generations. Selection skips
+cooling members before allocating the three peer slots. Successful exchange
+clears the hint. Local capacity pressure and child cancellation leave no peer
+failure evidence. The existing failed-group sweep owns retry opportunities.
+
 The same recovery owner drains outbound signed control replay through finite
 pages of at most 32 channel IDs. It rereads current eligibility and recipients
 after metadata preparation. Each turn prepares and distributes at most one

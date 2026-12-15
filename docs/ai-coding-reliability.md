@@ -828,6 +828,9 @@ continue ready targets and local pages, and invalidate waits on meaningful
 changes without claiming completion. The custody owner in
 [channel recovery](../crates/mesh-talk-core/src/node/channels.rs) exercises failed
 peer backoff, independent group pagination and prompt new-generation recovery.
+Apply the same deadline to targeted and fallback entry points. The
+`group_recovery_closed_exchange_paces_repeat_wakes_and_allows_reconnect`
+loopback test checks both against one closed session and a new network generation.
 A failed or incomplete cycle must not erase its scheduling observation merely
 because it cannot acknowledge success. Ordinary unchanged notifications still
 respect its retained retry deadline, before routing or eligibility preparation;

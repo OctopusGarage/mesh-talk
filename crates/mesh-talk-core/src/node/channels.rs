@@ -36,6 +36,17 @@ const CHANNEL_RECOVERY_WAKE_BATCH: usize = 8;
 pub(in crate::node) const CHANNEL_RECOVERY_MAX_INTERVAL: Duration = Duration::from_secs(60);
 const CHANNEL_RECOVERY_GROUP_CONCURRENCY: usize = 2;
 
+// Targeted notifications and periodic repair share these bounded hints.
+// Heartbeats do not change the route, but relocation and reconnect do.
+pub(super) type RecoveryRetries = super::delivery_retry::RetrySchedule<
+    (ConversationId, [u8; 32], [u8; 32]),
+    (crate::discovery::roster::SchedulingEndpoints, u64, u64),
+>;
+
+pub(super) fn recovery_retries() -> RecoveryRetries {
+    RecoveryRetries::with_failure_bounds(CHANNEL_RECOVERY_INTERVAL, CHANNEL_RECOVERY_MAX_INTERVAL)
+}
+
 /// Scheduling evidence only: no pending row or cached authority grants progress.
 #[derive(Default)]
 pub(super) struct LocalRecoveryWork {
@@ -4926,22 +4937,53 @@ impl Node {
         ]));
         let start = rotation.wrapping_add(cursor) % peers.len();
         let failed = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let rounds = (0..peers.len().min(CHANNEL_RECOVERY_PEERS_PER_TICK)).map(|offset| {
+        let network = *self.network_changes.borrow();
+        let privacy = self
+            .privacy
+            .generation
+            .load(std::sync::atomic::Ordering::Acquire);
+        let selected = {
+            let mut retries = self.channel_recovery_retries.lock().unwrap();
+            let now = Instant::now();
+            peers
+                .iter()
+                .cycle()
+                .skip(start)
+                .take(peers.len())
+                .filter_map(|peer| {
+                    let key = (channel, peer.public.ed25519_pub, peer.public.x25519_pub);
+                    let route = (peer.scheduling_endpoints(), network, privacy);
+                    if !retries.ready(&key, &route, now) {
+                        // Keep repair eligible without spending a slot or renewing the deadline.
+                        failed.store(true, std::sync::atomic::Ordering::Relaxed);
+                        return None;
+                    }
+                    Some((peer.clone(), key, route))
+                })
+                .take(CHANNEL_RECOVERY_PEERS_PER_TICK)
+                .collect::<Vec<_>>()
+        };
+        let rounds = selected.into_iter().map(|(peer, key, route)| {
             let failed = failed.clone();
-            let peer = peers[(start + offset) % peers.len()].clone();
             let node = self.clone();
             async move {
                 #[cfg(test)]
                 node.trace_account_client(&peer.public, || {
                     format!("channel_recovery_peer_begin channel={channel:?}")
                 });
+                let mut transport_failed = false;
                 let result = tokio::time::timeout(CHANNEL_RECOVERY_PEER_TIMEOUT, async {
-                    let Ok(mut conn) = node.privacy_sync_dial(peer.addr, &peer.public).await else {
-                        node.observe_mailbox_work(
-                            super::work_observation::reason::CHANNEL_SYNC_TRANSPORT_FAILED,
-                            None,
-                        );
-                        return None;
+                    let mut conn = match node.privacy_sync_dial(peer.addr, &peer.public).await {
+                        Ok(conn) => conn,
+                        Err(error) => {
+                            transport_failed = super::session_pool::remote_dial_timed_out(&error)
+                                || matches!(error, crate::transport::TransportError::Io(_));
+                            node.observe_mailbox_work(
+                                super::work_observation::reason::CHANNEL_SYNC_TRANSPORT_FAILED,
+                                None,
+                            );
+                            return None;
+                        }
                     };
                     #[cfg(test)]
                     node.trace_account_client(&peer.public, || {
@@ -5004,6 +5046,9 @@ impl Node {
                         let report = match round {
                             Ok(report) => report,
                             Err(error) => {
+                                if let super::session::SessionError::Transport(cause) = &error {
+                                    transport_failed = !super::session_pool::local_capacity_busy(cause);
+                                }
                                 log::warn!("channel recovery exchange deferred: {error}");
                                 return None;
                             }
@@ -5052,6 +5097,12 @@ impl Node {
                     unreachable!("finite peer turn batch returns its final result")
                 })
                 .await;
+                if transport_failed {
+                    node.channel_recovery_retries.lock().unwrap()
+                        .finished(key, route, false, Instant::now());
+                } else if matches!(result, Ok(Some(_))) {
+                    node.channel_recovery_retries.lock().unwrap().forget(&key);
+                }
                 if result.is_err() {
                     node.observe_mailbox_work(
                         super::work_observation::reason::CHANNEL_SYNC_TIMEOUT,
@@ -9142,6 +9193,53 @@ mod fanout_tests {
             channels.len(),
             "deadline repair reconciles all groups without new notifications"
         );
+    }
+
+    #[tokio::test]
+    async fn group_recovery_closed_exchange_paces_repeat_wakes_and_allows_reconnect() {
+        let dir = tempfile::tempdir().unwrap();
+        let remote_dir = tempfile::tempdir().unwrap();
+        let node = control_retry_node(dir.path());
+        let remote = control_retry_node(remote_dir.path());
+        let group = node
+            .create_channel("retry", vec![remote.identity.public()])
+            .await
+            .unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        node.roster.lock().unwrap().update(
+            &Announce::new(
+                &remote.identity,
+                "peer",
+                listener.local_addr().unwrap().port(),
+            ),
+            Ipv4Addr::LOCALHOST.into(),
+            &node.user_id(),
+        );
+        let close_exchange = || async {
+            let (socket, _) = tokio::time::timeout(Duration::from_secs(3), listener.accept())
+                .await
+                .expect("expected a recovery connection")
+                .unwrap();
+            drop(remote.privacy_accept(socket).await.unwrap());
+        };
+        let (failed, ()) = tokio::join!(
+            node.pull_channel_from_members(group, 0, false),
+            close_exchange()
+        );
+        assert!(failed);
+        tokio::select! {
+            accepted = listener.accept() => panic!("early duplicate dial: {accepted:?}"),
+            failed = node.pull_channel_from_members(group, 1, true) => assert!(failed),
+        }
+        node.network_changes.send_modify(|revision| *revision += 1);
+        tokio::time::timeout(Duration::from_secs(3), async {
+            tokio::join!(
+                node.pull_channel_from_members(group, 2, false),
+                close_exchange()
+            );
+        })
+        .await
+        .expect("a new network must bypass the old failure");
     }
 
     #[tokio::test]

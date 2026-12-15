@@ -525,6 +525,7 @@ pub struct Node {
     pub(in crate::node) outgoing_file_consents:
         Mutex<HashMap<(EventId, EventId), crate::eventlog::sync::FileConsentStatus>>,
     pub(in crate::node) channel_changes: tokio::sync::broadcast::Sender<ConversationId>,
+    pub(in crate::node) channel_recovery_retries: Mutex<super::channels::RecoveryRetries>,
     pub(in crate::node) channel_recovery_pending: Mutex<HashSet<ConversationId>>,
     pub(in crate::node) join_history_work: Mutex<super::join_history::indexed::HistoryWork>,
     pub(in crate::node) channel_recovery_notify: tokio::sync::Notify,
@@ -1546,6 +1547,7 @@ impl Node {
             outgoing_file_acks: Mutex::new(HashMap::new()),
             outgoing_file_consents: Mutex::new(HashMap::new()),
             channel_changes: tokio::sync::broadcast::channel(256).0,
+            channel_recovery_retries: Mutex::new(super::channels::recovery_retries()),
             channel_recovery_pending: Mutex::new(HashSet::new()),
             join_history_work: Mutex::new(Default::default()),
             channel_recovery_notify: tokio::sync::Notify::new(),

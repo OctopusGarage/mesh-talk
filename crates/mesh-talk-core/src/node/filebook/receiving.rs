@@ -112,7 +112,15 @@ impl IndexedFileBook {
         self.profile.database().transaction(|c| {
             self.check_receive_owner(c)?;
             let (current,mut ticket):(Option<i64>,i64)=c.query_row("SELECT after_commit,next_ticket FROM file_receive_scan WHERE account=?1",[self.account.as_slice()],|r|Ok((r.get(0)?,r.get(1)?)))?;
-            if current!=after {return Err(LogError::StaleCursor);}
+            // Concurrent live and catch-up readers may have fetched the same
+            // page. Only the current owner can acknowledge an already committed
+            // prefix. A rewind or a partially covered page still needs a retry.
+            if current != after {
+                if current > after && rows.last().is_none_or(|last| Some(last.ordinal) <= current) {
+                    return Ok(());
+                }
+                return Err(LogError::StaleCursor);
+            }
             for row in rows {
                 if !row.active || row.header.kind!=EventKind::FileManifest || row.header.author==own {continue;}
                 if !event_ownership::participant_event_owned_on(c, self.check_receive_owner(c)?, row.ordinal)? { continue; }

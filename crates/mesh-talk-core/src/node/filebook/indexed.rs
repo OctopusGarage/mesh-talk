@@ -2659,6 +2659,9 @@ mod tests {
             .committed_headers_page(None, 128)
             .unwrap();
         f.book.discover_receives(None, &first, own).unwrap();
+        // A second reader acquired the same page before the first committed.
+        f.book.discover_receives(None, &first, own).unwrap();
+        f.book.discover_receives(None, &[], own).unwrap();
         let after = f.book.receive_after().unwrap();
         let last = log
             .repository()
@@ -2906,6 +2909,18 @@ mod tests {
             .committed_headers_page(None, 1)
             .unwrap();
         f.book.discover_receives(None, &first, own).unwrap();
+        let full_page = log
+            .repository()
+            .unwrap()
+            .committed_headers_page(None, 128)
+            .unwrap();
+        assert!(
+            matches!(
+                f.book.discover_receives(None, &full_page, own),
+                Err(LogError::StaleCursor)
+            ),
+            "a partial overlap must not advance past an unprocessed manifest"
+        );
         let next = Account::generate();
         participant::prepare_adoption(
             f.book.profile.database(),
@@ -2914,6 +2929,13 @@ mod tests {
         )
         .unwrap();
         participant::finish_adoption(f.book.profile.database(), &next.public()).unwrap();
+        assert!(
+            matches!(
+                f.book.discover_receives(None, &first, own),
+                Err(LogError::StaleCursor)
+            ),
+            "even a fully covered page must reject the retired account owner"
+        );
         log.append_durable(events[2].clone()).unwrap();
         let b = IndexedFileBook::open(f.book.profile.clone()).unwrap();
         b.discover_receives(
