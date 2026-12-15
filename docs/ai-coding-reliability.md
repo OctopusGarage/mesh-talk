@@ -1528,6 +1528,12 @@ object. Cosmetic profile refreshes must not restart inactivity timers, republish
 call state or count as user input. The mounted [App regressions](../frontend/src/App.test.ts)
 exercise metadata updates, actual input and same-owner session replacement.
 
+**Compact sidebar labels.** Reserve space for adjacent actions and constrain
+the label to one line when wrapping would move those controls. Keep the full
+accessible name and expose truncated text on hover. The
+[sidebar layout test](../frontend/e2e/sidebar-row-layout.spec.ts) checks the
+minimum width with both normal and widened text to cover font differences.
+
 <a id="stable-dialog-frames"></a>
 **Stable dialog frames.** Choose a shared `DialogContent` frame for asynchronous
 collections and give the same frame to `deferredView` for lazy loading. A maximum

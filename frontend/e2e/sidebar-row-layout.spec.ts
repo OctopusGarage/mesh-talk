@@ -177,11 +177,24 @@ test("personal chat collapses independently, keeps a shortcut and retries a fail
   await expect(shortcut).toBeVisible();
   await expect(toggle).toBeFocused();
   const direct = page.getByTestId("direct-messages-toggle");
-  const title = await direct.locator("span").first().boundingBox();
-  const arrow = await direct.locator("svg").boundingBox();
-  expect(title!.height).toBeLessThan(20);
-  expect(arrow!.x - (title!.x + title!.width)).toBeLessThanOrEqual(8);
-  expect((await toggle.boundingBox())!.x + 32).toBeLessThanOrEqual(230);
+  const label = direct.locator("span").first();
+  const checkHeading = async () => {
+    const title = await label.boundingBox();
+    const arrow = await direct.locator("svg").boundingBox();
+    expect(title!.height).toBeLessThan(20);
+    expect(arrow!.x - (title!.x + title!.width)).toBeLessThanOrEqual(8);
+    expect((await toggle.boundingBox())!.x + 32).toBeLessThanOrEqual(230);
+    await expect(direct).toHaveAccessibleName("Direct messages");
+  };
+  await checkHeading();
+  // Exercise wider text even on hosts with narrow system fonts.
+  const wideFont = await page.addStyleTag({
+    content:
+      '[data-testid="direct-messages-toggle"] > span:first-child { letter-spacing: 2px !important; }',
+  });
+  await checkHeading();
+  await expect(label).toHaveAttribute("title", "Direct messages");
+  await wideFont.evaluate((node) => node.remove());
   await shortcut.hover();
   await expect(page.getByRole("tooltip")).toHaveText("Message Yourself");
   await page.mouse.move(400, 300);

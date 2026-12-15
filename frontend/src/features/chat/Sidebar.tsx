@@ -500,9 +500,12 @@ export function Sidebar() {
             className="flex min-h-8 min-w-0 flex-1 items-center gap-1 rounded-md ps-2.5 pe-0.5 text-[11px] font-semibold uppercase tracking-[0.11em] text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
             <span
+              title={t("sidebar.directMessages")}
               className={cn(
-                "min-w-0 text-start [overflow-wrap:anywhere]",
-                compact && "tracking-normal",
+                "min-w-0 text-start",
+                compact
+                  ? "truncate normal-case tracking-normal"
+                  : "[overflow-wrap:anywhere]",
               )}
             >
               {t("sidebar.directMessages")}

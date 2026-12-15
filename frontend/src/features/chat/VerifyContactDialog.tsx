@@ -210,7 +210,11 @@ export function VerifyContactDialog({
           </Button>
         </DialogTrigger>
       </ControlHint>
-      <DialogContent frame="panel" data-testid="verify-dialog">
+      <DialogContent
+        frame="panel"
+        className="max-sm:h-[85dvh]"
+        data-testid="verify-dialog"
+      >
         <DialogHeader>
           <DialogTitle>{t("verify.title")}</DialogTitle>
           <DialogDescription>
