@@ -305,6 +305,7 @@ try {
     await damaged.close();
   }
   let upstreamPort;
+  let dropReconnect = false;
   let submitStatus = 0;
   let httpUnavailable = false;
   let challengeStatus = 0;
@@ -343,6 +344,15 @@ try {
         res
           .writeHead(submitStatus, { "Access-Control-Allow-Origin": origin })
           .end();
+        return;
+      }
+      if (
+        dropReconnect &&
+        req.url === "/v1/account-chat" &&
+        req.method === "POST"
+      ) {
+        dropReconnect = false;
+        req.socket.destroy();
         return;
       }
       if (httpUnavailable) {
@@ -558,6 +568,8 @@ try {
       "First signed message",
       "Second signed message",
       "Message queued in another tab",
+      "Offline restart recovery",
+      "Relaunch online",
       "Direct native office delivery",
     ])
       if (line.includes(text))
@@ -1120,7 +1132,8 @@ try {
     [403, /contact permissions.*403/],
   ]) {
     submitStatus = code;
-    await page.locator("#deliver").click();
+    // A temporarily unavailable gateway should recover without another tap.
+    if (code !== 503) await page.locator("#deliver").click();
     await page.getByText(message).waitFor();
     assert.equal(
       await page.locator("#forwarding").getAttribute("data-state"),
@@ -1128,11 +1141,29 @@ try {
     );
     assert.deepEqual(await pending(), second);
   }
+  async function assertManualRetry() {
+    await page.waitForFunction(
+      () => !document.querySelector("#settings").disabled,
+    );
+    assert.ok(
+      await page.evaluate(() => {
+        window.dispatchEvent(new Event("online"));
+        document.dispatchEvent(new Event("visibilitychange"));
+        return (
+          !document.querySelector("#deliver").hidden &&
+          !document.querySelector("#settings").disabled
+        );
+      }),
+      "a rejected proof or authorization must not be retried on resume",
+    );
+  }
+  await assertManualRetry();
   submitStatus = 0;
   alteredReplies.set("/v1/account-chat", () => "00".repeat(64));
   await page.locator("#deliver").click();
   await page.getByText(/Invalid desktop response/).waitFor();
   assert.deepEqual(await pending(), second);
+  await assertManualRetry();
   alteredReplies.delete("/v1/account-chat");
   await page.locator("#deliver").click();
   await page.waitForFunction(
@@ -1381,6 +1412,51 @@ try {
     );
   }
   await page.setViewportSize({ width: 390, height: 844 });
+  // The online event can precede the LAN gateway becoming reachable.
+  const reconnectText = "Offline restart recovery";
+  await context.setOffline(true);
+  await queue(reconnectText);
+  const saved = await pending();
+  assert.equal(saved.length, 1);
+  await page.reload();
+  await page.locator("#deliver:visible").waitFor();
+  assert.deepEqual(await pending(), saved);
+  await page.locator("#message-text").fill("Keep this draft");
+  dropReconnect = true;
+  await context.setOffline(false);
+  await page
+    .locator("li.own")
+    .filter({ hasText: reconnectText })
+    .getByText(/Delivered$/)
+    .waitFor();
+  assert.equal(dropReconnect, false);
+  assert.deepEqual(await pending(), []);
+  assert.equal(
+    await page.locator("#message-text").inputValue(),
+    "Keep this draft",
+  );
+  await page.locator("#message-text").fill("");
+  assert.equal(observed.get(reconnectText), 1);
+  console.log(
+    "Passed offline restart, first reconnect lost, automatic delivery and draft preservation.",
+  );
+  // Close the app before connectivity returns. No online event reaches the new page.
+  await context.setOffline(true);
+  await queue("Relaunch online");
+  await page.goto("about:blank");
+  await context.setOffline(false);
+  await page.goto(origin + "/mesh-talk/pwa/");
+  await page
+    .locator("li.own")
+    .filter({ hasText: "Relaunch online" })
+    .getByText(/Delivered$/)
+    .waitFor();
+  assert.deepEqual(await pending(), []);
+  assert.equal(observed.get("Relaunch online"), 1);
+  assert.equal(observed.get(reconnectText), 1);
+  console.log(
+    "Passed cold online relaunch, stable message identity and refusal handling.",
+  );
   if (process.env.PWA_TEST_OFFICE === "1") {
     const { verifyOffice } =
       await import("./validation/pwa-office-fixture.mjs");

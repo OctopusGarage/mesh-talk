@@ -427,6 +427,15 @@ own format selection and verification.
   current decision. Keep feature contracts and operating instructions in their
   owning guides.
 
+## Resume saved phone deliveries in the foreground
+
+Use the existing conversation timer for both reading and reconnecting.
+Restore pending sends from the outbox even when the app missed the online
+event. Retry transport failures and temporary gateway failures after 1.5,
+3, 6 and 12 seconds. A hidden chat makes no new attempts. Preserve the
+original delivery path and message ID. Authorization and proof errors stop
+automatic retries in the current chat. Keep manual retry available.
+
 ## Keep phone message actions compatible with desktop text chat
 
 Search only the visible conversation previews and the loaded message window.

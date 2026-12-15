@@ -288,9 +288,12 @@ The other person replies in the usual conversation. Keep the chat open to
 check for replies. It shows up to 32 recent messages. Reopening the same
 installed app restores the last chat.
 
-The phone keeps up to 256 pending messages. If forwarding fails, check your
-computer's connection and tap **Retry** on the original message. A retry
-reuses its identifier. For 403, check phone and contact permissions.
+The phone keeps up to 256 pending messages. Open the original chat and keep
+it in the foreground after reconnecting. Mesh Talk retries saved messages
+automatically, including after a restart. If your gateway is still unreachable
+after several attempts, check its connection and tap **Retry** on the original
+message. You can leave a new draft in the composer. Each retry reuses the
+saved message identifier. For 403, check phone and contact permissions.
 
 To revoke this gateway's access for a lost phone, enter
 `/pwa-revoke <full-phone-device-id>` on the pairing node. This removes its

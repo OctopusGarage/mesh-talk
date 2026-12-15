@@ -107,6 +107,10 @@ function updateNodes() {
     savedOffices,
   );
 }
+// One foreground timer owns both reads and recovery. A null step means
+// a refusal, invalid proof or other failure requires explicit user action.
+const recoveryDelays = [1500, 3000, 6000, 12000];
+let recoveryStep = null;
 let recipient,
   linked,
   screen,
@@ -831,6 +835,7 @@ async function openChat(peer, restore = false) {
   }
   recipient = peer;
   retry.hidden = !rows.some((row) => row.state === "queued");
+  recoveryStep = retry.hidden ? null : 0;
   status.textContent = retry.hidden
     ? ""
     : t("Saved messages are waiting to send.", "还有消息待发送。");
@@ -1044,7 +1049,36 @@ function active() {
 }
 function schedule() {
   clearTimeout(timer);
-  if (active() && !reading && !sending && recipient && retry.hidden)
+  if (
+    !recipient ||
+    reading ||
+    sending ||
+    screen !== "chat" ||
+    dialog.open ||
+    document.hidden
+  )
+    return;
+  if (!retry.hidden) {
+    if (recoveryStep === null || recoveryStep >= recoveryDelays.length) return;
+    const target = recipient,
+      epoch = routeEpoch;
+    timer = setTimeout(() => {
+      if (
+        recipient !== target ||
+        epoch !== routeEpoch ||
+        retry.hidden ||
+        recoveryStep === null ||
+        document.hidden ||
+        dialog.open ||
+        screen !== "chat"
+      )
+        return;
+      recoveryStep++;
+      // Wi-Fi can recover without an online event in a suspended web app.
+      if (navigator.onLine) send(undefined, true);
+      else schedule();
+    }, recoveryDelays[recoveryStep]);
+  } else if (active())
     timer = setTimeout(
       () => check(),
       officeRoute?.presence ? Math.min(6000, delay) : delay,
@@ -1129,12 +1163,20 @@ async function check(now = false) {
     schedule();
   }
 }
+function resumeChat(now = false) {
+  if (!active() || sending || reading || !recipient) return;
+  if (retry.hidden) check(now);
+  else if (recoveryStep !== null) {
+    recoveryStep = 0;
+    send(undefined, true);
+  }
+}
 refresh.onclick = () => check(true);
 document.addEventListener("visibilitychange", () => {
   connection();
   if (!document.hidden) resumeLink();
   clearTimeout(timer);
-  if (active()) check();
+  resumeChat();
 });
 window.addEventListener("offline", () => {
   panel.reset();
@@ -1144,10 +1186,7 @@ window.addEventListener("offline", () => {
 window.addEventListener("online", () => {
   panel.reset();
   connection();
-  if (active()) {
-    if (!retry.hidden) send();
-    else check(true);
-  }
+  resumeChat(true);
 });
 function resize() {
   const pinned = tools.nearEnd();
@@ -1179,8 +1218,10 @@ field.onkeydown = (event) => {
     if (!$("send").disabled) $("compose").requestSubmit();
   }
 };
-async function send(text) {
+async function send(text, automatic = false) {
   if (sending || !recipient) return;
+  if (!automatic) recoveryStep = 0;
+  let waitingForNetwork = false;
   const target = recipient;
   clearTimeout(timer);
   sending =
@@ -1214,13 +1255,15 @@ async function send(text) {
       resize();
       paint(await replies(target, false), true);
     }
-    if (!navigator.onLine)
+    if (!navigator.onLine) {
+      waitingForNetwork = true;
       throw Error(
         t(
           "Offline. We'll retry when you're back online.",
           "当前离线，联网后会重试。",
         ),
       );
+    }
     await panel.watch(officeRoute, () => deliverPending(officeRoute, target));
     const waiting = await replies(target, false);
     if (waiting.some((row) => row.state === "queued"))
@@ -1234,6 +1277,20 @@ async function send(text) {
   } catch (error) {
     status.textContent = describe(error, !!officeRoute);
     retry.hidden = !queued;
+    const transient =
+      waitingForNetwork ||
+      (error instanceof ConnectionProblem && !error.status) ||
+      (error instanceof GatewayError && [502, 503, 504].includes(error.status));
+    if (!queued || !transient) recoveryStep = null;
+    else if (
+      error instanceof ConnectionProblem &&
+      navigator.onLine &&
+      recoveryStep < recoveryDelays.length
+    )
+      status.textContent = t(
+        "Reconnecting… Your message is saved.",
+        "正在重连，消息已保存。",
+      );
   } finally {
     sending =
       $("return").disabled =
@@ -1490,7 +1547,10 @@ function resumeLink() {
     restore();
 }
 window.addEventListener("pageshow", (event) => {
-  if (event.persisted) resumeLink();
+  if (event.persisted) {
+    resumeLink();
+    resumeChat();
+  }
 });
 async function restore() {
   restoring = true;

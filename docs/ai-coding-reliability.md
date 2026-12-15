@@ -2679,6 +2679,12 @@ send timeout or qualify production behavior under network pressure.
 
 ### Test selection and browser observations
 
+Test connectivity recovery with the observer absent during the transition
+and with the first request after reconnection failing. Browser online state
+alone cannot prove endpoint readiness. In the [phone enrollment fixture](../scripts/e2e-pwa-enrollment.mjs),
+assert the original queue drains, the draft survives and the recipient sees
+one message without manual intervention.
+
 When injecting a fault into a reply, first observe the matching message at
 the serving endpoint. Sender acceptance can precede delivery. The
 [phone recovery fixture](../scripts/e2e-pwa-enrollment.mjs) waits for the
