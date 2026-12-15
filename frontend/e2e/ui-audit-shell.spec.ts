@@ -51,7 +51,9 @@ test("shell and sidebar meet baseline layout and interaction invariants", async 
   await expect(files).toHaveText("Received");
   await expect(files).toHaveAccessibleName("Received files");
   await expect(files).toHaveAttribute("title", "Received files");
-  await expect(page.getByTestId("lan-online-count")).toContainText("online");
+  await expect(page.getByTestId("lan-online-count")).toHaveText("1", {
+    useInnerText: true,
+  });
   await expect(page.getByTestId("lan-online-count")).toHaveAttribute(
     "aria-label",
     "People observed online by this client: 1",

@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
+import { ControlHint } from "@/components/ui/control-hint";
 import { Input } from "@/components/ui/input";
 import {
   Dialog,
@@ -154,18 +155,19 @@ function PersonalShortcut({ row }: { row: ConversationListRow }) {
     (s) => !!s.active && convKey(s.active) === convKey(row.conv),
   );
   return (
-    <button
-      type="button"
-      data-testid="personal-shortcut"
-      title={row.conv.name}
-      aria-label={row.conv.name}
-      aria-current={active || undefined}
-      onClick={() => open(row.conv)}
-      className="flex h-8 min-w-8 shrink-0 items-center justify-center gap-1 rounded-md px-1 text-signal hover:bg-accent aria-current:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-    >
-      <Bookmark className="size-4" aria-hidden="true" />
-      <FoldedUnread rows={[row]} />
-    </button>
+    <ControlHint content={row.conv.name}>
+      <button
+        type="button"
+        data-testid="personal-shortcut"
+        aria-label={row.conv.name}
+        aria-current={active || undefined}
+        onClick={() => open(row.conv)}
+        className="flex h-8 min-w-8 shrink-0 items-center justify-center gap-1 rounded-md px-1 text-signal hover:bg-accent aria-current:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      >
+        <Bookmark className="size-4" aria-hidden="true" />
+        <FoldedUnread rows={[row]} />
+      </button>
+    </ControlHint>
   );
 }
 
@@ -240,6 +242,7 @@ export function Sidebar() {
   const [profileOpen, setProfileOpen] = useState(false);
   const { ssid, noNetwork } = useSidebarNetwork(ready);
   const reconnecting = hasReconnectingPresence(presenceMap, myAccountId);
+  const onlineHint = t("sidebar.peopleOnLan", { count: onlinePeople });
   const connection = connectionState({
     bootFailed,
     ready,
@@ -371,40 +374,44 @@ export function Sidebar() {
     compact ? "sidebar.expandPersonal" : "sidebar.collapsePersonal",
   );
   const personalToggle = personal && (
-    <button
-      type="button"
-      ref={toggleRef}
-      data-testid="personal-toggle"
-      aria-label={toggleLabel}
-      title={toggleLabel}
-      aria-expanded={!compact}
-      aria-disabled={save?.failed === false}
-      className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-disabled:opacity-50"
-      onClick={async () => {
-        if (save && !save.failed) return;
-        cancelPendingFocus();
-        const request = { scope: sessionScope, failed: false };
-        setPersonalSave(request);
-        restoreToggleFocus.current =
-          document.activeElement === toggleRef.current ? sessionScope : null;
-        try {
-          await useSettings.getState().savePersonalCollapsed(!compact);
-          setPersonalSave((previous) =>
-            previous === request ? null : previous,
-          );
-        } catch {
-          setPersonalSave((previous) =>
-            previous === request ? { ...request, failed: true } : previous,
-          );
-        }
-      }}
-    >
-      {compact ? (
-        <ChevronsDown className="size-4" aria-hidden="true" />
-      ) : (
-        <ChevronsUp className="size-4" aria-hidden="true" />
-      )}
-    </button>
+    <ControlHint content={toggleLabel}>
+      <button
+        type="button"
+        ref={toggleRef}
+        data-testid="personal-toggle"
+        aria-label={toggleLabel}
+        aria-expanded={!compact}
+        aria-disabled={save?.failed === false}
+        className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-disabled:opacity-50"
+        onClick={async (event) => {
+          if (save && !save.failed) return;
+          cancelPendingFocus();
+          const request = { scope: sessionScope, failed: false };
+          setPersonalSave(request);
+          // Restoring pointer focus would open a hint at the new location.
+          restoreToggleFocus.current =
+            event.detail === 0 && document.activeElement === toggleRef.current
+              ? sessionScope
+              : null;
+          try {
+            await useSettings.getState().savePersonalCollapsed(!compact);
+            setPersonalSave((previous) =>
+              previous === request ? null : previous,
+            );
+          } catch {
+            setPersonalSave((previous) =>
+              previous === request ? { ...request, failed: true } : previous,
+            );
+          }
+        }}
+      >
+        {compact ? (
+          <ChevronsDown className="size-4" aria-hidden="true" />
+        ) : (
+          <ChevronsUp className="size-4" aria-hidden="true" />
+        )}
+      </button>
+    </ControlHint>
   );
   const sectionProps = {
     listSize,
@@ -490,11 +497,11 @@ export function Sidebar() {
               cancelPendingFocus();
               setCollapsedScope(directOpen ? sessionScope : null);
             }}
-            className="flex min-h-8 min-w-0 flex-1 items-center gap-1.5 rounded-md px-2.5 text-[11px] font-semibold uppercase tracking-[0.11em] text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            className="flex min-h-8 min-w-0 flex-1 items-center gap-1 rounded-md ps-2.5 pe-0.5 text-[11px] font-semibold uppercase tracking-[0.11em] text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
             <span
               className={cn(
-                "me-auto text-start [overflow-wrap:anywhere]",
+                "min-w-0 text-start [overflow-wrap:anywhere]",
                 compact && "tracking-normal",
               )}
             >
@@ -507,10 +514,10 @@ export function Sidebar() {
             />
           </button>
           {directOpen && compact && personal && (
-            <>
+            <div className="ms-1 flex shrink-0 items-center rounded-lg bg-muted/60">
               <PersonalShortcut row={personal} />
               {personalToggle}
-            </>
+            </div>
           )}
         </div>
         {directOpen && save?.failed && (
@@ -786,21 +793,29 @@ export function Sidebar() {
               className="h-4 w-4 shrink-0 object-contain"
             />
           )}
-          {/* Client-relative headcount — restored from the old footer text; a breathing signal dot +
-            the number of people currently observed by this client. Always visible (the SSID can
-            grow long and truncate), with the full phrase in the tooltip. */}
-          <span
-            data-testid="lan-online-count"
-            className="flex shrink-0 items-center gap-1 tabular-nums"
-            title={t("sidebar.peopleOnLan", { count: onlinePeople })}
-            aria-label={t("sidebar.peopleOnLan", { count: onlinePeople })}
-          >
-            <PresenceDot
-              status={onlinePeople > 0 ? "online" : "offline"}
-              size="sm"
-            />
-            {t("sidebar.onlineShort", { count: onlinePeople })}
-          </span>
+          <ControlHint content={onlineHint}>
+            <span
+              data-testid="lan-online-count"
+              role="group"
+              tabIndex={0}
+              aria-label={onlineHint}
+              className="flex shrink-0 cursor-help items-center gap-1.5 rounded px-1 tabular-nums hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <PresenceDot
+                status={onlinePeople > 0 ? "online" : "offline"}
+                size="sm"
+              />
+              <span aria-hidden="true" className="[@media(hover:none)]:hidden">
+                {onlinePeople}
+              </span>
+              <span
+                aria-hidden="true"
+                className="hidden [@media(hover:none)]:inline"
+              >
+                {t("sidebar.onlineShort", { count: onlinePeople })}
+              </span>
+            </span>
+          </ControlHint>
         </div>
         <PresenceAvailability />
       </div>

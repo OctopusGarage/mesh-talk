@@ -3259,6 +3259,7 @@
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-dark-760x620-win32-yahei.png",
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-oled-760x620-win32-yahei.png",
         "frontend/e2e/sidebar-row-layout.spec.ts",
+        "frontend/e2e/lan-count.spec.ts",
         "frontend/src/store/reception.ts",
         "frontend/src/store/reception.test.ts",
         "frontend/src/store/chat.ts",
@@ -3353,7 +3354,7 @@
       },
       "escalation": [
         "Initial group history uses exact row identity/text and visible geometry within the caller's original remaining deadline. Run absent/hidden, expired caller and post-sample expiry controls plus queued recovery with frames held; check observer/frame cleanup. Keep all subsequent live/read, anchor, focus and navigation assertions; browser readiness does not identify the cause of hosted rendering latency.",
-        "Run frontend/e2e/ui-audit-shell.spec.ts and frontend/e2e/sidebar-row-layout.spec.ts for minimum conversation height, shortcut order, direct-message folding and restored offline expansion, compact tool labels, full accessible names, side-by-side geometry and a single visible keyboard focus target in normal and forced colors. Run frontend/e2e/unread-badge.spec.ts and relevant e2e/ui-visual-regression.spec.ts cases for unread review, keyboard focus, narrow/short windows and light/dark layouts. Browser mocks verify IPC requests, not physical Dock/tray appearance; real packaged macOS/Linux badge repaint and logout evidence remain separate native acceptance. Windows count badges retain their documented unsupported behavior."
+        "Run frontend/e2e/lan-count.spec.ts for the observed count, hover and keyboard hints and touch label. Run frontend/e2e/ui-audit-shell.spec.ts and frontend/e2e/sidebar-row-layout.spec.ts for minimum conversation height, shortcut order, direct-message folding and restored offline expansion, compact tool labels, full accessible names, side-by-side geometry and a single visible keyboard focus target in normal and forced colors. Run frontend/e2e/unread-badge.spec.ts and relevant e2e/ui-visual-regression.spec.ts cases for unread review, keyboard focus, narrow/short windows and light/dark layouts. Browser mocks verify IPC requests, not physical Dock/tray appearance; real packaged macOS/Linux badge repaint and logout evidence remain separate native acceptance. Windows count badges retain their documented unsupported behavior."
       ]
     },
     {

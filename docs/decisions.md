@@ -583,6 +583,10 @@ is session-local and does not change contact policy, pinning or offline
 expansion. Separately, [Message Yourself](settings.md#personal-chat-in-the-sidebar)
 defaults to expanded and keeps a compact bookmark when collapsed. The native
 account settings writer stores this explicit choice on the device. Only visible sections participate in conversation arrow navigation.
+Keep the disclosure arrow beside the section name and group the personal
+shortcut and restore control at the opposite edge. The footer shows the
+observed online count with its presence dot. Explain the count on hover and
+keyboard focus, retaining the short label on devices without hover.
 See [sidebar layout checks](../frontend/e2e/sidebar-row-layout.spec.ts).
 
 ## Show online contacts first in the sidebar
