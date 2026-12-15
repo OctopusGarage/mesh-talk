@@ -97,6 +97,16 @@ test("keyboard users can enter tools, dismiss expiry and continue composing", as
   const expiry = page.getByTestId("composer-expiry");
   await expiry.press("Enter");
   await expect(page.getByRole("button", { name: "No expiry" })).toBeFocused();
+  // Simulate a responsive layout hiding the trigger while its portal is open.
+  const tools = page.locator("#composer-tools");
+  await tools.evaluate((el) => {
+    el.style.display = "none";
+  });
+  await expect(page.getByRole("button", { name: "No expiry" })).toBeHidden();
+  await tools.evaluate((el) => {
+    el.style.removeProperty("display");
+  });
+  await expect(page.getByRole("button", { name: "No expiry" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(expiry).toBeFocused();
   await page.getByTestId("composer-emoji").press("Enter");
@@ -105,4 +115,45 @@ test("keyboard users can enter tools, dismiss expiry and continue composing", as
   await expect(page.getByTestId("composer-stickers")).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("composer-emoji")).toBeFocused();
+});
+
+test("composer menus follow their summary buttons with tools expanded or collapsed", async ({
+  page,
+}) => {
+  await enterChat(page);
+  await openBobDm(page);
+  await revealComposerTools(page);
+  await page.getByTestId("composer-expiry").click();
+  await page.getByRole("button", { name: "5 min", exact: true }).click();
+  await page.getByTestId("composer-protection").click();
+  await page.getByTestId("composer-protection-click").click();
+  for (const collapsed of [false, true]) {
+    if (collapsed) {
+      await page.setViewportSize({ width: 760, height: 520 });
+      await page.getByTestId("composer-more-tools").click();
+      await expect(page.getByTestId("composer-expiry")).toBeHidden();
+    }
+    for (const name of [/Expire after send · 5 min/, /Click to view · Text/]) {
+      const summary = page
+        .getByTestId("composer")
+        .getByRole("button", { name });
+      await summary.click();
+      const menu = page.getByRole("dialog");
+      await expect(menu).toBeVisible();
+      await expect
+        .poll(async () => {
+          const anchor = await summary.boundingBox();
+          const box = await menu.boundingBox();
+          if (!anchor || !box) return false;
+          return (
+            Math.abs(anchor.y - box.y - box.height) < 16 &&
+            box.x < anchor.x + anchor.width &&
+            box.x + box.width > anchor.x
+          );
+        })
+        .toBe(true);
+      await page.keyboard.press("Escape");
+      await expect(summary).toBeFocused();
+    }
+  }
 });

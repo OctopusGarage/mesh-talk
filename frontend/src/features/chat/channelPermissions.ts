@@ -79,3 +79,34 @@ export function isChannelInvitation(
     return channel.account_access?.role === "invited";
   return channel.pending_invite === true;
 }
+
+/** An accepted native account pair is independent of device count or presence.
+ * Legacy temporary groups never change shape when members leave. */
+export function channelCapabilities(channel?: ChannelInfo, self?: string) {
+  const temporary = channel?.temporary;
+  const fixed = temporary?.fixed_pair === true;
+  const peer = channel?.temporary_peer;
+  const access = channel?.account_access;
+  return {
+    directPeer:
+      fixed &&
+      peer &&
+      self &&
+      peer !== self &&
+      access?.account_id === self &&
+      !channel?.shared_reference &&
+      !channel?.directory_reconciling &&
+      !channel?.pending_invite &&
+      !channel?.archived &&
+      !channel?.left &&
+      !channel?.dissolved &&
+      canParticipateChannel(channel)
+        ? peer
+        : undefined,
+    groupVoice: !fixed,
+    manageMembers: !fixed,
+    groupSettings: !temporary,
+    announcements: !temporary,
+    transferOwnership: !temporary,
+  };
+}

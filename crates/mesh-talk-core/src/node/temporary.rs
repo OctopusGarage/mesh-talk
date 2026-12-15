@@ -6,6 +6,20 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 const PREFIX: &[u8] = b"MTTEMP01";
+// Keep the legacy temporary namespace and 128 random bits. The signed
+// genesis must match the discriminator before replay admits membership.
+const PAIR: &[u8] = b"MTTEMP01FIXED002";
+pub(super) fn fixed_pair(id: ConversationId) -> bool {
+    id.as_bytes().starts_with(PAIR)
+}
+pub(super) fn require_mutable_members(id: ConversationId) -> Result<(), NodeError> {
+    if fixed_pair(id) {
+        return Err(NodeError::Channel(
+            "temporary pair membership is fixed".into(),
+        ));
+    }
+    Ok(())
+}
 const YEAR: u64 = 365 * 86_400_000;
 const SCHEMA: &str = "
 CREATE TABLE temporary_chats(channel BLOB PRIMARY KEY,created INTEGER NOT NULL,idle INTEGER NOT NULL,hard INTEGER NOT NULL,deadline INTEGER NOT NULL,ended INTEGER NOT NULL,dirty INTEGER NOT NULL) WITHOUT ROWID;
@@ -41,6 +55,7 @@ pub enum TemporaryChat {
 }
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct TemporaryChatInfo {
+    pub fixed_pair: bool,
     pub created_at_ms: u64,
     pub idle_ms: Option<u64>,
     pub hard_deadline_ms: Option<u64>,
@@ -73,8 +88,14 @@ impl TemporaryChat {
         };
         let mut id = *crate::channel::new_channel_id().as_bytes();
         id[..PREFIX.len()].copy_from_slice(PREFIX);
+        let marker = if meta.members.len() == 2 {
+            id[..PAIR.len()].copy_from_slice(PAIR);
+            crate::channel::model::PAIR_GENESIS
+        } else {
+            crate::channel::model::TEMPORARY_GENESIS
+        };
         let bytes = [
-            crate::channel::model::TEMPORARY_GENESIS,
+            marker,
             &idle.to_be_bytes(),
             &hard.to_be_bytes(),
             &meta.encode(),
@@ -102,9 +123,7 @@ pub(super) fn project_on(
         )?;
     } else if let Some(root) =
         event.filter(|e| kind == EventKind::MembershipChange && e.parents.is_empty())
-        && let Some(bytes) = root
-            .ciphertext
-            .strip_prefix(crate::channel::model::TEMPORARY_GENESIS)
+        && let Some(bytes) = crate::channel::model::temporary_rule(&root.ciphertext)
         && let Some(rule) = bytes.get(..16)
     {
         let idle = u64::from_be_bytes(rule[..8].try_into().unwrap());
@@ -150,6 +169,7 @@ impl Node {
             Ok(query
                 .query_row([id.as_bytes().as_slice()], |r| {
                     Ok(TemporaryChatInfo {
+                        fixed_pair: fixed_pair(id),
                         created_at_ms: r.get::<_, i64>(0)? as u64,
                         idle_ms: r.get::<_, Option<i64>>(1)?.map(|n| n as u64),
                         hard_deadline_ms: r.get::<_, Option<i64>>(2)?.map(|n| n as u64),

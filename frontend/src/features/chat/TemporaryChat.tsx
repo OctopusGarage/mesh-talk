@@ -83,10 +83,12 @@ function Duration({
   );
 }
 export function TemporaryOptions({
+  locked = false,
   value,
   onChange,
   disabled,
 }: {
+  locked?: boolean;
   value: Lifetime;
   onChange: (value: Lifetime) => void;
   disabled: boolean;
@@ -95,17 +97,19 @@ export function TemporaryOptions({
   const update = (patch: Partial<Lifetime>) => onChange({ ...value, ...patch });
   return (
     <fieldset disabled={disabled} className="min-w-0 space-y-2 text-sm">
-      <label className="flex items-center gap-2 font-medium">
-        <input
-          type="checkbox"
-          checked={value.mode !== "normal"}
-          onChange={(e) =>
-            update({ mode: e.target.checked ? "idle" : "normal" })
-          }
-        />
-        <Hourglass className="size-4" />
-        {t("temporary.title")}
-      </label>
+      {!locked && (
+        <label className="flex items-center gap-2 font-medium">
+          <input
+            type="checkbox"
+            checked={value.mode !== "normal"}
+            onChange={(e) =>
+              update({ mode: e.target.checked ? "idle" : "normal" })
+            }
+          />
+          <Hourglass className="size-4" />
+          {t("temporary.title")}
+        </label>
+      )}
       {value.mode !== "normal" && (
         <div className="space-y-2 rounded-lg border p-3">
           <select
@@ -172,7 +176,13 @@ export function TemporaryOptions({
     </fieldset>
   );
 }
-export function TemporaryNotice({ info }: { info: TemporaryChatInfo }) {
+export function TemporaryNotice({
+  info,
+  title,
+}: {
+  info: TemporaryChatInfo;
+  title?: string;
+}) {
   const { t, i18n } = useTranslation();
   const date = (ms: number) =>
     new Intl.DateTimeFormat(i18n.language, {
@@ -194,7 +204,7 @@ export function TemporaryNotice({ info }: { info: TemporaryChatInfo }) {
       <div>
         <p className="font-medium">
           {[
-            t("temporary.title"),
+            title || t("temporary.title"),
             rule,
             t("temporary.expires", { date: date(info.expires_at_ms) }),
             info.idle_ms && info.hard_deadline_ms

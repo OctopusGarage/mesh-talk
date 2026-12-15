@@ -9,6 +9,7 @@ import { captureRuntimeOwner } from "@/store/ownership";
 import { ChannelHistorySettings } from "./ChannelHistorySettings";
 
 export interface GroupPreferencesProps {
+  showHistory?: boolean;
   channelId: string;
   myId: string;
   channelOwner: string;
@@ -21,6 +22,7 @@ export interface GroupPreferencesProps {
 }
 
 export function GroupPreferences({
+  showHistory = true,
   channelId,
   myId,
   channelOwner,
@@ -226,7 +228,7 @@ export function GroupPreferences({
           )}
         </section>
       )}
-      {!referenceOnly && (
+      {showHistory && !referenceOnly && (
         <ChannelHistorySettings
           channelId={channelId}
           myId={myId}

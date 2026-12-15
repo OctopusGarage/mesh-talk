@@ -566,6 +566,13 @@ impl Node {
         &self,
         request: RequestProjection,
     ) -> Result<(), NodeError> {
+        if matches!(
+            request.reference.kind,
+            super::AccountGroupOperationKind::Invite
+                | super::AccountGroupOperationKind::RemoveAccount
+        ) {
+            crate::node::temporary::require_mutable_members(request.reference.group)?;
+        }
         if crate::node::temporary::marked(request.reference.group)
             && request.reference.kind == super::AccountGroupOperationKind::TransferOwnership
         {

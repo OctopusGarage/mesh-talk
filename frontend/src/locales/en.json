@@ -1657,6 +1657,9 @@
     "savedLeaveOptions": "Leaving is in progress. The saved options for this request will apply."
   },
   "temporary": {
+    "unavailable": "A selected contact is unavailable. Reopen the dialog to update the selection.",
+    "optionalTitle": "Title (optional)",
+    "description": "Choose one person for a fixed pair or more for a temporary group. Leave the title blank to use the creation time.",
     "title": "Temporary chat",
     "idle": "After inactivity",
     "duration": "After creation",

@@ -20,6 +20,7 @@ export function ControlHint({
             side={side}
             sideOffset={6}
             collisionPadding={8}
+            hideWhenDetached
             className="z-[100] max-w-[min(16rem,calc(100vw-1rem))] rounded-lg border bg-popover px-3 py-2 text-xs leading-relaxed text-popover-foreground shadow-elevation-lg [overflow-wrap:anywhere] motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-100"
           >
             {content}

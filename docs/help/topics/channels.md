@@ -4,10 +4,21 @@ Start a group conversation and review its members from the conversation header.
 
 ## Temporary chats
 
-Choose **Temporary chat** when creating a group and invite one or more accounts.
-It has its own history, separate from your regular conversations. Participants
-need a version that understands temporary invitations. Check the notice above
-the conversation before accepting.
+Choose the hourglass beside the group list or in a private conversation.
+You can also choose **Temporary chat** when creating a group. Leave the title
+blank to use the creation time in UTC. Local contact aliases stay private.
+
+- Choose one other account for a fixed pair. Both people need a version that
+  supports fixed pairs. After acceptance, use the contact controls for calls,
+  identity verification and direct file transfers. A live transfer goes to
+  one device and creates no chat card. Calls and live transfers run separately
+  and can continue after the chat ends. They do not extend its lifetime.
+- Choose multiple accounts for a temporary group. To include another person
+  in a pair, start a new group. Earlier temporary groups keep their membership
+  rules even when only two people remain.
+
+Each chat has independent history. Check the notice above the conversation
+before accepting.
 
 - **After inactivity** defaults to three days without a new message. Text,
   stickers and attachments restart the interval from their original send

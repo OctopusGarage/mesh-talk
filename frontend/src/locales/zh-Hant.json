@@ -1657,6 +1657,9 @@
     "savedLeaveOptions": "退出正在處理中，將使用本次要求儲存的選項。"
   },
   "temporary": {
+    "unavailable": "已選聯絡人暫時無法使用，請重新開啟視窗選擇。",
+    "optionalTitle": "會話標題（選填）",
+    "description": "選一人發起固定雙人會話，選多人建立臨時群組。留空時使用建立時間命名。",
     "title": "臨時對話",
     "idle": "無新訊息後到期",
     "duration": "建立後到期",

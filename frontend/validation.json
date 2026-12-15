@@ -55,6 +55,12 @@
       "id": "frontend-temporary-chats",
       "paths": [
         "frontend/src/features/chat/TemporaryChat.tsx",
+        "frontend/src/features/chat/sidebar/conversationList.ts",
+        "frontend/src/features/chat/Sidebar.tsx",
+        "frontend/src/features/chat/channelPermissions.ts",
+        "frontend/src/features/chat/channelPermissions.test.ts",
+        "frontend/src/features/chat/CreateChannelDialog.test.ts",
+        "frontend/src/features/chat/GroupPreferences.tsx",
         "frontend/src/features/chat/temporaryLifetime.ts",
         "frontend/src/features/chat/TemporaryChat.test.ts",
         "frontend/src/features/chat/CreateChannelDialog.tsx",
@@ -68,6 +74,11 @@
       "frontend": [
         "src/store/chat.test.ts",
         "src/features/chat/TemporaryChat.test.ts",
+        "src/features/chat/sidebar/conversationList.test.ts",
+        "src/features/chat/Sidebar.test.ts",
+        "src/features/chat/channelPermissions.test.ts",
+        "src/features/chat/DirectTransfer.test.ts",
+        "src/features/chat/ComposerAdmission.test.ts",
         "src/features/chat/CreateChannelDialog.test.ts",
         "src/features/chat/MembersDialog.test.ts",
         "src/features/chat/SearchDialog.test.ts",
@@ -76,7 +87,7 @@
         "src/store/channelActions.test.ts"
       ],
       "capability": {
-        "summary": "Create temporary account groups with a fixed policy and shared owner closure.",
+        "summary": "Keep signed temporary pairs distinct from mutable groups and expose direct actions only after both accounts accept.",
         "guide": "docs/help/topics/channels.md#temporary-chats",
         "invariants": [
           {
@@ -3203,6 +3214,7 @@
         "frontend/e2e/group-reception.spec.ts",
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-argentina-1280x800.png",
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-cat-acrylic-1280x800.png",
+        "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-cat-acrylic-1280x800-darwin.png",
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-light-760x620-linux.png",
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-dark-760x620-linux.png",
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-oled-760x620-linux.png",
@@ -3990,6 +4002,8 @@
     {
       "id": "frontend-message-expiry-acceptance",
       "paths": [
+        "frontend/src/features/chat/Composer.tsx",
+        "frontend/src/components/ui/popover.tsx",
         "frontend/src/store/conversationModel.ts",
         "frontend/src/store/conversationState.ts",
         "frontend/src/store/chat.ts",
@@ -4501,6 +4515,18 @@
       ],
       "browser": ["e2e/forwarding.spec.ts"],
       "native": ["host"]
+    },
+    {
+      "id": "frontend-floating-controls-acceptance",
+      "paths": [
+        "frontend/src/components/ui/popover.tsx",
+        "frontend/src/components/ui/control-hint.tsx"
+      ],
+      "browser": [
+        "e2e/ui-audit-message-log.spec.ts",
+        "e2e/ui-audit-shell.spec.ts",
+        "e2e/composer-layout.spec.ts"
+      ]
     },
     {
       "id": "frontend-selected-reactions-acceptance",

@@ -21,6 +21,13 @@ setting. Suppress selection on controls and expose selectable message text
 in the action sheet. Repair only missing public files of the active revision.
 Never clear identity or outbox data to repair offline launch.
 
+## Position floating controls at their visible owner
+
+Each composer entry point owns its trigger and shares the menu choices.
+Popovers and hints hide when clipped away from their anchors. A reaction
+picker closes when its message action leaves view, even if virtualization
+retains the row. See the [desktop choice rules](ai-coding-reliability.md#desktop-choice-rows).
+
 ## Hide inactive devices only in Message Yourself
 
 The [device list](help/topics/link-devices.md) uses the existing inventory refresh
@@ -381,7 +388,10 @@ owns selection, provenance and acceptance.
 
 ## Keep temporary chats separate from ordinary history
 
-Create an independent account group even for two people. Bind its lifetime to
+Create an independent account group even for two people. Fix new pairs at
+genesis so a shrinking group never acquires private actions. Expose account
+actions only for the accepted peer resolved by native membership. Keep live
+transfers and calls independent of chat history and expiry. Bind its lifetime to
 the signed invitation and reuse owner dissolution for early closure. Enforce
 expiry on reads and sends while the existing maintenance worker reclaims
 managed history. See [temporary chats](help/topics/channels.md#temporary-chats).

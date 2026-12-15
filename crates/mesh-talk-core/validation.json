@@ -92,6 +92,9 @@
       "paths": [
         "crates/mesh-talk-core/src/channel/model.rs",
         "crates/mesh-talk-core/src/node/temporary.rs",
+        "crates/mesh-talk-core/src/node/channel_account_bootstrap.rs",
+        "crates/mesh-talk-core/src/node/channels/account_invitation.rs",
+        "crates/mesh-talk-core/src/node/account_group/operations.rs",
         "crates/mesh-talk-core/src/node/channel/checkpoint/replay.rs",
         "crates/mesh-talk-core/src/node/account_group/tests.rs",
         "crates/mesh-talk-core/src/node/expiry_policy.rs",
@@ -117,7 +120,7 @@
         }
       ],
       "capability": {
-        "summary": "Create temporary account groups with a fixed policy and shared owner closure.",
+        "summary": "Keep signed temporary pairs distinct from mutable groups and expose direct actions only after both accounts accept.",
         "guide": "docs/help/topics/channels.md#temporary-chats",
         "invariants": [
           {

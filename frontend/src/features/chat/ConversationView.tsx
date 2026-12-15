@@ -6,6 +6,7 @@ import {
   VoiceCaptureDialog,
 } from "./chatViews";
 import { warmChatViews } from "./warmChatViews";
+import { TemporaryLauncher } from "./CreateChannelDialog";
 import { TemporaryNotice } from "./TemporaryChat";
 import { RecallMode } from "./RecallMode";
 import { Infinity as RecallIcon } from "lucide-react";
@@ -22,6 +23,7 @@ import type { FavoriteSource } from "@/lib/api/messageFavorites";
 import { useMessageArrivalMotion } from "./useMessageArrivalMotion";
 import { DeleteChatDialog } from "./DeleteChatDialog";
 import {
+  channelCapabilities,
   canParticipateChannel,
   channelLifecycle,
   isChannelInvitation,
@@ -48,6 +50,7 @@ import {
 import { useFavoriteMembership } from "./favorites/useFavoriteMembership";
 import { displayIdentity } from "@/lib/displayIdentity";
 import {
+  Fragment,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -378,7 +381,10 @@ export function ConversationView() {
     exactContext ? (s.deleted[key] ?? NO_IDS) : NO_IDS,
   );
   const activeCallId = useCalls((s) => s.callId);
-  const publications = activeChannel?.metadata?.announcement_history;
+  const capabilities = channelCapabilities(activeChannel, myAccountId);
+  const publications = capabilities.announcements
+    ? activeChannel?.metadata?.announcement_history
+    : undefined;
   const messages = useMemo(
     () =>
       exactContext
@@ -585,17 +591,26 @@ export function ConversationView() {
   // Reaction `who` is keyed by account id for account conversations, device user-id for channels.
   const selfReactionId = isChannel ? myId : myAccountId;
   // Alias (if set) overrides the conversation's announced name in the header + composer.
+  const peer =
+    active.kind === "account" && !isPersonal
+      ? active.id
+      : capabilities.directPeer;
+  const peerName = peer
+    ? displayIdentity({
+        accountId: peer,
+        fallbackName: active.kind === "account" ? active.name : undefined,
+        accounts,
+        peers,
+        favorites,
+      }).name
+    : undefined;
   const headerName = isPersonal
     ? t("personal.title")
     : active.kind === "account"
-      ? displayIdentity({
-          accountId: active.id,
-          fallbackName: active.name,
-          accounts,
-          peers,
-          favorites,
-        }).name
+      ? (peerName ?? active.name)
       : displayName(favorites, active.id, active.name);
+  const recipient =
+    peer && peerName ? { account: peer, name: peerName } : undefined;
 
   return (
     // min-w-0 lets this flex child shrink below its content's intrinsic width, so a wide
@@ -652,6 +667,8 @@ export function ConversationView() {
       >
         {isPersonal ? (
           <PersonalHeader />
+        ) : peer && peerName ? (
+          <DmHeader id={peer} name={peerName} />
         ) : isChannel ? (
           <ChannelHeader
             id={active.id}
@@ -668,8 +685,8 @@ export function ConversationView() {
         ) : (
           <DmHeader id={active.id} name={headerName} />
         )}
-        {active.kind === "account" && !isPersonal ? (
-          <ConversationBio accountId={active.id} />
+        {peer ? (
+          <ConversationBio accountId={peer} />
         ) : (
           <div className="flex-1" />
         )}
@@ -688,7 +705,7 @@ export function ConversationView() {
         <ConversationHistoryDialog
           conversation={{ ...active, name: headerName }}
         />
-        {currentGroup && owner && !pendingInvite && (
+        {capabilities.groupVoice && currentGroup && owner && !pendingInvite && (
           <GroupVoiceEntry
             group={active.id}
             self={myId}
@@ -696,23 +713,30 @@ export function ConversationView() {
             memberDevices={() => reachableGroupVoiceDevices(members)}
           />
         )}
-        {isChannel &&
-        !previousAccount &&
-        (sharedReference || (!archived && !pendingInvite)) ? (
-          <MembersDialog key={key} dissolved={dissolved} />
-        ) : (
-          active.kind === "account" &&
-          !isPersonal && (
-            <>
-              <AttachmentReceiveSettings key={active.id} account={active.id} />
-              <CallButtons accountId={active.id} name={headerName} />
-              <VerifyContactDialog accountId={active.id} name={headerName} />
-            </>
-          )
+        {recipient && (
+          <Fragment key={conversationScope}>
+            {active.kind === "account" && (
+              <TemporaryLauncher account={active.id} />
+            )}
+            <AttachmentReceiveSettings account={recipient.account} />
+            <CallButtons accountId={recipient.account} name={recipient.name} />
+            <VerifyContactDialog
+              accountId={recipient.account}
+              name={recipient.name}
+            />
+          </Fragment>
         )}
+        {isChannel &&
+          !previousAccount &&
+          (sharedReference || (!archived && !pendingInvite)) && (
+            <MembersDialog key={key} dissolved={dissolved} />
+          )}
       </header>
       {activeChannel?.temporary && (
-        <TemporaryNotice info={activeChannel.temporary} />
+        <TemporaryNotice
+          info={activeChannel.temporary}
+          title={peer ? activeChannel.name : undefined}
+        />
       )}
       {!isPersonal && owner && myAccountId && (!readOnly || pendingInvite) && (
         <RecallMode
@@ -728,7 +752,7 @@ export function ConversationView() {
           }
         />
       )}
-      {isChannel && !sharedReference && (
+      {capabilities.announcements && isChannel && !sharedReference && (
         <ChannelAnnouncementStrip
           key={`${owner}:${authGeneration}:${receptionScope}:${active.id}`}
           channelId={active.id}
@@ -1353,9 +1377,11 @@ export function ConversationView() {
           onAttach={attachments.attachFile}
           allowPlainTransfer={!isPersonal}
           directRecipient={
-            owner && active.kind === "account"
-              ? { owner, account: active.id, name: headerName }
-              : undefined
+            owner && recipient
+              ? { owner, ...recipient }
+              : owner && isPersonal
+                ? { owner, account: active.id, name: headerName }
+                : undefined
           }
           onAttachDirectory={attachments.attachDirectory}
           onImage={attachments.pickMedia}
