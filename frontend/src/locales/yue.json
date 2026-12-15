@@ -276,12 +276,12 @@
     "title": "搶先試用",
     "experimental": "實驗性",
     "preview": "預覽版",
-    "experimentalHint": "實驗性功能可能會大改或者移除。",
-    "previewHint": "預覽版功能已經用得，細節仲會改進。",
+    "experimentalHint": "之後可能會大改或者移除。",
+    "previewHint": "已經用得，細節仲會改進。",
     "available": "預設可用",
     "optIn": "預設關閉",
-    "forum": "喺側邊欄入論壇。每部裝置預設唔會對外分享帖子。",
-    "drive": "喺側邊欄入網盤。網盤檔案要同聊天記錄分開備份。"
+    "forum": "每部裝置預設唔會對外分享帖子。",
+    "drive": "網盤檔案要同聊天記錄分開備份。"
   },
   "common": {
     "manage": "管理",

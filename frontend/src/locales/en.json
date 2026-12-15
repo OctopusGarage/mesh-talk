@@ -276,12 +276,12 @@
     "title": "Early access",
     "experimental": "Experimental",
     "preview": "Preview",
-    "experimentalHint": "Experimental features may change or disappear.",
-    "previewHint": "Preview features are usable but still being refined.",
+    "experimentalHint": "This feature may change or disappear.",
+    "previewHint": "Ready to use and still being refined.",
     "available": "Available by default",
     "optIn": "Off by default",
-    "forum": "Open from the sidebar. Sharing starts off on each device.",
-    "drive": "Open from the sidebar. Back up drive files separately from chats."
+    "forum": "Sharing starts off on each device.",
+    "drive": "Back up drive files separately from chats."
   },
   "common": {
     "manage": "Manage",

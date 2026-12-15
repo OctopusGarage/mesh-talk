@@ -76,7 +76,10 @@ it("opens on demand and never shows stale personal entries over a remote listing
       expect.objectContaining({ owner: "me" }),
     );
     const stage = i18n.t("earlyAccess.preview");
-    expect(host.querySelector("button")?.textContent).toContain(stage);
+    expect(host.querySelector("button")?.textContent).not.toContain(stage);
+    expect(
+      host.querySelector('button svg[data-stage="preview"]'),
+    ).not.toBeNull();
     const dialog = document.querySelector('[role="dialog"]');
     expect(dialog).not.toBeNull();
     expect(dialog?.querySelector("h2")?.textContent).not.toContain(stage);

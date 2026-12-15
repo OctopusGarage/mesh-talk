@@ -276,12 +276,12 @@
     "title": "Acceso anticipado",
     "experimental": "Experimental",
     "preview": "Vista previa",
-    "experimentalHint": "Las funciones experimentales pueden cambiar o desaparecer.",
-    "previewHint": "Las funciones en vista previa ya se pueden usar y siguen mejorando.",
+    "experimentalHint": "Puede cambiar o desaparecer.",
+    "previewHint": "Ya se puede usar y sigue mejorando.",
     "available": "Disponible de forma predeterminada",
     "optIn": "Desactivado por defecto",
-    "forum": "Abre el foro desde la barra lateral. Cada dispositivo empieza sin compartir publicaciones.",
-    "drive": "Abre la unidad desde la barra lateral. Haz copias de los archivos por separado de los chats."
+    "forum": "Cada dispositivo empieza sin compartir publicaciones.",
+    "drive": "Haz copias de los archivos por separado de los chats."
   },
   "common": {
     "manage": "Gestionar",

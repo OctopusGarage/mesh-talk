@@ -276,12 +276,12 @@
     "title": "功能搶先體驗",
     "experimental": "實驗性",
     "preview": "預覽版",
-    "experimentalHint": "實驗性功能可能大幅調整或移除。",
-    "previewHint": "預覽版功能已可使用，細節仍在完善。",
+    "experimentalHint": "後續可能大幅調整或移除。",
+    "previewHint": "已可使用，細節仍在完善。",
     "available": "預設可用",
     "optIn": "預設關閉",
-    "forum": "從側邊欄進入論壇。每部裝置預設不對外分享貼文。",
-    "drive": "從側邊欄進入雲端硬碟。檔案須與聊天記錄分開備份。"
+    "forum": "每部裝置預設不對外分享貼文。",
+    "drive": "檔案須與聊天記錄分開備份。"
   },
   "common": {
     "manage": "管理",

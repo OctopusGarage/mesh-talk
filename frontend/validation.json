@@ -372,6 +372,7 @@
         "frontend/src/components/ui/dialog.tsx",
         "frontend/src/components/ui/dialog.test.ts",
         "frontend/src/lib/desktopScroll.ts",
+        "frontend/src/components/ui/control-hint.tsx",
         "frontend/src/components/ui/popover.tsx",
         "frontend/src/components/ui/context-menu.tsx",
         "frontend/src/components/ui/context-menu.test.ts",

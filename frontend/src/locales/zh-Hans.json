@@ -276,12 +276,12 @@
     "title": "功能尝鲜",
     "experimental": "实验性",
     "preview": "预览版",
-    "experimentalHint": "实验性功能可能大幅调整或移除。",
-    "previewHint": "预览版功能已可使用，细节仍在完善。",
+    "experimentalHint": "后续可能大幅调整或移除。",
+    "previewHint": "已可使用，细节仍在完善。",
     "available": "默认可用",
     "optIn": "默认关闭",
-    "forum": "从侧栏进入论坛。每台设备默认不对外分享帖子。",
-    "drive": "从侧栏进入网盘。网盘文件需单独备份，不包含在聊天备份中。"
+    "forum": "每台设备默认不对外分享帖子。",
+    "drive": "网盘文件需单独备份，不包含在聊天备份中。"
   },
   "common": {
     "manage": "管理",

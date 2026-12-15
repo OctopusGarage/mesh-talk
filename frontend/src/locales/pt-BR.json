@@ -276,12 +276,12 @@
     "title": "Acesso antecipado",
     "experimental": "Experimental",
     "preview": "Prévia",
-    "experimentalHint": "Recursos experimentais podem mudar ou ser removidos.",
-    "previewHint": "Recursos em prévia já podem ser usados e continuam em desenvolvimento.",
+    "experimentalHint": "Pode mudar ou ser removido.",
+    "previewHint": "Já pode ser usado e continua em desenvolvimento.",
     "available": "Disponível por padrão",
     "optIn": "Desativado por padrão",
-    "forum": "Abra o fórum pela barra lateral. O compartilhamento de publicações começa desativado em cada dispositivo.",
-    "drive": "Abra a unidade pela barra lateral. Faça backup dos arquivos separadamente das conversas."
+    "forum": "O compartilhamento de publicações começa desativado em cada dispositivo.",
+    "drive": "Faça backup dos arquivos separadamente das conversas."
   },
   "common": {
     "manage": "Gerenciar",

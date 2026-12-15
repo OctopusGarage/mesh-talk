@@ -744,7 +744,7 @@ export function Composer({
         </div>
       )}
 
-      <div className="group relative mx-auto max-w-[820px]">
+      <div className="relative mx-auto max-w-[820px]">
         {stickerNotice && (
           <div
             role="status"
@@ -1368,6 +1368,7 @@ export function Composer({
             size="icon"
             data-testid="composer-send"
             aria-label={t("composer.send")}
+            title={codeBlock ? t("codeBlock.hint") : t("redesign.keyboardHint")}
             className={cn(
               "h-9 w-9 shrink-0 rounded-md bg-signal text-primary-foreground",
             )}
@@ -1401,9 +1402,7 @@ export function Composer({
             {t("composer.queuing")}
           </p>
         ) : (
-          <p className="mt-1.5 h-4 text-right text-[11px] text-muted-foreground opacity-0 motion-safe:transition-opacity group-focus-within:opacity-100">
-            {t("redesign.keyboardHint")}
-          </p>
+          <div aria-hidden="true" className="mt-1.5 h-4" />
         )}
       </div>
     </div>

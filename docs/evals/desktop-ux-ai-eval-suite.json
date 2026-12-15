@@ -653,7 +653,7 @@
       "min_score": 0.85,
       "scenario": "Review the desktop flow to change general behavior and early access.",
       "rubric": [
-        "Distinguish feature maturity from enabled state and explain unavailable options."
+        "Keep stage icons distinct from enabled state. Reveal localized explanations on hover or focus without wrapping names at minimum sidebar width. Preserve sharing and backup guidance."
       ],
       "context_files": [
         "frontend/src/features/chat/FeatureStage.tsx",
@@ -869,6 +869,7 @@
         "Keep focus and pressed states visible without moving wide rows. Preserve reduced motion and touch targets."
       ],
       "context_files": [
+        "frontend/src/components/ui/control-hint.tsx",
         "frontend/src/components/ui/input.tsx",
         "frontend/src/components/ui/label.tsx",
         "frontend/src/components/ui/switch.tsx",

@@ -54,9 +54,22 @@ it("interpolates the active display name into launch-at-login copy and updates s
       "setting-early-access-drive",
     ]);
     expect(entries).toEqual([
-      expect.stringMatching(/Nearby posts.*Experimental.*Available by default/),
-      expect.stringMatching(/My drive.*Preview.*Available by default/),
+      expect.stringMatching(/Nearby posts.*Available by default/),
+      expect.stringMatching(/My drive.*Available by default/),
     ]);
+    expect(
+      [...catalog.querySelectorAll("li")].map((item) =>
+        item.getAttribute("aria-description"),
+      ),
+    ).toEqual([
+      expect.stringContaining("Experimental"),
+      expect.stringContaining("Preview"),
+    ]);
+    expect(
+      [...catalog.querySelectorAll("svg")].map((icon) =>
+        icon.getAttribute("data-stage"),
+      ),
+    ).toEqual(["experimental", "preview"]);
     expect(update).not.toHaveBeenCalled();
     const switches = [
       ...host.querySelectorAll<HTMLButtonElement>('[role="switch"]'),

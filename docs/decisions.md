@@ -24,7 +24,9 @@ Measure the static import graph and the warmup cost together.
 
 Use [Early access](settings.md#early-access) for capabilities that may disappear
 or still need real-world validation. Calling is generally available with a saved
-opt-out. Label Nearby posts and My drive once at their main entry points.
+opt-out. Mark Nearby posts and My drive with quiet stage icons at their main
+entry points. Keep the feature name readable and disclose stage text on hover
+or keyboard focus. Use the same icons in settings.
 Keep details such as automatic copies under the parent feature. Sharing and
 automatic copies require separate decisions. Never use a maturity label to grant access.
 
