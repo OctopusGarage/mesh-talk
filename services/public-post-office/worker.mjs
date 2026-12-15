@@ -189,6 +189,10 @@ async function certified(b) {
 export class AccountMail extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
+    // Keep idle proxy paths alive without waking a hibernating mailbox.
+    ctx.setWebSocketAutoResponse(
+      new WebSocketRequestResponsePair("ping", "pong"),
+    );
     this.sql = ctx.storage.sql;
     // Presence is ephemeral. Reopening an object requires a fresh signed lease.
     this.leases = new Map();
@@ -225,6 +229,7 @@ export class AccountMail extends DurableObject {
       "mail/" + b.mailbox,
       "device/" + b.device,
     ]);
+    server.send("heartbeat-v1");
     return new Response(null, {
       status: 101,
       webSocket: client,

@@ -5,6 +5,7 @@ import { join as pathJoin } from "node:path";
 import { officeModules } from "../../scripts/validation/pwa-office-fixture.mjs";
 import { once } from "node:events";
 import test from "node:test";
+import { watchSocket } from "./office-cli.mjs";
 import { Miniflare } from "miniflare";
 import { bytes, digest, hex, join, text } from "../../site/pwa/envelope.js";
 
@@ -246,7 +247,14 @@ test("custody survives process replacement, retries and account revocation", asy
     const upgraded = await connect();
     assert.equal(upgraded.status, 101);
     const socket = upgraded.webSocket;
+    const hello = once(socket, "message", {
+      signal: AbortSignal.timeout(5000),
+    });
     socket.accept();
+    assert.equal((await hello)[0].data, "heartbeat-v1");
+    const pong = once(socket, "message", { signal: AbortSignal.timeout(5000) });
+    socket.send("ping");
+    assert.equal((await pong)[0].data, "pong");
     const changed = once(socket, "message", {
       signal: AbortSignal.timeout(5000),
     });
@@ -359,4 +367,45 @@ test("custody survives process replacement, retries and account revocation", asy
     await runtime.dispose();
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("idle bridge detects silent proxy loss and never treats pong as mail", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const frames = [];
+  let wakes = 0;
+  const socket = {
+    send: (value) => frames.push(value),
+    close: () => frames.push("closed"),
+  };
+  const listen = () =>
+    watchSocket(
+      socket,
+      () => wakes++,
+      () => {},
+    );
+  const first = listen();
+  socket.onopen();
+  t.mock.timers.tick(60000);
+  assert.deepEqual(frames, []);
+  socket.onmessage({ data: "heartbeat-v1" });
+  t.mock.timers.tick(25000);
+  assert.deepEqual(frames, ["ping"]);
+  socket.onmessage({ data: "pong" });
+  assert.equal(wakes, 1);
+  t.mock.timers.tick(24000);
+  socket.onmessage({ data: "changed" });
+  t.mock.timers.tick(2000);
+  assert.equal(frames.length, 1);
+  t.mock.timers.tick(23000);
+  t.mock.timers.tick(10000);
+  await assert.rejects(first, /timeout/);
+  assert.deepEqual(frames, ["ping", "ping", "closed"]);
+  const second = listen();
+  socket.onopen();
+  assert.equal(wakes, 3);
+  socket.onmessage({ data: "heartbeat-v1" });
+  socket.onclose({ code: 1008 });
+  await assert.rejects(second, { status: 403 });
+  t.mock.timers.tick(60000);
+  assert.equal(frames.length, 3);
 });

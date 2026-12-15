@@ -137,8 +137,8 @@ export async function verifyNativeOffice({
     const local = await listen(
       tlsServer(tls, async (req, res) => {
         const chunks = [];
-        for await (const b of req) chunks.push(b);
         try {
+          for await (const b of req) chunks.push(b);
           if (rejectPresence && req.url === "/v1/presence") {
             rejectPresence = false;
             res.writeHead(503).end();
@@ -255,7 +255,28 @@ export async function verifyNativeOffice({
       beforeActivation,
       "No retained LAN envelope left the office",
     );
+    assert.equal(activated.approved, true);
     assert.equal(activated.active, true);
+    assert.ok(activated.excluded.length > 0);
+    // Re-present the excluded envelopes past the checkpoint, as when a
+    // native office readmits the same IDs with later commit ordinals.
+    await writeFile(
+      join(dir, "fresh.json"),
+      JSON.stringify({ ...activated, outbound: 0 }),
+    );
+    const beforeReplay = endpoint.depositIds.length;
+    await bridge();
+    // A newly arriving native receipt is legitimate traffic during the replay.
+    assert.ok(
+      endpoint.depositIds
+        .slice(beforeReplay)
+        .every((id) => !activated.excluded.includes(id)),
+      "Readmitted LAN mail remains private",
+    );
+    assert.ok(
+      JSON.parse(await readFile(join(dir, "fresh.json"), "utf8")).outbound >=
+        activated.outbound,
+    );
     assert.ok(activated.outbound > 0 && activated.inbound > 0);
     console.log(
       "Passed phone-specific activation and exclusion of earlier LAN mail.",

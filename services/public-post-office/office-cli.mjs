@@ -84,6 +84,19 @@ async function bridge(path, watch) {
     )
   )
     throw Error("Cursor belongs to another mailbox or office");
+  // A relay can readmit an older envelope under a later commit ordinal.
+  // Only remember the bootstrap exclusions, never an ongoing message log.
+  const limit = 105000; // native retention limit plus compaction slack
+  if (
+    state.excluded !== undefined &&
+    (!Array.isArray(state.excluded) ||
+      state.excluded.length > limit ||
+      state.excluded.some(
+        (id) => typeof id !== "string" || !/^[a-f0-9]{64}$/.test(id),
+      ))
+  )
+    throw Error("Invalid bridge exclusions");
+  const excluded = new Set(state.excluded);
   async function commit(next) {
     const temp = statePath + "." + randomUUID();
     try {
@@ -118,6 +131,11 @@ async function bridge(path, watch) {
         "presence",
         packet,
       );
+      // LAN verification is the admission decision. A lost directory reply
+      // must not require another foreground lease after a restart.
+      if (gated && !state.active && !state.approved) {
+        await commit({ ...state, approved: true });
+      }
       await mailRequest(
         remote,
         device,
@@ -136,7 +154,7 @@ async function bridge(path, watch) {
   if (!gated || state.active === true) activated.resolve();
   async function round() {
     const starting = gated && state.active !== true;
-    if (starting) {
+    if (starting && state.approved !== true) {
       try {
         if (!(await forwardPresence())) return false;
       } catch (error) {
@@ -150,6 +168,7 @@ async function bridge(path, watch) {
       ["outbound", local, remote],
       ["inbound", remote, local],
     ]) {
+      let cursor = state[direction];
       for (let n = 0; n < 32; n++) {
         const { items } = await mailRequest(
           source,
@@ -157,11 +176,16 @@ async function bridge(path, watch) {
           account,
           mailbox,
           "read",
-          state[direction],
+          cursor,
         );
         if (!items.length) {
           if (starting && direction === "outbound") {
-            await commit({ ...state, active: true });
+            await commit({
+              ...state,
+              active: true,
+              outbound: cursor,
+              excluded: [...excluded],
+            });
             activated.resolve();
           }
           break;
@@ -171,7 +195,7 @@ async function bridge(path, watch) {
           typeof item.event !== "string" ||
           item.event.length > 128 * 1024 ||
           !Number.isSafeInteger(item.cursor) ||
-          item.cursor <= state[direction]
+          item.cursor <= cursor
         )
           throw Error("Invalid mailbox page");
         const wire = unhex(item.event, item.event.length / 2);
@@ -180,12 +204,22 @@ async function bridge(path, watch) {
           !(await verifyEnvelope(wire, mailbox))
         )
           throw Error("Invalid opaque envelope");
+        cursor = item.cursor;
         if (starting && direction === "outbound") {
-          await commit({ ...state, outbound: item.cursor });
-          if (n === 31) return true;
+          excluded.add(item.id);
+          if (excluded.size > limit) throw Error("Too many prior envelopes");
+          if (n === 31) {
+            await commit({
+              ...state,
+              outbound: cursor,
+              excluded: [...excluded],
+            });
+            return true;
+          }
           continue;
         }
-        await mailRequest(target, device, account, mailbox, "deposit", wire);
+        if (direction !== "outbound" || !excluded.has(item.id))
+          await mailRequest(target, device, account, mailbox, "deposit", wire);
         const next = { ...state, [direction]: item.cursor };
         await commit(next);
         if (n === 31) full = true;
@@ -292,27 +326,59 @@ export async function listen(office, device, account, mailbox, changed, ready) {
     "mt-wake-v1",
     Buffer.from(JSON.stringify(proof)).toString("base64url"),
   ]);
+  return watchSocket(socket, changed, ready);
+}
+
+// A local proxy can keep TCP open long after its upstream path disappeared.
+// Older offices are receive-only. Only probe after explicit negotiation.
+export function watchSocket(socket, changed, ready) {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => socket.close(), 15000);
-    socket.onopen = () => {
+    let enabled = false,
+      settled = false;
+    let timer = setTimeout(expire, 15000);
+    function finish(error) {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
+      socket.onopen = socket.onmessage = socket.onclose = socket.onerror = null;
+      if (error) reject(error);
+      else resolve();
+    }
+    function expire() {
+      finish(Error("Bridge notification timeout"));
+      socket.close();
+    }
+    function idle() {
+      clearTimeout(timer);
+      if (enabled)
+        timer = setTimeout(() => {
+          timer = setTimeout(expire, 10000);
+          try {
+            socket.send("ping");
+          } catch {
+            expire();
+          }
+        }, 25000);
+    }
+    socket.onopen = () => {
+      idle();
       ready();
       changed();
     };
     socket.onmessage = (event) => {
-      if (event.data === "changed") changed();
+      if (event.data === "heartbeat-v1") enabled = true;
+      else if (event.data === "changed") changed();
+      else if (event.data !== "pong") return;
+      idle();
     };
-    socket.onerror = () => {
-      clearTimeout(timer);
-      reject(Error("Bridge notification connection failed"));
-    };
+    socket.onerror = () =>
+      finish(Error("Bridge notification connection failed"));
     socket.onclose = (event) => {
-      clearTimeout(timer);
       if (event.code === 1008 || event.code === 1000)
-        reject(
+        finish(
           Object.assign(Error("Bridge subscription ended"), { status: 403 }),
         );
-      else resolve();
+      else finish();
     };
   });
 }

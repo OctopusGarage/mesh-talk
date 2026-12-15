@@ -566,8 +566,13 @@ and `"startOnPhone": "<approved phone Ed25519 public key in hex>"`. Use a
 fresh cursor file, grant that phone and the bridge only the intended mailbox,
 and leave delegated admission disabled. The bridge waits for the LAN office
 to verify a live signed lease from that phone through the public office.
+The bridge checkpoints that decision before returning directory results,
+so a lost response does not require a second lease after restart.
 It then advances past pre-existing local envelopes without exporting them,
-in batches of up to 32. A durable checkpoint enables both directions for
+in batches of up to 32. The private cursor retains their IDs for this route
+(up to the native retention bound plus compaction slack, 105,000 IDs).
+Readmission at a later ordinal cannot make them eligible for export.
+A durable checkpoint enables both directions for
 subsequent mail, including after restarts. This is a one-time activation.
 Switching away on the phone stops presence renewal but leaves the bridge
 active. Stop the bridge and revoke its grants to end forwarding.
@@ -577,7 +582,11 @@ Run one `node office-cli.mjs watch /path/to/bridge.json` process per
 configured mailbox. Use a dedicated bridge key. Both offices must support
 notifications. The public office accepts a single-use signed bridge proof
 over WSS and sends only a change hint for new mail or signed phone presence.
-A connection or reconnection also triggers catch-up. Revocation closes the
+A connection or reconnection also triggers catch-up. When the office
+advertises `heartbeat-v1`, 25 seconds of silence triggers a transport ping.
+A missing response after 10 seconds retires the connection and uses the
+existing bounded reconnect backoff. The automatic pong does not wake the
+mailbox, read messages or trigger catch-up. Revocation closes the
 subscription. The LAN office subscribes before checking the indexed cursor,
 holds one authenticated request per grant for up to 20 seconds (four
 concurrent watches per listener), and coalesces

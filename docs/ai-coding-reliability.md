@@ -79,6 +79,11 @@ checks physical reclamation after restart and preserves an unrelated attachment.
 
 ## Validate the data that authorizes a durable cursor
 
+When a cursor also excludes pre-consent records, enforce that boundary
+by stable identity if a relay can readmit an event under a later ordinal.
+The [office replay case](../scripts/validation/pwa-native-office-fixture.mjs)
+distinguishes excluded envelopes from legitimate concurrent receipts.
+
 For a crossed first send, verify the peer, conversation, authenticated text
 and account route before replacing an initial session. Commit its cursor,
 pending receipt and replacement outbox entries in one transaction. Exercise
