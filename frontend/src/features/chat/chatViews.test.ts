@@ -133,3 +133,74 @@ it("prepares the real media dialogs without acquiring a device", async () => {
   expect(VoiceCaptureDialog.loaded()).toBe(true);
   expect(getUserMedia).not.toHaveBeenCalled();
 });
+
+it("cancels pending browser idle work and drains a completed warmup", async () => {
+  let idle!: () => void;
+  const cancel = vi.fn();
+  vi.stubGlobal("requestIdleCallback", (callback: () => void) => {
+    idle = callback;
+    return 42;
+  });
+  vi.stubGlobal("cancelIdleCallback", cancel);
+  const view = { loaded: () => false, warm: vi.fn(async () => {}) };
+  const stop = warmChatViews([view]);
+  await vi.advanceTimersByTimeAsync(350);
+  stop?.();
+  expect(cancel).toHaveBeenCalledWith(42);
+  idle();
+  expect(view.warm).not.toHaveBeenCalled();
+  const done = warmChatViews([view]);
+  await vi.advanceTimersByTimeAsync(350);
+  idle();
+  await vi.advanceTimersByTimeAsync(1000);
+  window.dispatchEvent(new Event("focus"));
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(view.warm).toHaveBeenCalledOnce();
+  done?.();
+});
+
+it("lets Escape cancel a failed dialog import", async () => {
+  const cancelLoad = vi.fn();
+  const View = deferredView(async () => {
+    throw new Error("offline");
+  });
+  const root = createRoot(document.createElement("div"));
+  try {
+    await act(async () => root.render(createElement(View, { cancelLoad })));
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+      "common.loadFailed",
+    );
+    await act(async () => {
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    expect(cancelLoad).toHaveBeenCalledOnce();
+  } finally {
+    await act(async () => root.unmount());
+    await act(async () => vi.runOnlyPendingTimers());
+  }
+});
+
+it("does not start pending warmup after the window becomes hidden", async () => {
+  const visibility = vi
+    .spyOn(document, "visibilityState", "get")
+    .mockReturnValue("visible");
+  const warm = vi.fn(async () => {});
+  const stop = warmChatViews([{ loaded: () => false, warm }]);
+  try {
+    visibility.mockReturnValue("hidden");
+    await vi.advanceTimersByTimeAsync(400);
+    expect(warm).not.toHaveBeenCalled();
+    visibility.mockReturnValue("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(400);
+    expect(warm).toHaveBeenCalledOnce();
+  } finally {
+    stop?.();
+  }
+});

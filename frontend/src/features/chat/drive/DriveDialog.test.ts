@@ -457,6 +457,21 @@ it("issues a single-use link for the selected recipient and clears it on close",
       ),
     );
     expect(document.querySelectorAll("input[type=radio]")).toHaveLength(2);
+    const search = document.querySelector<HTMLInputElement>(
+      'input[type="search"]',
+    )!;
+    for (const isComposing of [true, false]) {
+      expect(
+        search.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Enter",
+            isComposing,
+            bubbles: true,
+            cancelable: true,
+          }),
+        ),
+      ).toBe(isComposing);
+    }
     await act(async () => {
       document
         .querySelector<HTMLInputElement>('input[value="account/bob"]')!

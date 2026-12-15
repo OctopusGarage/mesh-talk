@@ -2041,6 +2041,7 @@
         "frontend/e2e/rename-display-name.spec.ts",
         "frontend/src/features/chat/ProfileDialog.tsx",
         "frontend/src/features/chat/AccountProfilePanel.tsx",
+        "frontend/src/features/chat/ProfileDialog.test.ts",
         "frontend/src/features/chat/AccountProfilePanel.test.ts",
         "frontend/src/lib/api/accountProfile.ts",
         "frontend/src/lib/accountProfile.test.ts",
@@ -2057,6 +2058,7 @@
       "frontend": [
         "src/lib/accountProfile.test.ts",
         "src/features/chat/VerifyContactDialog.test.ts",
+        "src/features/chat/ProfileDialog.test.ts",
         "src/features/chat/AccountProfilePanel.test.ts",
         "src/store/accountProfiles.test.ts",
         "src/features/chat/ConversationHeaders.test.ts",

@@ -152,6 +152,16 @@ it.each([false, true])(
   },
 );
 
+it("allows a recipient to be deselected before confirmation", async () => {
+  await render();
+  const box = host.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+  await act(async () => box.click());
+  expect(box.checked).toBe(true);
+  await act(async () => box.click());
+  expect(box.checked).toBe(false);
+  expect(fixture.send).not.toHaveBeenCalled();
+});
+
 it("shows observed commitment while the original send call remains outstanding", async () => {
   let finish!: (result: ForwardResult) => void;
   fixture.send.mockReturnValueOnce(

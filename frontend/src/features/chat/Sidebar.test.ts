@@ -583,7 +583,7 @@ it("keeps unresolved account access ahead of an old group preview", () => {
   expect(html).not.toContain("Old group preview");
 });
 
-it("keeps the owner rename dialog open until its original operation commits", async () => {
+it.each(["Save", "Enter"])("waits for rename via %s", async (via) => {
   chatState.channels = [
     {
       channel_id: "group",
@@ -643,11 +643,25 @@ it("keeps the owner rename dialog open until its original operation commits", as
       )!.set!.call(input, "Renamed");
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    await act(async () =>
-      [...document.body.querySelectorAll<HTMLButtonElement>("button")]
-        .find((button) => button.textContent === "Save")!
-        .click(),
-    );
+    const enter = (isComposing: boolean) =>
+      act(async () => {
+        input.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Enter",
+            isComposing,
+            bubbles: true,
+          }),
+        );
+      });
+    await enter(true);
+    expect(chatState.renameChannel).not.toHaveBeenCalled();
+    if (via === "Enter") await enter(false);
+    else
+      await act(async () =>
+        [...document.body.querySelectorAll<HTMLButtonElement>("button")]
+          .find((button) => button.textContent === "Save")!
+          .click(),
+      );
     expect(chatState.renameChannel).toHaveBeenCalledExactlyOnceWith(
       "group",
       "Renamed",
