@@ -305,7 +305,7 @@
   "Save searchable discussions": "Salvar conversas pesquisáveis",
   "Continue a draft on another device": "Continuar um rascunho em outro dispositivo",
   "Mute a group and keep mentions": "Silenciar um grupo e manter as menções",
-  "Sketch during experimental voice and video calls": "Desenhar durante chamadas experimentais de voz e vídeo",
+  "Sketch during voice and video calls": "Desenhar durante chamadas de voz e vídeo",
   "Yes. Windows, macOS and Linux coworkers can use private group channels and share encrypted files during an internet outage. Their computers must still be able to reach each other on the office LAN. No central server is required.": "Sim. Colegas que usam Windows, macOS e Linux podem usar canais privados de grupo e compartilhar arquivos criptografados durante uma queda da internet. Os computadores ainda precisam se comunicar pela rede local do escritório. Não é necessário um servidor central.",
   "Set up an offline office.": "Configure um escritório sem internet."
 }

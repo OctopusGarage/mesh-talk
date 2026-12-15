@@ -238,15 +238,44 @@ test("relay directions persist independently and physical LAN scope gates bridge
   await expect(receive).toBeDisabled();
 });
 
-test("a failed category module retries without closing settings", async ({
+test("a failed speculative category load recovers on activation without an error panel", async ({
   page,
 }) => {
   let requests = 0;
   await page.route(
     "**/src/features/chat/settings/HistorySettings.tsx*",
     async (route) => {
+      if (++requests === 1) await route.abort();
+      else await route.continue();
+    },
+  );
+  await enterChat(page);
+  // Opening the dialog can place a category under the stationary pointer.
+  const failure = page.waitForEvent("requestfailed", (request) =>
+    request.url().includes("/HistorySettings.tsx"),
+  );
+  await openSidebarMenuAction(page, "sidebar-nav-settings");
+  const history = page.getByTestId("settings-nav-history");
+  await history.hover();
+  await failure;
+  await expect(page.getByTestId("settings-page-general")).toBeVisible();
+  await history.click();
+  const panel = page.getByTestId("settings-page-history");
+  await expect(panel.getByTestId("settings-retention-select")).toBeVisible();
+  await expect(panel.getByRole("alert")).toHaveCount(0);
+  expect(requests).toBe(2);
+});
+
+test("a failed category module retries without closing settings", async ({
+  page,
+}) => {
+  let available = false;
+  let requests = 0;
+  await page.route(
+    "**/src/features/chat/settings/HistorySettings.tsx*",
+    async (route) => {
       requests++;
-      if (requests === 1) await route.abort();
+      if (!available) await route.abort();
       else await route.continue();
     },
   );
@@ -255,9 +284,12 @@ test("a failed category module retries without closing settings", async ({
   await page.getByTestId("settings-nav-history").click();
   const panel = page.getByTestId("settings-page-history");
   await expect(panel.getByRole("alert")).toBeVisible();
+  const failedRequests = requests;
+  expect(failedRequests).toBeGreaterThan(0);
+  available = true;
   await panel.getByRole("button", { name: "Retry", exact: true }).click();
   await expect(panel.getByTestId("settings-retention-select")).toBeVisible();
-  expect(requests).toBe(2);
+  expect(requests).toBe(failedRequests + 1);
   await page.getByTestId("settings-nav-general").click();
   await expect(page.locator("#setting-launch-at-login")).toBeVisible();
 });

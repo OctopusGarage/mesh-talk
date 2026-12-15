@@ -11,7 +11,10 @@ const { state, dialog, input, api } = vi.hoisted(() => ({
     ownerCurrent: true,
     open: vi.fn(),
   },
-  dialog: { onOpenChange: null as null | ((open: boolean) => void) },
+  dialog: {
+    restore: null as null | ((event: Event) => void),
+    onOpenChange: null as null | ((open: boolean) => void),
+  },
   input: {
     onChange: null as null | ((event: { target: { value: string } }) => void),
   },
@@ -84,7 +87,16 @@ vi.mock("@/components/ui/dialog", () => {
       dialog.onOpenChange = onOpenChange;
       return createElement("div", null, children);
     },
-    DialogContent: Wrap,
+    DialogContent: ({
+      children,
+      onCloseAutoFocus,
+    }: {
+      children: ReactNode;
+      onCloseAutoFocus: (event: Event) => void;
+    }) => {
+      dialog.restore = onCloseAutoFocus;
+      return createElement(Wrap, null, children);
+    },
     DialogHeader: Wrap,
     DialogTitle: Wrap,
     DialogTrigger: Wrap,
@@ -112,6 +124,23 @@ it("keeps keyboard selection inside results after contact visibility changes", a
       '[data-testid="search-result"]',
     );
     expect(rows).toHaveLength(3);
+    const field = container.querySelector('[role="combobox"]')!;
+    await act(async () => {
+      field.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "ArrowDown",
+          bubbles: true,
+          isComposing: true,
+        }),
+      );
+    });
+    expect(field.getAttribute("aria-activedescendant")).toBe("search-result-0");
+    await act(async () => {
+      field.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
+      );
+    });
+    expect(field.getAttribute("aria-activedescendant")).toBe("search-result-1");
     await act(async () =>
       rows[2].dispatchEvent(new MouseEvent("mouseover", { bubbles: true })),
     );
@@ -520,5 +549,73 @@ it("retires an open search hit without message expiry when its temporary channel
     state.channels = [];
     await act(async () => root.unmount());
     vi.useRealTimers();
+  }
+});
+
+it("reserves Find for the top surface and restores the previous editor", async () => {
+  const root = createRoot(document.createElement("div"));
+  const editor = document.createElement("textarea");
+  const overlay = document.createElement("div");
+  document.body.append(editor, overlay);
+  const find = () =>
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "f",
+        ctrlKey: true,
+        cancelable: true,
+      }),
+    );
+  try {
+    await act(async () => root.render(createElement(SearchDialog)));
+    expect(
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "f",
+          ctrlKey: true,
+          repeat: true,
+          cancelable: true,
+        }),
+      ),
+    ).toBe(true);
+    editor.focus();
+    overlay.setAttribute("role", "dialog");
+    expect(find()).toBe(true);
+    overlay.removeAttribute("role");
+    await act(async () => {
+      expect(find()).toBe(false);
+    });
+    editor.blur();
+    overlay.addEventListener("restore", dialog.restore!, { once: true });
+    expect(
+      overlay.dispatchEvent(new Event("restore", { cancelable: true })),
+    ).toBe(false);
+    expect(document.activeElement).toBe(editor);
+    await act(async () => dialog.onOpenChange?.(false));
+    await act(async () => {
+      expect(find()).toBe(false);
+    });
+    const newer = document.createElement("button");
+    document.body.append(newer);
+    try {
+      newer.focus();
+      overlay.addEventListener("restore", dialog.restore!, { once: true });
+      overlay.dispatchEvent(new Event("restore", { cancelable: true }));
+      expect(document.activeElement).toBe(newer);
+      await act(async () => dialog.onOpenChange?.(false));
+      await act(async () => {
+        expect(find()).toBe(false);
+      });
+      newer.remove();
+      overlay.addEventListener("restore", dialog.restore!, { once: true });
+      expect(
+        overlay.dispatchEvent(new Event("restore", { cancelable: true })),
+      ).toBe(true);
+    } finally {
+      newer.remove();
+    }
+  } finally {
+    await act(async () => root.unmount());
+    editor.remove();
+    overlay.remove();
   }
 });

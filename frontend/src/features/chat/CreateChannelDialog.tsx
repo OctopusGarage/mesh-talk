@@ -139,7 +139,9 @@ export function CreateChannelDialog() {
             <Users className="h-3.5 w-3.5" />
             {t("createChannel.invite")}
             {selectedCount > 0 && (
-              <span className="text-signal">· {selectedCount}</span>
+              <span role="status" className="text-signal tabular-nums">
+                · {selectedCount}
+              </span>
             )}
           </div>
           <motion.div
@@ -156,6 +158,22 @@ export function CreateChannelDialog() {
             {peers.length > 0 && (
               <VirtualRosterList
                 items={peers}
+                searchLabel={t("createChannel.invite")}
+                searchText={(p) => {
+                  const identity = displayIdentity({
+                    accountId: p.account_id,
+                    deviceId: p.user_id,
+                    fallbackName: p.name,
+                    accounts,
+                    peers: rawPeers,
+                    favorites,
+                  });
+                  return [
+                    identity.name,
+                    identity.canonicalName,
+                    identity.accountId,
+                  ].join(" ");
+                }}
                 maxHeight={224}
                 className="space-y-0.5 overflow-y-auto rounded-lg border p-1"
                 itemKey={peerAccountKey}

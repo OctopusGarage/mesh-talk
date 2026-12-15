@@ -74,6 +74,7 @@ html[data-windows-emoji="true"] {
   }
 
   .dark {
+    color-scheme: dark;
     /* DARK (hero) — sustained ink surfaces */
     --background: 176 13% 9%;
     --foreground: 42 16% 91%;
@@ -504,6 +505,30 @@ html[data-windows-emoji="true"] {
   [contenteditable="true"] {
     cursor: auto;
   }
+  :where(input, textarea, [contenteditable="true"]) {
+    caret-color: hsl(var(--signal));
+  }
+  :where(
+    input[type="checkbox"],
+    input[type="radio"],
+    input[type="range"],
+    progress
+  ) {
+    accent-color: hsl(var(--primary));
+  }
+  :where(
+    summary,
+    select,
+    input[type="checkbox"],
+    input[type="radio"],
+    input[type="range"]
+  ):focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 2px;
+  }
+  :where(button, input, select, textarea, summary, [tabindex]) {
+    scroll-margin-block: 0.375rem;
+  }
   /* No ghost image-drag (a web trace); the app's own drag/drop handlers still work. */
   img {
     -webkit-user-drag: none;
@@ -729,21 +754,21 @@ html[data-os="macos"] [data-titlebar-inset] {
 
 @media (prefers-reduced-motion: no-preference) {
   .popover-surface[data-state="open"] {
-    animation: surface-appear 150ms cubic-bezier(0.22, 1, 0.36, 1);
+    animation: surface-appear 125ms cubic-bezier(0.22, 1, 0.36, 1);
   }
   .dialog-surface[data-state="open"] {
-    animation: dialog-appear 190ms cubic-bezier(0.22, 1, 0.36, 1);
+    animation: dialog-appear 150ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 }
 
 @keyframes surface-appear {
   from {
     opacity: 0;
-    transform: translateY(4px) scale(0.98);
+    transform: scale(0.985);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: scale(1);
   }
 }
 
@@ -927,7 +952,7 @@ html[data-os="macos"] [data-titlebar-inset] {
     animation: surface-appear 100ms cubic-bezier(0.22, 1, 0.36, 1) reverse both;
   }
   .dialog-surface[data-state="closed"] {
-    animation: dialog-appear 120ms cubic-bezier(0.22, 1, 0.36, 1) reverse both;
+    animation: dialog-appear 100ms cubic-bezier(0.22, 1, 0.36, 1) reverse both;
   }
   .conversation-welcome > * {
     animation: welcome-appear 200ms cubic-bezier(0.22, 1, 0.36, 1) both;

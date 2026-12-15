@@ -49,7 +49,7 @@ export interface FavoriteAttachmentMock {
  * suite guards the UI rendering + wiring (the layer that black-screened v0.1.0).
  */
 export const test = base.extend<{ mockCallsEnabled: boolean }>({
-  mockCallsEnabled: [false, { option: true }],
+  mockCallsEnabled: [true, { option: true }],
   page: async ({ page, mockCallsEnabled }, provide) => {
     // Keep UI scenarios independent of the public catalog. Marketplace tests
     // register their own routes later and override this empty default.

@@ -305,7 +305,7 @@
   "Save searchable discussions": "検索できる形で議論を保存",
   "Continue a draft on another device": "別の端末で下書きを続ける",
   "Mute a group and keep mentions": "グループをミュートしてメンションを受け取る",
-  "Sketch during experimental voice and video calls": "試験提供の音声・ビデオ通話中に一緒に描く",
+  "Sketch during voice and video calls": "音声・ビデオ通話中に一緒に描く",
   "Yes. Windows, macOS and Linux coworkers can use private group channels and share encrypted files during an internet outage. Their computers must still be able to reach each other on the office LAN. No central server is required.": "はい。インターネットが切断されても、Windows、macOS、Linux を使う同僚はプライベートなグループチャンネルで会話し、暗号化されたファイルを共有できます。オフィスの LAN 上で端末同士が通信できる必要があります。中央サーバーは不要です。",
   "Set up an offline office.": "インターネットなしで使うための設定を確認する。"
 }

@@ -471,7 +471,7 @@ export interface AppSettings extends Partial<ChatLayout> {
   conversation_expiry?: Record<string, number>;
   message_sound?: boolean;
   message_tone?: string;
-  /** Voice/video calls (experimental, 1:1, LAN-only). Default off; opt-in via Settings. */
+  /** Direct voice/video and group voice. Defaults to true in native settings. */
   calls_enabled: boolean;
   voice_relay?: VoiceRelay;
   assistance?: NetworkAssistance;

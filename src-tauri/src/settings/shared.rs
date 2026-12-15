@@ -222,6 +222,7 @@ mod tests {
         let original = AppSettings {
             download_dir: "/local".into(),
             notifications: false,
+            calls_enabled: false,
             ringtone: "marimba".into(),
             ..AppSettings::default()
         };

@@ -295,6 +295,9 @@ export function FilesTray({
             />
             <Input
               data-testid="files-search"
+              type="search"
+              autoComplete="off"
+              spellCheck={false}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder={t("files.searchPlaceholder")}

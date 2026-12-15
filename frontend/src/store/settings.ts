@@ -55,7 +55,7 @@ function localPreferences(settings: Partial<AppSettings>) {
 let muteUpdate: Promise<void> = Promise.resolve();
 
 /** App-setting flags the UI needs reactively (most settings are read in Rust, but a few —
- * like the experimental calls toggle and the ringtone — drive UI affordances / playback and
+ * like the calls toggle and the ringtone — drive UI affordances / playback and
  * must re-render on change). */
 interface SettingsStore {
   chatLayout: ChatLayout;
@@ -69,7 +69,7 @@ interface SettingsStore {
   syncScreenshotShortcuts: () => Promise<ScreenshotRegistration | null>;
   owner: string | null;
   setOwner: (owner: string | null) => void;
-  /** Experimental voice/video calls — off by default, opt-in via the Settings dialog. */
+  /** Keep calls disabled until the current account settings load. */
   callsEnabled: boolean;
   voiceRelay: VoiceRelay;
   assistance?: NetworkAssistance;

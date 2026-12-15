@@ -1509,3 +1509,44 @@ it("can explicitly declare a default-on replica without switching sharing off fi
     await act(async () => root.unmount());
   }
 });
+
+it("keeps member and invitation searches independent", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  for (let i = 0; i < 10; i++) {
+    chatState.members.push({
+      user_id: "joined" + i,
+      account_id: "member" + i,
+      name: "Member " + i,
+      replica_enabled: true,
+    });
+    chatState.peers.push({
+      ...defaultPeers[0],
+      user_id: "new" + i,
+      account_id: "invite" + i,
+      name: "Invite " + i,
+    });
+  }
+  try {
+    await act(async () => root.render(createElement(MembersDialog)));
+    const fields = container.querySelectorAll<HTMLInputElement>(
+      'input[type="search"]',
+    );
+    expect(fields.length).toBe(2);
+    await act(async () =>
+      fields.forEach((input, i) => {
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )!.set!.call(input, i ? "Invite ９" : "Member ３");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      }),
+    );
+    expect(container.textContent).toContain("Member 3");
+    expect(container.textContent).toContain("Invite 9");
+    expect(container.textContent).not.toContain("Member 9");
+    expect(chatState.addMember).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+  }
+});

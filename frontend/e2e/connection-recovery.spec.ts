@@ -1,3 +1,4 @@
+import { interruptConnectionDetails } from "./helpers/connection-details";
 import { openSidebarMenuAction } from "./helpers/sidebar-actions";
 import { expect, test } from "./tauri-mock";
 import { enterChat } from "./helpers/session";
@@ -25,11 +26,7 @@ test("connection details distinguish load failure from an empty network", async 
   page,
 }) => {
   await enterChat(page);
-  await page.evaluate(() => {
-    (
-      window as unknown as { __mockFailNext: (command: string) => void }
-    ).__mockFailNext("diag_network_info");
-  });
+  const outage = await interruptConnectionDetails(page, "network unreachable");
   await openSidebarMenuAction(page, "sidebar-nav-connection");
   const dialog = page.getByTestId("diagnostics-dialog");
   await expect(page.getByTestId("diagnostics-status")).toContainText(
@@ -42,6 +39,7 @@ test("connection details distinguish load failure from an empty network", async 
   await expect(dialog.getByText(/netsh advfirewall/)).toHaveCount(0);
   await expect(page.getByTestId("diagnostics-offline-connect")).toBeVisible();
   await page.getByTestId("diagnostics-tab-overview").click();
+  await outage.evaluate((fault) => fault.restore());
   await dialog.getByRole("button", { name: "Retry" }).click();
   await expect(dialog.getByRole("alert")).toHaveCount(0);
   await expect(dialog.getByText("Discovery port")).toBeVisible();
@@ -55,42 +53,18 @@ test("a late network load cannot replace details after reopening", async ({
   page,
 }) => {
   await enterChat(page);
-  await page.evaluate(() => {
-    const win = window as unknown as {
-      __rejectOldNetwork?: (error: Error) => void;
-      __TAURI_INTERNALS__: {
-        invoke: (
-          cmd: string,
-          args: Record<string, unknown>,
-        ) => Promise<unknown>;
-      };
-    };
-    const invoke = win.__TAURI_INTERNALS__.invoke.bind(win.__TAURI_INTERNALS__);
-    let first = true;
-    win.__TAURI_INTERNALS__.invoke = (cmd, args) => {
-      if (cmd === "diag_network_info" && first) {
-        first = false;
-        return new Promise((_, reject) => {
-          win.__rejectOldNetwork = reject;
-        });
-      }
-      return invoke(cmd, args);
-    };
-  });
+  const held = await interruptConnectionDetails(page, null);
   await openSidebarMenuAction(page, "sidebar-nav-connection");
   const dialog = page.getByTestId("diagnostics-dialog");
-  await page.waitForFunction(
-    () =>
-      typeof (window as unknown as { __rejectOldNetwork?: unknown })
-        .__rejectOldNetwork === "function",
-  );
+  await expect
+    .poll(() => held.evaluate((fault) => fault.reads()))
+    .toBeGreaterThan(0);
   await dialog.getByRole("button", { name: "Close" }).click();
+  await held.evaluate((fault) => fault.restore());
   await openSidebarMenuAction(page, "sidebar-nav-connection");
   await expect(dialog.getByText("Discovery port")).toBeVisible();
-  await page.evaluate(async () => {
-    (
-      window as unknown as { __rejectOldNetwork: (error: Error) => void }
-    ).__rejectOldNetwork(new Error("stale network failure"));
+  await held.evaluate(async (fault) => {
+    fault.rejectPending();
     await new Promise<void>((resolve) =>
       requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
     );

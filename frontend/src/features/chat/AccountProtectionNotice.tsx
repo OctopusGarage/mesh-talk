@@ -4,7 +4,12 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/store/auth";
 import { useChat } from "@/store/chat";
-import { DataRecoverySettings } from "./DataRecoverySettings";
+import { deferredView } from "./deferredView";
+const DataRecoverySettings = deferredView<
+  NonNullable<
+    Parameters<typeof import("./DataRecoverySettings").DataRecoverySettings>[0]
+  >
+>(async () => (await import("./DataRecoverySettings")).DataRecoverySettings);
 
 /** Session-local guidance. Password storage and portable recovery are separate promises. */
 export function AccountProtectionNotice() {

@@ -109,10 +109,8 @@ pub struct AppSettings {
     pub hidden_through_ms: u64,
     #[serde(default)]
     pub retention_seconds: u32,
-    /// Voice/video calls (experimental, 1:1, LAN-only). Default OFF — the feature is not yet
-    /// reliable, so it is opt-in. `#[serde(default)]` makes a bool default to `false`, which
-    /// is exactly the off-by-default we want, and keeps older `settings.json` forward-compat.
-    #[serde(default)]
+    /// Direct calls and group voice are available unless the account has disabled them.
+    #[serde(default = "default_true")]
     pub calls_enabled: bool,
     #[serde(default)]
     pub voice_relay: VoiceRelay,
@@ -195,7 +193,7 @@ impl Default for AppSettings {
             conversation_expiry: Default::default(),
             hidden_through_ms: 0,
             retention_seconds: 0,
-            calls_enabled: false,
+            calls_enabled: true,
             voice_relay: VoiceRelay::Off,
             assistance: Default::default(),
             peer_mailbox: Default::default(),
@@ -2923,7 +2921,7 @@ mod tests {
         // parse (which would silently reset every toggle). This is the forward-compat contract.
         let json = r#"{"minimize_to_tray":true,"notifications":false}"#;
         let s: AppSettings = serde_json::from_str(json).expect("loads with defaults");
-        assert!(!s.calls_enabled, "calls default OFF");
+        assert!(s.calls_enabled);
         assert_eq!(s.ringtone, "classic", "ringtone defaults to classic");
         assert!(s.minimize_to_tray);
         assert!(!s.notifications);
@@ -3101,7 +3099,24 @@ mod tests {
     #[test]
     fn the_default_ringtone_is_classic() {
         assert_eq!(AppSettings::default().ringtone, "classic");
-        assert!(!AppSettings::default().calls_enabled);
+        assert!(AppSettings::default().calls_enabled);
+    }
+
+    #[test]
+    fn calls_default_on_but_preserve_saved_opt_out() {
+        let account: AccountSettings = serde_json::from_str("{}").unwrap();
+        assert!(account.calls_enabled);
+        let saved = r#"{"calls_enabled":false}"#;
+        assert!(
+            !serde_json::from_str::<AccountSettings>(saved)
+                .unwrap()
+                .calls_enabled
+        );
+        assert!(
+            !serde_json::from_str::<AppSettings>(saved)
+                .unwrap()
+                .calls_enabled
+        );
     }
 
     #[test]

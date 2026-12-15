@@ -695,8 +695,14 @@ export default function Contents({
                   className="h-8 min-w-16 flex-1 border-0 bg-transparent shadow-none focus-visible:ring-0"
                   aria-label={t("meshDrive.search")}
                   placeholder={t("meshDrive.search")}
+                  type="search"
+                  autoComplete="off"
+                  spellCheck={false}
                   value={search}
-                  onChange={(e) => setSearch(e.target.value)}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                    if (!e.target.value && query) visit([], trash, "");
+                  }}
                 />
                 <Button
                   size="icon"

@@ -157,6 +157,9 @@ export function UnreadMessages({
         {sources.length > 0 && (
           <div className="px-5 pb-3">
             <Input
+              type="search"
+              autoComplete="off"
+              spellCheck={false}
               value={query}
               placeholder={t("unread.search")}
               aria-label={t("unread.search")}

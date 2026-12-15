@@ -272,6 +272,21 @@ screenshots and interaction assertions. A screenshot alone cannot establish task
 success. See [platform validation](../platform-validation.md) for native/browser
 boundaries and [quality gates](../quality-gates.md) for evidence requirements.
 
+### Desktop interaction review
+
+The [desktop UX suite](desktop-ux-ai-eval-suite.json) groups production views
+by task, including the shared controls and the eleven settings categories.
+Keep new views and their interaction owners in the relevant case. Review each
+task with the [screenshot prompt](prompts/ui-ux-review.md), recording viewport,
+theme, keyboard and pointer outcomes, recovery, and any missing native evidence.
+The source evaluator cannot see Playwright traces. Pair each judgment with
+observed interaction results and recheck affected journeys after changes.
+
+```bash
+node scripts/ai-eval.mjs --suite docs/evals/desktop-ux-ai-eval-suite.json --list
+AI_EVAL_COMMAND='<non-interactive model command>' node scripts/ai-eval.mjs --suite docs/evals/desktop-ux-ai-eval-suite.json --report target/ai-eval/desktop-ux.json
+```
+
 ### Triggers, full smoke and human review
 
 - Local edits: run deterministic smoke after changing its contracts. Codex must

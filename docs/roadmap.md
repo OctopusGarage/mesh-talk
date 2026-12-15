@@ -84,6 +84,15 @@ verify the supported Mesh Foundation package configuration. Cover authenticated
 exchange, interrupted transfer and recovery. Record integration friction,
 latency and resource use. Cross-language bindings are a later decision.
 
+## On-demand plugins and an application marketplace
+
+**Status:** Deferred product requirement. Let users install and update optional
+features independently while keeping the chat download small. Start with the
+[plugin requirements and acceptance criteria](plugin-requirements.md).
+Measure savings after including the host runtime and test interoperability
+with peers that lack a plugin. Coordinate the App SDK with the
+[replaceable client proposal](#replaceable-clients-and-community-marketplace).
+
 ## Replaceable clients and community marketplace
 
 **Status:** Future product design. The official app and independently built

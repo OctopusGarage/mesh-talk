@@ -7,6 +7,7 @@ import {
   DialogTitle,
   DialogDescription,
 } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { useChat, displayName } from "@/store/chat";
 import { captureRuntimeOwner } from "@/store/ownership";
@@ -161,6 +162,10 @@ export function ForwardDialog({
       name: channel.name,
     })),
   ];
+  const term = query.trim().normalize("NFKC").toLocaleLowerCase();
+  const matches = choices.filter((choice) =>
+    choice.name.normalize("NFKC").toLocaleLowerCase().includes(term),
+  );
   const nameOf = (target: ForwardTarget) =>
     choices.find((choice) => targetKey(choice) === targetKey(target))?.name ??
     target.target;
@@ -259,62 +264,57 @@ export function ForwardDialog({
             )}
             <label className="grid gap-2 text-sm">
               {t("messageForwarding.recipients")}
-              <input
+              <Input
                 type="search"
+                autoComplete="off"
+                spellCheck={false}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={t("messageForwarding.search")}
-                className="h-11 w-full rounded-md border bg-background px-3"
+                className="h-11"
               />
             </label>
-            <div className="max-h-52 overflow-y-auto rounded-md border">
-              {choices
-                .filter((choice) =>
-                  choice.name
-                    .toLocaleLowerCase()
-                    .includes(query.toLocaleLowerCase()),
-                )
-                .map((choice) => {
-                  const checked = targets.some(
-                    (target) => targetKey(target) === targetKey(choice),
-                  );
-                  return (
-                    <label
-                      key={targetKey(choice)}
-                      className="flex min-h-11 cursor-pointer items-center gap-3 border-b px-3 py-2 last:border-0 hover:bg-accent"
+            <div className="max-h-52 overflow-y-auto overscroll-contain rounded-md border">
+              {matches.map((choice) => {
+                const checked = targets.some(
+                  (target) => targetKey(target) === targetKey(choice),
+                );
+                return (
+                  <label
+                    key={targetKey(choice)}
+                    className="flex min-h-11 cursor-pointer items-center gap-3 border-b px-3 py-2 last:border-0 hover:bg-accent has-[:checked]:bg-muted"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      disabled={!checked && targets.length >= 5}
+                      onChange={() =>
+                        setTargets((previous) =>
+                          checked
+                            ? previous.filter(
+                                (target) =>
+                                  targetKey(target) !== targetKey(choice),
+                              )
+                            : [
+                                ...previous,
+                                { kind: choice.kind, target: choice.target },
+                              ],
+                        )
+                      }
+                    />
+                    <span
+                      title={choice.name}
+                      className="min-w-0 flex-1 break-words text-sm"
                     >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        disabled={!checked && targets.length >= 5}
-                        onChange={() =>
-                          setTargets((previous) =>
-                            checked
-                              ? previous.filter(
-                                  (target) =>
-                                    targetKey(target) !== targetKey(choice),
-                                )
-                              : [
-                                  ...previous,
-                                  { kind: choice.kind, target: choice.target },
-                                ],
-                          )
-                        }
-                      />
-                      <span className="min-w-0 flex-1 truncate text-sm">
-                        {choice.name}
-                      </span>
-                      <span className="text-xs text-muted-foreground">
-                        {t(`messageForwarding.${choice.kind}`)}
-                      </span>
-                    </label>
-                  );
-                })}
-              {!choices.some((choice) =>
-                choice.name
-                  .toLocaleLowerCase()
-                  .includes(query.toLocaleLowerCase()),
-              ) && (
+                      {choice.name}
+                    </span>
+                    <span className="text-xs text-muted-foreground">
+                      {t(`messageForwarding.${choice.kind}`)}
+                    </span>
+                  </label>
+                );
+              })}
+              {!matches.length && (
                 <p className="p-3 text-sm text-muted-foreground">
                   {t("messageForwarding.noRecipients")}
                 </p>
