@@ -3,6 +3,13 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Resolve the local AI evaluator once per run
+
+Different installed Codex versions can expose different catalogs for the same
+account. Use the newest stable CLI on PATH and its preferred visible model.
+Keep explicit provider commands authoritative and require one in CI. See the
+[evaluation workflow](evals/README.md#evaluation-workflow-and-limits).
+
 ## Keep asynchronous collections in a stable dialog frame
 
 Choose the responsive frame at the trigger and reuse it for slow module loads

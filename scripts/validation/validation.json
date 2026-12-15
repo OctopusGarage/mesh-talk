@@ -775,7 +775,7 @@
       ],
       "node": ["scripts/test-ai-eval.mjs"],
       "escalation": [
-        "Context selection integrity checks validate rubric inputs; they do not execute the evaluated capabilities or establish native evidence."
+        "Check CLI selection, model catalog changes, explicit overrides and sanitized failures with isolated provider fixtures. Context selection integrity checks validate rubric inputs; they do not execute the evaluated capabilities or establish native evidence."
       ]
     },
     {

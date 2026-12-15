@@ -166,7 +166,7 @@ help:
 	@echo "  make test-timing      Estimate serial libtest gaps; pass --input and --serial via VALIDATION_ARGS"
 	@echo "  make e2e              Run the end-to-end multi-process tests (slow)"
 	@echo "  make eval-smoke       Run delivery and AI regression smoke checks"
-	@echo "  make ai-eval          Run real model-backed AI evals (requires AI_EVAL_COMMAND)"
+	@echo "  make ai-eval          Run AI evals with local Codex or AI_EVAL_COMMAND"
 	@echo "  make smoke-full       Run full real smoke: Rust/frontend unit + backend/UI E2E"
 	@echo "  make clean            Clean build artifacts"
 	@echo "  make clean-builds     Apply five-build retention and 40 GiB cache budget"
