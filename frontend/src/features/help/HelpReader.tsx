@@ -69,6 +69,11 @@ export function HelpReader({
             aria-controls="help-results"
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
+              if (
+                event.nativeEvent.isComposing ||
+                event.nativeEvent.keyCode === 229
+              )
+                return;
               if (event.key === "ArrowDown" || event.key === "ArrowUp") {
                 event.preventDefault();
                 const buttons =

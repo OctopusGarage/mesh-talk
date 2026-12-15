@@ -28,7 +28,25 @@ test("clicking your avatar opens the profile and lets you rename inline", async 
   await page.getByTestId("profile-name").click();
   const input = page.getByTestId("profile-name-input");
   await expect(input).toHaveValue("tester");
+  await input.fill("候选");
+  await input.dispatchEvent("keydown", { key: "Enter", isComposing: true });
+  await expect(input).toBeEditable();
+  await input.press("Escape");
+  await expect(page.getByTestId("profile-name-text")).toHaveText("tester");
+  await page.getByTestId("profile-name").click();
+  await expect(input).toHaveValue("tester");
   await input.fill("老王 🐻"); // spaces + unicode + emoji are allowed
+  await page.evaluate(() =>
+    (
+      window as unknown as { __mockFailNext: (command: string) => void }
+    ).__mockFailNext("rename_account"),
+  );
+  await page.getByTestId("profile-name-save").click();
+  await expect(
+    page.getByTestId("profile-dialog").getByRole("alert"),
+  ).toContainText("Couldn’t save your display name");
+  await expect(input).toHaveValue("老王 🐻");
+  await expect(page.getByTestId("sidebar-own-name")).toHaveText("tester");
   await page.getByTestId("profile-name-save").click();
 
   // The store updates from the command's returned user, so both the profile and the

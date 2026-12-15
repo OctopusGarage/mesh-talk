@@ -412,6 +412,9 @@ export function HiddenContactsDialog() {
               <Input
                 data-testid="hidden-contacts-search"
                 className="pl-9"
+                type="search"
+                autoComplete="off"
+                spellCheck={false}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={t("contactVisibility.search")}

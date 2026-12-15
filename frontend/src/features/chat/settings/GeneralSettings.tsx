@@ -1,3 +1,5 @@
+import { FeatureStage } from "../FeatureStage";
+import { earlyAccessTargets } from "./model";
 import { useAppDisplayName } from "@/lib/appIconTheme";
 import { MinusSquare, Rocket } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -46,6 +48,39 @@ export function GeneralSettings({
               />
             }
           />
+          <section
+            className="mt-5 border-t pt-4"
+            aria-labelledby="setting-early-access"
+          >
+            <h3
+              id="setting-early-access"
+              tabIndex={-1}
+              className="text-sm font-semibold"
+            >
+              {t("earlyAccess.title")}
+            </h3>
+            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+              {t("earlyAccess.experimentalHint")} {t("earlyAccess.previewHint")}
+            </p>
+            <ul className="divide-y">
+              {earlyAccessTargets.map(({ feature, id, entry }) => (
+                <li
+                  key={feature}
+                  id={id}
+                  tabIndex={-1}
+                  className="scroll-mt-3 py-3"
+                >
+                  <div className="flex flex-wrap items-center gap-2 text-sm font-medium">
+                    {t(entry.title)}
+                    <FeatureStage feature={feature} />
+                  </div>
+                  <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                    {t("earlyAccess." + entry.availability)} · {t(entry.detail)}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          </section>
         </>
       )}
     </>

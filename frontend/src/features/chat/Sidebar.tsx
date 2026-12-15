@@ -713,7 +713,15 @@ export function Sidebar() {
             disabled={renameOperation.busy}
             value={renameDraft}
             onChange={(e) => setRenameDraft(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && commitRename()}
+            onKeyDown={(e) => {
+              if (
+                e.key === "Enter" &&
+                !e.nativeEvent.isComposing &&
+                e.nativeEvent.keyCode !== 229 &&
+                !e.repeat
+              )
+                commitRename();
+            }}
             placeholder={
               renamingOwnedChannel
                 ? t("sidebar.channelNamePlaceholder")

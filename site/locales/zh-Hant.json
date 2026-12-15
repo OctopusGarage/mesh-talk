@@ -305,7 +305,7 @@
   "Save searchable discussions": "收藏可搜尋的討論",
   "Continue a draft on another device": "在另一部裝置繼續編輯草稿",
   "Mute a group and keep mentions": "將群組靜音並保留提及提醒",
-  "Sketch during experimental voice and video calls": "在實驗性語音和視訊通話中繪圖",
+  "Sketch during voice and video calls": "在語音和視訊通話中繪圖",
   "Yes. Windows, macOS and Linux coworkers can use private group channels and share encrypted files during an internet outage. Their computers must still be able to reach each other on the office LAN. No central server is required.": "可以。網際網路中斷時，使用 Windows、macOS 和 Linux 的同事仍可在私人群組頻道聊天、分享加密檔案。電腦之間必須仍能透過辦公室區域網路互通，無須中央伺服器。",
   "Set up an offline office.": "查看辦公室離線使用指南。"
 }

@@ -1,7 +1,7 @@
 import { useAccountProfiles } from "@/store/accountProfiles";
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { QRCodeSVG } from "qrcode.react";
+import { QRCodeSVG } from "./chatViews";
 import { Button } from "@/components/ui/button";
 import {
   accountProfile,

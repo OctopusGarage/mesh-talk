@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import {
   applyPlatformClass,
   isMacOverlay,
+  isFindShortcut,
   isLinuxDesktop,
   needsCustomWindowControls,
 } from "./platform";
@@ -21,6 +22,22 @@ it.each([
     vi.stubGlobal("document", { documentElement: { setAttribute } });
 
     applyPlatformClass();
+    const find = {
+      key: "f",
+      metaKey: expected === "macos",
+      ctrlKey: expected !== "macos",
+    } as KeyboardEvent;
+    expect(isFindShortcut(find)).toBe(true);
+    expect(
+      isFindShortcut({
+        ...find,
+        ctrlKey: !find.ctrlKey,
+        metaKey: !find.metaKey,
+      }),
+    ).toBe(false);
+    expect(isFindShortcut({ ...find, isComposing: true })).toBe(false);
+    expect(isFindShortcut({ ...find, keyCode: 229 })).toBe(false);
+    expect(isFindShortcut({ ...find, shiftKey: true })).toBe(false);
 
     expect(setAttribute).toHaveBeenCalledWith("data-os", expected);
     expect(isMacOverlay()).toBe(expected === "macos");

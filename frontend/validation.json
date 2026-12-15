@@ -372,6 +372,7 @@
         "frontend/src/components/ui/dialog.tsx",
         "frontend/src/components/ui/dialog.test.ts",
         "frontend/src/lib/desktopScroll.ts",
+        "frontend/src/components/ui/popover.tsx",
         "frontend/src/components/ui/context-menu.tsx",
         "frontend/src/components/ui/context-menu.test.ts",
         "frontend/src/components/ui/focus-restoration.ts",
@@ -458,6 +459,7 @@
         "frontend/src/features/chat/ConversationView.test.ts",
         "frontend/e2e/member-account-projection.spec.ts",
         "frontend/e2e/member-list-large.spec.ts",
+        "frontend/src/features/chat/VirtualRosterList.tsx",
         "frontend/e2e/peer-picker-large.spec.ts",
         "frontend/src/lib/api/chat.ts",
         "frontend/src/lib/api.test.ts",
@@ -1160,6 +1162,7 @@
         "frontend/src/store/chat.test.ts",
         "frontend/src/store/chatRuntimeEffects.ts",
         "frontend/src/store/rosterRefresh.ts",
+        "frontend/e2e/helpers/connection-details.ts",
         "frontend/e2e/connection-recovery.spec.ts",
         "frontend/src/store/chatExpiry.ts"
       ],
@@ -1263,6 +1266,7 @@
       "id": "frontend-auth-screens",
       "paths": [
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/login-dark-1280x800.png",
+        "frontend/e2e/ui-visual-regression.spec.ts-snapshots/register-dark-760x520.png",
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/register-dark-760x520-win32-yahei.png",
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/register-light-760x520-win32-yahei.png",
         "frontend/src/features/chat/sidebar/SidebarUtilities.tsx",
@@ -1306,6 +1310,42 @@
           }
         ]
       }
+    },
+    {
+      "id": "frontend-chat-view-loading",
+      "paths": [
+        "frontend/src/features/chat/deferredView.tsx",
+        "frontend/src/features/chat/chatViews.ts",
+        "frontend/src/features/chat/warmChatViews.ts",
+        "frontend/src/features/chat/chatViews.test.ts",
+        "frontend/src/features/chat/ConversationView.tsx",
+        "frontend/src/features/chat/Composer.tsx",
+        "frontend/src/features/chat/MessageBubble.tsx",
+        "frontend/src/features/chat/CallConnectionNotice.tsx",
+        "frontend/src/features/chat/DeliveryRecoveryProvider.tsx",
+        "frontend/src/features/chat/ConversationStates.tsx",
+        "frontend/src/features/chat/sidebar/SidebarUtilities.tsx",
+        "frontend/src/features/chat/settings/loadSettingsPage.ts"
+      ],
+      "frontend": [
+        "src/features/chat/chatViews.test.ts",
+        "src/features/chat/SettingsDialog.test.ts",
+        "src/features/chat/ConversationViewIdle.test.ts",
+        "src/features/chat/Sidebar.test.ts"
+      ],
+      "capability": {
+        "summary": "Prepare optional chat views without starting feature work.",
+        "guide": "docs/performance-requirements.md#chat-view-loading",
+        "invariants": [
+          {
+            "name": "Only visible conversations schedule bounded idle imports. Opening shares pending work and retired views cannot mount late.",
+            "reference": "docs/performance-requirements.md#chat-view-loading"
+          }
+        ]
+      },
+      "escalation": [
+        "Compare production manifest bytes and verify cold and warm opens, keyboard focus and return to idle in a desktop WebView."
+      ]
     },
     {
       "id": "frontend-chat-shell",
@@ -1438,6 +1478,7 @@
     {
       "id": "frontend-text-submission",
       "paths": [
+        "frontend/e2e/ui-visual-regression.spec.ts-snapshots/failed-send-dark-1280x800.png",
         "frontend/src/features/chat/ConversationView.tsx",
         "frontend/e2e/automatic-delivery.spec.ts"
       ],
@@ -1999,7 +2040,10 @@
       "paths": [
         "frontend/src/locales/en.json",
         "frontend/e2e/ui-audit-dialogs.spec.ts-snapshots/profile-dialog-dark-820x620.png",
+        "frontend/e2e/rename-display-name.spec.ts",
+        "frontend/src/features/chat/ProfileDialog.tsx",
         "frontend/src/features/chat/AccountProfilePanel.tsx",
+        "frontend/src/features/chat/ProfileDialog.test.ts",
         "frontend/src/features/chat/AccountProfilePanel.test.ts",
         "frontend/src/lib/api/accountProfile.ts",
         "frontend/src/lib/accountProfile.test.ts",
@@ -2016,6 +2060,7 @@
       "frontend": [
         "src/lib/accountProfile.test.ts",
         "src/features/chat/VerifyContactDialog.test.ts",
+        "src/features/chat/ProfileDialog.test.ts",
         "src/features/chat/AccountProfilePanel.test.ts",
         "src/store/accountProfiles.test.ts",
         "src/features/chat/ConversationHeaders.test.ts",
@@ -2511,6 +2556,8 @@
     {
       "id": "frontend-settings-shell",
       "paths": [
+        "frontend/src/features/chat/featureStages.ts",
+        "frontend/src/features/chat/FeatureStage.tsx",
         "frontend/e2e/ui-audit-dialogs.spec.ts-snapshots/settings-dialog-dark-820x620.png",
         "frontend/e2e/touch-targets.spec.ts",
         "frontend/e2e/unrestricted-messages.spec.ts",
@@ -2536,6 +2583,9 @@
         "frontend/src/features/chat/settings/loadSettingsPage.ts"
       ],
       "frontend": [
+        "src/features/chat/drive/DriveDialog.test.ts",
+        "src/features/chat/nearby/NearbyDialog.test.ts",
+        "src/lib/localeParity.test.ts",
         "src/features/chat/settings/HistoryStorageSummary.test.ts",
         "src/features/chat/settings/NetworkSettings.test.ts",
         "src/features/chat/settings/model.test.ts",
@@ -2550,6 +2600,10 @@
         "summary": "Navigate task-based settings with one mounted category and category-owned save feedback.",
         "guide": "docs/settings.md",
         "invariants": [
+          {
+            "name": "Early access labels appear at primary entry points and share one localized catalog with search. Search by name, alias or stage focuses the matching entry without starting feature work or granting access.",
+            "reference": "docs/settings.md#early-access"
+          },
           {
             "name": "Custom local windows require confirmation before shortening. Expired history disappears from open views without a database timer per message.",
             "reference": "docs/settings.md#retention-and-backup"
@@ -2735,6 +2789,7 @@
         "frontend/src/features/chat/attachments/whiteboardSnapshot.test.ts",
         "frontend/src/store/callWhiteboard.test.ts",
         "frontend/src/features/chat/CallWhiteboard.tsx",
+        "frontend/src/features/chat/CallWhiteboardEntry.tsx",
         "frontend/src/features/chat/CallWhiteboardCanvas.tsx",
         "frontend/src/features/chat/attachments/whiteboardSnapshot.ts",
         "frontend/src/store/callWhiteboard.ts",
@@ -3087,6 +3142,7 @@
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-dark-1280x800.png",
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-dark-760x620.png",
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-light-760x620.png",
+        "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-oled-760x620.png",
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-oled-760x620-win32.png",
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-light-760x620-win32-yahei.png",
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-dark-760x620-win32-yahei.png",
@@ -3642,6 +3698,7 @@
     {
       "id": "frontend-exact-search-acceptance",
       "paths": [
+        "frontend/e2e/helpers/connection-details.ts",
         "frontend/e2e/break-ui.spec.ts",
         "frontend/src/features/chat/SearchDialog.tsx",
         "frontend/src/features/chat/useConversationViewport.ts",
@@ -3699,6 +3756,7 @@
     {
       "id": "frontend-visual",
       "paths": [
+        "frontend/e2e/ui-visual-regression.spec.ts-snapshots/failed-send-dark-1280x800.png",
         "frontend/src/App.tsx",
         "frontend/src/index.css",
         "frontend/src/components/",
@@ -3888,6 +3946,7 @@
       "paths": [
         "frontend/src/store/chat.ts",
         "frontend/src/store/chat.test.ts",
+        "frontend/e2e/helpers/connection-details.ts",
         "frontend/e2e/connection-recovery.spec.ts"
       ],
       "browser": ["e2e/connection-recovery.spec.ts"]
@@ -4059,6 +4118,7 @@
     {
       "id": "frontend-account-profile-acceptance",
       "paths": [
+        "frontend/e2e/rename-display-name.spec.ts",
         "frontend/src/features/chat/ProfileDialog.tsx",
         "frontend/src/features/chat/VerifyContactDialog.tsx",
         "frontend/e2e/ui-audit-dialogs.spec.ts-snapshots/profile-dialog-dark-820x620.png",
@@ -4074,6 +4134,7 @@
         "frontend/src/features/chat/MemberProfileDialog.tsx"
       ],
       "browser": [
+        "e2e/rename-display-name.spec.ts",
         "e2e/account-profiles.spec.ts",
         "e2e/ui-audit-dialogs.spec.ts",
         "e2e/ui-visual-regression.spec.ts"
@@ -4232,6 +4293,7 @@
         "frontend/src/store/calls.ts",
         "frontend/src/store/calls.test.ts",
         "frontend/src/features/chat/CallWhiteboard.tsx",
+        "frontend/src/features/chat/CallWhiteboardEntry.tsx",
         "frontend/src/features/chat/CallWhiteboardCanvas.tsx",
         "frontend/src/features/chat/attachments/whiteboardSnapshot.ts",
         "frontend/src/store/callWhiteboard.ts",

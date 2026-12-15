@@ -492,6 +492,23 @@ export function MembersDialog({ dissolved = false }: { dissolved?: boolean }) {
             >
               <VirtualRosterList
                 items={memberAccounts}
+                searchText={(group) => {
+                  const m = group.representative;
+                  const identity = displayIdentity({
+                    accountId: group.accountId,
+                    deviceId: m.user_id,
+                    fallbackName: m.name,
+                    accounts,
+                    peers,
+                    favorites,
+                  });
+                  return [
+                    identity.name,
+                    identity.canonicalName,
+                    group.accountId,
+                    m.user_id === myId ? myName : "",
+                  ].join(" ");
+                }}
                 maxHeight={224}
                 rowHeight={58}
                 focusSelector="[data-member-row]"
@@ -750,6 +767,22 @@ export function MembersDialog({ dissolved = false }: { dissolved?: boolean }) {
                 </summary>
                 <VirtualRosterList
                   items={addable}
+                  searchLabel={t("members.addPeer")}
+                  searchText={(p) => {
+                    const identity = displayIdentity({
+                      accountId: p.account_id,
+                      deviceId: p.user_id,
+                      fallbackName: p.name,
+                      accounts,
+                      peers,
+                      favorites,
+                    });
+                    return [
+                      identity.name,
+                      identity.canonicalName,
+                      identity.accountId,
+                    ].join(" ");
+                  }}
                   maxHeight={160}
                   className="space-y-0.5 overflow-y-auto rounded-lg border p-1"
                   itemKey={(p) => p.user_id}

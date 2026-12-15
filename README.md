@@ -83,8 +83,8 @@ doesn't mean the download finished.
 - **Keep work together.** Reply, mention a teammate, search a conversation or
   [save related messages with notes](docs/help/topics/favorites.md). You can
   keep a separate copy of a favorite attachment before clearing the chat.
-- **Talk live.** Enable experimental [calling](docs/help/topics/calls.md) in settings
-  for direct voice and video calls or group voice. Calls need a live media path.
+- **Talk live.** Start a [voice or video call](docs/help/topics/calls.md) in a direct chat
+  or join a group voice meeting. Calls need a live media path.
   Group voice supports up to eight devices when everyone supports the updated
   key exchange, or four in compatibility mode. Both limits include your device.
 - **Make it yours.** Save individual stickers or install themes, avatar libraries

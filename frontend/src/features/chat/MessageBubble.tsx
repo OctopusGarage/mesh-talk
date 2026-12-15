@@ -1,4 +1,5 @@
 import { visibleRelayNotice } from "./attachmentCustody";
+import { ForwardDialog, ReactionSummaryDialog } from "./chatViews";
 import { MessageStickerActions } from "./PersonalStickerActions";
 import { decodeCodeBlock } from "@/lib/codeBlock";
 import {
@@ -1176,7 +1177,12 @@ export function MessageBubble({
 
           <ContextMenu
             onOpenChange={(open) => {
-              if (open) setMenuNow(Date.now());
+              if (open) {
+                setMenuNow(Date.now());
+                if (onForward && canForward(m)) void ForwardDialog.warm();
+                if (onMoreReactions && reactions.length)
+                  void ReactionSummaryDialog.warm();
+              }
             }}
           >
             <ContextMenuTrigger asChild>

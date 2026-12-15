@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
-  FlaskConical,
   Maximize2,
   Minimize2,
   PictureInPicture2,
@@ -28,7 +27,8 @@ import { cn } from "@/lib/utils";
 import { rosterProjection } from "@/lib/rosterProjection";
 import { ease, useMotionOK } from "@/lib/motion";
 import { useAuth } from "@/store/auth";
-import { CallWhiteboard, CallWhiteboardEntry } from "./CallWhiteboard";
+import { CallWhiteboard } from "./chatViews";
+import { CallWhiteboardEntry } from "./CallWhiteboardEntry";
 import { useCallWhiteboard } from "@/store/callWhiteboard";
 import { CallConnectionNotice } from "./CallConnectionNotice";
 
@@ -43,10 +43,7 @@ function callDeviceIds(accountId: string) {
     .map((peer) => peer.user_id);
 }
 
-/** Header actions: start a voice or video call with a DM contact. Separate entry points
- * (like WeChat et al.). Rendered only when the experimental calls feature is enabled, and
- * each is enabled only when a device of that account is discovered (online) and idle.
- * The flask marks the feature as experimental / unreliable. */
+/** Offer voice and video calls when calling is enabled and a contact device is reachable. */
 export function CallButtons({
   accountId,
   name,
@@ -68,7 +65,6 @@ export function CallButtons({
     (s) =>
       rosterProjection(s.peers).contactDevicesForAccount(accountId).length > 0,
   );
-  // Opt-in: the feature is hidden entirely until enabled in Settings.
   if (!callsEnabled) return null;
   const canCall = phase === "idle" && online && hasDevice;
   const start = (video: boolean, trigger: HTMLButtonElement) => {
@@ -87,13 +83,6 @@ export function CallButtons({
   return (
     <>
       <div className="flex items-center gap-0.5">
-        <span
-          className="text-amber-500"
-          title={t("call.experimentalHint")}
-          aria-label={t("call.experimental")}
-        >
-          <FlaskConical className="h-3.5 w-3.5" />
-        </span>
         <Button
           variant="ghost"
           size="icon"
@@ -258,6 +247,9 @@ export function CallDialog() {
           ? t("call.busy")
           : t("call.failed");
 
+  useEffect(() => {
+    if (phase === "connected") void CallWhiteboard.warm();
+  }, [phase]);
   const boardPhase = useCallWhiteboard((s) => s.phase);
   const boardId = useCallWhiteboard((s) => s.boardId);
   const [collapsedBoard, setCollapsedBoard] = useState<string | null>(null);
@@ -369,6 +361,8 @@ export function CallDialog() {
       {(phase !== "idle" || boardVisible) && (
         <motion.div
           key="call-surface"
+          role="dialog"
+          aria-label={`${kindLabel} · ${who}`}
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           transition={{ duration: motionOK ? 0.16 : 0.08, ease }}
@@ -482,18 +476,6 @@ export function CallDialog() {
                   {t("call.windowSharing")}
                 </span>
               )}
-
-              {/* Always mark the call as experimental. */}
-              <div
-                className={cn(
-                  expanded && "invisible",
-                  "absolute right-3 top-3 flex items-center gap-1 rounded-full bg-amber-500/20 px-2.5 py-1 text-xs text-amber-200",
-                )}
-                title={t("call.experimentalHint")}
-              >
-                <FlaskConical className="h-3 w-3" />
-                {t("call.experimental")}
-              </div>
             </div>
 
             {boardOpen && (
