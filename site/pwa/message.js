@@ -86,6 +86,7 @@ export async function signedMessage(
   const eventId = hex(event.subarray(0, 32));
   return {
     event,
+    clock,
     eventId,
     next: { parent: eventId, seq: seq + 1, lamport: lamport + 1 },
   };

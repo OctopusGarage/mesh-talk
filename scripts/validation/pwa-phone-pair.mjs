@@ -134,6 +134,28 @@ export async function phoneProfiles(browser, origin) {
         received.filter((m) => m.own).every((m) => m.state === "delivered"),
       );
       const sent = await step(low);
+      // The lower device authored its text before collecting two older
+      // messages. Both timelines must agree despite different arrival order.
+      const timeline = [
+        "first from higher",
+        "second from higher",
+        "first from lower",
+        "after recovery",
+      ];
+      for (const rows of [sent, received])
+        assert.deepEqual(
+          rows.map((m) => m.text),
+          timeline,
+        );
+      await pages[low].reload();
+      const restored = await pages[low].evaluate(async (peer) => {
+        const { replies } = await import("./outbox.js");
+        return replies(peer, false);
+      }, contacts[high]);
+      assert.deepEqual(
+        restored.map((m) => m.text),
+        timeline,
+      );
       assert.equal(
         sent.filter((m) => m.text === "first from higher").length,
         1,

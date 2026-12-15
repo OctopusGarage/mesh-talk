@@ -98,6 +98,12 @@ async function restore(key, scope, record) {
   };
 }
 
+// Order the visible window by send time before eviction. Stable ties keep
+// the existing order. Mailbox cursors and ratchet processing stay in wire order.
+function recentMessages(rows) {
+  return rows.sort((a, b) => a.clock - b.clock).slice(-32);
+}
+
 function inboxForPeer(current, peer) {
   const inbox = current.inbox ?? { sequence: 1, messages: [] };
   const binding = peer.account + "/" + hex(peer.public.x25519_pub);
@@ -105,6 +111,8 @@ function inboxForPeer(current, peer) {
     throw Error(
       "Recipient account or exchange key changed. Verify the device before starting a new session.",
     );
+  // Older checkpoints stored late mail in arrival order.
+  inbox.messages = recentMessages(inbox.messages);
   inbox.binding = binding;
   return inbox;
 }
@@ -427,10 +435,10 @@ export async function queueText(peer, text, office) {
       current.inbox.messages.push({
         id: prepared.logicalId,
         outgoing: prepared.eventId,
-        clock: Date.now(),
+        clock: prepared.clock ?? Date.now(),
         text,
       });
-      current.inbox.messages = current.inbox.messages.slice(-32);
+      current.inbox.messages = recentMessages(current.inbox.messages);
       const saved = await checkpoint(
         key,
         scope,
@@ -675,8 +683,7 @@ export async function replies(peer, refresh, office, opening = false) {
               delivered: m.delivered,
             })),
         ];
-        merged.sort((a, b) => a.clock - b.clock);
-        const messages = merged.slice(-32);
+        const messages = recentMessages(merged);
         if (
           !last ||
           JSON.stringify(inbox.messages) !== JSON.stringify(messages)
@@ -878,7 +885,7 @@ export async function replies(peer, refresh, office, opening = false) {
                 text: reply.text,
                 clock: reply.clock,
               });
-            inbox.messages = inbox.messages.slice(-32);
+            inbox.messages = recentMessages(inbox.messages);
             {
               const receipt = await makeReceipt(
                 device,
