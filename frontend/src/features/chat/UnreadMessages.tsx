@@ -98,7 +98,7 @@ export function UnreadMessages({
           type="button"
           data-testid="unread-review-trigger"
           title={t("unread.title")}
-          className="sidebar-tool flex min-h-11 min-w-0 w-full items-center gap-2 rounded-md px-2 text-left text-[13px] text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className={`sidebar-tool flex min-h-11 min-w-0 w-full items-center gap-1.5 rounded-md px-1 text-left text-[13px] hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${total > 0 ? "font-semibold text-foreground" : "text-muted-foreground"}`}
         >
           <Inbox aria-hidden="true" className="h-4 w-4 shrink-0" />
           <span
@@ -124,7 +124,18 @@ export function UnreadMessages({
           )}
         </button>
       </DialogTrigger>
-      <DialogContent data-testid="unread-review" className="max-w-lg gap-0 p-0">
+      <DialogContent
+        data-testid="unread-review"
+        className="flex max-w-lg flex-col gap-0 p-0"
+        onOpenAutoFocus={(event) => {
+          // The roster is already local. Keep its compact opening height while
+          // rows are filtered, cleared or received. CSS still caps small windows.
+          const panel = event.target;
+          if (panel instanceof HTMLElement) {
+            panel.style.height = `${panel.offsetHeight}px`;
+          }
+        }}
+      >
         <DialogHeader className="px-5 pb-4 pt-5 pr-12">
           <DialogTitle>{t("unread.title")}</DialogTitle>
           <DialogDescription>{t("unread.description")}</DialogDescription>
@@ -171,7 +182,7 @@ export function UnreadMessages({
           </div>
         )}
         <div
-          className="max-h-[min(50vh,24rem)] overflow-y-auto border-y px-3"
+          className="min-h-20 max-h-[min(50vh,24rem)] flex-auto overflow-y-auto border-y px-3"
           tabIndex={0}
           aria-label={t("unread.title")}
         >

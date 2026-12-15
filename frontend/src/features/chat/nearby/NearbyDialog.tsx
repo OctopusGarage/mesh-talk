@@ -5,6 +5,7 @@ import { Radio } from "lucide-react";
 import { FeatureTrigger } from "../FeatureStage";
 const NearbyContents = deferredView(
   async () => (await import("./NearbyContents")).default,
+  "reader",
 );
 export function NearbyDialog({ ready }: { ready: boolean }) {
   const [open, setOpen] = useState(false);

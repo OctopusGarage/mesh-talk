@@ -384,6 +384,11 @@
     "newUsernamePlaceholder": "Choose a local username"
   },
   "sidebar": {
+    "collapsePersonal": "Collapse Message Yourself",
+    "expandPersonal": "Expand Message Yourself",
+    "personalSaveFailed": "Couldn’t save the sidebar layout. Try again.",
+    "driveShortcut": "Drive",
+    "nearbyShortcut": "Nearby",
     "mentionedYou": "[Mentioned you]",
     "hideChannel": "Hide channel",
     "hiddenChannels": "Hidden channels ({{count}})",
@@ -1191,7 +1196,7 @@
     "shortCustodyUntil": "Post-office custody deadline, if stored: {{date}}",
     "shortCustodyElapsed": "The deadline under the current short-custody policy has passed. A sender or another authorized source can still supply the file.",
     "custodyConfirmed": "A post office previously confirmed custody of the file body for a recipient.",
-    "shortLabel": "Files",
+    "shortLabel": "Received",
     "received": "Received files",
     "nothingReceived": "Nothing received yet.",
     "couldntSave": "Couldn't save file: {{error}}",

@@ -3,6 +3,20 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Resolve the local AI evaluator once per run
+
+Different installed Codex versions can expose different catalogs for the same
+account. Use the newest stable CLI on PATH and its preferred visible model.
+Keep explicit provider commands authoritative and require one in CI. See the
+[evaluation workflow](evals/README.md#evaluation-workflow-and-limits).
+
+## Keep asynchronous collections in a stable dialog frame
+
+Choose the responsive frame at the trigger and reuse it for slow module loads
+and rendered content. Data arrival, filtering and refresh must preserve the
+centered window bounds. Keep simple confirmations content-sized. See the
+[dialog regression rule](ai-coding-reliability.md#stable-dialog-frames).
+
 ## Position floating controls at their visible owner
 
 Each composer entry point owns its trigger and shares the menu choices.
@@ -569,6 +583,22 @@ dedicated post-office backend if sustained custody traffic exhausts one writer
 after transaction and checkpoint costs have been measured. See the
 [storage design](ARCHITECTURE.md#local-storage-design).
 
+## Reserve sidebar space for conversations
+
+Keep Favorites, Drive and Nearby in one row with localized short labels and
+full accessible names. Keep creation controls above the scroll region. At
+normal scale in a connected session without warnings, reserve at least the
+window height minus 320 CSS pixels for conversations. Direct-message folding
+is session-local and does not change contact policy, pinning or offline
+expansion. Separately, [Message Yourself](settings.md#personal-chat-in-the-sidebar)
+defaults to expanded and keeps a compact bookmark when collapsed. The native
+account settings writer stores this explicit choice on the device. Only visible sections participate in conversation arrow navigation.
+Keep the disclosure arrow beside the section name and group the personal
+shortcut and restore control at the opposite edge. The footer shows the
+observed online count with its presence dot. Explain the count on hover and
+keyboard focus, retaining the short label on devices without hover.
+See [sidebar layout checks](../frontend/e2e/sidebar-row-layout.spec.ts).
+
 ## Show online contacts first in the sidebar
 
 Keep the [contact subtitle](../frontend/DESIGN.md) for draft or message
@@ -968,6 +998,9 @@ Only the current owner changes group policy. A stop preserves earlier grants
 and a later start never upgrades unmarked messages. Preserve the author check,
 expiry, membership checks and visible tombstones. The conversation shows a
 persistent warning and eligible messages keep an individual indicator.
+Ordinary chat remains usable during recall reconciliation. Show verification
+progress and retry in recall details, or at invitation acceptance where the
+decision depends on the rules. Keep confirmed warnings visible during refresh.
 A local recall reports a request, without implying removal on every device.
 Filter expired results at read time, including placeholders, independently
 of scheduled cleanup.
@@ -1032,6 +1065,10 @@ account documents and preferences. The destination creates a new device.
 Google Drive and standard exports retain their existing budgets and formats. See [Backup and recovery](backup-recovery.md).
 
 ## Direct transfer in a private conversation
+
+Keep the [open attachment menu](attachment-transfer.md#live-direct-transfer)
+stable while routes refresh. Previous observations may preserve layout but
+cannot authorize a transfer.
 
 Message Yourself stores an encrypted attachment before any device selection.
 Each authorized linked device can later request that version from a certified
@@ -1138,6 +1175,11 @@ for special visibility, protected images and sticker aliases. Choose the
 [storage kind](attachment-transfer.md#chat-images-and-video) before signing a
 new offer while keeping automatic receipt limits independent of storage.
 Preserve the original digest on retries of existing group operations.
+
+Show private and group sends in the conversation immediately after handoff.
+Preserve the local row key through exact event reconciliation. A temporary
+lack of file metadata must never create an upload tray or prevent a later
+draft. See [attachment presentation](attachment-transfer.md#chat-images-and-video).
 
 Keep the signed media intent distinct from automatic receipt, playback and
 export. The [chat media policy](attachment-transfer.md#chat-images-and-video)

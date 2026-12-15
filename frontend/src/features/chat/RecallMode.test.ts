@@ -55,6 +55,36 @@ async function render(isChannel = false, open = true) {
     ),
   );
 }
+it.each([false, true])(
+  "keeps ordinary chat stable while recall checks recover (group=%s)",
+  async (group) => {
+    vi.mocked(chat.recallPolicy)
+      .mockResolvedValueOnce({ ...policy, loading: true })
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce({ ...policy, enabled: true });
+    await render(group, false);
+    expect(select("banner")).toBeNull();
+    expect(chat.recallPolicy).toHaveBeenCalledTimes(1);
+    await act(async () =>
+      notifySyncInvalidation({ kind: "state", owner: scope.owner }),
+    );
+    expect(select("banner")).toBeNull();
+    await render(group);
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+      i18n.t("recallMode.failed"),
+    );
+    expect(select(group ? "enable" : "request")).toBeNull();
+    const retry = Array.from(document.querySelectorAll("button")).find(
+      (button) => button.textContent === i18n.t("common.retry"),
+    );
+    await act(async () => retry!.click());
+    expect(select("banner")?.textContent).toContain(
+      group ? "Members" : "Either person",
+    );
+    expect(chat.recallPolicy).toHaveBeenCalledTimes(3);
+  },
+);
+
 it("requires a specific incoming offer before accepting and retains the warning outside the dialog", async () => {
   vi.mocked(chat.recallPolicy)
     .mockResolvedValueOnce({ ...policy, pending: true, incoming: true })
@@ -206,6 +236,26 @@ it("keeps the existing warning during a bounded resync", async () => {
   expect(chat.recallPolicy).toHaveBeenCalledTimes(5);
   expect(select("banner")?.textContent).toContain("Either person");
   expect(select("stop")).toBeNull();
+});
+it("keeps an incoming request stable but suspends consent until verified", async () => {
+  vi.mocked(chat.recallPolicy)
+    .mockResolvedValueOnce({ ...policy, pending: true, incoming: true })
+    .mockResolvedValueOnce({ ...policy, loading: true });
+  await render(false, false);
+  const request = select("banner")?.textContent;
+  expect(request).toContain(i18n.t("recallMode.incoming"));
+  await act(async () =>
+    notifySyncInvalidation({ kind: "state", owner: scope.owner }),
+  );
+  expect(select("banner")?.textContent).toBe(request);
+  await render();
+  expect(select("accept")).toBeNull();
+  expect(select("decline")).toBeNull();
+  await act(async () =>
+    notifySyncInvalidation({ kind: "state", owner: scope.owner }),
+  );
+  expect(select("banner")).toBeNull();
+  expect(select("request")).toBeTruthy();
 });
 it("waits for account confirmation instead of asking another device to accept again", async () => {
   vi.mocked(chat.recallPolicy).mockResolvedValue({

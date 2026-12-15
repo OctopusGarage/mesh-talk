@@ -11,11 +11,13 @@ export function PersonalDownload({ file }: { file: string }) {
   const owner = useAuth((s) => s.user?.id);
   const account = useChat((s) => s.myAccountId);
   const [open, setOpen] = useState(false);
-  const { devices: routes } = useDirectDevices(
+  const { devices: routes, scope } = useDirectDevices(
     open ? owner : undefined,
     open ? account : undefined,
   );
   const [sources, update] = useState<{
+    scope: typeof scope;
+    file: string;
     routes: typeof routes;
     names: string[];
   }>();
@@ -34,6 +36,8 @@ export function PersonalDownload({ file }: { file: string }) {
     ).then((names) => {
       if (active)
         update({
+          scope,
+          file,
           routes,
           names: names.filter(
             (name): name is string => typeof name === "string" && !!name,
@@ -43,9 +47,12 @@ export function PersonalDownload({ file }: { file: string }) {
     return () => {
       active = false;
     };
-  }, [owner, account, routes, open, file]);
+  }, [owner, account, routes, open, file, scope]);
   const devices =
-    sources && sources.routes === routes ? sources.names : undefined;
+    sources?.scope === scope && sources.file === file
+      ? sources.names
+      : undefined;
+  const canDownloadDirect = !!devices?.length && sources?.routes === routes;
   const [busy, setBusy] = useState(false);
   const [failed, fail] = useState(false);
   const [mode, choose] = useState<"encrypted" | "plaintext" | "standard">(
@@ -141,10 +148,10 @@ export function PersonalDownload({ file }: { file: string }) {
               fail(false);
             }}
           >
-            <option value="encrypted" disabled={!devices?.length}>
+            <option value="encrypted" disabled={!canDownloadDirect}>
               {t("direct.title")} · {t("files.encryptedMode")}
             </option>
-            <option value="plaintext" disabled={!devices?.length}>
+            <option value="plaintext" disabled={!canDownloadDirect}>
               {t("direct.title")} · {t("files.plaintextMode")} ·{" "}
               {t("composer.plainSpeed")}
             </option>
@@ -155,7 +162,7 @@ export function PersonalDownload({ file }: { file: string }) {
           )}
           <Button
             size="sm"
-            disabled={busy || (!devices?.length && mode !== "standard")}
+            disabled={busy || (!canDownloadDirect && mode !== "standard")}
             onClick={() => void download()}
           >
             {busy ? t("common.loading") : t("direct.download")}

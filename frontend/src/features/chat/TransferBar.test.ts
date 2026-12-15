@@ -130,3 +130,19 @@ it("separates approval, refusal and complete payload receipt in the file card", 
   expect(card()).toContain("Received");
   expect(card()).toContain("12 KB");
 });
+
+it("shows measured preparation on media without treating completion as delivery", () => {
+  const ring = () =>
+    renderToStaticMarkup(
+      createElement(TransferBar, { transferKey: "file", variant: "media" }),
+    );
+  expect(ring()).toBe("");
+  state.transfer = { ...transfer(1, 4), direction: "prepare" };
+  expect(ring()).toContain('aria-valuenow="25"');
+  state.transfer.done = 4;
+  expect(ring()).toBe("");
+  state.transfer = transfer(2, 4);
+  expect(ring()).toContain('aria-valuenow="50"');
+  state.transfer.consent = "mixed";
+  expect(ring()).toBe("");
+});

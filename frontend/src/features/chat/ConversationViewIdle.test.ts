@@ -679,6 +679,28 @@ it("keeps virtual row identity, group presentation and message actions wired thr
         '[data-testid="favorite-select-second"]',
       )!.disabled,
     ).toBe(true);
+    const pending = {
+      ...first,
+      fromMe: true,
+      id: null,
+      clientId: "local-file",
+      pending: true,
+      awaitingFileIdentity: true,
+      text: "",
+    };
+    await act(async () =>
+      useChat.setState({ messages: { [key]: [first, second, pending] } }),
+    );
+    expect(
+      host
+        .querySelector('[data-testid="file-confirmation"]')
+        ?.getAttribute("role"),
+    ).toBe("status");
+    expect(
+      observed.bubble.mock.calls.some(
+        ([props]) => props.m.clientId === "local-file",
+      ),
+    ).toBe(false);
   } finally {
     await act(async () => root.unmount());
     host.remove();

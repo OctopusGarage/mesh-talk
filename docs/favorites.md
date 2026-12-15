@@ -15,6 +15,12 @@ exchange contract](communication-channels.md#nearby-posts).
 
 ## Collection and metadata
 
+Opening a visible collection or clearing the search starts the initial page
+without a debounce. Nonempty search input coalesces for 200 ms. The current
+account's matching rows remain visible during reload. A different query hides
+those rows immediately. The list, storage, saved posts and detail views share
+one responsive dialog frame. Scrolling stays inside the active view.
+
 The message menu offers **Add to Favorites** and **Select messages**. Select up
 to 100 accepted messages from one direct or group conversation and collect them
 as one item. The core resolves exact canonical message IDs and stores their

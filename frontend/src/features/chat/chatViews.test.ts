@@ -19,6 +19,27 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("reserves the requested dialog frame during a slow module load", async () => {
+  const View = deferredView(
+    async () => new Promise<() => null>(() => {}),
+    "wide",
+  );
+  const root = createRoot(document.createElement("div"));
+  try {
+    await act(async () =>
+      root.render(createElement(View, { cancelLoad: vi.fn() })),
+    );
+    await act(async () => vi.advanceTimersByTimeAsync(201));
+    expect(
+      document
+        .querySelector('[role="dialog"]')
+        ?.classList.contains("h-[min(42rem,85dvh)]"),
+    ).toBe(true);
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
 it("shares an intent import with a cold open and never renders retired props", async () => {
   const container = document.createElement("div");
   const root = createRoot(container);

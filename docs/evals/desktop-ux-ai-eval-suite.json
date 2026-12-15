@@ -98,11 +98,17 @@
       "min_score": 0.85,
       "scenario": "Review the desktop flow to find conversations, utilities and session actions.",
       "rubric": [
+        "Check that compact shortcuts retain full accessible names and stage hints, and that hiding direct messages keeps pinned and channel navigation positions contiguous.",
+        "Check that collapsing Message Yourself preserves access to other contacts and that a failed save leaves the acknowledged layout available for retry.",
         "Keep expanded groups, rename and destructive actions distinct. Input composition must not commit a rename."
       ],
       "context_files": [
         "frontend/src/features/chat/sidebar/SidebarUtilities.tsx",
         "frontend/src/features/chat/sidebar/ConversationSection.tsx",
+        "frontend/src/features/chat/sidebar/useConversationNavigation.ts",
+        "frontend/src/store/settings.ts",
+        "frontend/src/features/chat/FeatureStage.tsx",
+        "frontend/src/features/chat/favorites/FavoritesDialog.tsx",
         "frontend/src/components/ui/popover.tsx"
       ]
     },

@@ -23,6 +23,11 @@ acceptance closes the other invitations before body I/O. No ordinary attachment,
 office grant or automatic retry is created. Already saved external copies cannot
 be recalled.
 
+The open picker keeps the last device list visible during a route refresh
+for the same owner, account and runtime. Only a current result can enable a
+direct send. A personal download also needs current source labels for that
+file. Standard attachment controls remain available during these reads.
+
 A personal card uses the existing encrypted history and attachment store.
 The dedicated personal pull request names a file conversation and protection
 mode. Only a certified sibling with attachment sharing enabled can serve an
@@ -154,6 +159,14 @@ Deleting the camera source, exported file or WebView cache leaves this copy
 intact. Deleting the last local reference permits its removal. An ordinary
 paperclip attachment keeps its filename and download policy. Compact summaries
 use localized photo and video labels for chat media.
+
+During sending, the outgoing row owns preparation and transfer feedback.
+Ordinary pasted PNG and JPEG previews use bounded header checks. Selected
+video Files can play locally while waiting for the published source. The
+in-memory preview owner retains up to eight URLs and 12 MiB for 30 seconds,
+with a 3 MiB limit per image. Protected content skips these local previews.
+Native path-only selections use the media frame until verified content is
+available. No preview grants access to a local path or proves delivery.
 
 For a published local video or an accepted incoming video the desktop reader
 can seek directly into encrypted history. Authenticate each intersecting

@@ -388,10 +388,7 @@ export function ConversationHistoryDialog({
           <History className="h-4 w-4" />
         </Button>
       </DialogTrigger>
-      <DialogContent
-        className="max-w-2xl"
-        data-testid="conversation-history-dialog"
-      >
+      <DialogContent frame="browser" data-testid="conversation-history-dialog">
         <DialogHeader>
           <div className="flex items-start justify-between gap-3 pr-6">
             <div className="min-w-0">

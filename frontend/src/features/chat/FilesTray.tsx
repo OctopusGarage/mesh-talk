@@ -254,7 +254,7 @@ export function FilesTray({
           aria-label={t("files.received")}
           className={
             navigation
-              ? "relative min-h-11 min-w-0 w-full justify-start gap-2 px-2 text-muted-foreground hover:text-foreground"
+              ? "relative min-h-11 min-w-0 w-full justify-start gap-1.5 px-1 text-[13px] text-muted-foreground hover:text-foreground"
               : "relative h-9 w-9 shrink-0 p-0 text-muted-foreground"
           }
         >
@@ -280,7 +280,8 @@ export function FilesTray({
         </Button>
       </DialogTrigger>
       <DialogContent
-        className="flex max-h-[min(680px,calc(100vh-2rem))] max-w-2xl flex-col gap-0 overflow-clip p-0"
+        frame="browser"
+        className="flex flex-col gap-0 overflow-clip p-0"
         data-testid="files-tray"
       >
         <DialogHeader className="border-b px-6 pb-5 pt-6 pr-14">
@@ -359,14 +360,14 @@ export function FilesTray({
           </div>
         )}
         {files.length === 0 ? (
-          <div className="flex min-h-48 flex-col items-center justify-center gap-3 px-6 py-8 text-center">
+          <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 py-8 text-center">
             <Download className="h-8 w-8 text-muted-foreground/40" />
             <p className="text-sm text-muted-foreground">
               {t("files.nothingReceived")}
             </p>
           </div>
         ) : visibleFiles.length === 0 ? (
-          <div className="flex min-h-40 items-center justify-center px-6 py-8 text-center text-sm text-muted-foreground">
+          <div className="flex flex-1 items-center justify-center px-6 py-8 text-center text-sm text-muted-foreground">
             {t("files.noMatches")}
           </div>
         ) : (

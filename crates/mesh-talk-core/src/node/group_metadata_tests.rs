@@ -1325,6 +1325,53 @@ async fn metadata_source_retirement_uses_remaining_query_budget() {
 }
 
 #[tokio::test]
+async fn ordinary_send_does_not_wait_for_recall_index() {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = node(dir.path());
+    let group = owner.create_channel("catching up", vec![]).await.unwrap();
+    owner
+        .set_channel_announcement_if(group, Some("bounded"), None, |commit| commit())
+        .await
+        .unwrap();
+    let payload = owner
+        .metadata_events(group)
+        .unwrap()
+        .into_iter()
+        .find(|e| e.kind == crate::eventlog::EventKind::ChannelMetadata)
+        .unwrap()
+        .ciphertext;
+    owner
+        .set_group_recall_mode_if(group, true, None, |commit| commit())
+        .await
+        .unwrap();
+    assert!(metadata(&owner, group).unlimited_recall);
+    // Move the enabled rule out of the causal heads and leave more than
+    // one page of newer controls to verify before it can be reused.
+    for _ in 0..130 {
+        owner
+            .append_event(
+                group,
+                crate::eventlog::EventKind::ChannelMetadata,
+                payload.clone(),
+            )
+            .unwrap();
+    }
+    owner.await_channel_metadata(group).await.unwrap();
+    assert!(!owner.recall_index_ready(group).unwrap());
+    owner
+        .send_channel_message(group, b"ordinary")
+        .await
+        .unwrap();
+    assert!(metadata(&owner, group).unlimited_recall);
+    owner.send_channel_message(group, b"ready").await.unwrap();
+    let rows = owner.channel_history(group, 20).unwrap();
+    assert_eq!(
+        rows.iter().map(|m| m.unlimited_recall).collect::<Vec<_>>(),
+        [false, true]
+    );
+}
+
+#[tokio::test]
 async fn recall_mode_binds_only_messages_between_signed_owner_changes() {
     let dir = tempfile::tempdir().unwrap();
     let mut node = node(dir.path());

@@ -354,13 +354,19 @@ impl Node {
                 .ok_or(NodeError::Log(crate::eventlog::LogError::SequenceExhausted))?;
             events.push(event);
         }
-        // A signed parent binds this send to the exact owner-approved rule.
-        if !self.recall_index_ready_locked(log, channel)? {
-            return Err(NodeError::Channel(
-                "group recall rules are reconciling".into(),
-            ));
-        }
-        if let Some(rule) = self.group_recall_parent(channel)?
+        // Keep the causal heads during catch-up. Only a complete index can
+        // supply an extra signed rule parent. Membership was checked above.
+        let ready = match self.recall_index_ready_locked(log, channel) {
+            // Projection churn and an obsolete account handle both report
+            // StaleCursor. Only the former can skip the optional grant.
+            Err(crate::eventlog::LogError::StaleCursor) => {
+                self.channel_checkpoints.check_account()?;
+                false
+            }
+            result => result?,
+        };
+        if ready
+            && let Some(rule) = self.group_recall_parent(channel)?
             && !parents.contains(&rule)
         {
             parents.push(rule);

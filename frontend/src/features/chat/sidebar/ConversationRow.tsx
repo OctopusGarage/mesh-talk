@@ -47,6 +47,7 @@ export function ConversationRow({
   personal = false,
   neverChatted,
   pinned,
+  personalAction,
   onTogglePin,
   onRename,
   onHide,
@@ -63,6 +64,7 @@ export function ConversationRow({
   personal?: boolean;
   neverChatted?: boolean;
   pinned: boolean;
+  personalAction?: React.ReactNode;
   onTogglePin: () => void;
   onRename: () => void;
   onHide?: () => void;
@@ -352,6 +354,7 @@ export function ConversationRow({
           {muted ? Math.min(unread, mentionCount) : unread}
         </Badge>
       )}
+      {personal && personalAction}
       {!personal && (
         <button
           type="button"

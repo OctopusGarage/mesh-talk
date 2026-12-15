@@ -892,3 +892,73 @@ it("offers direct transfer to another linked device without ordinary plaintext",
   await act(async () => control("mode-direct")!.click());
   expect(control("mode-encrypted")?.checked).toBe(true);
 });
+
+it("keeps direct controls mounted but requires a fresh result even after a route changes back", async () => {
+  const { peers: previous, runEpoch } = useChat.getState();
+  const peer = {
+    account_id: "peer",
+    name: "Bob",
+    post_office: false,
+    addr: "first",
+    user_id: "one",
+  };
+  const other = { ...peer, user_id: "two" };
+  const devices = [{ id: "one", name: "Laptop" }];
+  const stale = deferred<typeof devices>();
+  const current = deferred<typeof devices>();
+  const control = (id: string) =>
+    document.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)!;
+  try {
+    useChat.setState({ peers: [peer, other] });
+    directList
+      .mockReset()
+      .mockResolvedValueOnce(devices)
+      .mockReturnValueOnce(stale.promise)
+      .mockReturnValueOnce(current.promise);
+    await act(async () =>
+      root.render(
+        createElement(Composer, {
+          onSend: send,
+          placeholder: "Message",
+          mentionNames: [],
+          onAttach: vi.fn(),
+          allowPlainTransfer: true,
+          directRecipient: { owner: "me", account: "peer", name: "Bob" },
+        }),
+      ),
+    );
+    for (const id of [
+      "composer-more-tools",
+      "composer-attachments",
+      "composer-mode-direct",
+    ])
+      await act(async () => control(id).click());
+    const pick = control("direct-pick");
+    expect(pick.disabled).toBe(false);
+    await act(async () => useChat.setState({ peers: [other, peer] }));
+    expect(directList).toHaveBeenCalledTimes(1);
+    await act(async () =>
+      useChat.setState({ peers: [other, { ...peer, addr: "second" }] }),
+    );
+    expect(control("direct-pick")).toBe(pick);
+    expect(pick.disabled).toBe(true);
+    await act(async () => useChat.setState({ peers: [peer, other] }));
+    await act(async () => stale.resolve([]));
+    expect(control("direct-pick")).toBe(pick);
+    expect(pick.disabled).toBe(true);
+    await act(async () => pick.click());
+    expect(directList).toHaveBeenCalledTimes(3);
+    await act(async () => current.resolve(devices));
+    expect(control("direct-pick")).toBe(pick);
+    expect(pick.disabled).toBe(false);
+    const replacement = deferred<typeof devices>();
+    directList.mockReturnValueOnce(replacement.promise);
+    await act(async () => useChat.setState({ runEpoch: runEpoch + 1 }));
+    expect(control("direct-pick")).toBeNull();
+    await act(async () => replacement.resolve([]));
+    expect(control("composer-mode-direct").disabled).toBe(true);
+  } finally {
+    await act(async () => root.render(null));
+    useChat.setState({ peers: previous, runEpoch });
+  }
+});

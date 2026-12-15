@@ -1068,6 +1068,66 @@ test("group image record discloses member and post-office copies separately from
   ).toBe(true);
 });
 
+for (const group of [true, false]) {
+  test(`pasted photo stays inline while ${group ? "group" : "private"} submission is held`, async ({
+    page,
+  }) => {
+    await enterChat(page);
+    if (group)
+      await page.getByTestId("conversation-row-chan_team_dddd4444").click();
+    else await openBobDm(page);
+    const input = page.getByTestId("composer-input");
+    const paste = await input.evaluate(async (element, group) => {
+      const host = window as unknown as {
+        __mockDeferNext(command: string): void;
+      };
+      host.__mockDeferNext(
+        group ? "owner_submit_account_group_file" : "owner_enqueue_file",
+      );
+      const canvas = document.createElement("canvas");
+      canvas.width = 96;
+      canvas.height = 64;
+      const blob = await new Promise<Blob>((resolve) =>
+        canvas.toBlob((blob) => resolve(blob!)),
+      );
+      const data = new DataTransfer();
+      data.items.add(new File([blob], "inline.png", { type: "image/png" }));
+      const event = new ClipboardEvent("paste", {
+        bubbles: true,
+        cancelable: true,
+        clipboardData: data,
+      });
+      // Firefox drops the supplied files when constructing a synthetic paste.
+      if (!event.clipboardData?.files.length) {
+        Object.defineProperty(event, "clipboardData", { value: data });
+      }
+      element.dispatchEvent(event);
+      return {
+        files: event.clipboardData?.files.length,
+        prevented: event.defaultPrevented,
+      };
+    }, group);
+    expect(paste).toEqual({ files: 1, prevented: true });
+    await expect(page.getByTestId("composer-pending-files")).toBeVisible();
+    await input.press("Enter");
+    const pending = page
+      .getByRole("log")
+      .locator('[data-outgoing-file="pending"]');
+    await expect(pending.getByTestId("outgoing-media-preview")).toBeVisible();
+    await expect(page.getByTestId("composer-pending-files")).toHaveCount(0);
+    await expect(page.getByText("File details pending")).toHaveCount(0);
+    await input.fill("next draft");
+    await expect(page.getByTestId("composer-send")).toBeEnabled();
+    await page.evaluate(() =>
+      (
+        window as unknown as { __mockReleaseDeferred(): void }
+      ).__mockReleaseDeferred(),
+    );
+    await expect(pending).toHaveCount(0);
+    await expect(input).toHaveValue("next draft");
+  });
+}
+
 test("group history shows one file while both submit and operation status are unavailable", async ({
   page,
 }) => {
@@ -1104,7 +1164,9 @@ test("group history shows one file while both submit and operation status are un
   });
   await revealComposerAttachments(page);
   await page.getByTestId("composer-attach").click();
-  const upload = page.getByTestId("group-upload");
+  const upload = page
+    .getByRole("log")
+    .locator('[data-outgoing-file="pending"]');
   await expect(upload).toBeVisible();
   await expandOfflineContacts(page);
   await page.getByTestId("conversation-row-acc_carol_cccc3333").click();
@@ -1115,11 +1177,12 @@ test("group history shows one file while both submit and operation status are un
     .filter({ hasText: "late-status.mp4" });
   await expect(bubble.getByText("123 B", { exact: true })).toBeVisible();
   await expect(bubble).toHaveCount(1);
-  await expect(upload).toBeVisible();
+  await expect(upload).toHaveCount(0);
+  await expect(page.getByTestId("file-confirmation")).toBeVisible();
   await page.evaluate(() =>
     (window as unknown as { __releaseUpload(): void }).__releaseUpload(),
   );
-  await expect(upload).toHaveCount(0);
+  await expect(page.getByTestId("file-confirmation")).toHaveCount(0);
   await expect(bubble).toHaveCount(1);
 });
 
@@ -1181,10 +1244,12 @@ test("typed channel File stays pending until canonical metadata commits and orig
   const bubble = page
     .getByTestId("message-bubble")
     .filter({ hasText: "account-group-upload.bin" });
-  const upload = page.getByTestId("group-upload");
+  const upload = page
+    .getByRole("log")
+    .locator('[data-outgoing-file="pending"]');
   await expect(upload).toContainText("account-group-upload.bin");
-  await expect(bubble).toHaveCount(0);
-  await expect(upload).toContainText("File details pending");
+  await expect(bubble).toHaveCount(1);
+  await expect(page.getByTestId("group-upload")).toHaveCount(0);
   await expect(upload.getByRole("progressbar")).toHaveCount(0);
   const progress = (done: number) =>
     page.evaluate((done) => {
@@ -1204,7 +1269,7 @@ test("typed channel File stays pending until canonical metadata commits and orig
   await expect(preparation).toHaveAttribute("aria-valuenow", "25");
   await progress(4);
   await expect(preparation).toHaveCount(0);
-  await expect(upload).toContainText("File details pending");
+  await expect(upload).not.toContainText("File details pending");
   await expect(upload.getByText("0 B", { exact: true })).toHaveCount(0);
   await expect(
     page.getByText(

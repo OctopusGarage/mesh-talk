@@ -45,17 +45,32 @@ export function FeatureTrigger({
   const { t } = useTranslation();
   const { label, content } = useStageHint(feature);
   return (
-    <ControlHint content={content} side="right">
+    <ControlHint
+      content={
+        <>
+          <span className="block font-semibold">
+            {t(featureStages[feature].title)}
+          </span>
+          {content}
+        </>
+      }
+      side="top"
+    >
       <DialogTrigger asChild>
         <Button
           {...props}
           variant="ghost"
+          aria-label={t(featureStages[feature].title)}
           aria-description={label}
-          className="group @container h-auto min-h-8 w-full min-w-0 justify-start gap-1 ps-2 pe-1.5 py-1.5 text-start text-[13px] leading-5"
+          className="sidebar-shortcut group"
         >
-          <Icon aria-hidden="true" className="me-1.5" />
-          <span className="me-auto truncate @max-[13rem]:text-xs @max-[13rem]:leading-5">
-            {t(featureStages[feature].title)}
+          <Icon aria-hidden="true" />
+          <span className="max-w-full truncate">
+            {t(
+              feature === "drive"
+                ? "sidebar.driveShortcut"
+                : "sidebar.nearbyShortcut",
+            )}
           </span>
           <FeatureStage feature={feature} />
         </Button>

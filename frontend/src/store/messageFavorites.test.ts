@@ -39,6 +39,17 @@ function setup() {
     },
   };
 }
+it("retains rows while reopening the same query and isolates a replacement search", async () => {
+  const { store } = setup();
+  await store.getState().load("");
+  const reopen = store.getState().load("");
+  expect(store.getState()).toMatchObject({ loading: true, items: [item] });
+  await reopen;
+  const search = store.getState().load("new");
+  expect(store.getState()).toMatchObject({ loading: true, items: [] });
+  await search;
+});
+
 it("discards a list that completes after logout", async () => {
   const { api, store, retire } = setup();
   let resolve!: (value: {

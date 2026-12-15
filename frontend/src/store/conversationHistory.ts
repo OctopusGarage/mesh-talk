@@ -382,6 +382,17 @@ async function reloadConversationSnapshot(
               ),
             )
           : undefined;
+      // A history row can beat both the submit reply and the operation
+      // observer. Never infer an identity from a path, filename or timestamp.
+      const unclaimed = new Set(outgoing);
+      const confirming = new Set<string>();
+      if (unclaimed.size) {
+        for (const row of s.messages[key] ?? []) {
+          if (row.id) unclaimed.delete(row.id);
+          if (row.awaitingFileIdentity && row.clientId)
+            confirming.add(row.clientId);
+        }
+      }
       const projected = !outgoing?.size
         ? intents
         : intents.map((intent) => {
@@ -399,15 +410,38 @@ async function reloadConversationSnapshot(
               status.group !== c.id ||
               status.kind !== "file" ||
               status.id !== intent.operationId ||
-              !status.primary_event
+              !status.primary_event ||
+              !outgoing.has(status.primary_event)
             )
               return intent;
-            if (!outgoing.has(status.primary_event)) return intent;
+            unclaimed.delete(status.primary_event);
             return {
               ...intent,
               message: { ...intent.message, id: status.primary_event },
             };
           });
+      // Only the presentation changes. Keep every unsettled intent until
+      // authoritative settlement, even when another device sent the file.
+      const visibleIntents =
+        !unclaimed.size && !confirming.size
+          ? projected
+          : projected.map((intent) => {
+              const { message, operationId } = intent;
+              if (
+                !operationId ||
+                !message.clientId ||
+                message.id ||
+                !message.pending ||
+                intent.payload.kind !== "file" ||
+                owner.groupOperations?.[operationId]?.status?.primary_event ||
+                (!unclaimed.size && !confirming.has(message.clientId))
+              )
+                return intent;
+              return {
+                ...intent,
+                message: { ...message, awaitingFileIdentity: true },
+              };
+            });
       return {
         ...snapshot,
         ...(exactTarget && s.searchTarget?.request === exactTarget.request
@@ -433,7 +467,7 @@ async function reloadConversationSnapshot(
               arrivalKind: ledger[key]?.[h.id ?? ""]?.arrivalKind,
             })),
             s.messages[key] ?? [],
-            projected,
+            visibleIntents,
             s.deleted[key] ?? [],
             Math.max(Date.now(), s.expiryNow ?? 0),
           ),

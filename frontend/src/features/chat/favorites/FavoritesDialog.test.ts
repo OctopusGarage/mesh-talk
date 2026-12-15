@@ -273,6 +273,12 @@ const listReads = () =>
   bridge.invoke.mock.calls.filter(
     ([command]) => command === "owner_list_message_favorites",
   ).length;
+it("reads on open without waiting for the search debounce or issuing a second read", async () => {
+  expect(listReads()).toBe(1);
+  await settleFavoritesList();
+  expect(listReads()).toBe(1);
+});
+
 it("does not commit one-second renders for settled non-expiring favorites contents", async () => {
   await settleFavoritesList();
   expect(document.body.textContent).toContain("saved");

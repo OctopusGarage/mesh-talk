@@ -211,7 +211,8 @@ export function VerifyContactDialog({
         </DialogTrigger>
       </ControlHint>
       <DialogContent
-        className="max-h-[85dvh] overflow-y-auto"
+        frame="panel"
+        className="max-sm:h-[85dvh]"
         data-testid="verify-dialog"
       >
         <DialogHeader>

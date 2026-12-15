@@ -127,7 +127,8 @@ export function DirectSend({
   close: () => void;
 }) {
   const { t } = useTranslation();
-  const { devices, refresh } = routes;
+  const { displayDevices: devices, refresh } = routes;
+  const checking = !routes.devices;
   const [labels, setLabels] = useState<Record<string, string>>({});
   useEffect(() => {
     if (!devices || devices.length < 2) return;
@@ -216,6 +217,7 @@ export function DirectSend({
           </p>
           <Button
             variant="outline"
+            disabled={checking}
             onClick={() => {
               select("*");
               fail(false);
@@ -291,7 +293,9 @@ export function DirectSend({
           <Button
             className="w-full"
             data-testid="direct-pick"
-            disabled={(device === "*" && devices.length > 8) || busy}
+            disabled={
+              checking || (device === "*" && devices.length > 8) || busy
+            }
             onClick={() => void choose()}
           >
             {t("direct.pick")}

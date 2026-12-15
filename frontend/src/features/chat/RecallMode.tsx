@@ -40,6 +40,12 @@ export function RecallMode({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const [failed, setFailed] = useState(false);
+  // Background invalidations get one page. Only interactive checks need
+  // immediate continuations while the projection catches up.
+  const interactive = useRef(open);
+  useEffect(() => {
+    interactive.current = open || !!onReadyChange;
+  }, [open, onReadyChange]);
   const lifetime = useRef<{ refresh: () => Promise<void> } | null>(null);
   useEffect(() => {
     const scope = { owner, expectedAccount, convId, isChannel };
@@ -63,11 +69,14 @@ export function RecallMode({
           // A notification supersedes both the result and its revision.
           if (dirty) continue;
           if (!next) throw new Error("Missing recall policy");
-          if (next.loading && continuations++ < 3) dirty = true;
+          if (next.loading && interactive.current && continuations++ < 3)
+            dirty = true;
           setFailed(false);
           onReadyChange?.(!next.loading && !dirty);
           setPolicy((old) =>
-            next.loading && old?.enabled ? { ...old, loading: true } : next,
+            next.loading && (old?.enabled || old?.pending || old?.confirming)
+              ? { ...old, loading: true }
+              : next,
           );
         } while (dirty);
       } catch {
@@ -122,17 +131,20 @@ export function RecallMode({
       }
     }
   };
-  const label = policy?.enabled
+  const notice = policy?.enabled
     ? t(isChannel ? "recallMode.groupWarning" : "recallMode.privateWarning")
-    : failed
-      ? t("recallMode.failed")
-      : refreshing || !policy || policy.loading
-        ? t("recallMode.syncing")
-        : policy.confirming
-          ? t("recallMode.confirming")
-          : policy.pending
-            ? t(policy.incoming ? "recallMode.incoming" : "recallMode.pending")
-            : null;
+    : policy?.confirming
+      ? t("recallMode.confirming")
+      : policy?.pending
+        ? t(policy.incoming ? "recallMode.incoming" : "recallMode.pending")
+        : null;
+  const check = failed
+    ? t("recallMode.failed")
+    : refreshing || !policy || policy.loading
+      ? t("recallMode.syncing")
+      : null;
+  // Only invitations depend on verification to proceed.
+  const label = notice ?? (onReadyChange ? check : null);
   const actions: RecallDecision[] = !policy?.can_manage
     ? []
     : policy.enabled
@@ -159,7 +171,7 @@ export function RecallMode({
             onClick={() => onOpenChange(true)}
             className="flex w-full items-center justify-center gap-2 px-3 py-2 text-left text-xs font-medium focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
-            {policy?.enabled || failed ? (
+            {policy?.enabled || (failed && !notice) ? (
               <TriangleAlert className="size-4 shrink-0" />
             ) : (
               <Hourglass className="size-4 shrink-0" />
@@ -174,7 +186,8 @@ export function RecallMode({
           <DialogHeader>
             <DialogTitle>{t("recallMode.title")}</DialogTitle>
             <DialogDescription>
-              {label ?? t("recallMode.standard")}
+              {notice ?? check ?? t("recallMode.standard")}
+              {notice && check && <span className="block">{check}</span>}
             </DialogDescription>
           </DialogHeader>
           <p className="text-sm">
@@ -211,7 +224,10 @@ export function RecallMode({
               {t("common.close")}
             </Button>
             {failed || policy?.loading ? (
-              <Button onClick={() => lifetime.current?.refresh()}>
+              <Button
+                disabled={refreshing || busy}
+                onClick={() => lifetime.current?.refresh()}
+              >
                 {t("common.retry")}
               </Button>
             ) : (

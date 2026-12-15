@@ -318,3 +318,43 @@ test("accepted incomplete video decodes a frame from ranges without a full read"
     ),
   ).toBe(0);
 });
+
+test("plays the selected clip in the group timeline before send confirmation", async ({
+  page,
+}) => {
+  await enterChat(page);
+  await page.getByTestId(`conversation-row-${CHANNEL.id}`).click();
+  const input = page.getByTestId("composer-input");
+  await input.evaluate((element, clip) => {
+    const host = window as unknown as {
+      __mockDeferNext(command: string): void;
+    };
+    host.__mockDeferNext("owner_submit_account_group_file");
+    const bytes = Uint8Array.from(atob(clip.base64), (c) => c.charCodeAt(0));
+    const data = new DataTransfer();
+    data.items.add(new File([bytes], "local.webm", { type: "video/webm" }));
+    element.dispatchEvent(
+      new ClipboardEvent("paste", {
+        clipboardData: data,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  }, clips[0]);
+  await expect(page.getByTestId("composer-pending-files")).toBeVisible();
+  await input.press("Enter");
+  const video = page.getByRole("log").getByTestId("outgoing-video-preview");
+  await expect(video).toHaveJSProperty("videoWidth", clips[0].width);
+  await video.evaluate(async (element) => {
+    const player = element as HTMLVideoElement;
+    player.muted = true;
+    await player.play();
+  });
+  await expect(video).toHaveJSProperty("ended", true);
+  await page.evaluate(() =>
+    (
+      window as unknown as { __mockReleaseDeferred(): void }
+    ).__mockReleaseDeferred(),
+  );
+  await expect(page.locator('[data-outgoing-file="pending"]')).toHaveCount(0);
+});
