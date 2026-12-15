@@ -169,6 +169,9 @@ channel. Switching origins requires separate enrollment. A hosting provider
 does not determine the channel or the messaging route. Cache the shell for
 offline launch and review who can publish scripts on the entire origin.
 
+After PC-to-PC control, evaluate the [PWA as a remote controller](remote-control-requirements.md#later-pwa-controller).
+Phone pairing and messaging grants do not authorize remote desktop access.
+
 ### Device identity and HTTPS access
 
 An authorized account device approves the phone as a linked device with its
@@ -408,17 +411,16 @@ sender, and a recipient with no local copy.
 
 ## Remote computer control
 
-**Status:** Future exploration. Explore whether Mesh Talk should let users
-remotely view and control a computer they own or have permission to access.
-Consider Tailscale-style private networking, Cloudflare Tunnel, and self-hosted
-relays as connectivity options to evaluate.
+**Status:** Future requirement. Start with two native PCs linked to the same
+account. Support live viewing and keyboard and pointer control on a LAN and
+across private networks. Require explicit host authorization, visible session
+state and immediate local stop. Decide unattended access separately.
 
-Brainstorm the use cases and first deliverable when the project is ready to
-revisit this direction. Use the project's existing connectivity, device trust,
-and supported platforms at that time to decide whether to start with access to
-one's own devices or also support attended remote assistance. Define host
-consent, session permissions, visible session state, and how the host can end
-or revoke access before selecting a connectivity approach.
+Evaluate live signaling through the public Cloudflare post office with a
+real-time relay fallback alongside optional [built-in Tailscale](#built-in-tailscale-for-cross-network-connectivity).
+Test both with direct connectivity blocked. Mailbox delivery alone cannot
+demonstrate interactive control. See the [remote control requirements](remote-control-requirements.md)
+for scope, route selection, failure cases and acceptance criteria.
 
 ## Decentralized shared storage for groups
 

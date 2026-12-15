@@ -3,6 +3,14 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Start remote control with linked PCs
+
+Prove viewing and input between two same-account desktop clients before
+adding a mobile PWA controller. Evaluate a public-office relay and optional
+embedded Tailscale against the same cross-network scenarios. Keep the route
+choice open and host authorization independent of messaging grants. See the
+[remote control requirements](remote-control-requirements.md).
+
 ## Share channel transport backoff across recovery triggers
 
 A targeted wake and a fallback sweep can select the same failed member in
