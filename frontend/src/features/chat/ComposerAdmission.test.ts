@@ -791,7 +791,7 @@ it("keeps voice beside Send and scopes plaintext to one file or folder choice", 
     expect(control("camera")).toBeNull();
     expect(control("image")).toBeNull();
     expect((control("mode-encrypted") as HTMLInputElement).checked).toBe(true);
-    await press("mode-plain");
+    await press("mode-encrypted");
     await press(action);
     await vi.waitFor(() =>
       expect(document.activeElement).toBe(control("attachments")),
@@ -849,8 +849,8 @@ it("offers direct transfer only for eligible private files and resets on dismiss
         }),
       );
       expect(control("mode-direct")!.disabled).toBe(true);
-      expect(control("attach")!.disabled).toBe(true);
-      await press("mode-plain");
+      expect(control("attach")).toBeNull();
+      await press("mode-standard");
       expect(control("attach")!.disabled).toBe(false);
       await press("attachments");
       await act(async () => useChat.setState({ peers: previous }));
@@ -886,8 +886,8 @@ it("offers direct transfer to another linked device without ordinary plaintext",
     document.querySelector<HTMLInputElement>(`[data-testid="composer-${id}"]`);
   for (const id of ["more-tools", "attachments"])
     await act(async () => control(id)!.click());
-  expect(control("mode-encrypted")?.checked).toBe(true);
-  expect(control("mode-plain")).toBeNull();
+  expect(control("mode-standard")?.checked).toBe(true);
+  expect(control("mode-encrypted")).toBeNull();
   expect(control("mode-direct")?.disabled).toBe(false);
   await act(async () => control("mode-direct")!.click());
   expect(control("mode-direct")?.checked).toBe(true);

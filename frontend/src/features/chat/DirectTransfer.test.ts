@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { act, createElement } from "react";
+import { act, createElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { beforeEach, afterEach, vi, it, expect } from "vitest";
 import "@/lib/i18n";
+import { useDirectDevices } from "./useDirectDevices";
 import { DirectSend, DirectTransfers } from "./DirectTransfer";
 
 const { invoke, open, save, listen } = vi.hoisted(() => ({
@@ -25,20 +26,29 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
-const send = (key: string) =>
-  act(async () =>
-    root.render(
-      createElement(DirectSend, {
-        key,
+function TestPicker() {
+  const routes = useDirectDevices("me", "peer");
+  const [active, activate] = useState(false);
+  return active
+    ? createElement(DirectSend, {
         owner: "me",
         account: "peer",
         name: "Bob",
+        routes,
         close: vi.fn(),
-      }),
-    ),
-  );
+      })
+    : createElement("button", {
+        disabled: !routes.devices?.length,
+        onClick: () => activate(true),
+      });
+}
+async function send(key: string) {
+  await act(async () => root.render(createElement(TestPicker, { key })));
+  await act(async () => host.querySelector("button")!.click());
+}
 it("defaults to no checksum per send and binds one chosen device", async () => {
   invoke.mockResolvedValue([
     { id: "first", name: "Laptop" },
@@ -49,16 +59,14 @@ it("defaults to no checksum per send and binds one chosen device", async () => {
     for (const enabled of [true, false]) {
       await send(String(encrypted) + String(enabled));
       const pick = document.querySelector<HTMLButtonElement>(
-        '[role="dialog"] button:not([aria-label])',
+        '[data-testid="direct-pick"]',
       )!;
       const [protect, checkbox] = document.querySelectorAll<HTMLInputElement>(
         "input[type=checkbox]",
       )!;
       expect(protect.checked).toBe(true);
       if (!encrypted) await act(async () => protect.click());
-      expect(!!document.querySelector('[role="dialog"] [role="alert"]')).toBe(
-        !encrypted,
-      );
+      expect(!!document.querySelector('[role="alert"]')).toBe(!encrypted);
       expect(checkbox.checked).toBe(false);
       expect(pick.disabled).toBe(true);
       await act(async () =>
@@ -92,9 +100,7 @@ it("does not send after a file picker outlives its conversation", async () => {
   await send("a");
   await act(async () =>
     document
-      .querySelector<HTMLButtonElement>(
-        '[role="dialog"] button:not([aria-label])',
-      )!
+      .querySelector<HTMLButtonElement>('[data-testid="direct-pick"]')!
       .click(),
   );
   await act(async () => root.render(null));
@@ -114,9 +120,7 @@ it("never sends to a different device when the selected route disappears in the 
   await send("lost");
   await act(async () =>
     document
-      .querySelector<HTMLButtonElement>(
-        '[role="dialog"] button:not([aria-label])',
-      )!
+      .querySelector<HTMLButtonElement>('[data-testid="direct-pick"]')!
       .click(),
   );
   expect(open).toHaveBeenCalledOnce();
@@ -124,6 +128,9 @@ it("never sends to a different device when the selected route disappears in the 
     invoke.mock.calls.every(([, args]) => args.action.kind === "devices"),
   ).toBe(true);
   expect(document.querySelector('[role="alert"]')).not.toBeNull();
+  await act(async () => host.querySelector("button")!.click());
+  expect(host.textContent).toContain("Other");
+  expect(host.querySelector("button")!.disabled).toBe(true);
 });
 it("requires an explicit local destination and unsubscribes on logout", async () => {
   const stop = vi.fn();
@@ -156,4 +163,71 @@ it("requires an explicit local destination and unsubscribes on logout", async ()
   });
   await act(async () => root.render(null));
   expect(stop).toHaveBeenCalledOnce();
+});
+it("shows speed and ETA from progress events and clears them on completion", async () => {
+  let notify!: () => void;
+  listen.mockImplementation(async (_, callback) => {
+    notify = callback;
+    return vi.fn();
+  });
+  const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+  const row = {
+    id: "tx",
+    name: "test",
+    device: "abc",
+    phase: "transferring",
+    protection: "encrypted",
+    size: 100000,
+    done: 0,
+  };
+  invoke.mockImplementation(async () => [{ ...row }]);
+  await act(async () =>
+    root.render(createElement(DirectTransfers, { owner: "me" })),
+  );
+  expect(host.textContent).not.toContain("/s");
+  clock.mockReturnValue(1000);
+  row.done = 1000;
+  await act(async () => notify());
+  expect(host.textContent).toContain("/s");
+  expect(host.textContent).toContain("2m left");
+  clock.mockReturnValue(2000);
+  row.done = 50500;
+  await act(async () => notify());
+  expect(host.textContent).toContain("1s left");
+  expect(host.querySelector("progress")!.value).toBe(50500);
+  await act(async () => host.querySelector("button")!.click());
+  expect(invoke).toHaveBeenLastCalledWith("owner_direct_file", {
+    owner: "me",
+    action: { kind: "cancel", id: "tx" },
+  });
+  row.phase = "cancelled";
+  await act(async () => notify());
+  expect(host.querySelector("progress")).toBeNull();
+  expect(host.textContent).not.toContain("/s");
+});
+it("allows declining an encrypted offer without opening a save dialog", async () => {
+  listen.mockResolvedValue(vi.fn());
+  invoke
+    .mockResolvedValueOnce([
+      {
+        id: "rx",
+        device: "abc",
+        phase: "offer",
+        incoming: true,
+        protection: "encrypted",
+        size: 10,
+      },
+    ])
+    .mockRejectedValueOnce(new Error("offline"));
+  await act(async () =>
+    root.render(createElement(DirectTransfers, { owner: "me" })),
+  );
+  expect(host.textContent).toContain("Incoming encrypted");
+  await act(async () => host.querySelectorAll("button")[1].click());
+  expect(save).not.toHaveBeenCalled();
+  expect(invoke).toHaveBeenLastCalledWith("owner_direct_file", {
+    owner: "me",
+    action: { kind: "answer", id: "rx", path: null },
+  });
+  expect(host.textContent).toContain("Direct transfer failed");
 });

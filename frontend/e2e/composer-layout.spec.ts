@@ -73,17 +73,14 @@ test("composer reveals secondary actions on demand", async ({ page }) => {
     for (const id of actions) await expect(page.getByTestId(id)).toBeVisible();
     if (trigger === "composer-attachments") {
       const encrypted = page.getByTestId("composer-mode-encrypted");
-      const plain = page.getByTestId("composer-mode-plain");
-      const rows = page.locator("label").filter({ has: encrypted.or(plain) });
+      const standard = page.getByTestId("composer-mode-standard");
+      const direct = page.getByTestId("composer-mode-direct");
+      const rows = page.locator("label").filter({ has: standard.or(direct) });
+      await expect(standard).toBeChecked();
       await expect(encrypted).toBeChecked();
-      await expect(rows.first()).toContainText("Recommended");
-      await expect(rows.last()).toContainText("May be faster");
-      await expect(rows.last()).toContainText("Public data only");
-      await expect(rows.last().getByText("May be faster")).toHaveAttribute(
-        "title",
-        /loopback.+16 MiB.+64 MiB.+vary/,
-      );
-      await expect(rows.last().locator("svg.lucide-zap")).toBeVisible();
+      await encrypted.click();
+      await expect(encrypted).not.toBeChecked();
+      await expect(page.getByRole("alert")).toContainText("Public data only");
       const expectFlatRows = async () => {
         await expect(rows).toHaveCount(2);
         for (const row of await rows.all()) {
@@ -94,27 +91,26 @@ test("composer reveals secondary actions on demand", async ({ page }) => {
       };
       await expectFlatRows();
       await rows.last().click();
-      await expect(plain).toBeChecked();
+      await expect(direct).toBeChecked();
       await expectFlatRows();
-      const direct = page.getByTestId("composer-mode-direct");
-      await expect(direct).toBeEnabled();
+      await expect(page.getByTestId("composer-attach-directory")).toHaveCount(
+        0,
+      );
+      await expect(page.getByTestId("direct-pick")).toBeEnabled();
+      const options = page.locator(
+        '[data-composer-popover] input[type="checkbox"]',
+      );
+      await expect(options.first()).toBeChecked();
+      await expect(options.last()).not.toBeChecked();
+      await page.keyboard.press("ArrowUp");
+      await expect(standard).toBeChecked();
+      await expect(encrypted).toBeChecked();
+      await expect(standard).toBeFocused();
+      await expect(standard).toHaveCSS("outline-style", "solid");
       await page.keyboard.press("ArrowDown");
       await expect(direct).toBeChecked();
       await expect(direct).toBeFocused();
       await expect(direct).toHaveCSS("outline-style", "solid");
-      await expect(direct.locator("..")).toHaveCSS("outline-style", "none");
-      await expect(page.getByTestId("composer-attach-directory")).toHaveCount(
-        0,
-      );
-      await plain.click();
-      await direct.click();
-      await expect(direct).toBeChecked();
-      await page.keyboard.press("ArrowUp");
-      await expect(plain).toBeChecked();
-      await page.keyboard.press("ArrowUp");
-      await expect(encrypted).toBeChecked();
-      await expect(encrypted).toBeFocused();
-      await expect(encrypted).toHaveCSS("outline-style", "solid");
       await expectFlatRows();
     }
     await page.keyboard.press("Escape");

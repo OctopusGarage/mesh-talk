@@ -693,7 +693,10 @@
   },
   "direct": {
     "title": "Transferência direta",
-    "hint": "Envio direto a um dispositivo. Criptografado por padrão, sem entrega offline ou retomada.",
+    "standard": "Transferência padrão",
+    "standardHint": "Mantém o cartão no chat e permite retomar o download.",
+    "personalHint": "Salva uma cópia criptografada e sincroniza conforme os ajustes de cada dispositivo.",
+    "hint": "Envia a um dispositivo sem histórico nem retomada.",
     "plainWarning": "Qualquer pessoa no caminho de rede pode ler o arquivo sem criptografia.",
     "encryptedOffer": "Arquivo criptografado recebido. Aceite apenas arquivos confiáveis.",
     "device": "Dispositivo receptor",

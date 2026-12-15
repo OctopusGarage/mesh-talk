@@ -693,7 +693,10 @@
   },
   "direct": {
     "title": "Direct transfer",
-    "hint": "Send to one directly connected device. Encrypted by default. No offline delivery or resume.",
+    "standard": "Standard transfer",
+    "standardHint": "Keep a file card in chat and resume interrupted downloads.",
+    "personalHint": "Save an encrypted copy and sync according to your device settings.",
+    "hint": "Send one file to a connected device. No chat history or resume.",
     "plainWarning": "Anyone on the network path can read the file in plaintext.",
     "encryptedOffer": "Incoming encrypted file. Only accept files you trust.",
     "device": "Receiving device",

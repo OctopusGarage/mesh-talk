@@ -263,7 +263,7 @@ export function Composer({
   const [expiryOpen, setExpiryOpen] = useState(false);
   const [protectionOpen, setProtectionOpen] = useState(false);
   const [screenshotMenuOpen, setScreenshotMenuOpen] = useState(false);
-  const [directOpen, setDirectOpen] = useState(false);
+
   const [mediaMenu, setMediaMenu] = useState<"camera" | "files" | null>(null);
   const [showTools, setShowTools] = useState(false);
   const [pendingSend, setPendingSend] = useState<"text" | "files" | null>(null);
@@ -626,12 +626,6 @@ export function Composer({
       data-testid="composer"
       className="composer-dock border-t bg-[hsl(var(--composer-surface))] px-4 pb-3 pt-3"
     >
-      {directOpen &&
-        directRecipient &&
-        !protection &&
-        expiryDurationMs == null && (
-          <DirectSend {...directRecipient} close={() => setDirectOpen(false)} />
-        )}
       {(protection || (onExpiryDurationChange && expiryDurationMs != null)) && (
         <div className="mx-auto mb-1 flex max-w-[820px] flex-wrap items-center gap-x-3">
           {onExpiryDurationChange && expiryDurationMs != null && (
@@ -1112,7 +1106,7 @@ export function Composer({
                     directRecipient &&
                     !protection &&
                     expiryDurationMs == null
-                      ? { ...directRecipient, open: () => setDirectOpen(true) }
+                      ? directRecipient
                       : undefined
                   }
                   file={onAttach}
@@ -1442,156 +1436,153 @@ function AttachmentChoices({
   close,
 }: {
   allowPlain: boolean;
-  direct?: { owner: string; account: string; open: () => void };
+  direct?: { owner: string; account: string; name: string };
   blocked: boolean;
   file?: (mode?: AttachmentTransferMode) => void;
   folder?: (mode?: AttachmentTransferMode) => void;
   close: () => void;
 }) {
   const { t } = useTranslation();
-  const [mode, setMode] = useState<"encrypted" | "plain" | "direct">(
-    "encrypted",
-  );
-  const { devices } = useDirectDevices(direct?.owner, direct?.account);
-  const available = !!direct && !!devices?.length;
-  const live = mode === "direct";
+  const [live, setLive] = useState(false);
+  const [encrypted, setEncrypted] = useState(true);
+  const routes = useDirectDevices(direct?.owner, direct?.account);
+  const available = !!routes.devices?.length;
   const group = useId();
+  const control =
+    "mt-1 size-3.5 shrink-0 accent-signal focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+  const ProtectionIcon = encrypted ? Lock : LockOpen;
   return (
     <>
-      {(allowPlain || direct) && (
+      {direct && (
         <fieldset className="mb-1 border-b pb-1">
           <legend className="px-3 pt-2 pb-1 text-xs font-medium text-muted-foreground">
             {t("composer.transferMode")}
           </legend>
-          {(allowPlain ? [false, true] : [false]).map((isPlain) => {
-            const Icon = isPlain ? LockOpen : Lock;
-            const selected = !live && (mode === "plain") === isPlain;
+          {[false, true].map((fast) => {
+            const Icon = fast ? Zap : Paperclip;
+            const disabled = fast && !available;
             return (
               <label
-                key={String(isPlain)}
-                className="flex cursor-pointer items-start gap-3 rounded-md px-3 py-2 hover:bg-accent/50"
+                key={String(fast)}
+                className={cn(
+                  "flex items-start gap-3 rounded-md px-3 py-2",
+                  disabled
+                    ? "cursor-not-allowed text-muted-foreground"
+                    : "cursor-pointer hover:bg-accent/50",
+                )}
               >
                 <Icon
                   aria-hidden="true"
                   className={cn(
                     "mt-0.5 size-4 shrink-0",
-                    selected && isPlain && "text-destructive",
+                    live === fast && !disabled && "text-signal",
                   )}
                 />
                 <span className="min-w-0 flex-1 text-[13px] font-medium leading-5">
-                  <span className="flex flex-wrap items-baseline gap-x-2">
-                    {t(isPlain ? "files.plaintextMode" : "files.encryptedMode")}
-                    <span
-                      title={
-                        isPlain ? t("composer.plainSpeedDetail") : undefined
-                      }
-                      className="inline-flex items-center gap-1 text-xs font-normal text-muted-foreground"
-                    >
-                      {isPlain && (
-                        <Zap aria-hidden="true" className="size-3 shrink-0" />
-                      )}
-                      {t(
-                        isPlain
-                          ? "composer.plainSpeed"
-                          : "composer.recommendedMode",
-                      )}
-                    </span>
-                  </span>
+                  {t(fast ? "direct.title" : "direct.standard")}
                   <span className="mt-0.5 block text-xs font-normal leading-4 text-muted-foreground">
                     {t(
-                      isPlain ? "composer.plainHint" : "composer.encryptedHint",
+                      fast
+                        ? disabled && !live
+                          ? routes.devices
+                            ? "direct.offline"
+                            : "common.loading"
+                          : "direct.hint"
+                        : allowPlain
+                          ? "direct.standardHint"
+                          : "direct.personalHint",
                     )}
                   </span>
                 </span>
                 <input
                   type="radio"
                   name={group}
-                  checked={selected}
-                  onChange={() => setMode(isPlain ? "plain" : "encrypted")}
+                  checked={live === fast}
+                  disabled={disabled}
+                  onChange={() => {
+                    setLive(fast);
+                    setEncrypted(true);
+                  }}
                   data-testid={
-                    isPlain ? "composer-mode-plain" : "composer-mode-encrypted"
+                    fast ? "composer-mode-direct" : "composer-mode-standard"
                   }
-                  className="mt-1 size-3.5 shrink-0 accent-signal focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                  className={control}
                 />
               </label>
             );
           })}
-          {direct && (
-            <label
-              className={cn(
-                "flex items-start gap-3 rounded-md px-3 py-2",
-                available
-                  ? "cursor-pointer hover:bg-accent/50"
-                  : "cursor-not-allowed text-muted-foreground",
-              )}
-            >
-              <Zap
+        </fieldset>
+      )}
+      {live && direct ? (
+        <DirectSend {...direct} routes={routes} close={close} />
+      ) : (
+        <>
+          {allowPlain && (
+            <label className="flex cursor-pointer items-start gap-3 rounded-md px-3 py-2 hover:bg-accent/50">
+              <ProtectionIcon
                 aria-hidden="true"
                 className={cn(
                   "mt-0.5 size-4 shrink-0",
-                  available && "text-signal",
+                  !encrypted && "text-destructive",
                 )}
               />
-              <span className="min-w-0 flex-1 text-[13px] font-medium leading-5">
-                {t("direct.title")}
-                <span className="mt-0.5 block text-xs font-normal leading-4 text-muted-foreground">
-                  <span role="status">
-                    {t(
-                      available
-                        ? "direct.hint"
-                        : devices
-                          ? "direct.offline"
-                          : "common.loading",
-                    )}
-                  </span>
+              <span className="min-w-0 flex-1 text-[13px] font-medium">
+                {t("files.encryptedMode")}
+                <span
+                  className={cn(
+                    "mt-0.5 block text-xs font-normal",
+                    encrypted ? "text-muted-foreground" : "text-destructive",
+                  )}
+                  role={encrypted ? undefined : "alert"}
+                >
+                  {t(
+                    encrypted ? "composer.encryptedHint" : "composer.plainHint",
+                  )}
                 </span>
               </span>
               <input
-                type="radio"
-                name={group}
-                disabled={!available}
-                checked={live}
-                onChange={() => setMode("direct")}
-                data-testid="composer-mode-direct"
-                className="mt-1 size-3.5 shrink-0 accent-signal focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                type="checkbox"
+                className={control}
+                checked={encrypted}
+                onChange={(e) => setEncrypted(e.currentTarget.checked)}
+                data-testid="composer-mode-encrypted"
               />
             </label>
           )}
-        </fieldset>
-      )}
-      {[
-        {
-          action: file,
-          icon: Paperclip,
-          label: t("composer.attach"),
-          id: "composer-attach",
-        },
-        {
-          action: live ? undefined : folder,
-          icon: FolderUp,
-          label: t("composer.attachDirectory"),
-          id: "composer-attach-directory",
-        },
-      ].map(
-        ({ action, icon: Icon, label, id }) =>
-          action && (
-            <Button
-              key={id}
-              variant="ghost"
-              disabled={blocked || (live && !available)}
-              data-testid={id}
-              className="h-10 w-full justify-start gap-3 px-3"
-              onClick={() => {
-                close();
-                if (live) direct?.open();
-                else if (allowPlain && mode === "plain") action("plainTcp");
-                else action();
-              }}
-            >
-              <Icon />
-              {label}
-            </Button>
-          ),
+          {[
+            {
+              action: file,
+              icon: Paperclip,
+              label: t("composer.attach"),
+              id: "composer-attach",
+            },
+            {
+              action: folder,
+              icon: FolderUp,
+              label: t("composer.attachDirectory"),
+              id: "composer-attach-directory",
+            },
+          ].map(
+            ({ action, icon: Icon, label, id }) =>
+              action && (
+                <Button
+                  key={id}
+                  variant="ghost"
+                  disabled={blocked}
+                  data-testid={id}
+                  className="h-10 w-full justify-start gap-3 px-3"
+                  onClick={() => {
+                    close();
+                    if (allowPlain && !encrypted) action("plainTcp");
+                    else action();
+                  }}
+                >
+                  <Icon />
+                  {label}
+                </Button>
+              ),
+          )}
+        </>
       )}
     </>
   );

@@ -98,7 +98,8 @@ test("protected composer and concealed bubble fit a narrow conversation", async 
   await revealComposerAttachments(page);
   await expect(page.getByTestId("composer-attach")).toBeDisabled();
   await expect(page.getByTestId("composer-attach-directory")).toBeDisabled();
-  await expect(page.getByTestId("composer-mode-plain")).toHaveCount(0);
+  await expect(page.getByTestId("composer-mode-encrypted")).toHaveCount(0);
+  await expect(page.getByTestId("composer-mode-direct")).toHaveCount(0);
   await expect(page.getByTestId("composer-voice")).toBeDisabled();
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("composer-attachments")).toBeFocused();

@@ -5,14 +5,7 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { ArrowDownLeft, ArrowUpRight, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import {
-  useDirectDevices,
+  type useDirectDevices,
   directDevices,
   directFileCommand,
 } from "./useDirectDevices";
@@ -29,6 +22,7 @@ interface Transfer {
   done: number;
   protection: "encrypted" | "plaintext";
   checksum: boolean;
+  bytesPerSecond?: number;
   phase:
     | "offer"
     | "offline"
@@ -45,20 +39,21 @@ export function DirectSend({
   owner,
   account,
   name,
+  routes,
   close,
 }: {
   owner: string;
   account: string;
   name: string;
+  routes: ReturnType<typeof useDirectDevices>;
   close: () => void;
 }) {
   const { t } = useTranslation();
-  const { devices, refresh } = useDirectDevices(owner, account);
-  const [chosen, select] = useState<string>();
-  const device = chosen ?? (devices?.length === 1 ? devices[0].id : "");
+  const { devices, refresh } = routes;
+  const [device, select] = useState(devices?.length === 1 ? devices[0].id : "");
   const unavailable =
     !!devices &&
-    (!devices.length || (!!chosen && !devices.some((d) => d.id === chosen)));
+    (!devices.length || (!!device && !devices.some((d) => d.id === device)));
   const [encrypted, encrypt] = useState(true);
   const [checksum, verify] = useState(false);
   const [error, fail] = useState(false);
@@ -74,7 +69,6 @@ export function DirectSend({
     const rows = await directDevices(owner, account);
     if (!mounted.current) return false;
     if (rows.some((row) => row.id === device)) return true;
-    select(device);
     refresh();
     fail(true);
     return false;
@@ -83,7 +77,6 @@ export function DirectSend({
     working(true);
     fail(false);
     try {
-      select(device);
       if (!(await currentDevice())) return;
       const path = await open({ multiple: false, directory: false });
       if (!mounted.current || typeof path !== "string") return;
@@ -107,106 +100,98 @@ export function DirectSend({
     }
   }
   return (
-    <Dialog
-      open
-      onOpenChange={(v) => {
-        if (!v) close();
-      }}
-    >
-      <DialogContent className="max-w-md">
-        <DialogHeader>
-          <DialogTitle>
-            {t("direct.title")} · {name}
-          </DialogTitle>
-          <DialogDescription>{t("direct.hint")}</DialogDescription>
-        </DialogHeader>
-        {!devices ? (
-          <p>{t("common.loading")}</p>
-        ) : unavailable ? (
-          <div className="space-y-3">
-            <p role="alert" className="text-sm">
-              {t("direct.offline")}
-            </p>
-            <Button
-              variant="outline"
-              onClick={() => {
-                select(undefined);
-                fail(false);
-                refresh();
-              }}
-            >
-              {t("common.retry")}
-            </Button>
-          </div>
-        ) : (
-          <>
-            <fieldset disabled={busy}>
-              <legend className="mb-1 text-sm font-medium">
-                {t("direct.device")}
-              </legend>
-              {devices.map((d) => (
-                <label
-                  key={d.id}
-                  className="flex cursor-pointer items-center gap-3 rounded-md py-2 text-sm hover:bg-accent/50"
-                >
-                  <input
-                    type="radio"
-                    className="accent-signal"
-                    name="direct-device"
-                    checked={device === d.id}
-                    onChange={() => select(d.id)}
-                  />
-                  <span className="min-w-0 truncate">
-                    <bdi>{d.name}</bdi> ·{" "}
-                    <span className="font-mono text-xs text-muted-foreground">
-                      {d.id.slice(0, 10)}
-                    </span>
+    <div className="space-y-3 px-3 py-2" aria-label={name} role="group">
+      {!devices ? (
+        <p>{t("common.loading")}</p>
+      ) : unavailable ? (
+        <div className="space-y-3">
+          <p role="alert" className="text-sm">
+            {t("direct.offline")}
+          </p>
+          <Button
+            variant="outline"
+            onClick={() => {
+              select("");
+              fail(false);
+              refresh();
+            }}
+          >
+            {t("common.retry")}
+          </Button>
+        </div>
+      ) : (
+        <>
+          <fieldset className="max-h-36 overflow-y-auto" disabled={busy}>
+            <legend className="mb-1 text-xs font-medium text-muted-foreground">
+              {t("direct.device")}
+            </legend>
+            {devices.map((d) => (
+              <label
+                key={d.id}
+                className="flex cursor-pointer items-center gap-3 rounded-md py-2 text-sm hover:bg-accent/50"
+              >
+                <input
+                  type="radio"
+                  className="shrink-0 accent-signal focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                  name="direct-device"
+                  checked={device === d.id}
+                  onChange={() => select(d.id)}
+                />
+                <span className="min-w-0 truncate">
+                  <bdi>{d.name}</bdi> ·{" "}
+                  <span className="font-mono text-xs text-muted-foreground">
+                    {d.id.slice(0, 10)}
                   </span>
-                </label>
-              ))}
-            </fieldset>
-            <label className="flex cursor-pointer items-center gap-3 text-sm">
-              <input
-                type="checkbox"
-                className="accent-signal"
-                disabled={busy}
-                checked={encrypted}
-                onChange={(e) => encrypt(e.currentTarget.checked)}
-              />
-              {t("files.encryptedMode")}
-            </label>
-            {!encrypted && (
-              <p role="alert" className="text-xs text-destructive">
-                {t("direct.plainWarning")}
-              </p>
-            )}
-            <label className="flex cursor-pointer items-center gap-3 text-sm">
-              <input
-                type="checkbox"
-                disabled={busy}
-                className="accent-signal"
-                checked={checksum}
-                onChange={(e) => verify(e.currentTarget.checked)}
-              />
-              {t("direct.check")}
-            </label>
-            {!encrypted && !checksum && (
-              <p className="text-xs text-muted-foreground">
-                {t("direct.unchecked")}
-              </p>
-            )}
-            {error && (
-              <p role="alert" className="text-sm text-destructive">
-                {t("direct.failed")}
-              </p>
-            )}
-            <Button disabled={!device || busy} onClick={() => void choose()}>
-              {t("direct.pick")}
-            </Button>
-          </>
-        )}
-      </DialogContent>
-    </Dialog>
+                </span>
+              </label>
+            ))}
+          </fieldset>
+          <label className="flex cursor-pointer items-center justify-between gap-3 text-[13px]">
+            <input
+              type="checkbox"
+              className="order-last shrink-0 accent-signal focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              disabled={busy}
+              checked={encrypted}
+              onChange={(e) => encrypt(e.currentTarget.checked)}
+            />
+            {t("files.encryptedMode")}
+          </label>
+          {!encrypted && (
+            <p role="alert" className="text-xs text-destructive">
+              {t("direct.plainWarning")}
+            </p>
+          )}
+          <label className="flex cursor-pointer items-center justify-between gap-3 text-[13px]">
+            <input
+              type="checkbox"
+              disabled={busy}
+              className="order-last shrink-0 accent-signal focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              checked={checksum}
+              onChange={(e) => verify(e.currentTarget.checked)}
+            />
+            {t("direct.check")}
+          </label>
+          {!encrypted && !checksum && (
+            <p className="text-xs text-muted-foreground">
+              {t("direct.unchecked")}
+            </p>
+          )}
+          {error && (
+            <p role="alert" className="text-sm text-destructive">
+              {t("direct.failed")}
+            </p>
+          )}
+          <Button
+            className="w-full"
+            data-testid="direct-pick"
+            disabled={!device || busy}
+            onClick={() => void choose()}
+          >
+            {t("direct.pick")}
+          </Button>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -223,6 +208,12 @@ export function DirectTransfers({ owner }: { owner: string }) {
     let active = true,
       reading = false,
       dirty = false;
+    // Use only progress events. Keep one baseline per active transfer and
+    // discard it with the session or the terminal snapshot.
+    const samples = new Map<
+      string,
+      { at: number; done: number; rate?: number }
+    >();
     async function refresh() {
       if (!active) return;
       dirty = true;
@@ -234,7 +225,30 @@ export function DirectTransfers({ owner }: { owner: string }) {
           const next = await directFileCommand<Transfer[]>(owner, {
             kind: "list",
           });
-          if (active) setRows(Array.isArray(next) ? next : []);
+          if (!active) return;
+          const rows = Array.isArray(next) ? next : [];
+          const now = performance.now();
+          for (const id of samples.keys()) {
+            if (!rows.some((r) => r.id === id && r.phase === "transferring"))
+              samples.delete(id);
+          }
+          setRows(
+            rows.map((row) => {
+              if (row.phase !== "transferring" || row.done >= row.size)
+                return row;
+              let sample = samples.get(row.id);
+              if (!sample || row.done < sample.done)
+                sample = { done: row.done, at: now };
+              else if (now - sample.at >= 800)
+                sample = {
+                  done: row.done,
+                  at: now,
+                  rate: (1000 * (row.done - sample.done)) / (now - sample.at),
+                };
+              samples.set(row.id, sample);
+              return { ...row, bytesPerSecond: sample.rate };
+            }),
+          );
         }
       } catch {
         if (active) setRows([]);
@@ -277,6 +291,9 @@ export function DirectTransfers({ owner }: { owner: string }) {
       aria-label={t("direct.title")}
     >
       {[...rows].reverse().map((row) => {
+        const eta = row.bytesPerSecond
+          ? Math.ceil((row.size - row.done) / row.bytesPerSecond)
+          : 0;
         const Direction = row.incoming ? ArrowDownLeft : ArrowUpRight;
         const active = ["connecting", "waiting", "transferring"].includes(
           row.phase,
@@ -340,6 +357,26 @@ export function DirectTransfers({ owner }: { owner: string }) {
                   value={row.done}
                 />
                 {Math.floor((100 * row.done) / (row.size || 1))}%
+              </div>
+            )}
+            {row.phase === "transferring" && (
+              <div className="flex flex-wrap justify-between gap-1 text-xs tabular-nums text-muted-foreground">
+                <span>
+                  {humanSize(row.done)} / {humanSize(row.size)}
+                </span>
+                {row.bytesPerSecond && eta > 0 ? (
+                  <span>
+                    {t("diagnostics.resources.perSecond", {
+                      size: humanSize(row.bytesPerSecond),
+                    })}{" "}
+                    ·{" "}
+                    {eta < 60
+                      ? t("transfer.remainingSeconds", { seconds: eta })
+                      : t("transfer.remainingMinutes", {
+                          minutes: Math.ceil(eta / 60),
+                        })}
+                  </span>
+                ) : null}
               </div>
             )}
             {row.phase === "offer" && (
