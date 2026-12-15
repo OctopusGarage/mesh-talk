@@ -171,7 +171,7 @@ for (const viewport of VIEWPORTS) {
           viewport.width,
           viewport.height,
         );
-        // Compact shells expose native font metrics across enough pixels to need
+        // The wide acrylic header and compact shells expose enough native font variation to need
         // reviewed platform references; keep the same strict comparison threshold.
         const profile =
           process.platform === "win32" &&
@@ -182,10 +182,13 @@ for (const viewport of VIEWPORTS) {
               )
             : process.platform;
         const needsPlatformReference =
-          viewport.width === 760 &&
-          ((["light", "dark", "oled"].includes(theme) &&
-            ["linux", "win32"].includes(process.platform)) ||
-            (theme === "cat-acrylic" && process.platform === "linux"));
+          (theme === "cat-acrylic" &&
+            viewport.width === 1280 &&
+            process.platform === "darwin") ||
+          (viewport.width === 760 &&
+            ((["light", "dark", "oled"].includes(theme) &&
+              ["linux", "win32"].includes(process.platform)) ||
+              (theme === "cat-acrylic" && process.platform === "linux")));
         const reference = needsPlatformReference
           ? name.replace(".png", `-${profile}.png`)
           : name;

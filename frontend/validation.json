@@ -3214,6 +3214,7 @@
         "frontend/e2e/group-reception.spec.ts",
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-argentina-1280x800.png",
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-cat-acrylic-1280x800.png",
+        "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-cat-acrylic-1280x800-darwin.png",
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-light-760x620-linux.png",
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-dark-760x620-linux.png",
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/chat-shell-oled-760x620-linux.png",
