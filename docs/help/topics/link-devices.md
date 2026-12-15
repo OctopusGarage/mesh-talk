@@ -4,6 +4,15 @@ Link devices through Your devices so they share one account, login name and
 password. The kept account also supplies the nickname, avatar
 and bio. Update Mesh-Talk on both computers before linking.
 
+## Name this device
+
+Open your profile from your avatar and select **This device’s name**. You can
+also edit it from **Devices** in **Message Yourself**. Leave it blank to use
+the operating system type. Each device has its own name. Renaming it leaves
+your nickname and login unchanged. Only linked devices see your custom name
+by default. Enable sharing to let authorized contacts request it over a direct
+connection.
+
 ## Open device linking
 
 Choose which account to keep before entering a code. The device displaying the

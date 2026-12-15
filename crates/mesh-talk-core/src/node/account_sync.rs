@@ -60,6 +60,7 @@ mod favorite_attachment;
 mod favorites;
 pub(in crate::node) mod forum;
 mod local_maintenance;
+pub(super) mod personal_pull;
 mod wake;
 pub(in crate::node) use wake::AccountWake;
 mod page;
@@ -2220,7 +2221,14 @@ impl Node {
                 .publish_prepared(prepared)
                 .map_err(|e| NodeError::File(format!("attachment save: {e}")))?;
             Ok(())
-        })
+        })?;
+        // Publication is authoritative even if clearing a redundant request fails.
+        let _ = self
+            .account_sync_policy
+            .lock()
+            .unwrap()
+            .request_transfer(*file_conv.as_bytes(), false);
+        Ok(())
     }
 
     fn publish_account_attachment_if(

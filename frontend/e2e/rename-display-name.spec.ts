@@ -1,3 +1,5 @@
+import { openSidebarMenuAction } from "./helpers/sidebar-actions";
+import { selectSettingsCategory } from "./helpers/settings";
 import { waitForChatShell } from "./helpers/session";
 import { test, expect } from "./tauri-mock";
 test.use({ viewport: { width: 1100, height: 800 } });
@@ -55,4 +57,37 @@ test("clicking your avatar opens the profile and lets you rename inline", async 
   await expect(page.getByTestId("sidebar-own-name")).toHaveText("老王 🐻");
   // The login username is unchanged by the rename — still shown for sign-in.
   await expect(page.getByTestId("profile-username")).toHaveText("tester");
+});
+
+test("device name survives reopening the profile independently of the nickname", async ({
+  page,
+}) => {
+  await login(page);
+  await page.getByTestId("open-profile").click();
+  const editor = page.getByTestId("device-name");
+  await editor.getByRole("button").click();
+  await expect(editor.getByRole("checkbox")).not.toBeChecked();
+  await editor.getByRole("textbox").fill("Studio Mac");
+  await editor.getByRole("button", { name: /save/i }).click();
+  await expect(editor).toContainText("Studio Mac");
+  await page.keyboard.press("Escape");
+  await page.getByTestId("open-profile").click();
+  await expect(editor).toContainText("Studio Mac");
+  await expect(page.getByTestId("sidebar-own-name")).toHaveText("tester");
+});
+
+test("personal download size is local to Files & downloads", async ({
+  page,
+}) => {
+  await login(page);
+  await openSidebarMenuAction(page, "sidebar-nav-settings");
+  await selectSettingsCategory(page, "files");
+  const limit = page.locator("#setting-personal-download-limit");
+  await expect(limit).toHaveValue("50");
+  await limit.selectOption("0");
+  await expect(limit).toHaveValue("0");
+  await selectSettingsCategory(page, "general");
+  await selectSettingsCategory(page, "files");
+  await expect(limit).toHaveValue("0");
+  await expect(page.getByTestId("device-name")).toHaveCount(0);
 });

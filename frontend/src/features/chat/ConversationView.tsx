@@ -1352,6 +1352,11 @@ export function ConversationView() {
           onCancelReply={() => setReply(null)}
           onAttach={attachments.attachFile}
           allowPlainTransfer={!isPersonal}
+          directRecipient={
+            owner && active.kind === "account"
+              ? { owner, account: active.id, name: headerName }
+              : undefined
+          }
           onAttachDirectory={attachments.attachDirectory}
           onImage={attachments.pickMedia}
           onPhotoLibrary={attachments.pickPhotoLibrary}

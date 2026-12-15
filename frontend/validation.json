@@ -2,6 +2,56 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "frontend-device-settings",
+      "paths": [
+        "frontend/src/features/chat/DeviceName.tsx",
+        "frontend/src/features/chat/DeviceName.test.ts",
+        "frontend/src/lib/api/deviceSettings.ts",
+        "frontend/src/features/chat/ProfileDialog.tsx",
+        "frontend/src/features/chat/settings/FileSettings.tsx",
+        "frontend/e2e/rename-display-name.spec.ts"
+      ],
+      "frontend": [
+        "src/features/chat/DeviceName.test.ts",
+        "src/features/chat/PersonalDevices.test.ts"
+      ],
+      "capability": {
+        "summary": "Edit this device’s name and personal download limit independently.",
+        "guide": "docs/help/topics/link-devices.md#name-this-device",
+        "invariants": [
+          {
+            "name": "Device names are private by default. Editing one device leaves the account nickname and attachment settings unchanged.",
+            "reference": "docs/decisions.md#keep-device-names-independent-of-attachment-settings"
+          }
+        ]
+      }
+    },
+    {
+      "id": "frontend-direct-file",
+      "paths": [
+        "frontend/src/features/chat/PersonalTransfer.tsx",
+        "frontend/src/features/chat/PersonalTransfer.test.ts",
+        "frontend/src/features/chat/DirectTransfer.tsx",
+        "frontend/src/features/chat/useDirectDevices.ts",
+        "frontend/src/features/chat/DirectTransfer.test.ts"
+      ],
+      "frontend": [
+        "src/features/chat/PersonalTransfer.test.ts",
+        "src/features/chat/DirectTransfer.test.ts",
+        "src/features/chat/ComposerAdmission.test.ts"
+      ],
+      "capability": {
+        "summary": "Send one live file to the accepting device or retrieve an existing personal card from a certified sibling.",
+        "guide": "docs/attachment-transfer.md#live-direct-transfer",
+        "invariants": [
+          {
+            "name": "Disable direct transfer without a current device and recheck the selected device before sending. Encryption defaults on without downgrade. Optional SHA-256 defaults off. An authenticated save receipt completes the send. Personal downloads must match a live authorized card and its digest. Recall blocks subsequent release.",
+            "reference": "docs/attachment-transfer.md#live-direct-transfer"
+          }
+        ]
+      }
+    },
+    {
       "id": "frontend-temporary-chats",
       "paths": [
         "frontend/src/features/chat/TemporaryChat.tsx",
@@ -3607,6 +3657,17 @@
     }
   ],
   "prScenarios": [
+    {
+      "id": "frontend-device-settings-acceptance",
+      "paths": [
+        "frontend/src/features/chat/settings/FileSettings.tsx",
+        "frontend/src/features/chat/DeviceName.tsx",
+        "frontend/src/features/chat/ProfileDialog.tsx",
+        "frontend/src/lib/api/deviceSettings.ts",
+        "frontend/e2e/rename-display-name.spec.ts"
+      ],
+      "browser": ["e2e/rename-display-name.spec.ts"]
+    },
     {
       "id": "frontend-chat-layout-acceptance",
       "paths": [
