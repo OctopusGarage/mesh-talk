@@ -3,6 +3,13 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Position floating controls at their visible owner
+
+Each composer entry point owns its trigger and shares the menu choices.
+Popovers and hints hide when clipped away from their anchors. A reaction
+picker closes when its message action leaves view, even if virtualization
+retains the row. See the [desktop choice rules](ai-coding-reliability.md#desktop-choice-rows).
+
 ## Hide inactive devices only in Message Yourself
 
 The [device list](help/topics/link-devices.md) uses the existing inventory refresh

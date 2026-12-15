@@ -1533,6 +1533,16 @@ In the [composer browser test](../frontend/e2e/composer-layout.spec.ts), check
 computed row borders, shadows and outlines on open, after a label click and
 after arrow navigation. Check focus on the control and Escape restoration too.
 
+When multiple buttons open the same choices, anchor the popover to the button
+that opened it. A hidden toolbar trigger has no layout box. The
+[composer regression](../frontend/e2e/message-expiry.spec.ts) collapses the
+toolbar and checks placement and Escape focus for both summary buttons.
+Use the shared popover and hint primitives to hide detached content. A
+virtualized row can remain mounted outside its scroll container. For transient
+row actions, dismiss the menu when its anchor leaves view and release any
+observer on close. The [message log regression](../frontend/e2e/ui-audit-message-log.spec.ts)
+checks that scrolling back does not reopen the picker.
+
 A closing popup's delayed cleanup can outlive a newer popup's focus ownership.
 Default restoration may act only while focus is neutral or still belongs to the
 closing content. Reuse the [shared focus owner](module-boundaries.md#dialog-focus-ownership)

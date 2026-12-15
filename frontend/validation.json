@@ -3990,6 +3990,8 @@
     {
       "id": "frontend-message-expiry-acceptance",
       "paths": [
+        "frontend/src/features/chat/Composer.tsx",
+        "frontend/src/components/ui/popover.tsx",
         "frontend/src/store/conversationModel.ts",
         "frontend/src/store/conversationState.ts",
         "frontend/src/store/chat.ts",
@@ -4501,6 +4503,18 @@
       ],
       "browser": ["e2e/forwarding.spec.ts"],
       "native": ["host"]
+    },
+    {
+      "id": "frontend-floating-controls-acceptance",
+      "paths": [
+        "frontend/src/components/ui/popover.tsx",
+        "frontend/src/components/ui/control-hint.tsx"
+      ],
+      "browser": [
+        "e2e/ui-audit-message-log.spec.ts",
+        "e2e/ui-audit-shell.spec.ts",
+        "e2e/composer-layout.spec.ts"
+      ]
     },
     {
       "id": "frontend-selected-reactions-acceptance",

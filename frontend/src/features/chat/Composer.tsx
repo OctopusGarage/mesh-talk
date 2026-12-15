@@ -15,6 +15,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import {
+  type ReactElement,
   useCallback,
   useId,
   useLayoutEffect,
@@ -63,6 +64,23 @@ import {
 const StickerPicker = deferredView(
   async () => (await import("./StickerPicker")).StickerPicker,
 );
+
+// Each entry point needs its own trigger for positioning and Escape focus.
+function ComposerMenu({
+  trigger,
+  children,
+}: {
+  trigger: ReactElement;
+  children: (close: () => void) => ReactElement;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>{trigger}</PopoverTrigger>
+      {children(() => setOpen(false))}
+    </Popover>
+  );
+}
 
 const expiryOptions = [
   [null, "composer.keep"],
@@ -262,8 +280,6 @@ export function Composer({
     import("@/lib/types").MessageProtection | undefined
   >(initialProtection);
   const [sendRejected, setSendRejected] = useState(false);
-  const [expiryOpen, setExpiryOpen] = useState(false);
-  const [protectionOpen, setProtectionOpen] = useState(false);
   const [screenshotMenuOpen, setScreenshotMenuOpen] = useState(false);
 
   const [mediaMenu, setMediaMenu] = useState<"camera" | "files" | null>(null);
@@ -620,6 +636,68 @@ export function Composer({
       detectMention(el.value, el.selectionStart ?? el.value.length);
   };
 
+  const renderExpiryMenu = (close: () => void) => (
+    <PopoverContent side="top" align="start">
+      <fieldset className="grid" disabled={queuing || admissionPending}>
+        <legend className="sr-only">{t("composer.expireAfterSend")}</legend>
+        {expiryOptions.map(([duration, key]) => (
+          <button
+            type="button"
+            key={key}
+            aria-pressed={expiryDurationMs === duration}
+            className="flex items-center justify-between gap-3 rounded-md px-3 py-2 text-left text-sm hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+            onClick={() => {
+              if (sendPendingRef.current || admissionPending) return;
+              onExpiryDurationChange?.(duration);
+              close();
+              ref.current?.focus();
+            }}
+          >
+            {t(key)}
+            {expiryDurationMs === duration && (
+              <Check aria-hidden="true" className="h-4 w-4 text-signal" />
+            )}
+          </button>
+        ))}
+      </fieldset>
+    </PopoverContent>
+  );
+
+  const renderProtectionMenu = (close: () => void) => (
+    <PopoverContent className="w-56 p-1" side="top" align="end">
+      <div role="group" aria-label={t("protectedMessage.label")}>
+        {(["normal", "click", "authenticate"] as const).map((mode) => (
+          <button
+            key={mode}
+            type="button"
+            aria-pressed={(protection ?? "normal") === mode}
+            data-testid={`composer-protection-${mode}`}
+            disabled={queuing || admissionPending}
+            onClick={() => {
+              if (sendPendingRef.current || admissionPending) return;
+              setProtection(mode === "normal" ? undefined : mode);
+              onProtectionChange?.(mode === "normal" ? undefined : mode);
+              close();
+              ref.current?.focus();
+            }}
+            className="flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+          >
+            {t(
+              mode === "normal"
+                ? "protectedMessage.normal"
+                : mode === "click"
+                  ? "protectedMessage.open"
+                  : "protectedMessage.modeVerify",
+            )}
+            {(protection ?? "normal") === mode && (
+              <Shield aria-hidden="true" className="h-3.5 w-3.5 text-signal" />
+            )}
+          </button>
+        ))}
+      </div>
+    </PopoverContent>
+  );
+
   const expiryLabel = expiryOptions.find(
     ([duration]) => duration === expiryDurationMs,
   )?.[1];
@@ -631,39 +709,47 @@ export function Composer({
       {(protection || (onExpiryDurationChange && expiryDurationMs != null)) && (
         <div className="mx-auto mb-1 flex max-w-[820px] flex-wrap items-center gap-x-3">
           {onExpiryDurationChange && expiryDurationMs != null && (
-            <button
-              type="button"
-              disabled={queuing || admissionPending}
-              className="inline-flex items-center gap-1.5 rounded-md px-1 py-1 text-xs hover:bg-accent"
-              onClick={() => {
-                setExpiryOpen(true);
-              }}
+            <ComposerMenu
+              trigger={
+                <button
+                  type="button"
+                  disabled={queuing || admissionPending}
+                  className="inline-flex items-center gap-1.5 rounded-md px-1 py-1 text-xs hover:bg-accent"
+                >
+                  <Timer className="h-3.5 w-3.5" />
+                  {t("composer.expireAfterSend")} ·{" "}
+                  {expiryLabel
+                    ? t(expiryLabel)
+                    : `${expiryDurationMs / 1000} s`}
+                </button>
+              }
             >
-              <Timer className="h-3.5 w-3.5" />
-              {t("composer.expireAfterSend")} ·{" "}
-              {expiryLabel ? t(expiryLabel) : `${expiryDurationMs / 1000} s`}
-            </button>
+              {renderExpiryMenu}
+            </ComposerMenu>
           )}
           {protection && (
             <div className="flex items-center gap-1 text-xs">
-              <button
-                type="button"
-                className="inline-flex items-center gap-1.5 rounded-md px-1 py-1 hover:bg-accent"
-                disabled={queuing || admissionPending}
-                onClick={() => {
-                  setProtectionOpen(true);
-                }}
+              <ComposerMenu
+                trigger={
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1.5 rounded-md px-1 py-1 hover:bg-accent"
+                    disabled={queuing || admissionPending}
+                  >
+                    <Shield className="h-3.5 w-3.5 shrink-0 text-signal" />
+                    <span>
+                      {t(
+                        protection === "click"
+                          ? "protectedMessage.open"
+                          : "protectedMessage.modeVerify",
+                      )}{" "}
+                      · {t("protectedMessage.textOnly")}
+                    </span>
+                  </button>
+                }
               >
-                <Shield className="h-3.5 w-3.5 shrink-0 text-signal" />
-                <span>
-                  {t(
-                    protection === "click"
-                      ? "protectedMessage.open"
-                      : "protectedMessage.modeVerify",
-                  )}{" "}
-                  · {t("protectedMessage.textOnly")}
-                </span>
-              </button>
+                {renderProtectionMenu}
+              </ComposerMenu>
               <button
                 type="button"
                 aria-label={t("protectedMessage.normal")}
@@ -1149,8 +1235,8 @@ export function Composer({
               <Code2 className="h-4 w-4" aria-hidden="true" />
             </Button>
           )}
-          <Popover open={protectionOpen} onOpenChange={setProtectionOpen}>
-            <PopoverTrigger asChild>
+          <ComposerMenu
+            trigger={
               <Button
                 type="button"
                 variant="ghost"
@@ -1168,48 +1254,13 @@ export function Composer({
               >
                 <Shield className="h-4 w-4" aria-hidden="true" />
               </Button>
-            </PopoverTrigger>
-            <PopoverContent className="w-56 p-1" side="top" align="end">
-              <div role="group" aria-label={t("protectedMessage.label")}>
-                {(["normal", "click", "authenticate"] as const).map((mode) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    aria-pressed={(protection ?? "normal") === mode}
-                    data-testid={`composer-protection-${mode}`}
-                    disabled={queuing || admissionPending}
-                    onClick={() => {
-                      if (sendPendingRef.current || admissionPending) return;
-                      setProtection(mode === "normal" ? undefined : mode);
-                      onProtectionChange?.(
-                        mode === "normal" ? undefined : mode,
-                      );
-                      setProtectionOpen(false);
-                      ref.current?.focus();
-                    }}
-                    className="flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-                  >
-                    {t(
-                      mode === "normal"
-                        ? "protectedMessage.normal"
-                        : mode === "click"
-                          ? "protectedMessage.open"
-                          : "protectedMessage.modeVerify",
-                    )}
-                    {(protection ?? "normal") === mode && (
-                      <Shield
-                        aria-hidden="true"
-                        className="h-3.5 w-3.5 text-signal"
-                      />
-                    )}
-                  </button>
-                ))}
-              </div>
-            </PopoverContent>
-          </Popover>
+            }
+          >
+            {renderProtectionMenu}
+          </ComposerMenu>
           {onExpiryDurationChange && (
-            <Popover open={expiryOpen} onOpenChange={setExpiryOpen}>
-              <PopoverTrigger asChild>
+            <ComposerMenu
+              trigger={
                 <Button
                   type="button"
                   variant="ghost"
@@ -1222,40 +1273,10 @@ export function Composer({
                 >
                   <Timer className="h-4 w-4" aria-hidden="true" />
                 </Button>
-              </PopoverTrigger>
-              <PopoverContent side="top" align="start">
-                <fieldset
-                  className="grid"
-                  disabled={queuing || admissionPending}
-                >
-                  <legend className="sr-only">
-                    {t("composer.expireAfterSend")}
-                  </legend>
-                  {expiryOptions.map(([duration, key]) => (
-                    <button
-                      type="button"
-                      key={key}
-                      aria-pressed={expiryDurationMs === duration}
-                      className="flex items-center justify-between gap-3 rounded-md px-3 py-2 text-left text-sm hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
-                      onClick={() => {
-                        if (sendPendingRef.current || admissionPending) return;
-                        onExpiryDurationChange(duration);
-                        setExpiryOpen(false);
-                        ref.current?.focus();
-                      }}
-                    >
-                      {t(key)}
-                      {expiryDurationMs === duration && (
-                        <Check
-                          aria-hidden="true"
-                          className="h-4 w-4 text-signal"
-                        />
-                      )}
-                    </button>
-                  ))}
-                </fieldset>
-              </PopoverContent>
-            </Popover>
+              }
+            >
+              {renderExpiryMenu}
+            </ComposerMenu>
           )}
         </div>
 
