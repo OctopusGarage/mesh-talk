@@ -231,3 +231,68 @@ it("allows declining an encrypted offer without opening a save dialog", async ()
   });
   expect(host.textContent).toContain("Direct transfer failed");
 });
+it("keeps the picker closed if the route lookup no longer returns devices", async () => {
+  invoke
+    .mockResolvedValueOnce([{ id: "single", name: "Laptop" }])
+    .mockResolvedValueOnce(null)
+    .mockRejectedValue(new Error("disconnected"));
+  await send("lost-before-picker");
+  await act(async () => host.querySelector("button")!.click());
+  expect(open).not.toHaveBeenCalled();
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+    "No direct connection",
+  );
+});
+it("shows a failed send and refreshes devices without resending", async () => {
+  invoke.mockImplementation(async (_, { action }) => {
+    if (action.kind === "send") throw new Error("offline");
+    return [{ id: "single", name: "Laptop" }];
+  });
+  open.mockResolvedValue("/source");
+  await send("failed");
+  await act(async () => host.querySelector("button")!.click());
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+    "Direct transfer failed",
+  );
+  expect(invoke.mock.calls.map(([, args]) => args.action.kind)).toEqual([
+    "devices",
+    "devices",
+    "devices",
+    "send",
+    "devices",
+  ]);
+});
+it("coalesces progress events and discards outstanding reads on logout", async () => {
+  let notify!: () => void;
+  listen.mockImplementation(async (_, callback) => {
+    notify = callback;
+    return vi.fn();
+  });
+  let finish!: (rows: unknown) => void;
+  const pending = () =>
+    new Promise((resolve) => {
+      finish = resolve;
+    });
+  invoke
+    .mockImplementationOnce(pending)
+    .mockResolvedValueOnce(null)
+    .mockImplementationOnce(pending);
+  await act(async () =>
+    root.render(createElement(DirectTransfers, { owner: "me" })),
+  );
+  notify();
+  notify();
+  expect(invoke).toHaveBeenCalledTimes(1);
+  await act(async () =>
+    finish([
+      { id: "old", device: "abc", name: "old", phase: "sent", size: 10 },
+    ]),
+  );
+  expect(invoke).toHaveBeenCalledTimes(2);
+  expect(host.textContent).toBe("");
+  notify();
+  await act(async () => root.render(null));
+  await act(async () => finish([]));
+  notify();
+  expect(invoke).toHaveBeenCalledTimes(3);
+});
