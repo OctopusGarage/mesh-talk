@@ -43,6 +43,8 @@ export interface ChatMessage {
   replicas?: number;
   postOfficeCopies?: number;
   metadataPending?: boolean;
+  /** An outgoing group event appeared before its operation could be identified. */
+  awaitingFileIdentity?: boolean;
   id: string | null; // hex EventId; null while pending
   fromMe: boolean;
   who: string;

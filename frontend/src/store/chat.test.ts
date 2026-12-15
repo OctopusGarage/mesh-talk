@@ -3528,6 +3528,7 @@ describe("send", () => {
     );
     history.push(photo(2));
     await refresh();
+    expect(rows().map((row) => row.clientId)).toEqual(clients);
     expect(rows()).toHaveLength(2);
     expect(rows().find((row) => row.id === "event2")?.clientId).toBe(
       clients[1],

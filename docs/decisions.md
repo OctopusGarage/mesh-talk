@@ -1136,6 +1136,11 @@ for special visibility, protected images and sticker aliases. Choose the
 new offer while keeping automatic receipt limits independent of storage.
 Preserve the original digest on retries of existing group operations.
 
+Show private and group sends in the conversation immediately after handoff.
+Preserve the local row key through exact event reconciliation. A temporary
+lack of file metadata must never create an upload tray or prevent a later
+draft. See [attachment presentation](attachment-transfer.md#chat-images-and-video).
+
 Keep the signed media intent distinct from automatic receipt, playback and
 export. The [chat media policy](attachment-transfer.md#chat-images-and-video)
 admits bounded video by default with an account-local opt-out. Preserve verified

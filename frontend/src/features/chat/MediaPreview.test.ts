@@ -1641,3 +1641,31 @@ it.each([false, true])(
     expect(host.querySelector("video")?.src).toBe("blob:recovered");
   },
 );
+
+it("plays a selected local clip only for the outgoing owner before availability", async () => {
+  state.status = { ...state.status, ready: false };
+  state.url = null;
+  const localPreview = {
+    url: "blob:local-clip",
+    current: vi.fn(() => true),
+    release: vi.fn(),
+  };
+  const props = {
+    fileConv: "",
+    name: "clip.mp4",
+    size: 1,
+    outgoing: true,
+    localPreview,
+  };
+  await act(async () => root.render(createElement(MediaPreview, props)));
+  const clip = host.querySelector("video")!;
+  expect(clip.getAttribute("src")).toBe(localPreview.url);
+  expect(clip.controls).toBe(true);
+  expect(clip.autoplay).toBe(false);
+  await act(async () => clip.dispatchEvent(new Event("error")));
+  expect(localPreview.release).toHaveBeenCalledOnce();
+  await act(async () =>
+    root.render(createElement(MediaPreview, { ...props, readOnly: true })),
+  );
+  expect(host.querySelector("video")).toBeNull();
+});

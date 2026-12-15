@@ -1,3 +1,4 @@
+import { isGroupOperationComplete } from "@/store/accountGroupOperations";
 import { PersonalDownload } from "./PersonalTransfer";
 import { visibleRelayNotice } from "./attachmentCustody";
 import { ForwardDialog, ReactionSummaryDialog } from "./chatViews";
@@ -351,6 +352,35 @@ function AttachmentReceipts({
   );
 }
 
+function PendingGroupFileAction({ clientId }: { clientId: string }) {
+  const { t } = useTranslation();
+  const ticket = useChat((state) => {
+    const id = state.intents?.[clientId]?.operationId;
+    return id ? state.groupOperations?.[id] : undefined;
+  });
+  const cancel = useChat((state) => state.cancelGroupOperation);
+  if (
+    !ticket ||
+    ticket.kind !== "file" ||
+    ticket.admissionFailure ||
+    isGroupOperationComplete(ticket.status)
+  )
+    return null;
+  const cancelling =
+    ticket.cancelRequested ||
+    ticket.status?.phase.kind === "cancellation_requested";
+  return (
+    <button
+      type="button"
+      disabled={cancelling}
+      className="min-h-6 px-1 text-xs text-muted-foreground hover:underline disabled:opacity-60"
+      onClick={() => void cancel(ticket.id)}
+    >
+      {t(cancelling ? "groupOperation.cancelling" : "common.cancel")}
+    </button>
+  );
+}
+
 /** A file/media message body: inline media for images/small videos, else a file card with
  * a Save action. Reuses the shared MediaPreview (lazy bytes + revoked blob URLs). */
 function FileBubble({
@@ -532,6 +562,15 @@ function FileBubble({
           ) : (
             preview
           )}
+          {mine &&
+            !readOnly &&
+            !failed &&
+            (metadataPending ? sendKey : uploadKey) && (
+              <TransferBar
+                variant="media"
+                transferKey={metadataPending ? sendKey : uploadKey}
+              />
+            )}
         </div>
         {receiptProps && <OwnedAttachmentReceipts {...receiptProps} />}
       </>
@@ -686,14 +725,10 @@ function FileBubble({
             <TransferBar
               variant="compact"
               transferKey={metadataPending ? sendKey : uploadKey}
-              waitingDirection={
-                metadataPending
-                  ? "prepare"
-                  : uploadKey && sendKey
-                    ? "send"
-                    : undefined
+              waitingDirection={uploadKey && sendKey ? "send" : undefined}
+              idleLabel={
+                metadataPending ? t("message.sending") : humanSize(file.size)
               }
-              idleLabel={humanSize(file.size)}
             />
           ) : (
             <div className="font-mono text-[11px] tabular-nums opacity-70">
@@ -1089,6 +1124,9 @@ export function MessageBubble({
     <motion.div
       role="article"
       data-testid="message-bubble"
+      data-outgoing-file={
+        mine && m.file && m.pending && !m.failed ? "pending" : undefined
+      }
       aria-label={ariaLabel}
       initial={motionOK && fresh ? "hidden" : false}
       animate={arrivalAnimation}
@@ -1575,6 +1613,13 @@ export function MessageBubble({
           showTime={showTime}
         />
 
+        {isChannel &&
+          mine &&
+          !readOnly &&
+          m.pending &&
+          !m.failed &&
+          m.file &&
+          m.clientId && <PendingGroupFileAction clientId={m.clientId} />}
         {m.failed && (
           <span
             className={cn(

@@ -384,7 +384,8 @@ it("lets a pending file's transfer surface own its sending label", async () => {
       media: false,
     },
   });
-  expect(html).toContain("Preparing");
+  expect(html).toContain(">sending…</span>");
+  expect(html).not.toContain('role="progressbar"');
   expect(html).not.toContain("> · sending");
   const pendingText = render({ ...base, id: null, pending: true });
   expect(pendingText).not.toContain("> · sending");

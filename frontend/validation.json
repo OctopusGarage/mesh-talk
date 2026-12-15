@@ -1141,6 +1141,10 @@
     {
       "id": "frontend-outgoing",
       "paths": [
+        "frontend/src/features/chat/TransferBar.tsx",
+        "frontend/src/features/chat/MessageBubble.tsx",
+        "frontend/src/features/chat/attachments/useAttachmentIntake.ts",
+        "frontend/src/store/conversationModel.ts",
         "frontend/src/features/chat/ConversationView.tsx",
         "frontend/src/features/chat/ConversationView.test.ts",
         "frontend/e2e/automatic-delivery.spec.ts",
@@ -1160,6 +1164,10 @@
         "src/store/chat.test.ts",
         "src/store/outgoingIntent.test.ts",
         "src/store/outgoingMediaPreviews.test.ts",
+        "src/features/chat/attachments/conversationIntake.test.ts",
+        "src/features/chat/TransferBar.test.ts",
+        "src/features/chat/deliveryFooter.test.ts",
+        "src/features/chat/MessageBubble.media.test.ts",
         "src/lib/imageDimensions.test.ts",
         "src/lib/pack.test.ts"
       ],
@@ -1174,7 +1182,7 @@
         "guide": "docs/module-boundaries.md#coordinated-state-owners",
         "invariants": [
           {
-            "name": "Automatic and explicit history refreshes retire committed group file placeholders by exact event ID without reordering or resubmitting same-name sends.",
+            "name": "Staged files release the composer on local handoff and render in the log. Automatic and explicit history refreshes retire committed group file placeholders by exact event ID without reordering or resubmitting same-name sends.",
             "reference": "docs/ai-coding-reliability.md#r07-observation-is-not-mutation-ownership"
           },
           {
@@ -3117,7 +3125,7 @@
       "escalation": [
         "Run media-scroll, media-recovery, media-lifecycle, chat, protected-message and visual browser scenarios. Verify cold mixed-row scrolling on native desktop hardware, tracking shared visible rows through upward and downward momentum. Verify image/lightbox rendering in native WKWebView; Chromium with mocked IPC does not establish native scrolling or decoder behavior. Geometry polls must retain unavailable measurements as pending, capture positive baselines and reuse coherent visible image/frame samples. A transient unavailable measurement must recover and permanent absence must fail without weakening exact geometry, cache reuse or assertion budgets.",
         "Verify pending image frame dimensions before/after decoding and video source dimensions before/after player metadata, including cached remount, portrait and oversized sources. Confirm actual WKWebView geometry and frame timing separately. Video players and native controls must remain outside shared-element transforms from the first frame; keep opacity feedback, autoplay, Escape, focus restoration and rapid reopening. Separate fresh-process startup from repeat opens, record visibility and media presentation counters, and exclude hidden-window samples from performance comparisons.",
-        "Run e2e/stickers.spec.ts and e2e/file-send-progress.spec.ts for original 128px unframed sticker stages, unobscured photo preparation and continued byte-status refresh after an early offer receipt. Keep real file progress, incoming-media controls and native preview ownership intact."
+        "Run e2e/stickers.spec.ts and e2e/file-send-progress.spec.ts for original 128px unframed sticker stages, measured media progress without a blocking overlay and continued byte-status refresh after an early offer receipt. Keep real file progress, incoming-media controls and native preview ownership intact."
       ]
     },
     {

@@ -1,4 +1,4 @@
-import { canPreviewStaticImage } from "@/lib/imageDimensions";
+import { canPreviewStaticImage, imageDimensions } from "@/lib/imageDimensions";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -123,6 +123,7 @@ export function useAttachmentIntake(
     current: Current,
     policy: AttachmentSendOptions,
     localPreview?: Blob,
+    staged?: { imageDimensions?: [number, number] },
   ) {
     if (!current()) return;
     if (policy.protection) {
@@ -139,7 +140,16 @@ export function useAttachmentIntake(
     }
     const sendFile = useChat.getState().sendFile;
     let sending: Promise<void>;
-    if (policy.transferMode) {
+    if (staged) {
+      sending = sendFile(
+        path,
+        media,
+        policy.expiresAtSend?.(),
+        localPreview,
+        policy.transferMode,
+        staged,
+      );
+    } else if (policy.transferMode) {
       sending = sendFile(
         path,
         media,
@@ -167,6 +177,7 @@ export function useAttachmentIntake(
     policy: AttachmentSendOptions,
     mime?: string,
     cameraVideo = false,
+    selectedFile?: File,
   ) {
     if (!current()) return;
     if (policy.protection && bytes.byteLength > IMAGE_INLINE_CAP)
@@ -197,8 +208,29 @@ export function useAttachmentIntake(
         bytes.byteLength <= 3 * 1024 ** 2 &&
         canPreviewStaticImage(bytes, previewMime)
           ? new Blob([new Uint8Array(bytes)], { type: previewMime })
-          : undefined;
-      const sending = handoff(path, media, current, policy, localPreview);
+          : !policy.protection &&
+              media &&
+              selectedFile &&
+              isVideo(selectedFile.name) &&
+              selectedFile.type.startsWith("video/")
+            ? selectedFile
+            : undefined;
+      const dimensions =
+        image && localPreview ? imageDimensions(bytes, previewMime) : undefined;
+      const sending = handoff(
+        path,
+        media,
+        current,
+        policy,
+        localPreview,
+        selectedFile
+          ? {
+              imageDimensions: dimensions
+                ? [dimensions.width, dimensions.height]
+                : undefined,
+            }
+          : undefined,
+      );
       localPreview = undefined;
       return await sending;
     } catch (error) {
@@ -362,6 +394,7 @@ export function useAttachmentIntake(
           file.type,
           screenshotPolicies.current.has(file) &&
             file.type.startsWith("video/"),
+          file,
         );
         if (accepted === undefined) return;
         handedOffCount++;

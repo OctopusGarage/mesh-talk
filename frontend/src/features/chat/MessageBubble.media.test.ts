@@ -100,14 +100,15 @@ it.each([photo, sticker])("keeps preparing media unobscured: $name", (file) => {
   expect(html).toContain("data-message-footer");
 });
 it.each([0, 4, 8])(
-  "keeps file byte ticks out of photo and sticker content (%s bytes)",
+  "only shows active transfer progress on photos and keeps stickers clear (%s bytes)",
   (done) => {
     transfer.value = { fileConv: "file", direction: "send", done, total: 8 };
     for (const file of [photo, sticker]) {
       const html = render({ file });
       expect(html).not.toContain("backdrop-blur-md");
-      expect(html).not.toContain('role="progressbar"');
-      expect(html).not.toContain("%<");
+      if (file === photo && done === 4)
+        expect(html).toContain('aria-valuenow="50"');
+      else expect(html).not.toContain('role="progressbar"');
       expect(html).toContain("data-message-footer");
     }
   },

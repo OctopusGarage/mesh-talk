@@ -1709,9 +1709,12 @@ Observe each published list, including when history precedes the submit reply.
 For a new outgoing file during an unresolved send, reuse the bounded operation
 observer. Match only committed identities before exposing the list. Two sends
 of the same photo retain distinct client IDs through out-of-order refreshes.
-When neither the submit response nor operation status is available, keep
-pending group uploads outside the timeline. Exercise a conversation switch
-during this gap and verify that only the real event renders as a message.
+Show outgoing attachments in the message log as soon as the local intent owns
+the source. Release the staged composer batch at handoff. If a new outgoing
+group file appears before either the submit response or the matching operation
+status, collapse unresolved previews to an inline sending status without
+assigning an event or discarding a retry source. Exercise conversation switches,
+subsequent drafts and delayed replies in [automatic delivery](../frontend/e2e/automatic-delivery.spec.ts).
 Use measured progress only while active and never infer transfer from missing metadata.
 
 **Evidence:** hold IPC unresolved beyond the observation deadline, attempt a
@@ -3065,9 +3068,9 @@ failure plus later-case execution with joined descendants; never disable the
 watchdog or use retries to qualify a failure.
 
 Transport reuse must not force file-card presentation onto conversation media.
-Expression and photo sending keep content unobscured and status in the message
-footer; local previews and completed byte counts never establish recipient
-receipt. Removing a visible progress widget must not retire authoritative
+Keep stickers unobscured. A small corner ring on a photo or video may show
+measured preparation or upload progress. Keep delivery in the footer.
+Local previews and completed byte counts never establish recipient receipt. Removing a visible progress widget must not retire authoritative
 approval, byte or custody observation after an early file-offer receipt. The
 [media rendering controls](../frontend/src/features/chat/MessageBubble.media.test.ts)
 and [actual photo/file journeys](../frontend/e2e/file-send-progress.spec.ts)
