@@ -82,14 +82,22 @@ impl MembershipReducer {
         self.authority
             .prepare_legacy_members(members.iter(), self.legacy_checks)?;
         let channel_id = self.channel_id;
-        if event.kind == EventKind::MembershipChange
-            && event.parents.is_empty()
-            && crate::node::temporary::marked(channel_id)
-                != event
-                    .ciphertext
-                    .starts_with(crate::channel::model::TEMPORARY_GENESIS)
-        {
-            return Ok(false);
+        let pair = crate::node::temporary::fixed_pair(channel_id);
+        if event.kind == EventKind::MembershipChange {
+            if event.parents.is_empty() {
+                if crate::node::temporary::marked(channel_id)
+                    != crate::channel::model::temporary_rule(&event.ciphertext).is_some()
+                    || pair
+                        != event
+                            .ciphertext
+                            .starts_with(crate::channel::model::PAIR_GENESIS)
+                    || (pair && self.prior.is_some())
+                {
+                    return Ok(false);
+                }
+            } else if pair {
+                return Ok(false);
+            }
         }
         if event.kind == EventKind::ChannelOwnerTransfer
             && crate::node::temporary::marked(channel_id)
@@ -149,6 +157,9 @@ impl MembershipReducer {
                 let Some(mut meta) = ChannelMeta::decode(&event.ciphertext) else {
                     return Ok(false);
                 };
+                if pair && meta.members.len() != 2 {
+                    return Ok(false);
+                }
                 let original_member_count = meta.members.len();
                 let mut retained = Vec::new();
                 for member in std::mem::take(&mut meta.members) {
@@ -326,7 +337,16 @@ impl MembershipReducer {
                         super::super::channel_account_authority::AccountAuthorityControl::decode(
                             &event.ciphertext,
                         )
+                        .filter(|control| {
+                            !pair
+                                || (authority.current_event().is_none()
+                                    && control.previous.is_none()
+                                    && control.grants.len() == 2)
+                        })
                         .map(|control| control.issuer.public());
+                    if pair && issuer.is_none() {
+                        return Ok(false);
+                    }
                     if let Some(owner) = state
                         .members()
                         .iter()

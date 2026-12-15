@@ -154,7 +154,9 @@ impl Node {
     pub(in crate::node) async fn verified_account_invitation_target(
         &self,
         target_account_id: &str,
+        fixed_pair: bool,
     ) -> Result<Announce, NodeError> {
+        use crate::node::channel_account_bootstrap::AccountGroupRequest;
         if !(InvitationInput {
             target_account_id: target_account_id.into(),
         })
@@ -172,16 +174,21 @@ impl Node {
         for peer in peers {
             if let Some((
                 crate::node::channel_account_bootstrap::AccountGroupResponse::Capability {
-                    version: 1,
+                    version,
                     ..
                 },
                 proof,
             )) = self
                 .query_account_groups_verified(
                     &peer,
-                    crate::node::channel_account_bootstrap::AccountGroupRequest::Capability,
+                    if fixed_pair {
+                        AccountGroupRequest::FixedPairCapability
+                    } else {
+                        AccountGroupRequest::Capability
+                    },
                 )
                 .await
+                && version == (if fixed_pair { 2 } else { 1 })
                 && proof.public() == peer.public
                 && proof.valid_presence()
                 && !proof.post_office
@@ -203,6 +210,7 @@ impl Node {
         group: ConversationId,
         target_account_id: &str,
     ) -> Result<InvitationAssets, NodeError> {
+        crate::node::temporary::require_mutable_members(group)?;
         let input = InvitationInput {
             target_account_id: target_account_id.into(),
         };
@@ -234,7 +242,7 @@ impl Node {
             });
         }
         let target = self
-            .verified_account_invitation_target(target_account_id)
+            .verified_account_invitation_target(target_account_id, false)
             .await?;
         let _policy = self.privacy.gate.read().await;
         let policy = self.channel_history_policy(group)?;

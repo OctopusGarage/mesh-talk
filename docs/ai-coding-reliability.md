@@ -1719,6 +1719,14 @@ destination write or an existing user export remains separate evidence.
 The [attachment export regression](../crates/mesh-talk-core/src/node/files.rs)
 checks the corrupt-cache recovery and the preserved destination.
 
+### Reset creation intent together
+
+A creation form owns its audience, title and retention choice together.
+Cancel or restore all three as a unit. Recheck the selected accounts before
+submission so a disappearing contact cannot silently change the audience or
+the membership rules. Exercise cancellation and roster churn in
+`CreateChannelDialog.test.ts`.
+
 ### Choose the storage owner
 
 During design and review, trace one write from the user action to its

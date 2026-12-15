@@ -1651,6 +1651,9 @@
     "savedLeaveOptions": "Saindo do grupo. As opções salvas para esta solicitação serão aplicadas."
   },
   "temporary": {
+    "unavailable": "Um contato selecionado não está disponível. Reabra a janela para atualizar a seleção.",
+    "optionalTitle": "Título (opcional)",
+    "description": "Escolha uma pessoa para uma conversa fixa a dois ou várias para um grupo temporário. Se deixar em branco, o título usará a data e a hora de criação.",
     "title": "Conversa temporária",
     "idle": "Após inatividade",
     "duration": "Após a criação",

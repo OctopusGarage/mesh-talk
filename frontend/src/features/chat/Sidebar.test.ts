@@ -117,7 +117,10 @@ vi.mock("@/lib/theme", () => ({
 vi.mock("./HiddenContactsDialog", () => ({
   ContactContextMenu: ({ children }: { children: React.ReactNode }) => children,
 }));
-vi.mock("./CreateChannelDialog", () => ({ CreateChannelDialog: () => null }));
+vi.mock("./CreateChannelDialog", () => ({
+  CreateChannelDialog: () => null,
+  TemporaryLauncher: () => null,
+}));
 vi.mock("./SearchDialog", () => ({ SearchDialog: () => null }));
 vi.mock("./FilesTray", () => ({ FilesTray: () => null }));
 vi.mock("./LinkDeviceDialog", () => ({ LinkDeviceDialog: () => null }));

@@ -927,3 +927,63 @@ it("drops the old account's recall warning when switching accounts in the same c
     useAuth.setState(auth, true);
   }
 });
+
+it("routes live transfers only to the accepted temporary peer and clears the route on departure", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const before = useChat.getState(),
+    auth = useAuth.getState();
+  useAuth.setState({
+    user: { id: "owner", username: "me", display_name: "Me" },
+  });
+  const drafts = useDrafts.getState();
+  useDrafts.setState({
+    owner: "owner",
+    generation: auth.generation,
+    loaded: true,
+  });
+  const pair = {
+    channel_id: "pair",
+    name: "Topic",
+    member_count: 2,
+    owner: "device",
+    account_access: {
+      account_id: "me",
+      role: "owner",
+      execution: { kind: "local" },
+    },
+    temporary: {
+      fixed_pair: true,
+      created_at_ms: Date.now(),
+      idle_ms: null,
+      hard_deadline_ms: null,
+      expires_at_ms: Date.now() + 60000,
+    },
+  } as const;
+  useChat.setState({
+    active: { kind: "channel", id: "pair", name: "Topic" },
+    myAccountId: "me",
+    channels: [pair],
+    messages: { "channel:pair": [] },
+    ready: true,
+    loading: false,
+  });
+  const root = createRoot(document.createElement("div"));
+  observed.composer.mockClear();
+  try {
+    await act(async () => root.render(createElement(ConversationView)));
+    const recipient = () => observed.composer.mock.lastCall![0].directRecipient;
+    expect(recipient()).toBeUndefined();
+    await act(async () =>
+      useChat.setState({ channels: [{ ...pair, temporary_peer: "bob" }] }),
+    );
+    expect(recipient()).toMatchObject({ owner: "owner", account: "bob" });
+    await act(async () => useChat.setState({ channels: [pair] }));
+    expect(recipient()).toBeUndefined();
+  } finally {
+    await act(async () => root.unmount());
+    useChat.setState(before);
+    useAuth.setState(auth);
+    useDrafts.setState(drafts);
+    vi.unstubAllGlobals();
+  }
+});

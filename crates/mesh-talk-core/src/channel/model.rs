@@ -39,6 +39,14 @@ pub struct ChannelMeta {
 const INVITATION_GENESIS: &[u8] = b"MTCH2";
 pub(crate) const TEMPORARY_GENESIS: &[u8] = b"MTCT1";
 
+pub(crate) const PAIR_GENESIS: &[u8] = b"MTCT2";
+
+pub(crate) fn temporary_rule(bytes: &[u8]) -> Option<&[u8]> {
+    bytes
+        .strip_prefix(TEMPORARY_GENESIS)
+        .or_else(|| bytes.strip_prefix(PAIR_GENESIS))
+}
+
 impl ChannelMeta {
     /// Serialize for an event's payload (fixint, matching the codebase wire style).
     pub fn encode(&self) -> Vec<u8> {
@@ -53,12 +61,12 @@ impl ChannelMeta {
     }
 
     pub fn is_invitation(bytes: &[u8]) -> bool {
-        bytes.starts_with(INVITATION_GENESIS) || bytes.starts_with(TEMPORARY_GENESIS)
+        bytes.starts_with(INVITATION_GENESIS) || temporary_rule(bytes).is_some()
     }
 
     /// Parse a membership snapshot, fail-closed (reject trailing bytes).
     pub fn decode(bytes: &[u8]) -> Option<Self> {
-        let bytes = if let Some(rule) = bytes.strip_prefix(TEMPORARY_GENESIS) {
+        let bytes = if let Some(rule) = temporary_rule(bytes) {
             rule.get(16..)?
         } else {
             bytes.strip_prefix(INVITATION_GENESIS).unwrap_or(bytes)

@@ -28,7 +28,7 @@ import { IdentityGlyph, PresenceDot } from "@/components/identity";
 import { Logo } from "@/components/Logo";
 import { cn } from "@/lib/utils";
 import { usePacks } from "@/store/packs";
-import { CreateChannelDialog } from "./CreateChannelDialog";
+import { CreateChannelDialog, TemporaryLauncher } from "./CreateChannelDialog";
 import { SearchDialog } from "./SearchDialog";
 import { FilesTray } from "./FilesTray";
 import { UnreadMessages } from "./UnreadMessages";
@@ -444,7 +444,14 @@ export function Sidebar() {
           </div>
         )}
 
-        <SectionLabel action={<CreateChannelDialog />}>
+        <SectionLabel
+          action={
+            <div className="flex">
+              <TemporaryLauncher />
+              <CreateChannelDialog />
+            </div>
+          }
+        >
           {t("sidebar.channels")}
         </SectionLabel>
         {channels.every((channel) => !!channel.previous_account) && (

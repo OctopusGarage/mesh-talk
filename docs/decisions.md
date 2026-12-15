@@ -370,7 +370,10 @@ owns selection, provenance and acceptance.
 
 ## Keep temporary chats separate from ordinary history
 
-Create an independent account group even for two people. Bind its lifetime to
+Create an independent account group even for two people. Fix new pairs at
+genesis so a shrinking group never acquires private actions. Expose account
+actions only for the accepted peer resolved by native membership. Keep live
+transfers and calls independent of chat history and expiry. Bind its lifetime to
 the signed invitation and reuse owner dissolution for early closure. Enforce
 expiry on reads and sends while the existing maintenance worker reclaims
 managed history. See [temporary chats](help/topics/channels.md#temporary-chats).

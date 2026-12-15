@@ -8,7 +8,15 @@ the wire, `channel` also names a group conversation. Preserve that existing mean
 ## Temporary chats
 
 Temporary channels reserve the eight-byte MTTEMP01 ID prefix with 24 random
-bytes. The signed genesis uses MTCT1 followed by two big-endian u64 values
+bytes for groups. Fixed pairs reserve MTTEMP01FIXED002 with 16 random
+bytes. Their signed genesis uses MTCT2 and exactly two initial identities.
+Before creating a pair, the existing authenticated invitation query requests
+FixedPairCapability and requires version 2. Ordinary groups still request
+Capability version 1. An older peer cannot silently downgrade a pair.
+The two-account authority can be installed only once. Later membership
+snapshots and replacement grants are rejected. Acceptance, device inheritance,
+departure and owner dissolution use the existing controls. Group invitations
+retain MTCT1, including prior two-person groups. Both markers precede two big-endian u64 values
 (inactivity interval and absolute ceiling in milliseconds, zero for absent)
 and the membership snapshot. Older readers cannot decode this invitation.
 Only authorized message and file manifest headers in the channel projection
