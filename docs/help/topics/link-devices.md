@@ -334,6 +334,9 @@ name after an update, it checks once with the paired computer while the
 office chat is open. Messages can still travel through the office while the
 computer is offline. After changing your account name, open
 a chat through **My PC** to refresh it. Closing the chat stops renewal. **Held by post office**
-means the office has a copy and delivery is still pending.
+means the office has a copy and delivery is still pending. If both people sent
+before either received the first message, keep the chat open while it recovers.
+After an interruption, reopen the same app and chat. Keep the existing pairing
+and avoid sending the same text again.
 See [browser access and public post office](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/post-office-federation.md#browser-access-and-public-post-office)
 for operator setup.

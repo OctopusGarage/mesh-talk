@@ -78,6 +78,78 @@ export async function phoneProfiles(browser, origin) {
   assert.equal(grants[0].mailbox, grants[1].mailbox);
   return {
     grants,
+    async crossed(office) {
+      const low = contacts[0].device < contacts[1].device ? 0 : 1;
+      const high = 1 - low;
+      const step = (i, text) =>
+        pages[i].evaluate(
+          async ({ office, peer, text }) => {
+            const { queueText, deliverPending, replies } =
+              await import("./outbox.js");
+            if (text) {
+              await queueText(peer, text, office);
+              await deliverPending(office, peer);
+              return;
+            }
+            return replies(peer, true, office);
+          },
+          { office, peer: contacts[1 - i], text },
+        );
+      // Neither sender has read the other chain. The higher device must
+      // re-seal both pending texts before the lower device receives them.
+      await step(high, "first from higher");
+      await step(high, "second from higher");
+      await step(low, "first from lower");
+      // Lose the first replacement deposit after the receipt. The durable
+      // checkpoint must survive reload without a second ratchet transition.
+      await pages[high].evaluate(() => {
+        const request = window.fetch;
+        let deposits = 0;
+        window.fetch = async (url, options) => {
+          if (
+            new URL(url, location.href).pathname === "/v1/deposit" &&
+            ++deposits === 2
+          )
+            throw new TypeError("offline");
+          return request(url, options);
+        };
+      });
+      await assert.rejects(step(high), /Cannot verify HTTPS/);
+      await pages[high].reload();
+      await step(high);
+      await step(low);
+      await step(high);
+      await step(low, "after recovery");
+      const received = await step(high);
+      assert.equal(
+        received.filter((m) => m.text === "after recovery").length,
+        1,
+      );
+      assert.equal(
+        received.filter((m) => m.text === "first from lower").length,
+        1,
+      );
+      assert.equal(received.filter((m) => m.own).length, 2);
+      assert.ok(
+        received.filter((m) => m.own).every((m) => m.state === "delivered"),
+      );
+      const sent = await step(low);
+      assert.equal(
+        sent.filter((m) => m.text === "first from higher").length,
+        1,
+      );
+      assert.equal(
+        sent.filter((m) => m.text === "second from higher").length,
+        1,
+      );
+      assert.equal(sent.filter((m) => m.own).length, 2);
+      assert.ok(
+        sent.filter((m) => m.own).every((m) => m.state === "delivered"),
+      );
+      console.log(
+        "Passed simultaneous first sends, recovery after reload and verified receipts.",
+      );
+    },
     async exchange(office) {
       await Promise.all(
         pages.map((page, i) =>

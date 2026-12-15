@@ -12,6 +12,7 @@ import {
   parseSignedMessage,
   prepareText,
   readReply,
+  signedMessage,
 } from "../../site/pwa/message.js";
 import { startRatchet, openRatchet } from "../../site/pwa/ratchet.js";
 import {
@@ -111,3 +112,102 @@ const expiring = await read(malformed.state, 6);
 assert.equal(expiring.text, "Unsupported message type");
 const next = await read(expiring.state, 7);
 assert.equal(next.text, "next message");
+
+const crossing = await readReply(
+  wires[7],
+  { signing, exchange },
+  config.peer,
+  config.account,
+  message.state,
+  1,
+);
+assert.equal(crossing.text, "native first");
+const recovered = await prepareText(
+  { signing, exchange },
+  config.peer,
+  crossing.state,
+  config.account,
+  "hello from the phone",
+  { seq: 2, lamport: 2 },
+  { logicalId: message.logicalId, clock: 1 },
+);
+console.log(
+  JSON.stringify({
+    changedDirection: crossing.changedDirection,
+    event: hex(recovered.event),
+  }),
+);
+
+// A valid signature must not turn a damaged first ciphertext into a new
+// receiving session. A valid bootstrap must not reset an established one.
+const remote = {
+  signing: await crypto.subtle.generateKey("Ed25519", false, [
+    "sign",
+    "verify",
+  ]),
+  exchange: await createExchangePair(),
+};
+const me = {
+  account: config.account,
+  public: { ed25519_pub: await pub(signing), x25519_pub: await pub(exchange) },
+};
+const them = {
+  account: config.peer.account,
+  public: {
+    ed25519_pub: await pub(remote.signing),
+    x25519_pub: await pub(remote.exchange),
+  },
+};
+const initiate = (device, peer) =>
+  startRatchet(device.exchange, Uint8Array.from(peer.public.x25519_pub), true);
+const outgoing = await prepareText(
+  { signing, exchange },
+  them,
+  await initiate({ exchange }, them),
+  me.account,
+  "outbound",
+  null,
+);
+const initial = await prepareText(
+  remote,
+  me,
+  await initiate(remote, me),
+  them.account,
+  "incoming",
+  null,
+);
+const incoming = await parseSignedMessage(initial.event, them);
+const damaged = incoming.ciphertext.slice();
+damaged[damaged.length - 1] ^= 1;
+const invalid = await signedMessage(
+  remote,
+  Uint8Array.from(them.public.ed25519_pub),
+  incoming.conversation,
+  damaged,
+  null,
+  incoming.clock,
+);
+const receive = (event, state) =>
+  readReply(event, { signing, exchange }, them, me.account, state, 1);
+await assert.rejects(receive(invalid.event, outgoing.state), {
+  name: "OperationError",
+});
+const opened = await receive(initial.event, outgoing.state);
+assert.equal(opened.text, "incoming");
+const responder = await startRatchet(
+  exchange,
+  Uint8Array.from(them.public.x25519_pub),
+  false,
+);
+const established = await receive(initial.event, responder);
+const replay = await prepareText(
+  remote,
+  me,
+  await initiate(remote, me),
+  them.account,
+  "fresh bootstrap",
+  null,
+);
+await assert.rejects(receive(replay.event, established.state), {
+  name: "OperationError",
+});

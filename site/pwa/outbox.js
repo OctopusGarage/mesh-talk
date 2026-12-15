@@ -304,6 +304,75 @@ async function repairFirstOfficeMessage(
   await done;
 }
 
+// A verified crossing invalidates the losing initial sending chain. Re-seal
+// only unconfirmed phone drafts, preserving logical IDs and original times.
+// The new signed chain cannot reference a parent the recipient could not open.
+async function rebaseDrafts(db, key, device, peer, account, current, office) {
+  const pending = await result(
+    db.transaction("outbox").objectStore("outbox").getAll(),
+  );
+  const replacements = [];
+  const author = new Uint8Array(
+    await crypto.subtle.exportKey("raw", device.signing.publicKey),
+  );
+  delete current.next.parent;
+  for (const row of pending.sort((a, b) => a.sequence - b.sequence)) {
+    if (
+      row.route !== "office" ||
+      row.account !== account ||
+      row.recipient !== peer.device
+    )
+      continue;
+    const draft = await unprotect(key, row.eventId, row.draft);
+    if (
+      draft.peer.account !== peer.account ||
+      hex(draft.peer.public.x25519_pub) !== hex(peer.public.x25519_pub)
+    )
+      throw Error("Recipient account or exchange key changed");
+    const old = await parseSignedMessage(row.event, {
+      public: { ed25519_pub: author },
+    });
+    if (
+      hex(old.id) !== row.eventId ||
+      !(await isReplyConversation(row.event, device, peer))
+    )
+      throw Error("Invalid queued message");
+    const next = await prepareText(
+      device,
+      peer,
+      current.state,
+      account,
+      draft.text,
+      current.next,
+      { logicalId: row.logicalId, clock: old.clock },
+    );
+    const msg = current.inbox.messages.find((m) => m.outgoing === row.eventId);
+    if (msg) msg.outgoing = next.eventId;
+    replacements.push([
+      row.eventId,
+      {
+        ...row,
+        eventId: next.eventId,
+        event: next.event,
+        sequence: current.next.seq,
+        draft: await protect(key, next.eventId, draft),
+        custody: undefined,
+        recoveryOffice: office.key,
+      },
+    ]);
+    current.next = next.next;
+    current.state = next.state;
+  }
+  // Keep the retry trigger even if incoming history pushes the last draft
+  // outside the visible window before the first deposit attempt.
+  if (replacements.length)
+    current.inbox.recoveryHead = {
+      id: replacements.at(-1)[1].eventId,
+      office: office.key,
+    };
+  return replacements;
+}
+
 export async function queueText(peer, text, office) {
   if (!text.length || utf8(text).length > 8192)
     throw Error("Message must contain 1–8192 UTF-8 bytes");
@@ -433,7 +502,7 @@ export async function hasOfficeWork(target) {
   }
 }
 
-export async function deliverPending(office, target) {
+export async function deliverPending(office, target, recoveryOnly = false) {
   const binding = await savedBinding();
   const device = { ...(await loadDevice()), certificate: binding.certificate };
   const owner = await fingerprint(
@@ -454,6 +523,8 @@ export async function deliverPending(office, target) {
       let delivered = 0;
       const key = await storageKey(db);
       for (const row of rows) {
+        if (recoveryOnly && (row.recoveryOffice !== office.key || row.custody))
+          continue;
         if (row.account !== owner || row.recipient !== target.device) continue;
         const { peer, text } = await unprotect(key, row.eventId, row.draft);
         if (
@@ -560,7 +631,8 @@ export async function replies(peer, refresh, office, opening = false) {
     Uint8Array.from(binding.certificate.account_ed25519_pub),
   );
   const scope = account + "/" + peer.device;
-  return navigator.locks.request("mesh-talk-pwa/dm/" + scope, async () => {
+  const lock = "mesh-talk-pwa/dm/" + scope;
+  const history = await navigator.locks.request(lock, async () => {
     const db = await openDatabase();
     try {
       const last = await result(
@@ -638,7 +710,7 @@ export async function replies(peer, refresh, office, opening = false) {
         ).catch(() => undefined);
         inbox.cursors ??= {};
         inbox.ahead ??= [];
-        async function save(confirmed) {
+        async function save(confirmed, replacements = []) {
           const saved = await checkpoint(
             key,
             scope,
@@ -649,7 +721,12 @@ export async function replies(peer, refresh, office, opening = false) {
           const tx = db.transaction(["sessions", "outbox"], "readwrite");
           const done = committed(tx);
           tx.objectStore("sessions").put(saved, scope);
-          if (confirmed) tx.objectStore("outbox").delete(confirmed);
+          const store = tx.objectStore("outbox");
+          if (confirmed) store.delete(confirmed);
+          for (const [old, replacement] of replacements) {
+            store.delete(old);
+            store.add(replacement);
+          }
           await done;
         }
         async function flushReceipt() {
@@ -670,9 +747,18 @@ export async function replies(peer, refresh, office, opening = false) {
           await save();
         }
         await flushReceipt();
+        if (inbox.recoveryHead) {
+          const head = await result(
+            db
+              .transaction("outbox")
+              .objectStore("outbox")
+              .get(inbox.recoveryHead.id),
+          );
+          if (!head || head.custody) delete inbox.recoveryHead;
+        }
         for (let i = 0; i < 8; i++) {
           let sequence = inbox.sequence;
-          let wire, confirmed;
+          let wire, confirmed, replacements;
           if (office) {
             const after = inbox.cursors[office.key] ?? 0;
             const page = await mailRequest(
@@ -810,8 +896,18 @@ export async function replies(peer, refresh, office, opening = false) {
               current.next.lamport,
               reply.lamport + 1,
             );
+            if (reply.changedDirection)
+              replacements = await rebaseDrafts(
+                db,
+                key,
+                device,
+                peer,
+                account,
+                current,
+                office,
+              );
           }
-          await save(confirmed);
+          await save(confirmed, replacements);
           await flushReceipt();
         }
       }
@@ -835,6 +931,8 @@ export async function replies(peer, refresh, office, opening = false) {
           return { text: row.text, clock: row.clock, state, own: true };
         }),
       );
+      rows.recover =
+        refresh && office && inbox.recoveryHead?.office === office.key;
       rows.presence = presence;
       rows.offices = offices;
       return rows;
@@ -842,6 +940,14 @@ export async function replies(peer, refresh, office, opening = false) {
       db.close();
     }
   });
+  // Submission may acquire the DM lock. Release it before retrying.
+  if (history.recover) {
+    await deliverPending(office, peer, true);
+    const updated = await replies(peer, false);
+    updated.presence = history.presence;
+    return updated;
+  }
+  return history;
 }
 
 export async function localPreference(name, value) {

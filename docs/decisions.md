@@ -488,6 +488,15 @@ the logical message, ratchet ciphertext and time. Use a fresh author sequence
 and atomically replace the signed event and its checkpoint on chat open.
 Keep ordinary retries on the original event.
 
+When both endpoints initiate before receiving, follow the native device ID
+tie-break. Only a signed peer text authenticated on the initial responder
+chain can resolve a crossing. The lower ID keeps its sending chain. The higher
+ID adopts the receiving chain and re-seals its pending office drafts at fresh
+author sequences, retaining their logical IDs and times. Commit replacements,
+receipt, mailbox cursor and session together. Resume deposits through the
+selected office after releasing the conversation lock. Never restart an
+established receiving chain.
+
 ## Resume saved phone deliveries in the foreground
 
 Use the existing conversation timer for both reading and reconnecting.

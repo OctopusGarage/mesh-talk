@@ -285,6 +285,11 @@ function gatewayProblem({ path, status }) {
 
 function describe(error, office = false) {
   if (error instanceof GatewayError) return gatewayProblem(error);
+  if (office && error.name === "OperationError")
+    return t(
+      "Couldn’t verify encrypted data. Keep this chat linked and retry sync.",
+      "无法验证加密数据。请保留配对，重新同步。",
+    );
   const reason = error.message;
   if (office && reason === "Post office declined the request (403)")
     return t(

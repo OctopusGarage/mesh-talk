@@ -54,7 +54,11 @@ export async function verifyNativeOffice({
     configFile = join(dir, "bridge.json");
   const grants = join(dir, "grants.json");
   const phones = await phoneProfiles(page.context().browser(), origin);
-  await writeFile(grants, JSON.stringify([bridgeGrant, ...phones.grants]));
+  const crossing = await phoneProfiles(page.context().browser(), origin);
+  await writeFile(
+    grants,
+    JSON.stringify([bridgeGrant, ...phones.grants, ...crossing.grants]),
+  );
   const listener = createServer().listen(0, "127.0.0.1");
   await once(listener, "listening");
   const http = listener.address().port;
@@ -377,6 +381,7 @@ export async function verifyNativeOffice({
       .locator('[data-state="failed"], [data-state="error"]')
       .waitFor();
     await phones.exchange({ url: local, key: identity.publicKey });
+    await crossing.crossed({ url: local, key: identity.publicKey });
     await restoreGateway();
     // A phone already using a post office may never have read displayName.
     // Remove only the synthetic cached name, then check that the next lease
@@ -463,7 +468,7 @@ export async function verifyNativeOffice({
       "Passed desktop recovery after office delivery with fallback retained across reload.",
     );
   } finally {
-    await phones.close();
+    await Promise.all([phones.close(), crossing.close()]);
     if (relay.exitCode === null && relay.signalCode === null)
       relay.kill("SIGTERM");
     await exit;

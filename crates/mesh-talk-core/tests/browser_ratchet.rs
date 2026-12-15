@@ -30,9 +30,8 @@ fn browser_and_native_exchange_authenticated_dm_bytes() {
         .spawn()
         .unwrap();
     let mut line = String::new();
-    BufReader::new(child.stdout.take().unwrap())
-        .read_line(&mut line)
-        .unwrap();
+    let mut output = BufReader::new(child.stdout.take().unwrap());
+    output.read_line(&mut line).unwrap();
     let message: serde_json::Value = serde_json::from_str(&line).unwrap();
     let phone: PublicIdentity = serde_json::from_value(message.clone()).unwrap();
     let event: Event =
@@ -105,11 +104,52 @@ fn browser_and_native_exchange_authenticated_dm_bytes() {
         parents = vec![reply.id];
         replies.push(hex::encode(bincode::serialize(&reply).unwrap()));
     }
+    // Independent first sends use a different DH chain from the replies above.
+    // Exercise the native initiator and compare the browser's choice to native IDs.
+    let mut crossed = mesh_talk_core::ratchet::init_alice(&root, &phone.x25519_pub);
+    let first = DmEnvelope::new(
+        recipient,
+        account,
+        [42; 32],
+        MessageBody::new(b"native first".to_vec(), None).encode(),
+    );
+    let (header, body) = crossed.ratchet_encrypt(&first.encode()).unwrap();
+    let header = header.encode();
+    let initial = Event::new(
+        &desktop,
+        event.conversation_id,
+        1,
+        vec![],
+        1,
+        90,
+        EventKind::Message,
+        [&(header.len() as u16).to_be_bytes()[..], &header, &body].concat(),
+    );
+    replies.push(hex::encode(bincode::serialize(&initial).unwrap()));
     writeln!(
         child.stdin.take().unwrap(),
         "{}",
         serde_json::to_string(&replies).unwrap()
     )
     .unwrap();
+    line.clear();
+    output.read_line(&mut line).unwrap();
+    let answer: serde_json::Value = serde_json::from_str(&line).unwrap();
+    let desktop_initiates = desktop.public().user_id() < phone.user_id();
+    assert_eq!(answer["changedDirection"], desktop_initiates);
+    let bytes = hex::decode(answer["event"].as_str().unwrap()).unwrap();
+    let replacement: Event = bincode::deserialize(&bytes).unwrap();
+    assert!(replacement.verify_signature() && replacement.verify_integrity());
+    let split = 2 + u16::from_be_bytes(replacement.ciphertext[..2].try_into().unwrap()) as usize;
+    let header = Header::decode(&replacement.ciphertext[2..split]).unwrap();
+    let receiver = if desktop_initiates {
+        &mut crossed
+    } else {
+        &mut session
+    };
+    let reopened = receiver
+        .ratchet_decrypt(&header, &replacement.ciphertext[split..])
+        .unwrap();
+    assert_eq!(reopened, plain);
     assert!(child.wait().unwrap().success());
 }

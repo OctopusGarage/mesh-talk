@@ -79,6 +79,13 @@ checks physical reclamation after restart and preserves an unrelated attachment.
 
 ## Validate the data that authorizes a durable cursor
 
+For a crossed first send, verify the peer, conversation, authenticated text
+and account route before replacing an initial session. Commit its cursor,
+pending receipt and replacement outbox entries in one transaction. Exercise
+damaged ciphertext and an established session in
+`browser_and_native_exchange_authenticated_dm_bytes`, then interrupt the first
+replacement deposit and reload both directions in the phone-pair fixture.
+
 A native receipt checkpoint accepts the complete bounded ledger before publishing
 its cursor. Perform validation and staging off the runtime executor. Recheck
 session, cursor range and commit authority at publication. Exercise a valid

@@ -1,6 +1,6 @@
 // Native MTDE1 direct messages use bincode fixint framing.
-import { utf8, join, unhex, hex } from "./wire.js";
-import { openRatchet, sealRatchet } from "./ratchet.js";
+import { utf8, join, unhex, hex, fingerprint } from "./wire.js";
+import { openRatchet, sealRatchet, startRatchet } from "./ratchet.js";
 
 import { u64, signEvent, verifyEvent } from "./envelope.js";
 export { u64 };
@@ -15,6 +15,7 @@ export async function prepareText(
   senderAccount,
   text,
   chain,
+  retry,
 ) {
   if (
     !/^[a-f0-9]{32}$/.test(senderAccount) ||
@@ -24,7 +25,9 @@ export async function prepareText(
   const content = utf8(text);
   if (!content.length || content.length > 8192)
     throw Error("Message must contain 1–8192 UTF-8 bytes");
-  const id = crypto.getRandomValues(new Uint8Array(32));
+  const id = retry
+    ? unhex(retry.logicalId, 32)
+    : crypto.getRandomValues(new Uint8Array(32));
   const body = join(utf8("MTB1"), vec(content), Uint8Array.of(0));
   const envelope = join(
     utf8("MTDE1"),
@@ -46,7 +49,7 @@ export async function prepareText(
     conv,
     sealed.wire,
     chain,
-    Date.now(),
+    retry?.clock ?? Date.now(),
   );
   return { ...event, state: sealed.state, logicalId: hex(id) };
 }
@@ -161,7 +164,45 @@ export async function readReply(wire, device, peer, account, state, sequence) {
   // independently. They have no text projection or message delivery receipt.
   if ([1, 2, 3, 4, 7, 8].includes(kind)) return null;
   if (kind !== 0) throw Error("Unsupported private conversation event");
-  const opened = await openRatchet(state, ciphertext);
+  let opened,
+    changedDirection = false;
+  try {
+    opened = await openRatchet(state, ciphertext);
+  } catch (error) {
+    // Both endpoints may have initiated before the office delivered either
+    // message. Only try bootstrap for a signed initial chain, never after
+    // successful reception. An invalid tag on both paths commits nothing.
+    if (
+      error.name !== "OperationError" ||
+      state.incoming ||
+      state.received ||
+      !state.sent ||
+      state.remote !== hex(peer.public.x25519_pub) ||
+      ciphertext.length < 58 ||
+      new DataView(ciphertext.buffer, ciphertext.byteOffset).getUint32(
+        34,
+        true,
+      ) !== 0
+    )
+      throw error;
+    const fresh = await startRatchet(
+      device.exchange,
+      Uint8Array.from(peer.public.x25519_pub),
+      false,
+    );
+    opened = await openRatchet(fresh, ciphertext);
+    const own = new Uint8Array(
+      await crypto.subtle.exportKey("raw", device.signing.publicKey),
+    );
+    // Match native dm_ratchet. The lower ID keeps its sending chain.
+    // Its detached read still lets it acknowledge the crossed text.
+    changedDirection =
+      (await fingerprint(
+        "mesh-talk-id-v1",
+        Uint8Array.from(peer.public.ed25519_pub),
+      )) < (await fingerprint("mesh-talk-id-v1", own));
+    if (!changedDirection) opened.state = state;
+  }
   const env = reader(opened.plaintext);
   if (
     decodeText(env.take(5)) !== "MTDE1" ||
@@ -174,6 +215,7 @@ export async function readReply(wire, device, peer, account, state, sequence) {
   env.finish();
   return {
     state: opened.state,
+    changedDirection,
     text: replyText(body),
     logicalId,
     eventId: hex(id),
