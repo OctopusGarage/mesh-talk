@@ -1609,13 +1609,20 @@ impl Node {
                 .map_err(delivery_log_error)?;
         }
         store.check_capacity(1, event.ciphertext.len() as u64)?;
-        let decrypted = self
-            .dm_ratchet
-            .lock()
-            .expect("ratchet lock not poisoned")
-            .prepare_decrypt(&self.identity, &peer, &event.ciphertext);
-        let Ok((plain, prepared)) = decrypted else {
-            return Ok(None);
+        let (plain, prepared, crossed) = {
+            let ratchet = self.dm_ratchet.lock().expect("ratchet lock not poisoned");
+            match ratchet.prepare_decrypt(&self.identity, &peer, &event.ciphertext) {
+                Ok((plain, prepared)) => (plain, prepared, false),
+                Err(_) if sibling => {
+                    let Ok((plain, prepared)) =
+                        ratchet.prepare_crossed_copy(&self.identity, &peer, &event.ciphertext)
+                    else {
+                        return Ok(None);
+                    };
+                    (plain, prepared, true)
+                }
+                Err(_) => return Ok(None),
+            }
         };
         if plain.len() > 256 * 1024 {
             return Ok(None);
@@ -1635,6 +1642,13 @@ impl Node {
                         .bytes()
                         .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
             };
+            if crossed
+                && (env.route.sender_account != account
+                    || env.route.recipient_account == account
+                    || !env.body.starts_with(b"MTB1"))
+            {
+                return Ok(None);
+            }
             if !valid_account(&env.route.sender_account)
                 || !valid_account(&env.route.recipient_account)
                 || sender_account.as_deref() != Some(env.route.sender_account.as_str())
@@ -1650,6 +1664,9 @@ impl Node {
                 env.route.sender_account,
             )
         } else {
+            if crossed {
+                return Ok(None);
+            }
             (event.conversation_id, peer.user_id())
         };
         let received = ReceivedEntry {

@@ -571,6 +571,10 @@ encrypt and sign a separate event for the paired computer. Reuse its logical
 ID and clock across native import and direct repair. Checkpoint the pending
 envelope and advanced ratchet together before upload. Replay the same bytes
 after a lost response. Never treat this deposit as contact delivery.
+Keep a crossed phone sent-copy receive chain separate when the desktop
+already owns the sending direction. On participant startup, retry one indexed
+pending page per certified sibling with history enabled, since the office
+cursor can advance before local decryption succeeds.
 
 After verified recipient delivery, a paired phone can backfill its own retained
 outgoing office texts through the sealed account command. The desktop derives

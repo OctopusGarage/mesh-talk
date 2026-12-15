@@ -7543,3 +7543,61 @@ async fn personal_pull_verifies_both_transports_and_refuses_recalled_cards() {
     }
     server.abort();
 }
+
+#[tokio::test]
+async fn account_sync_crossed_phone_copy_replays_once_on_worker_start() {
+    use crate::eventlog::event::{Event, EventKind};
+    use crate::node::{
+        conversation::dm_conversation_id, dm_envelope::DmEnvelope, message::MessageBody,
+    };
+    let (_dir, a, b) = sibling_nodes();
+    let (pc, phone) = if a.user_id() < b.user_id() {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    let contact = "d".repeat(32);
+    let conv = dm_conversation_id(&pc.identity.public(), &phone.identity.public());
+    pc.dm_ratchet
+        .lock()
+        .unwrap()
+        .encrypt(&pc.identity, &phone.identity.public(), b"prior")
+        .unwrap();
+    let body = DmEnvelope::new(
+        pc.account_id(),
+        contact.clone(),
+        [7; 32],
+        MessageBody::new(b"sent on phone".to_vec(), None).encode(),
+    )
+    .encode();
+    let wire = phone
+        .dm_ratchet
+        .lock()
+        .unwrap()
+        .encrypt(&phone.identity, &pc.identity.public(), &body)
+        .unwrap();
+    let event = Event::new(
+        &phone.identity,
+        conv,
+        1,
+        vec![],
+        1,
+        100,
+        EventKind::Message,
+        wire,
+    );
+    pc.log.lock().unwrap().append_durable(event).unwrap();
+    drop(phone);
+    let worker = tokio::spawn(pc.clone().run_account_history_loop());
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while pc.account_history(&contact, 10).unwrap().is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("reopen retained copy without a new network event");
+    worker.abort();
+    let _ = worker.await;
+    pc.emit_new_messages(conv);
+    assert_eq!(pc.account_history(&contact, 10).unwrap().len(), 1);
+}

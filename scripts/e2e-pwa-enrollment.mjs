@@ -1477,6 +1477,17 @@ try {
     const { verifyOffice } =
       await import("./validation/pwa-office-fixture.mjs");
     const httpOnly = process.env.PWA_TEST_GATEWAY_OUTAGE === "http-only";
+    if (process.env.PWA_TEST_NATIVE_OFFICE === "1") {
+      // A desktop with prior account fanout may already have initiated a
+      // sending ratchet toward the phone before it publishes its first copy.
+      const contact = await page.evaluate(async () => {
+        const { localPreference } = await import("./outbox.js");
+        return (await localPreference("last-recipient")).account;
+      });
+      assert.match(contact, /^[0-9a-f]{32}$/);
+      child.stdin.write("/account-msg " + contact + " Desktop before office\n");
+      await readMatch(peerLines, /(Desktop before office)/);
+    }
     if (httpOnly && process.env.PWA_TEST_NATIVE_OFFICE === "1") {
       // Model an upgrade with an old untagged phone event retried via the
       // desktop and its successor already signed against that missing parent.

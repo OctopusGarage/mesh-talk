@@ -4555,7 +4555,11 @@ impl DeliveryStore {
             return Err(invalid("invalid legacy delivery binding"));
         }
         for (prepared, destination) in ratchets.iter().zip(&message.destinations) {
-            validate_prepared(prepared, &destination.device, self.limits.payload_bytes)?;
+            validate_prepared(
+                prepared,
+                &destination.device.user_id(),
+                self.limits.payload_bytes,
+            )?;
         }
         Ok(())
     }
@@ -4581,7 +4585,19 @@ impl DeliveryStore {
         {
             return Err(invalid("invalid incoming transaction"));
         }
-        validate_prepared(ratchet, sender, self.limits.payload_bytes)?;
+        let key = if ratchet.peer == super::dm_ratchet::sent_copy_key(sender) {
+            let env = DmEnvelope::decode(&received.plaintext)
+                .ok_or_else(|| invalid("missing sent copy envelope"))?;
+            if env.route.sender_account == env.route.recipient_account
+                || !env.body.starts_with(b"MTB1")
+            {
+                return Err(invalid("invalid sent copy"));
+            }
+            super::dm_ratchet::sent_copy_key(sender)
+        } else {
+            sender.user_id()
+        };
+        validate_prepared(ratchet, &key, self.limits.payload_bytes)?;
         let logical_id = match DmEnvelope::decode(&received.plaintext) {
             Some(envelope) => {
                 if received.from != envelope.route.sender_account
@@ -4669,10 +4685,10 @@ fn valid_account(account: &str) -> bool {
 
 fn validate_prepared(
     prepared: &PreparedRatchet,
-    device: &PublicIdentity,
+    expected_key: &str,
     max_bytes: usize,
 ) -> Result<(), LogError> {
-    if prepared.peer != device.user_id()
+    if prepared.peer != expected_key
         || prepared.state.len() > max_bytes
         || crate::ratchet::RatchetState::deserialize(&prepared.state).is_none()
     {

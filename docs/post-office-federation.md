@@ -539,6 +539,15 @@ The next submission to that office reuses it if the reply was lost.
 A missing grant or unavailable bridge leaves direct history repair in place.
 No additional idle phone polling is required. The native office and computer
 use normal incremental mailbox retrieval, history policy and deduplication.
+
+When the computer has already initiated a sending chain to the phone,
+the phone can independently initiate its first sent copy. If the normal
+simultaneous-init rule refuses that direction, a certified sibling's account
+text copy may open one receive chain in the existing encrypted ratchet store.
+The computer journals it with the incoming message and preserves its outbound
+session. An established receive chain cannot be bootstrapped again. This adds
+no periodic work, mailbox request or wire format change.
+
 An office receipt never proves desktop import or recipient delivery.
 
 ### Verify a development office with disposable devices

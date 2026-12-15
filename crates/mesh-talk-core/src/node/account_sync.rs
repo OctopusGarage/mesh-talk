@@ -2880,6 +2880,21 @@ impl Node {
     }
 
     pub(in crate::node) async fn run_account_history_loop(self: Arc<Self>) {
+        // A prior version may have durably received the wrapper and advanced
+        // the office cursor before decrypting a crossed phone copy. Retry one
+        // indexed pending page per certified sibling on participant startup.
+        if self.device_sync_policy().history {
+            let own = self.identity.public();
+            for device in self.linked_devices() {
+                if device.public != own {
+                    self.emit_new_messages(super::conversation::dm_conversation_id(
+                        &own,
+                        &device.public,
+                    ));
+                    tokio::task::yield_now().await;
+                }
+            }
+        }
         let mut tick = tokio::time::interval(RECONCILE_INTERVAL);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         self.run_account_history_loop_with_tick(Some(tick)).await;
