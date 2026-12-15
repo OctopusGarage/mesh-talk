@@ -518,6 +518,16 @@ including a durable prefix before an error. Ordinary sibling pulls and duplicate
 phone copies never echo a wake. Neither
 a mailbox receipt nor a contact's plaintext is proof of our own sent history.
 
+## Activate a new public route without exporting LAN history
+
+For a limited rollout, bind the bridge cursor to a specific phone as well
+as the mailbox, account and both office identities. Wait for the existing
+LAN lease verifier to accept that phone through the remote office. Advance
+over the retained LAN prefix without depositing it. Commit the activation
+before starting local watches and remote-to-local delivery. Reuse normal
+custody and retry handling thereafter. Existing deployments without a
+phone gate retain their original cursor format and backlog policy.
+
 ## Resume saved phone deliveries in the foreground
 
 Use the existing conversation timer for both reading and reconnecting.

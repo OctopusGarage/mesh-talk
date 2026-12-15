@@ -561,6 +561,18 @@ configuration, with paths relative to the configuration file:
 }
 ```
 
+For a new route that must exclude existing LAN mail, set `"presence": true`
+and `"startOnPhone": "<approved phone Ed25519 public key in hex>"`. Use a
+fresh cursor file, grant that phone and the bridge only the intended mailbox,
+and leave delegated admission disabled. The bridge waits for the LAN office
+to verify a live signed lease from that phone through the public office.
+It then advances past pre-existing local envelopes without exporting them,
+in batches of up to 32. A durable checkpoint enables both directions for
+subsequent mail, including after restarts. This is a one-time activation.
+Switching away on the phone stops presence renewal but leaves the bridge
+active. Stop the bridge and revoke its grants to end forwarding.
+Without this option the operator requests the entire retained backlog.
+
 Run one `node office-cli.mjs watch /path/to/bridge.json` process per
 configured mailbox. Use a dedicated bridge key. Both offices must support
 notifications. The public office accepts a single-use signed bridge proof

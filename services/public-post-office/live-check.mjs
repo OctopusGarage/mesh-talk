@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
+import { ConnectionProblem } from "../../site/pwa/connection.js";
 import { listen } from "./office-cli.mjs";
 import { checkOffice, mailRequest } from "../../site/pwa/office.js";
 import {
@@ -17,12 +18,29 @@ import {
 } from "../../site/pwa/mailbox.js";
 import { hex, unhex } from "../../site/pwa/wire.js";
 
+// Repeat only a lost transport observation. A readable HTTP error, bad
+// signature or unexpected successful read must still fail the assertion.
+async function observe(read) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await read();
+    } catch (error) {
+      if (
+        !(error instanceof ConnectionProblem) ||
+        error.status !== 0 ||
+        attempt >= 2
+      )
+        throw error;
+      await delay(500 * 2 ** attempt);
+    }
+  }
+}
 export async function prepareLive(url, file) {
   const config = JSON.parse(await readFile(file, "utf8"));
   const office = { url, key: config.office };
   const account = config.account.pub;
   unhex(account, 32);
-  await checkOffice(office);
+  await observe(() => checkOffice(office));
   const raw = async (pair) =>
     new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey));
   async function endpoint() {
@@ -49,8 +67,11 @@ export async function prepareLive(url, file) {
   ]);
   const mailbox = hex(a.id);
   assert.equal(mailbox, hex(b.id));
-  const request = (device, action, value) =>
-    mailRequest(office, device, account, mailbox, action, value);
+  const request = (device, action, value) => {
+    const submit = () =>
+      mailRequest(office, device, account, mailbox, action, value);
+    return action === "read" ? observe(submit) : submit();
+  };
   const denied = (error) => error.status === 403;
   async function admin(action, peer) {
     const device = hex(peer.public.ed25519_pub);

@@ -33,6 +33,7 @@ async function checkRepliesUntil(page, matches, advance) {
 }
 
 export async function verifyNativeOffice({
+  endpoint,
   page,
   origin,
   tls,
@@ -229,7 +230,37 @@ export async function verifyNativeOffice({
       JSON.parse(await readFile(join(dir, "cursor.json"), "utf8")).inbound > 0,
     );
     await renew();
+    // The first inbound transfer now exists on the LAN. A newly opted-in
+    // bridge must start beyond that history and pin the approved phone.
+    const existing = JSON.parse(await readFile(configFile, "utf8"));
+    const beforeActivation = endpoint.deposits;
+    const fresh = { ...existing, cursorFile: "fresh.json" };
+    await writeFile(
+      configFile,
+      JSON.stringify({ ...fresh, startOnPhone: "00".repeat(32) }),
+    );
+    await bridge();
+    await assert.rejects(readFile(join(dir, "fresh.json")), { code: "ENOENT" });
+    await writeFile(
+      configFile,
+      JSON.stringify({ ...fresh, startOnPhone: grant.device }),
+    );
+    await renew();
     const second = await bridge();
+    const activated = JSON.parse(
+      await readFile(join(dir, "fresh.json"), "utf8"),
+    );
+    assert.equal(
+      endpoint.deposits,
+      beforeActivation,
+      "No retained LAN envelope left the office",
+    );
+    assert.equal(activated.active, true);
+    assert.ok(activated.outbound > 0 && activated.inbound > 0);
+    console.log(
+      "Passed phone-specific activation and exclusion of earlier LAN mail.",
+    );
+    await writeFile(configFile, JSON.stringify(existing));
     assert.doesNotMatch(second.stderr, /Presence refresh unavailable/);
     console.log(
       "Passed mail transfer during directory outage and presence recovery.",

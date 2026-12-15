@@ -63,7 +63,14 @@ export async function bridgeSettings(path) {
 async function bridge(path, watch) {
   const { config, device, statePath } = await bridgeSettings(path);
   const { account, mailbox, local, remote } = config;
-  const scope = JSON.stringify([account, mailbox, local.key, remote.key]);
+  const sources = [account, mailbox, local.key, remote.key];
+  const gated = Object.hasOwn(config, "startOnPhone");
+  if (gated) {
+    if (!/^[a-f0-9]{64}$/.test(config.startOnPhone) || config.presence !== true)
+      throw Error("Expected one phone signing key and presence forwarding");
+    sources.push(config.startOnPhone);
+  }
+  const scope = JSON.stringify(sources);
   let state = { scope, outbound: 0, inbound: 0 };
   try {
     state = await json(statePath);
@@ -77,7 +84,67 @@ async function bridge(path, watch) {
     )
   )
     throw Error("Cursor belongs to another mailbox or office");
+  async function commit(next) {
+    const temp = statePath + "." + randomUUID();
+    try {
+      await write(temp, next);
+      await rename(temp, statePath);
+      state = next;
+    } catch (error) {
+      if (error.code !== "EEXIST") await unlink(temp).catch(() => {});
+      throw error;
+    }
+  }
+  async function forwardPresence() {
+    const { packet } = await mailRequest(
+      remote,
+      device,
+      account,
+      mailbox,
+      "presence-bridge",
+      "{}",
+    );
+    if (packet) {
+      if (
+        gated &&
+        JSON.parse(JSON.parse(packet).lease).device !== config.startOnPhone
+      )
+        return false;
+      const result = await mailRequest(
+        local,
+        device,
+        account,
+        mailbox,
+        "presence",
+        packet,
+      );
+      await mailRequest(
+        remote,
+        device,
+        account,
+        mailbox,
+        "presence-bridge",
+        JSON.stringify({ lease: packet, result }),
+      );
+      return true;
+    }
+    return false;
+  }
+  // A fresh private bridge may only start after the LAN office verifies
+  // a current lease from the configured phone. Never export old LAN mail.
+  const activated = Promise.withResolvers();
+  if (!gated || state.active === true) activated.resolve();
   async function round() {
+    const starting = gated && state.active !== true;
+    if (starting) {
+      try {
+        if (!(await forwardPresence())) return false;
+      } catch (error) {
+        // A stale lease is not a bridge revocation. A new lease will wake us.
+        if (error.status === 403) return false;
+        throw error;
+      }
+    }
     let full = false;
     for (const [direction, source, target] of [
       ["outbound", local, remote],
@@ -92,7 +159,13 @@ async function bridge(path, watch) {
           "read",
           state[direction],
         );
-        if (!items.length) break;
+        if (!items.length) {
+          if (starting && direction === "outbound") {
+            await commit({ ...state, active: true });
+            activated.resolve();
+          }
+          break;
+        }
         const item = items[0];
         if (
           typeof item.event !== "string" ||
@@ -107,48 +180,20 @@ async function bridge(path, watch) {
           !(await verifyEnvelope(wire, mailbox))
         )
           throw Error("Invalid opaque envelope");
+        if (starting && direction === "outbound") {
+          await commit({ ...state, outbound: item.cursor });
+          if (n === 31) return true;
+          continue;
+        }
         await mailRequest(target, device, account, mailbox, "deposit", wire);
         const next = { ...state, [direction]: item.cursor };
-        const temp = statePath + "." + randomUUID();
-        try {
-          await write(temp, next);
-          await rename(temp, statePath);
-          state = next;
-        } catch (error) {
-          if (error.code !== "EEXIST") await unlink(temp).catch(() => {});
-          throw error;
-        }
+        await commit(next);
         if (n === 31) full = true;
       }
     }
-    if (config.presence === true) {
+    if (config.presence === true && !starting) {
       try {
-        const { packet } = await mailRequest(
-          remote,
-          device,
-          account,
-          mailbox,
-          "presence-bridge",
-          "{}",
-        );
-        if (packet) {
-          const result = await mailRequest(
-            local,
-            device,
-            account,
-            mailbox,
-            "presence",
-            packet,
-          );
-          await mailRequest(
-            remote,
-            device,
-            account,
-            mailbox,
-            "presence-bridge",
-            JSON.stringify({ lease: packet, result }),
-          );
-        }
+        await forwardPresence();
       } catch {
         // The next lease can renew presence. Never report the
         // committed mailbox cursors as a failed transfer or log a lease.
@@ -221,7 +266,7 @@ async function bridge(path, watch) {
     }
   }
   await Promise.all([
-    reconnect(localChanges),
+    activated.promise.then(() => reconnect(localChanges)),
     reconnect((ready) =>
       listen(remote, device, account, mailbox, changed, ready),
     ),

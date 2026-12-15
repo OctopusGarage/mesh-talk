@@ -38,7 +38,7 @@ export async function officeModules() {
 }
 
 export async function prepareOffice(tls, listen) {
-  const endpoint = { requests: 0 };
+  const endpoint = { requests: 0, deposits: 0 };
   const keys = await crypto.subtle.generateKey("Ed25519", true, [
     "sign",
     "verify",
@@ -51,6 +51,8 @@ export async function prepareOffice(tls, listen) {
     createServer(tls, async (req, res) => {
       try {
         endpoint.requests++;
+        if (req.method === "POST" && req.url === "/v1/deposit")
+          endpoint.deposits++;
         const chunks = [];
         for await (const chunk of req) chunks.push(chunk);
         const body = Buffer.concat(chunks);
