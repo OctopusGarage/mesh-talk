@@ -155,7 +155,85 @@ pub async fn owner_direct_file(
 
 #[cfg(test)]
 mod tests {
-    use super::DirectAction;
+    use super::{AppState, CommandError, DirectAction, NodeState, owner_direct_file};
+    use serde_json::json;
+    use tauri::Manager;
+
+    #[tokio::test]
+    async fn unavailable_targets_leave_no_transfer_or_personal_request() {
+        let (root, app) = crate::chat_commands::files::tests::file_command_app();
+        let runtime = mesh_talk_core::node::NodeRuntime::start(
+            root.path(),
+            "alice",
+            "Alice",
+            "pw",
+            0,
+            |_| {},
+            |_| {},
+            |_| {},
+            |_| {},
+            |_| {},
+        )
+        .await
+        .unwrap();
+        let node = app.state::<NodeState>();
+        *node.0.write().await = Some(runtime);
+        let call = |action| {
+            owner_direct_file(
+                "alice".into(),
+                serde_json::from_value(action).unwrap(),
+                app.state(),
+                app.state(),
+            )
+        };
+        assert!(matches!(
+            owner_direct_file("bob".into(), DirectAction::List, app.state(), app.state()).await,
+            Err(CommandError::Authorization(_))
+        ));
+        assert_eq!(
+            call(json!({"kind":"devices","account":"bob"}))
+                .await
+                .unwrap(),
+            json!([])
+        );
+
+        let file = "11".repeat(32);
+        let id = "00000000-0000-0000-0000-000000000001";
+        let source = root.path().join("source.txt");
+        let destination = root.path().join("saved.txt");
+        std::fs::write(&source, b"local only").unwrap();
+        for action in [
+            json!({"kind":"send","account":"bob","device":"offline","path":source}),
+            json!({"kind":"label","account":"bob","device":"offline","file":file}),
+            json!({"kind":"queue","file":file,"wanted":true}),
+            json!({"kind":"download","file":file}),
+            json!({"kind":"answer","id":id,"path":destination}),
+            json!({"kind":"cancel","id":id}),
+        ] {
+            let kind = action["kind"].clone();
+            let result = call(action).await;
+            assert!(
+                matches!(&result, Err(CommandError::InvalidInput(reason)) if reason == "direct transfer unavailable"),
+                "{kind} returned {result:?}"
+            );
+        }
+        assert!(!destination.exists());
+        assert_eq!(
+            call(json!({"kind":"queue","file":file})).await.unwrap(),
+            json!(false)
+        );
+        assert_eq!(call(json!({"kind":"list"})).await.unwrap(), json!([]));
+
+        app.manage(app.state::<AppState>().app_lock().clone());
+        crate::app_lock::lock_app(app.state(), app.state()).unwrap();
+        assert!(matches!(
+            call(json!({"kind":"list"})).await,
+            Err(CommandError::Authorization(_))
+        ));
+        let runtime = node.0.write().await.take().unwrap();
+        runtime.stop().await;
+    }
+
     #[test]
     fn direct_send_accepts_only_known_protection_values() {
         for (value, expected) in [
