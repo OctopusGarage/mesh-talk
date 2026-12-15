@@ -1477,6 +1477,7 @@
     {
       "id": "frontend-text-submission",
       "paths": [
+        "frontend/e2e/ui-visual-regression.spec.ts-snapshots/failed-send-dark-1280x800.png",
         "frontend/src/features/chat/ConversationView.tsx",
         "frontend/e2e/automatic-delivery.spec.ts"
       ],
@@ -3753,6 +3754,7 @@
     {
       "id": "frontend-visual",
       "paths": [
+        "frontend/e2e/ui-visual-regression.spec.ts-snapshots/failed-send-dark-1280x800.png",
         "frontend/src/App.tsx",
         "frontend/src/index.css",
         "frontend/src/components/",
