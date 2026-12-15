@@ -198,6 +198,21 @@ async function verifyApplication(page, origin, grant, keys, tls, listen) {
 export async function verifyOffice(page, origin, tls, listen, native) {
   await page.locator("#compose:visible").waitFor();
   await page.locator("#settings").click();
+  const access = page.locator("#sync-access");
+  const bounds = await access.boundingBox();
+  assert.ok(
+    bounds &&
+      bounds.y >= 0 &&
+      bounds.y + bounds.height <= page.viewportSize().height,
+  );
+  await access.click();
+  await page.locator("#copy-grant").waitFor();
+  assert.ok(await page.locator("#office-url").isHidden());
+  const shortcutGrant = JSON.parse(
+    await page.locator("#grant-data").inputValue(),
+  );
+  await access.click();
+  assert.equal(await page.locator("#grant-data").inputValue(), "");
   await page.locator("#office-settings > summary").click();
   await capturePhone(page, "suggested");
   assert.ok(await page.locator("#deposit").isHidden());
@@ -219,6 +234,7 @@ export async function verifyOffice(page, origin, tls, listen, native) {
   const historyAccess = JSON.parse(
     await page.locator("#grant-data").inputValue(),
   );
+  assert.deepEqual(shortcutGrant, historyAccess);
   assert.deepEqual({ ...historyAccess, mailbox: grant.mailbox }, grant);
   await page.locator("#history-grant").click();
   assert.equal(await page.locator("#grant-data").inputValue(), "");

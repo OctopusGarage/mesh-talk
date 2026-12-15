@@ -344,8 +344,7 @@ After an interruption, reopen the same app and chat. Keep the existing pairing
 and avoid sending the same text again.
 
 An office can hold a separate encrypted copy of new outgoing texts for your
-paired computer. In **Post-office access → Add an office manually**, choose
-**Show computer sync grant**. Only share it with your trusted office operator.
+paired computer. In the chat, tap **… → Computer sync access → Copy grant**. Only share it with your trusted office operator.
 They must authorize this mailbox separately and connect it to the computer’s
 native office. Once both copies are stored, the computer can catch up even
 while the phone is offline. Keep history sync enabled on that computer.

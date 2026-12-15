@@ -221,6 +221,7 @@ function show(next) {
       recipient.device
     : "";
   $("relink").hidden = !linked || next === "link";
+  $("sync-access").hidden = !chatting;
   $("office-settings").hidden = !chatting;
   if (!chatting) $("office-settings").open = false;
   $("recipient-status").textContent = "";
@@ -1692,6 +1693,9 @@ document
 let grantRequest = 0;
 function hideGrant() {
   grantRequest++;
+  $("grant-panel").hidden = true;
+  $("sync-access").setAttribute("aria-expanded", "false");
+  $("grant-result").textContent = "";
   $("history-grant").textContent = t(
     "Show computer sync grant",
     "查看电脑同步邮箱授权信息",
@@ -1713,19 +1717,46 @@ for (const id of ["manual-office", "office-settings", "device-settings"]) {
     else if (id !== "device-settings") hideGrant();
   };
 }
-for (const action of ["grant-info", "history-grant", "deposit", "pull-mail"]) {
+$("copy-grant").onclick = async () => {
+  const field = $("grant-data");
+  const request = grantRequest;
+  if (!dialog.open || !field.value || $("grant-panel").hidden) return;
+  try {
+    await navigator.clipboard.writeText(field.value);
+    if (request === grantRequest)
+      $("grant-result").textContent = t("Copied", "已复制");
+  } catch {
+    if (request !== grantRequest || !dialog.open) return;
+    field.focus();
+    field.select();
+    $("grant-result").textContent = t(
+      "Choose Copy from the selection menu.",
+      "请在选中菜单中点「复制」。",
+    );
+  }
+};
+for (const action of [
+  "sync-access",
+  "grant-info",
+  "history-grant",
+  "deposit",
+  "pull-mail",
+]) {
   document.getElementById(action).addEventListener("click", async (event) => {
     const button = event.currentTarget;
+    const shortcut = action === "sync-access";
+    const grant =
+      shortcut || action === "grant-info" || action === "history-grant";
     button.disabled = true;
     try {
-      if (action === "grant-info" || action === "history-grant") {
+      if (grant) {
         if (!recipient) throw Error("Choose a verified recipient first");
         const same =
           !$("grant-data").hidden && $("grant-data").dataset.action === action;
         hideGrant();
         if (same) return;
         const request = grantRequest;
-        const history = action === "history-grant";
+        const history = shortcut || action === "history-grant";
         const target = recipient;
         const binding = await savedBinding();
         const box = await federatedMailbox(
@@ -1736,9 +1767,12 @@ for (const action of ["grant-info", "history-grant", "deposit", "pull-mail"]) {
           request !== grantRequest ||
           target !== recipient ||
           !dialog.open ||
-          !$("manual-office").open
+          (!shortcut &&
+            (!$("manual-office").open || !$("office-settings").open))
         )
           return;
+        button.after($("grant-panel"));
+        $("grant-panel").hidden = false;
         $("grant-data").dataset.action = action;
         $("grant-help").textContent = history
           ? t(
@@ -1759,6 +1793,11 @@ for (const action of ["grant-info", "history-grant", "deposit", "pull-mail"]) {
         });
         field.hidden = false;
         $("grant-help").hidden = false;
+        if (shortcut) {
+          button.setAttribute("aria-expanded", "true");
+          dialog.scrollTop = 0;
+          return;
+        }
         button.textContent = history
           ? t("Hide computer sync grant", "隐藏电脑同步邮箱授权信息")
           : t("Hide mailbox grant details", "隐藏邮箱授权信息");
@@ -1796,10 +1835,14 @@ for (const action of ["grant-info", "history-grant", "deposit", "pull-mail"]) {
         }
       }
     } catch (error) {
-      officeStatus.textContent = describe(error, true);
+      if (shortcut) {
+        if (dialog.open) {
+          $("history-sync").hidden = false;
+          $("history-sync").textContent = describe(error, true);
+        }
+      } else officeStatus.textContent = describe(error, true);
     } finally {
-      if (action !== "grant-info" && action !== "history-grant")
-        revealOfficeStatus();
+      if (!grant) revealOfficeStatus();
       button.disabled = false;
     }
   });

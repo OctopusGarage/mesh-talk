@@ -393,6 +393,16 @@
           <svg><path d="M6 6l12 12M6 18 18 6" /></svg>
         </button>
       </div>
+      <button
+        id="sync-access"
+        type="button"
+        data-zh="电脑同步授权"
+        aria-expanded="false"
+        aria-controls="grant-panel"
+        hidden
+      >
+        Computer sync access
+      </button>
       <p id="history-sync" role="status" hidden></p>
       <section id="nodes" hidden>
         <h2 data-zh="转发节点">Forwarding nodes</h2>
@@ -514,19 +524,25 @@
           >
             Show computer sync grant
           </button>
-          <small
-            id="grant-help"
-            hidden
-            data-zh="此授权信息标识你的设备和本次聊天。仅分享给你信任的邮局管理员。"
-            >This identifies your device and chat. Share only with a trusted
-            office administrator.</small
-          >
-          <textarea
-            id="grant-data"
-            readonly
-            hidden
-            aria-label="Mailbox grant details"
-          ></textarea>
+          <div id="grant-panel" hidden>
+            <small
+              id="grant-help"
+              hidden
+              data-zh="此授权信息标识你的设备和本次聊天。仅分享给你信任的邮局管理员。"
+              >This identifies your device and chat. Share only with a trusted
+              office administrator.</small
+            >
+            <textarea
+              id="grant-data"
+              readonly
+              hidden
+              aria-label="Mailbox grant details"
+            ></textarea>
+            <button id="copy-grant" type="button" data-zh="复制授权信息">
+              Copy grant
+            </button>
+            <small role="status" id="grant-result"></small>
+          </div>
         </details>
         <p role="status" id="office-status"></p>
         <aside class="connection-guide" hidden id="office-guide"></aside>
