@@ -3072,6 +3072,24 @@ pub(in crate::node) mod tests {
                     };
                     milestones.lock().unwrap().history_completed_ms =
                         Some(admission_started.elapsed().as_millis());
+                    // A concurrent append can invalidate the projection even
+                    // after both roles are ready. Stay inside the same deadline.
+                    for node in [&reference, &executor] {
+                        let listed = loop {
+                            match node.listed_account_group_access(group) {
+                                Ok(listed) => break listed,
+                                Err(NodeError::Log(crate::eventlog::LogError::StaleCursor)) => {
+                                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                                }
+                                Err(error) => panic!("chat list observation failed: {error}"),
+                            }
+                        };
+                        assert_eq!(
+                            listed.is_none(),
+                            input == AccountSelfControlInput::Decline,
+                            "only a declined empty invitation disappears from the chat list"
+                        );
+                    }
                     operation_trace
                         .lock()
                         .unwrap()
@@ -3259,13 +3277,6 @@ pub(in crate::node) mod tests {
                     "rejected direct SDK calls must not allocate a public message effect"
                 );
             }
-        }
-        for node in [&reference, &executor] {
-            assert_eq!(
-                node.listed_account_group_access(group).unwrap().is_none(),
-                input == AccountSelfControlInput::Decline,
-                "only a declined empty invitation disappears from the chat list"
-            );
         }
         // The exact accepted effect is already retained above. Complete only
         // this owner's selected metadata before checking its derived authority.

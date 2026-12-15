@@ -3209,7 +3209,11 @@ projection between polls. The existing `ready_history` owner in
 authorization controls remain fatal. Indexed queries on an acquired projection
 can themselves become stale after a concurrent append; propagate those results
 through the same pending-state classifier instead of unwrapping inside a match
-guard. Keep real checkpoint invalidation/reacquisition and automatic/manual
+guard. The [account self-control fixture](../crates/mesh-talk-core/src/node/channels/account_self_control.rs)
+checks chat list visibility on both devices within the same public convergence
+deadline as role and history. A ready list result must immediately match the
+expected visibility, including after an ordinary departure.
+Keep real checkpoint invalidation/reacquisition and automatic/manual
 departure recovery controls alongside the linked-device reconnect and
 classification tests.
 The source's positive message observation uses the same pending-state owner;
