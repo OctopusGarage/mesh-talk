@@ -183,8 +183,9 @@ for (const viewport of VIEWPORTS) {
             : process.platform;
         const needsPlatformReference =
           viewport.width === 760 &&
-          ["light", "dark", "oled"].includes(theme) &&
-          ["linux", "win32"].includes(process.platform);
+          ((["light", "dark", "oled"].includes(theme) &&
+            ["linux", "win32"].includes(process.platform)) ||
+            (theme === "cat-acrylic" && process.platform === "linux"));
         const reference = needsPlatformReference
           ? name.replace(".png", `-${profile}.png`)
           : name;
