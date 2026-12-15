@@ -344,7 +344,7 @@ export function HiddenContactsDialog() {
           {loaded && hidden.length > 0 ? ` (${hidden.length})` : ""}
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-w-lg" data-testid="hidden-contacts-dialog">
+      <DialogContent frame="list" data-testid="hidden-contacts-dialog">
         <DialogHeader>
           <DialogTitle>{t("contactVisibility.title")}</DialogTitle>
           <DialogDescription>
@@ -412,6 +412,9 @@ export function HiddenContactsDialog() {
               <Input
                 data-testid="hidden-contacts-search"
                 className="pl-9"
+                type="search"
+                autoComplete="off"
+                spellCheck={false}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={t("contactVisibility.search")}

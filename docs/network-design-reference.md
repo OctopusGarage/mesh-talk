@@ -1933,8 +1933,10 @@ retains the normal document-change notification and network Wake.
 
 Device hostnames are private account-directory metadata, separate from public
 nicknames, discovery announcements, certificates and ordinary peer profiles.
-The desktop reads its OS hostname at startup and publishes a bounded (255-byte,
-nonblank, control-free UTF-8) source-device document through the existing encrypted
+At startup and after a rename, the desktop publishes the local device label
+(up to 128 UTF-8 bytes), falling back to the operating system type. The
+private directory retains the compatible bounded (255-byte,
+nonblank, control-free UTF-8) source-device document over the existing encrypted
 certified-sibling session. Hostnames persist encrypted for offline display and
 remain independent of optional history and appearance synchronization. Only the
 local device and certified roster entries appear in the device-list projection.

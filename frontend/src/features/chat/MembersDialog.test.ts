@@ -68,6 +68,7 @@ const {
     favorites: {},
     myId: "owner-device",
     myAccountId: "owner-account",
+    renameChannel: vi.fn(async () => ({ kind: "committed" })),
     addMember: vi.fn(async (): Promise<unknown> => ({ kind: "committed" })),
     removeMemberAccount: vi.fn(async (): Promise<unknown> => ({
       kind: "committed",
@@ -1505,6 +1506,111 @@ it("can explicitly declare a default-on replica without switching sharing off fi
     expect(container.textContent).toContain(
       "This device has declared sharing in this group.",
     );
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("keeps member and invitation searches independent", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  for (let i = 0; i < 10; i++) {
+    chatState.members.push({
+      user_id: "joined" + i,
+      account_id: "member" + i,
+      name: "Member " + i,
+      replica_enabled: true,
+    });
+    chatState.peers.push({
+      ...defaultPeers[0],
+      user_id: "new" + i,
+      account_id: "invite" + i,
+      name: "Invite " + i,
+    });
+  }
+  try {
+    await act(async () => root.render(createElement(MembersDialog)));
+    const fields = container.querySelectorAll<HTMLInputElement>(
+      'input[type="search"]',
+    );
+    expect(fields.length).toBe(2);
+    await act(async () =>
+      fields.forEach((input, i) => {
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )!.set!.call(input, i ? "Invite ９" : "Member ３");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      }),
+    );
+    expect(container.textContent).toContain("Member 3");
+    expect(container.textContent).toContain("Invite 9");
+    expect(container.textContent).not.toContain("Member 9");
+    expect(chatState.addMember).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("lets the temporary owner rename, invite and remove without transferring ownership", async () => {
+  chatState.channels = [
+    {
+      channel_id: "channel",
+      name: "Generated",
+      owner: "owner-device",
+      member_count: 2,
+      temporary: {
+        fixed_pair: false,
+        created_at_ms: 1,
+        idle_ms: null,
+        hard_deadline_ms: null,
+        expires_at_ms: Date.now() + 60000,
+      },
+    } as ChannelInfo,
+  ];
+  chatState.members = [
+    ...defaultMembers,
+    { user_id: "other", account_id: "other", name: "Other" },
+  ];
+  channelApi.channelMembers.mockResolvedValueOnce({
+    owner: "owner-device",
+    history_policy: "off",
+    members: chatState.members,
+  });
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(createElement(MembersDialog)));
+    await act(async () => dialog.onOpenChange!(true));
+    const input = host.querySelector<HTMLInputElement>('input[name="title"]')!;
+    expect(input.value).toBe("Generated");
+    for (const title of [" Generated ", "  "]) {
+      input.value = title;
+      await act(async () => {
+        input.form!.dispatchEvent(
+          new Event("submit", { bubbles: true, cancelable: true }),
+        );
+      });
+    }
+    expect(chatState.renameChannel).not.toHaveBeenCalled();
+    input.value = " Updated ";
+    await act(async () => {
+      input.form!.dispatchEvent(
+        new Event("submit", { bubbles: true, cancelable: true }),
+      );
+    });
+    expect(chatState.renameChannel).toHaveBeenCalledWith("channel", "Updated");
+    expect(
+      host.querySelector('[data-testid="member-remove-account-other"]'),
+    ).not.toBeNull();
+    expect(
+      host.querySelector('[data-testid="member-transfer-account-other"]'),
+    ).toBeNull();
+    expect(host.textContent).toContain("Alice");
+    expect(host.textContent).not.toContain("You’re the only member");
+    chatState.members = [...defaultMembers];
+    await act(async () => root.render(createElement(MembersDialog)));
+    expect(host.textContent).toContain("You’re the only member");
   } finally {
     await act(async () => root.unmount());
   }

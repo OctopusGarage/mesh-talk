@@ -1,4 +1,7 @@
+import { isGroupOperationComplete } from "@/store/accountGroupOperations";
+import { PersonalDownload } from "./PersonalTransfer";
 import { visibleRelayNotice } from "./attachmentCustody";
+import { ForwardDialog, ReactionSummaryDialog } from "./chatViews";
 import { MessageStickerActions } from "./PersonalStickerActions";
 import { decodeCodeBlock } from "@/lib/codeBlock";
 import {
@@ -349,6 +352,35 @@ function AttachmentReceipts({
   );
 }
 
+function PendingGroupFileAction({ clientId }: { clientId: string }) {
+  const { t } = useTranslation();
+  const ticket = useChat((state) => {
+    const id = state.intents?.[clientId]?.operationId;
+    return id ? state.groupOperations?.[id] : undefined;
+  });
+  const cancel = useChat((state) => state.cancelGroupOperation);
+  if (
+    !ticket ||
+    ticket.kind !== "file" ||
+    ticket.admissionFailure ||
+    isGroupOperationComplete(ticket.status)
+  )
+    return null;
+  const cancelling =
+    ticket.cancelRequested ||
+    ticket.status?.phase.kind === "cancellation_requested";
+  return (
+    <button
+      type="button"
+      disabled={cancelling}
+      className="min-h-6 px-1 text-xs text-muted-foreground hover:underline disabled:opacity-60"
+      onClick={() => void cancel(ticket.id)}
+    >
+      {t(cancelling ? "groupOperation.cancelling" : "common.cancel")}
+    </button>
+  );
+}
+
 /** A file/media message body: inline media for images/small videos, else a file card with
  * a Save action. Reuses the shared MediaPreview (lazy bytes + revoked blob URLs). */
 function FileBubble({
@@ -385,6 +417,14 @@ function FileBubble({
     savedPath && !file.media ? undefined : file.fileConv || undefined,
   );
   const available = !!savedPath || !!status?.ready;
+  const personalDownload =
+    isPersonal &&
+    !original &&
+    !readOnly &&
+    !metadataPending &&
+    !available &&
+    !failed &&
+    !!file.fileConv;
   const transferMode = file.transferMode ?? status?.transfer_mode;
   const detailsId = useId();
 
@@ -522,6 +562,15 @@ function FileBubble({
           ) : (
             preview
           )}
+          {mine &&
+            !readOnly &&
+            !failed &&
+            (metadataPending ? sendKey : uploadKey) && (
+              <TransferBar
+                variant="media"
+                transferKey={metadataPending ? sendKey : uploadKey}
+              />
+            )}
         </div>
         {receiptProps && <OwnedAttachmentReceipts {...receiptProps} />}
       </>
@@ -610,50 +659,59 @@ function FileBubble({
             </div>
           )}
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            if (original) original();
-            else if (savedPath) void reveal();
-            else if (automatic) retryAutomaticDownload(file.fileConv);
-            else void saveAs();
-          }}
-          disabled={
-            metadataPending ||
-            !file.fileConv ||
-            (!original &&
-              !savedPath &&
-              (!available || saving || (automatic && !autoFailure)))
-          }
-          title={
-            !original && savedPath
-              ? t("files.savedTo", { path: savedPath })
-              : actionLabel
-          }
-          aria-label={
-            original || savedPath
-              ? actionLabel
-              : automatic
-                ? t(autoFailure ? "contactVisibility.retry" : "common.loading")
-                : t("common.save")
-          }
-          data-download-error={autoFailure || undefined}
-          className={cn(
-            "rounded-md p-1 transition-colors disabled:cursor-not-allowed disabled:opacity-40",
-            mine
-              ? "text-foreground/80 hover:bg-foreground/10"
-              : "text-muted-foreground hover:bg-accent hover:text-foreground",
-          )}
-        >
-          {original || savedPath ? (
-            <FolderOpen className="h-4 w-4" />
-          ) : mine && available ? (
-            <Save className="h-4 w-4" />
-          ) : (
-            <Download className="h-4 w-4" />
-          )}
-        </button>
+        {!personalDownload && (
+          <button
+            type="button"
+            onClick={() => {
+              if (original) original();
+              else if (savedPath) void reveal();
+              else if (automatic) retryAutomaticDownload(file.fileConv);
+              else void saveAs();
+            }}
+            disabled={
+              metadataPending ||
+              !file.fileConv ||
+              (!original &&
+                !savedPath &&
+                (!available || saving || (automatic && !autoFailure)))
+            }
+            title={
+              !original && savedPath
+                ? t("files.savedTo", { path: savedPath })
+                : actionLabel
+            }
+            aria-label={
+              original || savedPath
+                ? actionLabel
+                : automatic
+                  ? t(
+                      autoFailure
+                        ? "contactVisibility.retry"
+                        : "common.loading",
+                    )
+                  : t("common.save")
+            }
+            data-download-error={autoFailure || undefined}
+            className={cn(
+              "rounded-md p-1 transition-colors disabled:cursor-not-allowed disabled:opacity-40",
+              mine
+                ? "text-foreground/80 hover:bg-foreground/10"
+                : "text-muted-foreground hover:bg-accent hover:text-foreground",
+            )}
+          >
+            {original || savedPath ? (
+              <FolderOpen className="h-4 w-4" />
+            ) : mine && available ? (
+              <Save className="h-4 w-4" />
+            ) : (
+              <Download className="h-4 w-4" />
+            )}
+          </button>
+        )}
       </div>
+      {personalDownload && (
+        <PersonalDownload key={file.fileConv} file={file.fileConv} />
+      )}
       <div className="relative">
         <div
           className={cn(
@@ -667,14 +725,10 @@ function FileBubble({
             <TransferBar
               variant="compact"
               transferKey={metadataPending ? sendKey : uploadKey}
-              waitingDirection={
-                metadataPending
-                  ? "prepare"
-                  : uploadKey && sendKey
-                    ? "send"
-                    : undefined
+              waitingDirection={uploadKey && sendKey ? "send" : undefined}
+              idleLabel={
+                metadataPending ? t("message.sending") : humanSize(file.size)
               }
-              idleLabel={humanSize(file.size)}
             />
           ) : (
             <div className="font-mono text-[11px] tabular-nums opacity-70">
@@ -1070,6 +1124,9 @@ export function MessageBubble({
     <motion.div
       role="article"
       data-testid="message-bubble"
+      data-outgoing-file={
+        mine && m.file && m.pending && !m.failed ? "pending" : undefined
+      }
       aria-label={ariaLabel}
       initial={motionOK && fresh ? "hidden" : false}
       animate={arrivalAnimation}
@@ -1176,7 +1233,12 @@ export function MessageBubble({
 
           <ContextMenu
             onOpenChange={(open) => {
-              if (open) setMenuNow(Date.now());
+              if (open) {
+                setMenuNow(Date.now());
+                if (onForward && canForward(m)) void ForwardDialog.warm();
+                if (onMoreReactions && reactions.length)
+                  void ReactionSummaryDialog.warm();
+              }
             }}
           >
             <ContextMenuTrigger asChild>
@@ -1551,6 +1613,13 @@ export function MessageBubble({
           showTime={showTime}
         />
 
+        {isChannel &&
+          mine &&
+          !readOnly &&
+          m.pending &&
+          !m.failed &&
+          m.file &&
+          m.clientId && <PendingGroupFileAction clientId={m.clientId} />}
         {m.failed && (
           <span
             className={cn(
@@ -1595,6 +1664,38 @@ function Actions({
 }) {
   const { t } = useTranslation();
   const [focused, setFocused] = useState(false);
+  const anchor = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const point = anchor.current;
+    if (!pickerOpen || !point) return;
+
+    // The middle of an oversized bubble can be outside the message log.
+    // Pin to the visible slice once, then let the anchor scroll with the row.
+    const row = point.parentElement?.getBoundingClientRect();
+    const log = point.closest('[role="log"]')?.getBoundingClientRect();
+    if (row && log) {
+      const top = Math.max(row.top, log.top);
+      const bottom = Math.min(row.bottom, log.bottom);
+      if (bottom <= top) {
+        setPickerOpen(false);
+        return;
+      }
+      point.style.top = `${(top + bottom) / 2 - row.top}px`;
+    }
+
+    // Virtualized rows can stay mounted after the anchor leaves view.
+    if (typeof IntersectionObserver === "undefined") return;
+    let active = true;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (active && !entry.isIntersecting) setPickerOpen(false);
+    });
+    observer.observe(point);
+    return () => {
+      active = false;
+      observer.disconnect();
+    };
+  }, [pickerOpen, setPickerOpen]);
+
   return (
     <div
       onFocusCapture={() => setFocused(true)}
@@ -1604,7 +1705,7 @@ function Actions({
         }
       }}
       style={focused ? { opacity: 1 } : undefined}
-      className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 [@media(hover:none)]:opacity-100"
+      className="relative flex self-stretch items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 [@media(hover:none)]:opacity-100"
     >
       <button
         onClick={onReply}
@@ -1618,7 +1719,11 @@ function Actions({
       </button>
       <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
         <PopoverAnchor asChild>
-          <span aria-hidden="true" />
+          <span
+            ref={anchor}
+            aria-hidden="true"
+            className="pointer-events-none absolute left-1/2 top-1/2 size-1 -translate-y-1/2"
+          />
         </PopoverAnchor>
         <PopoverContent className="w-auto" data-testid="reaction-picker">
           <div className="flex gap-1">

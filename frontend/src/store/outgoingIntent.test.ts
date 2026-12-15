@@ -1766,3 +1766,39 @@ it.each([true, false])(
     }
   },
 );
+
+it("keeps a pending clip before a later message during reload and late acceptance", () => {
+  const message = {
+    ...row(null, "clip"),
+    file: {
+      name: "clip.mp4",
+      size: 0,
+      mime: "video/mp4",
+      fileConv: "",
+      media: true,
+    },
+    pending: true,
+  };
+  const after = row("later");
+  const intent: SendIntent = {
+    conversation,
+    message,
+    payload: { kind: "file", path: "clip.mp4", media: true },
+  };
+  const rows = reconcileMessages([after], [message, after], [intent], []);
+  expect(rows.map((m) => m.id)).toEqual([null, "later"]);
+  const result = completeSendIntentState(
+    {
+      ...emptyConversationCache(),
+      messages: { [key]: rows },
+      intents: { clip: intent },
+    },
+    conversation,
+    "clip",
+    { ...message, id: "accepted", pending: false },
+  );
+  expect(result.messages?.[key].map((m) => m.id)).toEqual([
+    "accepted",
+    "later",
+  ]);
+});

@@ -1,0 +1,933 @@
+{
+  "evaluator_prompt": "docs/evals/prompts/desktop-ux.md",
+  "cases": [
+    {
+      "id": "MT-UX-001",
+      "name": "Launch, unlock, lock and recover",
+      "subject_file": "frontend/src/App.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to launch, unlock, lock and recover.",
+      "rubric": [
+        "Keep account content covered while locked and expose retry on a failed launch."
+      ],
+      "context_files": [
+        "frontend/src/main.tsx",
+        "frontend/src/components/ErrorBoundary.tsx",
+        "frontend/src/components/Logo.tsx"
+      ]
+    },
+    {
+      "id": "MT-UX-002",
+      "name": "Register, sign in and remember this device",
+      "subject_file": "frontend/src/features/auth/LoginScreen.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to register, sign in and remember this device.",
+      "rubric": [
+        "Keep credentials editable after failure, separate password reveal from submit and expose busy state."
+      ]
+    },
+    {
+      "id": "MT-UX-003",
+      "name": "Link a signed-out desktop",
+      "subject_file": "frontend/src/features/auth/DeviceEnrollmentDialog.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to link a signed-out desktop.",
+      "rubric": [
+        "Explain each pairing step, expiry and cancellation before activating a device."
+      ]
+    },
+    {
+      "id": "MT-UX-004",
+      "name": "Verify credentials and configure an authenticator",
+      "subject_file": "frontend/src/features/auth/SensitiveVerificationDialog.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to verify credentials and configure an authenticator.",
+      "rubric": [
+        "Keep verification and recovery codes distinct, with retry after rejection and a clear exit."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/settings/AccountTotpSettings.tsx"
+      ]
+    },
+    {
+      "id": "MT-UX-005",
+      "name": "Restore an archive",
+      "subject_file": "frontend/src/features/auth/RestoreBackup.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to restore an archive.",
+      "rubric": [
+        "Separate archive selection, key entry, validation and the final restore decision."
+      ],
+      "context_files": [
+        "frontend/src/features/recovery/BackupContents.tsx",
+        "frontend/src/features/recovery/BackupRecoveryKey.tsx"
+      ]
+    },
+    {
+      "id": "MT-UX-006",
+      "name": "Connect cloud backup and track progress",
+      "subject_file": "frontend/src/features/recovery/GoogleDriveConnection.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to connect cloud backup and track progress.",
+      "rubric": [
+        "Distinguish account connection from transfer completion and make interruption visible."
+      ],
+      "context_files": [
+        "frontend/src/features/recovery/GoogleDriveProgress.tsx"
+      ]
+    },
+    {
+      "id": "MT-UX-007",
+      "name": "Operate window and tray destinations",
+      "subject_file": "frontend/src/components/WindowControls.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to operate window and tray destinations.",
+      "rubric": [
+        "Separate drag regions from controls and restore the intended surface when reopened."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/ChatApp.tsx",
+        "src-tauri/src/tray.rs",
+        "frontend/src/features/chat/sidebar/SidebarUtilities.tsx"
+      ]
+    },
+    {
+      "id": "MT-UX-008",
+      "name": "Find conversations, utilities and session actions",
+      "subject_file": "frontend/src/features/chat/Sidebar.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to find conversations, utilities and session actions.",
+      "rubric": [
+        "Check that compact shortcuts retain full accessible names and stage hints, and that hiding direct messages keeps pinned and channel navigation positions contiguous.",
+        "Check that collapsing Message Yourself preserves access to other contacts and that a failed save leaves the acknowledged layout available for retry.",
+        "Keep expanded groups, rename and destructive actions distinct. Input composition must not commit a rename."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/sidebar/SidebarUtilities.tsx",
+        "frontend/src/features/chat/sidebar/ConversationSection.tsx",
+        "frontend/src/features/chat/sidebar/useConversationNavigation.ts",
+        "frontend/src/store/settings.ts",
+        "frontend/src/features/chat/FeatureStage.tsx",
+        "frontend/src/features/chat/favorites/FavoritesDialog.tsx",
+        "frontend/src/components/ui/popover.tsx"
+      ]
+    },
+    {
+      "id": "MT-UX-009",
+      "name": "Switch, pin, mute and resize",
+      "subject_file": "frontend/src/features/chat/sidebar/ConversationRow.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to switch, pin, mute and resize.",
+      "rubric": [
+        "Show selection separately from focus and unread state. Preserve nested control keyboard input."
+      ],
+      "context_files": [
+        "frontend/src/components/identity/PresenceDot.tsx",
+        "frontend/src/features/chat/PresenceAvailability.tsx",
+        "frontend/src/index.css"
+      ]
+    },
+    {
+      "id": "MT-UX-010",
+      "name": "Recover startup or an empty conversation list",
+      "subject_file": "frontend/src/features/chat/ConversationStates.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to recover startup or an empty conversation list.",
+      "rubric": [
+        "Differentiate discovery, hidden contacts, loading and startup failure and provide the relevant next action."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/ReceptionStatus.tsx"
+      ]
+    },
+    {
+      "id": "MT-UX-011",
+      "name": "Review and filter unread activity",
+      "subject_file": "frontend/src/features/chat/UnreadMessages.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to review and filter unread activity.",
+      "rubric": [
+        "Expose the active filter and preserve the distinction between opening and marking as read."
+      ]
+    },
+    {
+      "id": "MT-UX-012",
+      "name": "Search messages and jump to context",
+      "subject_file": "frontend/src/features/chat/SearchDialog.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to search messages and jump to context.",
+      "rubric": [
+        "Preserve input method composition, move between results and distinguish unavailable history from zero matches.",
+        "Find respects the host editing modifier and active overlays. Cancel returns to a connected opener without stealing newer focus."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/HighlightedText.tsx",
+        "frontend/src/lib/platform.ts",
+        "frontend/src/components/ui/dialog.tsx",
+        "frontend/src/components/ui/focus-restoration.ts"
+      ]
+    },
+    {
+      "id": "MT-UX-013",
+      "name": "Browse, filter and page history",
+      "subject_file": "frontend/src/features/chat/ConversationHistoryDialog.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to browse, filter and page history.",
+      "rubric": [
+        "Keep the search field reachable, preserve the current scope and offer recovery on failure."
+      ],
+      "context_files": [
+        "frontend/src/components/ui/tabs.tsx"
+      ]
+    },
+    {
+      "id": "MT-UX-014",
+      "name": "Switch private, personal, group and temporary chats",
+      "subject_file": "frontend/src/features/chat/ConversationView.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to switch private, personal, group and temporary chats.",
+      "rubric": [
+        "Identify the destination and lifetime before composing. Preserve draft and reading context across switches."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/ConversationHeaders.tsx",
+        "frontend/src/features/chat/TemporaryChat.tsx"
+      ]
+    },
+    {
+      "id": "MT-UX-015",
+      "name": "Compose, mention, stage, send and retry",
+      "subject_file": "frontend/src/features/chat/Composer.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to compose, mention, stage, send and retry.",
+      "rubric": [
+        "Separate text composition from submission and keep failed drafts and pending attachment actions recoverable."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/ComposerImagePreview.tsx",
+        "frontend/src/lib/mentions.tsx",
+        "frontend/src/lib/motion.ts"
+      ]
+    },
+    {
+      "id": "MT-UX-016",
+      "name": "Read, select, copy, reply and open a message menu",
+      "subject_file": "frontend/src/features/chat/MessageBubble.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to read, select, copy, reply and open a message menu.",
+      "rubric": [
+        "Keep selectable content and contextual commands distinct. Long menus must keep all actions reachable."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/ReplyPreview.tsx",
+        "frontend/src/features/chat/CodeBlockView.tsx",
+        "frontend/src/components/ui/context-menu.tsx"
+      ]
+    },
+    {
+      "id": "MT-UX-017",
+      "name": "Reveal, expire, recall and inspect message state",
+      "subject_file": "frontend/src/features/chat/ProtectedMessage.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to reveal, expire, recall and inspect message state.",
+      "rubric": [
+        "Do not misrepresent delivery, expiry or visibility. Keep destructive decisions explicit."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/RecallMode.tsx",
+        "frontend/src/features/chat/MessageStatus.tsx",
+        "frontend/src/features/chat/ConversationView.tsx"
+      ]
+    },
+    {
+      "id": "MT-UX-018",
+      "name": "React and inspect participants",
+      "subject_file": "frontend/src/features/chat/ReactionSummaryDialog.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to react and inspect participants.",
+      "rubric": [
+        "Keep reaction counts and identities associated with the active message and allow a clean return."
+      ]
+    },
+    {
+      "id": "MT-UX-019",
+      "name": "Choose recipients and confirm forwarding",
+      "subject_file": "frontend/src/features/chat/forwarding/ForwardDialog.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to choose recipients and confirm forwarding.",
+      "rubric": [
+        "Distinguish selection from sending and expose per-recipient results without losing retry context."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/forwarding/ForwardedRecordPreview.tsx",
+        "frontend/src/features/chat/forwarding/selection.ts"
+      ]
+    },
+    {
+      "id": "MT-UX-020",
+      "name": "Find, tag and send stickers",
+      "subject_file": "frontend/src/features/chat/StickerPicker.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to find, tag and send stickers.",
+      "rubric": [
+        "Keep filtered and unavailable states distinct and preserve composition and keyboard return while editing tags."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/PersonalStickerGrid.tsx",
+        "frontend/src/features/chat/StickerTagEditor.tsx",
+        "frontend/src/features/chat/PersonalStickerActions.tsx",
+        "frontend/src/features/chat/StickerThumb.tsx",
+        "frontend/src/features/chat/MediaSticker.tsx"
+      ]
+    },
+    {
+      "id": "MT-UX-021",
+      "name": "Capture, annotate, confirm and cancel",
+      "subject_file": "frontend/src/features/chat/ScreenshotEditor.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to capture, annotate, confirm and cancel.",
+      "rubric": [
+        "Keep tools and selection legible, prevent accidental send during editing and preserve cancellation."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/screenshot/ScreenshotToolbar.tsx"
+      ]
+    },
+    {
+      "id": "MT-UX-022",
+      "name": "Record, review or discard a voice message",
+      "subject_file": "frontend/src/features/chat/VoiceCaptureDialog.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to record, review or discard a voice message.",
+      "rubric": [
+        "Make recording, playback, confirmation and discard distinct. Never request media on mere hover."
+      ]
+    },
+    {
+      "id": "MT-UX-023",
+      "name": "Capture and review camera media",
+      "subject_file": "frontend/src/features/chat/CameraCaptureDialog.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to capture and review camera media.",
+      "rubric": [
+        "Differentiate permission, live capture and confirmation. Provide a clear way back without sending."
+      ]
+    },
+    {
+      "id": "MT-UX-024",
+      "name": "Preview images and video, read text and inspect QR results",
+      "subject_file": "frontend/src/features/chat/MediaPreview.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to preview images and video, read text and inspect QR results.",
+      "rubric": [
+        "Preserve media proportions and explicit control over playback, copying and opening decoded links."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/ProgressiveMedia.tsx",
+        "frontend/src/features/chat/mediaFile.tsx",
+        "frontend/src/features/chat/ImageQrResult.tsx",
+        "frontend/src/features/chat/ImageTextResult.tsx"
+      ]
+    },
+    {
+      "id": "MT-UX-025",
+      "name": "Find transfers, accept, cancel, save and reveal files",
+      "subject_file": "frontend/src/features/chat/FilesTray.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to find transfers, accept, cancel, save and reveal files.",
+      "rubric": [
+        "Identify transfer direction, partial progress, failure and the actual saved destination."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/TransferBar.tsx",
+        "frontend/src/features/chat/ReceiveProgress.tsx"
+      ]
+    },
+    {
+      "id": "MT-UX-026",
+      "name": "Inspect delivery and resolve blockers",
+      "subject_file": "frontend/src/features/chat/DeliveryDetails.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to inspect delivery and resolve blockers.",
+      "rubric": [
+        "Keep receipt evidence separate from availability and preserve focus when opening recovery settings."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/DeliveryFooter.tsx",
+        "frontend/src/features/chat/DeliveryRecoveryProvider.tsx"
+      ]
+    },
+    {
+      "id": "MT-UX-027",
+      "name": "Review recovery guidance and account changes",
+      "subject_file": "frontend/src/features/chat/AccountProtectionNotice.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to review recovery guidance and account changes.",
+      "rubric": [
+        "Separate local credential saving from backup and distinguish changed identity from an ordinary profile."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/AccountBindingRecovery.tsx"
+      ]
+    },
+    {
+      "id": "MT-UX-028",
+      "name": "Edit display name and profile",
+      "subject_file": "frontend/src/features/chat/ProfileDialog.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to edit display name and profile.",
+      "rubric": [
+        "Keep edit, discard and save distinct. Candidate selection must not save unfinished text.",
+        "A failed rename keeps the draft and an actionable message. Escape cancels an inline edit without dismissing the profile."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/AccountProfilePanel.tsx",
+        "frontend/src/store/auth.ts",
+        "frontend/src/components/ui/dialog.tsx"
+      ]
+    },
+    {
+      "id": "MT-UX-029",
+      "name": "Select, crop, preview and replace an avatar",
+      "subject_file": "frontend/src/components/AvatarGallery.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to select, crop, preview and replace an avatar.",
+      "rubric": [
+        "Preserve the current avatar on cancel and keep unavailable thumbnails and import failures understandable."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/AvatarCropDialog.tsx",
+        "frontend/src/components/identity/AvatarEditMenu.tsx"
+      ]
+    },
+    {
+      "id": "MT-UX-030",
+      "name": "Recognize people, groups and relays",
+      "subject_file": "frontend/src/components/identity/IdentityCrest.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to recognize people, groups and relays.",
+      "rubric": [
+        "Keep accessible labels and stable identity cues when artwork or presence is unavailable."
+      ],
+      "context_files": [
+        "frontend/src/components/ui/avatar.tsx",
+        "frontend/src/components/identity/IdentityGlyph.tsx",
+        "frontend/src/components/GroupAvatar.tsx",
+        "frontend/src/components/identity/PostOfficeGlyph.tsx"
+      ]
+    },
+    {
+      "id": "MT-UX-031",
+      "name": "Compare and verify a contact",
+      "subject_file": "frontend/src/features/chat/VerifyContactDialog.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to compare and verify a contact.",
+      "rubric": [
+        "Make the full comparison available and require explicit verification."
+      ],
+      "context_files": [
+        "frontend/src/components/identity/SafetyNumber.tsx"
+      ]
+    },
+    {
+      "id": "MT-UX-032",
+      "name": "Hide, restore or delete contacts and chats",
+      "subject_file": "frontend/src/features/chat/HiddenContactsDialog.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to hide, restore or delete contacts and chats.",
+      "rubric": [
+        "Differentiate reversible hiding from erasure. Preserve cancel and error paths."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/DeleteContactDialog.tsx",
+        "frontend/src/features/chat/DeleteChatDialog.tsx"
+      ]
+    },
+    {
+      "id": "MT-UX-033",
+      "name": "Pair, inspect and revoke devices",
+      "subject_file": "frontend/src/features/chat/LinkDeviceDialog.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to pair, inspect and revoke devices.",
+      "rubric": [
+        "Distinguish active, pending and expired pairing, and make device identity visible before removal."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/PersonalDevices.tsx"
+      ]
+    },
+    {
+      "id": "MT-UX-034",
+      "name": "Create a group and choose members",
+      "subject_file": "frontend/src/features/chat/CreateChannelDialog.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to create a group and choose members.",
+      "rubric": [
+        "Find a distant member without losing previous selections, then validate the group name and submit."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/VirtualRosterList.tsx",
+        "frontend/src/lib/displayIdentity.ts",
+        "frontend/src/features/chat/channelMemberProjection.ts"
+      ]
+    },
+    {
+      "id": "MT-UX-035",
+      "name": "Review invitations and manage members",
+      "subject_file": "frontend/src/features/chat/MembersDialog.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to review invitations and manage members.",
+      "rubric": [
+        "Separate joining, viewing, messaging and membership changes with role-appropriate controls."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/MemberProfileDialog.tsx",
+        "frontend/src/features/chat/PendingChannelInvite.tsx",
+        "frontend/src/features/chat/VirtualRosterList.tsx",
+        "frontend/src/lib/displayIdentity.ts"
+      ]
+    },
+    {
+      "id": "MT-UX-036",
+      "name": "Publish group notices and set history access",
+      "subject_file": "frontend/src/features/chat/ChannelAnnouncement.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to publish group notices and set history access.",
+      "rubric": [
+        "Distinguish saved state from draft and explain read-only access and changes affecting others."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/ChannelHistorySettings.tsx",
+        "frontend/src/features/chat/ChannelMetadataSettings.tsx"
+      ]
+    },
+    {
+      "id": "MT-UX-037",
+      "name": "Manage group reception, sync and voice",
+      "subject_file": "frontend/src/features/chat/GroupPreferences.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to manage group reception, sync and voice.",
+      "rubric": [
+        "Expose status and recovery without implying the group is ready before joining."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/GroupControlStatus.tsx",
+        "frontend/src/features/chat/GroupVoiceControls.tsx"
+      ]
+    },
+    {
+      "id": "MT-UX-038",
+      "name": "Answer, mute, share a window and hang up",
+      "subject_file": "frontend/src/features/chat/CallDialog.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to answer, mute, share a window and hang up.",
+      "rubric": [
+        "Keep controls reachable during connection changes and offer useful failure recovery without starting capture early."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/CallConnectionNotice.tsx",
+        "frontend/src/features/chat/chatViews.ts"
+      ]
+    },
+    {
+      "id": "MT-UX-039",
+      "name": "Invite, draw, edit, collapse and return to the call",
+      "subject_file": "frontend/src/features/chat/CallWhiteboardEntry.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to invite, draw, edit, collapse and return to the call.",
+      "rubric": [
+        "Preserve keyboard and pointer tools, distinguish editing from shortcuts and expose collaboration state."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/CallWhiteboard.tsx",
+        "frontend/src/features/chat/CallWhiteboardCanvas.tsx"
+      ]
+    },
+    {
+      "id": "MT-UX-040",
+      "name": "Collect, annotate, search and revisit messages",
+      "subject_file": "frontend/src/features/chat/favorites/FavoritesDialog.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to collect, annotate, search and revisit messages.",
+      "rubric": [
+        "Keep notes and multi-selection stable through recoverable failures and distinguish stored content from live originals."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/favorites/FavoritesContents.tsx",
+        "frontend/src/features/chat/favorites/FavoritePages.tsx",
+        "frontend/src/features/chat/favorites/FavoriteEditor.tsx",
+        "frontend/src/features/chat/favorites/FavoriteMessageText.tsx",
+        "frontend/src/features/chat/favorites/MessageCollection.tsx"
+      ]
+    },
+    {
+      "id": "MT-UX-041",
+      "name": "Retain, preview, export and remove favorite copies",
+      "subject_file": "frontend/src/features/chat/favorites/FavoriteStoragePanel.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to retain, preview, export and remove favorite copies.",
+      "rubric": [
+        "Distinguish transfer progress from retained copies and backup. Keep cancellation and failed retrieval clear."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/favorites/FavoriteAttachment.tsx",
+        "frontend/src/features/chat/favorites/FavoriteProgress.tsx",
+        "frontend/src/features/chat/favorites/CopyProgress.tsx"
+      ]
+    },
+    {
+      "id": "MT-UX-042",
+      "name": "Browse forum posts and revisit saved posts",
+      "subject_file": "frontend/src/features/chat/nearby/NearbyDialog.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to browse forum posts and revisit saved posts.",
+      "rubric": [
+        "Distinguish local, shared, unavailable and stale material. Preserve return navigation from detail."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/nearby/NearbyContents.tsx",
+        "frontend/src/features/chat/nearby/PostSummary.tsx",
+        "frontend/src/features/chat/nearby/NearbySavedPanel.tsx"
+      ]
+    },
+    {
+      "id": "MT-UX-043",
+      "name": "Write, preview, publish and resolve conflicts",
+      "subject_file": "frontend/src/features/chat/nearby/ForumEditor.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to write, preview, publish and resolve conflicts.",
+      "rubric": [
+        "Make preview distinct from publishing and protect edited text when a conflict occurs."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/nearby/ForumBody.tsx",
+        "frontend/src/features/chat/nearby/NearbyConflictEditor.tsx"
+      ]
+    },
+    {
+      "id": "MT-UX-044",
+      "name": "Search, import, restore and remove drive files",
+      "subject_file": "frontend/src/features/chat/drive/DriveDialog.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to search, import, restore and remove drive files.",
+      "rubric": [
+        "Keep location, version, transfer and trash actions distinguishable and recoverable."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/drive/DriveContents.tsx",
+        "frontend/src/features/chat/drive/DriveVersions.tsx",
+        "frontend/src/features/chat/drive/DriveBackup.tsx"
+      ]
+    },
+    {
+      "id": "MT-UX-045",
+      "name": "Choose a drive audience and manage links",
+      "subject_file": "frontend/src/features/chat/drive/DriveAccess.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to choose a drive audience and manage links.",
+      "rubric": [
+        "Keep selected recipients visible during filtering and distinguish private, shared and public access before confirmation."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/drive/DriveAudience.tsx",
+        "frontend/src/features/chat/drive/DriveLinks.tsx"
+      ]
+    },
+    {
+      "id": "MT-UX-046",
+      "name": "Navigate and search settings",
+      "subject_file": "frontend/src/features/chat/SettingsDialog.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to navigate and search settings.",
+      "rubric": [
+        "Keep the selected category distinguishable from keyboard focus, reveal deep links and recover failed page loads.",
+        "Distinguish speculative imports from user activation. Keyboard navigation does not commit changes or start a second editor."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/settings/SettingsSearch.tsx",
+        "frontend/src/features/chat/settings/SettingsPage.tsx",
+        "frontend/src/features/chat/settings/primitives.tsx",
+        "frontend/src/features/chat/settings/loadSettingsPage.ts",
+        "frontend/src/features/chat/settings/model.ts",
+        "frontend/src/components/ui/dialog.tsx"
+      ]
+    },
+    {
+      "id": "MT-UX-047",
+      "name": "Change general behavior and early access",
+      "subject_file": "frontend/src/features/chat/settings/GeneralSettings.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to change general behavior and early access.",
+      "rubric": [
+        "Keep stage icons distinct from enabled state. Reveal localized explanations on hover or focus without wrapping names at minimum sidebar width. Preserve sharing and backup guidance."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/FeatureStage.tsx",
+        "frontend/src/features/chat/featureStages.ts"
+      ]
+    },
+    {
+      "id": "MT-UX-048",
+      "name": "Choose language, theme and chat layout",
+      "subject_file": "frontend/src/features/chat/settings/AppearanceSettings.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to choose language, theme and chat layout.",
+      "rubric": [
+        "Keep preview, current selection and saving feedback distinct across long translations."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/ThemePicker.tsx",
+        "frontend/src/features/chat/settings/ChatLayoutSettings.tsx",
+        "frontend/src/index.css"
+      ]
+    },
+    {
+      "id": "MT-UX-049",
+      "name": "Find packs and apply icons or themes",
+      "subject_file": "frontend/src/features/chat/settings/AppIconSettings.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to find packs and apply icons or themes.",
+      "rubric": [
+        "Separate browse, install, apply and remove. Keep errors and empty sources recoverable."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/settings/AppIconMarketplace.tsx",
+        "frontend/src/features/chat/settings/AppearanceMarketplace.tsx",
+        "frontend/src/components/MarketplaceSourceControls.tsx",
+        "frontend/src/components/PackManager.tsx"
+      ]
+    },
+    {
+      "id": "MT-UX-050",
+      "name": "Record or clear a shortcut",
+      "subject_file": "frontend/src/features/chat/settings/ScreenshotShortcutSettings.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to record or clear a shortcut.",
+      "rubric": [
+        "Separate recording from navigation and support cancellation without overwriting a saved binding."
+      ],
+      "context_files": [
+        "frontend/src/lib/screenshotShortcuts.ts"
+      ]
+    },
+    {
+      "id": "MT-UX-051",
+      "name": "Configure notifications, calls and media tests",
+      "subject_file": "frontend/src/features/chat/settings/NotificationSettings.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to configure notifications, calls and media tests.",
+      "rubric": [
+        "Distinguish OS permission from app preference and allow stopping a test independently."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/NotificationPermissionHelp.tsx",
+        "frontend/src/features/chat/settings/MediaDeviceCheck.tsx"
+      ]
+    },
+    {
+      "id": "MT-UX-052",
+      "name": "Discover peers and connect manually",
+      "subject_file": "frontend/src/features/chat/settings/NetworkSettings.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to discover peers and connect manually.",
+      "rubric": [
+        "Separate discovery scope from actual reachability and explain invalid or blocked destinations."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/OfflineConnectDialog.tsx",
+        "frontend/src/features/chat/LanReviewDialog.tsx"
+      ]
+    },
+    {
+      "id": "MT-UX-053",
+      "name": "Configure delivery and network assistance",
+      "subject_file": "frontend/src/features/chat/settings/NetworkSettings.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to configure delivery and network assistance.",
+      "rubric": [
+        "Distinguish routing, offline custody and assistance. Explain disabled dependencies and retain saved values."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/settings/PeerMailboxSettings.tsx"
+      ]
+    },
+    {
+      "id": "MT-UX-054",
+      "name": "Configure privacy, exceptions and account security",
+      "subject_file": "frontend/src/features/chat/settings/SecuritySettings.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to configure privacy, exceptions and account security.",
+      "rubric": [
+        "Expose scope and unsaved changes and allow filtering exceptions without altering them."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/PrivacySettings.tsx"
+      ]
+    },
+    {
+      "id": "MT-UX-055",
+      "name": "Review grants and agent conversation access",
+      "subject_file": "frontend/src/features/chat/settings/LocalAgentSettings.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to review grants and agent conversation access.",
+      "rubric": [
+        "Show target and scope before granting access, and distinguish disabling from revocation."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/settings/AgentConversationPicker.tsx"
+      ]
+    },
+    {
+      "id": "MT-UX-056",
+      "name": "Choose download location and receiving policy",
+      "subject_file": "frontend/src/features/chat/settings/FileSettings.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to choose download location and receiving policy.",
+      "rubric": [
+        "Distinguish automatic reception from manual consent and preserve actual saved paths."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/AttachmentReceiveSettings.tsx"
+      ]
+    },
+    {
+      "id": "MT-UX-057",
+      "name": "Manage retention, storage and backup export",
+      "subject_file": "frontend/src/features/chat/settings/HistorySettings.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to manage retention, storage and backup export.",
+      "rubric": [
+        "Separate purge, retention and backup. Require confirmation before irreversible changes and surface key handling."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/settings/HistoryStorageSummary.tsx",
+        "frontend/src/features/chat/ClearHistoryButton.tsx",
+        "frontend/src/features/chat/DataRecoverySettings.tsx"
+      ]
+    },
+    {
+      "id": "MT-UX-058",
+      "name": "Inspect peers, logs, troubleshooting and resource usage",
+      "subject_file": "frontend/src/features/chat/DiagnosticsDialog.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to inspect peers, logs, troubleshooting and resource usage.",
+      "rubric": [
+        "Clarify current status, sampling and export actions. Avoid hidden monitoring after close."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/diagnostics/HostResourceMonitor.tsx"
+      ]
+    },
+    {
+      "id": "MT-UX-059",
+      "name": "Search and navigate offline help",
+      "subject_file": "frontend/src/features/help/HelpDialog.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to search and navigate offline help.",
+      "rubric": [
+        "Keep search and article navigation keyboard accessible and distinguish external links from in-app destinations."
+      ],
+      "context_files": [
+        "frontend/src/features/help/HelpReader.tsx",
+        "frontend/src/features/help/help.css"
+      ]
+    },
+    {
+      "id": "MT-UX-060",
+      "name": "Read notices and check, cancel or retry an update",
+      "subject_file": "frontend/src/features/chat/AboutDialog.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to read notices and check, cancel or retry an update.",
+      "rubric": [
+        "Separate availability from installation, expose progress and preserve access to licenses."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/LegalNotices.tsx",
+        "frontend/src/features/chat/UpdateNotes.tsx",
+        "frontend/src/features/chat/UpdatePanel.tsx"
+      ]
+    },
+    {
+      "id": "MT-UX-061",
+      "name": "Open, interrupt and dismiss overlays",
+      "subject_file": "frontend/src/components/ui/dialog.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to open, interrupt and dismiss overlays.",
+      "rubric": [
+        "Keep the active overlay in bounds, preserve newer focus owners and avoid loading flashes on fast operations."
+      ],
+      "context_files": [
+        "frontend/src/components/ui/popover.tsx",
+        "frontend/src/components/ui/context-menu.tsx",
+        "frontend/src/features/chat/deferredView.tsx",
+        "frontend/src/index.css",
+        "frontend/src/components/ui/focus-restoration.ts",
+        "frontend/src/lib/platform.ts"
+      ]
+    },
+    {
+      "id": "MT-UX-062",
+      "name": "Operate shared desktop controls",
+      "subject_file": "frontend/src/components/ui/button.tsx",
+      "min_score": 0.85,
+      "scenario": "Review the desktop flow to operate shared desktop controls.",
+      "rubric": [
+        "Keep focus and pressed states visible without moving wide rows. Preserve reduced motion and touch targets."
+      ],
+      "context_files": [
+        "frontend/src/components/ui/control-hint.tsx",
+        "frontend/src/components/ui/input.tsx",
+        "frontend/src/components/ui/label.tsx",
+        "frontend/src/components/ui/switch.tsx",
+        "frontend/src/components/ui/tabs.tsx",
+        "frontend/src/components/ui/badge.tsx",
+        "frontend/src/index.css"
+      ]
+    },
+    {
+      "id": "MT-UX-063",
+      "name": "Name this device and control who sees it",
+      "subject_file": "frontend/src/features/chat/DeviceName.tsx",
+      "min_score": 0.85,
+      "scenario": "Rename the current device, cancel a second edit, then retry a failed save and reopen the profile.",
+      "rubric": [
+        "Distinguish the device name from the account nickname and make the sharing audience clear before saving.",
+        "Preserve the draft after failure and show only the saved name after cancellation."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/PersonalDevices.tsx",
+        "frontend/src/features/chat/DeviceName.test.ts"
+      ]
+    },
+    {
+      "id": "MT-UX-064",
+      "name": "Send a file to a selected device",
+      "subject_file": "frontend/src/features/chat/DirectTransfer.tsx",
+      "min_score": 0.85,
+      "scenario": "Choose a direct transfer, select a device and open the picker. Disconnect the selected device, then repeat with a reachable recipient who accepts or declines.",
+      "rubric": [
+        "Make encryption the default and explain plaintext exposure before sending. Never silently switch recipients.",
+        "Require a destination before accepting and distinguish progress, refusal, failure and completion."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/Composer.tsx",
+        "frontend/src/features/chat/DirectTransfer.test.ts"
+      ]
+    },
+    {
+      "id": "MT-UX-065",
+      "name": "Download a personal file from another device",
+      "subject_file": "frontend/src/features/chat/PersonalTransfer.tsx",
+      "min_score": 0.85,
+      "scenario": "Open a personal file card while its source is offline, then reconnect and review the download choices.",
+      "rubric": [
+        "Keep the card available and distinguish a queued download from a saved file.",
+        "Queue only encrypted transfers offline. Clear a temporary plaintext choice on dismissal and update the selected card after completion."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/MessageBubble.tsx",
+        "frontend/src/features/chat/PersonalTransfer.test.ts"
+      ]
+    }
+  ]
+}

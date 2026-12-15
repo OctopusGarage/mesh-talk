@@ -2306,7 +2306,31 @@ async fn temporary_chat_invitation_carries_fixed_deadline_and_owner_authority() 
             .any(|c| c.id == id && c.pending_invite)
     );
     assert!(peer.dissolve_channel(id).await.is_err());
+    assert!(!peer.temporary_chat_info(id).unwrap().unwrap().fixed_pair);
+    assert_eq!(owner.temporary_chat_peer(id), None);
+    assert_eq!(peer.temporary_chat_peer(id), None);
+    assert_eq!(
+        owner.channel_history_policy(id).unwrap(),
+        crate::channel::HistoryPolicy::Off
+    );
+    assert!(
+        owner
+            .set_channel_history_policy(id, crate::channel::HistoryPolicy::LastTenWithinThreeDays)
+            .await
+            .is_err()
+    );
+    assert_eq!(owner.channel_member_account_sets(id).unwrap().0.len(), 1);
     peer.accept_channel_invite(id).await.unwrap();
+    peer.await_channel_metadata(id).await.unwrap();
+    assert_eq!(peer.temporary_chat_peer(id), Some(owner.account_id()));
+    let (accounts, unknown) = peer.channel_member_account_sets(id).unwrap();
+    assert!(unknown.is_empty());
+    assert_eq!(
+        accounts,
+        [owner.account_id(), peer.account_id()]
+            .into_iter()
+            .collect()
+    );
     owner.dissolve_channel(id).await.unwrap();
     for event in owner.log.lock().unwrap().events(&id).unwrap() {
         peer.log.lock().unwrap().append(event).unwrap();

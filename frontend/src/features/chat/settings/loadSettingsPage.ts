@@ -31,6 +31,29 @@ const loaders: Record<SettingsCategory, () => Promise<Page>> = {
   history: () => import("./HistorySettings").then((m) => m.HistorySettings),
 };
 
+// Importing a category never mounts its editors or reads account state.
 export function loadSettingsPage(category: SettingsCategory) {
-  return loaders[category]();
+  const ready = loadedSettingsPage(category);
+  if (ready) return Promise.resolve(ready);
+  const pending = imports.get(category);
+  if (pending) return pending;
+  const request = loaders[category]()
+    .then((page) => {
+      pages.set(category, page);
+      return page;
+    })
+    .finally(() => imports.delete(category));
+  imports.set(category, request);
+  return request;
+}
+const imports = new Map<SettingsCategory, Promise<Page>>();
+const pages = new Map<SettingsCategory, Page>();
+export function loadedSettingsPage(category: SettingsCategory) {
+  return pages.get(category);
+}
+export function settingsIntent(category: SettingsCategory) {
+  const warm = () => {
+    void loadSettingsPage(category).catch(() => {});
+  };
+  return { onPointerEnter: warm, onFocus: warm, onPointerDown: warm };
 }

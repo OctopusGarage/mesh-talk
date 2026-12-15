@@ -95,17 +95,17 @@ test("Drive isolates library listings and resumes a local object from its receip
   const drive = page.getByRole("button", { name: "My drive", exact: true });
   const shortcuts = [
     page.getByTestId("open-message-favorites"),
-    page.getByRole("button", { name: "Nearby posts", exact: true }),
     drive,
+    page.getByRole("button", { name: "Nearby posts", exact: true }),
   ];
-  let previousBottom = 0;
-  const left = (await drive.boundingBox())!.x;
+  let previousRight = 0;
+  const top = (await drive.boundingBox())!.y;
   for (const shortcut of shortcuts) {
     await expect(shortcut).toBeVisible();
     const box = (await shortcut.boundingBox())!;
-    expect(box.x).toBe(left);
-    expect(box.y).toBeGreaterThanOrEqual(previousBottom);
-    previousBottom = box.y + box.height;
+    expect(box.y).toBe(top);
+    expect(box.x).toBeGreaterThanOrEqual(previousRight);
+    previousRight = box.x + box.width;
     expect(
       await shortcut.evaluate((el) => el.scrollWidth <= el.clientWidth),
     ).toBe(true);

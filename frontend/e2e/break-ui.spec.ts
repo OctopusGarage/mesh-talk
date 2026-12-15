@@ -1,3 +1,4 @@
+import { interruptConnectionDetails } from "./helpers/connection-details";
 import {
   expandOfflineContacts,
   openSidebarMenuAction,
@@ -442,17 +443,11 @@ test("long connection and security errors stay inside their dialogs", async ({
   await enter(page, "worst");
   const error =
     "connection-refused-while-reading-encrypted-device-metadata-from-a-disconnected-peer.example.test";
-  await page.evaluate((message) => {
-    (
-      window as unknown as {
-        __mockFailNext: (command: string, message: string) => void;
-      }
-    ).__mockFailNext("diag_network_info", message);
-  }, error);
+  const outage = await interruptConnectionDetails(page, error);
   await openSidebarMenuAction(page, "sidebar-nav-connection");
-  await expect(
-    page.getByTestId("diagnostics-dialog").getByRole("alert"),
-  ).toBeVisible();
+  const alert = page.getByTestId("diagnostics-dialog").getByRole("alert");
+  await expect(alert).toBeVisible();
+  await expect(alert).toContainText(error);
   await expectDialogFitsViewport(page, "diagnostics-dialog");
   expect(
     await page
@@ -460,6 +455,7 @@ test("long connection and security errors stay inside their dialogs", async ({
       .evaluate((dialog) => dialog.scrollWidth <= dialog.clientWidth + 1),
   ).toBe(true);
   await expectNoHorizontalOverflow(page, "connection error");
+  await outage.evaluate((fault) => fault.restore());
   await page.keyboard.press("Escape");
 
   await page.getByTestId(`conversation-row-${BOB}`).click();

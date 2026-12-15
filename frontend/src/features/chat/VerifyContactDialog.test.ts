@@ -25,7 +25,7 @@ it("labels an unverified contact's safety action without claiming trust", async 
   );
 
   expect(html).toContain('data-trust="unverified"');
-  expect(html).toContain(`title="${i18n.t("verify.title")}"`);
+  expect(html).toContain(`aria-label="${i18n.t("verify.title")}"`);
   expect(html).not.toContain('data-trust="verified"');
 });
 

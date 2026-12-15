@@ -1,5 +1,7 @@
 # Mesh Drive
 
+Mesh Drive is in preview. Opening it does not grant anyone access to your files.
+
 ## Personal files
 
 Open **My drive** from the chat sidebar. Import copies a regular file or a folder of up to 256 entries and 32 levels into the
@@ -226,6 +228,8 @@ Permanent deletion reclaims both files. Reserve space for a second encrypted
 body and the 64 MiB free-space floor.
 
 ## Automatic placement
+
+Automatic placement is off by default for each file.
 
 After registering at least two standalone storage nodes, select a personal
 file and choose **Keep 2 copies on registered nodes**. This authorizes

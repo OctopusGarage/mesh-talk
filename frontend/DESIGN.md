@@ -69,8 +69,12 @@ Empty conversation and no-selection states have a quiet concentric motif, a clea
 
 Group member lists show people, their presence and account role. Device counts, routing identities and per-device sharing state stay out of the list. Personal sharing options live in Group settings.
 
-People use one concise status line: Online, Online · slow connection, or Offline
-with recent local observation history. Do not add a long quality paragraph.
+Direct chat headers and contact rows show presence on the avatar. Hovering
+the avatar or reading its accessible description gives the same status as the
+profile. Reserve the contact subtitle for drafts and the latest visible message
+summary. Center the name when neither exists. Keep protection and local
+concealment in previews and their tooltips. Profiles and group member lists
+use one concise status line with recent local observation history when offline.
 Physical LAN observations expire at 15 seconds; cross-network observations keep
 Online for 120 seconds from their last valid public observation. Fresh device
 evidence remains independently bounded. A slow quality hint clears after thirty
@@ -87,7 +91,9 @@ stale indicators and reveals the latest refresh error; long errors wrap and
 scroll within the footer. Successful refresh removes the notice. Evidence
 continues to expire independently of this presentation.
 
-Controls need accessible names, keyboard focus indicators and at least the existing touch target sizes. Native buttons handle Enter and Space; Escape closes Radix dialogs and menus. Brief 150–190ms motion is reserved for press feedback and floating surfaces. Ordinary message reading does not animate on entry. Reduced-motion settings remove spatial movement while preserving 80ms color and opacity feedback; progress that would otherwise be shown by a spinner has readable text. Theme previews use the actual canvas, signal and rail tokens. At narrow widths, the existing responsive conversation behavior remains intact; at short heights, dialogs scroll and tools remain reachable. Title-bar drag regions and native control insets remain clear on macOS, Windows and Linux.
+Keep feature names on one line at the minimum rail width. Use a small outline flask for experimental features and an eye for previews. Reveal the stage and explanation on hover or keyboard focus. Touch users can read both in Early access. Keep security warnings, active errors and irreversible consequences visible.
+
+Controls need accessible names, keyboard focus indicators and at least the existing touch target sizes. Native buttons handle Enter and Space. Escape exits an inline profile edit before closing the dialog. Leave composition keys to the input method. Find (Command+F on macOS, Control+F on other desktops) opens message search from chat. In a searchable dialog it focuses and selects the first visible search field. Canceling a keyboard search restores the previous focus when available. Settings navigation follows its axis with arrow keys. Home and End move focus to the first and last category. Activate a category with Enter or Space. Keep wide rows stationary on press and reserve scale feedback for icon buttons. Popovers and dialogs enter in 125–150ms and exit in 100ms. Ordinary message reading does not animate on entry. Reduced-motion settings remove spatial movement while preserving 80ms color and opacity feedback; progress that would otherwise be shown by a spinner has readable text. Theme previews use the actual canvas, signal and rail tokens. At narrow widths, the existing responsive conversation behavior remains intact; at short heights, dialogs scroll and tools remain reachable. Title-bar drag regions and native control insets remain clear on macOS, Windows and Linux.
 
 Message receipt and copy signals sit beside the timestamp below each bubble.
 Use small Lucide icons: a clock for awaiting receipt, a check for recipient
@@ -108,7 +114,7 @@ projections never add an inline action or placeholder beneath each message.
 
 ### Interaction motion
 
-The shared JS curve is cubic-bezier(0.22, 1, 0.36, 1). Floating surfaces enter in 150–190ms and exit in 100–120ms through Radix presence. Pointer-selected tabs move a measured background in 170ms; keyboard selection updates immediately. Trigger resize observations keep the background aligned when labels change inside a fixed-size list. Only the absolute background interpolates its dimensions; neighboring controls retain their layout. Hidden or unmeasured tabs retain the ordinary selected background. Reaction press feedback affects only the emoji under a fine pointer, never synchronized counts or message layout.
+The shared JS curve is cubic-bezier(0.22, 1, 0.36, 1). Floating surfaces enter in 125–150ms and exit in 100ms through Radix presence. Pointer-selected tabs move a measured background in 170ms; keyboard selection updates immediately. Trigger resize observations keep the background aligned when labels change inside a fixed-size list. Only the absolute background interpolates its dimensions; neighboring controls retain their layout. Hidden or unmeasured tabs retain the ordinary selected background. Reaction press feedback affects only the emoji under a fine pointer, never synchronized counts or message layout.
 
 Measured file progress interpolates transforms over 100ms with linear timing. Its presentation fades out over 120ms when the authoritative transfer becomes inactive or delivered; byte completion alone remains confirmation pending. Media retains its existing 220ms shared-element transition, with 80ms reduced-motion feedback. Welcome content enters once per mount in a bounded 280ms sequence, then stays still. Confirmed device linking may show a brief check entrance; errors never receive a success mark. No motion delays protocol actions, invents progress, or animates historical message entry.
 

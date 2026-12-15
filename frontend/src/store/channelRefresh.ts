@@ -4,7 +4,7 @@ import type {
   ChannelMemberInfo,
   ChannelMembersInfo,
 } from "@/lib/types";
-import type { Conversation } from "./conversationModel";
+import { isChannelInvitation, type Conversation } from "./conversationModel";
 
 const FALLBACK_MS = 30_000;
 const MEMBER_CONCURRENCY = 4;
@@ -14,6 +14,7 @@ export interface ChannelRefreshState {
   active: Conversation | null;
   activeRequest: number;
   channels: ChannelInfo[];
+  unread: Record<string, number>;
   members: ChannelMemberInfo[];
   channelOwner: string;
   channelMembersById: Record<string, ChannelMemberInfo[]>;
@@ -90,6 +91,15 @@ export function createChannelRefresh(context: Context) {
             dirty.has(channel.channel_id) ||
             !previous.channelMembersById[channel.channel_id],
         );
+        const retiredInvites = new Set(
+          previous.channels
+            .filter(isChannelInvitation)
+            .map((old) => old.channel_id),
+        );
+        if (retiredInvites.size) {
+          for (const channel of channels)
+            retiredInvites.delete(channel.channel_id);
+        }
         const members = new Map<string, ChannelMembersInfo>();
         const publish = () => {
           if (!work.current() || publication !== work.publication) return;
@@ -106,6 +116,24 @@ export function createChannelRefresh(context: Context) {
               channels: unchanged(state.channels, channels),
               channelMembersById: unchanged(state.channelMembersById, byId),
             };
+            // A linked device may have declined while this invitation was open.
+            // Only a successful list publication can retire its local presentation.
+            for (const id of retiredInvites) {
+              const key = `channel:${id}`;
+              if (state.unread[key] !== undefined) {
+                patch.unread ??= { ...state.unread };
+                delete patch.unread[key];
+              }
+              if (
+                state.activeRequest === activeRequest &&
+                state.active?.kind === "channel" &&
+                state.active.id === id
+              ) {
+                patch.active = null;
+                patch.members = [];
+                patch.channelOwner = "";
+              }
+            }
             // Member/owner state belongs to the navigation request that initiated
             // this refresh. Avatar caches may still update after navigation.
             if (
@@ -128,6 +156,7 @@ export function createChannelRefresh(context: Context) {
           });
         };
         publish();
+        retiredInvites.clear();
         let failed = false;
         let index = 0;
         await Promise.all(

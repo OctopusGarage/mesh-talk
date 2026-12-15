@@ -1,3 +1,4 @@
+import { ControlHint } from "@/components/ui/control-hint";
 import { captureRuntimeOwner } from "@/store/ownership";
 import { AccountProfilePanel } from "./AccountProfilePanel";
 import { AccountBindingRecovery } from "./AccountBindingRecovery";
@@ -182,37 +183,36 @@ export function VerifyContactDialog({
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button
-          variant="ghost"
-          data-testid="verify-trigger"
-          data-trust={
-            changed ? "changed" : verified ? "verified" : "unverified"
-          }
-          title={trustLabel}
-          aria-label={trustLabel}
-          className="h-9 gap-1.5 px-2.5"
-        >
-          {changed ? (
-            <ShieldAlert className="h-4 w-4 text-destructive" />
-          ) : verified ? (
-            <ShieldCheck className="h-4 w-4 text-verified" />
-          ) : (
-            <ShieldQuestion className="h-4 w-4" />
-          )}
-          <span
-            className={
-              changed
-                ? "text-xs font-medium"
-                : "hidden text-xs font-medium lg:inline"
+      <ControlHint content={trustLabel}>
+        <DialogTrigger asChild>
+          <Button
+            variant="ghost"
+            data-testid="verify-trigger"
+            data-trust={
+              changed ? "changed" : verified ? "verified" : "unverified"
             }
+            aria-label={trustLabel}
+            size={changed ? "default" : "icon"}
+            className={changed ? "gap-1.5 px-2.5" : undefined}
           >
-            {changed ? t("verify.reverify") : trustLabel}
-          </span>
-        </Button>
-      </DialogTrigger>
+            {changed ? (
+              <ShieldAlert className="h-4 w-4 text-destructive" />
+            ) : verified ? (
+              <ShieldCheck className="h-4 w-4 text-verified" />
+            ) : (
+              <ShieldQuestion className="h-4 w-4" />
+            )}
+            {changed && (
+              <span className="text-xs font-medium">
+                {t("verify.reverify")}
+              </span>
+            )}
+          </Button>
+        </DialogTrigger>
+      </ControlHint>
       <DialogContent
-        className="max-h-[85dvh] overflow-y-auto"
+        frame="panel"
+        className="max-sm:h-[85dvh]"
         data-testid="verify-dialog"
       >
         <DialogHeader>

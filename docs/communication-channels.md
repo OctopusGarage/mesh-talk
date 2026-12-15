@@ -7,8 +7,13 @@ the wire, `channel` also names a group conversation. Preserve that existing mean
 
 ## Temporary chats
 
-Temporary channels reserve the eight-byte MTTEMP01 ID prefix with 24 random
-bytes. The signed genesis uses MTCT1 followed by two big-endian u64 values
+New temporary chats use the mutable MTCT1 invitation with the MTTEMP01 ID
+prefix and 24 random bytes, even when inviting just one account. Use the
+existing account invitation capability and disable join history for every
+temporary invitation. MTTEMP01FIXED002 and MTCT2 remain reserved for older
+fixed pairs. Continue answering their version 2 capability probe and enforcing
+their immutable membership during replay.
+Both markers precede two big-endian u64 values
 (inactivity interval and absolute ceiling in milliseconds, zero for absent)
 and the membership snapshot. Older readers cannot decode this invitation.
 Only authorized message and file manifest headers in the channel projection
@@ -41,7 +46,10 @@ A text ID combines the account grant prefix and a random suffix. File offers
 reference a signed event for the same grant on the destination route. A new
 device can create that reference without another consent prompt. The reference
 alone cannot authorize recall. Group controls use the owner-authorized metadata
-index and a signed parent on sends. The enabled flag is public group policy
+index and a signed parent on sends. When the index is catching up, preserve
+normal causal parents and send without adding a rule from an incomplete index.
+A later lookup still requires the effective signed owner rule among the original
+parents. The enabled flag is public group policy
 metadata. On-demand reads use exact grant lookups and the active conversation
 uses existing desktop invalidations. No policy heartbeat or history rewrite
 is needed. Local durable acceptance cannot prove remote application. See
@@ -79,6 +87,7 @@ for work on bandwidth contention.
 | Change a group announcement or membership | [Group metadata](../crates/mesh-talk-core/src/node/group_metadata.rs), `set_channel_announcement_if`, or the corresponding [invitation and acceptance operations](../crates/mesh-talk-core/src/node/channels.rs) | Each operation enforces the actor's authority and applies its signed state transition. Rendering an announcement as chat text alone cannot update group state. |
 | Synchronize my devices | [Account sync](../crates/mesh-talk-core/src/node/account_sync.rs) and [account documents](../crates/mesh-talk-core/src/node/account_documents) | The category owner defines portable state, merge/deletion behavior and policy. For example, a supported account preference uses `set_account_preference`. An authorized sibling receives only enabled data. |
 | Publish my avatar, introduction or display name to eligible known devices | [Account profile edits](../crates/mesh-talk-core/src/node/account_profile_io.rs), `save_account_profile_if`, or [avatar publication](../crates/mesh-talk-core/src/node/profile_io.rs), `set_avatar_if` | A signed profile revision establishes authorship. Publication selects eligible peer devices, excluding post offices as readers. A newly discovered eligible peer can receive the retained revision. |
+| Send one live file in a private chat or Message Yourself | [Direct file](../crates/mesh-talk-core/src/node/direct_file.rs), `start_direct_file` | [Explicit acceptance and a save receipt](attachment-transfer.md#live-direct-transfer) from the chosen authenticated device. |
 | Offer an attachment or retrieve its bytes | [Files](../crates/mesh-talk-core/src/node/files.rs), `enqueue_file_to_account` or `enqueue_file_channel_progress_expiring_if`, and [consent](../crates/mesh-talk-core/src/node/file_consent.rs) | A durable offer has a message identity. See [attachment transfer](attachment-transfer.md#duplicate-work-and-completion) for availability, permission, custody, device completion and save evidence. |
 | Signal an active call or share live media | [Call signaling](../crates/mesh-talk-core/src/node/call.rs), `send_call_signal_if`, and the [media contract](network-design-reference.md#f-calls-live-signaling-and-separate-media) | Signaling targets a live device over direct Noise or short-lived office forwarding. The device acknowledges ringing. Verify the negotiated media path independently. Expired offers are discarded. |
 

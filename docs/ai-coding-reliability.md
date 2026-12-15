@@ -1481,6 +1481,11 @@ later cancellation in that exchange takes precedence. The
 [recall policy tests](../crates/mesh-talk-core/src/node/recall/policy/tests.rs)
 exercise offline cancellation, stop and linked devices with history disabled.
 
+Gate only the action that depends on an optional grant. Group sends preserve
+normal membership checks while the policy index catches up. Never attach a
+grant from a partial index. See `ordinary_send_does_not_wait_for_recall_index`
+and the [recall UI tests](../frontend/src/features/chat/RecallMode.test.ts).
+
 For scoped lookups, capture the result and its authorization scope from the
 same record under one read guard. Release the data lock before checking live
 authority for that scope. The integration service's
@@ -1539,6 +1544,23 @@ object. Cosmetic profile refreshes must not restart inactivity timers, republish
 call state or count as user input. The mounted [App regressions](../frontend/src/App.test.ts)
 exercise metadata updates, actual input and same-owner session replacement.
 
+**Compact sidebar labels.** Reserve space for adjacent actions and constrain
+the label to one line when wrapping would move those controls. Keep the full
+accessible name and expose truncated text on hover. The
+[sidebar layout test](../frontend/e2e/sidebar-row-layout.spec.ts) checks the
+minimum width with both normal and widened text to cover font differences.
+
+<a id="stable-dialog-frames"></a>
+**Stable dialog frames.** Choose a shared `DialogContent` frame for asynchronous
+collections and give the same frame to `deferredView` for lazy loading. A maximum
+height alone still lets short content move a centered dialog. Reserve space
+before the first read and keep long results scrollable at minimum window size.
+Debounce typing independently of opening. Preserve only owner- and query-matched
+rows while refreshing. The [Favorites scenario](../frontend/e2e/message-favorites.spec.ts)
+holds a list invocation at the mock boundary and compares bounds across
+loading, results, empty search and detail. Extend the
+[dialog audit](../frontend/e2e/ui-audit-dialogs.spec.ts) for new collection surfaces.
+
 <a id="desktop-choice-rows"></a>
 **Desktop choice rows.** Popovers can autofocus a checked radio even when a
 pointer opens the menu. A label-level `focus-within` ring then frames the entire
@@ -1548,6 +1570,24 @@ the control itself. Preserve forced colors and native keyboard behavior.
 In the [composer browser test](../frontend/e2e/composer-layout.spec.ts), check
 computed row borders, shadows and outlines on open, after a label click and
 after arrow navigation. Check focus on the control and Escape restoration too.
+
+When multiple buttons open the same choices, anchor the popover to the button
+that opened it. A hidden toolbar trigger has no layout box. The
+[composer regression](../frontend/e2e/message-expiry.spec.ts) collapses the
+toolbar and checks placement and Escape focus for both summary buttons.
+Use the shared popover and hint primitives to hide detached content. A
+virtualized row can remain mounted outside its scroll container. For transient
+row actions, dismiss the menu when its anchor leaves view and release any
+observer on close. The [message log regression](../frontend/e2e/ui-audit-message-log.spec.ts)
+checks that scrolling back does not reopen the picker.
+
+Background refresh must not replace settled content with a loading placeholder
+on each invalidation. Keep presentation scoped to the same owner and resource,
+and gate dependent actions on the latest result. In the
+[attachment menu test](../frontend/e2e/composer-layout.spec.ts), hold the
+device lookup open and compare the menu rectangle before, during and after
+an unchanged result. Exercise reversed responses and runtime replacement in
+`ComposerAdmission.test.ts`.
 
 A closing popup's delayed cleanup can outlive a newer popup's focus ownership.
 Default restoration may act only while focus is neutral or still belongs to the
@@ -1702,9 +1742,12 @@ Observe each published list, including when history precedes the submit reply.
 For a new outgoing file during an unresolved send, reuse the bounded operation
 observer. Match only committed identities before exposing the list. Two sends
 of the same photo retain distinct client IDs through out-of-order refreshes.
-When neither the submit response nor operation status is available, keep
-pending group uploads outside the timeline. Exercise a conversation switch
-during this gap and verify that only the real event renders as a message.
+Show outgoing attachments in the message log as soon as the local intent owns
+the source. Release the staged composer batch at handoff. If a new outgoing
+group file appears before either the submit response or the matching operation
+status, collapse unresolved previews to an inline sending status without
+assigning an event or discarding a retry source. Exercise conversation switches,
+subsequent drafts and delayed replies in [automatic delivery](../frontend/e2e/automatic-delivery.spec.ts).
 Use measured progress only while active and never infer transfer from missing metadata.
 
 **Evidence:** hold IPC unresolved beyond the observation deadline, attempt a
@@ -1724,6 +1767,14 @@ and prevent a stale completion from acknowledging that new demand. A failed
 destination write or an existing user export remains separate evidence.
 The [attachment export regression](../crates/mesh-talk-core/src/node/files.rs)
 checks the corrupt-cache recovery and the preserved destination.
+
+### Reset creation intent together
+
+A creation form owns its audience, title and retention choice together.
+Cancel or restore all three as a unit. Recheck the selected accounts before
+submission so a disappearing contact cannot silently change the audience or
+the membership rules. Exercise cancellation and roster churn in
+`CreateChannelDialog.test.ts`.
 
 ### Choose the storage owner
 
@@ -2659,6 +2710,20 @@ send timeout or qualify production behavior under network pressure.
 
 ### Test selection and browser observations
 
+For preloaded views, distinguish speculative failure from a failed user action.
+A single aborted request may already have recovered before the click. In the
+[settings recovery regression](../frontend/e2e/settings-recovery.spec.ts),
+observe a failed hover while the current page remains visible, then verify
+activation. For the retry path hold the dependency unavailable through the
+visible error, restore it and verify one additional request from Retry.
+
+When a sidebar and a dialog read the same command, wait for the sidebar's
+initial result before injecting a failure. The dialog can read before its
+portal appears and repeat that read on remount. Keep the fault active across
+those reads. For [connection recovery](../frontend/e2e/connection-recovery.spec.ts),
+restore the command before reopening and reject the held reads only after
+fresh details appear.
+
 Bind executable probes to the owning package, target kind and complete test
 identity, and require exactly one runnable match. A matching binary basename is
 not authority: Cargo can emit library and binary targets with the same name,
@@ -2867,6 +2932,17 @@ metadata, legacy decode and remount through the inline-media regressions.
 
 ### Fixtures that bypass production paths
 
+For synthetic file pastes, verify the file count on the dispatched event and
+that the composer prevented default handling. Firefox can drop the supplied
+files when constructing a synthetic clipboard event. Restore the transfer on
+that event only and keep the real paste handler and send flow under test.
+See the [private and group photo scenarios](../frontend/e2e/automatic-delivery.spec.ts).
+
+When multiple devices can answer account discovery, resolve the acting device
+from the committed grant before exercising a device-bound action. Fixture order
+does not identify the authorized device. The [temporary chat transition test](../crates/mesh-talk-core/src/node/account_group/tests/owner_targets.rs)
+keeps both siblings eligible and accepts on the signed invitation target.
+
 Retained attachment bytes and a committed offer do not establish receive consent.
 Before testing export publication or recovery, record acceptance through the
 normal receive decision path. When a case injects a failure after publication,
@@ -3039,9 +3115,9 @@ failure plus later-case execution with joined descendants; never disable the
 watchdog or use retries to qualify a failure.
 
 Transport reuse must not force file-card presentation onto conversation media.
-Expression and photo sending keep content unobscured and status in the message
-footer; local previews and completed byte counts never establish recipient
-receipt. Removing a visible progress widget must not retire authoritative
+Keep stickers unobscured. A small corner ring on a photo or video may show
+measured preparation or upload progress. Keep delivery in the footer.
+Local previews and completed byte counts never establish recipient receipt. Removing a visible progress widget must not retire authoritative
 approval, byte or custody observation after an early file-offer receipt. The
 [media rendering controls](../frontend/src/features/chat/MessageBubble.media.test.ts)
 and [actual photo/file journeys](../frontend/e2e/file-send-progress.spec.ts)
@@ -3191,7 +3267,11 @@ projection between polls. The existing `ready_history` owner in
 authorization controls remain fatal. Indexed queries on an acquired projection
 can themselves become stale after a concurrent append; propagate those results
 through the same pending-state classifier instead of unwrapping inside a match
-guard. Keep real checkpoint invalidation/reacquisition and automatic/manual
+guard. The [account self-control fixture](../crates/mesh-talk-core/src/node/channels/account_self_control.rs)
+checks chat list visibility on both devices within the same public convergence
+deadline as role and history. A ready list result must immediately match the
+expected visibility, including after an ordinary departure.
+Keep real checkpoint invalidation/reacquisition and automatic/manual
 departure recovery controls alongside the linked-device reconnect and
 classification tests.
 The source's positive message observation uses the same pending-state owner;

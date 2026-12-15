@@ -96,7 +96,11 @@ async function click(testId: string) {
     `[data-testid="${testId}"]`,
   );
   expect(element).not.toBeNull();
-  await act(async () => element!.click());
+  await act(async () => {
+    element!.click();
+    if (testId === "open-message-favorites")
+      await import("./FavoritesContents");
+  });
 }
 async function textClick(text: string) {
   const button = [...document.querySelectorAll("button")].find(
@@ -269,6 +273,12 @@ const listReads = () =>
   bridge.invoke.mock.calls.filter(
     ([command]) => command === "owner_list_message_favorites",
   ).length;
+it("reads on open without waiting for the search debounce or issuing a second read", async () => {
+  expect(listReads()).toBe(1);
+  await settleFavoritesList();
+  expect(listReads()).toBe(1);
+});
+
 it("does not commit one-second renders for settled non-expiring favorites contents", async () => {
   await settleFavoritesList();
   expect(document.body.textContent).toContain("saved");
@@ -598,4 +608,143 @@ it("only requests attachment status for the visible detail page", async () => {
   expect(document.querySelector('[aria-current="page"]')?.textContent).toBe(
     "2",
   );
+});
+
+it("requires confirmation, then retains the favorite when removal fails and allows retry", async () => {
+  await settleFavoritesList();
+  const confirm = async () => {
+    const buttons = [...document.querySelectorAll("button")].filter(
+      (b) => b.textContent?.trim() === "Remove favorite",
+    );
+    await act(async () => buttons[buttons.length - 1]!.click());
+  };
+  await textClick("Remove favorite");
+  await textClick("Cancel");
+  expect(
+    bridge.invoke.mock.calls.some(
+      ([name]) => name === "owner_remove_message_favorite",
+    ),
+  ).toBe(false);
+  await textClick("Remove favorite");
+  bridge.invoke.mockRejectedValueOnce(new Error("cannot remove"));
+  await confirm();
+  expect(document.body.textContent).toContain("cannot remove");
+  await confirm();
+  expect(document.body.textContent).not.toContain("View original");
+});
+
+it("keeps detail open when inspection fails or the source disappears", async () => {
+  await settleFavoritesList();
+  bridge.invoke.mockRejectedValueOnce(new Error("cannot inspect"));
+  await textClick("Edit notes");
+  expect(document.body.textContent).toContain("cannot inspect");
+  bridge.invoke.mockResolvedValueOnce({ existing: null });
+  await textClick("Edit notes");
+  expect(document.body.textContent).toContain(
+    "Message content is no longer available",
+  );
+  expect(document.querySelector('[data-testid="cancel-editor"]')).toBeNull();
+});
+
+it.each(["missing", "error"])(
+  "does not navigate to an unavailable original (%s)",
+  async (mode) => {
+    if (mode === "error")
+      bridge.invoke.mockRejectedValueOnce(new Error("unavailable"));
+    const { pending } = await startOriginal();
+    await act(async () => {
+      transport.resolve({ ...response, messages: [] });
+      delivery.resolve();
+      await pending;
+    });
+    expect(open).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("View original");
+  },
+);
+
+it("shows matching annotations and requests the next page with the same query", async () => {
+  await settleFavoritesList();
+  await textClick("Back");
+  const input = document.querySelector<HTMLInputElement>(
+    '[data-testid="favorites-search"]',
+  )!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!.call(input, "note");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  bridge.invoke.mockResolvedValueOnce({
+    items: [
+      {
+        ...favorite,
+        metadata: { ...favorite.metadata, notes: { m: "Note for Bob" } },
+      },
+    ],
+    has_more: true,
+  });
+  await settleFavoritesList();
+  expect(document.body.textContent).toContain("Note for Bob");
+  const before = listReads();
+  await textClick("Load more");
+  expect(listReads()).toBe(before + 1);
+  expect(input.value).toBe("note");
+});
+
+it("opens saved posts separately and returns to the message list", async () => {
+  await settleFavoritesList();
+  await textClick("Back");
+  bridge.invoke.mockResolvedValueOnce([[], false]);
+  await textClick("Saved posts");
+  expect(bridge.invoke).toHaveBeenCalledWith(
+    "nearby_favorites",
+    expect.objectContaining({ offset: 0 }),
+  );
+  await textClick("Back to posts");
+  expect(
+    document.querySelector('[data-testid="favorites-search"]'),
+  ).not.toBeNull();
+});
+
+it.each([
+  ["remove", false],
+  ["inspect", false],
+  ["remove", true],
+  ["inspect", true],
+] as const)(
+  "discards a late %s response after leaving detail (success %s)",
+  async (mode, success) => {
+    await settleFavoritesList();
+    const pending = deferred<void>();
+    if (mode === "remove") await textClick("Remove favorite");
+    bridge.invoke.mockImplementationOnce(async () => {
+      await pending.promise;
+      if (success) return { existing: favorite };
+      throw new Error("stale failure");
+    });
+    if (mode === "remove") {
+      const choices = [...document.querySelectorAll("button")].filter(
+        (b) => b.textContent?.trim() === "Remove favorite",
+      );
+      await act(async () => choices[choices.length - 1].click());
+    } else await textClick("Edit notes");
+    await textClick("Back");
+    await act(async () => pending.resolve());
+    expect(document.body.textContent).not.toContain("stale failure");
+    expect(
+      document.querySelector('[data-testid="favorites-search"]'),
+    ).not.toBeNull();
+  },
+);
+
+it("refuses an expired message in the original context", async () => {
+  const { pending } = await startOriginal();
+  const expired = { ...response.messages[0], expires_at_ms: Date.now() - 1 };
+  await act(async () => {
+    transport.resolve({ ...response, messages: [expired] });
+    delivery.resolve();
+    await pending;
+  });
+  expect(open).not.toHaveBeenCalled();
 });

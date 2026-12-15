@@ -3,6 +3,71 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Resolve the local AI evaluator once per run
+
+Different installed Codex versions can expose different catalogs for the same
+account. Use the newest stable CLI on PATH and its preferred visible model.
+Keep explicit provider commands authoritative and require one in CI. See the
+[evaluation workflow](evals/README.md#evaluation-workflow-and-limits).
+
+## Keep asynchronous collections in a stable dialog frame
+
+Choose the responsive frame at the trigger and reuse it for slow module loads
+and rendered content. Data arrival, filtering and refresh must preserve the
+centered window bounds. Keep simple confirmations content-sized. See the
+[dialog regression rule](ai-coding-reliability.md#stable-dialog-frames).
+
+## Position floating controls at their visible owner
+
+Each composer entry point owns its trigger and shares the menu choices.
+Popovers and hints hide when clipped away from their anchors. A reaction
+picker closes when its message action leaves view, even if virtualization
+retains the row. See the [desktop choice rules](ai-coding-reliability.md#desktop-choice-rows).
+
+## Hide inactive devices only in Message Yourself
+
+The [device list](help/topics/link-devices.md) uses the existing inventory refresh
+and a local account's native observation history. Keep one timestamp per certified
+sibling, including hidden siblings, so restart cannot reset the 72-hour window.
+Only live device evidence advances it. Certificate membership, synchronization
+and access remain independent of this display rule.
+
+## Keep device names independent of attachment settings
+
+The current account installation owns its [device name](help/topics/link-devices.md#name-this-device).
+The profile and device list share one editor. The name is private to linked
+devices unless the user explicitly shares it with authorized contacts. Keep
+the existing encrypted record layout, but merge field-specific updates under
+the local policy lock. Only changes to download policy invalidate pending
+attachment work. Renaming a device must leave the account nickname intact.
+
+## Keep find and navigation inside the active desktop surface
+
+Use the [desktop interaction rules](../frontend/DESIGN.md) for shared dialogs.
+Find opens message search in chat and focuses the visible search field within
+the active dialog. Canceling search preserves the draft selection. Category navigation moves focus
+before activation. Roster filtering narrows presentation only, preserving
+selection, visibility rules and group authority. Maintain the
+[task inventory](evals/README.md#desktop-interaction-review) alongside views.
+
+## Warm chat views without starting feature work
+
+Keep conversation input and call controls available immediately. Use the
+[chat view loading policy](performance-requirements.md#chat-view-loading)
+to prepare optional UI code on visible idle time or an existing interaction.
+Mounting remains the boundary for account reads, media access and subscriptions.
+Measure the static import graph and the warmup cost together.
+
+## Separate feature maturity from access
+
+Use [Early access](settings.md#early-access) for capabilities that may disappear
+or still need real-world validation. Calling is generally available with a saved
+opt-out. Mark Nearby posts and My drive with quiet stage icons at their main
+entry points. Keep the feature name readable and disclose stage text on hover
+or keyboard focus. Use the same icons in settings.
+Keep details such as automatic copies under the parent feature. Sharing and
+automatic copies require separate decisions. Never use a maturity label to grant access.
+
 ## Preserve verified chat state across one missed identity observation
 
 Use [desktop identity recovery](scheduled-work.md#desktop-identity-recovery)
@@ -317,9 +382,22 @@ in all chat surfaces and continue using native fonts on other platforms.
 The [presentation contract](module-boundaries.md#windows-country-flag-presentation)
 owns selection, provenance and acceptance.
 
+## Retire declined invitations without deleting chat history
+
+Use the current signed account closure and the indexed transcript to omit an
+empty declined invitation from the desktop list. Keep the closure for replay.
+Never persist a channel-wide hide decision for an invitation. A later grant,
+an ordinary departure and retained history keep their own visibility.
+See [membership](help/topics/channels.md#review-membership).
+
 ## Keep temporary chats separate from ordinary history
 
-Create an independent account group even for two people. Bind its lifetime to
+Create a mutable temporary account group even for two people. Keep older
+signed fixed pairs immutable. Resolve direct controls from exactly two
+accepted accounts at roster refresh, including after removal or departure.
+Keep invitations history-free even when an older group used a different
+default. Keep live
+transfers and calls independent of chat history and expiry. Bind its lifetime to
 the signed invitation and reuse owner dissolution for early closure. Enforce
 expiry on reads and sends while the existing maintenance worker reclaims
 managed history. See [temporary chats](help/topics/channels.md#temporary-chats).
@@ -517,7 +595,29 @@ dedicated post-office backend if sustained custody traffic exhausts one writer
 after transaction and checkpoint costs have been measured. See the
 [storage design](ARCHITECTURE.md#local-storage-design).
 
+## Reserve sidebar space for conversations
+
+Keep Favorites, Drive and Nearby in one row with localized short labels and
+full accessible names. Keep creation controls above the scroll region. At
+normal scale in a connected session without warnings, reserve at least the
+window height minus 320 CSS pixels for conversations. Direct-message folding
+is session-local and does not change contact policy, pinning or offline
+expansion. Separately, [Message Yourself](settings.md#personal-chat-in-the-sidebar)
+defaults to expanded and keeps a compact bookmark when collapsed. The native
+account settings writer stores this explicit choice on the device. Only visible sections participate in conversation arrow navigation.
+Keep the disclosure arrow beside the section name and group the personal
+shortcut and restore control at the opposite edge. The footer shows the
+observed online count with its presence dot. Explain the count on hover and
+keyboard focus, retaining the short label on devices without hover.
+See [sidebar layout checks](../frontend/e2e/sidebar-row-layout.spec.ts).
+
 ## Show online contacts first in the sidebar
+
+Keep the [contact subtitle](../frontend/DESIGN.md) for draft or message
+previews. Avatar dots and their descriptions carry presence. If the transcript
+is absent, a visible contact can read one latest item under the current
+desktop owner, with two reads in flight across the sidebar. Discard the
+excerpt on exit and leave unread state and the transcript cache untouched.
 
 Keep pinned conversations, Message Yourself, online and reconnecting contacts
 visible. Show up to five other offline contacts by default. Always fold
@@ -920,6 +1020,9 @@ Only the current owner changes group policy. A stop preserves earlier grants
 and a later start never upgrades unmarked messages. Preserve the author check,
 expiry, membership checks and visible tombstones. The conversation shows a
 persistent warning and eligible messages keep an individual indicator.
+Ordinary chat remains usable during recall reconciliation. Show verification
+progress and retry in recall details, or at invitation acceptance where the
+decision depends on the rules. Keep confirmed warnings visible during refresh.
 A local recall reports a request, without implying removal on every device.
 Filter expired results at read time, including placeholders, independently
 of scheduled cleanup.
@@ -982,6 +1085,36 @@ Only independently retained Favorite attachments carry contents by default.
 Explicit local migration also includes eligible attachment bytes and portable
 account documents and preferences. The destination creates a new device.
 Google Drive and standard exports retain their existing budgets and formats. See [Backup and recovery](backup-recovery.md).
+
+## Direct transfer in a private conversation
+
+Keep the [open attachment menu](attachment-transfer.md#live-direct-transfer)
+stable while routes refresh. Previous observations may preserve layout but
+cannot authorize a transfer.
+
+Message Yourself stores an encrypted attachment before any device selection.
+Each authorized linked device can later request that version from a certified
+source. Use the existing attachment policy and recall checks for both ordinary
+and direct retrieval. A direct pull must verify the retained manifest even for
+an explicitly selected plaintext stream. The immediate-send shortcut remains
+independent of card sync. Private live invitations can target one exact device
+or let the first consenting eligible device claim the single stream.
+
+Keep ordinary attachments and [single-device live sessions](attachment-transfer.md#live-direct-transfer)
+separate. Both support encrypted and plaintext bodies. Ordinary personal
+attachments always stay encrypted. A live send to another certified device
+or a private peer requires explicit acceptance and a save receipt. It has
+no recoverable message or custody obligation. Use authenticated Noise frames
+by default, require explicit plaintext selection and never downgrade.
+Whole-file SHA-256 is optional independently of frame authentication.
+A routed LAN or VPN can supply the direct device connection. A post office
+cannot relay it. The app does not assert how the VPN carries packets.
+
+Use bounded `sendfile` on macOS and Linux for plaintext without SHA-256. Keep
+Windows live sends buffered because `TransmitFile` consistently increased
+elapsed time in paired Windows 11 to macOS LAN tests. Retain buffered
+reception and hash the exact outgoing bytes in the reader when verification
+is enabled. Legacy plaintext framing is unchanged.
 
 ## Chunk-addressed file transfer protocol (v2)
 
@@ -1064,6 +1197,11 @@ for special visibility, protected images and sticker aliases. Choose the
 [storage kind](attachment-transfer.md#chat-images-and-video) before signing a
 new offer while keeping automatic receipt limits independent of storage.
 Preserve the original digest on retries of existing group operations.
+
+Show private and group sends in the conversation immediately after handoff.
+Preserve the local row key through exact event reconciliation. A temporary
+lack of file metadata must never create an upload tray or prevent a later
+draft. See [attachment presentation](attachment-transfer.md#chat-images-and-video).
 
 Keep the signed media intent distinct from automatic receipt, playback and
 export. The [chat media policy](attachment-transfer.md#chat-images-and-video)

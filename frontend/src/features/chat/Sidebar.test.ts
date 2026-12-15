@@ -19,6 +19,8 @@ const { chatState, policyState, serialPoll } = vi.hoisted(() => ({
     unread: { "account:alice": 2 },
     pendingUnknownUnread: {},
     ledger: {},
+    deleted: {},
+    historyRequests: {},
     messages: {
       "account:alice": [{ text: "See you on the LAN" }],
     } as Record<
@@ -115,7 +117,10 @@ vi.mock("@/lib/theme", () => ({
 vi.mock("./HiddenContactsDialog", () => ({
   ContactContextMenu: ({ children }: { children: React.ReactNode }) => children,
 }));
-vi.mock("./CreateChannelDialog", () => ({ CreateChannelDialog: () => null }));
+vi.mock("./CreateChannelDialog", () => ({
+  CreateChannelDialog: () => null,
+  TemporaryLauncher: () => null,
+}));
 vi.mock("./SearchDialog", () => ({ SearchDialog: () => null }));
 vi.mock("./FilesTray", () => ({ FilesTray: () => null }));
 vi.mock("./LinkDeviceDialog", () => ({ LinkDeviceDialog: () => null }));
@@ -137,14 +142,16 @@ function expectConversation(
   html: string,
   id: string,
   name: string,
-  preview: string,
+  preview: string | null,
 ) {
   const row = html.match(
     new RegExp(`data-testid="conversation-row-${id}"[^>]*>(.*?)</button>`, "s"),
   );
   expect(row).not.toBeNull();
   expect(row?.[1]).toContain(name);
-  expect(row?.[1]).toContain(preview);
+  if (preview === null)
+    expect(row?.[1]).not.toMatch(/Online|Offline|Seen by this client/);
+  else expect(row?.[1]).toContain(preview);
 }
 
 beforeEach(async () => {
@@ -395,14 +402,14 @@ it("uses an attachment name as the latest peer preview", () => {
   expectConversation(html, "alice", "Alice", "project.pdf");
 });
 
-it("falls back to presence and member count when conversations have no messages", () => {
+it("keeps empty contacts name-only and retains group member count", () => {
   chatState.messages = {};
   chatState.channels = [
     { channel_id: "group", name: "Study", owner: "me", member_count: 3 },
   ];
   const html = renderToStaticMarkup(createElement(Sidebar));
 
-  expectConversation(html, "alice", "Alice", "Online");
+  expectConversation(html, "alice", "Alice", null);
   expectConversation(html, "group", "Study", "3 members · 0 known online");
 });
 
@@ -516,7 +523,7 @@ it.each([80, 81])(
     const html = renderToStaticMarkup(createElement(Sidebar));
     expect(html).toContain('data-nav-position="1"');
     expect(html).toContain(`data-nav-position="${count + 2}"`);
-    expectConversation(html, "person-0", "First", "Online");
+    expectConversation(html, "person-0", "First", null);
     expectConversation(html, "group", "Study", "3 members · 0 known online");
     expect(html.includes('data-testid="virtual-section"')).toBe(count === 81);
     expect(html.indexOf('conversation-row-person-1"')).toBeLessThan(
@@ -583,7 +590,7 @@ it("keeps unresolved account access ahead of an old group preview", () => {
   expect(html).not.toContain("Old group preview");
 });
 
-it("keeps the owner rename dialog open until its original operation commits", async () => {
+it.each(["Save", "Enter"])("waits for rename via %s", async (via) => {
   chatState.channels = [
     {
       channel_id: "group",
@@ -643,11 +650,25 @@ it("keeps the owner rename dialog open until its original operation commits", as
       )!.set!.call(input, "Renamed");
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    await act(async () =>
-      [...document.body.querySelectorAll<HTMLButtonElement>("button")]
-        .find((button) => button.textContent === "Save")!
-        .click(),
-    );
+    const enter = (isComposing: boolean) =>
+      act(async () => {
+        input.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Enter",
+            isComposing,
+            bubbles: true,
+          }),
+        );
+      });
+    await enter(true);
+    expect(chatState.renameChannel).not.toHaveBeenCalled();
+    if (via === "Enter") await enter(false);
+    else
+      await act(async () =>
+        [...document.body.querySelectorAll<HTMLButtonElement>("button")]
+          .find((button) => button.textContent === "Save")!
+          .click(),
+      );
     expect(chatState.renameChannel).toHaveBeenCalledExactlyOnceWith(
       "group",
       "Renamed",
@@ -746,5 +767,89 @@ it("shows own presence only for the current owner's confirmed visibility", async
   } finally {
     await act(async () => root.unmount());
     usePrivacy.getState().reset();
+  }
+});
+
+it("keeps the personal row on failure and restores keyboard focus after saving a retry", async () => {
+  const original = useSettings.getState();
+  const open = vi.spyOn(chatState, "open");
+  chatState.active = { kind: "account", id: "my-account", name: "Me" };
+  const save = vi
+    .fn(async (collapsed: boolean) => {
+      useSettings.setState({ personalCollapsed: collapsed });
+    })
+    .mockRejectedValueOnce(new Error("disk full"));
+  useSettings.setState({
+    owner: "owner",
+    personalCollapsed: false,
+    savePersonalCollapsed: save,
+  });
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const button = (id: string) =>
+    host.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)!;
+  const toggle = () => button("personal-toggle");
+  try {
+    await act(async () => root.render(createElement(Sidebar)));
+    await act(async () => toggle().click());
+    expect(host.textContent).toContain(i18n.t("sidebar.personalSaveFailed"));
+    expect(toggle().getAttribute("aria-expanded")).toBe("true");
+    await act(async () => {
+      toggle().focus();
+      toggle().click();
+    });
+    expect(document.activeElement).toBe(toggle());
+    expect(toggle().getAttribute("aria-expanded")).toBe("false");
+    expect(host.textContent).not.toContain(
+      i18n.t("sidebar.personalSaveFailed"),
+    );
+    await act(async () => button("direct-messages-toggle").click());
+    expect(button("direct-messages-toggle").getAttribute("aria-expanded")).toBe(
+      "false",
+    );
+    await act(async () => button("direct-messages-toggle").click());
+    expect(button("personal-shortcut").getAttribute("aria-current")).toBe(
+      "true",
+    );
+    await act(async () => button("personal-shortcut").click());
+    expect(open).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "my-account" }),
+    );
+    await act(async () => toggle().click());
+    expect(save.mock.calls).toEqual([[true], [true], [false]]);
+    expect(toggle().getAttribute("aria-expanded")).toBe("true");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    open.mockRestore();
+    useSettings.setState(original);
+  }
+});
+it("keeps the unread review at its opening height while sources change", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const height = vi
+    .spyOn(HTMLElement.prototype, "offsetHeight", "get")
+    .mockReturnValue(340);
+  try {
+    await act(async () => root.render(createElement(Sidebar)));
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>(
+          '[data-testid="unread-review-trigger"]',
+        )!
+        .click(),
+    );
+    const review = document.querySelector<HTMLElement>(
+      '[data-testid="unread-review"]',
+    )!;
+    expect(review.style.height).toBe("340px");
+    height.mockReturnValue(200);
+    await act(async () => root.render(createElement(Sidebar)));
+    expect(review.style.height).toBe("340px");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    height.mockRestore();
   }
 });

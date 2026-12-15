@@ -2,6 +2,7 @@ import * as React from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { isFindShortcut } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import { PANE_OVERSCROLL } from "@/lib/desktopScroll";
 import { preserveNewerFocusOnClose } from "./focus-restoration";
@@ -25,35 +26,100 @@ const DialogOverlay = React.forwardRef<
 ));
 DialogOverlay.displayName = DialogPrimitive.Overlay.displayName;
 
+// Async collections reserve the same viewport from module load through settled results.
+// Keep short dialogs intrinsic and allow scrolling at small window sizes.
+const dialogFrames = {
+  compact: "max-w-sm h-[min(22rem,85dvh)]",
+  panel: "max-w-md h-[min(38rem,85dvh)]",
+  list: "max-w-lg h-[min(32rem,85dvh)]",
+  form: "max-w-lg h-[min(42rem,85dvh)]",
+  reader: "max-w-xl h-[min(48rem,88dvh)]",
+  browser: "max-w-2xl h-[min(42rem,85dvh)]",
+  wide: "max-w-3xl h-[min(42rem,85dvh)]",
+  workspace: "max-w-3xl h-[min(48rem,90dvh)]",
+  report: "max-w-[min(50rem,calc(100vw-2rem))] h-[min(44rem,88dvh)]",
+};
+export type DialogFrame = keyof typeof dialogFrames;
+
 const DialogContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
-  React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>
->(({ className, children, onCloseAutoFocus, ...props }, ref) => {
-  const { t } = useTranslation();
-  return (
-    <DialogPortal>
-      <DialogOverlay />
-      <DialogPrimitive.Content
-        ref={ref}
-        className={cn(
-          `dialog-surface fixed left-1/2 top-1/2 z-50 grid grid-cols-[minmax(0,1fr)] max-h-[calc(100vh-2rem)] w-[calc(100vw-2rem)] max-w-md [translate:-50%_-50%] gap-4 overflow-y-auto ${PANE_OVERSCROLL} [scrollbar-gutter:stable] rounded-xl border bg-popover p-5 shadow-elevation-lg duration-150 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0`,
-          className,
-        )}
-        {...props}
-        onCloseAutoFocus={(event) => {
-          onCloseAutoFocus?.(event);
-          preserveNewerFocusOnClose(event);
-        }}
-      >
-        {children}
-        <DialogPrimitive.Close className="absolute right-1 top-1 flex h-11 w-11 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
-          <X className="h-4 w-4" />
-          <span className="sr-only">{t("common.close")}</span>
-        </DialogPrimitive.Close>
-      </DialogPrimitive.Content>
-    </DialogPortal>
-  );
-});
+  React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & {
+    frame?: DialogFrame;
+  }
+>(
+  (
+    {
+      className,
+      frame,
+      children,
+      onCloseAutoFocus,
+      onKeyDown,
+      onEscapeKeyDown,
+      ...props
+    },
+    ref,
+  ) => {
+    const { t } = useTranslation();
+    return (
+      <DialogPortal>
+        <DialogOverlay />
+        <DialogPrimitive.Content
+          ref={ref}
+          className={cn(
+            `dialog-surface fixed left-1/2 top-1/2 z-50 grid grid-cols-[minmax(0,1fr)] max-h-[calc(100vh-2rem)] w-[calc(100vw-2rem)] max-w-md [translate:-50%_-50%] gap-4 overflow-y-auto ${PANE_OVERSCROLL} [scrollbar-gutter:stable] rounded-xl border bg-popover p-5 shadow-elevation-lg duration-150 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0`,
+            frame && "content-start",
+            frame && dialogFrames[frame],
+            className,
+          )}
+          {...props}
+          onEscapeKeyDown={(event) => {
+            if (event.isComposing || event.keyCode === 229) {
+              event.preventDefault();
+              return;
+            }
+            onEscapeKeyDown?.(event);
+          }}
+          onKeyDown={(event) => {
+            onKeyDown?.(event);
+            if (
+              event.defaultPrevented ||
+              !isFindShortcut(event.nativeEvent) ||
+              !(event.target instanceof Element) ||
+              event.target.closest('[role="dialog"]') !== event.currentTarget ||
+              event.target.closest("[data-shortcut-recording]")
+            )
+              return;
+            // Search the active panel only. Nested dialogs and shortcut editors own their keys.
+            const fields =
+              event.currentTarget.querySelectorAll<HTMLInputElement>(
+                'input[type="search"], input[role="combobox"][aria-autocomplete="list"]',
+              );
+            const target = Array.from(fields).find(
+              (field) =>
+                !field.disabled &&
+                field.getClientRects().length &&
+                field.closest('[role="dialog"]') === event.currentTarget,
+            );
+            if (!target) return;
+            event.preventDefault();
+            target.focus();
+            target.select();
+          }}
+          onCloseAutoFocus={(event) => {
+            onCloseAutoFocus?.(event);
+            preserveNewerFocusOnClose(event);
+          }}
+        >
+          {children}
+          <DialogPrimitive.Close className="absolute right-1 top-1 flex h-11 w-11 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
+            <X className="h-4 w-4" />
+            <span className="sr-only">{t("common.close")}</span>
+          </DialogPrimitive.Close>
+        </DialogPrimitive.Content>
+      </DialogPortal>
+    );
+  },
+);
 DialogContent.displayName = DialogPrimitive.Content.displayName;
 
 function DialogHeader({
@@ -75,7 +141,7 @@ const DialogTitle = React.forwardRef<
   <DialogPrimitive.Title
     ref={ref}
     className={cn(
-      "break-words font-display text-lg font-semibold leading-6 tracking-tight",
+      "[overflow-wrap:anywhere] font-display text-lg font-semibold leading-6 tracking-tight",
       className,
     )}
     {...props}
@@ -89,7 +155,10 @@ const DialogDescription = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <DialogPrimitive.Description
     ref={ref}
-    className={cn("text-sm leading-5 text-muted-foreground", className)}
+    className={cn(
+      "min-w-0 [overflow-wrap:anywhere] text-sm leading-5 text-muted-foreground",
+      className,
+    )}
     {...props}
   />
 ));

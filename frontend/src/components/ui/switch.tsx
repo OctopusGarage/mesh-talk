@@ -35,13 +35,13 @@ export function Switch({
     >
       <span
         className={cn(
-          "pointer-events-none relative flex h-5 w-9 items-center rounded-full transition-colors",
+          "pointer-events-none relative flex h-5 w-9 items-center rounded-full transition-colors duration-100",
           checked ? "bg-primary" : "bg-input",
         )}
       >
         <span
           className={cn(
-            "block h-4 w-4 rounded-full bg-background shadow transition-transform",
+            "block h-4 w-4 rounded-full bg-background shadow transition-transform duration-150 ease-out",
             checked ? "translate-x-[18px]" : "translate-x-0.5",
           )}
         />

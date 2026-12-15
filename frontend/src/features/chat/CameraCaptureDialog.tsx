@@ -607,7 +607,7 @@ export function CameraCaptureDialog({
               aria-label={t("cameraCapture.preview")}
               onLoadedData={() => setReady(true)}
               className={cn(
-                "h-full w-full object-contain transition-transform duration-300",
+                "h-full w-full object-contain transition-transform duration-200 ease-out",
                 mirrored && "-scale-x-100",
               )}
             />
@@ -660,7 +660,7 @@ export function CameraCaptureDialog({
                 const next = devices[(currentIndex + 1) % devices.length];
                 setDeviceId(next.deviceId);
               }}
-              className="absolute bottom-3 right-3 flex h-9 w-9 items-center justify-center rounded-full bg-black/50 text-white backdrop-blur-sm transition-all duration-150 hover:bg-black/70 disabled:opacity-40"
+              className="absolute bottom-3 right-3 flex h-9 w-9 items-center justify-center rounded-full bg-black/50 text-white backdrop-blur-sm transition-colors duration-100 hover:bg-black/70 disabled:opacity-40"
             >
               <SwitchCamera className="h-4 w-4" />
             </button>

@@ -97,6 +97,9 @@ _Avoid_: channel membership, device certificate, session token.
 
 **Temporary chat**:
 An independently invited account group with a lifetime fixed by its creator.
+Two accepted accounts use direct controls. More accepted accounts use group
+controls. Either transition preserves the conversation and its history.
+Only legacy fixed pairs prohibit membership changes.
 An authorized message may extend an inactivity deadline up to the chosen
 maximum. An explicit end by the owner is final.
 See [temporary chats](docs/help/topics/channels.md#temporary-chats).

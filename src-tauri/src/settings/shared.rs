@@ -99,6 +99,7 @@ pub(super) fn chat_reading_patch(patch: &Value) -> bool {
         "chat_message_side",
         "chat_message_spacing",
         "chat_text_size",
+        "personal_chat_collapsed",
         "conversation_expiry",
         "message_sound",
         "message_tone",
@@ -222,6 +223,7 @@ mod tests {
         let original = AppSettings {
             download_dir: "/local".into(),
             notifications: false,
+            calls_enabled: false,
             ringtone: "marimba".into(),
             ..AppSettings::default()
         };

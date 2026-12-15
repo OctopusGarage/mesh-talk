@@ -6,6 +6,20 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 const PREFIX: &[u8] = b"MTTEMP01";
+// Keep the legacy temporary namespace and 128 random bits. The signed
+// genesis must match the discriminator before replay admits membership.
+const PAIR: &[u8] = b"MTTEMP01FIXED002";
+pub(super) fn fixed_pair(id: ConversationId) -> bool {
+    id.as_bytes().starts_with(PAIR)
+}
+pub(super) fn require_mutable_members(id: ConversationId) -> Result<(), NodeError> {
+    if fixed_pair(id) {
+        return Err(NodeError::Channel(
+            "temporary pair membership is fixed".into(),
+        ));
+    }
+    Ok(())
+}
 const YEAR: u64 = 365 * 86_400_000;
 const SCHEMA: &str = "
 CREATE TABLE temporary_chats(channel BLOB PRIMARY KEY,created INTEGER NOT NULL,idle INTEGER NOT NULL,hard INTEGER NOT NULL,deadline INTEGER NOT NULL,ended INTEGER NOT NULL,dirty INTEGER NOT NULL) WITHOUT ROWID;
@@ -41,6 +55,7 @@ pub enum TemporaryChat {
 }
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct TemporaryChatInfo {
+    pub fixed_pair: bool,
     pub created_at_ms: u64,
     pub idle_ms: Option<u64>,
     pub hard_deadline_ms: Option<u64>,
@@ -73,6 +88,8 @@ impl TemporaryChat {
         };
         let mut id = *crate::channel::new_channel_id().as_bytes();
         id[..PREFIX.len()].copy_from_slice(PREFIX);
+        // MTCT2 remains read-only for legacy fixed pairs. New chats use the
+        // mutable invitation format regardless of the initial account count.
         let bytes = [
             crate::channel::model::TEMPORARY_GENESIS,
             &idle.to_be_bytes(),
@@ -102,9 +119,7 @@ pub(super) fn project_on(
         )?;
     } else if let Some(root) =
         event.filter(|e| kind == EventKind::MembershipChange && e.parents.is_empty())
-        && let Some(bytes) = root
-            .ciphertext
-            .strip_prefix(crate::channel::model::TEMPORARY_GENESIS)
+        && let Some(bytes) = crate::channel::model::temporary_rule(&root.ciphertext)
         && let Some(rule) = bytes.get(..16)
     {
         let idle = u64::from_be_bytes(rule[..8].try_into().unwrap());
@@ -135,6 +150,17 @@ pub(super) fn project_on(
     Ok(())
 }
 impl Node {
+    /// Only accepted account bindings determine the current direct target.
+    /// Never infer a peer from device count, presence or an incomplete projection.
+    pub fn temporary_chat_peer(&self, id: ConversationId) -> Option<String> {
+        if !marked(id) {
+            return None;
+        }
+        let own = self.account_id();
+        let book = self.channels.lock().expect("channels mutex not poisoned");
+        book.state(&id)?.accepted_pair_peer(&own).map(str::to_owned)
+    }
+
     pub fn temporary_chat_info(
         &self,
         id: ConversationId,
@@ -150,6 +176,7 @@ impl Node {
             Ok(query
                 .query_row([id.as_bytes().as_slice()], |r| {
                     Ok(TemporaryChatInfo {
+                        fixed_pair: fixed_pair(id),
                         created_at_ms: r.get::<_, i64>(0)? as u64,
                         idle_ms: r.get::<_, Option<i64>>(1)?.map(|n| n as u64),
                         hard_deadline_ms: r.get::<_, Option<i64>>(2)?.map(|n| n as u64),
@@ -207,6 +234,15 @@ impl Node {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn temporary_chat_legacy_pair_remains_immutable() {
+        let mut bytes = [0; 32];
+        bytes[..PAIR.len()].copy_from_slice(PAIR);
+        assert!(require_mutable_members(ConversationId::new(bytes)).is_err());
+        bytes[PREFIX.len()] = 0;
+        assert!(require_mutable_members(ConversationId::new(bytes)).is_ok());
+    }
 
     #[test]
     fn temporary_chat_replay_uses_signed_activity_and_never_reopens_after_end() {

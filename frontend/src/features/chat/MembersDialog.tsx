@@ -1,7 +1,11 @@
 import { DeleteChatDialog } from "./DeleteChatDialog";
 import { GroupControlStatus, PendingGroupControls } from "./GroupControlStatus";
 import { useGroupControlOperation } from "./useGroupControlOperation";
-import { canManageChannel, canParticipateChannel } from "./channelPermissions";
+import {
+  channelCapabilities,
+  canManageChannel,
+  canParticipateChannel,
+} from "./channelPermissions";
 import { ChannelMetadataSettings } from "./ChannelMetadataSettings";
 import {
   channelMemberAccounts,
@@ -29,6 +33,7 @@ import {
   DialogDescription,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { IdentityCrest } from "@/components/identity";
 import {
@@ -90,6 +95,7 @@ export function MembersDialog({ dissolved = false }: { dissolved?: boolean }) {
   const channel = useChat((s) =>
     s.channels?.find((item) => item.channel_id === channelId),
   );
+  const capabilities = channelCapabilities(channel);
   const sharedReference = channel?.shared_reference === true;
   const accountAccess =
     liveSnapshot?.account_access !== undefined
@@ -120,6 +126,7 @@ export function MembersDialog({ dissolved = false }: { dissolved?: boolean }) {
   const localOwner = useAuth((s) => s.user?.id);
   const authGeneration = useAuth((s) => s.generation);
   const runtimeScope = useChat((s) => `${s.runEpoch}:${s.identityEpoch}`);
+  const renameChannel = useChat((s) => s.renameChannel);
   const addMember = useChat((s) => s.addMember);
   const removeMember = useChat((s) => s.removeMember);
   const removeMemberAccount = useChat((s) => s.removeMemberAccount);
@@ -388,7 +395,7 @@ export function MembersDialog({ dissolved = false }: { dissolved?: boolean }) {
           <Users className="h-4 w-4" />
         </Button>
       </DialogTrigger>
-      <DialogContent>
+      <DialogContent frame="panel">
         <DialogHeader>
           <DialogTitle className="flex min-w-0 flex-wrap items-baseline gap-2">
             {settingsOpen ? t("members.groupSettings") : t("members.title")}
@@ -427,6 +434,38 @@ export function MembersDialog({ dissolved = false }: { dissolved?: boolean }) {
             )}
         </DialogHeader>
 
+        {open &&
+          !settingsOpen &&
+          isOwner &&
+          channel?.temporary &&
+          !sharedReference && (
+            <form
+              key={`${channel.channel_id}:${channel.name}`}
+              className="flex items-center gap-2"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const title = String(
+                  new FormData(event.currentTarget).get("title") ?? "",
+                ).trim();
+                if (!busy && title && title !== channel.name)
+                  void operation.run(() =>
+                    renameChannel(channel.channel_id, title),
+                  );
+              }}
+            >
+              <Input
+                name="title"
+                required
+                pattern=".*\S.*"
+                defaultValue={channel.name}
+                aria-label={t("sidebar.renameChannelTitle")}
+                disabled={busy}
+              />
+              <Button type="submit" variant="outline" disabled={busy}>
+                {t("common.save")}
+              </Button>
+            </form>
+          )}
         <GroupControlStatus
           outcome={operation.outcome}
           cancelRequested={operation.cancelRequested}
@@ -449,20 +488,24 @@ export function MembersDialog({ dissolved = false }: { dissolved?: boolean }) {
               <ArrowLeft className="h-4 w-4" />
               {t("members.backToMembers")}
             </Button>
-            {!sharedReference && open && channelId && (
-              <ChannelMetadataSettings
-                key={`${channelId}:${localOwner}:${authGeneration}:${runtimeScope}:${myId}:metadata`}
-                channelId={channelId}
-                canManage={
-                  isOwner &&
-                  !channel?.archived &&
-                  !channel?.left &&
-                  !channel?.pending_invite
-                }
-              />
-            )}
+            {capabilities.groupSettings &&
+              !sharedReference &&
+              open &&
+              channelId && (
+                <ChannelMetadataSettings
+                  key={`${channelId}:${localOwner}:${authGeneration}:${runtimeScope}:${myId}:metadata`}
+                  channelId={channelId}
+                  canManage={
+                    isOwner &&
+                    !channel?.archived &&
+                    !channel?.left &&
+                    !channel?.pending_invite
+                  }
+                />
+              )}
             {channelId && (
               <GroupPreferences
+                showHistory={!channel?.temporary}
                 key={`${channelId}:${localOwner}:${authGeneration}:${runtimeScope}:${myId}`}
                 channelId={channelId}
                 myId={myId}
@@ -485,6 +528,15 @@ export function MembersDialog({ dissolved = false }: { dissolved?: boolean }) {
           </>
         ) : (
           <>
+            {isOwner &&
+              channel?.temporary &&
+              capabilities.manageMembers &&
+              memberAccounts.length === 1 &&
+              memberAccounts[0].accountId === myAccountId && (
+                <p className="text-sm text-muted-foreground">
+                  {t("temporary.alone")}
+                </p>
+              )}
             <motion.div
               initial={animateMembers ? "hidden" : false}
               animate="visible"
@@ -492,6 +544,23 @@ export function MembersDialog({ dissolved = false }: { dissolved?: boolean }) {
             >
               <VirtualRosterList
                 items={memberAccounts}
+                searchText={(group) => {
+                  const m = group.representative;
+                  const identity = displayIdentity({
+                    accountId: group.accountId,
+                    deviceId: m.user_id,
+                    fallbackName: m.name,
+                    accounts,
+                    peers,
+                    favorites,
+                  });
+                  return [
+                    identity.name,
+                    identity.canonicalName,
+                    group.accountId,
+                    m.user_id === myId ? myName : "",
+                  ].join(" ");
+                }}
                 maxHeight={224}
                 rowHeight={58}
                 focusSelector="[data-member-row]"
@@ -623,28 +692,31 @@ export function MembersDialog({ dissolved = false }: { dissolved?: boolean }) {
                             {t("members.pendingAcceptance")}
                           </span>
                         )}
-                        {isOwner && !memberIsOwner && !group.accountId && (
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            title={t("common.remove")}
-                            aria-label={`${t("common.remove")} ${name}`}
-                            disabled={busy}
-                            onClick={() =>
-                              channelId &&
-                              setPendingRemoval({
-                                channelId,
-                                id: m.user_id,
-                                name,
-                                account: false,
-                              })
-                            }
-                          >
-                            <X className="h-4 w-4" />
-                          </Button>
-                        )}
                         {isOwner &&
-                          !channel?.temporary &&
+                          capabilities.manageMembers &&
+                          !memberIsOwner &&
+                          !group.accountId && (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              title={t("common.remove")}
+                              aria-label={`${t("common.remove")} ${name}`}
+                              disabled={busy}
+                              onClick={() =>
+                                channelId &&
+                                setPendingRemoval({
+                                  channelId,
+                                  id: m.user_id,
+                                  name,
+                                  account: false,
+                                })
+                              }
+                            >
+                              <X className="h-4 w-4" />
+                            </Button>
+                          )}
+                        {isOwner &&
+                          capabilities.transferOwnership &&
                           !memberIsOwner &&
                           group.accountId &&
                           group.devices.some((device) => !device.pending) && (
@@ -668,28 +740,31 @@ export function MembersDialog({ dissolved = false }: { dissolved?: boolean }) {
                               <Crown className="h-4 w-4" />
                             </Button>
                           )}
-                        {isOwner && !memberIsOwner && group.accountId && (
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="h-11 w-11 shrink-0 text-muted-foreground hover:text-destructive"
-                            title={t("common.remove")}
-                            aria-label={`${t("common.remove")} ${name}`}
-                            data-testid={`member-remove-account-${group.accountId}`}
-                            disabled={removing || transferring}
-                            onClick={() =>
-                              channelId &&
-                              setPendingRemoval({
-                                channelId,
-                                id: group.accountId!,
-                                name,
-                                account: true,
-                              })
-                            }
-                          >
-                            <X className="h-4 w-4" />
-                          </Button>
-                        )}
+                        {isOwner &&
+                          capabilities.manageMembers &&
+                          !memberIsOwner &&
+                          group.accountId && (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="h-11 w-11 shrink-0 text-muted-foreground hover:text-destructive"
+                              title={t("common.remove")}
+                              aria-label={`${t("common.remove")} ${name}`}
+                              data-testid={`member-remove-account-${group.accountId}`}
+                              disabled={removing || transferring}
+                              onClick={() =>
+                                channelId &&
+                                setPendingRemoval({
+                                  channelId,
+                                  id: group.accountId!,
+                                  name,
+                                  account: true,
+                                })
+                              }
+                            >
+                              <X className="h-4 w-4" />
+                            </Button>
+                          )}
                       </div>
                     </motion.div>
                   );
@@ -743,13 +818,29 @@ export function MembersDialog({ dissolved = false }: { dissolved?: boolean }) {
               </div>
             )}
 
-            {isOwner && addable.length > 0 && (
+            {isOwner && capabilities.manageMembers && addable.length > 0 && (
               <details className="space-y-1.5">
                 <summary className="cursor-pointer py-2 text-sm font-medium">
                   {t("members.addPeer")}
                 </summary>
                 <VirtualRosterList
                   items={addable}
+                  searchLabel={t("members.addPeer")}
+                  searchText={(p) => {
+                    const identity = displayIdentity({
+                      accountId: p.account_id,
+                      deviceId: p.user_id,
+                      fallbackName: p.name,
+                      accounts,
+                      peers,
+                      favorites,
+                    });
+                    return [
+                      identity.name,
+                      identity.canonicalName,
+                      identity.accountId,
+                    ].join(" ");
+                  }}
                   maxHeight={160}
                   className="space-y-0.5 overflow-y-auto rounded-lg border p-1"
                   itemKey={(p) => p.user_id}
@@ -800,7 +891,11 @@ export function MembersDialog({ dissolved = false }: { dissolved?: boolean }) {
               }}
             >
               <Settings className="h-4 w-4" />
-              {t("members.groupSettings")}
+              {t(
+                capabilities.groupSettings
+                  ? "members.groupSettings"
+                  : "members.yourPreferences",
+              )}
             </Button>
           </>
         )}

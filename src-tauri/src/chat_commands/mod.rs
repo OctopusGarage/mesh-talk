@@ -10,6 +10,7 @@ mod channel_metadata;
 mod channels;
 mod conference;
 mod diagnostics;
+mod direct_file;
 pub(crate) mod downloads;
 mod files;
 #[cfg(any(target_os = "linux", all(test, unix)))]
@@ -34,6 +35,7 @@ pub use channel_metadata::*;
 pub use channels::*;
 pub use conference::*;
 pub use diagnostics::*;
+pub use direct_file::*;
 pub(crate) use files::cleanup_pasted_file;
 pub use files::*;
 pub use messaging::*;

@@ -11,6 +11,7 @@ import { chatMediaKind } from "./mediaTypes";
 /** A presentation input shared by live messages, history and saved excerpts. */
 interface MessageContent {
   text?: string;
+  call?: { video: boolean } | null;
   sticker?: string | null;
   protection?: unknown;
   recalled?: boolean;
@@ -53,6 +54,7 @@ export function messageSummary(
   if (message.expiresAtMs != null && message.expiresAtMs <= now)
     return t("messageFavorites.contentUnavailable");
   if (message.protection) return t("protectedMessage.label");
+  if (message.call) return t(message.call.video ? "call.video" : "call.voice");
   const sticker = messageSticker(message, packs, now);
   if (sticker) return stickerSummary(sticker, t("message.sticker"));
   if (!message.text && message.file) {

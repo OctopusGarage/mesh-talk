@@ -39,6 +39,14 @@ pub struct ChannelMeta {
 const INVITATION_GENESIS: &[u8] = b"MTCH2";
 pub(crate) const TEMPORARY_GENESIS: &[u8] = b"MTCT1";
 
+pub(crate) const PAIR_GENESIS: &[u8] = b"MTCT2";
+
+pub(crate) fn temporary_rule(bytes: &[u8]) -> Option<&[u8]> {
+    bytes
+        .strip_prefix(TEMPORARY_GENESIS)
+        .or_else(|| bytes.strip_prefix(PAIR_GENESIS))
+}
+
 impl ChannelMeta {
     /// Serialize for an event's payload (fixint, matching the codebase wire style).
     pub fn encode(&self) -> Vec<u8> {
@@ -53,12 +61,12 @@ impl ChannelMeta {
     }
 
     pub fn is_invitation(bytes: &[u8]) -> bool {
-        bytes.starts_with(INVITATION_GENESIS) || bytes.starts_with(TEMPORARY_GENESIS)
+        bytes.starts_with(INVITATION_GENESIS) || temporary_rule(bytes).is_some()
     }
 
     /// Parse a membership snapshot, fail-closed (reject trailing bytes).
     pub fn decode(bytes: &[u8]) -> Option<Self> {
-        let bytes = if let Some(rule) = bytes.strip_prefix(TEMPORARY_GENESIS) {
+        let bytes = if let Some(rule) = temporary_rule(bytes) {
             rule.get(16..)?
         } else {
             bytes.strip_prefix(INVITATION_GENESIS).unwrap_or(bytes)
@@ -254,6 +262,26 @@ impl ChannelState {
     }
     pub(crate) fn member_account_id(&self, user_id: &str) -> Option<&str> {
         self.account_members.get(user_id).map(String::as_str)
+    }
+    /// Scan accepted bindings once. Pending invites may already be visible
+    /// in the roster and multiple devices may belong to the same account.
+    pub(crate) fn accepted_pair_peer(&self, own: &str) -> Option<&str> {
+        if self.dissolved || self.account_owner.is_none() {
+            return None;
+        }
+        let mut joined = false;
+        let mut peer = None;
+        for device in &self.accepted_members {
+            let account = self.member_account_id(device)?;
+            if account == own {
+                joined = true;
+            } else if peer.is_some_and(|other| other != account) {
+                return None;
+            } else {
+                peer = Some(account);
+            }
+        }
+        if joined { peer } else { None }
     }
     pub fn can_admin(&self, user_id: &str) -> bool {
         if self.dissolved {
@@ -982,6 +1010,33 @@ mod tests {
         assert_eq!(state.epoch(), 5);
         assert_eq!(state.owner_account_id(), Some("owner-account"));
         assert_eq!(state.owner(), owner.public().user_id());
+    }
+
+    #[test]
+    fn temporary_chat_pair_counts_accounts_and_recovers_after_departure() {
+        let owner = DeviceIdentity::generate();
+        let second = DeviceIdentity::generate();
+        let sibling = DeviceIdentity::generate();
+        let third = DeviceIdentity::generate();
+        let mut state = ChannelState::from_meta(new_channel_id(), meta("chat", &[&owner], 0));
+        state.install_account_projection(
+            "owner".into(),
+            vec![
+                (owner.public(), "owner".into()),
+                (second.public(), "other".into()),
+                (sibling.public(), "other".into()),
+            ],
+            1,
+        );
+        state.install_account_invites(vec![(third.public(), "third".into())]);
+        assert_eq!(state.accepted_pair_peer("owner"), Some("other"));
+        assert_eq!(state.accepted_pair_peer("third"), None);
+        state.accept_invite(&third.public().user_id(), EventId::new([7; 32]));
+        assert_eq!(state.accepted_pair_peer("owner"), None);
+        assert!(state.leave_member(&third.public().user_id()));
+        assert_eq!(state.accepted_pair_peer("other"), Some("owner"));
+        state.account_members.remove(&second.public().user_id());
+        assert_eq!(state.accepted_pair_peer("owner"), None);
     }
 
     #[test]

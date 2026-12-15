@@ -184,8 +184,11 @@ for (const attachment of [
           ),
         )
         .toBe(true);
-      await expect(bubble.getByRole("progressbar")).toHaveCount(0);
-      await expect(bubble.getByText(/%|left/)).toHaveCount(0);
+      await expect(bubble.getByRole("progressbar")).toHaveAttribute(
+        "aria-valuenow",
+        "50",
+      );
+      await expect(bubble.getByText(/left/)).toHaveCount(0);
     }
     if (attachment.kind === "file") {
       await page.evaluate(() => {
@@ -335,11 +338,8 @@ test("concurrent sends keep progress with their own file bubbles", async ({
   expect(keys[0]).not.toBe(keys[1]);
   for (const name of ["alpha.bin", "beta.bin"]) {
     const bubble = page.getByTestId("message-bubble").filter({ hasText: name });
-    await expect(bubble.getByRole("progressbar")).toBeVisible();
-    await expect(bubble.getByRole("progressbar")).not.toHaveAttribute(
-      "aria-valuenow",
-      /.+/,
-    );
+    await expect(bubble).toHaveAttribute("data-outgoing-file", "pending");
+    await expect(bubble.getByRole("progressbar")).toHaveCount(0);
     await expect(bubble.getByText(/\d+%/)).toHaveCount(0);
   }
   await page.evaluate(([first, second]) => {

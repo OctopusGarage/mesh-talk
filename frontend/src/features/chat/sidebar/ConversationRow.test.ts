@@ -2,6 +2,10 @@
 import { act, createElement, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
+import { chat } from "@/lib/api/chat";
+import { startConcealment } from "@/store/messageConcealment";
+import type { HistoryItem } from "@/lib/types";
+import { usePresence } from "@/store/presence";
 import i18n from "@/lib/i18n";
 import { useSettings } from "@/store/settings";
 import { useChat } from "@/store/chat";
@@ -13,6 +17,15 @@ import { ConversationRow } from "./ConversationRow";
 import { encodeStickerMediaName } from "@/lib/stickerMedia";
 
 vi.mock("@/components/GroupAvatar", () => ({ GroupAvatar: () => null }));
+const { loadHidden } = vi.hoisted(() => ({ loadHidden: vi.fn() }));
+vi.mock("@tauri-apps/api/core", async (original) => ({
+  ...(await original<typeof import("@tauri-apps/api/core")>()),
+  invoke: (command: string) =>
+    command === "load_hidden_messages"
+      ? loadHidden()
+      : Promise.reject(new Error(command)),
+}));
+let stopConcealment: (() => void) | undefined;
 let host: HTMLDivElement;
 let root: Root;
 const key = "channel:team";
@@ -38,6 +51,9 @@ beforeEach(async () => {
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
+  stopConcealment?.();
+  stopConcealment = undefined;
+  vi.restoreAllMocks();
   useDrafts.getState().reset();
 });
 async function render(
@@ -237,4 +253,201 @@ it("marks the invited group until its invitation is withdrawn", async () => {
   expect(host.querySelector('[title="Join group voice"]')).not.toBeNull();
   await act(async () => useGroupVoice.setState({ invites: {} }));
   expect(host.querySelector('[title="Join group voice"]')).toBeNull();
+});
+
+function lastMessage(text: string): HistoryItem {
+  return {
+    id: "last",
+    from_me: false,
+    who: "bob",
+    text,
+    wall_clock: Date.now(),
+    reply_to: null,
+    file: null,
+    recalled: false,
+    recalled_text: null,
+    sticker: null,
+  };
+}
+async function renderContact(neverChatted = false, concealed = false) {
+  useAuth.setState({
+    user: { id: "owner", username: "alice", display_name: "Alice" },
+  });
+  loadHidden.mockResolvedValue(concealed ? [["account:bob", "last"]] : []);
+  stopConcealment = startConcealment("owner", vi.fn());
+  useChat.setState({ ready: true });
+  usePresence.setState({
+    map: { bob: { online: false, last_seen_secs: 600 } },
+  });
+  await act(async () =>
+    root.render(
+      createElement(ConversationRow, {
+        conv: { kind: "account", id: "bob", name: "Bob" },
+        subtitle: "2 devices",
+        neverChatted,
+        pinned: false,
+        onTogglePin: () => {},
+        onRename: () => {},
+        listPosition: 1,
+        listSize: 1,
+      }),
+    ),
+  );
+  return host.querySelector('[data-testid="conversation-row-bob"]')!;
+}
+it("hydrates only the last message for an unopened offline contact without opening or marking it read", async () => {
+  const read = vi
+    .spyOn(chat, "ownerHistory")
+    .mockResolvedValue([lastMessage("See you tomorrow")]);
+  const row = await renderContact();
+  expect(read).toHaveBeenCalledWith("owner", "bob", 1);
+  expect(row.textContent).toContain("See you tomorrow");
+  expect(row.textContent).not.toMatch(/Offline|Seen by/);
+  expect(
+    host
+      .querySelector('[data-testid="contact-profile-bob"]')
+      ?.getAttribute("title"),
+  ).toMatch(/^Offline/);
+  expect(useChat.getState().messages["account:bob"]).toBeUndefined();
+  expect(useChat.getState().active).toBeNull();
+  await act(async () =>
+    usePresence.setState({ map: { bob: { online: true, last_seen_secs: 0 } } }),
+  );
+  expect(row.textContent).not.toContain("Online");
+  expect(row.textContent).toContain("See you tomorrow");
+  expect(read).toHaveBeenCalledTimes(1);
+});
+it("does not read history for a never-chatted contact", async () => {
+  const read = vi.spyOn(chat, "ownerHistory");
+  const row = await renderContact(true);
+  expect(row.textContent).toBe("Bob");
+  expect(read).not.toHaveBeenCalled();
+});
+it("rejects a late preview when a live message takes over", async () => {
+  let finish!: (rows: HistoryItem[]) => void;
+  vi.spyOn(chat, "ownerHistory").mockReturnValue(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  const row = await renderContact();
+  await act(async () =>
+    useChat.setState({
+      messages: {
+        "account:bob": [
+          {
+            id: "live",
+            fromMe: true,
+            who: "alice",
+            text: "Newest",
+            wallClock: Date.now(),
+            replyTo: null,
+          },
+        ],
+      },
+    }),
+  );
+  await act(async () => finish([lastMessage("Old excerpt")]));
+  expect(row.textContent).toContain("Newest");
+  expect(row.textContent).not.toContain("Old excerpt");
+});
+it("keeps protected preview text out of both the subtitle and the tooltip", async () => {
+  vi.spyOn(chat, "ownerHistory").mockResolvedValue([
+    { ...lastMessage("secret"), protection: "authenticate" },
+  ]);
+  const row = await renderContact();
+  expect(row.textContent).toContain("Protected message");
+  expect(row.innerHTML).not.toContain("secret");
+});
+
+it("respects local concealment in unopened contact previews", async () => {
+  vi.spyOn(chat, "ownerHistory").mockResolvedValue([
+    lastMessage("concealed text"),
+  ]);
+  const row = await renderContact(false, true);
+  expect(row.textContent).toContain("Hidden message");
+  expect(row.innerHTML).not.toContain("concealed text");
+});
+it("keeps a failed preview name-only and permits a later live message", async () => {
+  vi.spyOn(chat, "ownerHistory").mockRejectedValue(new Error("unavailable"));
+  const row = await renderContact();
+  expect(row.textContent).toBe("Bob");
+  await act(async () =>
+    useChat.setState({
+      messages: {
+        "account:bob": [
+          {
+            id: "next",
+            fromMe: false,
+            who: "bob",
+            text: "Back online",
+            wallClock: Date.now(),
+            replyTo: null,
+          },
+        ],
+      },
+    }),
+  );
+  expect(row.textContent).toContain("Back online");
+});
+
+it("reads on viewport entry and discards replies after the row leaves", async () => {
+  let intersect!: (visible: boolean) => void;
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(notify: (entries: { isIntersecting: boolean }[]) => void) {
+        intersect = (visible) => notify([{ isIntersecting: visible }]);
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  try {
+    let finish!: (rows: HistoryItem[]) => void;
+    const read = vi
+      .spyOn(chat, "ownerHistory")
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+      )
+      .mockResolvedValue([lastMessage("fresh")]);
+    const row = await renderContact();
+    expect(read).not.toHaveBeenCalled();
+    await act(async () => intersect(true));
+    expect(read).toHaveBeenCalledTimes(1);
+    await act(async () => intersect(false));
+    await act(async () => finish([lastMessage("stale")]));
+    expect(row.textContent).toBe("Bob");
+    await act(async () => intersect(true));
+    expect(row.textContent).toContain("fresh");
+    expect(row.textContent).not.toContain("stale");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("retires an unopened message preview at its deadline without rereading history", async () => {
+  vi.useFakeTimers();
+  try {
+    const read = vi
+      .spyOn(chat, "ownerHistory")
+      .mockResolvedValue([
+        { ...lastMessage("Time limited"), expires_at_ms: Date.now() + 1000 },
+      ]);
+    const row = await renderContact();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(999);
+    });
+    expect(row.textContent).toContain("Time limited");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(row.textContent).toBe("Bob");
+    expect(row.innerHTML).not.toContain("Time limited");
+    expect(read).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
 });

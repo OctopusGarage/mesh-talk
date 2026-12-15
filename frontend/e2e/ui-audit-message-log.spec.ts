@@ -106,3 +106,49 @@ async function expectActionRowVisible(action: Locator) {
     )
     .toMatchObject({ opacity: 1 });
 }
+
+test("reaction picker stays with its message when scrolling", async ({
+  page,
+}) => {
+  await enterChat(page);
+  await openBobDm(page);
+  const input = page.getByTestId("composer-input");
+  await input.fill("scrollable history ".repeat(300));
+  await page.getByTestId("composer-send").click();
+  const longMessage = page.getByTestId("message-bubble").last();
+  const longText = longMessage.getByText(/^scrollable history/);
+  await expect(longText).toBeInViewport();
+  await expect(longMessage.getByTestId("message-reply")).not.toBeInViewport();
+  const bounds = await longText.boundingBox();
+  const viewport = await page.getByRole("log").boundingBox();
+  await page.mouse.click(bounds!.x + 30, viewport!.y + viewport!.height / 2, {
+    button: "right",
+  });
+  await page.getByTestId("msg-react").click();
+  const picker = page.getByTestId("reaction-picker");
+  await expect(picker).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(picker).toHaveCount(0);
+
+  await input.fill("reaction anchor");
+  await page.getByTestId("composer-send").click();
+  const log = page.getByRole("log");
+  const message = log.getByText("reaction anchor", { exact: true });
+  await expect(message).toBeInViewport();
+  await message.click({ button: "right" });
+  await page.getByTestId("msg-react").click();
+  await expect(picker).toBeVisible();
+  await log.hover({ position: { x: 10, y: 100 } });
+  await page.mouse.wheel(0, -160);
+  await expect(message).not.toBeInViewport();
+  await expect(message).toBeAttached();
+  await expect(picker).toHaveCount(0);
+  await page.mouse.wheel(0, 160);
+  await expect(message).toBeInViewport();
+  await expect(picker).toHaveCount(0);
+  await message.click({ button: "right" });
+  await page.getByTestId("msg-react").click();
+  await expect(picker).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(picker).toHaveCount(0);
+});

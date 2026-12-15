@@ -89,9 +89,11 @@ chat history sync is off. A device that was offline needs to reconnect to
 see the latest decision.
 
 The amber strip above the conversation remains visible while this mode is on.
-Select it to review recent changes and their times. Only the original sender
-can recall a message. The
-**∞** on a message means the sender can still recall it after the mode stops.
+Select it to review recent changes and their times. If the rules are still
+syncing, you can keep chatting. Open **∞** to check again. Messages sent during
+sync may have only the standard two-minute window. Only the original sender
+can recall a message. The **∞** on a message means the sender can still recall
+it after the mode stops.
 Turning it on never changes earlier messages. Expiry and membership limits
 still apply. Recalled messages leave a placeholder.
 

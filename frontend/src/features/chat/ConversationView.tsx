@@ -1,3 +1,12 @@
+import {
+  ForwardDialog,
+  CameraCaptureDialog,
+  ScreenshotEditor,
+  ReactionSummaryDialog,
+  VoiceCaptureDialog,
+} from "./chatViews";
+import { warmChatViews } from "./warmChatViews";
+import { TemporaryLauncher } from "./CreateChannelDialog";
 import { TemporaryNotice } from "./TemporaryChat";
 import { RecallMode } from "./RecallMode";
 import { Infinity as RecallIcon } from "lucide-react";
@@ -12,9 +21,9 @@ import { isTauri } from "@tauri-apps/api/core";
 import { LanReviewDialog } from "./LanReviewDialog";
 import type { FavoriteSource } from "@/lib/api/messageFavorites";
 import { useMessageArrivalMotion } from "./useMessageArrivalMotion";
-import { ReactionSummaryDialog } from "./ReactionSummaryDialog";
 import { DeleteChatDialog } from "./DeleteChatDialog";
 import {
+  channelCapabilities,
   canParticipateChannel,
   channelLifecycle,
   isChannelInvitation,
@@ -31,7 +40,6 @@ import {
   CollectionToolbar,
   FavoriteEditor,
 } from "./favorites/MessageCollection";
-import { ForwardDialog } from "./forwarding/ForwardDialog";
 import { canForward, forwardSource } from "./forwarding/selection";
 import type { ForwardSource } from "@/lib/api/messageForwarding";
 import {
@@ -42,6 +50,7 @@ import {
 import { useFavoriteMembership } from "./favorites/useFavoriteMembership";
 import { displayIdentity } from "@/lib/displayIdentity";
 import {
+  Fragment,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -64,8 +73,6 @@ import { messageSummary } from "@/lib/messagePresentation";
 import { usePacks } from "@/store/packs";
 import { needsCustomWindowControls } from "@/lib/platform";
 import { ConversationReceptionStatus } from "./ReceptionStatus";
-import { VoiceCaptureDialog } from "./VoiceCaptureDialog";
-import { CameraCaptureDialog } from "./CameraCaptureDialog";
 import { Composer } from "./Composer";
 import { useDrafts } from "@/store/drafts";
 import {
@@ -74,7 +81,6 @@ import {
   UnlockingState,
 } from "./ConversationStates";
 import { ChannelHeader, DmHeader, PersonalHeader } from "./ConversationHeaders";
-import { ScreenshotEditor } from "./ScreenshotEditor";
 import {
   estimateMessageRowHeights,
   messageRowKey,
@@ -341,21 +347,9 @@ export function ConversationView() {
     (s) =>
       s.owner === owner && s.generation === authGeneration && !!s.pending[key],
   );
-  const storedMessages = useChat((s) =>
+  const historyMessages = useChat((s) =>
     active ? (s.messages[key] ?? NO_MESSAGES) : NO_MESSAGES,
   );
-  // History can arrive before its operation status. A local group upload
-  // has no event identity yet, so it cannot occupy a second timeline row.
-  const [historyMessages, uploads] = useMemo(() => {
-    if (!isChannel) return [storedMessages, NO_MESSAGES] as const;
-    const pending = storedMessages.filter(
-      (m) =>
-        m.fromMe && m.file && m.clientId && !m.id && m.pending && !m.failed,
-    );
-    if (!pending.length) return [storedMessages, NO_MESSAGES] as const;
-    const queued = new Set(pending);
-    return [storedMessages.filter((m) => !queued.has(m)), pending] as const;
-  }, [isChannel, storedMessages]);
   const reactions = useChat((s) =>
     active ? (s.reactions[key] ?? NO_REACTIONS) : NO_REACTIONS,
   );
@@ -375,7 +369,10 @@ export function ConversationView() {
     exactContext ? (s.deleted[key] ?? NO_IDS) : NO_IDS,
   );
   const activeCallId = useCalls((s) => s.callId);
-  const publications = activeChannel?.metadata?.announcement_history;
+  const capabilities = channelCapabilities(activeChannel, myAccountId);
+  const publications = capabilities.announcements
+    ? activeChannel?.metadata?.announcement_history
+    : undefined;
   const messages = useMemo(
     () =>
       exactContext
@@ -421,6 +418,10 @@ export function ConversationView() {
     });
   };
   const ready = useChat((s) => s.ready);
+  const canWarm = ready && !!active && !!owner;
+  useEffect(() => {
+    if (canWarm) return warmChatViews();
+  }, [canWarm, owner, authGeneration, receptionScope]);
   const bootFailed = useChat((s) => s.bootFailed);
   const myName = useAuth((s) => s.user?.display_name || s.user?.username || "");
 
@@ -578,17 +579,26 @@ export function ConversationView() {
   // Reaction `who` is keyed by account id for account conversations, device user-id for channels.
   const selfReactionId = isChannel ? myId : myAccountId;
   // Alias (if set) overrides the conversation's announced name in the header + composer.
+  const peer =
+    active.kind === "account" && !isPersonal
+      ? active.id
+      : capabilities.directPeer;
+  const peerName = peer
+    ? displayIdentity({
+        accountId: peer,
+        fallbackName: active.kind === "account" ? active.name : undefined,
+        accounts,
+        peers,
+        favorites,
+      }).name
+    : undefined;
   const headerName = isPersonal
     ? t("personal.title")
     : active.kind === "account"
-      ? displayIdentity({
-          accountId: active.id,
-          fallbackName: active.name,
-          accounts,
-          peers,
-          favorites,
-        }).name
+      ? (peerName ?? active.name)
       : displayName(favorites, active.id, active.name);
+  const recipient =
+    peer && peerName ? { account: peer, name: peerName } : undefined;
 
   return (
     // min-w-0 lets this flex child shrink below its content's intrinsic width, so a wide
@@ -645,6 +655,8 @@ export function ConversationView() {
       >
         {isPersonal ? (
           <PersonalHeader />
+        ) : peer && peerName ? (
+          <DmHeader id={peer} name={peerName} />
         ) : isChannel ? (
           <ChannelHeader
             id={active.id}
@@ -661,8 +673,8 @@ export function ConversationView() {
         ) : (
           <DmHeader id={active.id} name={headerName} />
         )}
-        {active.kind === "account" && !isPersonal ? (
-          <ConversationBio accountId={active.id} />
+        {peer ? (
+          <ConversationBio accountId={peer} />
         ) : (
           <div className="flex-1" />
         )}
@@ -681,7 +693,7 @@ export function ConversationView() {
         <ConversationHistoryDialog
           conversation={{ ...active, name: headerName }}
         />
-        {currentGroup && owner && !pendingInvite && (
+        {capabilities.groupVoice && currentGroup && owner && !pendingInvite && (
           <GroupVoiceEntry
             group={active.id}
             self={myId}
@@ -689,23 +701,30 @@ export function ConversationView() {
             memberDevices={() => reachableGroupVoiceDevices(members)}
           />
         )}
-        {isChannel &&
-        !previousAccount &&
-        (sharedReference || (!archived && !pendingInvite)) ? (
-          <MembersDialog key={key} dissolved={dissolved} />
-        ) : (
-          active.kind === "account" &&
-          !isPersonal && (
-            <>
-              <AttachmentReceiveSettings key={active.id} account={active.id} />
-              <CallButtons accountId={active.id} name={headerName} />
-              <VerifyContactDialog accountId={active.id} name={headerName} />
-            </>
-          )
+        {recipient && (
+          <Fragment key={`${conversationScope}:${recipient.account}`}>
+            {active.kind === "account" && (
+              <TemporaryLauncher account={active.id} />
+            )}
+            <AttachmentReceiveSettings account={recipient.account} />
+            <CallButtons accountId={recipient.account} name={recipient.name} />
+            <VerifyContactDialog
+              accountId={recipient.account}
+              name={recipient.name}
+            />
+          </Fragment>
         )}
+        {isChannel &&
+          !previousAccount &&
+          (sharedReference || (!archived && !pendingInvite)) && (
+            <MembersDialog key={key} dissolved={dissolved} />
+          )}
       </header>
       {activeChannel?.temporary && (
-        <TemporaryNotice info={activeChannel.temporary} />
+        <TemporaryNotice
+          info={activeChannel.temporary}
+          title={peer ? activeChannel.name : undefined}
+        />
       )}
       {!isPersonal && owner && myAccountId && (!readOnly || pendingInvite) && (
         <RecallMode
@@ -721,7 +740,7 @@ export function ConversationView() {
           }
         />
       )}
-      {isChannel && !sharedReference && (
+      {capabilities.announcements && isChannel && !sharedReference && (
         <ChannelAnnouncementStrip
           key={`${owner}:${authGeneration}:${receptionScope}:${active.id}`}
           channelId={active.id}
@@ -762,7 +781,8 @@ export function ConversationView() {
       )}
       {forwarding && (
         <ForwardDialog
-          key={conversationScope}
+          cancelLoad={() => setForwarding(null)}
+          key={`forward:${conversationScope}`}
           source={forwarding}
           onClose={() => setForwarding(null)}
           onAccepted={(result) => {
@@ -859,27 +879,24 @@ export function ConversationView() {
             {t("redesign.loadingHistory")}
           </div>
         )}
-        {!loading &&
-          !historyError &&
-          !uploads.length &&
-          messages.length === 0 && (
-            <div
-              data-testid="conversation-empty"
-              className="conversation-welcome flex h-full flex-col items-center justify-center gap-3 px-6 text-center text-[13px] text-muted-foreground"
-            >
-              <MessagesSquare
-                aria-hidden="true"
-                className="h-6 w-6 text-signal"
-              />
-              <p>
-                {t(
-                  previousAccount
-                    ? "conversation.previousAccountEmpty"
-                    : "redesign.emptyConversation",
-                )}
-              </p>
-            </div>
-          )}
+        {!loading && !historyError && messages.length === 0 && (
+          <div
+            data-testid="conversation-empty"
+            className="conversation-welcome flex h-full flex-col items-center justify-center gap-3 px-6 text-center text-[13px] text-muted-foreground"
+          >
+            <MessagesSquare
+              aria-hidden="true"
+              className="h-6 w-6 text-signal"
+            />
+            <p>
+              {t(
+                previousAccount
+                  ? "conversation.previousAccountEmpty"
+                  : "redesign.emptyConversation",
+              )}
+            </p>
+          </div>
+        )}
         {messages.length > 0 && (
           <InlineMediaScrollingContext.Provider value={viewport.isScrolling}>
             <Virtuoso
@@ -918,6 +935,17 @@ export function ConversationView() {
               heightEstimates={heightEstimates}
               increaseViewportBy={400}
               itemContent={(i, m) => {
+                if (m.awaitingFileIdentity && m.pending && !m.id) {
+                  return (
+                    <div
+                      role="status"
+                      data-testid="file-confirmation"
+                      className="flex justify-end px-4 py-1 text-xs text-muted-foreground"
+                    >
+                      {t("message.sending")}
+                    </div>
+                  );
+                }
                 if (m.call) {
                   const { outgoing, video, outcome, seconds } = m.call;
                   const duration =
@@ -1167,28 +1195,6 @@ export function ConversationView() {
 
       {isChannel && (
         <div className="mx-auto max-h-56 w-full max-w-[820px] overflow-y-auto px-5">
-          {uploads.map((upload) => (
-            <div
-              key={upload.clientId}
-              data-testid="group-upload"
-              role="status"
-              className="flex items-center gap-2 py-1 text-xs text-muted-foreground"
-            >
-              <Upload aria-hidden className="h-4 w-4 shrink-0" />
-              <span className="max-w-[45%] truncate">
-                {upload.protection
-                  ? t("protectedMessage.label")
-                  : upload.file?.name}
-              </span>
-              <div className="min-w-0 flex-1">
-                <TransferBar
-                  transferKey={upload.clientId}
-                  variant="compact"
-                  idleLabel={t("message.delivery.metadataPending")}
-                />
-              </div>
-            </div>
-          ))}
           <PendingGroupControls group={active.id} hideMessageOperations />
         </div>
       )}
@@ -1344,6 +1350,13 @@ export function ConversationView() {
           onCancelReply={() => setReply(null)}
           onAttach={attachments.attachFile}
           allowPlainTransfer={!isPersonal}
+          directRecipient={
+            owner && recipient
+              ? { owner, ...recipient }
+              : owner && isPersonal
+                ? { owner, account: active.id, name: headerName }
+                : undefined
+          }
           onAttachDirectory={attachments.attachDirectory}
           onImage={attachments.pickMedia}
           onPhotoLibrary={attachments.pickPhotoLibrary}
@@ -1410,12 +1423,14 @@ export function ConversationView() {
       )}
       {attachments.voiceOpen && (
         <VoiceCaptureDialog
+          cancelLoad={attachments.cancelVoice}
           onCancel={attachments.cancelVoice}
           onSend={attachments.sendVoice}
         />
       )}
       {attachments.cameraOpen && (
         <CameraCaptureDialog
+          cancelLoad={attachments.cancelCamera}
           allowVideo={attachments.cameraVideoAllowed}
           onCancel={attachments.cancelCamera}
           onConfirm={attachments.confirmCamera}
@@ -1427,6 +1442,7 @@ export function ConversationView() {
       )}
       {attachments.screenshotBytes && (
         <ScreenshotEditor
+          cancelLoad={attachments.cancelScreenshot}
           bytes={attachments.screenshotBytes}
           onCancel={attachments.cancelScreenshot}
           onSend={attachments.sendScreenshot}
@@ -1434,6 +1450,7 @@ export function ConversationView() {
       )}
       {reactionTarget?.key === key && (
         <ReactionSummaryDialog
+          cancelLoad={() => setReactionTarget(null)}
           key={`${owner}:${authGeneration}:${receptionScope}:${key}:${reactionTarget.id}`}
           conversation={active}
           target={reactionTarget.id}

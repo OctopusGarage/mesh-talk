@@ -1,13 +1,11 @@
-# Experimental direct calls and group voice meetings
+# Direct calls and group voice meetings
 
-Experimental calling is off by default. Enable it in settings to use direct voice and video calls or group voice meetings.
+Calling is on by default. If the call buttons are missing, check **More → Settings → Notifications & calls → Voice & video calls**. An upgrade keeps a previously saved off setting. The same switch controls group voice meetings.
 
-## Enable calling
+## Start a call
 
-1. Open **More → Settings → Notifications & calls**.
-2. Enable the experimental calling option.
-3. Open a direct conversation and use its call control.
-4. Grant microphone or camera access when the operating system asks.
+1. Open a direct conversation and choose **Voice call** or **Video call**.
+2. Grant microphone or camera access when the operating system asks.
 
 ## Answer on any device
 
@@ -31,7 +29,7 @@ After an answered call, open the direct conversation to see its direction, voice
 
 Open an existing group with members reachable directly or through a call-capable post office. Start a voice
 meeting from the group, or choose to join an available meeting. Each participant
-needs experimental calling enabled and must choose to join before the app
+needs calling enabled and must choose to join before the app
 requests microphone access. Invitations go to up to 64 known reachable group
 devices and expire after two minutes. After joining, a participant can introduce reachable group devices to the initiator. The initiator checks membership and sends each additional invitation. A headphones
 indicator beside the group name identifies an available invitation. Open that
@@ -114,7 +112,7 @@ Permission, device availability and timeout failures include retry guidance.
 ## Availability and retry
 
 A one-to-one call can ring over a direct device route or a call-capable post
-office directory. Both participants need experimental calling enabled. Relayed
+office directory. Both participants need calling enabled. Relayed
 signaling requires current directory participation and permission to send and
 receive through the offices. A mailbox-only or legacy route cannot ring a
 device. **Check connection** opens the connection troubleshooting view. The

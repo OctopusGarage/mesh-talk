@@ -276,6 +276,7 @@ export type TemporaryChat =
   | { mode: "duration"; duration_ms: number }
   | { mode: "until"; at_ms: number };
 export interface TemporaryChatInfo {
+  fixed_pair?: boolean;
   created_at_ms: number;
   idle_ms: number | null;
   hard_deadline_ms: number | null;
@@ -284,6 +285,7 @@ export interface TemporaryChatInfo {
 
 export interface ChannelInfo {
   temporary?: TemporaryChatInfo | null;
+  temporary_peer?: string | null;
   account_access?: AccountGroupAccessInfo | null;
   /** Historical local membership belonging to an account other than the active one. */
   previous_account?: string | null;
@@ -451,6 +453,7 @@ export interface NetworkAssistance {
 }
 export interface AppSettings extends Partial<ChatLayout> {
   /** Account-owned device preferences; never synchronized to linked devices. */
+  personal_chat_collapsed?: boolean;
   screenshot_shortcuts?: import("./screenshotShortcuts").ScreenshotShortcuts;
   /** Closing the window hides it to the tray instead of quitting. */
   minimize_to_tray: boolean;
@@ -471,7 +474,7 @@ export interface AppSettings extends Partial<ChatLayout> {
   conversation_expiry?: Record<string, number>;
   message_sound?: boolean;
   message_tone?: string;
-  /** Voice/video calls (experimental, 1:1, LAN-only). Default off; opt-in via Settings. */
+  /** Direct voice/video and group voice. Defaults to true in native settings. */
   calls_enabled: boolean;
   voice_relay?: VoiceRelay;
   assistance?: NetworkAssistance;

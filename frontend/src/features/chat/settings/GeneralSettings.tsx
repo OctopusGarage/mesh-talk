@@ -1,3 +1,6 @@
+import { ControlHint } from "@/components/ui/control-hint";
+import { FeatureStage, useStageHint } from "../FeatureStage";
+import { earlyAccessTargets } from "./model";
 import { useAppDisplayName } from "@/lib/appIconTheme";
 import { MinusSquare, Rocket } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -46,8 +49,55 @@ export function GeneralSettings({
               />
             }
           />
+          <section
+            className="mt-5 border-t pt-4"
+            aria-labelledby="setting-early-access"
+          >
+            <h3
+              id="setting-early-access"
+              tabIndex={-1}
+              className="text-sm font-semibold"
+            >
+              {t("earlyAccess.title")}
+            </h3>
+            <ul className="divide-y">
+              {earlyAccessTargets.map((target) => (
+                <EarlyAccessRow key={target.feature} {...target} />
+              ))}
+            </ul>
+          </section>
         </>
       )}
     </>
+  );
+}
+
+function EarlyAccessRow({
+  feature,
+  id,
+  entry,
+}: (typeof earlyAccessTargets)[number]) {
+  const { t } = useTranslation();
+  const { label, hint, content } = useStageHint(feature);
+  return (
+    <ControlHint content={content}>
+      <li
+        id={id}
+        tabIndex={0}
+        aria-description={label + " · " + hint}
+        className="group scroll-mt-3 py-3"
+      >
+        <div className="flex items-center gap-2 text-sm font-medium">
+          <FeatureStage feature={feature} />
+          {t(entry.title)}
+        </div>
+        <p className="ms-[1.375rem] mt-1 text-xs leading-relaxed text-muted-foreground">
+          {t("earlyAccess." + entry.availability)} · {t(entry.detail)}
+          <span className="hidden [@media(hover:none)]:block">
+            {label} · {hint}
+          </span>
+        </p>
+      </li>
+    </ControlHint>
   );
 }

@@ -8,6 +8,82 @@ authorization and custody invariants. The [decision log](decisions.md#chunk-addr
 records compatibility choices. The [performance requirements](performance-requirements.md#outgoing-file-preparation)
 own regression budgets and measurement requirements.
 
+## Live direct transfer
+
+Private chats and Message Yourself can offer one file to one directly
+discovered device. A same-account target must be another certified device.
+Manual live offers are independent of background history and attachment sync.
+The desktop selects a fresh route for its certified account and opens a
+dedicated Noise session pinned to that device. Both endpoints enforce personal
+privacy and account admission. A supporting receiver must approve a destination
+before the first byte. An unsupported or unreachable peer ends this attempt.
+An automatic private invitation races up to eight eligible devices. Explicit
+selection stays pinned. A decline only withdraws that device. The first valid
+acceptance closes the other invitations before body I/O. No ordinary attachment,
+office grant or automatic retry is created. Already saved external copies cannot
+be recalled.
+
+The open picker keeps the last device list visible during a route refresh
+for the same owner, account and runtime. Only a current result can enable a
+direct send. A personal download also needs current source labels for that
+file. Standard attachment controls remain available during these reads.
+
+A personal card uses the existing encrypted history and attachment store.
+The dedicated personal pull request names a file conversation and protection
+mode. Only a certified sibling with attachment sharing enabled can serve an
+eligible self-conversation row. Revalidate that row during streaming and at
+completion. The receiver verifies its own manifest digest, then uses the
+ordinary guarded account attachment commit. A stale card cannot restore a
+recalled file. A verified export on the source and staging on the receiver
+require temporary space. The direct path never falls back to a relay.
+
+The device sync policy owner persists transfer preferences in a separate
+encrypted record beside the account policy. Newly initialized policies start
+with a 50 MiB automatic personal download limit. Existing policies retain
+unlimited size. Neither enables attachment sharing. Explicit queued requests
+override the size threshold for up to 128 files and use the existing encrypted
+sync scheduler. Successful publication clears the request. Private device labels
+use the certified account document. A direct label request can disclose the
+custom name to an authorized contact only with separate opt-in.
+
+The open picker checks the backend device list again on roster changes and
+around file selection. Disable direct transfer when there is no eligible device.
+A routed discovery result may cross LANs. A post-office directory entry alone
+cannot authorize a connection. Each candidate in the bounded dial must still
+have fresh direct discovery for that device and account after admission waits.
+A network change during setup invalidates the attempt. The authenticated
+connection and receiver approval establish actual availability.
+
+The authenticated v1 offer binds the name, size and flags. Bit 0 requests
+an additional SHA-256 of the streamed bytes. Bit 1 selects Noise encryption
+for the body. Reject all other bits. Legacy plaintext offers (0 and 1) keep
+the original `accept` reply and exact-length raw TCP body. Encrypted offers
+(2 and 3) require `accept-noise` and exactly 32 KiB per authenticated frame
+except for a shorter final frame. A zero-byte file has no body frames.
+Old receivers reject the new flags. Never retry as plaintext.
+The final authenticated frame carries a completion marker or the requested
+digest. Encryption defaults on and SHA-256 off for each selection. Only the
+plaintext body can be read by observers on the network path.
+The sender checks the open source length and modification time again. These
+checks cannot guarantee a snapshot when another process edits the source.
+
+For plaintext without SHA-256, Linux and macOS send the open file with
+`sendfile`. Each 512 KiB range rechecks admission after the policy wait.
+A failed native write retires the connection because the peer may have
+received a prefix. All other sends use a two-block reader queue. The receiver
+always uses a two-block writer queue. Both queues use 512 KiB blocks. File workers hold runtime work permits
+and cannot publish. The receiving device owns the temporary file
+beside the chosen destination. Only a successful final frame, current session,
+lock revision and policy can publish without overwriting. The sender needs the
+authenticated save receipt. Losing that receipt can leave a saved file with an
+unconfirmed sender. Publication does not promise power-loss durability.
+
+Four active sessions per participant share a twelve-row in-memory projection,
+with one live session per peer per direction. Progress wakes are coalesced at
+200 ms per session. Decision waits expire after two minutes and body waits after
+30 seconds of inactivity per block. Cancellation closes the queues and retirement
+clears session state. No background scans, polling or history are required.
+
 ## Shared lifecycle
 
 1. **Stage and offer.** The sender prepares a profile-owned source and sends a
@@ -83,6 +159,14 @@ Deleting the camera source, exported file or WebView cache leaves this copy
 intact. Deleting the last local reference permits its removal. An ordinary
 paperclip attachment keeps its filename and download policy. Compact summaries
 use localized photo and video labels for chat media.
+
+During sending, the outgoing row owns preparation and transfer feedback.
+Ordinary pasted PNG and JPEG previews use bounded header checks. Selected
+video Files can play locally while waiting for the published source. The
+in-memory preview owner retains up to eight URLs and 12 MiB for 30 seconds,
+with a 3 MiB limit per image. Protected content skips these local previews.
+Native path-only selections use the media frame until verified content is
+available. No preview grants access to a local path or proves delivery.
 
 For a published local video or an accepted incoming video the desktop reader
 can seek directly into encrypted history. Authenticate each intersecting

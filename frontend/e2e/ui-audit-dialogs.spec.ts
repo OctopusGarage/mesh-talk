@@ -115,7 +115,15 @@ test("high-frequency dialogs fit the viewport and expose usable close targets", 
       ).toBe("none");
     }
     await expectDialogFitsViewport(page, item.surface);
+    const initialFrame = await surface.boundingBox();
     await item.ready?.();
+    if (
+      ["search-dialog", "files-tray", "conversation-history-dialog"].includes(
+        item.surface,
+      )
+    ) {
+      expect(await surface.boundingBox(), item.surface).toEqual(initialFrame);
+    }
     // The history description can wrap by one line across system fonts; its
     // content and viewport bounds are asserted above instead of pixel matching.
     if (item.surface !== "conversation-history-dialog") {

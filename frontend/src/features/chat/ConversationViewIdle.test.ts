@@ -679,6 +679,28 @@ it("keeps virtual row identity, group presentation and message actions wired thr
         '[data-testid="favorite-select-second"]',
       )!.disabled,
     ).toBe(true);
+    const pending = {
+      ...first,
+      fromMe: true,
+      id: null,
+      clientId: "local-file",
+      pending: true,
+      awaitingFileIdentity: true,
+      text: "",
+    };
+    await act(async () =>
+      useChat.setState({ messages: { [key]: [first, second, pending] } }),
+    );
+    expect(
+      host
+        .querySelector('[data-testid="file-confirmation"]')
+        ?.getAttribute("role"),
+    ).toBe("status");
+    expect(
+      observed.bubble.mock.calls.some(
+        ([props]) => props.m.clientId === "local-file",
+      ),
+    ).toBe(false);
   } finally {
     await act(async () => root.unmount());
     host.remove();
@@ -925,5 +947,129 @@ it("drops the old account's recall warning when switching accounts in the same c
     await act(async () => root.unmount());
     useChat.setState(before, true);
     useAuth.setState(auth, true);
+  }
+});
+
+it("routes live transfers only to the accepted temporary peer and clears the route on departure", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const before = useChat.getState(),
+    auth = useAuth.getState();
+  useAuth.setState({
+    user: { id: "owner", username: "me", display_name: "Me" },
+  });
+  const drafts = useDrafts.getState();
+  useDrafts.setState({
+    owner: "owner",
+    generation: auth.generation,
+    loaded: true,
+  });
+  const pair = {
+    channel_id: "pair",
+    name: "Topic",
+    member_count: 2,
+    owner: "device",
+    account_access: {
+      account_id: "me",
+      role: "owner",
+      execution: { kind: "local" },
+    },
+    temporary: {
+      fixed_pair: false,
+      created_at_ms: Date.now(),
+      idle_ms: null,
+      hard_deadline_ms: null,
+      expires_at_ms: Date.now() + 60000,
+    },
+  } as const;
+  useChat.setState({
+    active: { kind: "channel", id: "pair", name: "Topic" },
+    myAccountId: "me",
+    channels: [pair],
+    messages: { "channel:pair": [] },
+    ready: true,
+    loading: false,
+  });
+  const root = createRoot(document.createElement("div"));
+  observed.composer.mockClear();
+  try {
+    await act(async () => root.render(createElement(ConversationView)));
+    const recipient = () => observed.composer.mock.lastCall![0].directRecipient;
+    expect(recipient()).toBeUndefined();
+    await act(async () =>
+      useChat.setState({ channels: [{ ...pair, temporary_peer: "bob" }] }),
+    );
+    expect(recipient()).toMatchObject({ owner: "owner", account: "bob" });
+    await act(async () =>
+      useChat.setState({ channels: [{ ...pair, member_count: 3 }] }),
+    );
+    expect(recipient()).toBeUndefined();
+    await act(async () =>
+      useChat.setState({ channels: [{ ...pair, temporary_peer: "carol" }] }),
+    );
+    expect(recipient()).toMatchObject({ owner: "owner", account: "carol" });
+  } finally {
+    await act(async () => root.unmount());
+    useChat.setState(before);
+    useAuth.setState(auth);
+    useDrafts.setState(drafts);
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps contact controls distinct and closes the temporary form on a DM switch", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const before = useChat.getState();
+  const auth = useAuth.getState();
+  const rootHost = document.createElement("div");
+  document.body.append(rootHost);
+  const root = createRoot(rootHost);
+  const errors = vi.spyOn(console, "error");
+  try {
+    useAuth.setState({
+      user: { id: "me", username: "me", display_name: "Me" },
+    });
+    useChat.setState({
+      active: { kind: "account", id: "bob", name: "Bob" },
+      myAccountId: "me",
+      ready: true,
+      loading: false,
+    });
+    await act(async () => root.render(createElement(ConversationView)));
+    const launch = () =>
+      rootHost.querySelector<HTMLButtonElement>(
+        'button[aria-label="Temporary chat"]',
+      )!;
+    await act(async () => launch().click());
+    expect(
+      document.querySelector('[data-testid="create-channel-dialog"]'),
+    ).not.toBeNull();
+    await act(async () =>
+      useChat.setState({
+        active: { kind: "account", id: "carol", name: "Carol" },
+      }),
+    );
+    expect(
+      document.querySelector('[data-testid="create-channel-dialog"]'),
+    ).toBeNull();
+    await act(async () => launch().click());
+    const dialog = document.querySelector(
+      '[data-testid="create-channel-dialog"]',
+    )!;
+    await act(async () => {
+      [...dialog.querySelectorAll("button")]
+        .find((b) => b.textContent === "Cancel")!
+        .click();
+    });
+    expect(
+      document.querySelector('[data-testid="create-channel-dialog"]'),
+    ).toBeNull();
+    expect(errors.mock.calls.flat().join(" ")).not.toContain("same key");
+  } finally {
+    await act(async () => root.unmount());
+    rootHost.remove();
+    useChat.setState(before, true);
+    useAuth.setState(auth, true);
+    errors.mockRestore();
+    vi.unstubAllGlobals();
   }
 });

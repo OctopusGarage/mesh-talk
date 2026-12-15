@@ -193,7 +193,7 @@ export function DiagnosticsDialog({
       )}
       <DialogContent
         onCloseAutoFocus={onCloseAutoFocus}
-        className="max-w-[min(50rem,calc(100vw-2rem))]"
+        frame="report"
         data-testid="diagnostics-dialog"
       >
         <DialogHeader>
@@ -266,7 +266,7 @@ export function DiagnosticsDialog({
             </TabsTrigger>
           </TabsList>
 
-          <div className="max-h-[60vh] overflow-y-auto pr-0.5">
+          <div className="max-h-[60vh] overflow-y-auto overscroll-contain pr-0.5">
             {/* Overview: this device + environment */}
             <TabsContent value="overview" className="space-y-4">
               <Panel
@@ -577,7 +577,7 @@ export function DiagnosticsDialog({
                   </Button>
                 </div>
                 {logTail !== null && (
-                  <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-md border bg-muted/50 p-2 font-mono text-[11px]">
+                  <pre className="max-h-48 select-text overflow-auto overscroll-contain whitespace-pre-wrap break-words rounded-md border bg-muted/50 p-2 font-mono text-[11px]">
                     {logTail || t("diagnostics.logEmpty")}
                   </pre>
                 )}

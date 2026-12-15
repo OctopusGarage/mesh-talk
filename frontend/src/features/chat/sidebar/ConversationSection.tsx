@@ -14,6 +14,7 @@ export function ConversationSection({
   scrollParent,
   listRef,
   onRangeChanged,
+  personalAction,
   onTogglePin,
   onRename,
   onHide,
@@ -28,6 +29,7 @@ export function ConversationSection({
     range: { startIndex: number; endIndex: number },
     firstPosition: number,
   ) => void;
+  personalAction?: React.ReactNode;
   onTogglePin: (id: string, pinned: boolean) => void;
   onRename: (id: string, name: string) => void;
   onHide: (id: string, hidden: boolean) => void;
@@ -43,6 +45,8 @@ export function ConversationSection({
       temporary={row.temporary}
       channel={row.channel}
       personal={row.personal}
+      personalAction={row.personal ? personalAction : undefined}
+      neverChatted={row.neverChatted}
       pinned={row.pinned}
       navIndex={virtual ? index : undefined}
       listPosition={firstPosition + index}

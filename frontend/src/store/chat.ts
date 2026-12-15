@@ -549,6 +549,7 @@ export interface ChatState
     expiresAtMs?: number | null,
     localPreview?: Blob,
     transferMode?: import("@/lib/types").AttachmentTransferMode,
+    staged?: { imageDimensions?: [number, number] },
   ) => Promise<void>;
   admitImage: (
     path: string,
@@ -2436,13 +2437,23 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
     // Local transfer gives the bubble sole retry ownership, including native failure.
     return (await admission) ? "accepted" : "failed";
   },
-  sendFile: async (path, media, expiresAtMs, localPreview, transferMode) => {
+  sendFile: async (
+    path,
+    media,
+    expiresAtMs,
+    localPreview,
+    transferMode,
+    staged,
+  ) => {
     const lease = captureChat(get);
-    if (!lease.current()) return;
     const c = get().active;
-    if (!get().ready || !c) return;
-    const imageDimensions =
-      media && isImage(path)
+    if (!lease.current() || !get().ready || !c) {
+      if (staged) throw new Error("Attachment was not queued");
+      return;
+    }
+    const imageDimensions = staged
+      ? staged.imageDimensions
+      : media && isImage(path)
         ? await chat
             .localImageDimensions(lease.owner!, path)
             .catch(() => undefined)
@@ -2460,10 +2471,15 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
         expiresAtMs,
         transferMode,
       },
-      { localPreview },
+      { localPreview, waitForHydration: !staged },
     );
     localPreview = undefined;
-    if (sending) await sending;
+    if (staged) {
+      // Once registered, the intent owns the staged source and any retry.
+      // Composer edits must not wait for native submission or history.
+      if (!sending) throw new Error("Attachment was not queued");
+      void sending;
+    } else if (sending) await sending;
   },
 
   toggleReaction: async (target, emoji, remove) => {

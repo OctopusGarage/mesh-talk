@@ -144,7 +144,7 @@ export function LanReviewDialog({
         else onClose();
       }}
     >
-      <DialogContent data-testid="lan-review-dialog">
+      <DialogContent frame="list" data-testid="lan-review-dialog">
         <DialogHeader>
           <DialogTitle>{t("lanReview.title")}</DialogTitle>
           <DialogDescription>

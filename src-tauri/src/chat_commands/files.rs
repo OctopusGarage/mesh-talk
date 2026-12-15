@@ -1159,7 +1159,7 @@ pub async fn read_media_preview<R: tauri::Runtime>(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     #[tokio::test]
@@ -1216,7 +1216,8 @@ mod tests {
         assert!(!root.path().join("downloads").exists());
     }
 
-    fn sticker_app() -> (tempfile::TempDir, tauri::App<tauri::test::MockRuntime>) {
+    pub(in crate::chat_commands) fn file_command_app()
+    -> (tempfile::TempDir, tauri::App<tauri::test::MockRuntime>) {
         let root = tempfile::tempdir().unwrap();
         let app = AppState::new(crate::services::auth_service::AuthService::new(
             std::sync::Arc::new(mesh_talk_core::identity::manager::IdentityManager::new(
@@ -1247,7 +1248,7 @@ mod tests {
 
     #[tokio::test]
     async fn preview_deadline_bounds_runtime_writer_wait_without_starting_work() {
-        let (_root, app) = sticker_app();
+        let (_root, app) = file_command_app();
         let state = app.state::<NodeState>();
         let admission =
             RuntimeAdmission::capture_current(app.state::<AppState>().inner(), &state).unwrap();
@@ -1280,7 +1281,7 @@ mod tests {
 
     #[tokio::test]
     async fn preview_timeout_keeps_actual_worker_owned_without_holding_session_lock() {
-        let (root, app) = sticker_app();
+        let (root, app) = file_command_app();
         let runtime = mesh_talk_core::node::NodeRuntime::start(
             root.path(),
             "alice",
@@ -1357,7 +1358,7 @@ mod tests {
 
     #[tokio::test]
     async fn pending_sticker_sources_rejects_wrong_owner_without_runtime_wait() {
-        let (_root, app) = sticker_app();
+        let (_root, app) = file_command_app();
         let state = app.state::<NodeState>();
         let _held = state.0.write().await;
         let result = tokio::time::timeout(
@@ -1384,7 +1385,7 @@ mod tests {
 
     #[tokio::test]
     async fn local_image_dimensions_requires_current_owner_and_reads_selected_source() {
-        let (root, app) = sticker_app();
+        let (root, app) = file_command_app();
         let runtime = mesh_talk_core::node::NodeRuntime::start(
             root.path(),
             "alice",
@@ -1449,7 +1450,7 @@ mod tests {
 
     #[tokio::test]
     async fn registered_sticker_source_rejects_wrong_owner_before_waiting_for_runtime() {
-        let (_root, app) = sticker_app();
+        let (_root, app) = file_command_app();
         let state = app.state::<NodeState>();
         let _held = state.0.write().await;
         let result = tokio::time::timeout(
@@ -1475,7 +1476,7 @@ mod tests {
 
     #[tokio::test]
     async fn registered_sticker_source_requires_current_crypto_account_and_valid_image() {
-        let (root, app) = sticker_app();
+        let (root, app) = file_command_app();
         let runtime = mesh_talk_core::node::NodeRuntime::start(
             root.path(),
             "alice",

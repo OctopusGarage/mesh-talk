@@ -15,7 +15,7 @@ export function TransferBar({
 }: {
   transferKey: string | undefined;
   waitingDirection?: "prepare" | "send";
-  variant?: "default" | "compact";
+  variant?: "default" | "compact" | "media";
   idleLabel?: string;
 }) {
   const { t } = useTranslation();
@@ -48,6 +48,59 @@ export function TransferBar({
     direction === "send" && tr?.consent === "accepted" && done === 0
       ? t("files.receiptAccepted") + " · " + action
       : action;
+  if (variant === "media") {
+    if (
+      !active ||
+      pct === undefined ||
+      done >= total ||
+      done <= 0 ||
+      (direction !== "prepare" && direction !== "send") ||
+      tr?.consent === "declined" ||
+      tr?.consent === "pending" ||
+      tr?.consent === "mixed"
+    )
+      return null;
+    return (
+      <span
+        role="progressbar"
+        aria-label={verb}
+        aria-valuenow={pct}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        className="pointer-events-none absolute top-2 right-2 grid size-9 place-items-center rounded-full bg-black/60 text-[10px] font-medium tabular-nums text-white"
+      >
+        <svg
+          className="absolute inset-0 size-full -rotate-90"
+          viewBox="0 0 36 36"
+          aria-hidden="true"
+        >
+          <circle
+            cx="18"
+            cy="18"
+            r="16"
+            fill="none"
+            stroke="currentColor"
+            strokeOpacity=".25"
+            strokeWidth="2"
+          />
+          <circle
+            cx="18"
+            cy="18"
+            r="16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            pathLength="100"
+            strokeDasharray="100"
+            strokeDashoffset={100 - pct}
+            className="transition-[stroke-dashoffset] duration-100 ease-linear motion-reduce:transition-none"
+          />
+        </svg>
+        {pct}%
+      </span>
+    );
+  }
   const eta =
     direction === "send" &&
     hasProgress &&
@@ -115,7 +168,7 @@ export function TransferBar({
           transition={{ duration: motionOK ? 0.12 : 0.08, ease }}
           className={compact ? "min-w-0 py-0.5" : "px-3 py-1.5"}
         >
-          <div className="mb-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[11px]">
+          <div className="mb-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[11px] tabular-nums">
             <span title={verb} className="text-muted-foreground">
               {verb}
             </span>

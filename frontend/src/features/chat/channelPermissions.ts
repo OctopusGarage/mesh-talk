@@ -71,11 +71,36 @@ export function canParticipateChannel(
     !channel.archived
   );
 }
-export function isChannelInvitation(
-  channel: ChannelParticipation | null | undefined,
-): boolean {
-  if (!channel || channel.previous_account) return false;
-  if (channel.account_access !== undefined)
-    return channel.account_access?.role === "invited";
-  return channel.pending_invite === true;
+export { isChannelInvitation } from "@/store/conversationModel";
+
+/** An accepted native account pair is independent of device count or presence.
+ * The legacy fixed marker only restricts membership changes. */
+export function channelCapabilities(channel?: ChannelInfo, self?: string) {
+  const temporary = channel?.temporary;
+  const fixed = temporary?.fixed_pair === true;
+  const peer = channel?.temporary_peer;
+  const access = channel?.account_access;
+  const directPeer =
+    temporary &&
+    peer &&
+    self &&
+    peer !== self &&
+    access?.account_id === self &&
+    !channel?.shared_reference &&
+    !channel?.directory_reconciling &&
+    !channel?.pending_invite &&
+    !channel?.archived &&
+    !channel?.left &&
+    !channel?.dissolved &&
+    canParticipateChannel(channel)
+      ? peer
+      : undefined;
+  return {
+    directPeer,
+    groupVoice: !fixed && !directPeer,
+    manageMembers: !fixed,
+    groupSettings: !temporary,
+    announcements: !temporary,
+    transferOwnership: !temporary,
+  };
 }

@@ -169,3 +169,48 @@ it("restores a nested dialog's opener without closing its parent", async () => {
   await finishClose();
   expect(document.activeElement).toBe(element("parent-trigger"));
 });
+
+it("keeps the dialog open when Escape dismisses an IME candidate", async () => {
+  await open();
+  const escape = async (isComposing: boolean) => {
+    await act(async () => {
+      element("dialog-input").dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          isComposing,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+  };
+  await escape(true);
+  expect(element("dialog").dataset.state).toBe("open");
+  await escape(false);
+  expect(document.querySelector('[data-testid="dialog"]')).toBeNull();
+});
+
+it("find selects visible search text and ignores modified shortcuts", async () => {
+  await open();
+  const field = element("dialog-input") as HTMLInputElement;
+  field.type = "search";
+  field.value = "query";
+  field.setSelectionRange(2, 2);
+  const find = (shiftKey = false) =>
+    field.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "f",
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+        shiftKey,
+      }),
+    );
+  expect(find()).toBe(true);
+  vi.spyOn(field, "getClientRects").mockReturnValue([
+    new DOMRect(),
+  ] as unknown as DOMRectList);
+  expect(find(true)).toBe(true);
+  expect(find()).toBe(false);
+  expect([field.selectionStart, field.selectionEnd]).toEqual([0, 5]);
+});

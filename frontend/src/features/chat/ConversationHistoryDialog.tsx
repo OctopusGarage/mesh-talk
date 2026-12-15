@@ -388,10 +388,7 @@ export function ConversationHistoryDialog({
           <History className="h-4 w-4" />
         </Button>
       </DialogTrigger>
-      <DialogContent
-        className="max-w-2xl"
-        data-testid="conversation-history-dialog"
-      >
+      <DialogContent frame="browser" data-testid="conversation-history-dialog">
         <DialogHeader>
           <div className="flex items-start justify-between gap-3 pr-6">
             <div className="min-w-0">
@@ -471,14 +468,17 @@ export function ConversationHistoryDialog({
           )}
 
           {!loading && (
-            <div className="mt-2 max-h-[60vh] overflow-y-auto pr-0.5">
+            <div className="mt-2 max-h-[60vh] overflow-y-auto overscroll-contain scroll-pt-12 pr-0.5">
               {/* All — searchable chronological list */}
               <TabsContent value="all" className="space-y-1">
-                <div className="relative mb-2">
+                <div className="sticky top-0 z-10 mb-2 bg-popover py-1">
                   <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                   <Input
                     data-testid="history-search-input"
                     placeholder={t("history.searchPlaceholder")}
+                    type="search"
+                    autoComplete="off"
+                    spellCheck={false}
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
                     className="pl-9"

@@ -6,13 +6,20 @@ import { expect, it, vi } from "vitest";
 import { useAuth } from "@/store/auth";
 import { useChat } from "@/store/chat";
 import { startConcealment } from "@/store/messageConcealment";
+import { ForwardDialog, ReactionSummaryDialog } from "./chatViews";
 import { MessageBubble } from "./MessageBubble";
 const { invoke, copy } = vi.hoisted(() => ({ invoke: vi.fn(), copy: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@/lib/sensitiveClipboard", () => ({ copySensitiveText: copy }));
 vi.mock("./DeliveryFooter", () => ({ DeliveryFooter: () => null }));
 vi.mock("@/components/ui/context-menu", () => ({
-  ContextMenu: ({ children }: { children: ReactNode }) => children,
+  ContextMenu: ({
+    children,
+    onOpenChange,
+  }: {
+    children: ReactNode;
+    onOpenChange: (open: boolean) => void;
+  }) => h("div", { onContextMenu: () => onOpenChange(true) }, children),
   ContextMenuTrigger: ({ children }: { children: ReactNode }) => children,
   ContextMenuContent: ({ children }: { children: ReactNode }) =>
     h("menu", {}, children),
@@ -31,24 +38,7 @@ vi.mock("@/components/ui/context-menu", () => ({
     h("button", { onClick: onSelect, disabled, "data-testid": id }, children),
 }));
 
-it("dispatches the ordered menu actions and conceals the original until a temporary reveal", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.useFakeTimers();
-  useAuth.setState({
-    user: { id: "owner" } as NonNullable<
-      ReturnType<typeof useAuth.getState>["user"]
-    >,
-  });
-  useChat.setState({
-    active: { kind: "account", id: "peer" } as NonNullable<
-      ReturnType<typeof useChat.getState>["active"]
-    >,
-  });
-  invoke.mockResolvedValue([]);
-  const stop = startConcealment("owner", vi.fn());
-  const el = document.createElement("div");
-  document.body.append(el);
-  const root = createRoot(el);
+function menuProps() {
   const m = {
     id: "message",
     who: "owner",
@@ -57,7 +47,7 @@ it("dispatches the ordered menu actions and conceals the original until a tempor
     fromMe: true,
     replyTo: null,
   };
-  const props = {
+  return {
     m,
     parent: null,
     showAuthor: false,
@@ -77,6 +67,114 @@ it("dispatches the ordered menu actions and conceals the original until a tempor
     onLanReview: vi.fn(),
     onCollect: vi.fn(),
   };
+}
+
+it("anchors reactions to the visible slice and retires only the current picker when scrolled away", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.useFakeTimers();
+  const observations: {
+    point: HTMLElement;
+    notify: (visible: boolean) => void;
+    disconnect: ReturnType<typeof vi.fn>;
+  }[] = [];
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(
+        private callback: (entries: { isIntersecting: boolean }[]) => void,
+      ) {}
+      disconnect = vi.fn();
+      observe(point: HTMLElement) {
+        observations.push({
+          point,
+          notify: (isIntersecting) => this.callback([{ isIntersecting }]),
+          disconnect: this.disconnect,
+        });
+      }
+    },
+  );
+  const log = document.createElement("div");
+  log.setAttribute("role", "log");
+  document.body.append(log);
+  const root = createRoot(log);
+  const props = menuProps();
+  const picker = () =>
+    document.querySelector('[data-testid="reaction-picker"]');
+  const open = async () => {
+    await act(async () => {
+      log
+        .querySelector<HTMLButtonElement>('[data-testid="msg-react"]')!
+        .click();
+      await vi.advanceTimersByTimeAsync(1);
+    });
+  };
+  try {
+    await act(async () => root.render(h(MessageBubble, props)));
+    const actions = log.querySelector(
+      '[data-testid="message-reply"]',
+    )!.parentElement!;
+    vi.spyOn(log, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 100, 600, 300),
+    );
+    const bounds = vi.spyOn(actions, "getBoundingClientRect");
+    bounds.mockReturnValue(new DOMRect(0, 410, 32, 40));
+    await open();
+    expect(picker()).toBeNull();
+    expect(observations).toHaveLength(0);
+
+    bounds.mockReturnValue(new DOMRect(0, -500, 32, 1000));
+    await open();
+    const first = observations[0];
+    expect(first.point.style.top).toBe("750px");
+    await act(async () => first.notify(true));
+    expect(picker()).not.toBeNull();
+    await act(async () => first.notify(false));
+    expect(picker()).toBeNull();
+    expect(first.disconnect).toHaveBeenCalledOnce();
+
+    bounds.mockReturnValue(new DOMRect(0, 360, 32, 100));
+    await open();
+    const second = observations[1];
+    expect(second.point.style.top).toBe("20px");
+    await act(async () => first.notify(false));
+    expect(picker()).not.toBeNull();
+    await act(async () =>
+      document
+        .querySelector<HTMLButtonElement>('[data-testid="reaction-option-🔥"]')!
+        .click(),
+    );
+    expect(props.onReact).toHaveBeenCalledWith(props.m.id, "🔥");
+    expect(second.disconnect).toHaveBeenCalledOnce();
+    expect(picker()).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    log.remove();
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("dispatches the ordered menu actions and conceals the original until a temporary reveal", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.useFakeTimers();
+  useAuth.setState({
+    user: { id: "owner" } as NonNullable<
+      ReturnType<typeof useAuth.getState>["user"]
+    >,
+  });
+  useChat.setState({
+    active: { kind: "account", id: "peer" } as NonNullable<
+      ReturnType<typeof useChat.getState>["active"]
+    >,
+  });
+  invoke.mockResolvedValue([]);
+  const stop = startConcealment("owner", vi.fn());
+  const el = document.createElement("div");
+  document.body.append(el);
+  const root = createRoot(el);
+  const props = menuProps();
+  const { m } = props;
   const byText = (text: string) =>
     Array.from(el.querySelectorAll("button")).find((b) =>
       b.textContent?.includes(text),
@@ -139,6 +237,37 @@ it("dispatches the ordered menu actions and conceals the original until a tempor
       ).toBe(true);
     }
     await act(async () => root.render(h(MessageBubble, props)));
+    const forward = vi
+      .spyOn(ForwardDialog, "warm")
+      .mockResolvedValue(undefined);
+    const summary = vi
+      .spyOn(ReactionSummaryDialog, "warm")
+      .mockResolvedValue(undefined);
+    try {
+      const showMenu = () =>
+        act(async () => {
+          el.querySelector("menu")!.dispatchEvent(
+            new MouseEvent("contextmenu", { bubbles: true }),
+          );
+        });
+      await showMenu();
+      expect(forward).toHaveBeenCalledOnce();
+      expect(summary).not.toHaveBeenCalled();
+      await act(async () =>
+        root.render(
+          h(MessageBubble, {
+            ...props,
+            reactions: [{ target: "m", emoji: "👍", count: 1, from_me: false }],
+          }),
+        ),
+      );
+      await showMenu();
+      expect(summary).toHaveBeenCalledOnce();
+      await act(async () => root.render(h(MessageBubble, props)));
+    } finally {
+      forward.mockRestore();
+      summary.mockRestore();
+    }
     const menu = el.querySelector("menu")!;
     expect(
       Array.from(menu.querySelectorAll("button"))
@@ -456,3 +585,77 @@ async function checkReceiptPage(isChannel: boolean) {
     vi.unstubAllGlobals();
   }
 }
+
+it("cancels only the matching pending group file and disables a repeated request", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const previous = useChat.getState();
+  const props = menuProps();
+  const m = {
+    ...props.m,
+    id: null,
+    clientId: "local",
+    text: "",
+    pending: true,
+    metadataPending: true,
+    file: {
+      name: "note.txt",
+      media: false,
+      size: 0,
+      mime: "text/plain",
+      fileConv: "",
+    },
+  };
+  const ticket = {
+    id: "upload",
+    account_id: "me",
+    group: "team",
+    kind: "file",
+    stage: "submitting",
+    observation: 0,
+  } as const;
+  const cancelGroupOperation = vi.fn().mockResolvedValue({ kind: "stale" });
+  const rootElement = document.createElement("div");
+  const root = createRoot(rootElement);
+  try {
+    useChat.setState({
+      cancelGroupOperation,
+      intents: {
+        local: {
+          operationId: ticket.id,
+          conversation: { kind: "channel", id: "team", name: "Team" },
+          message: m,
+          payload: { kind: "file", path: "note.txt", media: false },
+        },
+      },
+      groupOperations: {},
+    });
+    await act(async () =>
+      root.render(h(MessageBubble, { ...props, m, isChannel: true })),
+    );
+    const action = () =>
+      Array.from(rootElement.querySelectorAll("button")).find(
+        (b) => b.textContent === "Cancel",
+      );
+    expect(action()).toBeUndefined();
+    await act(async () =>
+      useChat.setState({ groupOperations: { upload: ticket } }),
+    );
+    await act(async () => action()!.click());
+    expect(cancelGroupOperation).toHaveBeenCalledWith("upload");
+    await act(async () =>
+      useChat.setState({
+        groupOperations: { upload: { ...ticket, cancelRequested: true } },
+      }),
+    );
+    expect(action()).toBeUndefined();
+    expect(
+      Array.from(rootElement.querySelectorAll("button")).some(
+        (b) => b.disabled && b.textContent?.includes("Cancel"),
+      ),
+    ).toBe(true);
+  } finally {
+    await act(async () => root.unmount());
+    useChat.setState(previous, true);
+    vi.unstubAllGlobals();
+  }
+});

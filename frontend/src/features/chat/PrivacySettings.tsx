@@ -187,6 +187,9 @@ export function PrivacySettings() {
               data-testid="privacy-search"
               aria-label={t("privacy.search")}
               placeholder={t("privacy.search")}
+              type="search"
+              autoComplete="off"
+              spellCheck={false}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />

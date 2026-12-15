@@ -70,6 +70,7 @@ mod delivery_runtime;
 #[cfg(test)]
 mod delivery_runtime_tests;
 pub(crate) mod delivery_store;
+pub mod direct_file;
 pub use delivery_store::REQUEST_RETRY_WINDOW_DAYS;
 pub(crate) mod discovery_origin;
 pub(crate) mod dm;
@@ -189,7 +190,7 @@ pub use crate::transport::net::{
 pub use account_devices::AccountDevice;
 pub use account_preferences::AccountPreference;
 pub use account_sync::{DeviceSyncStatus, SyncPhase};
-pub use account_sync_policy::{DeviceSyncPolicy, SyncCategory};
+pub use account_sync_policy::{DeviceLabel, DeviceSyncPolicy, SyncCategory};
 pub use attachment_consent::ReceiveDecision;
 pub use call::{
     CallSignal, ConferenceGrants, ConferenceHost, ConferenceMode, ConferenceScope,

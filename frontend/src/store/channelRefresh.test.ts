@@ -18,6 +18,7 @@ function session() {
     active: { kind: "channel", id: "team", name: "Old" },
     activeRequest: 1,
     channels: [],
+    unread: {},
     members: [],
     channelOwner: "",
     channelMembersById: {},
@@ -256,5 +257,60 @@ it("cannot republish an older list after personal deletion invalidates the lane"
   fresh.resolve([]);
   await first;
   await invalidated;
+  expect(s.read().channels).toEqual([]);
+});
+
+it("retires a missing invitation after sibling decline without hiding a later invitation", async () => {
+  const s = session();
+  const invite = {
+    channel_id: "team",
+    name: "Team",
+    owner: "alice",
+    member_count: 1,
+    pending_invite: true,
+  };
+  s.patch({
+    channels: [invite],
+    unread: { "channel:team": 1, "account:friend": 2 },
+    channelOwner: "alice",
+    members: [{ user_id: "alice", name: "Alice" }],
+  });
+  s.commands.listChannels.mockResolvedValueOnce([]);
+  await s.refresh.request("team");
+  expect(s.read()).toMatchObject({
+    active: null,
+    channels: [],
+    members: [],
+    channelOwner: "",
+  });
+  expect(s.read().unread).toEqual({ "account:friend": 2 });
+  s.commands.listChannels.mockResolvedValueOnce([invite]);
+  await s.refresh.request("team");
+  expect(s.read().channels).toEqual([invite]);
+});
+
+it("keeps the new conversation when an unread-free invitation disappears during navigation", async () => {
+  const s = session();
+  const list = deferred<Awaited<ReturnType<typeof s.commands.listChannels>>>();
+  s.patch({
+    channels: [
+      {
+        channel_id: "team",
+        name: "Team",
+        owner: "alice",
+        member_count: 1,
+        pending_invite: true,
+      },
+    ],
+  });
+  const unread = s.read().unread;
+  s.commands.listChannels.mockReturnValueOnce(list.promise);
+  const refresh = s.refresh.request("team");
+  const active = { kind: "account" as const, id: "bob", name: "Bob" };
+  s.patch({ active, activeRequest: 2 });
+  list.resolve([]);
+  await refresh;
+  expect(s.read().active).toEqual(active);
+  expect(s.read().unread).toBe(unread);
   expect(s.read().channels).toEqual([]);
 });

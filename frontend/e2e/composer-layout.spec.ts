@@ -1,4 +1,6 @@
 import {
+  enterChat,
+  openBobDm,
   revealComposerAttachments,
   revealComposerCamera,
   waitForChatShell,
@@ -73,17 +75,14 @@ test("composer reveals secondary actions on demand", async ({ page }) => {
     for (const id of actions) await expect(page.getByTestId(id)).toBeVisible();
     if (trigger === "composer-attachments") {
       const encrypted = page.getByTestId("composer-mode-encrypted");
-      const plain = page.getByTestId("composer-mode-plain");
-      const rows = page.locator("label").filter({ has: encrypted.or(plain) });
+      const standard = page.getByTestId("composer-mode-standard");
+      const direct = page.getByTestId("composer-mode-direct");
+      const rows = page.locator("label").filter({ has: standard.or(direct) });
+      await expect(standard).toBeChecked();
       await expect(encrypted).toBeChecked();
-      await expect(rows.first()).toContainText("Recommended");
-      await expect(rows.last()).toContainText("May be faster");
-      await expect(rows.last()).toContainText("Public data only");
-      await expect(rows.last().getByText("May be faster")).toHaveAttribute(
-        "title",
-        /loopback.+16 MiB.+64 MiB.+vary/,
-      );
-      await expect(rows.last().locator("svg.lucide-zap")).toBeVisible();
+      await page.getByTestId("composer-mode-plain").click();
+      await expect(encrypted).not.toBeChecked();
+      await expect(page.getByRole("alert")).toContainText("Public data only");
       const expectFlatRows = async () => {
         await expect(rows).toHaveCount(2);
         for (const row of await rows.all()) {
@@ -94,12 +93,27 @@ test("composer reveals secondary actions on demand", async ({ page }) => {
       };
       await expectFlatRows();
       await rows.last().click();
-      await expect(plain).toBeChecked();
+      await expect(direct).toBeChecked();
       await expectFlatRows();
-      await page.keyboard.press("ArrowUp");
+      await expect(page.getByTestId("composer-attach-directory")).toHaveCount(
+        0,
+      );
+      await expect(page.getByTestId("direct-pick")).toBeEnabled();
+      const options = page.locator(
+        '[data-composer-popover] input[type="checkbox"]',
+      );
       await expect(encrypted).toBeChecked();
-      await expect(encrypted).toBeFocused();
-      await expect(encrypted).toHaveCSS("outline-style", "solid");
+      await expect(options).toBeHidden();
+      await expect(options.last()).not.toBeChecked();
+      await page.keyboard.press("ArrowUp");
+      await expect(standard).toBeChecked();
+      await expect(encrypted).toBeChecked();
+      await expect(standard).toBeFocused();
+      await expect(standard).toHaveCSS("outline-style", "solid");
+      await page.keyboard.press("ArrowDown");
+      await expect(direct).toBeChecked();
+      await expect(direct).toBeFocused();
+      await expect(direct).toHaveCSS("outline-style", "solid");
       await expectFlatRows();
     }
     await page.keyboard.press("Escape");
@@ -208,4 +222,73 @@ test("code blocks preserve literal content through compose and send", async ({
   await expect(card.locator("a, b")).toHaveCount(0);
   await expect(card.getByTestId("code-copy")).toBeVisible();
   await expect(input).toHaveValue("");
+});
+
+test("unavailable direct route refresh keeps the attachment menu in place", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 960, height: 640 });
+  await enterChat(page);
+  await openBobDm(page);
+  const refresh = await page.evaluateHandle(async (account) => {
+    const path = "/src/store/chat.ts";
+    const { useChat } = await import(/* @vite-ignore */ path);
+    const api = (
+      window as unknown as {
+        __TAURI_INTERNALS__: {
+          invoke: (
+            cmd: string,
+            args?: { action?: { kind: string } },
+          ) => Promise<unknown>;
+        };
+      }
+    ).__TAURI_INTERNALS__;
+    const invoke = api.invoke;
+    let barrier: Promise<void> | undefined;
+    let release: () => void;
+    api.invoke = async (cmd, args) => {
+      if (cmd !== "owner_direct_file" || args?.action?.kind !== "devices")
+        return invoke(cmd, args);
+      await barrier;
+      return [];
+    };
+    return {
+      changeAddress() {
+        barrier = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        useChat.setState({
+          peers: useChat
+            .getState()
+            .peers.map((p: import("../src/lib/types").PeerInfo) =>
+              p.account_id === account
+                ? { ...p, addr: "192.168.1.20:47101" }
+                : p,
+            ),
+        });
+      },
+      finish() {
+        release();
+      },
+    };
+  }, BOB);
+  await revealComposerAttachments(page);
+  const menu = page.locator('[data-composer-popover][role="dialog"]');
+  const modes = menu
+    .locator("fieldset")
+    .filter({ has: page.getByTestId("composer-mode-direct") });
+  await expect(menu).toContainText("No direct connection");
+  await expect
+    .poll(() => menu.evaluate((el) => el.getAnimations().length))
+    .toBe(0);
+  const before = await menu.boundingBox();
+  await refresh.evaluate((control) => control.changeAddress());
+  await expect(modes).toHaveAttribute("aria-busy", "true");
+  expect(await menu.boundingBox()).toEqual(before);
+  await expect(menu).toContainText("No direct connection");
+  await expect(page.getByTestId("composer-attach")).toBeEnabled();
+  await refresh.evaluate((control) => control.finish());
+  await expect(modes).toHaveAttribute("aria-busy", "false");
+  await expect(page.getByTestId("composer-mode-direct")).toBeDisabled();
+  expect(await menu.boundingBox()).toEqual(before);
 });

@@ -150,7 +150,9 @@ export function createMessageFavoritesStore(
           query,
           loading: true,
           error: null,
-          ...(!append && !refresh ? { items: [], hasMore: false } : {}),
+          ...(!append && !refresh && get().query !== query
+            ? { items: [], hasMore: false }
+            : {}),
         });
         try {
           const accumulated: MessageFavorite[] = [];

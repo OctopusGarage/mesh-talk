@@ -43,6 +43,34 @@ it("interpolates the active display name into launch-at-login copy and updates s
     expect(host.textContent).toContain(
       "Start Ball Talk in the background when you sign in.",
     );
+    const catalog = host.querySelector(
+      'section[aria-labelledby="setting-early-access"]',
+    )!;
+    const entries = [...catalog.querySelectorAll("li")].map(
+      (item) => item.textContent,
+    );
+    expect([...catalog.querySelectorAll("li")].map((item) => item.id)).toEqual([
+      "setting-early-access-forum",
+      "setting-early-access-drive",
+    ]);
+    expect(entries).toEqual([
+      expect.stringMatching(/Nearby posts.*Available by default/),
+      expect.stringMatching(/My drive.*Available by default/),
+    ]);
+    expect(
+      [...catalog.querySelectorAll("li")].map((item) =>
+        item.getAttribute("aria-description"),
+      ),
+    ).toEqual([
+      expect.stringContaining("Experimental"),
+      expect.stringContaining("Preview"),
+    ]);
+    expect(
+      [...catalog.querySelectorAll("svg")].map((icon) =>
+        icon.getAttribute("data-stage"),
+      ),
+    ).toEqual(["experimental", "preview"]);
+    expect(update).not.toHaveBeenCalled();
     const switches = [
       ...host.querySelectorAll<HTMLButtonElement>('[role="switch"]'),
     ];

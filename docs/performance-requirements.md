@@ -105,6 +105,20 @@ memory and return to idle on packaged desktops with repeated retakes.
 
 ### Outgoing file preparation
 
+An open multiple-device picker or expanded personal download queries at most
+eight direct device labels per roster snapshot. Reordering peers alone must
+not issue a new device query. Retain one display snapshot per open picker
+while rechecking eligibility. Closed cards start no probes or timers.
+A live invitation releases the losing sockets before the first
+body block. Keep at most two manual personal downloads active in the desktop
+process. Each direct pull uses one 512 KiB stream buffer per endpoint, a
+verified export on the source and a private staging directory on the receiver.
+Release temporary files on success, disconnect and verification failure.
+Personal automatic downloads use the existing attachment scheduler, with up
+to 128 explicit file requests persisted per local account. The loopback
+control uses a 524,303-byte body and checks the final short block, export
+identity and rejection after recall. It establishes no throughput or RSS bound.
+
 File and folder choices create no idle work. Only a confirmed folder selection
 starts packing. Within the existing staging worker, budget one temporary archive
 (up to the directory limit) alongside the staged transfer. Drop the archive on
@@ -853,6 +867,30 @@ reproduction; never describe a passing correctness test as performance acceptanc
    Verify that they do not schedule continuous animation frames or compositor
    work. Use the [presence browser scenario](../frontend/e2e/person-presence.spec.ts)
    and native renderer sampling when the state is shown by a desktop WebView.
+
+### Chat view loading
+
+Keep conversation input, call controls and dialog triggers in the chat shell.
+After a conversation becomes usable, schedule at most three code imports
+(screenshot editor, voice message recorder and forwarding), one at a time.
+Use the shared activation observer and deadline scheduler, allowing 350 ms
+before each import and waiting for idle dispatch where available. Pause when
+hidden or minimized. Retire pending work on session change or unmount and
+unsubscribe when done. Already started imports can finish. The WebView retains
+only module code across sessions.
+
+Use menu, focus, pointer or call events for other optional views. Share pending
+imports with an immediate open. Speculative loads must never mount components,
+read account data, request permissions or initiate IPC. Keep failures local,
+allow explicit retry and discard callbacks from retired views. Delay loading
+feedback by 200 ms to avoid flashing on fast opens.
+
+Check the production manifest against the same build configuration. Count
+unique static JavaScript imports beyond the entry graph, then add the three
+warm views once. Keep the chat chunk below 700 kB and check total JavaScript
+separately. Bundle bytes do not measure native first interaction latency.
+Use cold and warm desktop opens to verify focus, input responsiveness and
+return to idle.
 
 ## Desktop resource monitor
 

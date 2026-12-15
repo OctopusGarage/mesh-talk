@@ -363,3 +363,74 @@ it("drops queued, reading and acknowledged send timer edits after their owner ch
   await writing;
   expect(useSettings.getState().expiryByChat).toEqual({});
 });
+
+it("restores personal chat folding per profile and ignores a read older than a saved choice", async () => {
+  const state = useSettings.getState();
+  invoke.mockResolvedValueOnce({ personal_chat_collapsed: true });
+  await state.load();
+  expect(useSettings.getState().personalCollapsed).toBe(true);
+  let finish!: (value: unknown) => void;
+  invoke.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const stale = state.load();
+  invoke
+    .mockResolvedValueOnce({ personal_chat_collapsed: true })
+    .mockResolvedValueOnce(undefined);
+  await state.savePersonalCollapsed(false);
+  expect(invoke).toHaveBeenCalledWith(
+    "set_app_settings",
+    expect.objectContaining({
+      owner: "alice",
+      patch: { personal_chat_collapsed: false },
+    }),
+  );
+  finish({ personal_chat_collapsed: true });
+  await stale;
+  expect(useSettings.getState().personalCollapsed).toBe(false);
+  invoke
+    .mockResolvedValueOnce({})
+    .mockRejectedValueOnce(new Error("disk full"));
+  await expect(state.savePersonalCollapsed(true)).rejects.toThrow();
+  expect(useSettings.getState().personalCollapsed).toBe(false);
+  invoke.mockResolvedValueOnce({}).mockResolvedValueOnce(undefined);
+  await state.savePersonalCollapsed(true);
+  expect(useSettings.getState().personalCollapsed).toBe(true);
+  state.setOwner("bob");
+  expect(useSettings.getState().personalCollapsed).toBe(false);
+});
+
+it("does not install a late personal sidebar save into another login", async () => {
+  let finish!: () => void;
+  invoke.mockResolvedValueOnce({}).mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const saving = useSettings.getState().savePersonalCollapsed(true);
+  await vi.waitFor(() => expect(finish).toBeDefined());
+  useAuth.setState({ generation: 2 });
+  finish();
+  await saving;
+  expect(useSettings.getState().personalCollapsed).toBe(false);
+});
+
+it("rejects a personal sidebar write for a different settings owner", async () => {
+  const previous = useSettings.getState().owner;
+  try {
+    useSettings.setState({ owner: "other-profile" });
+    await expect(
+      useSettings.getState().savePersonalCollapsed(true),
+    ).rejects.toThrow("Settings session changed");
+    expect(invoke).not.toHaveBeenCalledWith(
+      "set_app_settings",
+      expect.anything(),
+    );
+  } finally {
+    useSettings.setState({ owner: previous });
+  }
+});

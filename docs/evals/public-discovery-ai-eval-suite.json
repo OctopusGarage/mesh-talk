@@ -15,7 +15,7 @@
         "Both introductions describe end-to-end encrypted direct/group messaging and file sharing without internet or a required central server on a reachable LAN.",
         "Both introductions state that cross-subnet or cross-office messaging uses existing routes. Any relay path described has a reachability requirement.",
         "Both surfaces preserve optional offline custody, group history recovery through another authorized member, resumable files and linked-device sync.",
-        "Both surfaces make contact verification, appearance packs and scoped external messaging discoverable. The site lists voice and video calls as experimental."
+        "Both surfaces make contact verification, appearance packs and scoped external messaging discoverable. Voice and video calls are discoverable as standard features."
       ]
     },
     {

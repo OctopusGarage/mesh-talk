@@ -2,10 +2,47 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "core-direct-file",
+      "paths": [
+        "crates/mesh-talk-core/src/node/account_sync/personal_pull.rs",
+        "crates/mesh-talk-core/src/node/direct_file.rs",
+        "crates/mesh-talk-core/src/node/direct_file/"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk-core",
+          "filters": [
+            "personal_pull_verifies_both_transports_and_refuses_recalled_cards",
+            "sender_can_recall_pending_ordinary_attachment",
+            "ordinary_group_file_recall_retires_the_manifest",
+            "node::direct_file::"
+          ]
+        }
+      ],
+      "consumers": [
+        "desktop-direct-file"
+      ],
+      "capability": {
+        "summary": "Send one live file to the accepting device or retrieve an existing personal card from a certified sibling.",
+        "guide": "docs/attachment-transfer.md#live-direct-transfer",
+        "invariants": [
+          {
+            "name": "Only fresh direct routes qualify, including after admission waits. Only explicit consent permits a body. Encryption defaults on without downgrade. Optional SHA-256 defaults off. An authenticated save receipt completes the send. Personal downloads must match a live authorized card and its digest. Recall blocks subsequent release.",
+            "reference": "docs/attachment-transfer.md#live-direct-transfer"
+          }
+        ]
+      }
+    },
+    {
       "id": "core-temporary-chats",
       "paths": [
         "crates/mesh-talk-core/src/channel/model.rs",
         "crates/mesh-talk-core/src/node/temporary.rs",
+        "crates/mesh-talk-core/src/node/join_history.rs",
+        "crates/mesh-talk-core/src/node/account_group/tests/owner_targets.rs",
+        "crates/mesh-talk-core/src/node/channel_account_bootstrap.rs",
+        "crates/mesh-talk-core/src/node/channels/account_invitation.rs",
+        "crates/mesh-talk-core/src/node/account_group/operations.rs",
         "crates/mesh-talk-core/src/node/channel/checkpoint/replay.rs",
         "crates/mesh-talk-core/src/node/account_group/tests.rs",
         "crates/mesh-talk-core/src/node/expiry_policy.rs",
@@ -31,7 +68,7 @@
         }
       ],
       "capability": {
-        "summary": "Create temporary account groups with a fixed policy and shared owner closure.",
+        "summary": "Switch temporary chat controls with accepted account membership, preserve legacy fixed pairs and exclude prior history from invitations.",
         "guide": "docs/help/topics/channels.md#temporary-chats",
         "invariants": [
           {
@@ -414,6 +451,7 @@
     {
       "id": "core-publication-admission",
       "paths": [
+        "crates/mesh-talk-core/src/node/outgoing_message.rs",
         "crates/mesh-talk-core/src/node/channels.rs",
         "crates/mesh-talk-core/src/node/recall/policy.rs",
         "crates/mesh-talk-core/src/node/recall/policy/tests.rs",
@@ -428,6 +466,7 @@
           "package": "mesh-talk-core",
           "filters": [
             "node::recall::policy::tests::",
+            "ordinary_send_does_not_wait_for_recall_index",
             "recall_mode_binds_only_messages_between_signed_owner_changes",
             "direct_group_recall_must_respect_expiry_even_with_owner_grant",
             "search_context_rejects_recall_and_expiry_and_scrubs_neighbor_recalled_text",
@@ -1515,6 +1554,7 @@
             "projected_group_removal_takes_effect_before_channel_book_refresh",
             "node::channel_account_authority::tests::",
             "node::account_group::access::raw_view_tests::",
+            "reference_modern_decline_uses_noise_and_keeps_left_without_acceptance_or_archive",
             "group_inventory_directory_",
             "node::channel_account_bootstrap::tests::",
             "node::channel_account_maintenance::tests::",
@@ -3336,7 +3376,7 @@
         "guide": "docs/help/topics/channels.md",
         "invariants": [
           {
-            "name": "Only the owner changes group recall. A matching signed grant on the original message survives a later stop without upgrading earlier messages.",
+            "name": "Only the owner changes group recall. A pending policy index cannot reject ordinary sends or supply an extra grant. A matching signed grant on the original message survives a later stop without upgrading earlier messages.",
             "reference": "docs/help/topics/delivery.md#unlimited-recall"
           },
           {

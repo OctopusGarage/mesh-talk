@@ -473,7 +473,10 @@ export default function Contents({
       </DialogContent>
     );
   return (
-    <DialogContent className="flex max-h-[90dvh] max-w-3xl flex-col gap-0 overflow-hidden p-0 [scrollbar-gutter:auto]">
+    <DialogContent
+      frame="workspace"
+      className="flex flex-col gap-0 overflow-hidden p-0 [scrollbar-gutter:auto]"
+    >
       <DialogHeader className="shrink-0 border-b py-4 pl-5 pr-12">
         <DialogTitle className="flex items-center gap-2">
           {editor === "send" ? (
@@ -695,8 +698,14 @@ export default function Contents({
                   className="h-8 min-w-16 flex-1 border-0 bg-transparent shadow-none focus-visible:ring-0"
                   aria-label={t("meshDrive.search")}
                   placeholder={t("meshDrive.search")}
+                  type="search"
+                  autoComplete="off"
+                  spellCheck={false}
                   value={search}
-                  onChange={(e) => setSearch(e.target.value)}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                    if (!e.target.value && query) visit([], trash, "");
+                  }}
                 />
                 <Button
                   size="icon"

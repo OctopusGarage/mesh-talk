@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import { symlinkSync, copyFileSync, readdirSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import test from "node:test";
 
 const ROOT = new URL("..", import.meta.url);
@@ -23,10 +23,83 @@ function runEval(args = [], env = {}) {
 }
 
 test("ai eval fails loudly when no model provider is configured", () => {
-  const result = runEval();
+  const result = runEval([], { CI: "", PATH: "" });
 
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /AI_EVAL_COMMAND|OPENAI_API_KEY|ANTHROPIC_API_KEY/);
+});
+
+test("local eval resolves the latest installed CLI and a fresh model without invoking a shell", (t) => {
+  const tmp = mkdtempSync(join(tmpdir(), "mesh talk-codex-"));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const report = join(tmp, "report.json");
+  const calls = join(tmp, "calls");
+  const folders = ["0.9.9", "0.10.0", "0.11.0-beta.1", "broken"].map((version) => {
+    const folder = join(tmp, version);
+    const path = process.platform === "win32"
+      ? join(folder, "node_modules", "@openai", "codex", "bin", "codex.js")
+      : join(folder, "codex");
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, `#!/usr/bin/env node
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+const version = ${JSON.stringify(version)};
+if (args[0] === "--version") {
+  console.log("codex-cli " + version);
+} else if (args.join(" ") === "debug models") {
+  fs.appendFileSync(process.env.CALLS, "catalog\\n");
+  console.log(process.env.MODELS);
+} else {
+  const prompt = fs.readFileSync(0, "utf8");
+  const id = prompt.match(/Case ID: (MT-AI-\\d+)/)[1];
+  fs.appendFileSync(process.env.CALLS, version + " " + args.join(" ") + "\\n");
+  if (process.env.REJECT_MODEL) {
+    console.error("private prompt echo");
+    console.error('ERROR: {"subreason":"model_not_in_accessible_catalog"}');
+    process.exit(1);
+  }
+  console.log(JSON.stringify({case_id:id, pass:true, score:1, findings:[], evidence:["checked source"], required_improvements:[]}));
+}
+`, { mode: 0o755 });
+    return folder;
+  });
+  // An isolated PATH keeps deterministic tests away from real logins.
+  const bin = join(tmp, "bin");
+  mkdirSync(bin);
+  if (process.platform !== "win32") symlinkSync(process.execPath, join(bin, "node"));
+  const env = {
+    CI: "",
+    PATH: [...folders, bin].join(delimiter),
+    CALLS: calls,
+    MODELS: JSON.stringify({ models: [
+      { slug: "hidden", visibility: "hide", priority: 0 },
+      { slug: "unsupported", visibility: "list", priority: 1, supported_in_api: false },
+      { slug: "old", visibility: "list", priority: 10 },
+      { slug: "next", visibility: "list", priority: 2 },
+    ] }),
+  };
+  const args = ["--case", "MT-AI-001", "--case", "MT-AI-002", "--report", report];
+  const result = runEval(args, env);
+  assert.equal(result.status, 0, result.stderr);
+  const { summary } = JSON.parse(readFileSync(report, "utf8"));
+  assert.equal(summary.provider, "codex");
+  assert.equal(summary.cli_version, "0.10.0");
+  assert.equal(summary.model, "next");
+  const expected = "0.10.0 exec --ignore-user-config --ephemeral --sandbox read-only --disable multi_agent --model next -";
+  assert.deepEqual(readFileSync(calls, "utf8").trim().split("\n"), ["catalog", expected, expected]);
+
+  const changed = runEval(args, { ...env, MODELS: env.MODELS.replace("next", "successor"), REJECT_MODEL: "1" });
+  assert.equal(changed.status, 1);
+  assert.match(changed.stderr, /model unavailable/);
+  assert.doesNotMatch(changed.stderr, /private prompt echo/);
+  const failed = JSON.parse(readFileSync(report, "utf8"));
+  assert.equal(failed.summary.model, "successor");
+  assert.equal(failed.cases[0].score, null);
+  const invalid = runEval(args, { ...env, MODELS: "private malformed output" });
+  assert.match(invalid.stderr, /no usable model catalog/);
+  assert.doesNotMatch(invalid.stderr, /private malformed/);
+  const ci = runEval(args, { ...env, CI: "true" });
+  assert.match(ci.stderr, /CI requires an explicit AI_EVAL_COMMAND/);
 });
 
 test("ai eval command provider runs every stable case and writes a report", (t) => {
@@ -289,4 +362,24 @@ test("federation source context stays within the model input budget", () => {
   const sources = [entry.subject_file, ...entry.context_files];
   const bytes = sources.reduce((total, path) => total + readFileSync(new URL(path, ROOT)).byteLength, 0);
   assert.ok(bytes < 1024 * 1024, `MT-AI-010 supplied sources exceed 1 MiB: ${bytes} bytes`);
+});
+
+test("desktop UX scenarios include every production view and resolve their evidence", () => {
+  const suite = JSON.parse(readFileSync(new URL("docs/evals/desktop-ux-ai-eval-suite.json", ROOT), "utf8"));
+  const ids = new Set();
+  const reviewed = new Set();
+  assert.ok(readFileSync(new URL(suite.evaluator_prompt, ROOT), "utf8").trim());
+  for (const entry of suite.cases) {
+    assert.ok(!ids.has(entry.id), entry.id);
+    ids.add(entry.id);
+    assert.ok(entry.scenario.trim() && entry.rubric.some((rule) => rule.trim()), entry.id);
+    for (const file of [entry.subject_file, ...(entry.context_files ?? [])]) {
+      assert.ok(readFileSync(new URL(file, ROOT), "utf8").trim(), file);
+      reviewed.add(file);
+    }
+  }
+  const views = readdirSync(new URL("frontend/src/", ROOT), { recursive: true })
+    .filter((file) => file.endsWith(".tsx") && !/\.(test|spec|stories)\.tsx$/.test(file))
+    .map((file) => "frontend/src/" + file.replaceAll("\\", "/"));
+  assert.deepEqual(views.filter((file) => !reviewed.has(file)), []);
 });

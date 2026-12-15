@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import {
+  channelCapabilities,
   canManageChannel,
   canParticipateChannel,
   isChannelInvitation,
@@ -151,4 +152,91 @@ it("legacy participation and invitations retain archival boundaries", () => {
       },
     }),
   ).toBe(false);
+});
+
+it("only exposes accepted temporary peers, independent of device count", () => {
+  const pair = {
+    channel_id: "pair",
+    name: "session",
+    member_count: 5,
+    owner: "device",
+    account_access: {
+      account_id: "me",
+      role: "member",
+      execution: { kind: "local" },
+    },
+    temporary: {
+      fixed_pair: true,
+      created_at_ms: 1,
+      idle_ms: null,
+      hard_deadline_ms: 100,
+      expires_at_ms: 100,
+    },
+    temporary_peer: "bob",
+  } as const;
+  expect(channelCapabilities(pair, "me")).toMatchObject({
+    directPeer: "bob",
+    groupVoice: false,
+    manageMembers: false,
+    groupSettings: false,
+    announcements: false,
+    transferOwnership: false,
+  });
+  for (const patch of [
+    { pending_invite: true },
+    { previous_account: "old" },
+    { left: true },
+    { dissolved: true },
+    { archived: true },
+    { shared_reference: true },
+    { directory_reconciling: true },
+    { temporary_peer: null },
+    { temporary_peer: "me" },
+    { account_access: null },
+  ]) {
+    expect(
+      channelCapabilities({ ...pair, ...patch }, "me").directPeer,
+    ).toBeUndefined();
+  }
+  const mutable = {
+    ...pair,
+    temporary: { ...pair.temporary, fixed_pair: false },
+  };
+  expect(channelCapabilities(mutable, "me")).toMatchObject({
+    directPeer: "bob",
+    groupVoice: false,
+    manageMembers: true,
+  });
+  expect(
+    channelCapabilities({ ...mutable, temporary_peer: null }, "me"),
+  ).toMatchObject({
+    directPeer: undefined,
+    groupVoice: true,
+    manageMembers: true,
+  });
+  expect(channelCapabilities(pair, "other").directPeer).toBeUndefined();
+  expect(
+    channelCapabilities(
+      {
+        ...pair,
+        temporary_peer: null,
+        member_count: 2,
+        temporary: { ...pair.temporary, fixed_pair: undefined },
+      },
+      "me",
+    ),
+  ).toMatchObject({
+    directPeer: undefined,
+    manageMembers: true,
+    groupVoice: true,
+    groupSettings: false,
+  });
+  expect(channelCapabilities({ ...pair, temporary: null }, "me")).toMatchObject(
+    {
+      directPeer: undefined,
+      manageMembers: true,
+      groupSettings: true,
+      transferOwnership: true,
+    },
+  );
 });

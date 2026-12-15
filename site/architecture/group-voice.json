@@ -128,9 +128,9 @@
   "cards": [
     {
       "dot": "cyan",
-      "title": "Experimental and opt-in",
+      "title": "Join before speaking",
       "items": [
-        "Each device enables calling and explicitly joins before microphone access is requested. Up to four participating devices exchange audio directly."
+        "Calling is on by default. Each participant chooses to join before the app requests microphone access."
       ]
     },
     {

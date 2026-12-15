@@ -4,6 +4,15 @@ Link devices through Your devices so they share one account, login name and
 password. The kept account also supplies the nickname, avatar
 and bio. Update Mesh-Talk on both computers before linking.
 
+## Name this device
+
+Open your profile from your avatar and select **This device’s name**. You can
+also edit it from **Devices** in **Message Yourself**. Leave it blank to use
+the operating system type. Each device has its own name. Renaming it leaves
+your nickname and login unchanged. Only linked devices see your custom name
+by default. Enable sharing to let authorized contacts request it over a direct
+connection.
+
 ## Open device linking
 
 Choose which account to keep before entering a code. The device displaying the
@@ -97,7 +106,7 @@ controls before publishing them; the joining device does not import its former
 account’s controls. Locally deleting a conversation does not recall its messages
 for everyone.
 
-Open **Message Yourself → Devices** to see this device and the other devices linked to your account, including currently offline devices. The device list stays collapsed until you open it. Online status reflects current presence observations; it is separate from whether synchronization is enabled or complete. If no other devices are linked, you can choose **Link a device** from the list. Message Yourself remains available for local notes and files.
+Open **Message Yourself → Devices** to see this device and recently active linked devices. After 72 hours without an online observation on this computer, a device is hidden on the next refresh. It stays linked and reappears when seen online. For devices with no previous observation, the 72 hours start when this computer first lists them. The device list stays collapsed until you open it. Online status reflects current presence observations; it is separate from whether synchronization is enabled or complete. If no other devices are linked, you can choose **Link a device** from the list. Message Yourself remains available for local notes and files.
 
 Use **Message Yourself** for notes and files addressed to your own account. You can save them before linking another device. Linked devices synchronize eligible retained content according to your selections when a trusted source is reachable.
 

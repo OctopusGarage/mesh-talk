@@ -1,4 +1,6 @@
-import { useCallback, useRef, type ReactNode } from "react";
+import { Input } from "@/components/ui/input";
+import { useTranslation } from "react-i18next";
+import { useCallback, useRef, useState, type ReactNode } from "react";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 
 export const VIRTUALIZE_AT = 80;
@@ -12,10 +14,51 @@ interface VirtualRosterListProps<T> {
   renderItem: (item: T, index: number) => ReactNode;
   rowHeight?: number;
   focusSelector?: string;
+  searchText?: (item: T) => string;
+  searchLabel?: string;
+}
+
+/** Keep filtering local to the picker. Selection and permissions use the full roster. */
+export function VirtualRosterList<T>(props: VirtualRosterListProps<T>) {
+  const { t } = useTranslation();
+  const [query, setQuery] = useState("");
+  const { items, searchText, searchLabel } = props;
+  if (!searchText || (items.length <= 8 && !query))
+    return <RosterRows {...props} />;
+  const term = query.normalize("NFKC").toLocaleLowerCase().trim();
+  const matches = term
+    ? items.filter((item) =>
+        searchText(item).normalize("NFKC").toLocaleLowerCase().includes(term),
+      )
+    : items;
+  const hint = t("contactVisibility.search");
+  return (
+    <>
+      <Input
+        type="search"
+        autoComplete="off"
+        spellCheck={false}
+        placeholder={hint}
+        aria-label={searchLabel ? searchLabel + " · " + hint : hint}
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+      />
+      {matches.length ? (
+        <RosterRows key={term} {...props} items={matches} />
+      ) : (
+        <p
+          role="status"
+          className="px-2 py-3 text-center text-sm text-muted-foreground"
+        >
+          {t("contactVisibility.noMatches")}
+        </p>
+      )}
+    </>
+  );
 }
 
 /** Keeps long rosters bounded while preserving keyboard access to distant rows. */
-export function VirtualRosterList<T>({
+function RosterRows<T>({
   items,
   maxHeight,
   className,

@@ -3,7 +3,7 @@ import { useAuth } from "@/store/auth";
 import { useChat } from "@/store/chat";
 import { DeliveryRecoveryContext } from "./deliveryRecovery";
 import { SettingsDialog } from "./SettingsDialog";
-import { DiagnosticsDialog } from "./DiagnosticsDialog";
+import { DiagnosticsDialog } from "./chatViews";
 
 function currentScope() {
   const auth = useAuth.getState();
@@ -64,6 +64,7 @@ export function DeliveryRecoveryProvider({
       )}
       {request?.target === "diagnostics" && (
         <DiagnosticsDialog
+          cancelLoad={() => close(false)}
           open
           onOpenChange={close}
           onCloseAutoFocus={restoreFocus}

@@ -187,7 +187,8 @@ export function ForwardedRecordPreview({
         </button>
       </DialogTrigger>
       <DialogContent
-        className="max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] min-w-0 max-w-2xl overflow-x-hidden"
+        frame="browser"
+        className="min-w-0 overflow-x-hidden"
         data-testid="forwarded-record-viewer"
       >
         <DialogHeader>

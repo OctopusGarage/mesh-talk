@@ -1,7 +1,8 @@
 # Settings
 
-Settings opens on **App behavior**. Choose a category to display its page; only that
-page is loaded and mounted, and scrolling never changes the selected category.
+Settings opens on **App behavior**. Only the selected category mounts its page.
+Hovering over or focusing a category can preload its code without starting its
+editors. Scrolling never changes the selected category.
 A page load failure offers Retry without closing Settings. Routine
 changes save automatically after the backend acknowledges them. The status line
 shows saving and successful completion; failures appear with the affected
@@ -10,6 +11,15 @@ settings to confirm the value before editing it again.
 
 Installation startup and account sign-in load their respective native settings files. A missing file uses defaults. Unreadable or invalid settings stop that activation and preserve the original file for recovery. Older documents retain their values and receive defaults for omitted fields.
 
+## Personal chat in the sidebar
+
+Message Yourself starts expanded. Use the double chevron on its row to
+collapse it. The bookmark beside Direct messages opens the same conversation
+without expanding the row. Use the adjacent double chevron to restore the row.
+The native profile stores this choice per local account on this device,
+independently of the temporary Direct messages disclosure. Failed writes leave
+the last saved layout in place. Opening a conversation never changes this setting.
+
 ## Categories
 
 Categories follow three navigation groups. Narrow windows retain the same order in
@@ -17,9 +27,9 @@ an accessible horizontal navigation strip.
 
 | Group                   | Category              | Controls                                                                                                      |
 | ----------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------- |
-| Experience              | App behavior          | Launch at OS login and close-to-tray behavior.                                                                |
+| Experience              | App behavior          | Launch at OS login, close-to-tray behavior and Early access.                                                                |
 | Experience              | Appearance & language | Display language, themes, wallpapers, desktop icon and chat layout.                                          |
-| Experience              | Notifications & calls | Notifications, message previews, experimental calling, ringtone and microphone/camera checks.                 |
+| Experience              | Notifications & calls | Notifications, message previews, calling, ringtone and microphone/camera checks.                 |
 | Experience              | Shortcuts             | Screenshot bindings, opt-in global registration, registration status and reset.                               |
 | Privacy & data          | Privacy & security    | Privacy preset, lock/sign-in, clipboard protection, hidden contacts and related permission summaries.         |
 | Privacy & data          | Files & downloads     | Attachment receiving defaults and download destination; conversation-specific overrides remain available.     |
@@ -42,10 +52,58 @@ the dialog. Advanced delivery controls expand on navigation. Options that
 require calls first lead to the call switch when calls are disabled.
 Search never changes a permission.
 
+Direct calls and group voice share one account preference. New accounts and
+records without the field default to on. Preserve saved values on upgrade,
+including off values written by older versions. The renderer keeps calling
+disabled until it loads the active account. Media capture, group voice
+forwarding and meeting admission retain their separate controls.
+
 Internal category IDs and stored preference keys remain stable.
 `settings/model.ts` owns groups, order, labels and control-to-category routes.
 Moved control links resolve through that mapping, including language, screenshots
 and agent access. Save/error feedback belongs to the page that contains the editor.
+
+## Early access
+
+**App behavior → Early access** lists features by their translated names and
+explains where to use them. Search by name, alias or stage to focus the matching
+entry without opening the feature or changing permissions. Defaults
+describe a fresh account. They do not report the current account's choices.
+
+- **Experimental** means the interaction or underlying policy may change
+  substantially or be removed. Nearby posts is available locally, with sharing
+  off per device.
+- **Preview** means the intended workflow is usable while reliability and
+  compatibility are being validated. My drive is available from the sidebar.
+  [Back up its files separately](mesh-drive.md#encrypted-backup-and-recovery).
+- **Stable** features have no badge. Age alone does not determine maturity.
+  A permission, a power-user setting or a default-off policy alone does not
+  justify an experimental label.
+
+### Maintaining the catalog
+
+Register a distinct user-facing feature in
+[featureStages.ts](../frontend/src/features/chat/featureStages.ts) only when
+its stage helps someone decide whether to try it. Use the same small stage icon in the
+catalog and at the main entry point. A flask marks experimental features and
+an eye marks previews. Reveal the name and explanation on hover or keyboard
+focus. Keep explanations visible in the catalog on touch devices. Avoid repeating it inside the feature.
+Keep implementation details and individual actions under their parent.
+For choices such as expiry and recall, explain the actual consequences.
+Include localized guidance, the actual initial availability and the owning guide's acceptance criteria. The catalog is static.
+It must never initialize a service, read a profile or override the native
+feature's default, persisted choice or permission checks. Prefer an available
+entry point when exploration is reversible. Require an explicit decision before
+disclosure, remote access or ongoing resource use.
+
+Review entries during release preparation. For Nearby posts, verify offline
+edits, scope changes and withdrawal on reconnect. For My drive, verify backup
+and restore on supported platforms, including recovery with unavailable
+storage nodes. Promote when the workflow is settled and its failure and recovery tests pass on supported
+platforms. Remove the catalog entry and badge together, preserving settings.
+Before retiring a feature, stop new work, explain how users can export existing
+content or revoke grants, and test upgrades with saved data. Record the decision
+in the [decision log](decisions.md).
 
 ## Linked-account scope
 

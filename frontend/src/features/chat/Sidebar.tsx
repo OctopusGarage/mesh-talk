@@ -14,9 +14,20 @@ import {
   useRef,
   useState,
 } from "react";
-import { ChevronDown, Network, Radar, Wifi, WifiOff, X } from "lucide-react";
+import {
+  Bookmark,
+  ChevronsUp,
+  ChevronsDown,
+  ChevronDown,
+  Network,
+  Radar,
+  Wifi,
+  WifiOff,
+  X,
+} from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
+import { ControlHint } from "@/components/ui/control-hint";
 import { Input } from "@/components/ui/input";
 import {
   Dialog,
@@ -28,7 +39,7 @@ import { IdentityGlyph, PresenceDot } from "@/components/identity";
 import { Logo } from "@/components/Logo";
 import { cn } from "@/lib/utils";
 import { usePacks } from "@/store/packs";
-import { CreateChannelDialog } from "./CreateChannelDialog";
+import { CreateChannelDialog, TemporaryLauncher } from "./CreateChannelDialog";
 import { SearchDialog } from "./SearchDialog";
 import { FilesTray } from "./FilesTray";
 import { UnreadMessages } from "./UnreadMessages";
@@ -37,6 +48,7 @@ import { useContactPolicy } from "@/store/contactPolicy";
 import { ProfileDialog } from "./ProfileDialog";
 import { useAuth } from "@/store/auth";
 import { convKey, useChat } from "@/store/chat";
+import { useSettings } from "@/store/settings";
 import { usePrivacy } from "@/store/privacy";
 import { hasReconnectingPresence, usePresence } from "@/store/presence";
 import {
@@ -58,19 +70,29 @@ import { useSidebarNetwork } from "./sidebar/useSidebarNetwork";
 import { CONNECTION_LABEL, connectionState } from "./connectionState";
 import { PresenceAvailability } from "./PresenceAvailability";
 
-function SectionLabel({
-  children,
-  action,
-}: {
-  children: React.ReactNode;
-  action?: React.ReactNode;
-}) {
+function SectionLabel({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-1 px-2.5 pb-1.5 pt-4 text-[11px] font-semibold uppercase tracking-[0.11em] text-muted-foreground">
+    <div className="flex flex-wrap items-center justify-between gap-x-1 px-2.5 pb-1 pt-2.5 text-[11px] font-semibold uppercase tracking-[0.11em] text-muted-foreground">
       <span>{children}</span>
-      {action}
     </div>
   );
+}
+
+function FoldedUnread({ rows }: { rows: readonly ConversationListRow[] }) {
+  const { t } = useTranslation();
+  const unread = useChat((s) => s.unread);
+  const count = useMemo(
+    () => rows.reduce((sum, row) => sum + (unread[convKey(row.conv)] ?? 0), 0),
+    [rows, unread],
+  );
+  return count > 0 ? (
+    <span
+      aria-label={t("conversation.unreadSummary", { count })}
+      className="rounded-full bg-primary px-1.5 text-[11px] text-primary-foreground"
+    >
+      {count > 999 ? "999+" : count}
+    </span>
+  ) : null;
 }
 
 function OfflineContactsToggle({
@@ -85,14 +107,6 @@ function OfflineContactsToggle({
   onToggle: () => void;
 }) {
   const { t } = useTranslation();
-  const unread = useChat((s) => s.unread);
-  const count = useMemo(
-    () =>
-      expanded
-        ? 0
-        : rows.reduce((sum, row) => sum + (unread[convKey(row.conv)] ?? 0), 0),
-    [expanded, rows, unread],
-  );
   const button = useRef<HTMLButtonElement>(null);
   const clicked = useRef(false);
   useLayoutEffect(() => {
@@ -122,14 +136,7 @@ function OfflineContactsToggle({
       <span className="min-w-0 text-balance tabular-nums">
         {t("sidebar.offlineContacts", { count: rows.length })}
       </span>
-      {count > 0 && (
-        <span
-          aria-label={t("conversation.unreadSummary", { count })}
-          className="rounded-full bg-primary px-1.5 text-[11px] text-primary-foreground"
-        >
-          {count > 999 ? "999+" : count}
-        </span>
-      )}
+      {!expanded && <FoldedUnread rows={rows} />}
       <ChevronDown
         aria-hidden="true"
         className={cn(
@@ -139,6 +146,28 @@ function OfflineContactsToggle({
       />
       <span aria-hidden="true" className="h-px flex-1 bg-current opacity-20" />
     </button>
+  );
+}
+
+function PersonalShortcut({ row }: { row: ConversationListRow }) {
+  const open = useChat((s) => s.open);
+  const active = useChat(
+    (s) => !!s.active && convKey(s.active) === convKey(row.conv),
+  );
+  return (
+    <ControlHint content={row.conv.name}>
+      <button
+        type="button"
+        data-testid="personal-shortcut"
+        aria-label={row.conv.name}
+        aria-current={active || undefined}
+        onClick={() => open(row.conv)}
+        className="flex h-8 min-w-8 shrink-0 items-center justify-center gap-1 rounded-md px-1 text-signal hover:bg-accent aria-current:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      >
+        <Bookmark className="size-4" aria-hidden="true" />
+        <FoldedUnread rows={[row]} />
+      </button>
+    </ControlHint>
   );
 }
 
@@ -172,8 +201,6 @@ export function Sidebar() {
   const activeThemePack = usePacks((s) => s.selectedTheme);
   const themeCrest =
     activeThemePack?.kind === "theme" ? activeThemePack.crest : undefined;
-  // The active theme's crest (a brand theme) replaces the app mark in the footer, so the
-  // chosen club/national/Messi identity is always present without shouting.
   const togglePinned = useChat((s) => s.togglePinned);
   const setChannelHidden = useChat((s) => s.setChannelHidden);
   const setAlias = useChat((s) => s.setAlias);
@@ -215,6 +242,7 @@ export function Sidebar() {
   const [profileOpen, setProfileOpen] = useState(false);
   const { ssid, noNetwork } = useSidebarNetwork(ready);
   const reconnecting = hasReconnectingPresence(presenceMap, myAccountId);
+  const onlineHint = t("sidebar.peopleOnLan", { count: onlinePeople });
   const connection = connectionState({
     bootFailed,
     ready,
@@ -288,16 +316,44 @@ export function Sidebar() {
       conversationList(accounts, channels, favorites, t, myAccountId, ready),
     [accounts, channels, favorites, t, ready, myAccountId],
   );
+  const personal = sourceAccountRows[0]?.personal
+    ? sourceAccountRows[0]
+    : undefined;
+  const compact = useSettings((s) => s.owner === owner && s.personalCollapsed);
+  const [personalSave, setPersonalSave] = useState<{
+    scope: string;
+    failed: boolean;
+  } | null>(null);
+  const save = personalSave?.scope === sessionScope ? personalSave : null;
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const restoreToggleFocus = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (
+      restoreToggleFocus.current === sessionScope &&
+      document.activeElement === document.body
+    )
+      toggleRef.current?.focus({ preventScroll: true });
+    restoreToggleFocus.current = null;
+  }, [compact, sessionScope]);
   const [expandedScope, setExpandedScope] = useState<string | null>(null);
   const offlineId = useId();
+  const directId = useId();
+  const [collapsedScope, setCollapsedScope] = useState<string | null>(null);
+  const directOpen = collapsedScope !== sessionScope;
   const showOffline = expandedScope === sessionScope;
   const { visible: accountRows, folded } = useMemo(
-    () => groupContacts(sourceAccountRows, presenceMap),
-    [sourceAccountRows, presenceMap],
+    () =>
+      groupContacts(
+        compact && personal ? sourceAccountRows.slice(1) : sourceAccountRows,
+        presenceMap,
+      ),
+    [compact, personal, sourceAccountRows, presenceMap],
   );
   const pinnedCount = pinnedRows.length;
-  const offlineCount = showOffline ? folded.length : 0;
-  const listSize = showOffline ? totalRows : totalRows - folded.length;
+  const offlineCount = directOpen && showOffline ? folded.length : 0;
+  const directCount = directOpen ? accountRows.length : 0;
+  const listSize =
+    totalRows - sourceAccountRows.length + directCount + offlineCount;
   const {
     attachNav,
     navScrollParent,
@@ -310,9 +366,52 @@ export function Sidebar() {
     cancelPendingFocus,
   } = useConversationNavigation(
     pinnedCount,
-    accountRows.length,
+    directCount,
     listSize,
     offlineCount,
+  );
+  const toggleLabel = t(
+    compact ? "sidebar.expandPersonal" : "sidebar.collapsePersonal",
+  );
+  const personalToggle = personal && (
+    <ControlHint content={toggleLabel}>
+      <button
+        type="button"
+        ref={toggleRef}
+        data-testid="personal-toggle"
+        aria-label={toggleLabel}
+        aria-expanded={!compact}
+        aria-disabled={save?.failed === false}
+        className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-disabled:opacity-50"
+        onClick={async (event) => {
+          if (save && !save.failed) return;
+          cancelPendingFocus();
+          const request = { scope: sessionScope, failed: false };
+          setPersonalSave(request);
+          // Restoring pointer focus would open a hint at the new location.
+          restoreToggleFocus.current =
+            event.detail === 0 && document.activeElement === toggleRef.current
+              ? sessionScope
+              : null;
+          try {
+            await useSettings.getState().savePersonalCollapsed(!compact);
+            setPersonalSave((previous) =>
+              previous === request ? null : previous,
+            );
+          } catch {
+            setPersonalSave((previous) =>
+              previous === request ? { ...request, failed: true } : previous,
+            );
+          }
+        }}
+      >
+        {compact ? (
+          <ChevronsDown className="size-4" aria-hidden="true" />
+        ) : (
+          <ChevronsUp className="size-4" aria-hidden="true" />
+        )}
+      </button>
+    </ControlHint>
   );
   const sectionProps = {
     listSize,
@@ -333,22 +432,25 @@ export function Sidebar() {
       {/* Conversation title and search live above the list. The drag region and
           titlebar inset leave room for native window controls. */}
       <div
-        className="sidebar-heading overflow-y-auto overscroll-contain border-b px-3.5 pb-3 pt-4"
+        className="sidebar-heading overflow-y-auto overscroll-contain border-b px-2.5 pb-1 pt-4"
         data-testid="self-identity"
         data-tauri-drag-region
         data-titlebar-inset="left"
       >
-        <div className="mb-3 flex items-center gap-2.5 font-display text-[16px] font-semibold tracking-tight">
-          <Logo size={27} />
+        <div className="mb-1 flex items-center gap-2 font-display text-[16px] font-semibold tracking-tight">
+          <Logo size={24} />
           <SidebarBrandText />
+          <div className="ms-auto flex shrink-0">
+            <TemporaryLauncher />
+            <CreateChannelDialog />
+          </div>
         </div>
         <SearchDialog />
-        <div className="mt-2 grid gap-0.5">
+        <div
+          data-testid="sidebar-shortcuts"
+          className="mt-1 grid auto-cols-fr grid-flow-col gap-0.5"
+        >
           <FavoritesDialog key={sessionScope} />
-          <NearbyDialog
-            key={`nearby:${sessionScope}`}
-            ready={ready && !!owner}
-          />
           {owner && (
             <DriveDialog
               key={`drive-${sessionScope}`}
@@ -357,6 +459,10 @@ export function Sidebar() {
               channels={channels}
             />
           )}
+          <NearbyDialog
+            key={`nearby:${sessionScope}`}
+            ready={ready && !!owner}
+          />
         </div>
         <ProfileDialog open={profileOpen} onOpenChange={setProfileOpen} />
       </div>
@@ -381,72 +487,120 @@ export function Sidebar() {
           </>
         )}
 
-        <SectionLabel>{t("sidebar.directMessages")}</SectionLabel>
-        {!policyLoaded && (
-          <div
-            className="px-2.5 py-2 text-xs text-muted-foreground"
-            role={policyError ? "alert" : "status"}
+        <div className="mt-1 flex items-center">
+          <button
+            type="button"
+            data-testid="direct-messages-toggle"
+            aria-expanded={directOpen}
+            aria-controls={directId}
+            onClick={() => {
+              cancelPendingFocus();
+              setCollapsedScope(directOpen ? sessionScope : null);
+            }}
+            className="flex min-h-8 min-w-0 flex-1 items-center gap-1 rounded-md ps-2.5 pe-0.5 text-[11px] font-semibold uppercase tracking-[0.11em] text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
-            {t(policyError ? "contactVisibility.loadError" : "common.loading")}
-            {policyError && (
-              <button
-                type="button"
-                className="ml-2 underline"
-                onClick={() => {
-                  if (owner) void useContactPolicy.getState().load(owner);
-                }}
-              >
-                {t("contactVisibility.retry")}
-              </button>
-            )}
-          </div>
-        )}
-        {policyLoaded && accounts.length === 0 && (
-          <p className="px-2.5 py-2 text-xs text-muted-foreground">
-            {t(
-              rawAccounts.length > 0
-                ? "contactVisibility.allHidden"
-                : "sidebar.noContacts",
-            )}
+            <span
+              title={t("sidebar.directMessages")}
+              className={cn(
+                "min-w-0 text-start",
+                compact
+                  ? "truncate normal-case tracking-normal"
+                  : "[overflow-wrap:anywhere]",
+              )}
+            >
+              {t("sidebar.directMessages")}
+            </span>
+            {!directOpen && <FoldedUnread rows={sourceAccountRows} />}
+            <ChevronDown
+              aria-hidden="true"
+              className={cn("size-3.5 shrink-0", !directOpen && "-rotate-90")}
+            />
+          </button>
+          {directOpen && compact && personal && (
+            <div className="ms-1 flex shrink-0 items-center rounded-lg bg-muted/60">
+              <PersonalShortcut row={personal} />
+              {personalToggle}
+            </div>
+          )}
+        </div>
+        {directOpen && save?.failed && (
+          <p role="alert" className="px-2.5 py-1 text-xs text-destructive">
+            {t("sidebar.personalSaveFailed")}
           </p>
         )}
-        <ConversationSection
-          {...sectionProps}
-          rows={accountRows}
-          firstPosition={pinnedCount + 1}
-          listRef={virtualAccountsRef}
-        />
-
-        {folded.length > 0 && (
-          <div className="mt-1">
-            <OfflineContactsToggle
-              rows={folded}
-              controls={offlineId}
-              expanded={showOffline}
-              onToggle={() =>
-                setExpandedScope(showOffline ? null : sessionScope)
-              }
-            />
-            <div
-              id={offlineId}
-              hidden={!showOffline}
-              className="[&_[data-conv-option]]:scroll-mt-11"
-            >
-              {showOffline && (
-                <ConversationSection
-                  {...sectionProps}
-                  rows={folded}
-                  firstPosition={pinnedCount + accountRows.length + 1}
-                  listRef={virtualOfflineRef}
-                />
+        <div id={directId} hidden={!directOpen}>
+          {directOpen && (
+            <>
+              {!policyLoaded && (
+                <div
+                  className="px-2.5 py-2 text-xs text-muted-foreground"
+                  role={policyError ? "alert" : "status"}
+                >
+                  {t(
+                    policyError
+                      ? "contactVisibility.loadError"
+                      : "common.loading",
+                  )}
+                  {policyError && (
+                    <button
+                      type="button"
+                      className="ml-2 underline"
+                      onClick={() => {
+                        if (owner) void useContactPolicy.getState().load(owner);
+                      }}
+                    >
+                      {t("contactVisibility.retry")}
+                    </button>
+                  )}
+                </div>
               )}
-            </div>
-          </div>
-        )}
+              {policyLoaded && accounts.length === 0 && (
+                <p className="px-2.5 py-2 text-xs text-muted-foreground">
+                  {t(
+                    rawAccounts.length > 0
+                      ? "contactVisibility.allHidden"
+                      : "sidebar.noContacts",
+                  )}
+                </p>
+              )}
+              <ConversationSection
+                {...sectionProps}
+                rows={accountRows}
+                personalAction={personalToggle}
+                firstPosition={pinnedCount + 1}
+                listRef={virtualAccountsRef}
+              />
 
-        <SectionLabel action={<CreateChannelDialog />}>
-          {t("sidebar.channels")}
-        </SectionLabel>
+              {folded.length > 0 && (
+                <div className="mt-1">
+                  <OfflineContactsToggle
+                    rows={folded}
+                    controls={offlineId}
+                    expanded={showOffline}
+                    onToggle={() =>
+                      setExpandedScope(showOffline ? null : sessionScope)
+                    }
+                  />
+                  <div
+                    id={offlineId}
+                    hidden={!showOffline}
+                    className="[&_[data-conv-option]]:scroll-mt-11"
+                  >
+                    {showOffline && (
+                      <ConversationSection
+                        {...sectionProps}
+                        rows={folded}
+                        firstPosition={pinnedCount + accountRows.length + 1}
+                        listRef={virtualOfflineRef}
+                      />
+                    )}
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+        <SectionLabel>{t("sidebar.channels")}</SectionLabel>
         {channels.every((channel) => !!channel.previous_account) && (
           <p className="px-2.5 py-2 text-xs text-muted-foreground">
             {t("sidebar.noChannels")}
@@ -455,7 +609,7 @@ export function Sidebar() {
         <ConversationSection
           {...sectionProps}
           rows={channelRows}
-          firstPosition={pinnedCount + accountRows.length + offlineCount + 1}
+          firstPosition={pinnedCount + directCount + offlineCount + 1}
           listRef={virtualChannelsRef}
         />
         {previousAccountRows.length > 0 && (
@@ -512,7 +666,7 @@ export function Sidebar() {
       </nav>
 
       <div
-        className="sidebar-tools grid min-w-0 grid-cols-2 gap-1 border-t px-2 py-1.5"
+        className="sidebar-tools grid min-w-0 grid-cols-2 gap-1 border-t px-2 py-0.5"
         aria-label={t("redesign.tools")}
       >
         <UnreadMessages compact key={sessionScope} />
@@ -565,73 +719,63 @@ export function Sidebar() {
         noNetwork={noNetwork}
       />
 
-      <div className="border-t px-2.5 py-2 text-[11px] text-muted-foreground">
-        <button
-          type="button"
-          data-testid="open-profile"
-          onClick={() => setProfileOpen(true)}
-          title={t("profile.open")}
-          className="mb-1 flex min-h-10 w-full items-center gap-2.5 rounded-md px-1 text-left hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <span className="sr-only">{t("profile.open")}</span>
-          <span className="relative shrink-0">
-            <IdentityGlyph
-              seed={myAccountId || myId || username}
-              size={34}
-              title={displayName}
-            />
-            {(!ready || invisible !== undefined) && (
-              <PresenceDot
-                status={ready && !invisible ? "online" : "offline"}
-                size="md"
-                className="pointer-events-none absolute -bottom-0.5 -right-0.5"
-              />
-            )}
-          </span>
-          <span className="min-w-0 flex-1">
-            <span
-              data-testid="sidebar-own-name"
-              className="block truncate text-sm font-semibold text-foreground"
-            >
-              {displayName}
-            </span>
-            <span className="block truncate text-xs text-muted-foreground">
-              {t("redesign.localIdentity")}
-            </span>
-          </span>
-        </button>
-        <div className="flex items-center gap-2 font-medium text-foreground">
-          {connection === "starting" || connection === "searching" ? (
-            <Radar
-              aria-hidden="true"
-              className="h-3.5 w-3.5 shrink-0 text-signal"
-            />
-          ) : (
-            <PresenceDot
-              status={
-                connection === "ready"
-                  ? "online"
-                  : connection === "reconnecting"
-                    ? "reconnecting"
-                    : "offline"
-              }
-              size="sm"
-            />
-          )}
-          <span
-            data-testid="connection-status"
-            className={cn(
-              "min-w-0 flex-1 truncate",
-              connection === "failed" && "text-destructive",
-              connection === "no-network" && "text-attention",
-            )}
-            title={t(CONNECTION_LABEL[connection])}
+      <div className="border-t px-2.5 py-1.5 text-[11px] text-muted-foreground">
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            data-testid="open-profile"
+            onClick={() => setProfileOpen(true)}
+            title={t("profile.open")}
+            className="flex min-h-10 min-w-0 flex-1 items-center gap-2.5 rounded-md px-1 text-left hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            {t(CONNECTION_LABEL[connection])}
-          </span>
+            <span className="sr-only">{t("profile.open")}</span>
+            <span className="relative shrink-0">
+              <IdentityGlyph
+                seed={myAccountId || myId || username}
+                size={34}
+                title={displayName}
+              />
+              {(!ready || invisible !== undefined) && (
+                <PresenceDot
+                  status={ready && !invisible ? "online" : "offline"}
+                  size="md"
+                  className="pointer-events-none absolute -bottom-0.5 -right-0.5"
+                />
+              )}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span
+                data-testid="sidebar-own-name"
+                className="block truncate text-sm font-semibold text-foreground"
+              >
+                {displayName}
+              </span>
+              <span className="flex items-center gap-1.5">
+                {connection === "starting" || connection === "searching" ? (
+                  <Radar
+                    aria-hidden="true"
+                    className="h-3.5 w-3.5 shrink-0 text-signal"
+                  />
+                ) : connection === "no-network" || connection === "failed" ? (
+                  <WifiOff aria-hidden="true" className="size-3.5 shrink-0" />
+                ) : null}
+                <span
+                  data-testid="connection-status"
+                  className={cn(
+                    "min-w-0 flex-1 line-clamp-2 [overflow-wrap:anywhere]",
+                    connection === "failed" && "text-destructive",
+                    connection === "no-network" && "text-attention",
+                  )}
+                  title={t(CONNECTION_LABEL[connection])}
+                >
+                  {t(CONNECTION_LABEL[connection])}
+                </span>
+              </span>
+            </span>
+          </button>
           <SidebarUtilities />
         </div>
-        <div className="mt-1 flex items-center gap-1.5 pl-4.5">
+        <div className="mt-0.5 flex items-center gap-1.5 px-1">
           {ssid ? (
             <Wifi className="h-3.5 w-3.5 shrink-0" />
           ) : (
@@ -652,23 +796,29 @@ export function Sidebar() {
               className="h-4 w-4 shrink-0 object-contain"
             />
           )}
-          {/* Client-relative headcount — restored from the old footer text; a breathing signal dot +
-            the number of people currently observed by this client. Always visible (the SSID can
-            grow long and truncate), with the full phrase in the tooltip. */}
-          <span
-            data-testid="lan-online-count"
-            className="flex shrink-0 items-center gap-1 tabular-nums"
-            title={t("sidebar.peopleOnLan", { count: onlinePeople })}
-            aria-label={t("sidebar.peopleOnLan", { count: onlinePeople })}
-          >
-            <PresenceDot
-              status={onlinePeople > 0 ? "online" : "offline"}
-              size="sm"
-            />
-            {t("sidebar.onlineShort", { count: onlinePeople })}
-          </span>
-          {/* App's own brand mark — always present (kept distinct from the theme crest above). */}
-          <Logo size={16} className="ml-1.5 shrink-0 opacity-60" />
+          <ControlHint content={onlineHint}>
+            <span
+              data-testid="lan-online-count"
+              role="group"
+              tabIndex={0}
+              aria-label={onlineHint}
+              className="flex shrink-0 cursor-help items-center gap-1.5 rounded px-1 tabular-nums hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <PresenceDot
+                status={onlinePeople > 0 ? "online" : "offline"}
+                size="sm"
+              />
+              <span aria-hidden="true" className="[@media(hover:none)]:hidden">
+                {onlinePeople}
+              </span>
+              <span
+                aria-hidden="true"
+                className="hidden [@media(hover:none)]:inline"
+              >
+                {t("sidebar.onlineShort", { count: onlinePeople })}
+              </span>
+            </span>
+          </ControlHint>
         </div>
         <PresenceAvailability />
       </div>
@@ -713,7 +863,15 @@ export function Sidebar() {
             disabled={renameOperation.busy}
             value={renameDraft}
             onChange={(e) => setRenameDraft(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && commitRename()}
+            onKeyDown={(e) => {
+              if (
+                e.key === "Enter" &&
+                !e.nativeEvent.isComposing &&
+                e.nativeEvent.keyCode !== 229 &&
+                !e.repeat
+              )
+                commitRename();
+            }}
             placeholder={
               renamingOwnedChannel
                 ? t("sidebar.channelNamePlaceholder")

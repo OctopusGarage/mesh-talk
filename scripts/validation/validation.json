@@ -764,6 +764,8 @@
         "docs/evals/validation-velocity-ai-eval-suite.json",
         "docs/evals/prompts/agent-contract-evaluator.md",
         "scripts/test-ai-eval.mjs",
+        "docs/evals/desktop-ux-ai-eval-suite.json",
+        "docs/evals/prompts/desktop-ux.md",
         "docs/evals/desktop-updates-ai-eval-suite.json",
         "docs/evals/window-sharing-ai-eval-suite.json",
         "docs/evals/whiteboard-ai-eval-suite.json",
@@ -773,7 +775,7 @@
       ],
       "node": ["scripts/test-ai-eval.mjs"],
       "escalation": [
-        "Context selection integrity checks validate rubric inputs; they do not execute the evaluated capabilities or establish native evidence."
+        "Check CLI selection, model catalog changes, explicit overrides and sanitized failures with isolated provider fixtures. Context selection integrity checks validate rubric inputs; they do not execute the evaluated capabilities or establish native evidence."
       ]
     },
     {

@@ -253,12 +253,15 @@ export function completeSendIntentState(
     // must not move the attachment below newer messages.
     const rows: ChatMessage[] = [];
     let insertion: number | undefined;
+    let localPosition: number | undefined;
     for (const message of messages[key]) {
       if (next?.id && message.id === next.id) insertion ??= rows.length;
-      else if (message.clientId !== clientId) rows.push(message);
+      else if (message.clientId === clientId) {
+        if (message.file) localPosition ??= rows.length;
+      } else rows.push(message);
     }
     if (resolved && !(resolved.id && intent.acceptanceHistoryOnly))
-      rows.splice(insertion ?? rows.length, 0, resolved);
+      rows.splice(insertion ?? localPosition ?? rows.length, 0, resolved);
     messages[key] = rows;
   }
   return { intents, messages };
@@ -310,9 +313,36 @@ export function reconcileMessages(
         metadataPending: false,
       };
     });
+  // When a later send reaches history first, keep the local file before
+  // that exact successor. Never reorder the authoritative history itself.
+  const before = new Map<string, string>();
+  if (overlays.some((m) => m.file && !m.id)) {
+    const visible = new Set(result.map((m) => m.id));
+    const admitted = new Map(
+      result.flatMap((m) =>
+        m.clientId && m.id ? [[m.clientId, m.id] as const] : [],
+      ),
+    );
+    let successor: string | undefined;
+    for (let i = previous.length - 1; i >= 0; i--) {
+      const row = previous[i];
+      const id = row.id ?? (row.clientId && admitted.get(row.clientId));
+      if (id && visible.has(id)) successor = id;
+      else if (successor && row.clientId && row.file && !row.id)
+        before.set(row.clientId, successor);
+    }
+  }
   for (const m of overlays) {
     if (messageExpired(m, now) || (m.id && tombstones.has(m.id))) continue;
-    if (!m.id || !result.some((h) => h.id === m.id)) result.push(m);
+    if (m.id && result.some((h) => h.id === m.id)) continue;
+    const successor = m.clientId && before.get(m.clientId);
+    if (successor)
+      result.splice(
+        result.findIndex((h) => h.id === successor),
+        0,
+        m,
+      );
+    else result.push(m);
   }
   return result;
 }

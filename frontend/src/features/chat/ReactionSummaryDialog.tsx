@@ -81,7 +81,7 @@ export function ReactionSummaryDialog({
         if (!open) close();
       }}
     >
-      <DialogContent className="max-w-sm" data-testid="reaction-summary-dialog">
+      <DialogContent frame="compact" data-testid="reaction-summary-dialog">
         <DialogHeader>
           <DialogTitle>{t("message.reactionsTitle")}</DialogTitle>
           <DialogDescription>

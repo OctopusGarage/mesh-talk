@@ -9,7 +9,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import type { CallFailureKind } from "@/store/calls";
-import { DiagnosticsDialog } from "./DiagnosticsDialog";
+import { DiagnosticsDialog } from "./chatViews";
 
 const failureHints = {
   capture: "call.captureHint",
@@ -78,6 +78,7 @@ export function CallConnectionNotice({
             {failureKind !== "runtime" && (
               <Button
                 variant="outline"
+                {...DiagnosticsDialog.intent}
                 data-testid="call-check-connection"
                 onClick={() => {
                   onOpenChange(false);
@@ -97,6 +98,7 @@ export function CallConnectionNotice({
       </Dialog>
       {diagnosticsOpen && (
         <DiagnosticsDialog
+          cancelLoad={() => setDiagnosticsOpen(false)}
           open
           onOpenChange={setDiagnosticsOpen}
           initialTab="help"

@@ -109,10 +109,8 @@ pub struct AppSettings {
     pub hidden_through_ms: u64,
     #[serde(default)]
     pub retention_seconds: u32,
-    /// Voice/video calls (experimental, 1:1, LAN-only). Default OFF — the feature is not yet
-    /// reliable, so it is opt-in. `#[serde(default)]` makes a bool default to `false`, which
-    /// is exactly the off-by-default we want, and keeps older `settings.json` forward-compat.
-    #[serde(default)]
+    /// Direct calls and group voice are available unless the account has disabled them.
+    #[serde(default = "default_true")]
     pub calls_enabled: bool,
     #[serde(default)]
     pub voice_relay: VoiceRelay,
@@ -165,6 +163,8 @@ pub struct AppSettings {
     pub chat_message_spacing: ChatMessageSpacing,
     #[serde(default)]
     pub chat_text_size: ChatTextSize,
+    #[serde(default)]
+    pub personal_chat_collapsed: bool,
     /// Capture bindings remain local to this account on this device.
     #[serde(default)]
     pub screenshot_shortcuts: ScreenshotShortcuts,
@@ -195,7 +195,7 @@ impl Default for AppSettings {
             conversation_expiry: Default::default(),
             hidden_through_ms: 0,
             retention_seconds: 0,
-            calls_enabled: false,
+            calls_enabled: true,
             voice_relay: VoiceRelay::Off,
             assistance: Default::default(),
             peer_mailbox: Default::default(),
@@ -218,6 +218,7 @@ impl Default for AppSettings {
             chat_message_side: ChatMessageSide::default(),
             chat_message_spacing: ChatMessageSpacing::default(),
             chat_text_size: ChatTextSize::default(),
+            personal_chat_collapsed: false,
             screenshot_shortcuts: ScreenshotShortcuts::default(),
         }
     }
@@ -297,6 +298,7 @@ struct AccountSettings {
     chat_message_side: ChatMessageSide,
     chat_message_spacing: ChatMessageSpacing,
     chat_text_size: ChatTextSize,
+    personal_chat_collapsed: bool,
     screenshot_shortcuts: ScreenshotShortcuts,
 }
 
@@ -339,6 +341,7 @@ impl From<&AppSettings> for AccountSettings {
             chat_message_side: value.chat_message_side,
             chat_message_spacing: value.chat_message_spacing,
             chat_text_size: value.chat_text_size,
+            personal_chat_collapsed: value.personal_chat_collapsed,
             screenshot_shortcuts: value.screenshot_shortcuts.clone(),
         }
     }
@@ -382,6 +385,7 @@ impl AccountSettings {
             chat_message_side: self.chat_message_side,
             chat_message_spacing: self.chat_message_spacing,
             chat_text_size: self.chat_text_size,
+            personal_chat_collapsed: self.personal_chat_collapsed,
             screenshot_shortcuts: self.screenshot_shortcuts.clone(),
         }
     }
@@ -1338,6 +1342,7 @@ async fn save_chat_reading(
                 inner.current.chat_message_side = next.chat_message_side;
                 inner.current.chat_message_spacing = next.chat_message_spacing;
                 inner.current.chat_text_size = next.chat_text_size;
+                inner.current.personal_chat_collapsed = next.personal_chat_collapsed;
                 inner.current.conversation_expiry = next.conversation_expiry;
                 inner.current.message_sound = next.message_sound;
                 inner.current.message_tone = next.message_tone;
@@ -1808,11 +1813,13 @@ mod tests {
             "chat_message_side": "right",
             "chat_message_spacing": "comfortable",
             "chat_text_size": "standard",
+            "personal_chat_collapsed": false,
         });
         let edits = serde_json::json!({
             "chat_message_side": "left",
             "chat_message_spacing": "compact",
             "chat_text_size": "larger",
+            "personal_chat_collapsed": true,
         });
         let assert_preferences = |settings: &AppSettings, expected: &serde_json::Value| {
             let settings = serde_json::to_value(settings).unwrap();
@@ -1821,6 +1828,7 @@ mod tests {
             }
         };
         assert_preferences(&legacy, &defaults);
+        assert!(shared::chat_reading_patch(&edits));
         let changed = shared::patch(&legacy, &edits).unwrap();
         assert!(!shared::installation_patch(&edits));
         assert!(shared::changed(&legacy, &changed).is_empty());
@@ -2923,7 +2931,7 @@ mod tests {
         // parse (which would silently reset every toggle). This is the forward-compat contract.
         let json = r#"{"minimize_to_tray":true,"notifications":false}"#;
         let s: AppSettings = serde_json::from_str(json).expect("loads with defaults");
-        assert!(!s.calls_enabled, "calls default OFF");
+        assert!(s.calls_enabled);
         assert_eq!(s.ringtone, "classic", "ringtone defaults to classic");
         assert!(s.minimize_to_tray);
         assert!(!s.notifications);
@@ -3101,7 +3109,24 @@ mod tests {
     #[test]
     fn the_default_ringtone_is_classic() {
         assert_eq!(AppSettings::default().ringtone, "classic");
-        assert!(!AppSettings::default().calls_enabled);
+        assert!(AppSettings::default().calls_enabled);
+    }
+
+    #[test]
+    fn calls_default_on_but_preserve_saved_opt_out() {
+        let account: AccountSettings = serde_json::from_str("{}").unwrap();
+        assert!(account.calls_enabled);
+        let saved = r#"{"calls_enabled":false}"#;
+        assert!(
+            !serde_json::from_str::<AccountSettings>(saved)
+                .unwrap()
+                .calls_enabled
+        );
+        assert!(
+            !serde_json::from_str::<AppSettings>(saved)
+                .unwrap()
+                .calls_enabled
+        );
     }
 
     #[test]

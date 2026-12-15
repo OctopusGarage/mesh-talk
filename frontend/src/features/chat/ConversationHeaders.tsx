@@ -53,6 +53,7 @@ export function DmHeader({ id, name }: { id: string; name: string }) {
   const peers = useChat((s) => s.peers);
   const presence = usePresenceFor(id);
   const status = presenceStatus(presence);
+  const statusLabel = presenceLabel(presence, t);
 
   // Verified state for the crest: a single trust read for the active account (not per-row,
   // so no fan-out), refreshed when the conversation or its presenting device changes.
@@ -106,7 +107,8 @@ export function DmHeader({ id, name }: { id: string; name: string }) {
         type="button"
         onClick={() => setProfileOpen(true)}
         data-testid="conversation-member-profile"
-        title={t("memberProfile.viewNamed", { name })}
+        aria-description={statusLabel}
+        title={statusLabel}
         className="min-w-0 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <span className="sr-only">{t("memberProfile.view")}</span>
@@ -116,11 +118,9 @@ export function DmHeader({ id, name }: { id: string; name: string }) {
           verified={verified}
           hideId
           status={status}
+          statusLabel={statusLabel}
           variant="compact"
         />
-        <span className="block pl-12 text-[11px] text-muted-foreground">
-          {presenceLabel(presence, t)}
-        </span>
       </button>
       <MemberProfileDialog
         target={profileOpen ? { name, accountId: id } : null}

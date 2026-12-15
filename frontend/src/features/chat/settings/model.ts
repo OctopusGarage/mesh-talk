@@ -1,3 +1,11 @@
+import { earlyFeatures, featureStages } from "../featureStages";
+
+export const earlyAccessTargets = earlyFeatures.map((feature) => ({
+  feature,
+  id: "setting-early-access-" + feature,
+  entry: featureStages[feature],
+}));
+
 /** Navigation and control destinations share one owner; stored preference keys stay stable. */
 export const SETTINGS_GROUPS = [
   {
@@ -23,6 +31,10 @@ export const SETTINGS_CONTROLS: Record<
   general: {
     "setting-launch-at-login": "settings.launchAtLogin",
     "setting-close-to-tray": "settings.closeToTray",
+    "setting-early-access": "earlyAccess.title",
+    ...Object.fromEntries(
+      earlyAccessTargets.map(({ id, entry }) => [id, entry.title]),
+    ),
   },
   appearance: {
     "setting-language": "settings.language",
@@ -57,6 +69,7 @@ export const SETTINGS_CONTROLS: Record<
   },
   files: {
     "setting-attachment-receive": "files.globalReceiveMode",
+    "setting-personal-download-limit": "deviceSettings.limit",
     "setting-download-folder": "settings.downloadFolder",
   },
   history: {
@@ -96,6 +109,15 @@ export const SETTINGS_CONTROLS: Record<
 };
 /** Additional labels lead to their owning editor, including nested choices. */
 export const SETTINGS_SUBITEMS: Record<string, string[]> = {
+  ...Object.fromEntries(
+    earlyAccessTargets.map(({ id, entry }) => [
+      id,
+      [
+        ...("alias" in entry ? [entry.alias] : []),
+        "earlyAccess." + entry.stage,
+      ],
+    ]),
+  ),
   "setting-privacy-level": ["settings.sections.privacyPreset"],
   "setting-chat-layout": [
     "settings.chatLayout.side",

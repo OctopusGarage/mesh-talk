@@ -2304,8 +2304,9 @@ impl Node {
         use super::channel_account_authority::{AccountAuthorityControl, AccountGrant};
         // Account IDs stay authoritative while the shared invitation owner selects routes.
         // Authenticate bindings and format support before creating any group.
-        let member_account_ids: std::collections::BTreeSet<_> =
+        let mut member_account_ids: std::collections::BTreeSet<_> =
             member_account_ids.into_iter().collect();
+        member_account_ids.remove(&self.account_id());
         if member_account_ids.len() > 255 {
             return Err(NodeError::Channel("too many invitation targets".into()));
         }
@@ -2316,9 +2317,6 @@ impl Node {
             tokio::time::timeout(super::route_timing::MAX_AUTHENTICATION_DEADLINE, async {
                 let mut bindings = std::collections::BTreeMap::new();
                 for expected_account in member_account_ids {
-                    if expected_account == self.account_id() {
-                        continue;
-                    }
                     let proof = self
                         .verified_account_invitation_target(&expected_account)
                         .await?;
@@ -2413,9 +2411,11 @@ impl Node {
                 )
             };
             let history_policy = || {
-                super::join_history::encode_policy(
-                    crate::channel::HistoryPolicy::LastTenWithinThreeDays,
-                )
+                super::join_history::encode_policy(if temporary.is_some() {
+                    crate::channel::HistoryPolicy::Off
+                } else {
+                    crate::channel::HistoryPolicy::LastTenWithinThreeDays
+                })
             };
             if let Some(control) = authority.as_mut() {
                 // A crash must not publish a device-only genesis without its
@@ -2603,6 +2603,7 @@ impl Node {
         require_account_sibling: bool,
         authorize: impl FnOnce(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
     ) -> Result<bool, NodeError> {
+        super::temporary::require_mutable_members(channel)?;
         self.await_channel_metadata(channel).await?;
         let upgraded = self
             .account_group_projection(channel)?
@@ -2762,6 +2763,7 @@ impl Node {
         member_user_id: &str,
         authorize: impl FnOnce(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
     ) -> Result<(), NodeError> {
+        super::temporary::require_mutable_members(channel)?;
         self.await_channel_metadata(channel).await?;
         // Policy serialization precedes host authorization and membership locks.
         // Never retain it during network distribution.
@@ -2854,6 +2856,7 @@ impl Node {
         account_id: &str,
         authorize: impl FnOnce(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
     ) -> Result<(), NodeError> {
+        super::temporary::require_mutable_members(channel)?;
         self.await_channel_metadata(channel).await?;
         // Policy serialization precedes host authorization and membership locks.
         // Never retain it during network distribution.

@@ -557,6 +557,32 @@ impl Node {
         group: ConversationId,
     ) -> Result<AccountGroupAccess, NodeError> {
         let mut access = self.account_group_access_with_closed(group)?;
+        Self::strip_departed_sources(&mut access);
+        Ok(access)
+    }
+
+    /// A declined invitation is not a conversation. Keep its signed closure
+    /// for replay and future invitations. Never erase an earlier transcript.
+    pub fn listed_account_group_access(
+        &self,
+        group: ConversationId,
+    ) -> Result<Option<AccountGroupAccess>, NodeError> {
+        let (mut access, declined) = self.resolve_group_access(group)?;
+        if access.role == AccountGroupRole::Left
+            && declined
+            && !crate::node::transcript_repository::TranscriptRepository::has_history_since(
+                &self.storage,
+                group,
+                0,
+            )?
+        {
+            return Ok(None);
+        }
+        Self::strip_departed_sources(&mut access);
+        Ok(Some(access))
+    }
+
+    fn strip_departed_sources(access: &mut AccountGroupAccess) {
         // Departed sources are not executable sources in the public role DTO.
         if matches!(
             access.role,
@@ -564,12 +590,19 @@ impl Node {
         ) {
             access.sources.clear();
         }
-        Ok(access)
     }
+
     pub(in crate::node) fn account_group_access_with_closed(
         &self,
         group: ConversationId,
     ) -> Result<AccountGroupAccess, NodeError> {
+        self.resolve_group_access(group).map(|(access, _)| access)
+    }
+
+    fn resolve_group_access(
+        &self,
+        group: ConversationId,
+    ) -> Result<(AccountGroupAccess, bool), NodeError> {
         let mut access = AccountGroupAccess {
             group,
             account_id: self.account_id(),
@@ -584,7 +617,7 @@ impl Node {
             .filter(|head| proofs.binding_current(&head.proof))
             .collect();
         if heads.len() > MAX_OBSERVED_SOURCES || self.group_control_has_unreadable_head(group) {
-            return Ok(access);
+            return Ok((access, false));
         }
         let own = self.identity.public();
         let own_proof = self.own_group_proof();
@@ -600,7 +633,7 @@ impl Node {
                 access.role = AccountGroupRole::Dissolved;
                 access.sources =
                     dissolved_account_sources(self, group, &log, &projection, &proofs, &own_proof)?;
-                return Ok(access);
+                return Ok((access, false));
             }
             let (_, stamp) = authorization_view(self, &log, group)?;
             let mut known = Vec::with_capacity(heads.len());
@@ -617,7 +650,7 @@ impl Node {
             }) {
                 // A missing or corrupt own receipt is recovery uncertainty, not a
                 // license to restore that device's cached positive permission.
-                return Ok(access);
+                return Ok((access, false));
             }
             let local = if known.iter().any(|known| !*known) {
                 None
@@ -646,7 +679,7 @@ impl Node {
             !candidate.unavailable && candidate.observation.role == AccountGroupRole::Dissolved
         }) {
             access.role = AccountGroupRole::Dissolved;
-            return Ok(access);
+            return Ok((access, false));
         }
         let maximal: Vec<_> = candidates
             .iter()
@@ -659,7 +692,7 @@ impl Node {
             })
             .collect();
         if maximal.is_empty() {
-            return Ok(access);
+            return Ok((access, false));
         }
         if maximal
             .iter()
@@ -670,16 +703,27 @@ impl Node {
                     .any(|(right, _, _, _)| !left.compatible(right))
             })
         {
-            return Ok(access);
+            return Ok((access, false));
         }
         let mut sources = BTreeMap::new();
         let mut closed_sources = BTreeMap::new();
         let mut left = false;
+        let mut declined = false;
         for (candidate, _, is_local, known_public) in maximal {
             left |= candidate.observation.role == AccountGroupRole::Left;
             if candidate.observation.role == AccountGroupRole::Left
                 && candidate.source.role == AccountGroupRole::Left
             {
+                // The validated maximal head carries the closing control on
+                // both the executing device and reference-only siblings.
+                declined |= candidate.controls.iter().any(|event| {
+                    event.conversation_id == group
+                        && event.kind == EventKind::ChannelLeave
+                        && crate::node::channel_account_authority::AccountDeclinePayload::decode(
+                            &event.ciphertext,
+                        )
+                        .is_some_and(|payload| payload.grant.account_pub == proofs.account_public)
+                });
                 closed_sources.insert(candidate.source.device.user_id(), candidate.source.clone());
             }
             for bound in &candidate.observation.sources {
@@ -733,7 +777,7 @@ impl Node {
             access.role = AccountGroupRole::Left;
             access.sources = closed_sources.into_values().collect();
         }
-        Ok(access)
+        Ok((access, declined))
     }
     fn account_group_source_execution(&self, device: &PublicIdentity) -> AccountGroupExecution {
         if !self

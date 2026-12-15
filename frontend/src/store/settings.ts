@@ -36,6 +36,7 @@ const emptyRegistration = (): ScreenshotRegistration => ({
 });
 let registrationRequest = 0;
 let layoutRevision = 0;
+let personalRevision = 0;
 let relayRevision = 0;
 let muteRevision = 0;
 let expiryRevision = 0;
@@ -55,9 +56,11 @@ function localPreferences(settings: Partial<AppSettings>) {
 let muteUpdate: Promise<void> = Promise.resolve();
 
 /** App-setting flags the UI needs reactively (most settings are read in Rust, but a few —
- * like the experimental calls toggle and the ringtone — drive UI affordances / playback and
+ * like the calls toggle and the ringtone — drive UI affordances / playback and
  * must re-render on change). */
 interface SettingsStore {
+  personalCollapsed: boolean;
+  savePersonalCollapsed: (collapsed: boolean) => Promise<void>;
   chatLayout: ChatLayout;
   setChatLayout: (layout: ChatLayout) => void;
   screenshotShortcuts: ScreenshotShortcuts;
@@ -69,7 +72,7 @@ interface SettingsStore {
   syncScreenshotShortcuts: () => Promise<ScreenshotRegistration | null>;
   owner: string | null;
   setOwner: (owner: string | null) => void;
-  /** Experimental voice/video calls — off by default, opt-in via the Settings dialog. */
+  /** Keep calls disabled until the current account settings load. */
   callsEnabled: boolean;
   voiceRelay: VoiceRelay;
   assistance?: NetworkAssistance;
@@ -102,6 +105,18 @@ interface SettingsStore {
 export { balancedPrivacy } from "@/lib/privacySettings";
 
 export const useSettings = create<SettingsStore>((set, get) => ({
+  personalCollapsed: false,
+  savePersonalCollapsed: async (collapsed) => {
+    const lease = captureRuntimeOwner();
+    const current = () =>
+      lease.owner !== null && lease.current() && get().owner === lease.owner;
+    if (!current()) throw new Error("Settings session changed");
+    await settingsApi.update({ personal_chat_collapsed: collapsed });
+    if (current()) {
+      personalRevision++;
+      set({ personalCollapsed: collapsed });
+    }
+  },
   chatLayout: DEFAULT_CHAT_LAYOUT,
   setChatLayout: (layout) => {
     layoutRevision++;
@@ -167,6 +182,7 @@ export const useSettings = create<SettingsStore>((set, get) => ({
     if (get().owner === owner) return;
     registrationRequest++;
     layoutRevision++;
+    personalRevision++;
     muteRevision++;
     set({
       screenshotShortcuts: { ...DEFAULT_SCREENSHOT_SHORTCUTS },
@@ -175,6 +191,7 @@ export const useSettings = create<SettingsStore>((set, get) => ({
       screenshotRegistrationPending: false,
       screenshotRecording: false,
       owner,
+      personalCollapsed: false,
       chatLayout: DEFAULT_CHAT_LAYOUT,
       callsEnabled: false,
       voiceRelay: "off",
@@ -249,6 +266,7 @@ export const useSettings = create<SettingsStore>((set, get) => ({
     const preferencesAtStart = preferenceRevision;
     const relayAtStart = relayRevision;
     const layoutAtStart = layoutRevision;
+    const personalAtStart = personalRevision;
     try {
       const s = await readWithDeadline(() => settingsApi.get());
       if (!lease.current() || get().owner !== lease.owner) return;
@@ -256,6 +274,9 @@ export const useSettings = create<SettingsStore>((set, get) => ({
         get().setChatLayout(readChatLayout(s));
       set({
         preferenceState: "loaded",
+        ...(personalAtStart === personalRevision
+          ? { personalCollapsed: s.personal_chat_collapsed === true }
+          : {}),
         screenshotShortcuts: s.screenshot_shortcuts ?? {
           ...DEFAULT_SCREENSHOT_SHORTCUTS,
         },

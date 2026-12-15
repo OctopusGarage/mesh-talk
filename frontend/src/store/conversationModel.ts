@@ -1,3 +1,4 @@
+import type { ChannelInfo } from "@/lib/types";
 import type { SendFailReason } from "@/lib/error";
 
 export type ConvKind = "account" | "channel";
@@ -6,6 +7,23 @@ export interface Conversation {
   kind: ConvKind;
   id: string; // Kind-dependent account/channel ID; not a raw protocol ConversationId.
   name: string;
+}
+
+export function isChannelInvitation(
+  channel:
+    | Partial<
+        Pick<
+          ChannelInfo,
+          "previous_account" | "account_access" | "pending_invite"
+        >
+      >
+    | null
+    | undefined,
+): boolean {
+  if (!channel || channel.previous_account) return false;
+  if (channel.account_access !== undefined)
+    return channel.account_access?.role === "invited";
+  return channel.pending_invite === true;
 }
 
 export type SearchTarget =
@@ -43,6 +61,8 @@ export interface ChatMessage {
   replicas?: number;
   postOfficeCopies?: number;
   metadataPending?: boolean;
+  /** An outgoing group event appeared before its operation could be identified. */
+  awaitingFileIdentity?: boolean;
   id: string | null; // hex EventId; null while pending
   fromMe: boolean;
   who: string;

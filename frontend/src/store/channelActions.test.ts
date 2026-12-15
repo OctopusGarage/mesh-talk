@@ -448,3 +448,33 @@ it("reconciles delayed cleanup completion after an earlier public Leave observat
   await s.actions.reconcileCommitted(completed);
   expect(s.deleteCommittedHistory).toHaveBeenCalledExactlyOnceWith("team");
 });
+
+it("closes a committed decline without requesting history deletion", async () => {
+  const s = session();
+  await s.actions.declineChannelInvite();
+  expect(s.submitControl).toHaveBeenCalledWith("team", {
+    kind: "decline_invitation",
+  });
+  expect(s.read().active).toBeNull();
+  expect(s.read().unread).toEqual({ "account:friend": 2 });
+  expect(s.deleteCommittedHistory).not.toHaveBeenCalled();
+  expect(s.refreshRoster).toHaveBeenCalledOnce();
+});
+
+it.each(["pending", "rejected"] as const)(
+  "preserves the invitation on %s decline",
+  async (kind) => {
+    const s = session();
+    s.patch({ channels: [{ ...s.read().channels[0], pending_invite: true }] });
+    const before = structuredClone(s.read());
+    s.submitControl.mockResolvedValueOnce({
+      kind,
+      id: "op",
+      status: status("decline_invitation", "accepted"),
+      error: "retry",
+    } as GroupOperationOutcome);
+    await s.actions.declineChannelInvite();
+    expect(s.read()).toEqual(before);
+    expect(s.deleteCommittedHistory).not.toHaveBeenCalled();
+  },
+);
