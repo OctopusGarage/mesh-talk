@@ -53,11 +53,24 @@ export async function verifyNativeOffice({
   const cli = join(root, "office-cli.mjs"),
     configFile = join(dir, "bridge.json");
   const grants = join(dir, "grants.json");
+  const live = process.env.PWA_LIVE_OFFICE_OPERATOR
+    ? await (
+        await import("../../services/public-post-office/live-check.mjs")
+      ).prepareLive(
+        process.env.PWA_LIVE_OFFICE_URL,
+        process.env.PWA_LIVE_OFFICE_OPERATOR,
+      )
+    : undefined;
   const phones = await phoneProfiles(page.context().browser(), origin);
   const crossing = await phoneProfiles(page.context().browser(), origin);
   await writeFile(
     grants,
-    JSON.stringify([bridgeGrant, ...phones.grants, ...crossing.grants]),
+    JSON.stringify([
+      bridgeGrant,
+      ...phones.grants,
+      ...crossing.grants,
+      ...(live ? [live.grant] : []),
+    ]),
   );
   const listener = createServer().listen(0, "127.0.0.1");
   await once(listener, "listening");
@@ -382,6 +395,13 @@ export async function verifyNativeOffice({
       .waitFor();
     await phones.exchange({ url: local, key: identity.publicKey });
     await crossing.crossed({ url: local, key: identity.publicKey });
+    if (live)
+      await live.check({
+        dir,
+        cli,
+        local: { url: local, key: identity.publicKey },
+        cert,
+      });
     await restoreGateway();
     // A phone already using a post office may never have read displayName.
     // Remove only the synthetic cached name, then check that the next lease
@@ -409,6 +429,63 @@ export async function verifyNativeOffice({
       { url: local, key: identity.publicKey },
     );
     await page.waitForFunction(() => window.testProfileReady());
+    // A foreground wake while still on the office should import both delivered
+    // texts into the paired desktop, without another send to the contact.
+    await page.evaluate(
+      async ({ url, key }) => {
+        const { localPreference, replies } = await import("./outbox.js");
+        const { accountChat } = await import("./recipient.js");
+        const peer = await localPreference("last-recipient");
+        await replies(peer, true, { url, key }, false, true);
+        window.testHistoryReady = async () => {
+          const { messages } = await accountChat(peer);
+          return [
+            "Offline custody via public office",
+            "Direct native office delivery",
+          ].every(
+            (text) =>
+              messages.filter((m) => m.own && m.text === text).length === 1,
+          );
+        };
+      },
+      { url: local, key: identity.publicKey },
+    );
+    await page.waitForFunction(() => window.testHistoryReady(), undefined, {
+      polling: 1000,
+    });
+    await page.evaluate(async () => {
+      const { localPreference } = await import("./outbox.js");
+      const { accountChat } = await import("./recipient.js");
+      const peer = await localPreference("last-recipient");
+      const { messages } = await accountChat(peer);
+      const copies = messages
+        .filter(
+          (m) =>
+            m.own &&
+            [
+              "Offline custody via public office",
+              "Direct native office delivery",
+            ].includes(m.text),
+        )
+        .map(({ id, text, clock }) => ({ id, text, clock }));
+      if (
+        copies.length !== 2 ||
+        !(await accountChat(peer, undefined, copies)).copied
+      )
+        throw Error("Missing history acknowledgement");
+      const replay = await accountChat(peer);
+      for (const { id, clock } of copies) {
+        if (
+          replay.messages.filter(
+            (m) => m.own && m.id === id && m.clock === clock,
+          ).length !== 1
+        )
+          throw Error("History replay changed a logical message");
+      }
+    });
+    console.log(
+      "Passed office sent history recovery and idempotent replay on the paired desktop.",
+    );
     console.log(
       "Passed account nickname recovery while still using the native office.",
     );

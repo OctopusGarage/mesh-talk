@@ -13,6 +13,15 @@ struct Command {
     target: String,
     account: String,
     send: Option<SendText>,
+    #[serde(default)]
+    copies: Vec<SentCopy>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SentCopy {
+    id: String,
+    clock: u64,
+    text: String,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -110,6 +119,9 @@ impl BrowserAccess {
         let command: Command =
             serde_json::from_slice(bytes.strip_prefix(DOMAIN).ok_or_else(denied)?)
                 .map_err(|_| denied())?;
+        if !command.copies.is_empty() && command.send.is_some() {
+            return Err(denied());
+        }
         let mut accepted = None;
         if let Some(send) = &command.send {
             if send.text.is_empty() || send.text.len() > 8192 {
@@ -146,6 +158,25 @@ impl BrowserAccess {
         }
         let _privacy = self.node.privacy.gate.read().await;
         self.authorize_target(&device, &command)?;
+        let copied = if command.copies.is_empty() {
+            false
+        } else {
+            // Serialize with device policy changes and native history imports.
+            // Never enqueue a second delivery to the contact.
+            let records = sent_copies(&self.node.account_id(), &command)?;
+            let _commit = self
+                .node
+                .account_sync_commit
+                .lock()
+                .expect("sync commit mutex");
+            self.require_certified(&device)?;
+            if self.node.device_sync_policy().history {
+                self.node.publish_phone_history(&records)?;
+                true
+            } else {
+                false
+            }
+        };
         let now = Instant::now();
         let online = self
             .node
@@ -159,7 +190,7 @@ impl BrowserAccess {
                     && p.presence_deadline(now).is_some()
             });
         let delivered = |id| self.node.delivery_status(id) == Some(DeliveryStatus::Delivered);
-        let messages = if accepted.is_some() {
+        let messages = if accepted.is_some() || !command.copies.is_empty() {
             Vec::new()
         } else {
             self.node
@@ -187,7 +218,7 @@ impl BrowserAccess {
             // Only the local account profile is authoritative. A peer name may
             // itself have come from a linked device's discovery announcement.
             "displayName": self.node.profile_display_name(&self.node.account_id()).ok().flatten(),
-            "messages":messages, "offices":self.offices
+            "historySync":self.node.device_sync_policy().history, "copied":copied, "messages":messages, "offices":self.offices
         });
         let mut plaintext = DOMAIN.to_vec();
         serde_json::to_writer(&mut plaintext, &reply).map_err(|_| denied())?;
@@ -197,9 +228,83 @@ impl BrowserAccess {
     }
 }
 
+// Only an authenticated phone may supply its own ordinary outgoing text.
+// Derive the author, conversation, body format and route here, never from a log dump.
+fn sent_copies(
+    own: &str,
+    command: &Command,
+) -> Result<Vec<crate::node::BackfillRecord>, NodeError> {
+    use crate::node::{
+        BackfillRecord, DmEnvelope, MessageBody, conversation::account_conversation_id,
+    };
+    let denied = || NodeError::Authorization("invalid phone history".into());
+    if command.copies.len() > 32
+        || command
+            .copies
+            .iter()
+            .map(|row| row.text.len())
+            .sum::<usize>()
+            > 8192
+    {
+        return Err(denied());
+    }
+    let conv = *account_conversation_id(own, &command.account).as_bytes();
+    let latest = crate::node::node::now_millis().saturating_add(300_000);
+    command
+        .copies
+        .iter()
+        .map(|row| {
+            if row.text.is_empty() || row.clock == 0 || row.clock > latest {
+                return Err(denied());
+            }
+            let mut id = [0; 32];
+            hex::decode_to_slice(&row.id, &mut id).map_err(|_| denied())?;
+            let body = MessageBody::new(row.text.as_bytes().to_vec(), None).encode();
+            Ok(BackfillRecord {
+                conv,
+                from: own.to_owned(),
+                wall_clock: row.clock,
+                event_id: id,
+                plaintext: DmEnvelope::new(own.to_owned(), command.account.clone(), id, body)
+                    .encode(),
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn phone_history_only_encodes_bounded_outgoing_text() {
+        let own = "ab".repeat(16);
+        let mut cmd = Command {
+            target: "cd".repeat(16),
+            account: "ef".repeat(16),
+            send: None,
+            copies: vec![SentCopy {
+                id: "12".repeat(32),
+                clock: 10,
+                text: "hello".into(),
+            }],
+        };
+        let record = sent_copies(&own, &cmd).unwrap().remove(0);
+        let dm = crate::node::DmEnvelope::decode(&record.plaintext).unwrap();
+        assert_eq!(record.from, own);
+        assert_eq!(dm.route.sender_account, own);
+        assert_eq!(dm.route.recipient_account, cmd.account);
+        assert_eq!(dm.msg_id, [0x12; 32]);
+        assert_eq!(record.wall_clock, 10);
+        cmd.copies[0].clock = u64::MAX;
+        assert!(sent_copies(&own, &cmd).is_err());
+        cmd.copies[0].clock = 10;
+        cmd.copies[0].text = "x".repeat(8193);
+        assert!(sent_copies(&own, &cmd).is_err());
+        cmd.copies[0].text = "x".into();
+        cmd.copies[0].id.clear();
+        assert!(sent_copies(&own, &cmd).is_err());
+    }
+
     #[test]
     fn office_hints_are_bounded_public_https_origins() {
         let key = "ab".repeat(32);

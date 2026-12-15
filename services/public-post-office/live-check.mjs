@@ -1,0 +1,183 @@
+// Explicit operator check. No account private key, real conversations or
+// persistent device keys are needed. Only use a dedicated development account.
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import assert from "node:assert/strict";
+import { readFile, writeFile } from "node:fs/promises";
+import { checkOffice, mailRequest } from "../../site/pwa/office.js";
+import {
+  federatedMailbox,
+  openMail,
+  wrapMail,
+} from "../../site/pwa/mailbox.js";
+import { hex, unhex } from "../../site/pwa/wire.js";
+
+export async function prepareLive(url, file) {
+  const config = JSON.parse(await readFile(file, "utf8"));
+  const office = { url, key: config.office };
+  const account = config.account.pub;
+  unhex(account, 32);
+  await checkOffice(office);
+  const raw = async (pair) =>
+    new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey));
+  async function endpoint() {
+    const signing = await crypto.subtle.generateKey("Ed25519", true, [
+      "sign",
+      "verify",
+    ]);
+    const exchange = await crypto.subtle.generateKey("X25519", false, [
+      "deriveBits",
+    ]);
+    return {
+      signing,
+      exchange,
+      public: {
+        ed25519_pub: await raw(signing),
+        x25519_pub: await raw(exchange),
+      },
+    };
+  }
+  const [left, right] = await Promise.all([endpoint(), endpoint()]);
+  const [a, b] = await Promise.all([
+    federatedMailbox(left, right),
+    federatedMailbox(right, left),
+  ]);
+  const mailbox = hex(a.id);
+  assert.equal(mailbox, hex(b.id));
+  const request = (device, action, value) =>
+    mailRequest(office, device, account, mailbox, action, value);
+  const denied = (error) => error.status === 403;
+  async function admin(action, peer) {
+    const device = hex(peer.public.ed25519_pub);
+    const response = await fetch(url + "/v1/" + action, {
+      method: "POST",
+      redirect: "error",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + config.operator,
+      },
+      body: JSON.stringify(
+        action === "grant"
+          ? { account, device, mailbox, role: "bridge" }
+          : { account, device },
+      ),
+      signal: AbortSignal.timeout(15000),
+    });
+    assert.equal(response.status, 200, action);
+  }
+  const grant = (peer) => ({
+    account,
+    device: hex(peer.public.ed25519_pub),
+    mailbox,
+    role: "bridge",
+  });
+  return {
+    grant: grant(right),
+    async check(native) {
+      await assert.rejects(request(left, "read", 0), denied);
+      try {
+        await admin("grant", left);
+        const payloads = Array.from({ length: 3 }, () =>
+          crypto.getRandomValues(new Uint8Array(64)),
+        );
+        let cursor = 0;
+        for (const data of payloads) {
+          const wire = await wrapMail(a, data);
+          const receipt = await request(left, "deposit", wire);
+          assert.ok(receipt.cursor > cursor);
+          cursor = receipt.cursor;
+          assert.equal((await request(left, "deposit", wire)).cursor, cursor);
+        }
+        await admin("grant", right);
+        if (native) {
+          const { dir, cli, local, cert } = native;
+          const bridge = join(dir, "live-bridge.json");
+          await writeFile(
+            join(dir, "live-key"),
+            JSON.stringify({
+              publicKey: grant(right).device,
+              pkcs8: hex(
+                new Uint8Array(
+                  await crypto.subtle.exportKey(
+                    "pkcs8",
+                    right.signing.privateKey,
+                  ),
+                ),
+              ),
+            }),
+            { mode: 0o600, flag: "wx" },
+          );
+          await writeFile(
+            bridge,
+            JSON.stringify({
+              account,
+              mailbox,
+              keyFile: "live-key",
+              cursorFile: "live-cursor.json",
+              local,
+              remote: office,
+            }),
+          );
+
+          const round = () =>
+            promisify(execFile)(process.execPath, [cli, "bridge", bridge], {
+              timeout: 90000,
+              env: { ...process.env, NODE_EXTRA_CA_CERTS: cert },
+            });
+          await round();
+          const progress = JSON.parse(
+            await readFile(join(dir, "live-cursor.json"), "utf8"),
+          );
+          assert.equal(progress.inbound, cursor);
+          assert.equal(progress.outbound, 0);
+          await round();
+          const replay = JSON.parse(
+            await readFile(join(dir, "live-cursor.json"), "utf8"),
+          );
+          assert.ok(replay.outbound > 0);
+          assert.equal(replay.inbound, cursor);
+          console.log(
+            "Passed real public to native custody and deduplicated reverse bridge replay.",
+          );
+        }
+        let after = 0;
+        for (const data of payloads) {
+          const { items } = await request(right, "read", after);
+          const item = items[0];
+          assert.ok(item.cursor > after);
+          assert.deepEqual(
+            await openMail(b, unhex(item.event, item.event.length / 2)),
+            data,
+          );
+          after = item.cursor;
+        }
+        assert.equal(after, cursor);
+        assert.deepEqual((await request(right, "read", after)).items, []);
+        const reply = crypto.getRandomValues(new Uint8Array(64));
+        await request(right, "deposit", await wrapMail(b, reply));
+        const { items } = await request(left, "read", after);
+        assert.equal(items.length, 1);
+        assert.deepEqual(
+          await openMail(a, unhex(items[0].event, items[0].event.length / 2)),
+          reply,
+        );
+      } finally {
+        await Promise.all([admin("revoke", left), admin("revoke", right)]);
+      }
+      await assert.rejects(request(left, "read", 0), denied);
+      await assert.rejects(request(right, "read", 0), denied);
+      console.log(
+        "Passed live office identity, scoped access, offline backlog, retries, incremental recovery, reply and revocation.",
+      );
+    },
+  };
+}
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(process.argv[1]).href
+) {
+  const live = await prepareLive(...process.argv.slice(2));
+  await live.check();
+}

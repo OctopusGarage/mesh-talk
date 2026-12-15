@@ -2969,6 +2969,72 @@ async fn account_history_worker_reaches_original_archive_while_source_keeps_appe
 }
 
 #[tokio::test]
+async fn phone_history_reaches_an_idle_sibling_before_periodic_repair() {
+    use crate::node::{
+        BackfillRecord, DmEnvelope, MessageBody, conversation::account_conversation_id,
+    };
+    use tokio::net::TcpListener;
+    let (_dir, source, receiver) = sibling_nodes();
+    let own = source.account_id();
+    let other = Account::generate().account_id();
+    let row = BackfillRecord {
+        from: own.clone(),
+        conv: *account_conversation_id(&own, &other).as_bytes(),
+        event_id: [43; 32],
+        wall_clock: crate::node::node::now_millis(),
+        plaintext: DmEnvelope::new(
+            own,
+            other.clone(),
+            [43; 32],
+            MessageBody::new(b"phone copy".to_vec(), None).encode(),
+        )
+        .encode(),
+    };
+    let source_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let receiver_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    sibling_peer(&receiver, &source, source_listener.local_addr().unwrap());
+    sibling_peer(&source, &receiver, receiver_listener.local_addr().unwrap());
+    let source_server = tokio::spawn(source.clone().run_accept_loop(source_listener));
+    let receiver_server = tokio::spawn(receiver.clone().run_accept_loop(receiver_listener));
+    let outcome = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if [&source, &receiver].iter().all(|node| {
+                node.device_sync_status()
+                    .iter()
+                    .any(|status| status.phase == SyncPhase::UpToDate)
+            }) {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        source
+            .publish_phone_history(std::slice::from_ref(&row))
+            .unwrap();
+        source.publish_phone_history(&[row]).unwrap();
+        loop {
+            let rows = receiver.account_history(&other, 8).unwrap();
+            if !rows.is_empty() {
+                assert_eq!(rows.len(), 1);
+                assert!(rows[0].from_me);
+                assert_eq!(rows[0].text, b"phone copy");
+                assert_eq!(rows[0].id.as_bytes(), &[43; 32]);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    source_server.abort();
+    receiver_server.abort();
+    let _ = source_server.await;
+    let _ = receiver_server.await;
+    outcome.expect(
+        "phone history publication must wake the certified sibling before its ten-second retry",
+    );
+}
+
+#[tokio::test]
 async fn account_preference_local_edit_wakes_sibling_before_periodic_retry() {
     use tokio::net::TcpListener;
     let (_dir, source, receiver) = sibling_nodes();

@@ -208,9 +208,17 @@ async function lookup(target) {
 
 import { sealCommand, openCommand } from "./receipt.js";
 const accountDomain = utf8("mesh-talk-phone-account-v1");
-export async function accountChat(peer, send) {
+export async function accountChat(peer, send, copies, expectedBinding) {
   const binding = await savedBinding();
   if (!binding) throw Error("Link this phone first");
+  if (
+    expectedBinding &&
+    (hex(binding.certificate.account_ed25519_pub) !==
+      hex(expectedBinding.certificate.account_ed25519_pub) ||
+      hex(binding.source.ed25519_pub) !==
+        hex(expectedBinding.source.ed25519_pub))
+  )
+    throw Error("Paired account changed");
   const device = await loadDevice();
   const { nonce, gatewayKey } = await gatewayChallenge(binding);
   const sealed = await sealCommand(
@@ -219,7 +227,12 @@ export async function accountChat(peer, send) {
     join(
       accountDomain,
       utf8(
-        JSON.stringify({ target: peer.device, account: peer.account, send }),
+        JSON.stringify({
+          target: peer.device,
+          account: peer.account,
+          send,
+          copies,
+        }),
       ),
     ),
   );

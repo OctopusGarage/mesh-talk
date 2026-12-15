@@ -757,6 +757,42 @@ mod tests {
     }
 
     #[test]
+    fn phone_history_wakes_once_per_changed_batch_and_never_echoes_a_pull() {
+        use crate::node::{
+            BackfillRecord, DmEnvelope, MessageBody, conversation::account_conversation_id,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let identity = crate::identity::device::DeviceIdentity::generate();
+        let account = crate::identity::account::Account::generate();
+        let proof = crate::discovery::Announce::new_with_account(&identity, &account, "local", 1);
+        let (node, _, _) =
+            crate::node::test_support::node_with_files(dir.path(), identity, account, &proof);
+        let own = node.account_id();
+        let other = crate::identity::account::Account::generate().account_id();
+        let row = |n: u8| BackfillRecord {
+            from: own.clone(),
+            conv: *account_conversation_id(&own, &other).as_bytes(),
+            event_id: [n; 32],
+            wall_clock: u64::from(n),
+            plaintext: DmEnvelope::new(
+                own.clone(),
+                other.clone(),
+                [n; 32],
+                MessageBody::new(vec![b'x'], None).encode(),
+            )
+            .encode(),
+        };
+        let revision = || node.account_wake.revision.load(Ordering::Acquire);
+        let before = revision();
+        node.publish_phone_history(&[row(1), row(2)]).unwrap();
+        assert_eq!(revision(), before + 1);
+        node.publish_phone_history(&[row(1), row(2)]).unwrap();
+        node.import_account_backfill(&[row(3)]).unwrap();
+        assert_eq!(revision(), before + 1);
+        assert_eq!(node.account_history(&other, 8).unwrap().len(), 3);
+    }
+
+    #[test]
     fn local_wake_revisions_are_concurrent_and_saturate_without_wrapping() {
         let dir = tempfile::tempdir().unwrap();
         let identity = crate::identity::device::DeviceIdentity::generate();

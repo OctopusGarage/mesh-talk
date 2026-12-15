@@ -338,5 +338,14 @@ means the office has a copy and delivery is still pending. If both people sent
 before either received the first message, keep the chat open while it recovers.
 After an interruption, reopen the same app and chat. Keep the existing pairing
 and avoid sending the same text again.
+
+After **Delivered**, the phone can copy your outgoing office texts into
+your paired computer’s history. Keep history sync enabled on the computer.
+If it was offline, bring the chat back to the foreground when its phone
+gateway is available. The chat can stay on the office route. This recovers
+outgoing texts still in the phone’s most recent 32 messages and does not
+resend them to your contact. Other linked computers can then use normal
+account history sync.
+
 See [browser access and public post office](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/post-office-federation.md#browser-access-and-public-post-office)
 for operator setup.

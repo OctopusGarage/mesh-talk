@@ -501,6 +501,18 @@ For phone chat history, order the latest 32 messages by send time before
 trimming the window or choosing a preview. Keep equal timestamps stable.
 Post-office cursor order governs retrieval and cryptographic processing only.
 
+After verified recipient delivery, a paired phone can backfill its own retained
+outgoing office texts through the sealed account command. The desktop derives
+the sender and conversation, checks history policy and reuses account history
+import. Never resubmit a history copy to the contact. Match logical IDs across
+routes. A receipt, opening the chat, foreground return, network recovery or a
+successful desktop read can resume unfinished work. Use the existing encrypted
+32-message checkpoint and a single in-flight writer per conversation. An
+authenticated phone publication wakes native siblings once per changed batch,
+including a durable prefix before an error. Ordinary sibling pulls and duplicate
+phone copies never echo a wake. Neither
+a mailbox receipt nor a contact's plaintext is proof of our own sent history.
+
 ## Resume saved phone deliveries in the foreground
 
 Use the existing conversation timer for both reading and reconnecting.

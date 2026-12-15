@@ -36,7 +36,7 @@
         {"package": "mesh-talk", "filters": ["phone_certificate::tests::"]},
         {
           "package": "mesh-talk-core",
-          "filters": ["node::name_directory::tests::", "lan_https::tests::", "browser_gateway::tests::", "phone_submit_shares_capacity_without_waiting_behind_the_ordinary_backlog", "node::linking::pairing_selection_tests::", "ipv4_mapped_authenticated_route_is_canonical_and_can_reply"]
+          "filters": ["node::browser_access::account::tests::", "phone_history_", "node::name_directory::tests::", "lan_https::tests::", "browser_gateway::tests::", "phone_submit_shares_capacity_without_waiting_behind_the_ordinary_backlog", "node::linking::pairing_selection_tests::", "ipv4_mapped_authenticated_route_is_canonical_and_can_reply"]
         }
       ],
       "consumers": [],
@@ -51,6 +51,7 @@
         ]
       },
       "escalation": [
+        "After both office routes deliver with the computer unavailable, restore the paired desktop. Verify exactly one outgoing history entry per logical ID without another contact submission. Use the opt-in live office check only with a dedicated operator test account.",
         "Cross first sends in the native office phone-pair fixture, interrupt the replacement deposit and reload. Verify one copy per logical message, verified delivery in both directions and rejection of a fresh bootstrap after authenticated reception.",
         "Repeat with PWA_TEST_GATEWAY_OUTAGE=http-only, PWA_TEST_OFFICE=1 and PWA_TEST_NATIVE_OFFICE=1. Confirm single delivery after upgrading a pending phone draft and the public account nickname on the recipient while desktop HTTP is unavailable.",
         "Set PWA_TEST_RECIPIENT to an unmodified 0.4.8 mesh-talk-node binary. Check the recipient for ordinary account DM and reply, retry deduplication, and office delivery with the sending desktop stopped. Verify signed directory introduction in both directions and expiry after renewal stops. Two development builds alone cannot certify recipient compatibility.",

@@ -2735,6 +2735,12 @@ the serving endpoint. Sender acceptance can precede delivery. The
 gateway's incoming message before corrupting a pull. Keep the browser's
 recovery deadline and duplicate check independent of that prerequisite.
 
+Recipient delivery and sender history replication have separate completion
+evidence. In the [office fixture](../scripts/validation/pwa-native-office-fixture.mjs),
+restore the paired computer after independent office delivery and check its
+authenticated history by logical message ID. Replay must not enqueue another
+contact delivery. Never use a relay cursor as a history acknowledgement.
+
 For preloaded views, distinguish speculative failure from a failed user action.
 A single aborted request may already have recovered before the click. In the
 [settings recovery regression](../frontend/e2e/settings-recovery.spec.ts),

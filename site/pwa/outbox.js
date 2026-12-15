@@ -631,7 +631,66 @@ export async function openHistory(peer) {
   );
 }
 
-export async function replies(peer, refresh, office, opening = false) {
+// Receipt, foreground and authenticated desktop reads wake history recovery.
+// No independent timer, contact resubmission or office access. Only retained,
+// delivered phone texts qualify. Re-read the checkpoint after the network wait.
+async function mirrorSent(peer, binding, scope, lock, copies) {
+  await navigator.locks.request(
+    lock + "/history",
+    { ifAvailable: true },
+    async (owner) => {
+      if (!owner) return;
+      while (copies.length) {
+        const batch = [];
+        let bytes = 0;
+        while (copies.length) {
+          bytes += utf8(copies[0].text).length;
+          if (bytes > 8192) break;
+          batch.push(copies.shift());
+        }
+        if (!batch.length) return;
+        const answer = await accountChat(peer, undefined, batch, binding);
+        if (answer.copied !== true) return;
+        await navigator.locks.request(lock, async () => {
+          const db = await openDatabase();
+          try {
+            const last = await result(
+              db.transaction("sessions").objectStore("sessions").get(scope),
+            );
+            if (!last) return;
+            const key = await storageKey(db);
+            const current = await restore(key, scope, last);
+            const inbox = inboxForPeer(current, peer);
+            for (const row of inbox.messages)
+              if (row.outgoing && batch.some((m) => m.id === row.id))
+                row.copied = true;
+            const saved = await checkpoint(
+              key,
+              scope,
+              current.state,
+              current.next,
+              inbox,
+            );
+            const tx = db.transaction("sessions", "readwrite");
+            const done = committed(tx);
+            tx.objectStore("sessions").put(saved, scope);
+            await done;
+          } finally {
+            db.close();
+          }
+        });
+      }
+    },
+  );
+}
+
+export async function replies(
+  peer,
+  refresh,
+  office,
+  opening = false,
+  foreground = false,
+) {
   const binding = await savedBinding();
   if (!binding) throw Error("Link this phone first");
   const account = await fingerprint(
@@ -640,6 +699,7 @@ export async function replies(peer, refresh, office, opening = false) {
   );
   const scope = account + "/" + peer.device;
   const lock = "mesh-talk-pwa/dm/" + scope;
+  let copies;
   const history = await navigator.locks.request(lock, async () => {
     const db = await openDatabase();
     try {
@@ -662,9 +722,11 @@ export async function replies(peer, refresh, office, opening = false) {
       if (opening)
         await repairFirstOfficeMessage(db, key, scope, current, peer, account);
       let presence, offices;
+      let wake = opening || foreground;
       if (refresh && !office) {
         const answer = await accountChat(peer);
         await rememberProfile(binding, answer.displayName).catch(() => {});
+        wake = answer.historySync === true;
         presence = answer.online;
         offices = answer.offices;
         // Reconcile only the desktop projection. Never discard pending drafts or
@@ -838,6 +900,7 @@ export async function replies(peer, refresh, office, opening = false) {
                     Number(src.getBigUint64(120 + parentCount * 32, true)) ===
                     proof.clock
                   ) {
+                    wake = true;
                     confirmed = proof.eventId;
                     inbox.lastDelivery = proof.logicalId;
                   }
@@ -938,6 +1001,19 @@ export async function replies(peer, refresh, office, opening = false) {
           return { text: row.text, clock: row.clock, state, own: true };
         }),
       );
+      if (
+        wake &&
+        binding.source.x25519_pub &&
+        navigator.onLine &&
+        !document.hidden
+      ) {
+        copies = inbox.messages.flatMap(
+          ({ id, outgoing, copied, clock, text }, i) =>
+            outgoing && !copied && rows[i].state === "delivered"
+              ? [{ id, clock, text }]
+              : [],
+        );
+      }
       rows.recover =
         refresh && office && inbox.recoveryHead?.office === office.key;
       rows.presence = presence;
@@ -947,6 +1023,10 @@ export async function replies(peer, refresh, office, opening = false) {
       db.close();
     }
   });
+  if (copies?.length)
+    void mirrorSent(peer, binding, scope, lock, copies).catch(() => {
+      // A failed or lost acknowledgement leaves the encrypted checkpoint eligible.
+    });
   // Submission may acquire the DM lock. Release it before retrying.
   if (history.recover) {
     await deliverPending(office, peer, true);

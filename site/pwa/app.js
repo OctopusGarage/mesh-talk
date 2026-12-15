@@ -1078,9 +1078,11 @@ function showRoute() {
       ? t("Computer · Backup available", "电脑 · 已设置备用邮局")
       : t("Using your computer", "正在使用你的电脑");
 }
-async function renderReplies(peer, remote, office) {
+async function renderReplies(peer, remote, office, foreground = false) {
   const rows = remote
-    ? await panel.watch(office, () => replies(peer, true, office))
+    ? await panel.watch(office, () =>
+        replies(peer, true, office, false, foreground),
+      )
     : await replies(peer, false);
   if (
     recipient === peer &&
@@ -1214,7 +1216,7 @@ async function check(now = false) {
   const last = $("reply-list").lastElementChild;
   try {
     try {
-      await renderReplies(target, true, via);
+      await renderReplies(target, true, via, now);
       await restoreDesktop(target, via, epoch, now);
     } catch (error) {
       if (
@@ -1269,7 +1271,7 @@ document.addEventListener("visibilitychange", () => {
   connection();
   if (!document.hidden) resumeLink();
   clearTimeout(timer);
-  resumeChat();
+  resumeChat(true);
 });
 window.addEventListener("offline", () => {
   panel.reset();

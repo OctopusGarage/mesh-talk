@@ -519,6 +519,24 @@ Use the public revoke endpoint for a lost phone. On native offices add
 affected mailbox and restart. Removing the last consenting bridge for a
 mailbox ends delegated access. Explicit grants remain independent.
 
+### Verify a development office with disposable devices
+
+Use a dedicated allowlisted test account. The private operator JSON outside
+the checkout contains `office` (the pinned public key), `account.pub` (the test
+account public key) and `operator` (the bearer secret without its prefix).
+Choose a trusted HTTPS origin under your control. Run
+`node services/public-post-office/live-check.mjs HTTPS_ORIGIN OPERATOR_FILE`.
+It submits synthetic encrypted mail, checks retry and incremental reads,
+and revokes both temporary grants. Envelopes expire normally. Revocations
+occupy deny-list slots, so keep this opt-in and outside routine CI.
+
+To also exercise the real bridge, supply `PWA_LIVE_OFFICE_URL` and
+`PWA_LIVE_OFFICE_OPERATOR` (file path) to the existing
+`PWA_TEST_OFFICE=1 PWA_TEST_NATIVE_OFFICE=1 node scripts/e2e-pwa-enrollment.mjs`
+fixture. Its isolated native office grants one extra random mailbox. Only
+synthetic envelopes for this mailbox cross the public boundary. Browser chat
+and enrollment credentials remain inside the local test topology.
+
 ### Exchange custody with a native office
 
 The bridge initiates both HTTPS connections from a host able to reach the

@@ -764,6 +764,30 @@ impl Node {
         account_id: &str,
         records: &[BackfillRecord],
     ) -> Result<(), NodeError> {
+        self.write_account_backfill(account_id, records, &mut false)
+    }
+
+    /// A sealed phone command publishes locally on behalf of a browser which
+    /// cannot send native sibling wakes. Ordinary sibling pulls never echo.
+    pub(in crate::node) fn publish_phone_history(
+        &self,
+        records: &[BackfillRecord],
+    ) -> Result<(), NodeError> {
+        let mut changed = false;
+        let result = self.write_account_backfill(&self.account_id(), records, &mut changed);
+        // A later I/O failure cannot undo a prefix already made durable.
+        if changed {
+            self.note_account_local_change();
+        }
+        result
+    }
+
+    fn write_account_backfill(
+        &self,
+        account_id: &str,
+        records: &[BackfillRecord],
+        changed: &mut bool,
+    ) -> Result<(), NodeError> {
         for r in records {
             let Some(envelope) = DmEnvelope::decode(&r.plaintext) else {
                 continue;
@@ -822,6 +846,7 @@ impl Node {
                     event_id: EventId::new(r.event_id),
                 })
                 .map_err(NodeError::Log)?;
+            *changed = true;
             self.note_account_history_change();
         }
         Ok(())
