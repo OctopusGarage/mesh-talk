@@ -88,6 +88,7 @@ async fn live_device_offer_requires_consent_and_completes_both_modes() {
             relay_account,
             relay_only.user_id.clone(),
             ad.path().join("missing"),
+            Protection::Encrypted,
             false,
             allow()
         )
@@ -106,68 +107,73 @@ async fn live_device_offer_requires_consent_and_completes_both_modes() {
             a.account_id(),
             bp.user_id.clone(),
             source.clone(),
+            Protection::Encrypted,
             false,
             allow()
         )
         .await
         .is_err()
     );
-    for (mode, expected) in [
-        (false, "declined"),
-        (false, "saved"),
-        (true, "saved"),
-        (true, "failed"),
-        (false, "cancelled"),
-    ] {
-        let id = a
-            .start_direct_file(
-                b.account_id(),
-                bp.user_id.clone(),
-                source.clone(),
-                mode,
-                allow(),
-            )
-            .await
-            .unwrap();
-        let offer = wait(&b, &bw, "offer").await;
-        assert_eq!(offer.checksum, mode);
-        assert_eq!(offer.account, a.account_id());
-        assert!(!destination.exists());
-        match expected {
-            "cancelled" => b.cancel_direct_file(offer.id).unwrap(),
-            "declined" => b.answer_direct_file(offer.id, None).unwrap(),
-            "failed" => {
-                std::fs::write(&destination, b"keep").unwrap();
-                b.answer_direct_file(offer.id, Some((destination.clone(), allow())))
-                    .unwrap();
-            }
-            _ => b
-                .answer_direct_file(offer.id, Some((destination.clone(), allow())))
-                .unwrap(),
-        }
-        wait(&b, &bw, expected).await;
-        wait(
-            &a,
-            &aw,
+    for protection in [Protection::Encrypted, Protection::Plaintext] {
+        for (mode, expected) in [
+            (false, "declined"),
+            (false, "saved"),
+            (true, "saved"),
+            (true, "failed"),
+            (false, "cancelled"),
+        ] {
+            let id = a
+                .start_direct_file(
+                    b.account_id(),
+                    bp.user_id.clone(),
+                    source.clone(),
+                    protection,
+                    mode,
+                    allow(),
+                )
+                .await
+                .unwrap();
+            let offer = wait(&b, &bw, "offer").await;
+            assert_eq!(offer.protection, protection);
+            assert_eq!(offer.checksum, mode);
+            assert_eq!(offer.account, a.account_id());
+            assert!(!destination.exists());
             match expected {
-                "saved" => "sent",
-                "declined" => "declined",
-                _ => "failed",
-            },
-        )
-        .await;
-        if expected == "saved" {
-            assert_eq!(std::fs::read(&destination).unwrap(), data);
-        } else if expected == "failed" {
-            assert_eq!(std::fs::read(&destination).unwrap(), b"keep");
-        } else {
-            assert!(!destination.exists())
+                "cancelled" => b.cancel_direct_file(offer.id).unwrap(),
+                "declined" => b.answer_direct_file(offer.id, None).unwrap(),
+                "failed" => {
+                    std::fs::write(&destination, b"keep").unwrap();
+                    b.answer_direct_file(offer.id, Some((destination.clone(), allow())))
+                        .unwrap();
+                }
+                _ => b
+                    .answer_direct_file(offer.id, Some((destination.clone(), allow())))
+                    .unwrap(),
+            }
+            wait(&b, &bw, expected).await;
+            wait(
+                &a,
+                &aw,
+                match expected {
+                    "saved" => "sent",
+                    "declined" => "declined",
+                    _ => "failed",
+                },
+            )
+            .await;
+            if expected == "saved" {
+                assert_eq!(std::fs::read(&destination).unwrap(), data);
+            } else if expected == "failed" {
+                assert_eq!(std::fs::read(&destination).unwrap(), b"keep");
+            } else {
+                assert!(!destination.exists())
+            }
+            if destination.exists() {
+                std::fs::remove_file(&destination).unwrap();
+            }
+            a.cancel_direct_file(id).unwrap();
+            b.cancel_direct_file(offer.id).unwrap();
         }
-        if destination.exists() {
-            std::fs::remove_file(&destination).unwrap();
-        }
-        a.cancel_direct_file(id).unwrap();
-        b.cancel_direct_file(offer.id).unwrap();
     }
     // A live source can change while the destination picker is open. Even
     // without a digest the sender must withhold completion on a size change.
@@ -180,6 +186,7 @@ async fn live_device_offer_requires_consent_and_completes_both_modes() {
                 b.account_id(),
                 bp.user_id.clone(),
                 source.clone(),
+                Protection::Encrypted,
                 false,
                 allow(),
             )
@@ -244,12 +251,34 @@ async fn live_device_offer_requires_consent_and_completes_both_modes() {
         assert!(!destination.exists());
         b.cancel_direct_file(offer.id).unwrap();
     }
+    // A valid Noise frame with a wrong body length must never be published.
+    let mut wire = a
+        .privacy_dial_interactive(addr, &bp.public())
+        .await
+        .unwrap();
+    wire.send(&[PREFIX, &[2], &3u64.to_be_bytes(), b"short.bin"].concat())
+        .await
+        .unwrap();
+    let offer = wait(&b, &bw, "offer").await;
+    b.answer_direct_file(offer.id, Some((destination.clone(), allow())))
+        .unwrap();
+    assert_eq!(wire.recv().await.unwrap(), ACCEPT_ENCRYPTED);
+    wire.send(b"ab").await.unwrap();
+    wait(&b, &bw, "failed").await;
+    assert!(!destination.exists());
     assert!(normal.try_recv().is_err());
     task.abort();
     let _ = task.await;
     // Discovery can outlive the TCP listener. No automatic resend or custody.
     let id = a
-        .start_direct_file(b.account_id(), bp.user_id.clone(), source, false, allow())
+        .start_direct_file(
+            b.account_id(),
+            bp.user_id.clone(),
+            source,
+            Protection::Encrypted,
+            false,
+            allow(),
+        )
         .await
         .unwrap();
     let unavailable = wait(&a, &aw, "offline").await;
@@ -265,4 +294,119 @@ fn rejects_unsafe_offers() {
         assert!(validate(name, 1).is_err())
     }
     assert!(validate("x", crate::file::MAX_TRANSFER_BYTES + 1).is_err());
+}
+
+#[test]
+fn encrypted_offers_cannot_be_accepted_as_legacy_plaintext() {
+    for flags in 0..=255 {
+        match Protection::parse(flags) {
+            Some((mode, hash)) => {
+                assert_eq!(mode.flags(hash), flags);
+                assert_eq!(mode.acceptance() == ACCEPT, flags < 2);
+                assert!(flags <= 3);
+            }
+            None => assert!(flags > 3),
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_transfer_to_certified_sibling_only() {
+    use crate::node::account_devices::AccountDevice;
+    let ad = tempfile::tempdir().unwrap();
+    let bd = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let alice = DeviceIdentity::generate();
+    let bob = DeviceIdentity::generate();
+    let account = Account::generate();
+    let other = Account::from_secret_bytes(account.secret_bytes());
+    let ap = Announce::new_with_account(&alice, &account, "Mac", 1234);
+    let backend = listener.local_addr().unwrap();
+    let proxy = Arc::new(TcpListener::bind("127.0.0.1:0").await.unwrap());
+    let bp = Announce::new_with_account(&bob, &other, "PC", proxy.local_addr().unwrap().port());
+    let (a, _, _) = node_with_files(ad.path(), alice, account, &bp);
+    let (b, _, _) = node_with_files(bd.path(), bob, other, &ap);
+    let aw = Arc::new(Notify::new());
+    let bw = Arc::new(Notify::new());
+    for (n, dir, proof, peer, wake) in [
+        (&a, &ad, &ap, &bp, aw.clone()),
+        (&b, &bd, &bp, &ap, bw.clone()),
+    ] {
+        assert!(!n.direct_identity_allowed(&proof.public(), &n.account_id()));
+        assert!(n.direct_file_devices(&n.account_id()).is_empty());
+        n.account_devices
+            .lock()
+            .unwrap()
+            .insert(AccountDevice {
+                public: peer.public(),
+                certificate: n.account.certify(&peer.public().ed25519_pub),
+            })
+            .unwrap();
+        n.configure_privacy(
+            dir.path(),
+            "pw",
+            proof,
+            Arc::new(DiscoveryVisibility::new(true)),
+        )
+        .unwrap();
+        n.enable_direct_files(Arc::new(move || wake.notify_one()));
+        assert_eq!(n.direct_file_devices(&n.account_id()).len(), 1);
+    }
+    let task = tokio::spawn(b.clone().run_accept_loop(listener));
+    let path = ad.path().join("self.bin");
+    std::fs::write(&path, b"personal").unwrap();
+    for mode in [Protection::Encrypted, Protection::Plaintext] {
+        // Observe the actual sender-to-receiver TCP bytes, including handshakes.
+        let observer = proxy.clone();
+        let capture = tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let (client, _) = observer.accept().await.unwrap();
+            let server = TcpStream::connect(backend).await.unwrap();
+            let (mut from_client, mut to_client) = client.into_split();
+            let (mut from_server, mut to_server) = server.into_split();
+            let mut bytes = Vec::new();
+            let forward = async {
+                let mut buf = [0; 4096];
+                loop {
+                    let n = from_client.read(&mut buf).await.unwrap();
+                    if n == 0 {
+                        break;
+                    }
+                    bytes.extend_from_slice(&buf[..n]);
+                    to_server.write_all(&buf[..n]).await.unwrap();
+                }
+            };
+            tokio::select! {
+                _ = forward => {},
+                _ = tokio::io::copy(&mut from_server, &mut to_client) => {},
+            }
+            bytes
+        });
+        let id = a
+            .start_direct_file(
+                a.account_id(),
+                bp.user_id.clone(),
+                path.clone(),
+                mode,
+                false,
+                allow(),
+            )
+            .await
+            .unwrap();
+        let offer = wait(&b, &bw, "offer").await;
+        assert_eq!(offer.protection, mode);
+        let dest = bd.path().join(offer.id.to_string());
+        b.answer_direct_file(offer.id, Some((dest.clone(), allow())))
+            .unwrap();
+        wait(&a, &aw, "sent").await;
+        assert_eq!(std::fs::read(dest).unwrap(), b"personal");
+        let bytes = timeout(IDLE, capture).await.unwrap().unwrap();
+        assert_eq!(
+            bytes.windows(8).any(|w| w == b"personal"),
+            mode == Protection::Plaintext
+        );
+        a.cancel_direct_file(id).unwrap();
+    }
+    task.abort();
+    let _ = task.await;
 }

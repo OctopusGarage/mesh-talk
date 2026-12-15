@@ -4,6 +4,9 @@ use std::io::{Read, Write};
 use tempfile::NamedTempFile;
 use tokio::sync::mpsc;
 
+// Fixed wire size, independent of local disk buffering and future SDK limits.
+const FRAME: usize = 32 * 1024;
+const _: () = assert!(FRAME <= crate::transport::MAX_PLAINTEXT);
 const BLOCK: usize = 512 * 1024;
 fn finish(hash: Option<Context>) -> Vec<u8> {
     hash.map_or_else(|| b"complete".to_vec(), |h| h.finish().as_ref().to_vec())
@@ -42,7 +45,7 @@ impl Node {
         // Only the buffered reader can hash the exact bytes it hands to TCP.
         // Never retry a failed native write: a prefix may already be on the wire.
         #[cfg(any(target_os = "linux", target_os = "macos"))]
-        if !view.checksum {
+        if view.protection == Protection::Plaintext && !view.checksum {
             while remaining != 0 {
                 let len = remaining.min(BLOCK as u64);
                 self.check_direct(c, &view.account)?;
@@ -84,7 +87,25 @@ impl Node {
         while let Some(mut block) = timeout(IDLE, rx.recv()).await? {
             auth(&mut || Ok(()))?;
             self.check_direct(c, &view.account)?;
-            timeout(IDLE, c.direct_file_block(&mut block, true)).await??;
+            match view.protection {
+                Protection::Encrypted => {
+                    for frame in block.chunks(FRAME) {
+                        // Authorize after the privacy gate wait, before consuming a nonce.
+                        timeout(
+                            IDLE,
+                            c.send_if(frame, |commit| {
+                                auth(&mut || commit().map_err(io::Error::other))?;
+                                Ok(())
+                            }),
+                        )
+                        .await?
+                        .map_err(io::Error::other)?;
+                    }
+                }
+                Protection::Plaintext => {
+                    timeout(IDLE, c.direct_file_block(&mut block, true)).await??
+                }
+            }
             remaining -= block.len() as u64;
             self.report_block(view, remaining, &mut last);
         }
@@ -114,7 +135,9 @@ impl Node {
             .into_inner()?;
         auth(&mut || Ok(()))?;
         self.check_direct(c, &view.account)?;
-        c.send(ACCEPT).await.map_err(io::Error::other)?;
+        c.send(view.protection.acceptance())
+            .await
+            .map_err(io::Error::other)?;
         self.direct_files
             .update(view.id, "transferring", Some(0), false);
         let (tx, mut rx) = mpsc::channel::<Vec<u8>>(2);
@@ -139,7 +162,20 @@ impl Node {
         let mut last = Instant::now();
         while remaining != 0 {
             let mut block = vec![0; remaining.min(BLOCK as u64) as usize];
-            timeout(IDLE, c.direct_file_block(&mut block, false)).await??;
+            match view.protection {
+                Protection::Encrypted => {
+                    for part in block.chunks_mut(FRAME) {
+                        let frame = timeout(IDLE, c.recv()).await?.map_err(io::Error::other)?;
+                        if frame.len() != part.len() {
+                            return Err(invalid());
+                        }
+                        part.copy_from_slice(&frame);
+                    }
+                }
+                Protection::Plaintext => {
+                    timeout(IDLE, c.direct_file_block(&mut block, false)).await??
+                }
+            }
             auth(&mut || Ok(()))?;
             self.check_direct(c, &view.account)?;
             remaining -= block.len() as u64;

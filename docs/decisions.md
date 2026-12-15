@@ -890,17 +890,21 @@ Google Drive and standard exports retain their existing budgets and formats. See
 
 ## Direct transfer in a private conversation
 
-Use a [single-device live session](attachment-transfer.md#live-direct-transfer)
-when the sender selects Direct transfer. Keep encrypted attachments as the
-default. Direct transfer uses plaintext with optional streaming SHA-256, off
-by default per offer. Its completion evidence is a save receipt from that
-device. It has no recoverable message or custody obligation.
+Keep ordinary attachments and [single-device live sessions](attachment-transfer.md#live-direct-transfer)
+separate. Both support encrypted and plaintext bodies. Ordinary personal
+attachments always stay encrypted. A live send to another certified device
+or a private peer requires explicit acceptance and a save receipt. It has
+no recoverable message or custody obligation. Use authenticated Noise frames
+by default, require explicit plaintext selection and never downgrade.
+Whole-file SHA-256 is optional independently of frame authentication.
+A routed LAN or VPN can supply the direct device connection. A post office
+cannot relay it. The app does not assert how the VPN carries packets.
 
-Use bounded `sendfile` on macOS and Linux when verification is off. Keep
+Use bounded `sendfile` on macOS and Linux for plaintext without SHA-256. Keep
 Windows live sends buffered because `TransmitFile` consistently increased
 elapsed time in paired Windows 11 to macOS LAN tests. Retain buffered
 reception and hash the exact outgoing bytes in the reader when verification
-is enabled. The wire format is unchanged.
+is enabled. Legacy plaintext framing is unchanged.
 
 ## Chunk-addressed file transfer protocol (v2)
 

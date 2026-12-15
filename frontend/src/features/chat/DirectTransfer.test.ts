@@ -45,34 +45,41 @@ it("defaults to no checksum per send and binds one chosen device", async () => {
     { id: "second", name: "Desktop" },
   ]);
   open.mockResolvedValue("/source");
-  for (const enabled of [true, false]) {
-    await send(String(enabled));
-    const pick = document.querySelector<HTMLButtonElement>(
-      '[role="dialog"] button:not([aria-label])',
-    )!;
-    const checkbox = document.querySelector<HTMLInputElement>(
-      "input[type=checkbox]",
-    )!;
-    expect(checkbox.checked).toBe(false);
-    expect(pick.disabled).toBe(true);
-    await act(async () =>
-      document
-        .querySelectorAll<HTMLInputElement>("input[type=radio]")[1]
-        .click(),
-    );
-    if (enabled) await act(async () => checkbox.click());
-    await act(async () => pick.click());
-    expect(invoke).toHaveBeenLastCalledWith("owner_direct_file", {
-      owner: "me",
-      action: {
-        kind: "send",
-        device: "second",
-        account: "peer",
-        path: "/source",
-        checksum: enabled,
-      },
-    });
-  }
+  for (const encrypted of [false, true])
+    for (const enabled of [true, false]) {
+      await send(String(encrypted) + String(enabled));
+      const pick = document.querySelector<HTMLButtonElement>(
+        '[role="dialog"] button:not([aria-label])',
+      )!;
+      const [protect, checkbox] = document.querySelectorAll<HTMLInputElement>(
+        "input[type=checkbox]",
+      )!;
+      expect(protect.checked).toBe(true);
+      if (!encrypted) await act(async () => protect.click());
+      expect(!!document.querySelector('[role="dialog"] [role="alert"]')).toBe(
+        !encrypted,
+      );
+      expect(checkbox.checked).toBe(false);
+      expect(pick.disabled).toBe(true);
+      await act(async () =>
+        document
+          .querySelectorAll<HTMLInputElement>("input[type=radio]")[1]
+          .click(),
+      );
+      if (enabled) await act(async () => checkbox.click());
+      await act(async () => pick.click());
+      expect(invoke).toHaveBeenLastCalledWith("owner_direct_file", {
+        owner: "me",
+        action: {
+          kind: "send",
+          device: "second",
+          account: "peer",
+          path: "/source",
+          protection: encrypted ? "encrypted" : "plaintext",
+          checksum: enabled,
+        },
+      });
+    }
 });
 it("does not send after a file picker outlives its conversation", async () => {
   invoke.mockResolvedValue([{ id: "single", name: "Laptop" }]);

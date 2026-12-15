@@ -863,3 +863,32 @@ it("offers direct transfer only for eligible private files and resets on dismiss
     await press("attachments");
   }
 });
+
+it("offers direct transfer to another linked device without ordinary plaintext", async () => {
+  directList.mockResolvedValue([{ id: "other", name: "My PC" }]);
+  await act(async () =>
+    root.render(
+      createElement(Composer, {
+        onSend: send,
+        placeholder: "Message",
+        mentionNames: [],
+        onAttach: vi.fn(),
+        allowPlainTransfer: false,
+        directRecipient: {
+          owner: "me",
+          account: "my-account",
+          name: "My devices",
+        },
+      }),
+    ),
+  );
+  const control = (id: string) =>
+    document.querySelector<HTMLInputElement>(`[data-testid="composer-${id}"]`);
+  for (const id of ["more-tools", "attachments"])
+    await act(async () => control(id)!.click());
+  expect(control("mode-encrypted")?.checked).toBe(true);
+  expect(control("mode-plain")).toBeNull();
+  expect(control("mode-direct")?.disabled).toBe(false);
+  await act(async () => control("mode-direct")!.click());
+  expect(control("mode-direct")?.checked).toBe(true);
+});

@@ -2,7 +2,7 @@
 //! supplies a destination only after the local user selects it.
 use super::NodeState;
 use crate::{commands::CommandError, runtime_admission::RuntimeAdmission, state::AppState};
-use mesh_talk_core::node::direct_file::Authority;
+use mesh_talk_core::node::direct_file::{Authority, Protection};
 use std::{io, path::PathBuf, sync::Arc};
 
 #[derive(serde::Deserialize)]
@@ -16,6 +16,8 @@ pub enum DirectAction {
         account: String,
         device: String,
         path: PathBuf,
+        #[serde(default)]
+        protection: Protection,
         #[serde(default)]
         checksum: bool,
     },
@@ -57,11 +59,12 @@ pub async fn owner_direct_file(
         account,
         device,
         path,
+        protection,
         checksum,
     } = action
     {
         handle
-            .start_direct_file(account, device, path, checksum, auth)
+            .start_direct_file(account, device, path, protection, checksum, auth)
             .await
             .map_err(|_| unavailable())?;
         return Ok(serde_json::Value::Null);
@@ -95,6 +98,25 @@ pub async fn owner_direct_file(
 mod tests {
     use super::DirectAction;
     #[test]
+    fn direct_send_accepts_only_known_protection_values() {
+        for (value, expected) in [
+            ("encrypted", Some(super::Protection::Encrypted)),
+            ("plaintext", Some(super::Protection::Plaintext)),
+            ("automatic", None),
+        ] {
+            let action = serde_json::json!({"kind":"send","account":"peer","device":"one","path":"file","protection":value});
+            let parsed = serde_json::from_value::<DirectAction>(action);
+            match (parsed, expected) {
+                (Ok(DirectAction::Send { protection, .. }), Some(mode)) => {
+                    assert_eq!(protection, mode)
+                }
+                (Err(_), None) => {}
+                _ => panic!("unexpected protection selection for {value}"),
+            }
+        }
+    }
+
+    #[test]
     fn direct_send_requires_explicit_checksum_opt_in() {
         for selected in [None, Some(false), Some(true)] {
             let mut action =
@@ -102,10 +124,15 @@ mod tests {
             if let Some(value) = selected {
                 action["checksum"] = value.into();
             }
-            let DirectAction::Send { checksum, .. } = serde_json::from_value(action).unwrap()
+            let DirectAction::Send {
+                protection,
+                checksum,
+                ..
+            } = serde_json::from_value(action).unwrap()
             else {
                 panic!()
             };
+            assert_eq!(protection, super::Protection::Encrypted);
             assert_eq!(checksum, selected.unwrap_or(false));
         }
     }

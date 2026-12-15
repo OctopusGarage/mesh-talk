@@ -10,8 +10,10 @@ own regression budgets and measurement requirements.
 
 ## Live direct transfer
 
-A private conversation can offer one ordinary file to one directly discovered
-device. The desktop selects a fresh route for its certified account and opens a
+Private chats and Message Yourself can offer one file to one directly
+discovered device. A same-account target must be another certified device.
+Manual live offers are independent of background history and attachment sync.
+The desktop selects a fresh route for its certified account and opens a
 dedicated Noise session pinned to that device. Both endpoints enforce personal
 privacy and account admission. A supporting receiver must approve a destination
 before the first byte. An unsupported or unreachable peer ends this attempt.
@@ -25,19 +27,24 @@ have fresh direct discovery for that device and account after admission waits.
 A network change during setup invalidates the attempt. The authenticated
 connection and receiver approval establish actual availability.
 
-The authenticated v1 offer binds the name, size and checksum choice. Only the
-exact body length travels in plaintext. The final authenticated frame carries
-either a completion marker or SHA-256 of the streamed bytes, as requested.
-Verification defaults off for every send. Neither mode conceals the payload.
+The authenticated v1 offer binds the name, size and flags. Bit 0 requests
+an additional SHA-256 of the streamed bytes. Bit 1 selects Noise encryption
+for the body. Reject all other bits. Legacy plaintext offers (0 and 1) keep
+the original `accept` reply and exact-length raw TCP body. Encrypted offers
+(2 and 3) require `accept-noise` and exactly 32 KiB per authenticated frame
+except for a shorter final frame. A zero-byte file has no body frames.
+Old receivers reject the new flags. Never retry as plaintext.
+The final authenticated frame carries a completion marker or the requested
+digest. Encryption defaults on and SHA-256 off for each selection. Only the
+plaintext body can be read by observers on the network path.
 The sender checks the open source length and modification time again. These
 checks cannot guarantee a snapshot when another process edits the source.
 
-With SHA-256 off, Linux and macOS send the open file with `sendfile`.
-Each 512 KiB range rechecks admission
-after the policy wait. A failed native write retires the connection because
-the peer may have received a prefix. Windows, other platforms and sends with SHA-256
-use a two-block reader queue. The receiver always uses a two-block writer
-queue. Both queues use 512 KiB blocks. File workers hold runtime work permits
+For plaintext without SHA-256, Linux and macOS send the open file with
+`sendfile`. Each 512 KiB range rechecks admission after the policy wait.
+A failed native write retires the connection because the peer may have
+received a prefix. All other sends use a two-block reader queue. The receiver
+always uses a two-block writer queue. Both queues use 512 KiB blocks. File workers hold runtime work permits
 and cannot publish. The receiving device owns the temporary file
 beside the chosen destination. Only a successful final frame, current session,
 lock revision and policy can publish without overwriting. The sender needs the

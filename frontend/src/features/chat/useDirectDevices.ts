@@ -14,6 +14,7 @@ type Action =
       account: string;
       device: string;
       path: string;
+      protection: "encrypted" | "plaintext";
       checksum: boolean;
     }
   | { kind: "answer"; id: string; path: string | null }

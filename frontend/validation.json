@@ -13,11 +13,11 @@
         "src/features/chat/ComposerAdmission.test.ts"
       ],
       "capability": {
-        "summary": "Transfer one plaintext file to one online private device with optional integrity verification.",
+        "summary": "Send one live file to a private peer or certified sibling with explicit payload protection.",
         "guide": "docs/attachment-transfer.md#live-direct-transfer",
         "invariants": [
           {
-            "name": "Disable direct transfer without a current device and recheck the selected device before sending. SHA-256 starts off per offer. An authenticated save receipt completes the send.",
+            "name": "Disable direct transfer without a current device and recheck the selected device before sending. Encryption defaults on without downgrade. Optional SHA-256 defaults off. An authenticated save receipt completes the send.",
             "reference": "docs/attachment-transfer.md#live-direct-transfer"
           }
         ]

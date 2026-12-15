@@ -27,6 +27,7 @@ interface Transfer {
   incoming: boolean;
   size: number;
   done: number;
+  protection: "encrypted" | "plaintext";
   checksum: boolean;
   phase:
     | "offer"
@@ -58,6 +59,7 @@ export function DirectSend({
   const unavailable =
     !!devices &&
     (!devices.length || (!!chosen && !devices.some((d) => d.id === chosen)));
+  const [encrypted, encrypt] = useState(true);
   const [checksum, verify] = useState(false);
   const [error, fail] = useState(false);
   const [busy, working] = useState(false);
@@ -91,6 +93,7 @@ export function DirectSend({
         account,
         device,
         path,
+        protection: encrypted ? "encrypted" : "plaintext",
         checksum,
       });
       if (mounted.current) close();
@@ -165,6 +168,21 @@ export function DirectSend({
             <label className="flex cursor-pointer items-center gap-3 text-sm">
               <input
                 type="checkbox"
+                className="accent-signal"
+                disabled={busy}
+                checked={encrypted}
+                onChange={(e) => encrypt(e.currentTarget.checked)}
+              />
+              {t("files.encryptedMode")}
+            </label>
+            {!encrypted && (
+              <p role="alert" className="text-xs text-destructive">
+                {t("direct.plainWarning")}
+              </p>
+            )}
+            <label className="flex cursor-pointer items-center gap-3 text-sm">
+              <input
+                type="checkbox"
                 disabled={busy}
                 className="accent-signal"
                 checked={checksum}
@@ -172,7 +190,7 @@ export function DirectSend({
               />
               {t("direct.check")}
             </label>
-            {!checksum && (
+            {!encrypted && !checksum && (
               <p className="text-xs text-muted-foreground">
                 {t("direct.unchecked")}
               </p>
@@ -297,11 +315,22 @@ export function DirectTransfers({ owner }: { owner: string }) {
               className="truncate text-xs text-muted-foreground"
               title={row.account}
             >
-              <bdi>{row.peer}</bdi> · {row.device.slice(0, 10)} ·{" "}
-              {row.checksum ? "SHA-256" : t("direct.noHash")}
+              <bdi>{row.peer}</bdi> · {row.device.slice(0, 10)}
+            </p>
+            <p className="text-xs">
+              {t(
+                row.protection === "encrypted"
+                  ? "files.encryptedMode"
+                  : "files.plaintextMode",
+              )}{" "}
+              · {row.checksum ? "SHA-256" : t("direct.noHash")}
             </p>
             <p className="text-xs" role="status">
-              {error === row.id ? t("direct.failed") : t(`direct.${row.phase}`)}
+              {error === row.id
+                ? t("direct.failed")
+                : row.phase === "offer" && row.protection === "encrypted"
+                  ? t("direct.encryptedOffer")
+                  : t(`direct.${row.phase}`)}
             </p>
             {row.phase === "transferring" && (
               <div className="flex items-center gap-2 text-xs">

@@ -1436,12 +1436,12 @@ function AttachmentChoices({
   const group = useId();
   return (
     <>
-      {allowPlain && (
+      {(allowPlain || direct) && (
         <fieldset className="mb-1 border-b pb-1">
           <legend className="px-3 pt-2 pb-1 text-xs font-medium text-muted-foreground">
             {t("composer.transferMode")}
           </legend>
-          {[false, true].map((isPlain) => {
+          {(allowPlain ? [false, true] : [false]).map((isPlain) => {
             const Icon = isPlain ? LockOpen : Lock;
             const selected = !live && (mode === "plain") === isPlain;
             return (

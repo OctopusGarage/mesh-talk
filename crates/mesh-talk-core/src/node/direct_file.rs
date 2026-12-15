@@ -17,6 +17,36 @@ mod tests;
 
 pub(super) const PREFIX: &[u8] = b"mesh-talk-live-file-v1\0";
 const ACCEPT: &[u8] = b"accept";
+const ACCEPT_ENCRYPTED: &[u8] = b"accept-noise";
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Protection {
+    #[default]
+    Encrypted,
+    Plaintext,
+}
+
+impl Protection {
+    fn acceptance(self) -> &'static [u8] {
+        match self {
+            Self::Encrypted => ACCEPT_ENCRYPTED,
+            Self::Plaintext => ACCEPT,
+        }
+    }
+
+    // Old receivers only understand 0 and 1 and reject all other offers.
+    fn flags(self, checksum: bool) -> u8 {
+        u8::from(checksum) | if self == Self::Encrypted { 2 } else { 0 }
+    }
+
+    fn parse(flags: u8) -> Option<(Self, bool)> {
+        match flags {
+            0 | 1 => Some((Self::Plaintext, flags == 1)),
+            2 | 3 => Some((Self::Encrypted, flags == 3)),
+            _ => None,
+        }
+    }
+}
 const SAVED: &[u8] = b"saved";
 const IDLE: Duration = Duration::from_secs(30);
 const DECISION: Duration = Duration::from_secs(120);
@@ -44,6 +74,7 @@ pub struct Transfer {
     pub incoming: bool,
     pub name: String,
     pub size: u64,
+    pub protection: Protection,
     pub checksum: bool,
     pub done: u64,
     pub phase: &'static str,
@@ -181,15 +212,21 @@ impl Node {
                         .is_some_and(|d| d > Instant::now())
             })
     }
+    fn direct_identity_allowed(
+        &self,
+        public: &crate::identity::device::PublicIdentity,
+        account: &str,
+    ) -> bool {
+        *public != self.identity.public()
+            && (account != self.account_id() || self.certified_sibling(public))
+    }
     pub fn direct_file_devices(&self, account: &str) -> Vec<Device> {
-        if account == self.account_id() {
-            return vec![];
-        }
         let peers = self.roster.lock().unwrap().peers();
         peers
             .into_iter()
             .filter(|p| {
                 eligible(p, account)
+                    && self.direct_identity_allowed(&p.public, account)
                     && self.known_account_allowed(&p.public)
                     && self.personal_peer_allowed(&p.public, None)
             })
@@ -257,6 +294,7 @@ impl Node {
         account: String,
         device: String,
         path: PathBuf,
+        protection: Protection,
         checksum: bool,
         auth: Authority,
     ) -> io::Result<Uuid> {
@@ -269,7 +307,7 @@ impl Node {
             .get(&device)
             .cloned()
             .ok_or_else(invalid)?;
-        if account == self.account_id()
+        if !self.direct_identity_allowed(&peer.public, &account)
             || !eligible(&peer, &account)
             || !self.known_account_allowed(&peer.public)
             || !self.personal_peer_allowed(&peer.public, None)
@@ -306,6 +344,7 @@ impl Node {
             incoming: false,
             name,
             size,
+            protection,
             checksum,
             done: 0,
             phase: "connecting",
@@ -339,7 +378,7 @@ impl Node {
                 }
                 let offer = [
                     PREFIX,
-                    &[checksum as u8],
+                    &[protection.flags(checksum)],
                     &size.to_be_bytes(),
                     view.name.as_bytes(),
                 ]
@@ -355,7 +394,7 @@ impl Node {
                 if *node.network_changes.borrow() != network {
                     return Ok("offline");
                 }
-                if response != ACCEPT {
+                if response != protection.acceptance() {
                     return Err(invalid());
                 }
                 let digest = node
@@ -384,7 +423,8 @@ impl Node {
         let proof = c.peer_announcement();
         if self.runtime_work.is_closed()
             || !c.io_admitted()
-            || account == self.account_id()
+            || !self.direct_identity_allowed(c.peer_identity(), account)
+            || proof.is_some_and(|p| p.post_office)
             || proof.and_then(|p| p.account_id()).as_deref() != Some(account)
             || !self.account_allowed(c.peer_identity(), proof)
             || !self.personal_peer_allowed(c.peer_identity(), proof)
@@ -401,10 +441,12 @@ impl Node {
         let Some(account) = proof.account_id() else {
             return;
         };
-        if self.check_direct(&channel, &account).is_err() || request.len() < 10 || request[0] > 1 {
+        if self.check_direct(&channel, &account).is_err() || request.len() < 10 {
             return;
         }
-        let checksum = request[0] == 1;
+        let Some((protection, checksum)) = Protection::parse(request[0]) else {
+            return;
+        };
         let size = u64::from_be_bytes(request[1..9].try_into().unwrap());
         let Ok(name) = std::str::from_utf8(&request[9..]) else {
             return;
@@ -421,6 +463,7 @@ impl Node {
             incoming: true,
             name: name.to_owned(),
             size,
+            protection,
             checksum,
             done: 0,
             phase: "offer",

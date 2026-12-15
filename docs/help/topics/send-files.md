@@ -55,15 +55,18 @@ its most recent signed receipt.
 
 ## Send directly to one device
 
-In a private chat, choose the paperclip, **Direct transfer**, then **Attach a file**.
+In a private chat or **Message Yourself**, choose the paperclip, **Direct transfer**, then **Attach a file**.
 Choose the receiving device and optionally turn on **Verify file integrity with
 SHA-256**. The checkbox starts off each time. Choose one file to send. The
 recipient has two minutes to select **Save as** and choose a new filename.
 Both devices need a compatible version and a direct connection.
 
-Anyone along the network path can read this file. With verification off,
-changes to the contents may go undetected. Use encrypted attachments for
-sensitive files. The transfer panel lasts for the current session. Direct
+Encryption starts on for each send. If the other device does not support
+encrypted direct transfers, update it or send an ordinary encrypted attachment.
+Turning off encryption lets anyone on the network path read the file. Without
+SHA-256, changes to plaintext may go undetected. A direct connection can use
+a routed LAN or VPN. Sending to yourself requires another linked device and
+approval there. Ordinary files sent to yourself stay encrypted. The transfer panel lasts for the current session. Direct
 transfers cannot be retrieved from chat history, resumed, forwarded by a post
 office or downloaded on other devices. If interrupted, send the file again.
 

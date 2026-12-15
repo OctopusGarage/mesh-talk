@@ -1268,7 +1268,7 @@ export function ConversationView() {
           onAttach={attachments.attachFile}
           allowPlainTransfer={!isPersonal}
           directRecipient={
-            owner && active.kind === "account" && !isPersonal
+            owner && active.kind === "account"
               ? { owner, account: active.id, name: headerName }
               : undefined
           }
