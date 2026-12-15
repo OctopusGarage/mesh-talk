@@ -78,7 +78,7 @@ test("composer reveals secondary actions on demand", async ({ page }) => {
       const rows = page.locator("label").filter({ has: standard.or(direct) });
       await expect(standard).toBeChecked();
       await expect(encrypted).toBeChecked();
-      await encrypted.click();
+      await page.getByTestId("composer-mode-plain").click();
       await expect(encrypted).not.toBeChecked();
       await expect(page.getByRole("alert")).toContainText("Public data only");
       const expectFlatRows = async () => {
@@ -100,7 +100,8 @@ test("composer reveals secondary actions on demand", async ({ page }) => {
       const options = page.locator(
         '[data-composer-popover] input[type="checkbox"]',
       );
-      await expect(options.first()).toBeChecked();
+      await expect(encrypted).toBeChecked();
+      await expect(options).toBeHidden();
       await expect(options.last()).not.toBeChecked();
       await page.keyboard.press("ArrowUp");
       await expect(standard).toBeChecked();

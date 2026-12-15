@@ -1,3 +1,4 @@
+import { DeviceName } from "./DeviceName";
 import { useEffect, useState } from "react";
 import { ChevronDown, Monitor } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -134,6 +135,14 @@ function AccountDevices({
             <div className="select-text break-all font-mono text-xs text-muted-foreground">
               {deviceId}
             </div>
+            <DeviceName
+              device={deviceId}
+              compact
+              owner={owner}
+              saved={(label) =>
+                setHostnames((prev) => ({ ...prev, [deviceId]: label }))
+              }
+            />
             <OwnSafetyNumber deviceId={deviceId} />
           </li>
           {siblings.map((device) => {

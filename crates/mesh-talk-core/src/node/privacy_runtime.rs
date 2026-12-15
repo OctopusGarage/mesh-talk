@@ -541,7 +541,7 @@ impl Node {
         })
     }
 
-    fn local_contact_grant_current(&self, account: &str) -> bool {
+    pub(super) fn local_contact_grant_current(&self, account: &str) -> bool {
         let announcements = self
             .roster
             .lock()

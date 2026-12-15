@@ -1,3 +1,4 @@
+import { PersonalDownload } from "./PersonalTransfer";
 import { visibleRelayNotice } from "./attachmentCustody";
 import { MessageStickerActions } from "./PersonalStickerActions";
 import { decodeCodeBlock } from "@/lib/codeBlock";
@@ -385,6 +386,14 @@ function FileBubble({
     savedPath && !file.media ? undefined : file.fileConv || undefined,
   );
   const available = !!savedPath || !!status?.ready;
+  const personalDownload =
+    isPersonal &&
+    !original &&
+    !readOnly &&
+    !metadataPending &&
+    !available &&
+    !failed &&
+    !!file.fileConv;
   const transferMode = file.transferMode ?? status?.transfer_mode;
   const detailsId = useId();
 
@@ -610,50 +619,59 @@ function FileBubble({
             </div>
           )}
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            if (original) original();
-            else if (savedPath) void reveal();
-            else if (automatic) retryAutomaticDownload(file.fileConv);
-            else void saveAs();
-          }}
-          disabled={
-            metadataPending ||
-            !file.fileConv ||
-            (!original &&
-              !savedPath &&
-              (!available || saving || (automatic && !autoFailure)))
-          }
-          title={
-            !original && savedPath
-              ? t("files.savedTo", { path: savedPath })
-              : actionLabel
-          }
-          aria-label={
-            original || savedPath
-              ? actionLabel
-              : automatic
-                ? t(autoFailure ? "contactVisibility.retry" : "common.loading")
-                : t("common.save")
-          }
-          data-download-error={autoFailure || undefined}
-          className={cn(
-            "rounded-md p-1 transition-colors disabled:cursor-not-allowed disabled:opacity-40",
-            mine
-              ? "text-foreground/80 hover:bg-foreground/10"
-              : "text-muted-foreground hover:bg-accent hover:text-foreground",
-          )}
-        >
-          {original || savedPath ? (
-            <FolderOpen className="h-4 w-4" />
-          ) : mine && available ? (
-            <Save className="h-4 w-4" />
-          ) : (
-            <Download className="h-4 w-4" />
-          )}
-        </button>
+        {!personalDownload && (
+          <button
+            type="button"
+            onClick={() => {
+              if (original) original();
+              else if (savedPath) void reveal();
+              else if (automatic) retryAutomaticDownload(file.fileConv);
+              else void saveAs();
+            }}
+            disabled={
+              metadataPending ||
+              !file.fileConv ||
+              (!original &&
+                !savedPath &&
+                (!available || saving || (automatic && !autoFailure)))
+            }
+            title={
+              !original && savedPath
+                ? t("files.savedTo", { path: savedPath })
+                : actionLabel
+            }
+            aria-label={
+              original || savedPath
+                ? actionLabel
+                : automatic
+                  ? t(
+                      autoFailure
+                        ? "contactVisibility.retry"
+                        : "common.loading",
+                    )
+                  : t("common.save")
+            }
+            data-download-error={autoFailure || undefined}
+            className={cn(
+              "rounded-md p-1 transition-colors disabled:cursor-not-allowed disabled:opacity-40",
+              mine
+                ? "text-foreground/80 hover:bg-foreground/10"
+                : "text-muted-foreground hover:bg-accent hover:text-foreground",
+            )}
+          >
+            {original || savedPath ? (
+              <FolderOpen className="h-4 w-4" />
+            ) : mine && available ? (
+              <Save className="h-4 w-4" />
+            ) : (
+              <Download className="h-4 w-4" />
+            )}
+          </button>
+        )}
       </div>
+      {personalDownload && (
+        <PersonalDownload key={file.fileConv} file={file.fileConv} />
+      )}
       <div className="relative">
         <div
           className={cn(

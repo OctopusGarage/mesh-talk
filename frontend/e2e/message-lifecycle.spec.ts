@@ -1,4 +1,4 @@
-import { waitForChatShell } from "./helpers/session";
+import { waitForChatShell, revealComposerAttachments } from "./helpers/session";
 import { selectSettingsCategory } from "./helpers/settings";
 import { openSidebarMenuAction } from "./helpers/sidebar-actions";
 import { test, expect } from "./tauri-mock";
@@ -119,3 +119,46 @@ test("retention setting persists", async ({ page }) => {
     .click();
   await expect(sel).toHaveValue("30");
 });
+
+for (const [recipient, plain] of [
+  ["acc_bob_bbbb2222", false],
+  ["acc_bob_bbbb2222", true],
+  ["chan_team_dddd4444", true],
+  ["acc_self_aaaa1111", false],
+] as const) {
+  test(`recall a new attachment for ${recipient}, plaintext=${plain}`, async ({
+    page,
+  }) => {
+    await enterBobDm(page);
+    if (recipient !== BOB.account)
+      await page.getByTestId(`conversation-row-${recipient}`).click();
+    await page.evaluate(() => {
+      const bridge = (
+        window as unknown as {
+          __TAURI_INTERNALS__: {
+            invoke: (
+              cmd: string,
+              args: Record<string, unknown>,
+            ) => Promise<unknown>;
+          };
+        }
+      ).__TAURI_INTERNALS__;
+      const invoke = bridge.invoke;
+      bridge.invoke = (cmd, args) =>
+        cmd === "plugin:dialog|open"
+          ? Promise.resolve("/tmp/recall-test.bin")
+          : invoke(cmd, args);
+    });
+    await revealComposerAttachments(page);
+    if (plain) await page.getByTestId("composer-mode-plain").click();
+    await page.getByTestId("composer-attach").click();
+    const file = page
+      .getByRole("log")
+      .getByText("recall-test.bin", { exact: true });
+    await expect(file).toBeVisible();
+    await file.click({ button: "right" });
+    await page.getByTestId("msg-recall").click({ timeout: 4000 });
+    await expect(file).toHaveCount(0);
+    await expect(page.getByTestId("message-recalled")).toBeVisible();
+  });
+}

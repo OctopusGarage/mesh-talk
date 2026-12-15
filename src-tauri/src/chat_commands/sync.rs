@@ -18,6 +18,53 @@ pub async fn get_account_login_sync_status(
         .await
 }
 
+#[derive(serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum DeviceSetting {
+    Label,
+    Rename {
+        value: mesh_talk_core::node::DeviceLabel,
+    },
+    DownloadLimit,
+    SetDownloadLimit {
+        mib: Option<u32>,
+    },
+}
+
+#[tauri::command]
+pub async fn owner_device_setting(
+    owner: String,
+    device: String,
+    action: DeviceSetting,
+    app: tauri::State<'_, AppState>,
+    state: tauri::State<'_, NodeState>,
+) -> Result<serde_json::Value, CommandError> {
+    RuntimeAdmission::capture(&app, &state, &owner)?
+        .blocking_at_commit(move |runtime, guard, revision| {
+            guard.checked_at_lock_revision(runtime, revision, || {
+                let node = runtime.handle();
+                if node.user_id() != device {
+                    return Err(CommandError::Authorization("Device changed".into()));
+                }
+                Ok(match action {
+                    DeviceSetting::Label => serde_json::json!(node.device_label()),
+                    DeviceSetting::Rename { value } => {
+                        serde_json::json!(node.set_device_label(value).map_err(CommandError::from)?)
+                    }
+                    DeviceSetting::DownloadLimit => {
+                        serde_json::json!(node.personal_download_limit())
+                    }
+                    DeviceSetting::SetDownloadLimit { mib } => {
+                        node.set_personal_download_limit(mib)
+                            .map_err(CommandError::from)?;
+                        serde_json::json!(mib)
+                    }
+                })
+            })
+        })
+        .await
+}
+
 /// Return the local account's synchronization category policy.
 #[tauri::command]
 pub async fn get_device_sync_policy(
@@ -288,15 +335,37 @@ mod tests {
             .unwrap()
             .account_id()
             .to_owned();
-        state
-            .0
-            .read()
-            .await
-            .as_ref()
+        let device = state.0.read().await.as_ref().unwrap().handle().user_id();
+        let setting = |device, action| {
+            owner_device_setting(
+                "sync-test".into(),
+                device,
+                action,
+                app.state::<AppState>(),
+                state.clone(),
+            )
+        };
+        let rename = || {
+            serde_json::from_value(serde_json::json!({
+                "kind":"rename","value":{"label":"Private-Desktop","shareLabel":false}
+            }))
             .unwrap()
-            .handle()
-            .set_device_hostname(Some("Private-Desktop"))
-            .unwrap();
+        };
+        assert!(matches!(
+            setting("old-device".into(), rename()).await,
+            Err(CommandError::Authorization(_))
+        ));
+        setting(device.clone(), rename()).await.unwrap();
+        setting(
+            device.clone(),
+            DeviceSetting::SetDownloadLimit { mib: Some(10) },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            setting(device, DeviceSetting::Label).await.unwrap(),
+            serde_json::json!({"label":"Private-Desktop","shareLabel":false})
+        );
         assert!(matches!(
             get_device_hostnames(
                 app.state::<AppState>(),

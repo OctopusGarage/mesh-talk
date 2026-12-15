@@ -3,6 +3,15 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Keep device names independent of attachment settings
+
+The current account installation owns its [device name](help/topics/link-devices.md#name-this-device).
+The profile and device list share one editor. The name is private to linked
+devices unless the user explicitly shares it with authorized contacts. Keep
+the existing encrypted record layout, but merge field-specific updates under
+the local policy lock. Only changes to download policy invalidate pending
+attachment work. Renaming a device must leave the account nickname intact.
+
 ## Preserve verified chat state across one missed identity observation
 
 Use [desktop identity recovery](scheduled-work.md#desktop-identity-recovery)
@@ -962,6 +971,14 @@ account documents and preferences. The destination creates a new device.
 Google Drive and standard exports retain their existing budgets and formats. See [Backup and recovery](backup-recovery.md).
 
 ## Direct transfer in a private conversation
+
+Message Yourself stores an encrypted attachment before any device selection.
+Each authorized linked device can later request that version from a certified
+source. Use the existing attachment policy and recall checks for both ordinary
+and direct retrieval. A direct pull must verify the retained manifest even for
+an explicitly selected plaintext stream. The immediate-send shortcut remains
+independent of card sync. Private live invitations can target one exact device
+or let the first consenting eligible device claim the single stream.
 
 Keep ordinary attachments and [single-device live sessions](attachment-transfer.md#live-direct-transfer)
 separate. Both support encrypted and plaintext bodies. Ordinary personal

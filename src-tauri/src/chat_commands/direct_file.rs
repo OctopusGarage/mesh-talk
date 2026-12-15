@@ -9,6 +9,19 @@ use std::{io, path::PathBuf, sync::Arc};
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum DirectAction {
     List,
+    Queue {
+        file: String,
+        wanted: Option<bool>,
+    },
+    Label {
+        file: Option<String>,
+        account: String,
+        device: String,
+    },
+    Download {
+        file: String,
+        protection: Option<Protection>,
+    },
     Devices {
         account: String,
     },
@@ -55,6 +68,49 @@ pub async fn owner_direct_file(
             .map_err(|_| denied())?
     });
     let unavailable = || CommandError::Validation("direct transfer unavailable".into());
+    match action {
+        DirectAction::Download { file, protection } => {
+            static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+            let _slot = SLOTS.try_acquire().map_err(|_| unavailable())?;
+            handle
+                .download_personal_file(super::parse_channel_id(&file)?, protection, auth)
+                .await
+                .map_err(|_| unavailable())?;
+            return Ok(serde_json::Value::Null);
+        }
+        DirectAction::Label {
+            account,
+            device,
+            file,
+        } => {
+            auth(&mut || Ok(())).map_err(|_| unavailable())?;
+            let label = handle
+                .direct_device_label(
+                    &account,
+                    &device,
+                    file.as_deref().map(super::parse_channel_id).transpose()?,
+                )
+                .await
+                .map_err(|_| unavailable())?;
+            auth(&mut || Ok(())).map_err(|_| unavailable())?;
+            return Ok(serde_json::Value::String(label));
+        }
+        DirectAction::Queue { file, wanted } => {
+            let id = super::parse_channel_id(&file)?;
+            return admission
+                .blocking_at_commit(move |runtime, guard, _| {
+                    guard.checked_at_lock_revision(runtime, revision, || {
+                        runtime
+                            .handle()
+                            .personal_download_request(id, wanted)
+                            .map(serde_json::Value::Bool)
+                            .map_err(|_| unavailable())
+                    })
+                })
+                .await;
+        }
+        _ => {}
+    }
     if let DirectAction::Send {
         account,
         device,
@@ -87,7 +143,10 @@ pub async fn owner_direct_file(
             DirectAction::Cancel { id } => {
                 handle.cancel_direct_file(id.parse().map_err(|_| unavailable())?)
             }
-            DirectAction::Send { .. } => unreachable!(),
+            DirectAction::Send { .. }
+            | DirectAction::Queue { .. }
+            | DirectAction::Download { .. }
+            | DirectAction::Label { .. } => unreachable!(),
         }
         .map_err(|_| unavailable())?;
         Ok(serde_json::Value::Null)

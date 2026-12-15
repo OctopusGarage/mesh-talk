@@ -61,26 +61,30 @@ it("defaults to no checksum per send and binds one chosen device", async () => {
       const pick = document.querySelector<HTMLButtonElement>(
         '[data-testid="direct-pick"]',
       )!;
-      const [protect, checkbox] = document.querySelectorAll<HTMLInputElement>(
+      const [protect, plain] =
+        host.querySelectorAll<HTMLInputElement>("input[type=radio]");
+      const checkbox = host.querySelector<HTMLInputElement>(
         "input[type=checkbox]",
       )!;
       expect(protect.checked).toBe(true);
-      if (!encrypted) await act(async () => protect.click());
+      if (!encrypted) await act(async () => plain.click());
       expect(!!document.querySelector('[role="alert"]')).toBe(!encrypted);
       expect(checkbox.checked).toBe(false);
-      expect(pick.disabled).toBe(true);
-      await act(async () =>
-        document
-          .querySelectorAll<HTMLInputElement>("input[type=radio]")[1]
-          .click(),
-      );
+      expect(pick.disabled).toBe(false);
+      const target = host.querySelector("select")!;
+      expect(target.value).toBe("*");
+      if (enabled)
+        await act(async () => {
+          target.value = "second";
+          target.dispatchEvent(new Event("change", { bubbles: true }));
+        });
       if (enabled) await act(async () => checkbox.click());
       await act(async () => pick.click());
       expect(invoke).toHaveBeenLastCalledWith("owner_direct_file", {
         owner: "me",
         action: {
           kind: "send",
-          device: "second",
+          device: enabled ? "second" : "*",
           account: "peer",
           path: "/source",
           protection: encrypted ? "encrypted" : "plaintext",
@@ -129,8 +133,8 @@ it("never sends to a different device when the selected route disappears in the 
   ).toBe(true);
   expect(document.querySelector('[role="alert"]')).not.toBeNull();
   await act(async () => host.querySelector("button")!.click());
-  expect(host.textContent).toContain("Other");
-  expect(host.querySelector("button")!.disabled).toBe(true);
+  expect(host.querySelector("select")).toBeNull();
+  expect(host.querySelector("button")!.disabled).toBe(false);
 });
 it("requires an explicit local destination and unsubscribes on logout", async () => {
   const stop = vi.fn();

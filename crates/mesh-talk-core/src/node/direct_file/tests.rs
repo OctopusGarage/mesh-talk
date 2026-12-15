@@ -410,3 +410,152 @@ async fn live_transfer_to_certified_sibling_only() {
     task.abort();
     let _ = task.await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn account_invitation_decline_does_not_veto_another_device() {
+    let dir = tempfile::tempdir().unwrap();
+    let alice = DeviceIdentity::generate();
+    let account = Account::generate();
+    let ap = Announce::new_with_account(&alice, &account, "Alice", 1234);
+    let family = Account::generate();
+    let mut receivers = Vec::new();
+    for name in ["Laptop", "Desktop"] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let identity = DeviceIdentity::generate();
+        let proof = Announce::new_with_account(
+            &identity,
+            &family,
+            name,
+            listener.local_addr().unwrap().port(),
+        );
+        let path = dir.path().join(name);
+        std::fs::create_dir(&path).unwrap();
+        let (node, _, _) = node_with_files(
+            &path,
+            identity,
+            Account::from_secret_bytes(family.secret_bytes()),
+            &ap,
+        );
+        node.configure_privacy(
+            &path,
+            "pw",
+            &proof,
+            Arc::new(DiscoveryVisibility::new(true)),
+        )
+        .unwrap();
+        let wake = Arc::new(Notify::new());
+        let w = wake.clone();
+        node.enable_direct_files(Arc::new(move || w.notify_one()));
+        let task = tokio::spawn(node.clone().run_accept_loop(listener));
+        receivers.push((node, proof, wake, task));
+    }
+    let (a, _, _) = node_with_files(dir.path(), alice, account, &receivers[0].1);
+    a.roster
+        .lock()
+        .unwrap()
+        .update(&receivers[1].1, "127.0.0.1".parse().unwrap(), &a.user_id());
+    a.configure_privacy(
+        dir.path(),
+        "pw",
+        &ap,
+        Arc::new(DiscoveryVisibility::new(true)),
+    )
+    .unwrap();
+    let wake = Arc::new(Notify::new());
+    let w = wake.clone();
+    a.enable_direct_files(Arc::new(move || w.notify_one()));
+    let source = dir.path().join("source");
+    let dest = dir.path().join("dest");
+    std::fs::write(&source, b"only once").unwrap();
+    a.start_direct_file(
+        receivers[0].0.account_id(),
+        "*".into(),
+        source.clone(),
+        Protection::Encrypted,
+        false,
+        allow(),
+    )
+    .await
+    .unwrap();
+    let [(b, _, bw, _), (c, _, cw, _)] = receivers.as_slice() else {
+        unreachable!()
+    };
+    let first = wait(b, bw, "offer").await;
+    let second = wait(c, cw, "offer").await;
+    b.answer_direct_file(first.id, None).unwrap();
+    wait(b, bw, "declined").await;
+    c.answer_direct_file(second.id, Some((dest.clone(), allow())))
+        .unwrap();
+    assert_eq!(wait(&a, &wake, "sent").await.device, c.user_id());
+    assert_eq!(std::fs::read(dest).unwrap(), b"only once");
+    let next = dir.path().join("next");
+    a.start_direct_file(
+        b.account_id(),
+        "*".into(),
+        source.clone(),
+        Protection::Encrypted,
+        false,
+        allow(),
+    )
+    .await
+    .unwrap();
+    let first = wait(b, bw, "offer").await;
+    wait(c, cw, "offer").await;
+    b.answer_direct_file(first.id, Some((next.clone(), allow())))
+        .unwrap();
+    wait(c, cw, "taken").await;
+    wait(b, bw, "saved").await;
+    timeout(Duration::from_secs(12), async {
+        loop {
+            let next = wake.notified();
+            if a.direct_file_transfers()
+                .iter()
+                .filter(|t| t.phase == "sent")
+                .count()
+                == 2
+            {
+                break;
+            }
+            next.await;
+        }
+    })
+    .await
+    .unwrap();
+    let id = a
+        .start_direct_file(
+            b.account_id(),
+            "*".into(),
+            source,
+            Protection::Encrypted,
+            false,
+            allow(),
+        )
+        .await
+        .unwrap();
+    let first = wait(b, bw, "offer").await;
+    let second = wait(c, cw, "offer").await;
+    let left = dir.path().join("left");
+    let right = dir.path().join("right");
+    b.answer_direct_file(first.id, Some((left.clone(), allow())))
+        .unwrap();
+    c.answer_direct_file(second.id, Some((right.clone(), allow())))
+        .unwrap();
+    timeout(Duration::from_secs(12), async {
+        loop {
+            let next = wake.notified();
+            if a.direct_file_transfers()
+                .iter()
+                .any(|t| t.id == id && t.phase == "sent")
+            {
+                break;
+            }
+            next.await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_ne!(left.exists(), right.exists());
+    for (_, _, _, task) in receivers {
+        task.abort();
+    }
+}

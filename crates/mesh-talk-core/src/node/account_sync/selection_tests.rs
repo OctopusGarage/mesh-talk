@@ -7356,3 +7356,124 @@ async fn attachment_refill_observes_other_source_bytes_and_settles_without_histo
     settled.expect("a current refill with no missing bytes must settle without new history");
     assert_eq!(history.load(Ordering::SeqCst), 1);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn personal_pull_verifies_both_transports_and_refuses_recalled_cards() {
+    use crate::node::direct_file::{Authority, Protection};
+    let (dir, source, receiver) = sibling_nodes();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let peer = reusable_sibling_peer(
+        dir.path(),
+        &receiver,
+        &source,
+        listener.local_addr().unwrap(),
+    );
+    receiver
+        .configure_privacy(
+            &dir.path().join("receiver"),
+            "pw",
+            &receiver.signed_announce("receiver", 3333),
+            Arc::new(crate::discovery::visibility::DiscoveryVisibility::new(true)),
+        )
+        .unwrap();
+    let server = tokio::spawn(source.clone().run_accept_loop(listener));
+    for n in [&source, &receiver] {
+        n.set_device_sync_category(SyncCategory::Attachments, true)
+            .unwrap();
+    }
+    let auth: Authority = Arc::new(|commit| commit());
+    for (i, mode) in [
+        Some(Protection::Encrypted),
+        Some(Protection::Plaintext),
+        None,
+        Some(Protection::Encrypted),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let path = dir.path().join(format!("original{i}"));
+        let bytes = vec![i as u8; 524303];
+        std::fs::write(&path, &bytes).unwrap();
+        let (id, file) = source
+            .enqueue_file_to_account(&source.account_id(), &path, crate::file::FileKind::File)
+            .await
+            .unwrap();
+        std::fs::remove_file(path).unwrap();
+        receiver
+            .pull_account_history_page(&peer, None, [0; 32])
+            .await
+            .unwrap();
+        assert!(!receiver.media.contains(file));
+        if i == 0 {
+            assert_eq!(receiver.personal_download_limit(), Some(50));
+            let rev = receiver.device_sync_policy_snapshot().1;
+            receiver
+                .set_device_label(crate::node::DeviceLabel {
+                    label: " Desk ".into(),
+                    share_label: false,
+                })
+                .unwrap();
+            assert_eq!(receiver.device_sync_policy_snapshot().1, rev);
+            receiver.set_personal_download_limit(Some(0)).unwrap();
+            assert_eq!(receiver.device_label().label, "Desk");
+            assert_eq!(
+                receiver.device_hostnames().unwrap()[&receiver.user_id()],
+                "Desk"
+            );
+            assert_eq!(
+                receiver
+                    .select_sibling_attachment_page(None, HashSet::new(), false)
+                    .unwrap()
+                    .total,
+                0
+            );
+            assert!(
+                receiver
+                    .personal_download_request(file, Some(true))
+                    .unwrap()
+            );
+            assert_eq!(
+                receiver
+                    .select_sibling_attachment_page(None, HashSet::new(), false)
+                    .unwrap()
+                    .total,
+                1
+            );
+        }
+        assert!(
+            receiver
+                .direct_device_label(&source.account_id(), &source.user_id(), Some(file))
+                .await
+                .is_ok()
+        );
+        if i == 3 {
+            source
+                .recall_account(&source.account_id(), id)
+                .await
+                .unwrap();
+            assert!(
+                receiver
+                    .direct_device_label(&source.account_id(), &source.user_id(), Some(file))
+                    .await
+                    .is_err()
+            );
+            assert!(
+                receiver
+                    .download_personal_file(file, mode, auth.clone())
+                    .await
+                    .is_err()
+            );
+            assert!(!receiver.media.contains(file));
+        } else {
+            receiver
+                .download_personal_file(file, mode, auth.clone())
+                .await
+                .unwrap();
+            assert!(!receiver.personal_download_request(file, None).unwrap());
+            let saved = dir.path().join(format!("copy{i}"));
+            receiver.save_directory_archive(file, &saved).unwrap();
+            assert_eq!(std::fs::read(saved).unwrap(), bytes);
+        }
+    }
+    server.abort();
+}
