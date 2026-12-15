@@ -5,17 +5,22 @@ Start a group conversation and review its members from the conversation header.
 ## Temporary chats
 
 Choose the hourglass beside the group list or in a private conversation.
-You can also choose **Temporary chat** when creating a group. Leave the title
-blank to use the creation time in UTC. Local contact aliases stay private.
+You can also choose **Temporary chat** when creating a group. Edit the suggested
+local date and time title or leave it unchanged. Clearing it restores the
+suggestion. Local contact aliases stay private.
 
-- Choose one other account for a fixed pair. Both people need a version that
-  supports fixed pairs. After acceptance, use the contact controls for calls,
-  identity verification and direct file transfers. A live transfer goes to
-  one device and creates no chat card. Calls and live transfers run separately
-  and can continue after the chat ends. They do not extend its lifetime.
-- Choose multiple accounts for a temporary group. To include another person
-  in a pair, start a new group. Earlier temporary groups keep their membership
-  rules even when only two people remain.
+- The creator can edit the shared title in **Members**, invite people and remove
+  accounts. These changes keep the conversation and its original lifetime.
+  New invitees do not receive a copy of earlier messages.
+- With two accepted accounts, the call, identity verification and direct
+  transfer controls target the other account. Pending invitations, offline
+  devices and additional devices do not change this choice.
+- When a third account accepts, group controls replace the direct controls.
+  If someone leaves or is removed and two accounts remain, direct controls
+  return for the remaining pair. Earlier participants may still have messages
+  they already received. A direct transfer or call remains separate from the chat.
+- Older fixed pairs cannot change membership. Start a new temporary chat
+  to include someone else in that case.
 
 Each chat has independent history. Check the notice above the conversation
 before accepting.
@@ -104,6 +109,12 @@ their certified linked devices inherit that membership and role through the
 existing authenticated group-state and key exchange. Both people need a reachable,
 updated client when creating an account invitation. If its account binding or
 format support cannot be verified, creation fails before a group is written.
+
+Declining a regular or temporary invitation removes its empty conversation
+from your chat list once the decision is confirmed. Linked devices follow on
+sync. Previously retained messages stay available. A new invitation appears
+again. If nobody joins a temporary chat, the creator can invite someone else
+or end it. Its original expiry still applies.
 
 ## Review membership
 

@@ -952,7 +952,7 @@ it("routes live transfers only to the accepted temporary peer and clears the rou
       execution: { kind: "local" },
     },
     temporary: {
-      fixed_pair: true,
+      fixed_pair: false,
       created_at_ms: Date.now(),
       idle_ms: null,
       hard_deadline_ms: null,
@@ -977,8 +977,14 @@ it("routes live transfers only to the accepted temporary peer and clears the rou
       useChat.setState({ channels: [{ ...pair, temporary_peer: "bob" }] }),
     );
     expect(recipient()).toMatchObject({ owner: "owner", account: "bob" });
-    await act(async () => useChat.setState({ channels: [pair] }));
+    await act(async () =>
+      useChat.setState({ channels: [{ ...pair, member_count: 3 }] }),
+    );
     expect(recipient()).toBeUndefined();
+    await act(async () =>
+      useChat.setState({ channels: [{ ...pair, temporary_peer: "carol" }] }),
+    );
+    expect(recipient()).toMatchObject({ owner: "owner", account: "carol" });
   } finally {
     await act(async () => root.unmount());
     useChat.setState(before);

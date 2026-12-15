@@ -503,7 +503,7 @@
     "pendingInviteHint": "Accept this invitation to join the channel and read new messages.",
     "acceptInvite": "Accept invitation",
     "declineInvite": "Decline",
-    "declineInviteConfirm": "Decline this invitation and leave the channel?",
+    "declineInviteConfirm": "Decline this invitation? Earlier messages you kept will remain available.",
     "noneSelectedTitle": "No conversation selected",
     "noneSelectedDesc": "Pick a contact or channel to start chatting.",
     "unlockingTitle": "Unlocking your encrypted stores…",
@@ -1651,9 +1651,10 @@
     "savedLeaveOptions": "Leaving is in progress. The saved options for this request will apply."
   },
   "temporary": {
+    "alone": "You’re the only member. Invite someone or end this chat.",
     "unavailable": "A selected contact is unavailable. Reopen the dialog to update the selection.",
     "optionalTitle": "Title (optional)",
-    "description": "Choose one person for a fixed pair or more for a temporary group. Leave the title blank to use the creation time.",
+    "description": "Edit the suggested title or keep it. You can add or remove people later. New members start with no earlier messages.",
     "title": "Temporary chat",
     "idle": "After inactivity",
     "duration": "After creation",

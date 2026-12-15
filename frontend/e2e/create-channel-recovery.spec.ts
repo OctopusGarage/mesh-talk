@@ -56,3 +56,35 @@ test("a failed channel creation keeps the form and allows retry", async ({
     "Field notes",
   );
 });
+
+test("temporary titles are editable and clearing a title restores the suggestion", async ({
+  page,
+}) => {
+  await enterChat(page);
+  await page.getByRole("button", { name: "New channel" }).click();
+  const dialog = page.getByTestId("create-channel-dialog");
+  const create = dialog.getByRole("button", { name: "Create", exact: true });
+  await dialog.getByRole("button", { name: "bob" }).click();
+  await expect(create).toBeDisabled();
+  const toggle = dialog.getByRole("checkbox", { name: "Temporary chat" });
+  await toggle.check();
+  const title = dialog.getByRole("textbox", { name: "Title (optional)" });
+  const suggested = await title.inputValue();
+  expect(suggested).toMatch(/^Temporary chat · .+/);
+  await title.fill("");
+  await title.blur();
+  await expect(title).toHaveValue(suggested);
+  await expect(create).toBeEnabled();
+  await toggle.uncheck();
+  await expect(create).toBeDisabled();
+  await toggle.check();
+  await title.fill("Launch review");
+  await dialog
+    .getByRole("combobox", { name: "Temporary chat" })
+    .selectOption("duration");
+  await expect(title).toHaveValue("Launch review");
+  await create.click();
+  await expect(page.getByTestId("conversation-header")).toContainText(
+    "Launch review",
+  );
+});

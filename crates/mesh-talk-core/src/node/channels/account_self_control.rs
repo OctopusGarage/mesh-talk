@@ -3072,6 +3072,24 @@ pub(in crate::node) mod tests {
                     };
                     milestones.lock().unwrap().history_completed_ms =
                         Some(admission_started.elapsed().as_millis());
+                    // A concurrent append can invalidate the projection even
+                    // after both roles are ready. Stay inside the same deadline.
+                    for node in [&reference, &executor] {
+                        let listed = loop {
+                            match node.listed_account_group_access(group) {
+                                Ok(listed) => break listed,
+                                Err(NodeError::Log(crate::eventlog::LogError::StaleCursor)) => {
+                                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                                }
+                                Err(error) => panic!("chat list observation failed: {error}"),
+                            }
+                        };
+                        assert_eq!(
+                            listed.is_none(),
+                            input == AccountSelfControlInput::Decline,
+                            "only a declined empty invitation disappears from the chat list"
+                        );
+                    }
                     operation_trace
                         .lock()
                         .unwrap()
@@ -3307,6 +3325,14 @@ pub(in crate::node) mod tests {
         // group before asserting the role recovered from its original controls.
         reference.await_channel_metadata(group).await.unwrap();
         assert_eq!(
+            reference
+                .listed_account_group_access(group)
+                .unwrap()
+                .is_none(),
+            input == AccountSelfControlInput::Decline,
+            "reopening must preserve the invitation decision"
+        );
+        assert_eq!(
             reference.account_group_access(group).unwrap().role,
             if accepted_after {
                 AccountGroupRole::Member
@@ -3320,6 +3346,22 @@ pub(in crate::node) mod tests {
                 .unwrap(),
             status
         );
+        if input == AccountSelfControlInput::Decline {
+            // A restored transcript from an earlier lifetime must remain
+            // accessible even if this device only observed the latest decline.
+            reference
+                .sentlog
+                .lock()
+                .unwrap()
+                .record(group, 1, 1, b"earlier membership")
+                .unwrap();
+            let retained = reference
+                .listed_account_group_access(group)
+                .unwrap()
+                .unwrap();
+            assert_eq!(retained.role, AccountGroupRole::Left);
+            assert!(retained.sources.is_empty());
+        }
         if let Some(public) = offline_public {
             assert!(
                 reference
