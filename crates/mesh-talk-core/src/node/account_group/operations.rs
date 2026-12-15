@@ -294,6 +294,18 @@ pub enum AccountGroupOperationKind {
     LeaveAccount,
 }
 impl AccountGroupOperationKind {
+    // Enforce the same policy for a local request and its linked-device executor.
+    fn check_temporary_policy(self, group: ConversationId) -> Result<(), NodeError> {
+        use crate::node::temporary;
+        match self {
+            Self::Invite | Self::RemoveAccount => temporary::require_mutable_members(group),
+            Self::TransferOwnership | Self::HistoryPolicy if temporary::marked(group) => Err(
+                NodeError::Channel("temporary chat ownership and history policy are fixed".into()),
+            ),
+            _ => Ok(()),
+        }
+    }
+
     /// Stable capability positions are independent of serde's enum layout.
     pub(in crate::node) const fn capability_bit(self) -> u16 {
         1 << match self {
@@ -500,19 +512,7 @@ impl Node {
     ) -> Result<AccountGroupOperationStatus, NodeError> {
         self.ensure_group_operation_account(expected_account)?;
         self.require_live_chat(group)?;
-        if matches!(
-            operation.kind(),
-            AccountGroupOperationKind::Invite | AccountGroupOperationKind::RemoveAccount
-        ) {
-            super::super::temporary::require_mutable_members(group)?;
-        }
-        if super::super::temporary::marked(group)
-            && matches!(operation, AccountGroupOperation::TransferOwnership { .. })
-        {
-            return Err(NodeError::Channel(
-                "temporary chat ownership is fixed".into(),
-            ));
-        }
+        operation.kind().check_temporary_policy(group)?;
         let operation = match operation {
             AccountGroupOperation::Rename { name } => AccountGroupOperation::Rename {
                 name: normalize_simple_name(&name)?,

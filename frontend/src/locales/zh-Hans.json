@@ -508,7 +508,7 @@
     "pendingInviteHint": "接受邀请后加入频道并读取新消息。",
     "acceptInvite": "接受邀请",
     "declineInvite": "拒绝邀请",
-    "declineInviteConfirm": "拒绝邀请并退出频道？",
+    "declineInviteConfirm": "拒绝这次邀请？已保留的历史消息不会被删除。",
     "noneSelectedTitle": "未选择会话",
     "noneSelectedDesc": "选择一个联系人或频道开始聊天。",
     "unlockingTitle": "正在解锁你的加密存储…",
@@ -1656,9 +1656,10 @@
     "savedLeaveOptions": "退出正在处理中，将使用本次请求保存的选项。"
   },
   "temporary": {
+    "alone": "目前只有你一人，可以邀请其他人或结束会话。",
     "unavailable": "已选联系人暂不可用，请重新打开窗口选择。",
     "optionalTitle": "会话标题（可选）",
-    "description": "选一人发起固定双人会话，选多人创建临时群。留空时使用创建时间命名。",
+    "description": "可直接使用或修改默认标题。创建后可增减成员，新成员看不到加入前的消息。",
     "title": "临时会话",
     "idle": "无新消息后到期",
     "duration": "创建后到期",

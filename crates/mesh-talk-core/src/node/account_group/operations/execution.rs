@@ -566,20 +566,10 @@ impl Node {
         &self,
         request: RequestProjection,
     ) -> Result<(), NodeError> {
-        if matches!(
-            request.reference.kind,
-            super::AccountGroupOperationKind::Invite
-                | super::AccountGroupOperationKind::RemoveAccount
-        ) {
-            crate::node::temporary::require_mutable_members(request.reference.group)?;
-        }
-        if crate::node::temporary::marked(request.reference.group)
-            && request.reference.kind == super::AccountGroupOperationKind::TransferOwnership
-        {
-            return Err(NodeError::Channel(
-                "temporary chat ownership is fixed".into(),
-            ));
-        }
+        request
+            .reference
+            .kind
+            .check_temporary_policy(request.reference.group)?;
         if request.reference.executor.device != self.identity.public()
             || !request.reference.valid(&self.account.public().ed25519_pub)
         {

@@ -644,6 +644,11 @@ impl Node {
         &self,
         channel: ConversationId,
     ) -> Result<HistoryPolicy, NodeError> {
+        // Earlier mutable temporary groups may have inherited the regular
+        // group default. Never offer their earlier messages to a new account.
+        if super::temporary::marked(channel) {
+            return Ok(HistoryPolicy::Off);
+        }
         let result = self.channel_checkpoints.prepared_history_policy(channel);
         if matches!(result, Err(crate::eventlog::LogError::StaleCursor)) {
             self.channel_checkpoints.queue_runtime(channel)?;
@@ -666,6 +671,11 @@ impl Node {
         policy: HistoryPolicy,
         authorize: impl FnOnce(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
     ) -> Result<(), NodeError> {
+        if super::temporary::marked(channel) && policy != HistoryPolicy::Off {
+            return Err(NodeError::InvalidInput(
+                "temporary chat history is private".into(),
+            ));
+        }
         let mut members = Vec::new();
         authorize(&mut || {
             let _membership = self
@@ -860,6 +870,11 @@ impl Node {
         policy: HistoryPolicy,
     ) -> Result<PreparedInvitationHistory, NodeError> {
         let now = super::node::now_millis();
+        let policy = if super::temporary::marked(channel) {
+            HistoryPolicy::Off
+        } else {
+            policy
+        };
         let selected = select_history(selected, policy, now);
         let offer = self.prepare_join_history(channel, recipient, selected, policy)?;
         Ok(PreparedInvitationHistory {

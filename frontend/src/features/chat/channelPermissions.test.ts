@@ -154,7 +154,7 @@ it("legacy participation and invitations retain archival boundaries", () => {
   ).toBe(false);
 });
 
-it("only exposes accepted fixed peers, independent of device count", () => {
+it("only exposes accepted temporary peers, independent of device count", () => {
   const pair = {
     channel_id: "pair",
     name: "session",
@@ -198,11 +198,28 @@ it("only exposes accepted fixed peers, independent of device count", () => {
       channelCapabilities({ ...pair, ...patch }, "me").directPeer,
     ).toBeUndefined();
   }
+  const mutable = {
+    ...pair,
+    temporary: { ...pair.temporary, fixed_pair: false },
+  };
+  expect(channelCapabilities(mutable, "me")).toMatchObject({
+    directPeer: "bob",
+    groupVoice: false,
+    manageMembers: true,
+  });
+  expect(
+    channelCapabilities({ ...mutable, temporary_peer: null }, "me"),
+  ).toMatchObject({
+    directPeer: undefined,
+    groupVoice: true,
+    manageMembers: true,
+  });
   expect(channelCapabilities(pair, "other").directPeer).toBeUndefined();
   expect(
     channelCapabilities(
       {
         ...pair,
+        temporary_peer: null,
         member_count: 2,
         temporary: { ...pair.temporary, fixed_pair: undefined },
       },
