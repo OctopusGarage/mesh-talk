@@ -8,6 +8,13 @@ export const featureStages = {
     availability: "available",
     detail: "earlyAccess.forum",
   },
+  moments: {
+    title: "moments.title",
+    alias: "moments.mine",
+    stage: "experimental",
+    availability: "available",
+    detail: "moments.scope",
+  },
   drive: {
     title: "meshDrive.title",
     alias: "earlyAccess.driveAlias",

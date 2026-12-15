@@ -1,4 +1,18 @@
 {
+  "moments": {
+    "verify": "验证后，对方的这台设备可以查看你今后在本机发布的朋友圈动态。",
+    "title": "朋友圈",
+    "mine": "我的动态",
+    "scope": "仅在本机发布前已验证的联系人可见。对方可保留离线副本。",
+    "audience": "本机已验证的读者共 {{readers}} 人。之后验证的人看不到这条动态。",
+    "prompt": "分享这一刻……",
+    "compose": "发动态",
+    "empty": "还没有动态。",
+    "delete": "删除动态",
+    "more": "展开",
+    "less": "收起",
+    "photo": "图片 {{number}}"
+  },
   "nearby": {
     "postTitle": "标题（选填）",
     "photoPost": "图片帖",

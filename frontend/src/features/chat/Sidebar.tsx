@@ -4,6 +4,7 @@ import { DeleteChatDialog } from "./DeleteChatDialog";
 import { GroupControlStatus } from "./GroupControlStatus";
 import { useGroupControlOperation } from "./useGroupControlOperation";
 import { canManageChannel } from "./channelPermissions";
+import { MomentsDialog } from "./nearby/MomentsDialog";
 import { NearbyDialog } from "./nearby/NearbyDialog";
 import { FavoritesDialog } from "./favorites/FavoritesDialog";
 import {
@@ -459,6 +460,10 @@ export function Sidebar() {
               channels={channels}
             />
           )}
+          <MomentsDialog
+            key={`moments:${sessionScope}`}
+            ready={ready && !!owner}
+          />
           <NearbyDialog
             key={`nearby:${sessionScope}`}
             ready={ready && !!owner}

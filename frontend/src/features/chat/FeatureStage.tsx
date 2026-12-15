@@ -67,9 +67,11 @@ export function FeatureTrigger({
           <Icon aria-hidden="true" />
           <span className="max-w-full truncate">
             {t(
-              feature === "drive"
-                ? "sidebar.driveShortcut"
-                : "sidebar.nearbyShortcut",
+              feature === "moments"
+                ? "moments.title"
+                : feature === "drive"
+                  ? "sidebar.driveShortcut"
+                  : "sidebar.nearbyShortcut",
             )}
           </span>
           <FeatureStage feature={feature} />

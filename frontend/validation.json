@@ -124,6 +124,10 @@
         "guide": "docs/communication-channels.md#nearby-posts",
         "invariants": [
           {
+            "name": "Personal Moments use an isolated direct exchange. Only the publishing device can disclose posts to readers verified both at publication and at request time.",
+            "reference": "docs/communication-channels.md#personal-moments"
+          },
+          {
             "name": "Post titles survive edit and offline reads. Index cards never render clipped image references or fetch media for display.",
             "reference": "docs/communication-channels.md#nearby-posts"
           },

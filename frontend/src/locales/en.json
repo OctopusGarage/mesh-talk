@@ -1,4 +1,18 @@
 {
+  "moments": {
+    "verify": "Verifying this device allows it to read future Moments you publish here.",
+    "title": "Moments",
+    "mine": "My moments",
+    "scope": "Only contacts you verified on this device before posting can read. They can keep offline copies.",
+    "audience": "Verified readers on this device · {{readers}}. New contacts won’t see earlier posts.",
+    "prompt": "Share a moment…",
+    "compose": "New moment",
+    "empty": "No moments yet.",
+    "delete": "Delete moment",
+    "more": "Show more",
+    "less": "Show less",
+    "photo": "Photo {{number}}"
+  },
   "nearby": {
     "postTitle": "Title (optional)",
     "photoPost": "Photo post",

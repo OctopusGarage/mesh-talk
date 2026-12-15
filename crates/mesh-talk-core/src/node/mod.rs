@@ -83,6 +83,7 @@ pub(crate) mod favorites;
 mod forum;
 mod forum_catalog;
 mod forum_local;
+pub use forum_store::moments::{Moment, MomentBody};
 mod forum_saved_sync;
 mod forum_store;
 pub use forum_store::ForumSharingScope;

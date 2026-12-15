@@ -769,3 +769,52 @@ it.each(["My name", ""])(
     }
   },
 );
+
+it("keeps Moments separate, read-only for visitors and scoped to the open view", async () => {
+  const { MomentsDialog } = await import("./MomentsDialog");
+  await act(async () =>
+    root.render(createElement(MomentsDialog, { ready: true })),
+  );
+  expect(invoke).not.toHaveBeenCalled();
+  expect(button("Moments").getAttribute("aria-description")).toBe(
+    "Experimental",
+  );
+  vi.mocked(invoke).mockImplementation(async (cmd) => {
+    if (cmd === "moment_feed")
+      return {
+        readers: 1,
+        more: false,
+        peers: ["peer"],
+        posts: [{ ...post, stamp: 1, text: "Private photo", images: [] }],
+      };
+    if (cmd === "moment_refresh") throw new Error("offline");
+  });
+  await act(async () => {
+    button("Moments").click();
+    await import("./MomentsContents");
+  });
+  expect(document.body.textContent).toContain("Private photo");
+  expect(
+    document.querySelector('button[aria-label="Delete moment"]'),
+  ).toBeNull();
+  await click("My moments");
+  expect(invoke).toHaveBeenCalledWith(
+    "moment_feed",
+    expect.objectContaining({ author: "me" }),
+  );
+  await click("New moment");
+  expect(document.body.textContent).toContain(
+    "Verified readers on this device · 1",
+  );
+  await setText(document.querySelector("textarea")!, "hello");
+  await click("Publish");
+  expect(invoke).toHaveBeenCalledWith(
+    "moment_write",
+    expect.objectContaining({
+      owner: "owner",
+      view: expect.any(String),
+      body: { text: "hello", images: [] },
+    }),
+  );
+  expect(invoke).not.toHaveBeenCalledWith("nearby_write", expect.anything());
+});

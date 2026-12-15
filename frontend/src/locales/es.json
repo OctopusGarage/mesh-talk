@@ -1,4 +1,18 @@
 {
+  "moments": {
+    "verify": "Este dispositivo podrá leer los momentos que publiques aquí después de verificarlo.",
+    "title": "Momentos",
+    "mine": "Mis momentos",
+    "scope": "Solo los contactos verificados en este dispositivo antes de publicar pueden leer y guardar copias sin conexión.",
+    "audience": "Lectores verificados en este dispositivo · {{readers}}. Los contactos nuevos no verán esta publicación.",
+    "prompt": "Comparte un momento…",
+    "compose": "Nuevo momento",
+    "empty": "Aún no hay momentos.",
+    "delete": "Eliminar momento",
+    "more": "Ver más",
+    "less": "Ver menos",
+    "photo": "Foto {{number}}"
+  },
   "nearby": {
     "postTitle": "Título (opcional)",
     "photoPost": "Publicación con foto",

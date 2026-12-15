@@ -1243,6 +1243,43 @@ mod tests {
     }
 
     #[test]
+    fn registered_moments_are_private_and_owner_scoped() {
+        use serde_json::json;
+        let fixture = Fixture::new();
+        let read = |open| {
+            fixture
+                .invoke(
+                    "moment_feed",
+                    json!({"owner":"alice","view":"moments","open":open,"offset":0,"author":"me"}),
+                )
+                .unwrap()
+        };
+        assert_eq!(read(true)["posts"], json!([]));
+        let write = |owner: &str| {
+            fixture.invoke(
+                "moment_write",
+                json!({"owner":owner,"view":"moments","body":{"text":"private","images":[]}}),
+            )
+        };
+        assert!(write("bob").is_err());
+        write("alice").unwrap();
+        let saved = read(false);
+        assert_eq!(saved["posts"][0]["text"], "private");
+        assert_eq!(saved["posts"][0]["owned"], true);
+        fixture
+            .invoke(
+                "moment_write",
+                json!({"owner":"alice","view":"moments","remove":saved["posts"][0]["id"]}),
+            )
+            .unwrap();
+        assert_eq!(read(false)["posts"], json!([]));
+        fixture
+            .invoke("nearby_close", json!({"owner":"alice","view":"moments"}))
+            .unwrap();
+        assert!(write("alice").is_err());
+    }
+
+    #[test]
     fn registered_nearby_posts_keep_local_edits_owner_scoped() {
         use serde_json::json;
         let fixture = Fixture::new();
@@ -1398,6 +1435,9 @@ mod tests {
                     root.path().join("settings.json"),
                 ))
                 .invoke_handler(tauri::generate_handler![
+                    crate::chat_commands::moment_feed,
+                    crate::chat_commands::moment_write,
+                    crate::chat_commands::moment_refresh,
                     crate::chat_commands::nearby_board,
                     crate::chat_commands::nearby_close,
                     crate::chat_commands::nearby_read,
