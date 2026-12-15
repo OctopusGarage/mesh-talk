@@ -1689,7 +1689,13 @@ document
           false;
     }
   });
+let grantRequest = 0;
 function hideGrant() {
+  grantRequest++;
+  $("history-grant").textContent = t(
+    "Show computer sync grant",
+    "查看电脑同步邮箱授权信息",
+  );
   $("grant-data").value = "";
   $("grant-help").hidden = $("grant-data").hidden = true;
   $("grant-info").textContent = t(
@@ -1707,22 +1713,42 @@ for (const id of ["manual-office", "office-settings", "device-settings"]) {
     else if (id !== "device-settings") hideGrant();
   };
 }
-for (const action of ["grant-info", "deposit", "pull-mail"]) {
+for (const action of ["grant-info", "history-grant", "deposit", "pull-mail"]) {
   document.getElementById(action).addEventListener("click", async (event) => {
     const button = event.currentTarget;
     button.disabled = true;
     try {
-      if (action === "grant-info") {
+      if (action === "grant-info" || action === "history-grant") {
         if (!recipient) throw Error("Choose a verified recipient first");
-        if (!$("grant-data").hidden) {
-          hideGrant();
-          return;
-        }
+        const same =
+          !$("grant-data").hidden && $("grant-data").dataset.action === action;
+        hideGrant();
+        if (same) return;
+        const request = grantRequest;
+        const history = action === "history-grant";
         const target = recipient;
         const binding = await savedBinding();
-        const box = await federatedMailbox(await loadDevice(), target);
-        if (target !== recipient || !dialog.open || !$("manual-office").open)
+        const box = await federatedMailbox(
+          await loadDevice(),
+          history ? { public: binding.source } : target,
+        );
+        if (
+          request !== grantRequest ||
+          target !== recipient ||
+          !dialog.open ||
+          !$("manual-office").open
+        )
           return;
+        $("grant-data").dataset.action = action;
+        $("grant-help").textContent = history
+          ? t(
+              "Separate mailbox for encrypted sent copies to your paired computer. Share only with your trusted office administrator.",
+              "用于将已发送消息的加密副本同步到配对电脑。仅分享给你信任的邮局管理员。",
+            )
+          : t(
+              "This identifies your device and chat. Share only with a trusted office administrator.",
+              "此授权信息标识你的设备和本次聊天。仅分享给你信任的邮局管理员。",
+            );
         const field = document.getElementById("grant-data");
         field.value = JSON.stringify({
           role: "device",
@@ -1733,10 +1759,9 @@ for (const action of ["grant-info", "deposit", "pull-mail"]) {
         });
         field.hidden = false;
         $("grant-help").hidden = false;
-        button.textContent = t(
-          "Hide mailbox grant details",
-          "隐藏邮箱授权信息",
-        );
+        button.textContent = history
+          ? t("Hide computer sync grant", "隐藏电脑同步邮箱授权信息")
+          : t("Hide mailbox grant details", "隐藏邮箱授权信息");
         field.focus();
         field.select();
       } else {
@@ -1773,7 +1798,8 @@ for (const action of ["grant-info", "deposit", "pull-mail"]) {
     } catch (error) {
       officeStatus.textContent = describe(error, true);
     } finally {
-      if (action !== "grant-info") revealOfficeStatus();
+      if (action !== "grant-info" && action !== "history-grant")
+        revealOfficeStatus();
       button.disabled = false;
     }
   });

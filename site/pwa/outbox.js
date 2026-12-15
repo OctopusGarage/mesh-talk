@@ -480,6 +480,7 @@ export async function queueText(peer, text, office) {
         recipient: peer.device,
         account,
         event: prepared.event,
+        clock: prepared.clock,
         draft,
         created: Date.now(),
         sequence: office ? prepared.next.seq - 1 : Date.now(),
@@ -524,6 +525,88 @@ export async function hasOfficeWork(target) {
   } finally {
     db.close();
   }
+}
+
+// Native account fanout uses the recipient account in MTDE1, but encrypts
+// the device event for the sibling. Its independent MTF3 scope must have a
+// separate grant. The submission lock serializes this chain across all chats.
+async function depositHistory(
+  db,
+  key,
+  office,
+  device,
+  binding,
+  owner,
+  peer,
+  text,
+  row,
+) {
+  if (!binding.source?.x25519_pub || !row.clock || row.historyCustody) return;
+  const account = hex(binding.certificate.account_ed25519_pub);
+  const sibling = { public: binding.source, account: peer.account };
+  const box = await federatedMailbox(device, sibling);
+  const mailbox = hex(box.id);
+  const scope = "history/" + owner + "/" + mailbox;
+  const last = await result(
+    db.transaction("sessions").objectStore("sessions").get(scope),
+  );
+  const current = last ? await restore(key, scope, last) : undefined;
+  // A receipt can be lost after custody. Never create a new sequence until
+  // its predecessor is confirmed. A different office needs its own grant.
+  const pending = current?.inbox?.pending;
+  if (pending && pending.office !== office.key) return;
+  if (!pending && current?.inbox?.office !== office.key)
+    await mailRequest(
+      office,
+      device,
+      account,
+      mailbox,
+      "read",
+      Number.MAX_SAFE_INTEGER,
+    );
+  const save = async (state, next, inbox) => {
+    const record = await checkpoint(key, scope, state, next, inbox);
+    const tx = db.transaction("sessions", "readwrite"),
+      done = committed(tx);
+    tx.objectStore("sessions").put(record, scope);
+    await done;
+  };
+  const submit = async (state, next, entry) => {
+    const wire = unhex(entry.wire, entry.wire.length / 2);
+    await mailRequest(office, device, account, mailbox, "deposit", wire);
+    await save(state, next, { last: entry.id, office: entry.office });
+    if (entry.id === row.logicalId) row.historyCustody = true;
+  };
+  if (pending) {
+    await submit(current.state, current.next, pending);
+    if (pending.id === row.logicalId) return;
+  } else if (current?.inbox?.last === row.logicalId) {
+    row.historyCustody = true;
+    return;
+  }
+  const state =
+    current?.state ??
+    (await startRatchet(
+      device.exchange,
+      Uint8Array.from(binding.source.x25519_pub),
+      true,
+    ));
+  const copy = await prepareText(
+    device,
+    sibling,
+    state,
+    owner,
+    text,
+    current?.next,
+    row,
+  );
+  const entry = {
+    id: copy.logicalId,
+    office: office.key,
+    wire: hex(await wrapMail(box, copy.event)),
+  };
+  await save(copy.state, copy.next, { pending: entry });
+  await submit(copy.state, copy.next, entry);
 }
 
 export async function deliverPending(office, target, recoveryOnly = false) {
@@ -616,6 +699,21 @@ export async function deliverPending(office, target, recoveryOnly = false) {
             await wrapMail(box, row.event),
           );
         }
+        if (receipt)
+          await depositHistory(
+            db,
+            key,
+            office,
+            device,
+            binding,
+            owner,
+            peer,
+            text,
+            row,
+          ).catch(() => {
+            // An unavailable account mailbox never invalidates recipient custody.
+            // The direct sent-history checkpoint remains eligible for repair.
+          });
         const tx = db.transaction("outbox", "readwrite");
         const done = committed(tx);
         if (

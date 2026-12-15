@@ -66,6 +66,21 @@ export async function prepareOffice(tls, listen) {
             ...(body.length ? { body } : {}),
           },
         );
+        if (
+          response.ok &&
+          req.method === "POST" &&
+          req.url === "/v1/deposit" &&
+          endpoint.historyMailbox &&
+          JSON.parse(body).mailbox === endpoint.historyMailbox
+        ) {
+          const wire = JSON.parse(body).event;
+          endpoint.historyWires.push(wire);
+          if (endpoint.historyWires.length === 1) {
+            await response.arrayBuffer();
+            res.destroy();
+            return;
+          }
+        }
         res.writeHead(response.status, Object.fromEntries(response.headers));
         res.end(Buffer.from(await response.arrayBuffer()));
       } catch {
@@ -197,6 +212,16 @@ export async function verifyOffice(page, origin, tls, listen, native) {
   await capturePhone(page, "grant");
   await page.locator("#grant-info").click();
   assert.equal(await page.locator("#grant-data").inputValue(), "");
+  await page.locator("#history-grant").click();
+  await page.waitForFunction(
+    () => document.getElementById("grant-data").value.length > 0,
+  );
+  const historyAccess = JSON.parse(
+    await page.locator("#grant-data").inputValue(),
+  );
+  assert.deepEqual({ ...historyAccess, mailbox: grant.mailbox }, grant);
+  await page.locator("#history-grant").click();
+  assert.equal(await page.locator("#grant-data").inputValue(), "");
   const { office, key, secret } = native.endpoint;
   assert.equal(
     native.endpoint.requests,
@@ -276,6 +301,21 @@ export async function verifyOffice(page, origin, tls, listen, native) {
       body: JSON.stringify(bridgeGrant),
     });
     assert.equal(enroll.status, 200);
+    const historyGrant = { ...bridgeGrant, mailbox: historyAccess.mailbox };
+    assert.notEqual(historyGrant.mailbox, grant.mailbox);
+    if (process.env.PWA_TEST_NATIVE_OFFICE === "1") {
+      const approved = await worker.dispatchFetch(
+        "https://office.test/v1/grant",
+        {
+          method: "POST",
+          headers: { Authorization: admin },
+          body: JSON.stringify(historyGrant),
+        },
+      );
+      assert.equal(approved.status, 200);
+      native.endpoint.historyMailbox = historyGrant.mailbox;
+      native.endpoint.historyWires = [];
+    }
     await suggestion.click();
     await page.locator("#details").waitFor({ state: "hidden" });
     console.log(
@@ -322,6 +362,13 @@ export async function verifyOffice(page, origin, tls, listen, native) {
     await page
       .getByText("Post office confirmed custody of 1 message(s).")
       .waitFor();
+    if (native.endpoint.historyWires) {
+      assert.equal(native.endpoint.historyWires.length, 2);
+      assert.ok(
+        native.endpoint.historyWires[0] === native.endpoint.historyWires[1],
+        "Lost history response must retry identical ciphertext after reload",
+      );
+    }
     await capturePhone(page, "deposit");
     if (process.env.PWA_TEST_NATIVE_OFFICE === "1") {
       const { verifyNativeOffice } =
@@ -337,6 +384,7 @@ export async function verifyOffice(page, origin, tls, listen, native) {
         office,
         key,
         bridgeGrant,
+        historyGrant,
         ...native,
       });
     }

@@ -231,11 +231,14 @@ A fallback gateway can return only mail it has obtained. Show local queueing,
 durable post-office custody and authenticated recipient delivery separately.
 Resume foreground sync after suspension. Consider lock-screen push separately.
 
-### Independent sent history for linked devices (planned)
+### Independent sent history for linked devices
 
-Today an office delivery still relies on the phone reaching its paired computer
-to publish sent history. Remove that dependency for new messages. At first
-submission prepare a separate signed, encrypted account copy with the same
+The phone can now publish new sent texts to its paired computer through
+a [separately granted mailbox](post-office-federation.md#paired-computer-history).
+Other linked computers use native account sync after that computer imports.
+Direct publication remains the fallback for deployments without this grant.
+Extend independent retrieval to additional certified devices and verifiable
+contact repair. Each signed, encrypted account copy must preserve the same
 logical ID, conversation, original time and retention rules. Only certified
 devices allowed to sync history may open it. Use the existing account sync
 and mailbox mechanisms. Keep the roster and content out of office metadata.

@@ -538,6 +538,13 @@ For phone chat history, order the latest 32 messages by send time before
 trimming the window or choosing a preview. Keep equal timestamps stable.
 Post-office cursor order governs retrieval and cryptographic processing only.
 
+After contact custody, use a separately authorized [computer mailbox](post-office-federation.md#paired-computer-history)
+for native account fanout. Keep the contact account in the message but
+encrypt and sign a separate event for the paired computer. Reuse its logical
+ID and clock across native import and direct repair. Checkpoint the pending
+envelope and advanced ratchet together before upload. Replay the same bytes
+after a lost response. Never treat this deposit as contact delivery.
+
 After verified recipient delivery, a paired phone can backfill its own retained
 outgoing office texts through the sealed account command. The desktop derives
 the sender and conversation, checks history policy and reuses account history

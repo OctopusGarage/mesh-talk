@@ -44,6 +44,7 @@ export async function verifyNativeOffice({
   office,
   key,
   bridgeGrant,
+  historyGrant,
   peer,
   peerLines,
   restoreGateway,
@@ -68,6 +69,7 @@ export async function verifyNativeOffice({
     grants,
     JSON.stringify([
       bridgeGrant,
+      historyGrant,
       ...phones.grants,
       ...crossing.grants,
       ...(live ? [live.grant] : []),
@@ -286,7 +288,25 @@ export async function verifyNativeOffice({
     console.log(
       "Passed mail transfer during directory outage and presence recovery.",
     );
-    await readMatch(peerLines, /(Offline custody via public office)/);
+    // The gated replay spans several bridge rounds and can exhaust the
+    // 15-second lease. Keep forwarding foreground renewals until the native
+    // peer has consumed the original deposit, without submitting it again.
+    const receivedOffice = readMatch(
+      peerLines,
+      /(Offline custody via public office)/,
+    );
+    for (let round = 0; round < 5; round++) {
+      if (
+        await Promise.race([
+          receivedOffice.then(() => true),
+          new Promise((resolve) => setTimeout(() => resolve(false), 1000)),
+        ])
+      )
+        break;
+      await renew();
+      await bridge();
+    }
+    await receivedOffice;
     peer.stdin.write("/peers\n");
     await readMatch(
       peerLines,
@@ -340,7 +360,11 @@ export async function verifyNativeOffice({
     // Drop a real custody response and replay via the other office.
     const envelopes = [];
     const track = (req) => {
-      if (req.method() === "POST" && req.url().endsWith("/v1/deposit"))
+      if (
+        req.method() === "POST" &&
+        req.url().endsWith("/v1/deposit") &&
+        req.postDataJSON().mailbox === grant.mailbox
+      )
         envelopes.push([new URL(req.url()).origin, req.postDataJSON().event]);
     };
     page.on("request", track);
@@ -458,7 +482,77 @@ export async function verifyNativeOffice({
         local: { url: local, key: identity.publicKey },
         cert,
       });
-    await restoreGateway();
+    // Only the bridge moves this copy. The phone is offline and the PC has
+    // not accepted a direct history request since the office submission.
+    const historyConfig = join(dir, "history-bridge.json");
+    await writeFile(
+      historyConfig,
+      JSON.stringify({
+        ...existing,
+        mailbox: historyGrant.mailbox,
+        cursorFile: "history-cursor.json",
+        presence: false,
+      }),
+    );
+    await page.evaluate(async () => {
+      const { savedBinding } = await import("./device.js");
+      const { fingerprint } = await import("./wire.js");
+      const { localPreference } = await import("./outbox.js");
+      const peer = await localPreference("last-recipient");
+      const account = await fingerprint(
+        "mesh-talk-account-v1",
+        Uint8Array.from((await savedBinding()).certificate.account_ed25519_pub),
+      );
+      await new Promise((ready) =>
+        navigator.locks.request(
+          "mesh-talk-pwa/dm/" + account + "/" + peer.device + "/history",
+          () =>
+            new Promise((unlock) => {
+              window.unlockHistory = unlock;
+              ready();
+            }),
+        ),
+      );
+    });
+    await page.context().setOffline(true);
+    try {
+      await run(process.execPath, [cli, "bridge", historyConfig], {
+        env: { ...process.env, NODE_EXTRA_CA_CERTS: cert },
+      });
+      const progress = JSON.parse(
+        await readFile(join(dir, "history-cursor.json"), "utf8"),
+      );
+      assert.ok(
+        progress.inbound > 0,
+        "Missing independent account mailbox deposit",
+      );
+      await restoreGateway(udp);
+    } finally {
+      await page.context().setOffline(false);
+    }
+    await page.waitForFunction(
+      async () => {
+        const { accountChat } = await import("./recipient.js");
+        const { localPreference } = await import("./outbox.js");
+        const answer = await accountChat(
+          await localPreference("last-recipient"),
+        );
+        return [
+          "Offline custody via public office",
+          "Direct native office delivery",
+        ].every(
+          (text) =>
+            answer.messages.filter((m) => m.own && m.text === text).length ===
+            1,
+        );
+      },
+      undefined,
+      { polling: 1000, timeout: 60000 },
+    );
+    await page.evaluate(() => window.unlockHistory());
+    console.log(
+      "Passed independent encrypted office history import before phone backfill.",
+    );
     // A phone already using a post office may never have read displayName.
     // Remove only the synthetic cached name, then check that the next lease
     // uses the original authenticated desktop identity without a route switch.

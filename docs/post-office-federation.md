@@ -519,6 +519,28 @@ Use the public revoke endpoint for a lost phone. On native offices add
 affected mailbox and restart. Removing the last consenting bridge for a
 mailbox ends delegated access. Explicit grants remain independent.
 
+### Paired computer history
+
+For a linked phone, **Show computer sync grant** exports a second device grant
+in the same format. This mailbox connects the phone and its paired computer
+across conversations. Review it separately from each contact grant. For LAN
+delivery, approve it at the selected native office. For public delivery,
+approve it at the public office and authorize a separate bridge for that
+mailbox at both ends. Follow the [bridge setup](#exchange-custody-with-a-native-office)
+with a dedicated key and cursor file, no presence forwarding and no
+`startOnPhone`. Run the watcher independently of the user's computer.
+Revoke the device and bridge grants separately when retiring this route.
+
+The phone deposits only after contact custody. Native account DM fanout
+preserves the recipient account, text, logical ID and clock, encrypting to
+the paired device on its own ratchet. A single submission writer checkpoints
+one unconfirmed encrypted envelope per phone/computer pair before upload.
+The next submission to that office reuses it if the reply was lost.
+A missing grant or unavailable bridge leaves direct history repair in place.
+No additional idle phone polling is required. The native office and computer
+use normal incremental mailbox retrieval, history policy and deduplication.
+An office receipt never proves desktop import or recipient delivery.
+
 ### Verify a development office with disposable devices
 
 Use a dedicated allowlisted test account. The private operator JSON outside

@@ -1511,9 +1511,11 @@ try {
       child.stdin.end("/quit\n");
       assert.deepEqual(await exited, [0, null]);
     }
-    const restoreGateway = async () => {
+    const restoreGateway = async (officePort) => {
       if (httpOnly) httpUnavailable = false;
       else await startGateway();
+      if (officePort)
+        child.stdin.write("/probe 127.0.0.1:" + officePort + "\n");
     };
     await verifyOffice(page, origin, tls, listen, {
       endpoint,
