@@ -386,11 +386,21 @@ in all chat surfaces and continue using native fonts on other platforms.
 The [presentation contract](module-boundaries.md#windows-country-flag-presentation)
 owns selection, provenance and acceptance.
 
+## Retire declined invitations without deleting chat history
+
+Use the current signed account closure and the indexed transcript to omit an
+empty declined invitation from the desktop list. Keep the closure for replay.
+Never persist a channel-wide hide decision for an invitation. A later grant,
+an ordinary departure and retained history keep their own visibility.
+See [membership](help/topics/channels.md#review-membership).
+
 ## Keep temporary chats separate from ordinary history
 
-Create an independent account group even for two people. Fix new pairs at
-genesis so a shrinking group never acquires private actions. Expose account
-actions only for the accepted peer resolved by native membership. Keep live
+Create a mutable temporary account group even for two people. Keep older
+signed fixed pairs immutable. Resolve direct controls from exactly two
+accepted accounts at roster refresh, including after removal or departure.
+Keep invitations history-free even when an older group used a different
+default. Keep live
 transfers and calls independent of chat history and expiry. Bind its lifetime to
 the signed invitation and reuse owner dissolution for early closure. Enforce
 expiry on reads and sends while the existing maintenance worker reclaims

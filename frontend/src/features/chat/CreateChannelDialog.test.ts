@@ -297,18 +297,32 @@ it("starts a preselected temporary chat without sharing a local nickname", async
       host.querySelector('select[aria-label="Temporary chat"]'),
     ).toBeTruthy();
     expect(host.querySelectorAll('input[type="checkbox"]')).toHaveLength(1);
+    const input = host.querySelector("input")!;
+    const generated = input.value;
+    expect(generated).toMatch(/^Temporary chat · .+/);
+    expect(generated).not.toContain("爱咪斯坦");
+    for (const title of ["Planning", "  "]) {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )!.set!.call(input, title);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () => {
+        input.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+      });
+      expect(input.value).toBe(title.trim() || generated);
+    }
     await act(async () => {
       [...host.querySelectorAll("button")]
         .find((b) => b.textContent === "Create")!
         .click();
     });
-    expect(state.createChannel).toHaveBeenCalledWith(
-      expect.stringMatching(
-        /^Temporary chat · \d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC$/,
-      ),
-      ["einstein"],
-      { mode: "idle", duration_ms: 259200000 },
-    );
+    expect(state.createChannel).toHaveBeenCalledWith(generated, ["einstein"], {
+      mode: "idle",
+      duration_ms: 259200000,
+    });
     expect(close).toHaveBeenCalledOnce();
   } finally {
     await act(async () => root.unmount());

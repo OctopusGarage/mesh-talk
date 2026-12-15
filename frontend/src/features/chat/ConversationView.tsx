@@ -714,7 +714,7 @@ export function ConversationView() {
           />
         )}
         {recipient && (
-          <Fragment key={conversationScope}>
+          <Fragment key={`${conversationScope}:${recipient.account}`}>
             {active.kind === "account" && (
               <TemporaryLauncher account={active.id} />
             )}

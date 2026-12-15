@@ -2253,7 +2253,6 @@ impl Node {
         let mut member_account_ids: std::collections::BTreeSet<_> =
             member_account_ids.into_iter().collect();
         member_account_ids.remove(&self.account_id());
-        let fixed_pair = temporary.is_some() && member_account_ids.len() == 1;
         if member_account_ids.len() > 255 {
             return Err(NodeError::Channel("too many invitation targets".into()));
         }
@@ -2265,7 +2264,7 @@ impl Node {
                 let mut bindings = std::collections::BTreeMap::new();
                 for expected_account in member_account_ids {
                     let proof = self
-                        .verified_account_invitation_target(&expected_account, fixed_pair)
+                        .verified_account_invitation_target(&expected_account)
                         .await?;
                     let account = proof
                         .account_cert
@@ -2358,9 +2357,11 @@ impl Node {
                 )
             };
             let history_policy = || {
-                super::join_history::encode_policy(
-                    crate::channel::HistoryPolicy::LastTenWithinThreeDays,
-                )
+                super::join_history::encode_policy(if temporary.is_some() {
+                    crate::channel::HistoryPolicy::Off
+                } else {
+                    crate::channel::HistoryPolicy::LastTenWithinThreeDays
+                })
             };
             if let Some(control) = authority.as_mut() {
                 // A crash must not publish a device-only genesis without its

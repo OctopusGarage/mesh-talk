@@ -503,7 +503,7 @@
     "pendingInviteHint": "接受邀請後加入頻道並睇新訊息。",
     "acceptInvite": "接受邀請",
     "declineInvite": "拒絕邀請",
-    "declineInviteConfirm": "拒絕邀請並退出頻道？",
+    "declineInviteConfirm": "拒絕今次邀請？之前保留嘅訊息唔會刪除。",
     "noneSelectedTitle": "尚未選擇對話",
     "noneSelectedDesc": "選擇一位聯絡人或頻道即可開始對話。",
     "unlockingTitle": "正在解鎖你的加密資料…",
@@ -1657,9 +1657,10 @@
     "savedLeaveOptions": "退出正在處理中，將使用本次要求儲存的選項。"
   },
   "temporary": {
+    "alone": "而家得你一個，可以邀請其他人或者結束對話。",
     "unavailable": "已揀嘅聯絡人暫時唔可用，請重新開啟視窗再揀。",
     "optionalTitle": "對話標題（可選）",
-    "description": "揀一個人開固定雙人對話，揀多人開臨時群組。留空就用建立時間命名。",
+    "description": "可以用預設標題，亦可以自己改。之後可以加減成員，新成員睇唔到加入前嘅訊息。",
     "title": "臨時對話",
     "idle": "冇新訊息後到期",
     "duration": "建立後到期",

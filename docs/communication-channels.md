@@ -7,16 +7,13 @@ the wire, `channel` also names a group conversation. Preserve that existing mean
 
 ## Temporary chats
 
-Temporary channels reserve the eight-byte MTTEMP01 ID prefix with 24 random
-bytes for groups. Fixed pairs reserve MTTEMP01FIXED002 with 16 random
-bytes. Their signed genesis uses MTCT2 and exactly two initial identities.
-Before creating a pair, the existing authenticated invitation query requests
-FixedPairCapability and requires version 2. Ordinary groups still request
-Capability version 1. An older peer cannot silently downgrade a pair.
-The two-account authority can be installed only once. Later membership
-snapshots and replacement grants are rejected. Acceptance, device inheritance,
-departure and owner dissolution use the existing controls. Group invitations
-retain MTCT1, including prior two-person groups. Both markers precede two big-endian u64 values
+New temporary chats use the mutable MTCT1 invitation with the MTTEMP01 ID
+prefix and 24 random bytes, even when inviting just one account. Use the
+existing account invitation capability and disable join history for every
+temporary invitation. MTTEMP01FIXED002 and MTCT2 remain reserved for older
+fixed pairs. Continue answering their version 2 capability probe and enforcing
+their immutable membership during replay.
+Both markers precede two big-endian u64 values
 (inactivity interval and absolute ceiling in milliseconds, zero for absent)
 and the membership snapshot. Older readers cannot decode this invitation.
 Only authorized message and file manifest headers in the channel projection
@@ -49,7 +46,10 @@ A text ID combines the account grant prefix and a random suffix. File offers
 reference a signed event for the same grant on the destination route. A new
 device can create that reference without another consent prompt. The reference
 alone cannot authorize recall. Group controls use the owner-authorized metadata
-index and a signed parent on sends. The enabled flag is public group policy
+index and a signed parent on sends. When the index is catching up, preserve
+normal causal parents and send without adding a rule from an incomplete index.
+A later lookup still requires the effective signed owner rule among the original
+parents. The enabled flag is public group policy
 metadata. On-demand reads use exact grant lookups and the active conversation
 uses existing desktop invalidations. No policy heartbeat or history rewrite
 is needed. Local durable acceptance cannot prove remote application. See

@@ -503,7 +503,7 @@
     "pendingInviteHint": "Aceite este convite para entrar no canal e ler novas mensagens.",
     "acceptInvite": "Aceitar convite",
     "declineInvite": "Recusar",
-    "declineInviteConfirm": "Recusar este convite e sair do canal?",
+    "declineInviteConfirm": "Recusar este convite? As mensagens anteriores que você manteve serão preservadas.",
     "noneSelectedTitle": "Nenhuma conversa selecionada",
     "noneSelectedDesc": "Escolha um contato ou canal para começar a conversar.",
     "unlockingTitle": "Desbloqueando seus dados criptografados…",
@@ -1657,9 +1657,10 @@
     "savedLeaveOptions": "Saindo do grupo. As opções salvas para esta solicitação serão aplicadas."
   },
   "temporary": {
+    "alone": "Só você está aqui. Convide alguém ou encerre a conversa.",
     "unavailable": "Um contato selecionado não está disponível. Reabra a janela para atualizar a seleção.",
     "optionalTitle": "Título (opcional)",
-    "description": "Escolha uma pessoa para uma conversa fixa a dois ou várias para um grupo temporário. Se deixar em branco, o título usará a data e a hora de criação.",
+    "description": "Você pode editar o título sugerido e adicionar ou remover pessoas depois. Novos membros não verão mensagens anteriores.",
     "title": "Conversa temporária",
     "idle": "Após inatividade",
     "duration": "Após a criação",

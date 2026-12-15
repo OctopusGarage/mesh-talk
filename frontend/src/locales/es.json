@@ -503,7 +503,7 @@
     "pendingInviteHint": "Acepta la invitación para unirte al canal y leer mensajes nuevos.",
     "acceptInvite": "Aceptar invitación",
     "declineInvite": "Rechazar",
-    "declineInviteConfirm": "¿Rechazar esta invitación y salir del canal?",
+    "declineInviteConfirm": "¿Rechazar esta invitación? Se conservarán los mensajes anteriores que hayas guardado.",
     "noneSelectedTitle": "Ninguna conversación seleccionada",
     "noneSelectedDesc": "Elige un contacto o canal para empezar a chatear.",
     "unlockingTitle": "Desbloqueando tus almacenes cifrados…",
@@ -1657,9 +1657,10 @@
     "savedLeaveOptions": "La salida está en curso. Se aplicarán las opciones guardadas de esta solicitud."
   },
   "temporary": {
+    "alone": "Solo estás tú. Invita a alguien o finaliza el chat.",
     "unavailable": "Un contacto seleccionado no está disponible. Vuelve a abrir el diálogo para actualizar la selección.",
     "optionalTitle": "Título (opcional)",
-    "description": "Elige a una persona para un chat fijo entre dos o a varias para un grupo temporal. Si omites el título, se usará la fecha y hora de creación.",
+    "description": "Puedes editar el título sugerido y añadir o quitar participantes después. Los nuevos miembros no verán los mensajes anteriores.",
     "title": "Chat temporal",
     "idle": "Tras un período sin mensajes",
     "duration": "Desde la creación",

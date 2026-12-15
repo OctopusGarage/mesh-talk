@@ -503,7 +503,7 @@
     "pendingInviteHint": "초대를 수락하면 채널에 참여하고 새 메시지를 읽을 수 있습니다.",
     "acceptInvite": "초대 수락",
     "declineInvite": "거절",
-    "declineInviteConfirm": "이 초대를 거절하고 채널에서 나갈까요?",
+    "declineInviteConfirm": "이 초대를 거절할까요? 보관 중인 이전 메시지는 삭제되지 않습니다.",
     "noneSelectedTitle": "선택한 대화가 없습니다",
     "noneSelectedDesc": "연락처나 채널을 선택하여 대화를 시작하세요.",
     "unlockingTitle": "암호화된 저장소 잠금 해제 중…",
@@ -1657,9 +1657,10 @@
     "savedLeaveOptions": "나가는 중입니다. 이 요청에 저장된 옵션이 적용됩니다."
   },
   "temporary": {
+    "alone": "현재 나만 참여 중입니다. 다른 사람을 초대하거나 대화를 종료하세요.",
     "unavailable": "선택한 연락처를 사용할 수 없습니다. 창을 다시 열고 선택하세요.",
     "optionalTitle": "제목(선택 사항)",
-    "description": "한 명을 선택하면 고정된 일대일 대화가, 여러 명을 선택하면 임시 그룹이 생성됩니다. 제목을 비워 두면 생성 시간이 사용됩니다.",
+    "description": "기본 제목을 수정할 수 있습니다. 나중에 멤버를 추가하거나 삭제할 수 있으며 새 멤버는 참여 전 메시지를 볼 수 없습니다.",
     "title": "임시 채팅",
     "idle": "새 메시지가 없을 때",
     "duration": "생성 후",

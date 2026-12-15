@@ -95,6 +95,8 @@
       "paths": [
         "crates/mesh-talk-core/src/channel/model.rs",
         "crates/mesh-talk-core/src/node/temporary.rs",
+        "crates/mesh-talk-core/src/node/join_history.rs",
+        "crates/mesh-talk-core/src/node/account_group/tests/owner_targets.rs",
         "crates/mesh-talk-core/src/node/channel_account_bootstrap.rs",
         "crates/mesh-talk-core/src/node/channels/account_invitation.rs",
         "crates/mesh-talk-core/src/node/account_group/operations.rs",
@@ -123,7 +125,7 @@
         }
       ],
       "capability": {
-        "summary": "Keep signed temporary pairs distinct from mutable groups and expose direct actions only after both accounts accept.",
+        "summary": "Switch temporary chat controls with accepted account membership, preserve legacy fixed pairs and exclude prior history from invitations.",
         "guide": "docs/help/topics/channels.md#temporary-chats",
         "invariants": [
           {
@@ -1607,6 +1609,7 @@
             "projected_group_removal_takes_effect_before_channel_book_refresh",
             "node::channel_account_authority::tests::",
             "node::account_group::access::raw_view_tests::",
+            "reference_modern_decline_uses_noise_and_keeps_left_without_acceptance_or_archive",
             "group_inventory_directory_",
             "node::channel_account_bootstrap::tests::",
             "node::channel_account_maintenance::tests::",
