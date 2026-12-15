@@ -69,10 +69,11 @@ Empty conversation and no-selection states have a quiet concentric motif, a clea
 
 Group member lists show people, their presence and account role. Device counts, routing identities and per-device sharing state stay out of the list. Personal sharing options live in Group settings.
 
-Direct chat headers and contact rows show presence on the avatar. Hovering
-the avatar or reading its accessible description gives the same status as the
-profile. Reserve the contact subtitle for drafts and the latest visible message
-summary. Center the name when neither exists. Keep protection and local
+Direct chat headers and contact rows show presence on the avatar. In the
+header, keep the status visible below the name, including the time since the
+last known local observation when offline. Truncate to one line and retain
+the full status on hover and in the profile button description. Reserve the
+sidebar contact subtitle for drafts and the latest visible message summary. Center the name when neither exists. Keep protection and local
 concealment in previews and their tooltips. Profiles and group member lists
 use one concise status line with recent local observation history when offline.
 Physical LAN observations expire at 15 seconds; cross-network observations keep

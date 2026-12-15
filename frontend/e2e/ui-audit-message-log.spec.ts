@@ -65,9 +65,11 @@ test("message log actions, menus, and reaction chips stay usable", async ({
   expect(menuBox!.y + menuBox!.height).toBeLessThanOrEqual(viewport!.height);
 });
 
-test("adjacent messages from one sender share a visible timestamp", async ({
+test("adjacent messages from one sender share a timestamp only within a local day", async ({
   page,
 }) => {
+  // Start two minutes before midnight in the configured Asia/Tokyo timezone.
+  await page.clock.install({ time: new Date("2030-03-08T23:58:00+09:00") });
   await enterChat(page);
   await openBobDm(page);
   const input = page.getByTestId("composer-input");
@@ -82,8 +84,20 @@ test("adjacent messages from one sender share a visible timestamp", async ({
   const second = page
     .getByTestId("message-bubble")
     .filter({ hasText: "second grouped message" });
+  await expect(first).toBeVisible();
   await expect(first.getByTestId("message-time")).toHaveCount(0);
   await expect(second.getByTestId("message-time")).toBeVisible();
+
+  // Cross midnight while staying inside the five-minute grouping window.
+  await page.clock.fastForward(130_000);
+  await input.fill("first message after midnight");
+  await page.getByTestId("composer-send").click();
+  const nextDay = page
+    .getByTestId("message-bubble")
+    .filter({ hasText: "first message after midnight" });
+  await expect(nextDay.getByTestId("message-time")).toBeVisible();
+  await expect(second.getByTestId("message-time")).toBeVisible();
+  await expect(first.getByTestId("message-time")).toHaveCount(0);
 });
 
 async function expectActionRowVisible(action: Locator) {

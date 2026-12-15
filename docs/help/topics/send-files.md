@@ -5,7 +5,7 @@ Attach a file in a conversation and control whether incoming transfers require a
 ## Send a file
 
 1. Open the intended direct conversation or channel. Expand the composer tools and choose the paperclip.
-2. Keep **Standard transfer** selected where shown. Select **Encrypted transfer** for private material. Choosing **Unencrypted transfer** allows network observers and post offices to read parts of the payload, which can include names inside a folder. Standard transfers to yourself always use encryption.
+2. Keep **Standard · Encrypted** for private material. To change the settings for this send, expand that row. Choosing **Unencrypted** allows network observers and post offices to read parts of the payload, which can include names inside a folder. Standard transfers to yourself always use encryption.
 3. Choose **Attach a file** or **Attach a folder**. Confirming the system picker starts the transfer. The next picker defaults to encryption, even if you cancelled. Retrying the same attachment keeps its original mode.
 
 Turning off encryption can speed up standard transfers of public files.
@@ -65,10 +65,10 @@ its most recent signed receipt.
 
 ## Send directly to one device
 
-In a private chat choose the paperclip and select **Direct transfer**. In **Message Yourself**, use **Send to my device now** for a one-time transfer. If it is unavailable, check the connection or choose
+In a private chat choose the paperclip, expand **Standard · Encrypted**, then select **Direct**. In **Message Yourself**, use **Send to my device now** for a one-time transfer. If it is unavailable, check the connection or choose
 **Standard transfer**. Groups only support standard transfers.
 
-One available device needs no selection. With several devices, the first to accept receives the file. You can also select a specific device. Choose **Speed first** only for public files on trusted networks. Under **Advanced options**, you can turn on **Verify file integrity with SHA-256**. This checkbox
+One available device needs no selection. With several devices, the first to accept receives the file. You can also select a specific device. Choose **Unencrypted** only for public files on trusted networks. Under **Advanced options**, you can turn on **Verify file integrity with SHA-256**. This checkbox
 starts off each time. Select **Choose a file to send…** and pick one file. The
 recipient has two minutes to select **Save as** and choose a new filename.
 Both devices need a compatible version and a direct connection.

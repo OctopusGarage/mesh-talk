@@ -1,4 +1,5 @@
 import * as Tooltip from "@radix-ui/react-tooltip";
+import { isRestoringFocus } from "./focus-restoration";
 import type { ReactElement, ReactNode } from "react";
 
 /** The trigger keeps its own accessible name and keyboard behavior. */
@@ -12,9 +13,22 @@ export function ControlHint({
   side?: "top" | "right";
 }) {
   return (
-    <Tooltip.Provider delayDuration={350} disableHoverableContent>
+    <Tooltip.Provider
+      delayDuration={350}
+      skipDelayDuration={0}
+      disableHoverableContent
+    >
       <Tooltip.Root>
-        <Tooltip.Trigger asChild>{children}</Tooltip.Trigger>
+        <Tooltip.Trigger
+          asChild
+          onFocus={(event) => {
+            // Cancel only the tooltip's default action. The opener keeps focus.
+            if (isRestoringFocus(event.currentTarget.ownerDocument))
+              event.preventDefault();
+          }}
+        >
+          {children}
+        </Tooltip.Trigger>
         <Tooltip.Portal>
           <Tooltip.Content
             side={side}

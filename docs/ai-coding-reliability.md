@@ -1545,6 +1545,12 @@ holds a list invocation at the mock boundary and compares bounds across
 loading, results, empty search and detail. Extend the
 [dialog audit](../frontend/e2e/ui-audit-dialogs.spec.ts) for new collection surfaces.
 
+**Restored focus and hints.** Keep [dialog focus ownership](module-boundaries.md#dialog-focus-ownership)
+separate from hint activation. In the [dialog tests](../frontend/src/components/ui/dialog.test.ts),
+exercise deferred close with the real trigger and assert both restored focus
+and a closed tooltip. In the [shell audit](../frontend/e2e/ui-audit-shell.spec.ts),
+verify that subsequent hover and keyboard navigation still disclose the hint.
+
 <a id="desktop-choice-rows"></a>
 **Desktop choice rows.** Popovers can autofocus a checked radio even when a
 pointer opens the menu. A label-level `focus-within` ring then frames the entire
@@ -3137,6 +3143,11 @@ window case and deterministic announcement-coalescing/deduplication tests in
 When capture and playback capabilities differ, assert each direction independently.
 The [call media scenarios](../frontend/e2e/call-media.spec.ts) require the participant
 without a camera to decode the remote video in both caller and callee roles.
+
+For calendar-dependent UI assertions, anchor the browser clock before
+navigation in the configured time zone. The [message log audit](../frontend/e2e/ui-audit-message-log.spec.ts)
+checks same-day timestamp grouping and crosses local midnight within the
+same five-minute window to isolate the calendar boundary.
 
 ### Deterministic stalls and recovery
 

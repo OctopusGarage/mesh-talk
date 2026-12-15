@@ -64,7 +64,8 @@ Use [Early access](settings.md#early-access) for capabilities that may disappear
 or still need real-world validation. Calling is generally available with a saved
 opt-out. Mark Nearby posts and My drive with quiet stage icons at their main
 entry points. Keep the feature name readable and disclose stage text on hover
-or keyboard focus. Use the same icons in settings.
+or deliberate keyboard focus. Returning focus after a dialog closes keeps
+the hint hidden until a new hover or focus. Use the same icons in settings.
 Keep details such as automatic copies under the parent feature. Sharing and
 automatic copies require separate decisions. Never use a maturity label to grant access.
 
@@ -395,8 +396,11 @@ See [membership](help/topics/channels.md#review-membership).
 Create a mutable temporary account group even for two people. Keep older
 signed fixed pairs immutable. Resolve direct controls from exactly two
 accepted accounts at roster refresh, including after removal or departure.
-Keep invitations history-free even when an older group used a different
-default. Keep live
+Keep the channel title and group avatar in the sidebar and header across
+membership changes. A contact alias belongs in the pair subtitle only.
+Show rename success in the submitting dialog and omit completed renames
+from recovered controls. Keep invitations history-free even when an older
+group used a different default. Keep live
 transfers and calls independent of chat history and expiry. Bind its lifetime to
 the signed invitation and reuse owner dissolution for early closure. Enforce
 expiry on reads and sends while the existing maintenance worker reclaims
@@ -419,9 +423,11 @@ Keep the microphone beside Send and group picture selection and capture under
 Camera. Open in photo mode and request audio only when recording starts.
 [Video capture](help/topics/send-files.md#record-a-video) requires review and
 explicit attachment submission. Keep protected capture image-only.
-The paperclip selects a file or folder. Explain both [transfer modes](attachment-transfer.md#payload-modes)
-before opening the native picker, which can submit immediately. A less private
-choice must never become the default for the next attachment.
+Keep file and folder actions visible below a collapsed [transfer settings](attachment-transfer.md#payload-modes)
+summary in private chats and groups. Check private direct availability on
+expansion and explain unavailable routes on hover or focus. Keep the selected
+protection and any plaintext warning visible before opening the native picker,
+which can submit immediately. Reset to encrypted standard transfer on reopen.
 Expose confirmed member copy counts in the group message’s status details.
 The [channel guide](help/topics/channels.md#understand-message-copy-status)
 describes member and post-office custody.
@@ -598,6 +604,13 @@ shortcut and restore control at the opposite edge. The footer shows the
 observed online count with its presence dot. Explain the count on hover and
 keyboard focus, retaining the short label on devices without hover.
 See [sidebar layout checks](../frontend/e2e/sidebar-row-layout.spec.ts).
+
+## Keep direct-message presence visible
+
+Show the current status below the contact name in the direct-message header.
+When offline, include the time since this client last observed the contact
+if known. Keep the full label available on hover and in the profile button
+description. Sidebar subtitles remain dedicated to drafts and previews.
 
 ## Show online contacts first in the sidebar
 

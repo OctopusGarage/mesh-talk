@@ -2,6 +2,7 @@
 import "@/lib/i18n";
 import { act, createElement as h } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { ControlHint } from "./control-hint";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
@@ -100,6 +101,45 @@ it("restores the original trigger after ordinary dialog close", async () => {
   expect(document.activeElement).toBe(document.body);
   await finishClose();
   expect(document.activeElement).toBe(element("dialog-trigger"));
+});
+it("restores a hinted opener silently and keeps later keyboard focus hints", async () => {
+  const trigger = h(
+    DialogTrigger,
+    { asChild: true },
+    h("button", { "data-testid": "hint-trigger" }, "Open"),
+  );
+  await act(async () =>
+    root.render(
+      h(
+        Dialog,
+        null,
+        h(ControlHint, { content: "Preview", children: trigger }),
+        h(
+          DialogContent,
+          null,
+          h(DialogTitle, null, "Drive"),
+          h(DialogDescription, null, "Files"),
+          h(
+            DialogPrimitive.Close,
+            { asChild: true },
+            h("button", { "data-testid": "hint-close" }, "Close"),
+          ),
+        ),
+      ),
+    ),
+  );
+  const button = element("hint-trigger");
+  const hint = () => document.querySelector('[role="tooltip"]');
+  await act(async () => button.click());
+  expect(element("hint-close")).toBeDefined();
+  expect(hint()).toBeNull();
+  await click("hint-close");
+  await finishClose();
+  expect(document.activeElement).toBe(button);
+  expect(hint()).toBeNull();
+  await act(async () => button.blur());
+  await act(async () => button.focus());
+  expect(hint()?.textContent).toBe("Preview");
 });
 it("preserves a newer connected focus owner when deferred close finishes", async () => {
   await open();

@@ -176,13 +176,7 @@ export function TemporaryOptions({
     </fieldset>
   );
 }
-export function TemporaryNotice({
-  info,
-  title,
-}: {
-  info: TemporaryChatInfo;
-  title?: string;
-}) {
+export function TemporaryNotice({ info }: { info: TemporaryChatInfo }) {
   const { t, i18n } = useTranslation();
   const date = (ms: number) =>
     new Intl.DateTimeFormat(i18n.language, {
@@ -204,7 +198,7 @@ export function TemporaryNotice({
       <div>
         <p className="font-medium">
           {[
-            title || t("temporary.title"),
+            t("temporary.title"),
             rule,
             t("temporary.expires", { date: date(info.expires_at_ms) }),
             info.idle_ms && info.hard_deadline_ms

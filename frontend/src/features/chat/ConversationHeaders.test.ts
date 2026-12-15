@@ -185,3 +185,25 @@ it.each(["waiting_for_device", "requires_upgrade", "reconciling"] as const)(
     expect(html).not.toContain("Pending invitation");
   },
 );
+
+it("keeps the shared title above the temporary peer and their last observation", () => {
+  usePresence.setState({
+    map: { bob: { online: false, last_seen_secs: 7200 } },
+  });
+  const html = renderToStaticMarkup(
+    createElement(ChannelHeader, {
+      id: "group",
+      name: "Project",
+      temporary: true,
+      temporaryPeer: { account: "bob", name: "Bobby" },
+      memberCount: 2,
+      archived: false,
+      dissolved: false,
+      left: false,
+      pendingInvite: false,
+    }),
+  );
+  expect(html).toContain('title="Project"');
+  expect(html).toContain("Bobby · Offline · Seen by this client 2h ago");
+  expect(html).not.toContain("Bobby · Project");
+});

@@ -1,5 +1,4 @@
 import {
-  channelCapabilities,
   canParticipateChannel,
   channelLifecycle,
   isChannelInvitation,
@@ -68,12 +67,10 @@ export function conversationList(
       prioritizeSubtitle: false,
     });
   }
-  const contactNames = new Map<string, string>();
   for (const a of accounts) {
     const id = a.account_id;
     if (id === ownAccount) continue;
     const identity = displayIdentity({ accountId: id, accounts, favorites });
-    contactNames.set(id, identity.name);
     const renameName = identity.canonicalName;
     const row: ConversationListRow = {
       id,
@@ -94,8 +91,6 @@ export function conversationList(
   for (const c of channels) {
     const id = c.channel_id;
     const participant = canParticipateChannel(c);
-    const peer = channelCapabilities(c, ownAccount).directPeer;
-    const localName = peer && contactNames.get(peer);
     const { accessPending, archived, dissolved, left } = channelLifecycle(c);
     const referenceOnly = c.shared_reference && c.account_access === undefined;
     const lifecycleCaption = c.previous_account
@@ -126,9 +121,7 @@ export function conversationList(
       conv: {
         kind: "channel",
         id,
-        name:
-          favorites[id]?.custom_alias ||
-          (localName ? localName + " · " + c.name : c.name),
+        name: favorites[id]?.custom_alias || c.name,
       },
       pinned: !c.previous_account && (favorites[id]?.pinned ?? false),
       subtitle:
