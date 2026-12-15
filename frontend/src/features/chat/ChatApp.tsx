@@ -1,3 +1,4 @@
+import { DirectTransfers } from "./DirectTransfer";
 import { startConcealment } from "@/store/messageConcealment";
 import { errorMessage } from "@/lib/error";
 import { rosterProjection } from "@/lib/rosterProjection";
@@ -220,6 +221,12 @@ export function ChatApp() {
             <Sidebar />
           </SidebarContactDialogs>
           <ConversationView />
+          {owner && ready && (
+            <DirectTransfers
+              key={`${owner}:${generation}:${presenceRun}:${presenceIdentity}`}
+              owner={owner}
+            />
+          )}
           <CallDialog />
           <GroupVoiceControls />
           <div className="absolute inset-x-4 top-3 z-40 flex flex-col gap-2">

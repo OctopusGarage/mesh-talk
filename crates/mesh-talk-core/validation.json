@@ -53,6 +53,35 @@
         "Check docs/evals/README.md#mobile-pwa-acceptance-inventory for installation, selection, zoom and offline repair. Use PWA_EVAL_DIR for development mobile captures and review docs/evals/mobile-pwa-ai-eval-suite.json. Exercise Back, camera cancellation, denied access, rescan, grant cleanup and route changes. Check local search, clipboard denial, quote cancellation, oversize recovery and quoted delivery between paired profiles. Check forwarder address labels, signed per-node reachability, offline state, navigation and draft retention. Verify a managed root QR at desktop size, digest mismatch rejection, local camera decoding and track release, restored binding on foreground return and reload, no ID input, signed contact list replay and forgery rejection, same-desktop contact rescans with single-use invitations, exact local DER download, post-expiry signed recheck without enrollment, legacy codes, camera link confirmation, OS guidance and retry after an unreachable gateway, rejected identity before enrollment, one-tap send, foreground replies, direct and office routes, and loss of desktop HTTP versus full shutdown.","Exercise cross-origin HTTPS pairing on the built Pages shell, including invalid proof, reuse and offline reload. Run scripts/e2e-pwa-enrollment.mjs against the built native CLI to check pinned gateway identity, signed recipient exchange keys, exact native peer lookup, one-time authorization, outbox continuity across offline reload, two-way text through an authenticated native gateway, and retry after an invalid recipient receipt. Run cargo test -p mesh-talk-core --test browser_ratchet for authenticated browser/native text, sticker fallback, protected content, malformed bodies and out-of-order replies."]
     },
     {
+      "id": "core-direct-file",
+      "paths": [
+        "crates/mesh-talk-core/src/node/serving.rs",
+        "crates/mesh-talk-core/src/node/direct_file.rs",
+        "crates/mesh-talk-core/src/node/direct_file/"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk-core",
+          "filters": [
+            "node::direct_file::"
+          ]
+        }
+      ],
+      "consumers": [
+        "desktop-direct-file"
+      ],
+      "capability": {
+        "summary": "Send one live file to a private peer or certified sibling with explicit payload protection.",
+        "guide": "docs/attachment-transfer.md#live-direct-transfer",
+        "invariants": [
+          {
+            "name": "Only fresh direct routes qualify, including after admission waits. Only explicit consent permits a body. Encryption defaults on without downgrade. Optional SHA-256 defaults off. An authenticated save receipt completes the send.",
+            "reference": "docs/attachment-transfer.md#live-direct-transfer"
+          }
+        ]
+      }
+    },
+    {
       "id": "core-temporary-chats",
       "paths": [
         "crates/mesh-talk-core/src/channel/model.rs",

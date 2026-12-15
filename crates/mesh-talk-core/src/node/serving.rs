@@ -1051,6 +1051,12 @@ impl Node {
             .await;
             return;
         }
+        if let Some(request) = first.strip_prefix(super::direct_file::PREFIX) {
+            if !is_relay {
+                Box::pin(self.receive_direct_file(channel, request)).await;
+            }
+            return;
+        }
         if first.starts_with(super::account_sync::forum::PROBE) {
             let _ = tokio::time::timeout(
                 SERVE_IDLE_TIMEOUT,

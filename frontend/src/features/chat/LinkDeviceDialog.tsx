@@ -362,6 +362,8 @@ function OwnedLinkDeviceDialog({
     let displayed = false;
     try {
       if (stopRef.current) await stopRef.current;
+      // Keep the two-minute invitation lifetime available for scanning.
+      if (phone) await QRCodeSVG.warm();
       if (
         !ownsSourceAccount() ||
         !openRef.current ||
@@ -369,6 +371,7 @@ function OwnedLinkDeviceDialog({
       )
         return;
       if (phone) {
+        if (!QRCodeSVG.loaded()) throw new Error(t("common.loadFailed"));
         const url = await chat.startPhoneLinking();
         started = true;
         if (

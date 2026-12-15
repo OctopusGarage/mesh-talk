@@ -60,6 +60,13 @@ playback deadline. Recovering a call means hearing the current speaker again.
 | Call invitation and negotiation | Short-lived device signals over direct Noise or a live forwarding route | A ringing acknowledgement proves the invitation reached a device. Expired invitations cannot ring on reconnect. |
 | Live audio or video | WebRTC for direct calls and compatible group voice. [Shared-route group voice](help/topics/calls.md#group-voice-meetings) distributes encrypted per-speaker tracks over UDP. | Check advancing received audio samples or decoded video frames independently of signaling and connection state. |
 
+A [paired phone](help/topics/link-devices.md#pair-a-phone-with-the-browser-gateway-preview)
+can exchange account messages through a computer or post office. Phone presence
+and mailbox reachability do not establish a direct file route or media support.
+[Live file offers](attachment-transfer.md#live-direct-transfer) require a fresh
+direct route and recipient consent. Keep their first-frame dispatch separate
+from phone submission and retrieval on the authenticated connection.
+
 Peer identity and discovery can serve several paths. Each path still checks
 its own authorization, reachability and recovery rules. For example, a
 [call whiteboard](help/topics/calls.md#sketch-together-on-a-whiteboard) exchanges
@@ -79,6 +86,7 @@ for work on bandwidth contention.
 | Change a group announcement or membership | [Group metadata](../crates/mesh-talk-core/src/node/group_metadata.rs), `set_channel_announcement_if`, or the corresponding [invitation and acceptance operations](../crates/mesh-talk-core/src/node/channels.rs) | Each operation enforces the actor's authority and applies its signed state transition. Rendering an announcement as chat text alone cannot update group state. |
 | Synchronize my devices | [Account sync](../crates/mesh-talk-core/src/node/account_sync.rs) and [account documents](../crates/mesh-talk-core/src/node/account_documents) | The category owner defines portable state, merge/deletion behavior and policy. For example, a supported account preference uses `set_account_preference`. An authorized sibling receives only enabled data. |
 | Publish my avatar, introduction or display name to eligible known devices | [Account profile edits](../crates/mesh-talk-core/src/node/account_profile_io.rs), `save_account_profile_if`, or [avatar publication](../crates/mesh-talk-core/src/node/profile_io.rs), `set_avatar_if` | A signed profile revision establishes authorship. Publication selects eligible peer devices, excluding post offices as readers. A newly discovered eligible peer can receive the retained revision. |
+| Send one live file in a private chat or Message Yourself | [Direct file](../crates/mesh-talk-core/src/node/direct_file.rs), `start_direct_file` | [Explicit acceptance and a save receipt](attachment-transfer.md#live-direct-transfer) from the chosen authenticated device. |
 | Offer an attachment or retrieve its bytes | [Files](../crates/mesh-talk-core/src/node/files.rs), `enqueue_file_to_account` or `enqueue_file_channel_progress_expiring_if`, and [consent](../crates/mesh-talk-core/src/node/file_consent.rs) | A durable offer has a message identity. See [attachment transfer](attachment-transfer.md#duplicate-work-and-completion) for availability, permission, custody, device completion and save evidence. |
 | Signal an active call or share live media | [Call signaling](../crates/mesh-talk-core/src/node/call.rs), `send_call_signal_if`, and the [media contract](network-design-reference.md#f-calls-live-signaling-and-separate-media) | Signaling targets a live device over direct Noise or short-lived office forwarding. The device acknowledges ringing. Verify the negotiated media path independently. Expired offers are discarded. |
 

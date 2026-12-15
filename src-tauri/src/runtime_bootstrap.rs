@@ -154,6 +154,12 @@ pub(crate) fn spawn_node_runtime<R: tauri::Runtime>(
         .await
         {
             Ok(runtime) => {
+                let direct_app = app_handle.clone();
+                runtime
+                    .handle()
+                    .enable_direct_files(std::sync::Arc::new(move || {
+                        let _ = direct_app.emit("direct-file-changed", ());
+                    }));
                 let session = integration_state.session().clone();
                 let generation = authority.lease.generation();
                 let lock = integration_state.app_lock().clone();

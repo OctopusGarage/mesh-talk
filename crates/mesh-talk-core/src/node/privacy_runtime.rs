@@ -113,7 +113,8 @@ fn denied() -> io::Error {
     io::Error::new(io::ErrorKind::PermissionDenied, "privacy operation denied")
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum DialPurpose {
+enum DialPurpose<'a> {
+    DirectFile { account: &'a str, network: u64 },
     Ordinary,
     Interactive,
     MailboxWatch,
@@ -1619,6 +1620,23 @@ impl Node {
         .await
     }
 
+    pub(super) async fn privacy_dial_direct_file(
+        &self,
+        addr: std::net::SocketAddr,
+        expected: &PublicIdentity,
+        account: &str,
+        network: u64,
+    ) -> Result<SecureChannel<TcpStream>, TransportError> {
+        self.privacy_dial_budgeted(
+            addr,
+            expected,
+            super::session_pool::AuthenticationPriority::Ordinary,
+            DialPurpose::DirectFile { account, network },
+            super::session_pool::AuthenticationAdmission::Backpressure,
+        )
+        .await
+    }
+
     /// Dedicated bounded mailbox watch, with the same privacy, identity and
     /// authentication admission as an ordinary outgoing connection.
     pub(in crate::node) async fn privacy_watch_dial(
@@ -1657,7 +1675,7 @@ impl Node {
         addr: std::net::SocketAddr,
         expected: &PublicIdentity,
         priority: super::session_pool::AuthenticationPriority,
-        purpose: DialPurpose,
+        purpose: DialPurpose<'_>,
         admission: super::session_pool::AuthenticationAdmission,
     ) -> Result<SecureChannel<TcpStream>, TransportError> {
         // One caller owns every route attempt and the disclosure lease. Keep
@@ -1676,7 +1694,7 @@ impl Node {
         addr: std::net::SocketAddr,
         expected: &PublicIdentity,
         priority: super::session_pool::AuthenticationPriority,
-        purpose: DialPurpose,
+        purpose: DialPurpose<'_>,
         admission: super::session_pool::AuthenticationAdmission,
     ) -> Result<SecureChannel<TcpStream>, TransportError> {
         #[cfg(test)]
@@ -1710,13 +1728,25 @@ impl Node {
         }
         #[cfg(test)]
         self.trace_account_client(expected, || "dial_policy_admitted".into());
-        let interactive = purpose == DialPurpose::Interactive;
+        let interactive = matches!(
+            purpose,
+            DialPurpose::Interactive | DialPurpose::DirectFile { .. }
+        );
         let watch = purpose == DialPurpose::MailboxWatch;
         let mut candidates = if let DialPurpose::Forum { serving } = purpose {
             self.forum_dial_candidates(expected, serving)
         } else {
             self.privacy_route_candidates(addr, expected, announce.as_ref())
         };
+        // The general dialer also knows historical addresses. A live file
+        // needs fresh discovery for each candidate, including staggered dials.
+        let route_allowed = |candidate| match purpose {
+            DialPurpose::DirectFile { account, network } => {
+                self.direct_file_endpoint(expected, account, candidate, network)
+            }
+            _ => true,
+        };
+        candidates.retain(|candidate| route_allowed(*candidate));
         let recipient_delivery = matches!(
             admission,
             super::session_pool::AuthenticationAdmission::RecipientDelivery
@@ -1807,6 +1837,9 @@ impl Node {
                         async {
                             #[cfg(test)]
                             self.trace_account_client(expected, || "dial_tcp_connect_begin".into());
+                            if !route_allowed(candidate) {
+                                return Err(TransportError::AdmissionDenied);
+                            }
                             let stream = TcpStream::connect(candidate).await?;
                             #[cfg(test)]
                             self.trace_account_client(expected, || "dial_tcp_connect_end".into());

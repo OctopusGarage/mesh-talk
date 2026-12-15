@@ -7,6 +7,7 @@ import {
   type DeviceSyncPolicy,
   type DeviceSyncStatus,
 } from "@/lib/api/chat";
+import { QRCodeSVG } from "./chatViews";
 import { auth } from "@/lib/api/auth";
 import { accountDocuments } from "@/lib/api/accountDocuments";
 import { diag } from "@/lib/api/diagnostics";
@@ -1141,6 +1142,38 @@ it("refreshes device sync on its owner signal and retains the visible fallback",
   expect(chat.getDeviceSyncStatus).toHaveBeenCalledTimes(4);
 });
 
+it("does not issue a phone invitation after changing sessions during QR loading", async () => {
+  const issue = vi.spyOn(chat, "startPhoneLinking").mockResolvedValue("unused");
+  const pending = deferred<void>();
+  vi.spyOn(QRCodeSVG, "warm").mockReturnValueOnce(pending.promise);
+  await render();
+  await open();
+  await act(async () =>
+    dialog()!
+      .querySelector<HTMLButtonElement>('[data-testid="link-phone"]')!
+      .click(),
+  );
+  expect(issue).not.toHaveBeenCalled();
+  await replaceSession("owner-b", 2);
+  await act(async () => pending.resolve());
+  expect(issue).not.toHaveBeenCalled();
+});
+
+it("keeps phone linking retryable without issuing a code when QR loading fails", async () => {
+  const issue = vi.spyOn(chat, "startPhoneLinking").mockResolvedValue("unused");
+  vi.spyOn(QRCodeSVG, "warm").mockResolvedValueOnce(undefined);
+  vi.spyOn(QRCodeSVG, "loaded").mockReturnValueOnce(false);
+  await render();
+  await open();
+  const button = dialog()!.querySelector<HTMLButtonElement>(
+    '[data-testid="link-phone"]',
+  )!;
+  await act(async () => button.click());
+  expect(issue).not.toHaveBeenCalled();
+  expect(dialog()!.textContent).toContain(i18n.t("common.loadFailed"));
+  expect(button.disabled).toBe(false);
+});
+
 it("issues only a phone certificate invitation and cancels it on back", async () => {
   const issue = vi
     .spyOn(chat, "startPhoneLinking")
@@ -1158,9 +1191,10 @@ it("issues only a phone certificate invitation and cancels it on back", async ()
       .querySelector<HTMLButtonElement>('[data-testid="link-phone"]')!
       .click(),
   );
+  await act(async () => vi.dynamicImportSettled());
   expect(issue).toHaveBeenCalledOnce();
   expect(chat.startLinking).not.toHaveBeenCalled();
-  expect(dialog()!.querySelector('[data-testid="phone-qr"]')).not.toBeNull();
+  expect(dialog()!.querySelector('svg[data-testid="phone-qr"]')).not.toBeNull();
   expect(dialog()!.textContent).toContain("ABCD ABCD");
   expect(dialog()!.textContent).toContain("CDEFCDEF");
   expect(dialog()!.textContent).not.toContain("privateDER");
@@ -1173,6 +1207,7 @@ it("issues only a phone certificate invitation and cancels it on back", async ()
 });
 
 it("retains only the public root fingerprint after the phone code expires", async () => {
+  await QRCodeSVG.warm();
   vi.useFakeTimers();
   vi.spyOn(chat, "startPhoneLinking").mockResolvedValue(
     "https://app.test/mesh-talk/pwa/#link=secret&ca=" +
@@ -1186,7 +1221,7 @@ it("retains only the public root fingerprint after the phone code expires", asyn
       .querySelector<HTMLButtonElement>('[data-testid="link-phone"]')!
       .click(),
   );
-  expect(dialog()!.querySelector('[data-testid="phone-qr"]')).not.toBeNull();
+  expect(dialog()!.querySelector('svg[data-testid="phone-qr"]')).not.toBeNull();
   await act(async () => vi.advanceTimersByTimeAsync(120000));
   expect(dialog()!.querySelector('[data-testid="phone-qr"]')).toBeNull();
   expect(

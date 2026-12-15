@@ -4,6 +4,8 @@ import {
   ScreenshotEditor,
   VoiceCaptureDialog,
 } from "./chatViews";
+import { DirectSend } from "./DirectTransfer";
+import { useDirectDevices } from "./useDirectDevices";
 import { useStickerActions } from "./useStickerActions";
 import type { AttachmentTransferMode } from "@/lib/types";
 import { decodeCodeBlock, encodeCodeBlock } from "@/lib/codeBlock";
@@ -165,6 +167,7 @@ export function Composer({
   onDraftChange,
   onAttach,
   allowPlainTransfer,
+  directRecipient,
   onCamera,
   onVoice,
   onAttachDirectory,
@@ -206,6 +209,7 @@ export function Composer({
   onVoice?: () => void;
   onAttach?: (mode?: AttachmentTransferMode) => void;
   allowPlainTransfer?: boolean;
+  directRecipient?: { owner: string; account: string; name: string };
   onAttachDirectory?: (mode?: AttachmentTransferMode) => void;
   /** Send copied files after the user presses Enter or Send. */
   onPasteFiles?: (files: File[]) => Promise<void>;
@@ -263,6 +267,7 @@ export function Composer({
   const [expiryOpen, setExpiryOpen] = useState(false);
   const [protectionOpen, setProtectionOpen] = useState(false);
   const [screenshotMenuOpen, setScreenshotMenuOpen] = useState(false);
+
   const [mediaMenu, setMediaMenu] = useState<"camera" | "files" | null>(null);
   const [showTools, setShowTools] = useState(false);
   const [pendingSend, setPendingSend] = useState<"text" | "files" | null>(null);
@@ -1092,6 +1097,14 @@ export function Composer({
                   )}
                   allowPlain={!!allowPlainTransfer && !protection}
                   blocked={!!protection}
+                  direct={
+                    mediaMenu === "files" &&
+                    directRecipient &&
+                    !protection &&
+                    expiryDurationMs == null
+                      ? directRecipient
+                      : undefined
+                  }
                   file={onAttach}
                   folder={onAttachDirectory}
                   close={() => setMediaMenu(null)}
@@ -1414,114 +1427,160 @@ export function Composer({
 // carry a plaintext choice into a later attachment.
 function AttachmentChoices({
   allowPlain,
+  direct,
   blocked,
   file,
   folder,
   close,
 }: {
   allowPlain: boolean;
+  direct?: { owner: string; account: string; name: string };
   blocked: boolean;
   file?: (mode?: AttachmentTransferMode) => void;
   folder?: (mode?: AttachmentTransferMode) => void;
   close: () => void;
 }) {
   const { t } = useTranslation();
-  const [plain, setPlain] = useState(false);
+  const [live, setLive] = useState(false);
+  const [encrypted, setEncrypted] = useState(true);
+  const routes = useDirectDevices(direct?.owner, direct?.account);
+  const available = !!routes.devices?.length;
   const group = useId();
+  const control =
+    "mt-1 size-3.5 shrink-0 accent-signal focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+  const ProtectionIcon = encrypted ? Lock : LockOpen;
   return (
     <>
-      {allowPlain && (
+      {direct && (
         <fieldset className="mb-1 border-b pb-1">
           <legend className="px-3 pt-2 pb-1 text-xs font-medium text-muted-foreground">
             {t("composer.transferMode")}
           </legend>
-          {[false, true].map((isPlain) => {
-            const Icon = isPlain ? LockOpen : Lock;
-            const selected = plain === isPlain;
+          {[false, true].map((fast) => {
+            const Icon = fast ? Zap : Paperclip;
+            const disabled = fast && !available;
             return (
               <label
-                key={String(isPlain)}
-                className="flex cursor-pointer items-start gap-3 rounded-md px-3 py-2 hover:bg-accent/50"
+                key={String(fast)}
+                className={cn(
+                  "flex items-start gap-3 rounded-md px-3 py-2",
+                  disabled
+                    ? "cursor-not-allowed text-muted-foreground"
+                    : "cursor-pointer hover:bg-accent/50",
+                )}
               >
                 <Icon
                   aria-hidden="true"
                   className={cn(
                     "mt-0.5 size-4 shrink-0",
-                    selected && isPlain && "text-destructive",
+                    live === fast && !disabled && "text-signal",
                   )}
                 />
                 <span className="min-w-0 flex-1 text-[13px] font-medium leading-5">
-                  <span className="flex flex-wrap items-baseline gap-x-2">
-                    {t(isPlain ? "files.plaintextMode" : "files.encryptedMode")}
-                    <span
-                      title={
-                        isPlain ? t("composer.plainSpeedDetail") : undefined
-                      }
-                      className="inline-flex items-center gap-1 text-xs font-normal text-muted-foreground"
-                    >
-                      {isPlain && (
-                        <Zap aria-hidden="true" className="size-3 shrink-0" />
-                      )}
-                      {t(
-                        isPlain
-                          ? "composer.plainSpeed"
-                          : "composer.recommendedMode",
-                      )}
-                    </span>
-                  </span>
+                  {t(fast ? "direct.title" : "direct.standard")}
                   <span className="mt-0.5 block text-xs font-normal leading-4 text-muted-foreground">
                     {t(
-                      isPlain ? "composer.plainHint" : "composer.encryptedHint",
+                      fast
+                        ? disabled && !live
+                          ? routes.devices
+                            ? "direct.offline"
+                            : "common.loading"
+                          : "direct.hint"
+                        : allowPlain
+                          ? "direct.standardHint"
+                          : "direct.personalHint",
                     )}
                   </span>
                 </span>
                 <input
                   type="radio"
                   name={group}
-                  checked={selected}
-                  onChange={() => setPlain(isPlain)}
+                  checked={live === fast}
+                  disabled={disabled}
+                  onChange={() => {
+                    setLive(fast);
+                    setEncrypted(true);
+                  }}
                   data-testid={
-                    isPlain ? "composer-mode-plain" : "composer-mode-encrypted"
+                    fast ? "composer-mode-direct" : "composer-mode-standard"
                   }
-                  className="mt-1 size-3.5 shrink-0 accent-signal focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                  className={control}
                 />
               </label>
             );
           })}
         </fieldset>
       )}
-      {[
-        {
-          action: file,
-          icon: Paperclip,
-          label: t("composer.attach"),
-          id: "composer-attach",
-        },
-        {
-          action: folder,
-          icon: FolderUp,
-          label: t("composer.attachDirectory"),
-          id: "composer-attach-directory",
-        },
-      ].map(
-        ({ action, icon: Icon, label, id }) =>
-          action && (
-            <Button
-              key={id}
-              variant="ghost"
-              disabled={blocked}
-              data-testid={id}
-              className="h-10 w-full justify-start gap-3 px-3"
-              onClick={() => {
-                close();
-                if (allowPlain && plain) action("plainTcp");
-                else action();
-              }}
-            >
-              <Icon />
-              {label}
-            </Button>
-          ),
+      {live && direct ? (
+        <DirectSend {...direct} routes={routes} close={close} />
+      ) : (
+        <>
+          {allowPlain && (
+            <label className="flex cursor-pointer items-start gap-3 rounded-md px-3 py-2 hover:bg-accent/50">
+              <ProtectionIcon
+                aria-hidden="true"
+                className={cn(
+                  "mt-0.5 size-4 shrink-0",
+                  !encrypted && "text-destructive",
+                )}
+              />
+              <span className="min-w-0 flex-1 text-[13px] font-medium">
+                {t("files.encryptedMode")}
+                <span
+                  className={cn(
+                    "mt-0.5 block text-xs font-normal",
+                    encrypted ? "text-muted-foreground" : "text-destructive",
+                  )}
+                  role={encrypted ? undefined : "alert"}
+                >
+                  {t(
+                    encrypted ? "composer.encryptedHint" : "composer.plainHint",
+                  )}
+                </span>
+              </span>
+              <input
+                type="checkbox"
+                className={control}
+                checked={encrypted}
+                onChange={(e) => setEncrypted(e.currentTarget.checked)}
+                data-testid="composer-mode-encrypted"
+              />
+            </label>
+          )}
+          {[
+            {
+              action: file,
+              icon: Paperclip,
+              label: t("composer.attach"),
+              id: "composer-attach",
+            },
+            {
+              action: folder,
+              icon: FolderUp,
+              label: t("composer.attachDirectory"),
+              id: "composer-attach-directory",
+            },
+          ].map(
+            ({ action, icon: Icon, label, id }) =>
+              action && (
+                <Button
+                  key={id}
+                  variant="ghost"
+                  disabled={blocked}
+                  data-testid={id}
+                  className="h-10 w-full justify-start gap-3 px-3"
+                  onClick={() => {
+                    close();
+                    if (allowPlain && !encrypted) action("plainTcp");
+                    else action();
+                  }}
+                >
+                  <Icon />
+                  {label}
+                </Button>
+              ),
+          )}
+        </>
       )}
     </>
   );

@@ -8,6 +8,55 @@ authorization and custody invariants. The [decision log](decisions.md#chunk-addr
 records compatibility choices. The [performance requirements](performance-requirements.md#outgoing-file-preparation)
 own regression budgets and measurement requirements.
 
+## Live direct transfer
+
+Private chats and Message Yourself can offer one file to one directly
+discovered device. A same-account target must be another certified device.
+Manual live offers are independent of background history and attachment sync.
+The desktop selects a fresh route for its certified account and opens a
+dedicated Noise session pinned to that device. Both endpoints enforce personal
+privacy and account admission. A supporting receiver must approve a destination
+before the first byte. An unsupported or unreachable peer ends this attempt.
+No ordinary attachment, account fan-out, office grant or automatic retry is created.
+
+The open picker checks the backend device list again on roster changes and
+around file selection. Disable direct transfer when there is no eligible device.
+A routed discovery result may cross LANs. A post-office directory entry alone
+cannot authorize a connection. Each candidate in the bounded dial must still
+have fresh direct discovery for that device and account after admission waits.
+A network change during setup invalidates the attempt. The authenticated
+connection and receiver approval establish actual availability.
+
+The authenticated v1 offer binds the name, size and flags. Bit 0 requests
+an additional SHA-256 of the streamed bytes. Bit 1 selects Noise encryption
+for the body. Reject all other bits. Legacy plaintext offers (0 and 1) keep
+the original `accept` reply and exact-length raw TCP body. Encrypted offers
+(2 and 3) require `accept-noise` and exactly 32 KiB per authenticated frame
+except for a shorter final frame. A zero-byte file has no body frames.
+Old receivers reject the new flags. Never retry as plaintext.
+The final authenticated frame carries a completion marker or the requested
+digest. Encryption defaults on and SHA-256 off for each selection. Only the
+plaintext body can be read by observers on the network path.
+The sender checks the open source length and modification time again. These
+checks cannot guarantee a snapshot when another process edits the source.
+
+For plaintext without SHA-256, Linux and macOS send the open file with
+`sendfile`. Each 512 KiB range rechecks admission after the policy wait.
+A failed native write retires the connection because the peer may have
+received a prefix. All other sends use a two-block reader queue. The receiver
+always uses a two-block writer queue. Both queues use 512 KiB blocks. File workers hold runtime work permits
+and cannot publish. The receiving device owns the temporary file
+beside the chosen destination. Only a successful final frame, current session,
+lock revision and policy can publish without overwriting. The sender needs the
+authenticated save receipt. Losing that receipt can leave a saved file with an
+unconfirmed sender. Publication does not promise power-loss durability.
+
+Four active sessions per participant share a twelve-row in-memory projection,
+with one live session per peer per direction. Progress wakes are coalesced at
+200 ms per session. Decision waits expire after two minutes and body waits after
+30 seconds of inactivity per block. Cancellation closes the queues and retirement
+clears session state. No background scans, polling or history are required.
+
 ## Shared lifecycle
 
 1. **Stage and offer.** The sender prepares a profile-owned source and sends a

@@ -506,6 +506,7 @@ pub fn run_tauri_configured(
                 crate::chat_commands::send_dm,
                 crate::chat_commands::call_ice_servers,
                 crate::chat_commands::send_call_signal,
+                crate::chat_commands::owner_direct_file,
                 crate::chat_commands::group_voice_member,
                 crate::chat_commands::group_voice_envelope,
                 crate::chat_commands::group_voice_fanout_status,

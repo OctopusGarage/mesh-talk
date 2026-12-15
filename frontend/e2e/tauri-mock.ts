@@ -2933,6 +2933,19 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
           }),
 
           // presence
+          owner_direct_file: (a) => {
+            const action = a.action as { kind: string; account?: string };
+            return action.kind === "devices"
+              ? peers
+                  .filter(
+                    (p) =>
+                      p.account_id === action.account &&
+                      !p.post_office &&
+                      (p.directly_reachable || p.discovered_on_lan),
+                  )
+                  .map((p) => ({ id: p.user_id, name: p.name }))
+              : [];
+          },
           owner_roster_observation: (a) => ({
             identity: {
               owner: a.owner,

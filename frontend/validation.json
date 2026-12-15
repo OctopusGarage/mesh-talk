@@ -2,6 +2,28 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "frontend-direct-file",
+      "paths": [
+        "frontend/src/features/chat/DirectTransfer.tsx",
+        "frontend/src/features/chat/useDirectDevices.ts",
+        "frontend/src/features/chat/DirectTransfer.test.ts"
+      ],
+      "frontend": [
+        "src/features/chat/DirectTransfer.test.ts",
+        "src/features/chat/ComposerAdmission.test.ts"
+      ],
+      "capability": {
+        "summary": "Send one live file to a private peer or certified sibling with explicit payload protection.",
+        "guide": "docs/attachment-transfer.md#live-direct-transfer",
+        "invariants": [
+          {
+            "name": "Disable direct transfer without a current device and recheck the selected device before sending. Encryption defaults on without downgrade. Optional SHA-256 defaults off. An authenticated save receipt completes the send.",
+            "reference": "docs/attachment-transfer.md#live-direct-transfer"
+          }
+        ]
+      }
+    },
+    {
       "id": "frontend-temporary-chats",
       "paths": [
         "frontend/src/features/chat/TemporaryChat.tsx",
