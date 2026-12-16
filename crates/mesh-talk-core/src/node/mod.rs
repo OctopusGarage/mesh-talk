@@ -85,6 +85,7 @@ pub(crate) mod favorites;
 mod forum;
 mod forum_catalog;
 mod forum_local;
+pub use forum_store::moments::{Moment, MomentBody};
 mod forum_saved_sync;
 mod forum_store;
 pub use forum_store::ForumSharingScope;
@@ -258,6 +259,7 @@ pub use trust_card::{Introduction, TimestampWitness, TrustCard};
 
 mod account_profile_data;
 pub use account_profile_data::AccountProfile;
+pub use account_profile_data::indexed::status::StatusText;
 
 mod account_profile_io;
 mod current_profile_page;

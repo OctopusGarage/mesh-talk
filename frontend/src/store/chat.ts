@@ -746,6 +746,7 @@ function applyPersonalConversationStates(
             channelOwner: "",
             searchTarget: null,
             historyError: null,
+            historyFailure: null,
             activeRequest: next.activeRequest + 1,
             loading: false,
           };
@@ -1647,6 +1648,7 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
                   channelOwner: "",
                   searchTarget: null,
                   historyError: null,
+                  historyFailure: null,
                   activeRequest: current.activeRequest + 1,
                   loading: false,
                 }),
@@ -2094,6 +2096,7 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
                 active: null,
                 searchTarget: null,
                 historyError: null,
+                historyFailure: null,
                 activeRequest: state.activeRequest + 1,
                 loading: false,
               }
@@ -2134,6 +2137,7 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
                 channelOwner: "",
                 searchTarget: null,
                 historyError: null,
+                historyFailure: null,
                 activeRequest: state.activeRequest + 1,
                 loading: false,
               }
@@ -2836,6 +2840,19 @@ function refreshChannelRecovery(set: Set, get: Get) {
         },
       ];
     });
+  // One follow-up when an active group's recovery settles after a deferred
+  // read. Unchanged idle observations and permanent failures never poll.
+  const before = get();
+  const active = before.active;
+  const key = active?.kind === "channel" ? convKey(active) : null;
+  const prior = key ? before.reception[key]?.phase : undefined;
+  const retry =
+    key &&
+    before.historyError === key &&
+    !before.loading &&
+    (before.historyFailure === "pending" || before.historyFailure === "busy") &&
+    (prior === "catching_up" || prior === "waiting") &&
+    recoveryEntries.some(([id, next]) => id === key && next.phase === "idle");
   if (recoveryEntries.length)
     set((state) => ({
       reception: Object.fromEntries(
@@ -2845,6 +2862,8 @@ function refreshChannelRecovery(set: Set, get: Get) {
         }).slice(-64),
       ),
     }));
+  if (retry && get().active === active && get().historyError === key)
+    void requestConversationReload(set, get);
 }
 
 // --- incoming event handlers (module fns to keep the store object lean) -----

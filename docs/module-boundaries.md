@@ -265,19 +265,25 @@ The ordinary-image lightbox owns pointer-anchored wheel zoom (1–8 times the
 window-fit size), double-click zoom, bounded pointer dragging, fit reset and
 keyboard zoom (+/−/0). Resize clamps the current position; reopening resets it.
 Controls remain outside the clipped image stage. Escape restores trigger focus.
-On macOS, **Extract text** invokes the system Vision recognizer on explicit demand
-and displays selectable text with a copy-all action. `ImageTextResult.tsx` owns the
-source-scoped result and retry state; `image_text.rs` owns native admission and OCR.
-Input is PNG bounded to 8 MiB and four million pixels; the renderer downsamples to
-at most 2560 pixels per edge. One actual blocking worker retains global capacity
-through completion, even after the 20-second observer deadline. No OCR work runs
-at startup or idle, and no result is persisted or cached across previews. Session
-and runtime authority are checked before admission and response; closed or replaced
-previews discard completions. Text copying uses the existing sensitive clipboard
-policy, including selected-text copy events. Native multilingual recognition has
-a manual fixture selector; browser mocks do not certify real WKWebView selection.
-The existing opportunistic WebKit selection remains available unzoomed, with
-Option/Alt bypassing panning when zoomed; it is not the extraction provider.
+On macOS, `useImageText.ts` waits 200 ms after the ordinary full-size image
+loads, then asynchronously exports a PNG (8 MiB, four million pixels, 2560
+pixels per edge). No startup, thumbnail, protected-image or idle recognition.
+A pending preview waits for the current export and request before allocating
+its canvas. Closing or replacing it removes the pending listener and timer,
+retires result authority and discards late completions. No persistent cache.
+`image_text.rs` admits one actual worker through completion, including beyond
+the 20-second observer timeout. Session and lock checks bracket native work.
+Vision returns up to 4096 regions and 256 KiB of text. Sticker callers keep
+the plain string response. `ImageTextResult.tsx` fits transparent selectable
+lines to the decoded image on resize. Repeated aligned table cells use row
+order and tab separators. The optional temporary transcript and selected
+ranges share the same order and clipboard policy. Pan and zoom share its transform without
+re-analysis. Copy requires the original live lease and sensitive clipboard
+policy. Timed macOS text copies use one native expiry task, retaining only
+the pasteboard change count. A subsequent write, even of the same text,
+invalidates the old expiry. Verify real multilingual selection, zoom, copy and return to idle on
+macOS separately from the mocked browser cases.
+
 Ordinary-image context actions use the shared accessible menu, suppress WebKit
 browser defaults and reuse the attachment save/reveal owners. `ui/lib/imageClipboard.ts`
 exports the entire decoded image as PNG, starts the write within user activation,

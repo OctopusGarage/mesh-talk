@@ -1761,6 +1761,12 @@ the label to one line when wrapping would move those controls. Keep the full
 accessible name and expose truncated text on hover. The
 [sidebar layout test](../frontend/e2e/sidebar-row-layout.spec.ts) checks the
 minimum width with both normal and widened text to cover font differences.
+After a viewport change, check actionability and measure both edges in one
+browser evaluation so the comparison cannot mix frames during reflow. See the
+[Drive dialog regression](../frontend/e2e/mesh-drive.spec.ts). When changing the
+shortcut row, verify Tab order and focus restoration in
+[message favorites](../frontend/e2e/message-favorites.spec.ts) and all supported
+languages at minimum width in the [shell audit](../frontend/e2e/ui-audit-shell.spec.ts).
 
 <a id="stable-dialog-frames"></a>
 **Stable dialog frames.** Choose a shared `DialogContent` frame for asynchronous
@@ -1990,6 +1996,16 @@ no overlapping mutation and correct late settlement. See
 [coordinated state owners](module-boundaries.md#coordinated-state-owners).
 
 ## R08: Durable state and failure semantics
+
+Separate refresh failure from loss of already published content. The
+[history owner](../frontend/src/store/conversationHistory.ts) retries only
+typed checkpoint conflicts within the original deadline and rechecks session,
+selection and request identity before retrying. A late success can trigger
+one fresh read, never publish its expired result. Downstream observer errors
+cannot revoke a committed snapshot. Cover these boundaries in the
+[history tests](../frontend/src/store/conversationHistory.test.ts) and check
+cached rows, draft focus and empty-history recovery in the
+[chat scenarios](../frontend/e2e/chat.spec.ts).
 
 When a verified export rejects a derived transfer cache, confirm source
 corruption before invalidating it. Hold the same logical owner as receive
@@ -3040,6 +3056,13 @@ restore the paired computer after independent office delivery and check its
 authenticated history by logical message ID. Replay must not enqueue another
 contact delivery. Never use a relay cursor as a history acknowledgement.
 
+When startup reads a new Tauri managed state, register it in mock hosts that
+start or restart the runtime through IPC. A successful command response can
+precede a background startup failure. Exercise a subsequent authenticated
+operation, as in the [backup status regression](../src-tauri/src/google_drive/command_tests.rs),
+and keep [restart coverage](../scripts/diagnostics/capability-contracts.test.mjs)
+selected for changes to startup and trust installation.
+
 For preloaded views, distinguish speculative failure from a failed user action.
 A single aborted request may already have recovered before the click. In the
 [settings recovery regression](../frontend/e2e/settings-recovery.spec.ts),
@@ -3486,6 +3509,11 @@ window case and deterministic announcement-coalescing/deduplication tests in
 When capture and playback capabilities differ, assert each direction independently.
 The [call media scenarios](../frontend/e2e/call-media.spec.ts) require the participant
 without a camera to decode the remote video in both caller and callee roles.
+
+For calendar-dependent UI assertions, anchor the browser clock before
+navigation in the configured time zone. The [message log audit](../frontend/e2e/ui-audit-message-log.spec.ts)
+checks same-day timestamp grouping and crosses local midnight within the
+same five-minute window to isolate the calendar boundary.
 
 ### Deterministic stalls and recovery
 

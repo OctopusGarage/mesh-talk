@@ -48,7 +48,7 @@ load only when the reader opens; lightweight topic targets remain separate. A lo
 failure offers Retry within the same dialog, and closing or replacing the account
 retires pending reader publication. Interface labels follow existing app localization;
 articles declare English and show an explicit fallback notice in other languages.
-Common Chinese aliases are a search aid, not translated documentation.
+Localized aliases help readers find the corresponding English article.
 
 ## Publication and version scope
 
@@ -98,7 +98,13 @@ declares no release version, ratings or fabricated publication dates. The
 networks, optional post offices, privacy limits and external assistants. Detailed
 protocol and release rules remain in their existing owning guides.
 
-Use the canonical homepage and public manual for discovery across languages.
+The [landing publisher](../tools/help/landing.mjs) renders each selector language
+from the same HTML and locale dictionaries. English owns the root. Other pages
+use lowercase language directories, self-canonicals, reciprocal language links
+and a shared application identity. The sitemap includes all landing pages.
+Keep their media, scripts and help links relative to the deployment prefix.
+Explicit language queries override the localized path, which overrides saved
+and browser preferences. The Markdown overview and manual remain English.
 The organization host owns `/robots.txt` for all GitHub Pages project paths.
 
 Each help page has an escaped topic description and a self-canonical absolute
@@ -130,6 +136,84 @@ to measure retrieval, citations and claim accuracy separately. Generated answers
 belong in ignored output; never report successful static builds as model-backed
 GEO gains. Public articles are English; translated navigation is not a translated
 manual and does not justify language annotations for nonexistent translated pages.
+
+## Publishing blog articles
+
+The blog records how the team thought about the product at a particular time.
+Publish one English Markdown file under [posts](../tools/help/posts/). Its
+lowercase filename without `.md` is the permanent slug. Use hyphens between
+words. The [publisher](../tools/help/blog.mjs) discovers articles, groups them
+by category and year, and emits HTML, Markdown, RSS, sitemap and AI index
+entries. The newest date leads, with alphabetical slugs breaking ties.
+There is no separate registration step.
+
+For example, a file named `delayed-alerts.md` could start like this.
+
+```markdown
+---
+date: 2026-12-16
+category: Product
+kind: Proposal
+---
+
+# When should an invitation stop making a sound?
+
+An invitation can still be useful after the meeting ends.
+
+## A clock that runs fast
+
+Suppose a laptop thinks the meeting ended twenty minutes ago.
+```
+
+Use a calendar date and a category starting with a capital letter. Use letters,
+digits and single spaces. Categories create routes automatically. Avoid
+`archive`, `all` and slugs matching a category route. The optional `kind`
+defaults to `Essay`. Other choices are `Research`, `Proposal`, `Retrospective`,
+`Case study` and `Guide`. Proposals and research receive explicit labels.
+Keep the opening paragraph plain for feeds. Separate paragraphs with blank
+lines. H2 sections generate jump links. Simple pipe tables, fenced code,
+lists and HTTPS links are supported. Raw HTML is escaped.
+
+For an inline diagram, use a `paths` fence with a title and one labeled
+route per line. Each route connects two or three nodes in reading order.
+The diagram travels with the article and remains readable without scripts.
+
+```paths
+How the message travels
+Live | Sender > Recipient
+Later | Sender > Post office > Recipient
+```
+
+Optional cover art goes in `site/blog-art/<slug>.webp` at a 2:1 aspect ratio.
+A Markdown file alone still publishes a complete article. For more detailed
+figures, put a title on the first line inside the fence, then use pipe-separated
+fields. The build validates the data and includes a text version.
+
+- `sequence` starts with three participant names. Use `1 > 2 | Request`
+  for a directed message or `--- | Later` for a pause.
+- `window` starts with four equally spaced 24-hour times on one day.
+  Use `Desk | 15 | 60` for start and end minutes from the first tick.
+- `pieces` uses rows like `Desk | 1010`. Use the same number of bits
+  in every row, up to 24. A one marks an available piece.
+- `bars` uses rows like `Encrypted | 3.21` for nonnegative durations in
+  seconds. At least one duration must be positive.
+
+For implementation claims, keep evaluation evidence in front matter. Use `revision`
+with a full commit SHA and `evidence` with comma-separated paths in that
+commit. Keep revision notices and source inventories out of the published article.
+Only the [independent review](evals/README.md#english-blog-review)
+reads those historical files. The public build needs neither Git history nor
+the current implementation. Ideas need no code reference.
+
+Review new posts before publication. Preserve published filenames, dates and
+article text. Publish a dated follow-up linking to the original for a correction,
+changed decision or implementation outcome. Maintain current instructions in
+the manual. Keep unpublished drafts outside the posts directory. All files
+there publish immediately, regardless of date.
+
+All localized landing pages link to the same English blog. Keep the repository
+introduction, product glossary and editorial examples in English. Preserve
+translations, language names, localized search aliases and Unicode test cases.
 
 ## Maintaining a topic
 

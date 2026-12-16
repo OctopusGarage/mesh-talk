@@ -51,11 +51,15 @@ it("interpolates the active display name into launch-at-login copy and updates s
     );
     expect([...catalog.querySelectorAll("li")].map((item) => item.id)).toEqual([
       "setting-early-access-forum",
+      "setting-early-access-moments",
+      "setting-early-access-status",
       "setting-early-access-drive",
       "setting-early-access-remoteControl",
     ]);
     expect(entries).toEqual([
       expect.stringMatching(/Nearby posts.*Available by default/),
+      expect.stringMatching(/Moments.*Available by default/),
+      expect.stringMatching(/Today.*status.*Available by default/),
       expect.stringMatching(/My drive.*Available by default/),
       expect.stringMatching(/Remote viewing.*Off by default/),
     ]);
@@ -65,6 +69,8 @@ it("interpolates the active display name into launch-at-login copy and updates s
       ),
     ).toEqual([
       expect.stringContaining("Experimental"),
+      expect.stringContaining("Experimental"),
+      expect.stringContaining("Experimental"),
       expect.stringContaining("Preview"),
       expect.stringContaining("Experimental"),
     ]);
@@ -72,7 +78,13 @@ it("interpolates the active display name into launch-at-login copy and updates s
       [...catalog.querySelectorAll("svg")].map((icon) =>
         icon.getAttribute("data-stage"),
       ),
-    ).toEqual(["experimental", "preview", "experimental"]);
+    ).toEqual([
+      "experimental",
+      "experimental",
+      "experimental",
+      "preview",
+      "experimental",
+    ]);
     expect(update).not.toHaveBeenCalled();
     const switches = [
       ...host.querySelectorAll<HTMLButtonElement>('[role="switch"]'),

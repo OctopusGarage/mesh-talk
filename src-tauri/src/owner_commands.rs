@@ -1243,6 +1243,43 @@ mod tests {
     }
 
     #[test]
+    fn registered_moments_are_private_and_owner_scoped() {
+        use serde_json::json;
+        let fixture = Fixture::new();
+        let read = |open| {
+            fixture
+                .invoke(
+                    "moment_feed",
+                    json!({"owner":"alice","view":"moments","open":open,"offset":0,"author":"me"}),
+                )
+                .unwrap()
+        };
+        assert_eq!(read(true)["posts"], json!([]));
+        let write = |owner: &str| {
+            fixture.invoke(
+                "moment_write",
+                json!({"owner":owner,"view":"moments","body":{"text":"private","images":[]}}),
+            )
+        };
+        assert!(write("bob").is_err());
+        write("alice").unwrap();
+        let saved = read(false);
+        assert_eq!(saved["posts"][0]["text"], "private");
+        assert_eq!(saved["posts"][0]["owned"], true);
+        fixture
+            .invoke(
+                "moment_write",
+                json!({"owner":"alice","view":"moments","remove":saved["posts"][0]["id"]}),
+            )
+            .unwrap();
+        assert_eq!(read(false)["posts"], json!([]));
+        fixture
+            .invoke("nearby_close", json!({"owner":"alice","view":"moments"}))
+            .unwrap();
+        assert!(write("alice").is_err());
+    }
+
+    #[test]
     fn registered_nearby_posts_keep_local_edits_owner_scoped() {
         use serde_json::json;
         let fixture = Fixture::new();
@@ -1398,6 +1435,9 @@ mod tests {
                     root.path().join("settings.json"),
                 ))
                 .invoke_handler(tauri::generate_handler![
+                    crate::chat_commands::moment_feed,
+                    crate::chat_commands::moment_write,
+                    crate::chat_commands::moment_refresh,
                     crate::chat_commands::nearby_board,
                     crate::chat_commands::nearby_close,
                     crate::chat_commands::nearby_read,
@@ -1440,6 +1480,7 @@ mod tests {
                     crate::account_documents::publish_legacy_account_controls,
                     crate::account_profile::get_account_profile,
                     crate::account_profile::save_account_bio,
+                    crate::account_profile::set_personal_status,
                     crate::chat_commands::send_file_to_account,
                     crate::chat_commands::send_to_account,
                     crate::chat_commands::send_sticker,
@@ -6200,6 +6241,10 @@ mod tests {
     fn account_profile_command_cases(owner: &str) -> Vec<(&'static str, serde_json::Value)> {
         vec![
             (
+                "set_personal_status",
+                serde_json::json!({"owner":owner,"status":null}),
+            ),
+            (
                 "get_account_profile",
                 serde_json::json!({"owner":owner,"accountId":"00".repeat(16)}),
             ),
@@ -6324,6 +6369,20 @@ mod tests {
         assert_eq!(saved["bio"], "Public bio");
         assert_eq!(saved["display_name"], initial["display_name"]);
         assert_eq!(saved["created_at_ms"], initial["created_at_ms"]);
+        fixture.invoke("set_personal_status", serde_json::json!({
+            "owner":"alice", "status":{"emoji":"🎧","preset":"music","name":"","message":"Jazz"}
+        })).unwrap();
+        let active = get();
+        assert_eq!(active["status"]["message"], "Jazz");
+        assert!(active["status"]["expires_at_ms"].as_u64().is_some());
+        assert_eq!(active["bio"], "Public bio");
+        fixture
+            .invoke(
+                "set_personal_status",
+                serde_json::json!({"owner":"alice","status":null}),
+            )
+            .unwrap();
+        assert_eq!(get(), saved);
         for field in [
             "signed_json",
             "introductions",

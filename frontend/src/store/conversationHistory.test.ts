@@ -1133,3 +1133,159 @@ it("removes confirmed expiry and recall from unread while retaining identities a
   expect(store.getState().ledger[key].expired.seen).toBe(false);
   expect(store.getState().ledger[key].recalled.seen).toBe(false);
 });
+
+const pendingHistory = { kind: "history-pending", message: "Updating" };
+function activeGroup() {
+  const store = session();
+  store.setState({
+    active: { kind: "channel", id: "team", name: "Team" },
+    cacheOrder: ["channel:team"],
+  });
+  return store;
+}
+
+it("retries only the active group checkpoint, keeping rows without an error flash", async () => {
+  vi.useFakeTimers();
+  try {
+    const store = activeGroup();
+    let reads = 0;
+    invoke.mockImplementation(async (cmd) => {
+      if (cmd !== "channel_history") return [];
+      if (++reads === 1) return [row("kept")];
+      if (reads < 5) throw pendingHistory;
+      return [row("kept"), row("new")];
+    });
+    await reloadConversation(store.setState, store.getState);
+    const errors: string[] = [];
+    store.subscribe((s) => {
+      if (s.historyError) errors.push(s.historyError);
+    });
+    const refresh = requestConversationReload(store.setState, store.getState);
+    await vi.advanceTimersByTimeAsync(2149);
+    expect(reads).toBe(4);
+    expect(store.getState().messages["channel:team"][0].id).toBe("kept");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await refresh).toBe(true);
+    expect(errors).toEqual([]);
+    expect(store.getState().messages["channel:team"].map((m) => m.id)).toEqual([
+      "kept",
+      "new",
+    ]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+it("bounds pending group retries and lets manual recovery clear the notice", async () => {
+  vi.useFakeTimers();
+  try {
+    const store = activeGroup();
+    invoke.mockRejectedValue(pendingHistory);
+    const first = reloadConversation(store.setState, store.getState);
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(await first).toBe(false);
+    expect(invoke).toHaveBeenCalledTimes(4);
+    expect(store.getState()).toMatchObject({
+      loading: false,
+      historyError: "channel:team",
+      historyFailure: "pending",
+    });
+    invoke.mockResolvedValue([]);
+    expect(await reloadConversation(store.setState, store.getState)).toBe(true);
+    expect(store.getState().historyError).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+it.each(["navigation", "session", "newer read"])(
+  "retires pending group retries on %s",
+  async (change) => {
+    vi.useFakeTimers();
+    try {
+      const store = activeGroup();
+      invoke.mockRejectedValueOnce(pendingHistory);
+      const first = requestConversationReload(store.setState, store.getState);
+      await vi.advanceTimersByTimeAsync(10);
+      if (change === "session") store.setState({ runEpoch: 1 });
+      else if (change === "navigation")
+        store.setState({ active: conversation });
+      else await reloadConversation(store.setState, store.getState);
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(await first).toBe(false);
+      expect(
+        invoke.mock.calls.filter(([c]) => c === "channel_history"),
+      ).toHaveLength(change === "newer read" ? 2 : 1);
+      expect(store.getState().historyError).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+it("keeps real group read errors actionable and never retries a failed observer as history", async () => {
+  const store = activeGroup();
+  invoke.mockRejectedValueOnce({ kind: "io", message: "Unavailable" });
+  expect(await reloadConversation(store.setState, store.getState)).toBe(false);
+  expect(invoke).toHaveBeenCalledTimes(1);
+  expect(store.getState().historyFailure).toBe("failed");
+  store.setState({
+    refreshStatuses: async () => {
+      throw new Error("receipt failure");
+    },
+  });
+  expect(await reloadConversation(store.setState, store.getState)).toBe(true);
+  expect(store.getState().historyError).toBeNull();
+});
+it("does not restart a native history read after its deadline", async () => {
+  vi.useFakeTimers();
+  try {
+    const store = activeGroup();
+    let fail!: (e: unknown) => void;
+    invoke.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          fail = reject;
+        }),
+    );
+    const first = requestConversationReload(store.setState, store.getState);
+    await vi.advanceTimersByTimeAsync(10001);
+    expect(await first).toBe(false);
+    expect(store.getState().historyFailure).toBe("busy");
+    fail(pendingHistory);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(invoke).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each([true, false])(
+  "uses a late group success for only one fresh read (fresh succeeds: %s)",
+  async (succeeds) => {
+    vi.useFakeTimers();
+    try {
+      const store = activeGroup();
+      const finishes: ((rows: ReturnType<typeof row>[]) => void)[] = [];
+      invoke.mockImplementation((cmd) =>
+        cmd === "channel_history"
+          ? new Promise((resolve) => finishes.push(resolve))
+          : Promise.resolve([]),
+      );
+      const first = requestConversationReload(store.setState, store.getState);
+      await vi.advanceTimersByTimeAsync(10001);
+      expect(await first).toBe(false);
+      finishes[0]([row("late")]);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(finishes).toHaveLength(2);
+      expect(store.getState().messages["channel:team"]).toBeUndefined();
+      if (!succeeds) await vi.advanceTimersByTimeAsync(10001);
+      finishes[1]([row("fresh")]);
+      await vi.advanceTimersByTimeAsync(30000);
+      expect(finishes).toHaveLength(2);
+      expect(store.getState().messages["channel:team"]?.[0]?.id).toBe(
+        succeeds ? "fresh" : undefined,
+      );
+      expect(store.getState().historyFailure).toBe(succeeds ? null : "busy");
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);

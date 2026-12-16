@@ -142,3 +142,30 @@ surfaces. Those counts supplement sampled answers and do not establish
 recommendation accuracy or placement.
 [Google Search guidance](https://developers.google.com/search/docs/fundamentals/ai-optimization-guide)
 · [Bing Webmaster AI Performance](https://blogs.bing.com/webmaster/2026/2/Introducing-AI-Performance-in-Bing-Webmaster-Tools-Public-Preview/)
+
+## Search and language rollout checks
+
+Capture a baseline before changing the description, topics or published pages.
+Repeat repository search after 1–3 days with and without `org:OctopusGarage`.
+Record inclusion separately from global position. Use these queries without
+`in:readme` to isolate default repository matching.
+
+- lan messenger, p2p messenger, serverless chat, offline messaging
+- encrypted lan chat, file transfer, group chat
+- rust messenger, tauri messenger, cross-platform chat
+
+At day 7, fetch every language link from the deployed sitemap without scripts.
+Check localized headings, self-canonicals, reciprocal alternates, screenshots and
+download links. Compare indexed URLs with the submitted sitemap in authorized
+Google Search Console and Bing Webmaster Tools properties. Distinguish an
+unindexed page from a failed fetch or an older cached result.
+
+At days 14, 30 and 60, segment impressions, clicks and click-through rates by
+landing page, language and branded versus unbranded queries. Start with English
+queries and sample each supported language separately. Compare downloads,
+referrers and stars over matching windows. Record releases and announcements.
+
+Use neutral prompts such as “Which desktop apps support group chat on an
+isolated LAN?” and “Can a colleague recover files after the sender disconnects?”
+Check whether answers distinguish an internet outage from an offline recipient
+and a retained file card from available bytes.

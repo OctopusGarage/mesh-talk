@@ -11,13 +11,13 @@ import {
 export function useImageViewport(
   active: boolean,
   imageRef: RefObject<HTMLImageElement | null>,
-  closeRef: RefObject<HTMLButtonElement | null>,
   closeLightbox: () => void,
 ) {
   const stageRef = useRef<HTMLDivElement>(null);
   const backdropPointerDown = useRef(false);
   const viewRef = useRef({ scale: 1, x: 0, y: 0 });
   const [view, setView] = useState(viewRef.current);
+  const spaceHeld = useRef(false);
   const drag = useRef<{ id: number; x: number; y: number } | null>(null);
   const [dragging, setDragging] = useState(false);
   const updateView = useCallback(
@@ -71,7 +71,6 @@ export function useImageViewport(
     drag.current = null;
     setDragging(false);
     updateView(1);
-    closeRef.current?.focus();
     const stage = stageRef.current;
     if (!stage) return;
     const wheel = (event: WheelEvent) => {
@@ -94,16 +93,47 @@ export function useImageViewport(
       const current = viewRef.current;
       updateView(current.scale, current.x, current.y);
     });
+    const space = (event: KeyboardEvent) => {
+      if (event.code !== "Space") return;
+      if (
+        event.type === "keydown" &&
+        event.target instanceof Element &&
+        event.target.closest("textarea,input,a,[role=menuitem]")
+      )
+        return;
+      if (event.type === "keyup" && !spaceHeld.current) return;
+      if (
+        event.type === "keydown" &&
+        (!stage.matches(":hover") ||
+          viewRef.current.scale <= 1 ||
+          !stage.querySelector("[data-image-text]"))
+      )
+        return;
+      if (!(event.target instanceof Element && event.target.closest("button")))
+        event.preventDefault();
+      spaceHeld.current = event.type === "keydown";
+    };
+    const release = () => {
+      spaceHeld.current = false;
+    };
+    document.addEventListener("keydown", space, true);
+    document.addEventListener("keyup", space, true);
+    window.addEventListener("blur", release);
     resize.observe(stage);
     stage.addEventListener("wheel", wheel, { passive: false });
     return () => {
+      release();
+      document.removeEventListener("keydown", space, true);
+      document.removeEventListener("keyup", space, true);
+      window.removeEventListener("blur", release);
       resize.disconnect();
       stage.removeEventListener("wheel", wheel);
     };
-  }, [active, closeRef, stageRef, zoom, updateView]);
+  }, [active, stageRef, zoom, updateView]);
   const stageInput = {
     onDoubleClick: (event: ReactMouseEvent<HTMLDivElement>) => {
       event.stopPropagation();
+      if ((event.target as Element).closest("[data-image-text]")) return;
       zoom(viewRef.current.scale > 1 ? 1 : 2, event.clientX, event.clientY);
     },
     onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -112,11 +142,20 @@ export function useImageViewport(
       // This surface owns its backdrop gesture; the dialog owns its outer backdrop.
       event.stopPropagation();
       backdropPointerDown.current = event.target === event.currentTarget;
-      if (event.button !== 0 || viewRef.current.scale <= 1 || !event.isPrimary)
+      if (
+        event.altKey ||
+        event.button !== 0 ||
+        viewRef.current.scale <= 1 ||
+        !event.isPrimary
+      )
         return;
-      // Native text selection remains available with Option/Alt held.
-      if (event.altKey) return;
+      if (
+        !spaceHeld.current &&
+        (event.target as Element).closest("[data-image-text]")
+      )
+        return;
       event.preventDefault();
+      if (spaceHeld.current) event.currentTarget.focus({ preventScroll: true });
       event.currentTarget.setPointerCapture(event.pointerId);
       drag.current = {
         id: event.pointerId,
@@ -164,6 +203,10 @@ export function useImageViewport(
     stageRef,
     view,
     dragging,
+    pan: (dx: number, dy: number) => {
+      const v = viewRef.current;
+      updateView(v.scale, v.x + dx, v.y + dy);
+    },
     reset: () => updateView(1),
     zoomBy: (factor: number) => zoom(viewRef.current.scale * factor),
     stageInput,

@@ -225,14 +225,14 @@ for (const language of [
     }, language);
     await enterChat(page);
     const labels = page.getByTestId("sidebar-shortcuts").locator("button span");
-    await expect(labels).toHaveCount(3);
+    await expect(labels).toHaveCount(4);
     for (const label of await labels.all()) {
       expect(
         await label.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
       ).toBe(true);
     }
     const marks = page.locator('[data-testid="sidebar"] svg[data-stage]');
-    await expect(marks).toHaveCount(2);
+    await expect(marks).toHaveCount(3);
     for (const mark of await marks.all()) {
       expect(
         await mark.evaluate((icon) => {
@@ -299,12 +299,13 @@ test("stage icons explain themselves on hover and focus without changing navigat
   await enterChat(page);
   const sidebar = page.getByTestId("sidebar");
   const tip = page.getByRole("tooltip");
-  for (const [name, stage, hint] of [
-    ["Nearby posts", "experimental", "may change or disappear"],
-    ["My drive", "preview", "still being refined"],
+  for (const [name, label, stage, hint] of [
+    ["Nearby posts", "Nearby", "experimental", "may change or disappear"],
+    ["Moments", "Moments", "experimental", "may change or disappear"],
+    ["My drive", "Drive", "preview", "still being refined"],
   ]) {
     const action = sidebar.getByRole("button", { name, exact: true });
-    await expect(action).toHaveText(name === "My drive" ? "Drive" : "Nearby");
+    await expect(action).toHaveText(label);
     await expect(
       action.locator('svg[data-stage="' + stage + '"]'),
     ).toBeVisible();

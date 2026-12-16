@@ -431,6 +431,7 @@ export function openConversationState(
     active: conversation,
     searchTarget: target ? { ...target, key, request } : null,
     historyError: null,
+    historyFailure: null,
     activeRequest: request,
     members: [],
     channelOwner: "",

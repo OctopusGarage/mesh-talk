@@ -175,6 +175,10 @@
         "guide": "docs/communication-channels.md#nearby-posts",
         "invariants": [
           {
+            "name": "Personal Moments use an isolated direct exchange. Only the publishing device can disclose posts to readers verified both at publication and at request time.",
+            "reference": "docs/communication-channels.md#personal-moments"
+          },
+          {
             "name": "Only a currently eligible direct author session serves originals; stale revisions and reader copies cannot become new publications.",
             "reference": "docs/communication-channels.md#nearby-posts"
           }
@@ -2626,7 +2630,8 @@
         "crates/mesh-talk-core/src/node/profile.rs",
         "crates/mesh-talk-core/src/node/profile_store.rs",
         "crates/mesh-talk-core/src/node/profile_io.rs",
-        "crates/mesh-talk-core/src/node/account_profile_data.rs",
+        "crates/mesh-talk-core/src/node/account_profile_data/indexed/status.rs",
+        "crates/mesh-talk-core/src/node/account_profile_data/indexed.rs",
         "crates/mesh-talk-core/src/node/account_profile_io.rs",
         "crates/mesh-talk-core/src/node/account_profile_data.rs",
         "crates/mesh-talk-core/src/node/account_profile_io.rs",
@@ -2664,6 +2669,7 @@
             "node::node::tests::account_profile_exhausted_avatar_revision_rejects_before_either_store_mutates",
             "node::node::tests::account_profile_terminal_legacy_avatar_reconciles_on_restart",
             "node::node::tests::account_profile_linked_device_pair_preserves_metadata_and_requires_card_parent",
+            "node::account_profile_data::indexed::status::tests::",
             "node::account_profile_data::tests::",
             "node::account_profile_io::tests::",
             "storage::profile::profile_receive::tests::",
@@ -2729,6 +2735,10 @@
         "summary": "Authenticate ordinary profiles automatically, preserve immutable system-recorded creation metadata and keep private verification independent.",
         "guide": "docs/peer-trust.md",
         "invariants": [
+          {
+            "name": "Signed personal status shares profile delivery, expires locally after 24 hours and preserves About and replay protection across clears.",
+            "reference": "docs/peer-trust.md#personal-status"
+          },
           {
             "name": "Creation metadata is generated with the account key; unknown legacy dates stay unknown and edits cannot set or change them",
             "reference": "docs/peer-trust.md"
@@ -4432,6 +4442,7 @@
         {
           "package": "mesh-talk-core",
           "filters": [
+            "voice_offer_requires_matching_bounded_media",
             "encrypted_media_windows_keep_first_image_admission_and_consent",
             "encrypted_media_storage_boundaries",
             "camera_media_",
@@ -4455,7 +4466,7 @@
         "guide": "docs/module-boundaries.md#inline-media-presentation",
         "invariants": [
           {
-            "name": "Bounded encrypted chat video respects contact and exact decisions and validates the first decrypted container header. File selection keeps file consent.",
+            "name": "Recorder media up to 2 MiB requires a matching audio container and uses automatic receipt. Bounded encrypted chat video respects contact and exact decisions and validates the first decrypted container header. File selection keeps file consent.",
             "reference": "docs/attachment-transfer.md#chat-images-and-video"
           },
           {

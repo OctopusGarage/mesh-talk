@@ -1572,3 +1572,15 @@ button:disabled {
     font-size: 0.9rem;
   }
 }
+
+.landing-languages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  margin-top: 1.5rem;
+  font-size: 0.875rem;
+}
+.landing-languages a[aria-current] {
+  text-decoration: underline;
+  text-underline-offset: 0.25em;
+}

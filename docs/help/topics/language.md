@@ -34,7 +34,7 @@ detection does not save a fixed website preference; choosing a language or openi
 an explicit language URL does. Native language names carry their own language tags
 so assistive technology can pronounce them appropriately.
 
-The user manual is currently authored in English. The help interface follows the display language and common Chinese search aliases are available, but articles remain English and state that fallback explicitly.
+The user manual is currently authored in English. The help interface follows the display language and localized search aliases are available, but articles remain English and state that fallback explicitly.
 
 ## Startup and closing
 

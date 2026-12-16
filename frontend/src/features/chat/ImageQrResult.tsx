@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { copySensitiveText } from "@/lib/sensitiveClipboard";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -10,13 +11,13 @@ const MAX_SCAN_EDGE = 1536;
 
 type ScanResult =
   | { kind: "text"; value: string }
-  | { kind: "account"; value: string }
-  | { kind: "link"; value: string }
+  | { kind: "account"; raw: string; value: string }
+  | { kind: "link"; raw: string; value: string }
   | { kind: "none" | "error" };
 
 function classify(value: string): ScanResult {
   if (/^[0-9a-f]{32}$/i.test(value))
-    return { kind: "account", value: value.toLowerCase() };
+    return { kind: "account", raw: value, value: value.toLowerCase() };
   if (
     /^https?:\/\//i.test(value) &&
     !/[\\\s]/u.test(value) &&
@@ -28,7 +29,7 @@ function classify(value: string): ScanResult {
     try {
       const url = new URL(value);
       if (url.hostname && !url.username && !url.password)
-        return { kind: "link", value: url.href };
+        return { kind: "link", raw: value, value: url.href };
     } catch {
       return { kind: "text", value };
     }
@@ -39,17 +40,24 @@ function classify(value: string): ScanResult {
 /** Mounted only by the scan action. Its worker and result belong to one image. */
 export function ImageQrResult({
   url,
+  unavailable = false,
   onClose,
   onOpenChat,
 }: {
   url: string | null;
+  unavailable?: boolean;
   onClose: () => void;
-  onOpenChat: () => void;
+  onOpenChat: () => void | boolean;
 }) {
   const { t } = useTranslation();
   const [{ current }] = useState(captureChatOwnership);
   const [result, setResult] = useState<ScanResult>();
   const [actionFailed, setActionFailed] = useState(false);
+  const [attempt, retry] = useState(0);
+  const [copyState, setCopyState] = useState<
+    "idle" | "copying" | "copied" | "failed"
+  >("idle");
+  const [opening, setOpening] = useState(false);
   const peers = useChat((state) => state.peers);
   const myAccountId = useChat((state) => state.myAccountId);
   const canChat =
@@ -59,6 +67,10 @@ export function ImageQrResult({
 
   useEffect(() => {
     if (!current()) return;
+    if (unavailable) {
+      setResult({ kind: "error" });
+      return;
+    }
     let cancelled = false;
     let worker: Worker | undefined;
     const finish = (next: ScanResult) => {
@@ -105,7 +117,7 @@ export function ImageQrResult({
       clearTimeout(timeout);
       worker?.terminate();
     };
-  }, [url, current]);
+  }, [url, current, attempt, unavailable]);
 
   const openChat = () => {
     if (!current() || result?.kind !== "account") return;
@@ -121,12 +133,13 @@ export function ImageQrResult({
       peers: state.peers,
       favorites: state.favorites,
     });
-    onOpenChat();
+    if (onOpenChat() === false) return;
     void state.open({ kind: "account", id: result.value, name: identity.name });
   };
 
   return (
     <section
+      data-preview-panel=""
       aria-label={t("files.recognizeQr")}
       className="absolute inset-x-3 bottom-20 z-10 mx-auto max-h-[55%] max-w-md overflow-auto rounded-lg border border-border bg-popover p-4 text-popover-foreground shadow-lg"
       onClick={(event) => event.stopPropagation()}
@@ -136,7 +149,7 @@ export function ImageQrResult({
     >
       <div className="flex items-center justify-between gap-3">
         <h2 className="font-semibold">{t("files.recognizeQr")}</h2>
-        <Button variant="ghost" size="sm" onClick={onClose}>
+        <Button autoFocus variant="ghost" size="sm" onClick={onClose}>
           {t("common.close")}
         </Button>
       </div>
@@ -144,15 +157,41 @@ export function ImageQrResult({
         {!result && t("files.qrScanning")}
         {result?.kind === "none" && t("files.qrNotFound")}
         {result?.kind === "error" && t("files.qrUnreadable")}
+        {result?.kind === "error" && !url && (
+          <p>
+            {t("files.originalUnavailable")} {t("files.reopenImage")}
+          </p>
+        )}
         {result && "value" in result && (
           <p
             className="select-text whitespace-pre-wrap [overflow-wrap:anywhere]"
             dir="ltr"
           >
-            {result.value}
+            {"raw" in result ? result.raw : result.value}
+            {result.kind === "link" && result.raw !== result.value && (
+              <span className="block mt-2 font-medium">
+                {t("files.qrOpenLink")} → {result.value}
+              </span>
+            )}
           </p>
         )}
       </div>
+      {(result?.kind === "none" || result?.kind === "error") && url && (
+        <Button
+          size="sm"
+          className="mt-3"
+          onClick={(e) => {
+            e.currentTarget
+              .closest("section")
+              ?.querySelector("button")
+              ?.focus();
+            setResult(undefined);
+            retry((value) => value + 1);
+          }}
+        >
+          {t("common.retry")}
+        </Button>
+      )}
       {actionFailed && (
         <p role="alert" className="text-sm">
           {t("files.qrOpenFailed")}
@@ -162,11 +201,18 @@ export function ImageQrResult({
         <Button
           size="sm"
           className="mt-3"
+          disabled={opening}
           onClick={() => {
-            if (!current()) return;
-            void openUrl(result.value).catch(() => {
-              if (current()) setActionFailed(true);
-            });
+            if (!current() || opening) return;
+            setOpening(true);
+            setActionFailed(false);
+            void openUrl(result.value)
+              .catch(() => {
+                if (current()) setActionFailed(true);
+              })
+              .finally(() => {
+                if (current()) setOpening(false);
+              });
           }}
         >
           {t("files.qrOpenLink")}
@@ -177,6 +223,31 @@ export function ImageQrResult({
           {t("files.qrOpenChat")}
         </Button>
       )}
+      {result && "value" in result && (
+        <Button
+          className="mt-3 ml-2"
+          size="sm"
+          variant="ghost"
+          disabled={copyState === "copying"}
+          onClick={() => {
+            if (!current() || copyState === "copying") return;
+            setCopyState("copying");
+            void copySensitiveText(
+              "raw" in result ? result.raw : result.value,
+              t("settings.confirmCopyPrompt"),
+            )
+              .then((copied) => {
+                if (current()) setCopyState(copied ? "copied" : "idle");
+              })
+              .catch(() => {
+                if (current()) setCopyState("failed");
+              });
+          }}
+        >
+          {t(copyState === "copied" ? "common.copied" : "common.copy")}
+        </Button>
+      )}
+      {copyState === "failed" && <p role="alert">{t("common.copyFailed")}</p>}
     </section>
   );
 }

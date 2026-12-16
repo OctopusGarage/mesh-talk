@@ -35,7 +35,7 @@
   "Signed discovery finds devices on the same LAN, even without internet. Peers connect directly and sync encrypted events.": "El descubrimiento firmado encuentra dispositivos en la misma LAN, incluso sin internet. Los dispositivos se conectan directamente y sincronizan eventos cifrados.",
   "Find nearby people": "Encontrar personas cercanas",
   "Reach another LAN": "Llega a otra LAN",
-  "Use an existing route, such as your Tailscale network, to find reachable peers. Mesh-Talk verifies their identity separately.": "Usa una ruta existente, como tu red de Tailscale, para encontrar dispositivos accesibles. Mesh-Talk verifica su identidad por separado.",
+  "Use an existing route to find reachable peers. Mesh-Talk verifies their identity separately.": "Usa una ruta existente para encontrar dispositivos accesibles. Mesh-Talk verifica su identidad por separado.",
   "Connect your sites": "Conectar tus sedes",
   "Deliver while away": "Deja mensajes durante las ausencias",
   "A peer-operated post office holds recipient-encrypted events temporarily, subject to capacity and a 30-day maximum age.": "Un buzón de relevo operado por un participante guarda temporalmente eventos cifrados para el destinatario, con límites de capacidad y un plazo máximo de 30 días.",
@@ -147,7 +147,7 @@
   "Does it work without the internet?": "¿Funciona sin internet?",
   "Link to this answer": "Enlace a esta respuesta",
   "Can Mesh-Talk work across different LANs?": "¿Funciona Mesh-Talk entre distintas redes locales?",
-  "Yes. Use an existing route, such as Tailscale or EasyTier, or a trusted post-office bridge over a reachable path. If a colleague is offline, an eligible post office can hold encrypted messages for later pickup within its capacity and retention limits.": "Sí. Usa una ruta existente, como Tailscale o EasyTier, o un puente de oficinas de correo de confianza con una ruta accesible. Si un colega está desconectado, una oficina de correo apta puede guardar temporalmente los mensajes cifrados dentro de sus límites de capacidad y retención.",
+  "Yes. Use an existing route or a trusted post-office bridge over a reachable path. If a colleague is offline, an eligible post office can hold encrypted messages for later pickup within its capacity and retention limits.": "Sí. Usa una ruta existente o un puente de oficinas de correo de confianza con una ruta accesible. Si un colega está desconectado, una oficina de correo apta puede guardar temporalmente los mensajes cifrados dentro de sus límites de capacidad y retención.",
   "Read the cross-network setup guide.": "Lee la guía de conexión entre redes.",
   "Can I sync missed group messages after the sender goes offline?": "¿Puedo recuperar mensajes del grupo si quien los envió está desconectado?",
   "Yes. When you reconnect, another reachable group member can supply messages you are authorized to read if their device permits sharing and still has the messages and required keys. The original sender can stay offline.": "Sí. Al reconectarte, otro miembro accesible puede proporcionarte los mensajes que tienes permiso para leer si su dispositivo permite compartirlos y conserva los mensajes y las claves necesarias. El remitente puede seguir desconectado.",
@@ -307,5 +307,9 @@
   "Mute a group and keep mentions": "Silenciar un grupo y conservar las menciones",
   "Sketch during voice and video calls": "Dibujar durante llamadas de voz y vídeo",
   "Yes. Windows, macOS and Linux coworkers can use private group channels and share encrypted files during an internet outage. Their computers must still be able to reach each other on the office LAN. No central server is required.": "Sí. Los compañeros que usan Windows, macOS y Linux pueden seguir usando canales de grupo privados y compartiendo archivos cifrados si se corta Internet. Sus equipos deben poder comunicarse entre sí en la red local de la oficina. No se necesita un servidor central.",
-  "Set up an offline office.": "Configura una oficina sin Internet."
+  "Set up an offline office.": "Configura una oficina sin Internet.",
+  "Mesh-Talk — open-source P2P LAN messenger and file transfer": "Mesh-Talk — chat LAN de código abierto y transferencia P2P",
+  "Decentralized, open-source LAN messenger with end-to-end encrypted group chat and P2P file transfer. Works without internet on a LAN and across subnets over existing routes.": "Chatea en grupo y comparte archivos con cifrado de extremo a extremo en una red local sin internet ni servidor central. Conecta redes mediante rutas existentes.",
+  "Mesh-Talk desktop app showing a demo team conversation": "Conversación de equipo de ejemplo en Mesh-Talk para escritorio",
+  "Blog": "Blog"
 }

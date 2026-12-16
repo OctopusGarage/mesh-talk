@@ -237,6 +237,7 @@ test("shared Cargo configuration selects every workspace crate via owning contra
     "global_profile_recovery_retries_unknown_work_after_verified_proof_arrives",
     "known_profile_callback_progresses_behind_blocked_other_conversation",
     "node::account_profile::tests::",
+    "node::account_profile_data::indexed::status::tests::",
     "node::account_profile_data::indexed::tests::",
     "node::account_profile_data::tests::",
     "node::account_profile_io::tests::",
@@ -323,6 +324,7 @@ test("acceptance harness changes select their focused integrity checks without c
   const registered = (await Promise.all(roots.map(async root => JSON.parse(await readFile(new URL(`../../${root}/validation.json`, import.meta.url), "utf8")).contracts))).flat();
   const cases = [
     ["frontend/e2e/packs.spec.ts", "frontend", "src/lib/pack.test.ts"],
+    ["frontend/src/features/chat/VoiceMessage.tsx", "node", "scripts/test-ai-eval.mjs"],
     ["frontend/e2e/ui-audit-composer.spec.ts", "frontend", "src/features/chat/ComposerScreenshot.test.ts"],
     ["docs/evals/group-reception-ai-eval-suite.json", "node", "scripts/test-ai-eval.mjs"],
     ["docs/evals/linked-device-sync-ai-eval-suite.json", "node", "scripts/test-ai-eval.mjs"],

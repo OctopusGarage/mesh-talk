@@ -224,9 +224,11 @@ pub(crate) fn spawn_node_runtime<R: tauri::Runtime>(
                         if let Some(path) =
                             crate::config_store::account_path(&base_dir, &account_id, "trust.json")
                         {
-                            runtime.handle().replace_verified_dm_pull_peers(
-                                crate::trust::verified_fingerprints_at(&path)?,
-                            );
+                            crate::trust::install_grants_at(
+                                &app_handle.state::<crate::trust::TrustState>(),
+                                &runtime.handle(),
+                                &path,
+                            )?;
                         }
                         Ok(())
                     })

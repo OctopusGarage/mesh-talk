@@ -54,7 +54,9 @@ function scalar(source, key) {
   return matches[0][1];
 }
 export function readVersion(root = process.cwd()) {
-  const manifest = readFileSync(path.join(root, "Cargo.toml"), "utf8");
+  return manifestVersion(readFileSync(path.join(root, "Cargo.toml"), "utf8"));
+}
+function manifestVersion(manifest) {
   const version = scalar(
     section(manifest, "workspace.package").text,
     "version",
@@ -63,9 +65,11 @@ export function readVersion(root = process.cwd()) {
   return version;
 }
 
-function projectionPlan(root, version) {
+function reader(root) {
+  return (file) => readFileSync(path.join(root, file), "utf8");
+}
+function projectionPlan(read, version) {
   const changes = new Map();
-  const read = (file) => readFileSync(path.join(root, file), "utf8");
   const json = (file, update) => {
     const value = JSON.parse(read(file));
     update(value);
@@ -141,7 +145,7 @@ function projectionPlan(root, version) {
 
 export function checkVersions(root = process.cwd()) {
   const version = readVersion(root);
-  for (const [file, expected] of projectionPlan(root, version)) {
+  for (const [file, expected] of projectionPlan(reader(root), version)) {
     const current = readFileSync(path.join(root, file), "utf8");
     // JSON formatting is not a version invariant; compare generated values.
     const matches = file.endsWith(".json")
@@ -163,17 +167,13 @@ function apply(root, changes) {
 }
 export function syncVersions(root = process.cwd()) {
   const version = readVersion(root);
-  apply(root, projectionPlan(root, version));
+  apply(root, projectionPlan(reader(root), version));
   return version;
 }
-export function prepareVersion(version, root = process.cwd()) {
-  assert.ok(
-    compareVersions(version, readVersion(root)) >= 0,
-    "next development target version cannot go backwards",
-  );
-  const changes = projectionPlan(root, version);
+function preparationPlan(version, read) {
+  const changes = projectionPlan(read, version);
   const file = "Cargo.toml";
-  const source = readFileSync(path.join(root, file), "utf8");
+  const source = read(file);
   const owned = section(source, "workspace.package");
   changes.set(
     file,
@@ -181,7 +181,33 @@ export function prepareVersion(version, root = process.cwd()) {
       owned.text.replace(/^(version\s*=\s*")[^"]+(".*)$/m, `$1${version}$2`) +
       source.slice(owned.end),
   );
-  apply(root, changes);
+  return changes;
+}
+
+// Compare immutable Git blobs. Regenerate from the base so edits to other
+// fields cannot validate themselves through a consistent pair of lockfiles.
+export function matchesDevelopmentPatch(root, before, after) {
+  const previous = manifestVersion(before.get("Cargo.toml"));
+  const [major, minor, patch] = parts(previous);
+  const next = manifestVersion(after.get("Cargo.toml"));
+  if (next !== `${major}.${minor}.${patch + 1}`) return false;
+  const unchanged = reader(root);
+  const read = (file) => before.get(file) ?? unchanged(file);
+  const base = preparationPlan(previous, read);
+  const expected = preparationPlan(next, read);
+  return [...expected].every(([file, text]) =>
+    before.has(file)
+      ? base.get(file) === before.get(file) && text === after.get(file)
+      : text === base.get(file),
+  );
+}
+
+export function prepareVersion(version, root = process.cwd()) {
+  assert.ok(
+    compareVersions(version, readVersion(root)) >= 0,
+    "next development target version cannot go backwards",
+  );
+  apply(root, preparationPlan(version, reader(root)));
   return version;
 }
 function main(args) {

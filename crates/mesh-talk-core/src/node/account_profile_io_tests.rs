@@ -709,8 +709,17 @@ async fn publishing_profile_projects_newer_sibling_profile_pulled_in_same_round(
     }
     let alice_peer = bob.routing_peer(&alice.user_id()).unwrap();
     let bob_peer = alice.routing_peer(&bob.user_id()).unwrap();
+    let text = StatusText {
+        emoji: "🎧".into(),
+        preset: Some("music".into()),
+        name: String::new(),
+        message: "Jazz".into(),
+    };
+    bob.set_personal_status("Bob".into(), Some(text.clone()))
+        .unwrap();
     let conversation = bob
-        .prepare_account_profile_delivery(&alice_peer, &latest)
+        .prepare_current_profile_delivery(&alice_peer)
+        .unwrap()
         .unwrap();
     assert_eq!(
         alice.prepare_account_profile_delivery(&bob_peer, &old),
@@ -726,7 +735,7 @@ async fn publishing_profile_projects_newer_sibling_profile_pulled_in_same_round(
         .filter(|event| event.kind == EventKind::Profile && event.author.user_id() == bob.user_id())
         .map(|event| event.id)
         .collect();
-    assert_eq!(remote_profile_ids.len(), 2);
+    assert_eq!(remote_profile_ids.len(), 3);
 
     // Only Bob accepts connections. No runtime, discovery, periodic drain, or
     // reverse connection can accidentally project Alice's newly pulled events.
@@ -753,7 +762,7 @@ async fn publishing_profile_projects_newer_sibling_profile_pulled_in_same_round(
             remote_profile_ids
                 .iter()
                 .all(|id| log.get(id).unwrap().is_some()),
-            "the outbound round durably pulls both sibling profile events"
+            "the outbound round durably pulls all sibling profile events"
         );
     }
     assert_eq!(
@@ -764,6 +773,14 @@ async fn publishing_profile_projects_newer_sibling_profile_pulled_in_same_round(
     assert_eq!(
         alice.peer_avatar(&account.account_id()).unwrap(),
         latest.avatar
+    );
+    assert_eq!(
+        alice
+            .personal_status(&account.account_id())
+            .unwrap()
+            .unwrap()
+            .0,
+        text
     );
     assert_eq!(latest.bio, old.bio);
     assert_eq!(latest.created_at_ms, old.created_at_ms);
@@ -1052,4 +1069,51 @@ fn profile_publication_reuse_rejects_message_parents_when_independent_is_require
             .unwrap()
             .is_none()
     );
+}
+
+#[test]
+fn personal_status_reopens_and_clear_rejects_replay() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = Account::generate();
+    let id = a.account_id();
+    let node = open(dir.path(), &a);
+    let invalid = StatusText {
+        emoji: "✨".into(),
+        preset: None,
+        name: " ".into(),
+        message: String::new(),
+    };
+    assert!(
+        node.set_personal_status("Alice".into(), Some(invalid))
+            .is_err()
+    );
+    assert!(node.account_profile(&id).unwrap().is_none());
+    node.set_profile_display_name("Alice").unwrap();
+    let before = node.account_profile(&id).unwrap();
+    let text = StatusText {
+        emoji: "☕".into(),
+        preset: None,
+        name: "Coffee".into(),
+        message: String::new(),
+    };
+    let mut changed = node.subscribe_own_account_profile_changes();
+    node.set_personal_status("Alice".into(), Some(text.clone()))
+        .unwrap();
+    assert!(changed.has_changed().unwrap());
+    changed.borrow_and_update();
+    let old = node.profiles.lock().unwrap().status(&id).unwrap().unwrap();
+    assert_eq!(node.account_profile(&id).unwrap(), before);
+    drop(node);
+    let node = open(dir.path(), &a);
+    assert_eq!(node.personal_status(&id).unwrap().unwrap().0, text);
+    node.set_personal_status("Alice".into(), None).unwrap();
+    assert!(
+        !node
+            .profiles
+            .lock()
+            .unwrap()
+            .accept_status(&old, super::super::node::now_millis())
+            .unwrap()
+    );
+    assert!(node.personal_status(&id).unwrap().is_none());
 }

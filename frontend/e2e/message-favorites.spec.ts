@@ -148,7 +148,7 @@ test("single favorites preserve original navigation and selection resets between
   await expect(page.getByTestId("favorite-selection-toolbar")).toBeHidden();
 });
 
-test("Favorites, Drive and Nearby posts open independently by keyboard in a narrow window", async ({
+test("Favorites, Drive, Moments and Nearby posts open independently by keyboard in a narrow window", async ({
   page,
 }, testInfo) => {
   await page.setViewportSize({ width: 760, height: 640 });
@@ -171,6 +171,13 @@ test("Favorites, Drive and Nearby posts open independently by keyboard in a narr
   await expect(page.getByRole("dialog")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(drive).toBeFocused();
+  await page.keyboard.press("Tab");
+  const moments = page.getByRole("button", { name: "Moments", exact: true });
+  await expect(moments).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog", { name: /^Moments/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(moments).toBeFocused();
   await page.keyboard.press("Tab");
   const nearby = page.getByRole("button", { name: "Nearby posts" });
   await expect(nearby).toBeFocused();

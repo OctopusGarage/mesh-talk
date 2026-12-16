@@ -114,6 +114,8 @@ import { ReplyPreview } from "./ReplyPreview";
 import { ProgressiveMedia } from "./ProgressiveMedia";
 import { MediaPreview } from "./MediaPreview";
 import { DeliveryFooter } from "./DeliveryFooter";
+import { VoiceMessage } from "./VoiceMessage";
+import { voiceMessage } from "@/lib/voiceMessage";
 import { isVideo } from "@/lib/mediaTypes";
 import { fileGlyph, withinInlineCap } from "./mediaFile";
 import {
@@ -387,6 +389,7 @@ function FileBubble({
   original,
   file,
   mine,
+  onRight,
   metadataPending,
   failed,
   failReason,
@@ -400,6 +403,7 @@ function FileBubble({
   original?: () => void;
   file: NonNullable<ChatMessage["file"]>;
   mine: boolean;
+  onRight: boolean;
   metadataPending?: boolean;
   failed?: boolean;
   failReason?: ChatMessage["failReason"];
@@ -525,6 +529,29 @@ function FileBubble({
     messageId
       ? { direct: !isChannel, fileConv: file.fileConv, manifest: messageId }
       : undefined;
+
+  const voice = voiceMessage(file);
+  if (voice && !approvalNeeded && transferMode !== "plainTcp") {
+    if (
+      !available &&
+      status?.consent === "accepted" &&
+      (status.receive_space_shortfall ?? 0) > 0
+    )
+      return <ReceiveProgress status={status} />;
+    return (
+      <VoiceMessage
+        key={file.fileConv + (available ? ":ready" : ":pending")}
+        {...voice}
+        incoming={!mine && !readOnly}
+        fileConv={file.fileConv}
+        onRight={onRight}
+        waiting={!available && !failed && !status?.unavailable && !readOnly}
+        unavailable={
+          !!failed || (!available && (!!status?.unavailable || readOnly))
+        }
+      />
+    );
+  }
 
   // Media (image/video, sent via the media button) that is small enough to render inline:
   // Keep the filename, size and download in the lightbox. Media that is too large to preview inline falls through to the file card
@@ -1253,7 +1280,7 @@ export function MessageBubble({
                   isSticker
                     ? ""
                     : cn(
-                        "rounded-xl px-3.5 py-2.5 [&:has([data-inline-media])]:border-0 [&:has([data-inline-media])]:bg-transparent [&:has([data-inline-media])]:p-0",
+                        "rounded-xl px-3.5 py-2.5 [&:has([data-voice-message])]:p-0 [&:has([data-inline-media])]:border-0 [&:has([data-inline-media])]:bg-transparent [&:has([data-inline-media])]:p-0",
                         onRight ? "rounded-br-sm" : "rounded-bl-sm",
                         mine
                           ? "bg-bubble-own text-[hsl(var(--bubble-own-foreground))]"
@@ -1319,6 +1346,7 @@ export function MessageBubble({
                     original={original}
                     file={m.file!}
                     mine={mine}
+                    onRight={onRight}
                     metadataPending={m.metadataPending}
                     failed={m.failed}
                     failReason={m.failReason}

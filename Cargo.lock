@@ -3499,7 +3499,7 @@ dependencies = [
 
 [[package]]
 name = "mesh-talk"
-version = "0.4.9"
+version = "0.4.10"
 dependencies = [
  "aes-gcm",
  "ashpd",
@@ -3567,7 +3567,7 @@ dependencies = [
 
 [[package]]
 name = "mesh-talk-core"
-version = "0.4.9"
+version = "0.4.10"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -3622,7 +3622,7 @@ dependencies = [
 
 [[package]]
 name = "mesh-talk-integrations"
-version = "0.4.9"
+version = "0.4.10"
 dependencies = [
  "axum",
  "clap",
@@ -3645,7 +3645,7 @@ dependencies = [
 
 [[package]]
 name = "mesh-talk-mcp"
-version = "0.4.9"
+version = "0.4.10"
 dependencies = [
  "clap",
  "mesh-talk-core",
@@ -3658,7 +3658,7 @@ dependencies = [
 
 [[package]]
 name = "mesh-talk-protocol"
-version = "0.4.9"
+version = "0.4.10"
 dependencies = [
  "aes-gcm",
  "bincode",

@@ -193,6 +193,13 @@ jobs:
       - name: Install documentation validator dependencies
         if: steps.scope.outputs.full == 'false'
         run: npm ci --prefix frontend --ignore-scripts --no-audit --no-fund --prefer-offline
+      - name: Verify updater signatures with the installed Tauri CLI
+        if: steps.scope.outputs.full == 'false' && steps.scope.outputs.profile == 'version-only'
+        run: node --test scripts/diagnostics/release-updater.test.mjs
+      - name: Test update display and restart for a development version change
+        if: steps.scope.outputs.full == 'false' && steps.scope.outputs.profile == 'version-only'
+        working-directory: frontend
+        run: npm test -- src/features/chat/UpdatePanel.test.ts src/store/updates.test.ts src/store/updateRestart.test.ts
       - name: Check documentation ownership, whitespace and hygiene
         if: steps.scope.outputs.full == 'false'
         run: |
@@ -200,20 +207,20 @@ jobs:
           node scripts/validation/standards.mjs
           node scripts/check-repository-hygiene.mjs
       - name: Install Rust
-        if: steps.scope.outputs.full == 'true' || steps.scope.outputs.profile == 'docs'
+        if: steps.scope.outputs.full == 'true' || steps.scope.outputs.profile == 'docs' || steps.scope.outputs.profile == 'version-only'
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
       - name: Rust formatting
-        if: steps.scope.outputs.full == 'true' || steps.scope.outputs.profile == 'docs'
+        if: steps.scope.outputs.full == 'true' || steps.scope.outputs.profile == 'docs' || steps.scope.outputs.profile == 'version-only'
         run: cargo fmt --all -- --check
       - name: Install source scanners
-        if: steps.scope.outputs.full == 'true' || steps.scope.outputs.profile == 'docs'
+        if: steps.scope.outputs.full == 'true' || steps.scope.outputs.profile == 'docs' || steps.scope.outputs.profile == 'version-only'
         uses: taiki-e/install-action@v2.90.3
         with:
           tool: cargo-deny,cargo-machete,typos-cli,shellcheck
       - name: Install pinned prebuilt workflow scanner
-        if: steps.scope.outputs.full == 'true' || steps.scope.outputs.profile == 'docs'
+        if: steps.scope.outputs.full == 'true' || steps.scope.outputs.profile == 'docs' || steps.scope.outputs.profile == 'version-only'
         shell: bash
         run: |
           scanner_dir="$RUNNER_TEMP/actionlint"
@@ -226,7 +233,7 @@ jobs:
           "$scanner_dir/actionlint" -version
           echo "$scanner_dir" >> "$GITHUB_PATH"
       - name: Source and supply-chain policy
-        if: steps.scope.outputs.full == 'true' || steps.scope.outputs.profile == 'docs'
+        if: steps.scope.outputs.full == 'true' || steps.scope.outputs.profile == 'docs' || steps.scope.outputs.profile == 'version-only'
         run: |
           typos
           cargo deny check

@@ -228,3 +228,29 @@ author withdrawal. Missing content is reported as pending. Reachability
 changes and one-shot author invalidations trigger conditional checks. No
 per-post timer or reader-to-reader forwarding is required. Up to 256 saves
 are retained per local account. The managed image store has a 96 MiB cap.
+
+## Personal Moments
+
+Moments are experimental, device-local, immutable posts. Publishing takes a
+snapshot of the author's manually verified account and device grants. A changed
+pin starts a new grant even if a previous device later returns. Existing verified
+pins qualify for new posts. A grant never reveals earlier posts. Verification is
+one-way. Verifying another person can therefore change who sees future posts.
+No readers means a private local post. Verification does not override network
+or contact restrictions. The Nearby sharing toggle controls public posts only.
+
+On open or manual refresh, display the encrypted local page first. Use the
+existing eligible direct routes, authenticated channel and two reader slots.
+The dedicated MTMO v1 probe has no public fallback. Check the exact current
+grant before disclosing the complete digest list and at every frame commit.
+The reader requests up to four missing bodies per author per refresh, in
+16 KiB chunks under a 15-second exchange timeout. Further refreshes fill older
+history. Validate the digest, text and up to two managed JPEGs before replacing
+cached state. Only a complete successful exchange reconciles deletions.
+An offline or no-longer-authorized reader can retain previous copies.
+
+The participant database separates originals and copies by local device and
+account. Keep at most 64 originals (delete to make room), 128 received posts
+(newest first) and eight visible posts per page. No background subscriptions,
+public forum indexing, linked-device replication, reader forwarding, mailbox
+custody, reactions or comments. Closing the view cancels its network requests.

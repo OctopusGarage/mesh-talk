@@ -1,5 +1,5 @@
 /* One public-language owner for the landing page, 404 and versioned readers.
-   English HTML is the no-JS fallback; translated resources never contain HTML. */
+   Landing HTML is pretranslated; translated resources never contain HTML. */
 (() => {
   const script = document.currentScript;
   const assetBase = new URL(".", script.src);
@@ -24,7 +24,9 @@
     cache = new Map();
   let statusTimer;
   let explicitLanguage = new URL(location.href).searchParams.has("lang");
-  let locale = "en",
+  const landing = document.documentElement.dataset.landing;
+  const localized = landing && landing !== "en";
+  let locale = landing || "en",
     messages = {},
     generation = 0,
     controller = null;
@@ -103,7 +105,7 @@
     }
   }
   function translateLinks(element) {
-    if (!element.matches("a[href]")) return;
+    if (element.hasAttribute("hreflang") || !element.matches("a[href]")) return;
     const actual = element.getAttribute("href");
     let record = linkSources.get(element);
     if (!record || actual !== record.last) {
@@ -203,6 +205,19 @@
   }
   async function changeLocale(code, { initial = false } = {}) {
     code = resolveLanguage(code) ?? "en";
+    // Translated HTML has no English source nodes. Navigate to a fresh
+    // document for another language, preserving deep links and campaign tags.
+    if (localized && code !== landing) {
+      const target = new URL(
+        code === "en" ? "./" : code.toLowerCase() + "/",
+        assetBase,
+      );
+      target.search = location.search;
+      target.hash = location.hash;
+      target.searchParams.set("lang", code);
+      location.replace(target);
+      return;
+    }
     const current = ++generation;
     clearTimeout(statusTimer);
     controller?.abort();
@@ -323,6 +338,7 @@
   function preferred() {
     const url = new URL(location.href);
     if (url.searchParams.has("lang")) return url.searchParams.get("lang");
+    if (localized) return landing;
     try {
       const saved = localStorage.getItem(preferenceKey);
       const resolved = resolveLanguage(saved);

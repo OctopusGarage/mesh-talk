@@ -1,7 +1,9 @@
 import { mentionsName } from "@/lib/mentions";
 import { useAuth } from "./auth";
 import { chat } from "@/lib/api/chat";
-import { readWithDeadline } from "@/lib/readDeadline";
+import { errorKind } from "@/lib/error";
+import { scheduleRefreshDeadline } from "@/lib/recoveryRefresh";
+import { NativeReadUnavailable, readWithDeadline } from "@/lib/readDeadline";
 import type { HistoryItem } from "@/lib/types";
 import { captureChatOwner } from "./ownership";
 import { requestConversationReactions } from "./conversationReactions";
@@ -42,6 +44,7 @@ export interface ConversationHistoryState
   loadingRequest: number;
   loading: boolean;
   historyError: string | null;
+  historyFailure: "pending" | "busy" | "failed" | null;
   unread: Record<string, number>;
 }
 
@@ -89,6 +92,7 @@ export function emptyConversationHistory(): ConversationHistoryState {
     loadingRequest: 0,
     loading: false,
     historyError: null,
+    historyFailure: null,
     unread: {},
   };
 }
@@ -283,6 +287,27 @@ export function reloadConversation(
   return result;
 }
 
+// One deadline and one admission slot cover the entire active history read.
+// A changing group checkpoint may become readable without another message.
+const historyBackoff = [150, 500, 1500];
+async function readActiveChannel(
+  load: () => Promise<HistoryItem[]>,
+  relevant: () => boolean,
+) {
+  for (const delay of historyBackoff) {
+    try {
+      return await load();
+    } catch (error) {
+      if (errorKind(error) !== "history-pending" || !relevant()) throw error;
+      await new Promise<void>((resolve) =>
+        scheduleRefreshDeadline(delay, resolve),
+      );
+      if (!relevant()) throw error;
+    }
+  }
+  return load();
+}
+
 async function reloadConversationSnapshot(
   rawSet: Set,
   get: Get,
@@ -310,6 +335,8 @@ async function reloadConversationSnapshot(
       request,
     ),
   });
+  let reading = true;
+  let committed = false;
   try {
     const target = get().searchTarget;
     const exactTarget =
@@ -325,8 +352,38 @@ async function reloadConversationSnapshot(
         );
         return native;
       });
+    const limit = get().historyLimits[key];
+    const load = () => historyFor(c, lease.owner!, limit);
+    const ownsRead = () =>
+      current() &&
+      get().loadingRequest === request &&
+      get().historyRequests[key] === request &&
+      !!get().active &&
+      convKey(get().active!) === key;
+    const wasBusy =
+      get().historyError === key && get().historyFailure === "busy";
     const [items, context] = await Promise.all([
-      read(() => historyFor(c, lease.owner!, get().historyLimits[key])),
+      read(async () => {
+        if (c.kind !== "channel") return load();
+        const rows = await readActiveChannel(load, () => reading && ownsRead());
+        // A late success only signals availability. Never publish stale rows
+        // or chain another replay if the fresh read also times out.
+        if (
+          !reading &&
+          !wasBusy &&
+          ownsRead() &&
+          get().historyError === key &&
+          get().historyFailure === "busy"
+        ) {
+          void requestConversationReload(
+            rawSet,
+            get,
+            discoverChanges,
+            stillCurrent,
+          );
+        }
+        return rows;
+      }),
       exactTarget
         ? read(() =>
             chat.searchContext(lease.owner!, exactTarget.reference),
@@ -488,10 +545,11 @@ async function reloadConversationSnapshot(
           ),
         ),
         ...(s.loadingRequest === loadingRequest
-          ? { loading: false, historyError: null }
+          ? { loading: false, historyError: null, historyFailure: null }
           : {}),
       };
     });
+    committed = true;
     // Automatic invalidations and explicit reloads share this commit point.
     if (
       c.kind === "channel" &&
@@ -518,15 +576,27 @@ async function reloadConversationSnapshot(
       await get().refreshStatuses(c, addedOutgoing);
     }
     return current();
-  } catch {
+  } catch (error) {
+    // Delivery, reaction and operation observers cannot invalidate a published snapshot.
+    if (committed) return current();
     if (
       get().loadingRequest === loadingRequest &&
       get().active &&
       convKey(get().active!) === key
     )
-      set({ loading: false, historyError: key });
+      set({
+        loading: false,
+        historyError: key,
+        historyFailure:
+          errorKind(error) === "history-pending"
+            ? "pending"
+            : error instanceof NativeReadUnavailable
+              ? "busy"
+              : "failed",
+      });
     return false;
   } finally {
+    reading = false;
     // Cancellation retires only this request's loading slot; a newer request owns its own.
     if (
       lease.current() &&

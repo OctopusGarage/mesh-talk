@@ -1,3 +1,4 @@
+import { PersonalStatus } from "./PersonalStatus";
 import { useAccountProfiles } from "@/store/accountProfiles";
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -15,9 +16,11 @@ import { useAuth } from "@/store/auth";
 export function AccountProfilePanel({
   accountId,
   own = false,
+  onBioState,
 }: {
   accountId: string;
   own?: boolean;
+  onBioState?: (state: "busy" | "dirty" | "clean") => void;
 }) {
   const { t } = useTranslation();
   const owner = useAuth((s) => s.user?.id);
@@ -27,10 +30,15 @@ export function AccountProfilePanel({
     (state) => state.profiles[accountId],
   );
   const [profile, setProfile] = useState<AccountProfileView | null>(null);
+  const [conflict, setConflict] = useState(false);
+  const lastSnapshot = useRef<AccountProfileView | null | undefined>(undefined);
   const [bio, setBio] = useState("");
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
-  const [loadFailed, setLoadFailed] = useState(false);
+  const [operation, setOperation] = useState<"copy" | "save" | null>(null);
+  const busy = operation !== null;
+  const draftScope = useRef("");
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const loadFailed = loadError !== null;
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [reload, setReload] = useState(0);
@@ -42,26 +50,32 @@ export function AccountProfilePanel({
     const epoch = ++generation.current;
     const lease = captureRuntimeOwner();
     const current = () => generation.current === epoch && lease.current();
-    setProfile(null);
-    setBio("");
+    const scope = JSON.stringify([owner, sessionGeneration, accountId, own]);
+    const preserve = own && draftScope.current === scope;
+    draftScope.current = scope;
+    if (!preserve) {
+      setConflict(false);
+      setProfile(null);
+      setBio("");
+    }
     setError(null);
     setMessage("");
-    setBusy(false);
+    setOperation(null);
     setLoading(true);
-    setLoadFailed(false);
+    setLoadError(null);
     if (owner && accountId) {
       void useAccountProfiles
         .getState()
         .load(accountId)
         .then((value) => {
           if (!current()) return;
+          if (preserve) return; // Reconcile this snapshot with any draft below.
           setProfile(value);
           setBio(value?.bio ?? "");
         })
         .catch((e) => {
           if (current()) {
-            setLoadFailed(true);
-            setError(errorMessage(e));
+            setLoadError(errorMessage(e));
           }
         })
         .finally(() => {
@@ -71,10 +85,24 @@ export function AccountProfilePanel({
     return () => {
       generation.current = epoch + 1;
     };
-  }, [owner, sessionGeneration, runtimeEpoch, accountId, reload]);
+  }, [owner, sessionGeneration, runtimeEpoch, accountId, reload, own]);
   useEffect(() => {
-    if (!own && cachedProfile !== undefined) setProfile(cachedProfile);
-  }, [cachedProfile, own]);
+    if (
+      cachedProfile === undefined ||
+      loading ||
+      busy ||
+      lastSnapshot.current === cachedProfile
+    )
+      return;
+    lastSnapshot.current = cachedProfile;
+    if (own && cachedProfile?.bio !== profile?.bio) {
+      const dirty = bio !== (profile?.bio ?? "");
+      if (!dirty) setBio(cachedProfile?.bio ?? "");
+      setConflict(dirty && bio !== (cachedProfile?.bio ?? ""));
+      setMessage("");
+    }
+    setProfile(cachedProfile);
+  }, [cachedProfile, own, profile, bio, loading, busy]);
   const run = async (
     action: () => Promise<void>,
     success: string,
@@ -84,7 +112,7 @@ export function AccountProfilePanel({
     const epoch = generation.current;
     if (!owner || owner !== lease.owner || busy || loading) return;
     const current = () => generation.current === epoch && lease.current();
-    setBusy(true);
+    setOperation(onSuccess ? "save" : "copy");
     setError(null);
     setMessage("");
     try {
@@ -96,9 +124,14 @@ export function AccountProfilePanel({
     } catch (e) {
       if (current()) setError(errorMessage(e));
     } finally {
-      if (current()) setBusy(false);
+      if (current()) setOperation(null);
     }
   };
+  useEffect(() => {
+    onBioState?.(
+      busy ? "busy" : bio !== (profile?.bio ?? "") ? "dirty" : "clean",
+    );
+  }, [busy, bio, profile, onBioState]);
   const date =
     profile?.created_at_ms == null ? null : new Date(profile.created_at_ms);
   const dateLabel =
@@ -111,6 +144,14 @@ export function AccountProfilePanel({
       aria-label={t("accountProfile.details")}
       data-testid="account-profile-panel"
     >
+      {own && (
+        <PersonalStatus
+          key={JSON.stringify([owner, sessionGeneration, accountId])}
+          accountId={accountId}
+          own
+          mode="profile"
+        />
+      )}
       {loading ? (
         <p role="status" className="text-sm text-muted-foreground">
           {t("accountProfile.loading")}
@@ -121,6 +162,9 @@ export function AccountProfilePanel({
             className="space-y-3 text-sm"
             data-testid="account-profile-details"
           >
+            {!own && !loadFailed && (
+              <PersonalStatus accountId={accountId} own={own} mode="profile" />
+            )}
             {own ? (
               <>
                 <label className="block space-y-1 text-xs font-medium">
@@ -139,6 +183,25 @@ export function AccountProfilePanel({
                     }}
                   />
                 </label>
+                {conflict && bio !== (profile?.bio ?? "") && (
+                  <div role="alert" className="space-y-1 text-xs">
+                    <p>{t("profile.bioChanged")}</p>
+                    <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">
+                      {profile?.bio}
+                    </p>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => {
+                        setBio(profile?.bio ?? "");
+                        setConflict(false);
+                      }}
+                    >
+                      {t("profile.discard")}
+                    </Button>
+                  </div>
+                )}
                 {bioTooLong && (
                   <p
                     id={bioLimitId}
@@ -153,6 +216,10 @@ export function AccountProfilePanel({
                 )}
                 <Button
                   size="sm"
+                  aria-label={[
+                    t("common.save"),
+                    t("accountProfile.about"),
+                  ].join(" ")}
                   disabled={
                     busy ||
                     loadFailed ||
@@ -164,6 +231,7 @@ export function AccountProfilePanel({
                       () => accountProfile.saveBio(owner!, bio),
                       t("accountProfile.saved"),
                       () => {
+                        setConflict(false);
                         setProfile((previous) =>
                           previous
                             ? { ...previous, bio }
@@ -178,7 +246,9 @@ export function AccountProfilePanel({
                     )
                   }
                 >
-                  {busy ? t("accountProfile.saving") : t("common.save")}
+                  {operation === "save"
+                    ? t("accountProfile.saving")
+                    : t("common.save")}
                 </Button>
               </>
             ) : profile?.bio ? (
@@ -234,22 +304,29 @@ export function AccountProfilePanel({
         </p>
       )}
       {error && (
+        <p
+          role="alert"
+          className="text-sm text-destructive [overflow-wrap:anywhere]"
+        >
+          {error}
+        </p>
+      )}
+      {loadFailed && (
         <div className="space-y-2">
           <p
             role="alert"
             className="text-sm text-destructive [overflow-wrap:anywhere]"
           >
-            {error}
+            {loadError}
           </p>
-          {loadFailed && (
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => setReload((value) => value + 1)}
-            >
-              {t("accountProfile.retry")}
-            </Button>
-          )}
+          <Button
+            disabled={busy}
+            size="sm"
+            variant="outline"
+            onClick={() => setReload((value) => value + 1)}
+          >
+            {t("accountProfile.retry")}
+          </Button>
         </div>
       )}
     </section>

@@ -52,7 +52,7 @@ pub(super) fn initialize(db: &Connection) -> Result<()> {
     Ok(())
 }
 
-fn validate_image(image: &ForumImage, data: &[u8]) -> Result<()> {
+pub(super) fn validate_image(image: &ForumImage, data: &[u8]) -> Result<()> {
     if !data.starts_with(&[0xff, 0xd8])
         || !data.ends_with(&[0xff, 0xd9])
         || data.len() != image.bytes as usize

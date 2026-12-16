@@ -5564,6 +5564,38 @@ it("does not let a permanently failing history snapshot block a newer revision i
   expect(useChat.getState().unreadIds["account:b"]).toEqual(["late-b"]);
 });
 
+it("rechecks a deferred active group once when recovery settles without another message", async () => {
+  let reads = 0;
+  invoke.mockImplementation(async (command: string) => {
+    if (command === "list_channels")
+      return [
+        {
+          channel_id: "team",
+          name: "Team",
+          owner: "me",
+          member_count: 1,
+          recovery: null,
+        },
+      ];
+    if (command === "channel_history") reads++;
+    if (command === "owner_node_identity")
+      return { owner: "host", device_id: "me", account_id: "myacct" };
+    return [];
+  });
+  await useChat.getState().refreshRoster();
+  useChat.setState({
+    active: { kind: "channel", id: "team", name: "Team" },
+    loading: false,
+    historyError: "channel:team",
+    historyFailure: "pending",
+    reception: { "channel:team": { phase: "catching_up", received: 1 } },
+  });
+  await useChat.getState().refreshChannels("team");
+  await vi.waitFor(() => expect(useChat.getState().historyError).toBeNull());
+  await useChat.getState().refreshChannels("team");
+  expect(reads).toBe(1);
+});
+
 it("clears withdrawn host recovery evidence and retains checked-peer time", async () => {
   let recovery: { phase: string; checked_at?: number } | null = {
     phase: "waiting_for_peer",

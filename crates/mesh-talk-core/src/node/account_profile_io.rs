@@ -129,11 +129,62 @@ impl Node {
         Some(conversation)
     }
 
+    pub fn personal_status(&self, id: &str) -> Result<Option<(StatusText, u64)>, LogError> {
+        Ok(self
+            .profiles
+            .lock()
+            .expect("profiles mutex")
+            .status(id)?
+            .and_then(|s| s.visible(super::node::now_millis())))
+    }
+
+    pub(super) fn notify_personal_status(&self, account_id: String) -> Result<(), NodeError> {
+        let avatar = self.account_profiles.avatar(&account_id)?;
+        let _ = self
+            .profile_incoming
+            .send(ReceivedProfile { account_id, avatar });
+        Ok(())
+    }
+
+    pub fn set_personal_status(
+        &self,
+        display_name: String,
+        value: Option<StatusText>,
+    ) -> Result<(), NodeError> {
+        if value.as_ref().is_some_and(|text| !text.valid()) {
+            return Err(NodeError::InvalidInput("Invalid personal status".into()));
+        }
+
+        let mut store = self.profiles.lock().expect("profiles mutex");
+        if store.get(&self.account_id())?.is_none() {
+            let bio = self
+                .trust_card(&self.account_id())?
+                .map(|c| c.bio)
+                .unwrap_or_default();
+            self.save_profile_local(&mut store, display_name, bio)?;
+        }
+        if !store.set_status(&self.account, value, super::node::now_millis())? {
+            return Err(NodeError::InvalidInput("Status capacity exceeded".into()));
+        }
+        drop(store);
+        self.notify_personal_status(self.account_id())
+    }
+
     pub(super) fn prepare_current_profile_delivery(
         &self,
         peer: &PeerRecord,
     ) -> Result<Option<crate::eventlog::event::ConversationId>, NodeError> {
         if let Some(profile) = self.account_profile(&self.account_id())? {
+            let status = self
+                .profiles
+                .lock()
+                .expect("profiles mutex")
+                .status(&self.account_id())?;
+            if let Some(s) = status.filter(|s| s.publishable(super::node::now_millis()))
+                && self.prepare_profile_delivery(peer, &s.wire()).is_none()
+            {
+                return Ok(None);
+            }
             return Ok(self.prepare_account_profile_delivery(peer, &profile));
         }
         let Some(profile) = self.account_profiles.current() else {

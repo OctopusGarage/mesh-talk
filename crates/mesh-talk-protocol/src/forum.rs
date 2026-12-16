@@ -3,6 +3,7 @@ use crate::account::DeviceCertificate;
 use bincode::Options;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
+pub const MOMENTS_PROBE: &[u8] = b"MTMO\x01?";
 pub const PROBE_V2: &[u8] = b"MTFP\x02?";
 pub const SUPPORTED_V2: &[u8] = b"MTFP\x02!";
 pub const PROBE: &[u8] = b"MTFP\x01?";

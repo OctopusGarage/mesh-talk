@@ -1,9 +1,20 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFile, writeFile, mkdtemp, rm, access } from "node:fs/promises";
+import {
+  mkdir,
+  readFile,
+  writeFile,
+  mkdtemp,
+  rm,
+  access,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fixture, topic } from "./fixture.mjs";
+import { readPosts, categoryPath } from "./blog-posts.mjs";
+import { renderFigure } from "./blog-figures.mjs";
+import { publishBlog } from "./blog.mjs";
+import { reviewCase } from "./blog-eval.mjs";
 import { buildHelp } from "./build.mjs";
 
 const base = "https://example.test/products/chat/help/";
@@ -37,8 +48,15 @@ test("help discovery preserves canonical version scope and escapes metadata", as
     assert.ok(markdown.includes(`${base}${prefix}connect.md`));
     assert.ok(markdown.includes("0.4.0"));
     const article = await readFile(join(out, prefix, "connect.md"), "utf8");
-    assert.match(article, /^# Connect devices\n\nDocumentation source version: 0\.4\.0\./);
-    assert.ok(article.includes(`[Canonical HTML article](${base}${prefix}connect.html)`));
+    assert.match(
+      article,
+      /^# Connect devices\n\nDocumentation source version: 0\.4\.0\./,
+    );
+    assert.ok(
+      article.includes(
+        `[Canonical HTML article](${base}${prefix}connect.html)`,
+      ),
+    );
     assert.match(
       article,
       /\[Latest Stable release\]\(https:\/\/github\.com\/OctopusGarage\/mesh-talk\/releases\/latest\)/,
@@ -145,12 +163,96 @@ test("public site builds share the manual and honor a custom project subpath", a
   const locationSet = new Set(locations);
   assert.equal(locationSet.size, locations.length);
   assert.ok(locationSet.has(url));
+  const feed = await readFile(join(out, "blog/feed.xml"), "utf8");
+  const posts = [...feed.matchAll(/<guid>([^<]+)<\/guid>/g)].map((m) => m[1]);
+  const articles = await readPosts();
+  assert.deepEqual(
+    posts,
+    articles.map((p) => url + "blog/" + p.slug + "/"),
+  );
+  for (const path of [
+    "blog/",
+    "blog/archive/",
+    ...new Set(articles.map((p) => "blog/" + categoryPath(p.category) + "/")),
+    ...posts.map((u) => u.slice(url.length)),
+  ]) {
+    const page = await readFile(join(out, path, "index.html"), "utf8");
+    assert.ok(locationSet.has(url + path));
+    assert.ok(page.includes(`rel="canonical" href="${url + path}"`));
+    assert.match(page, /<html lang="en"/);
+    const metadata = JSON.parse(
+      page.match(/<script type="application\/ld\+json">(.+?)<\/script>/)[1],
+    );
+    if (posts.includes(url + path)) {
+      assert.equal(metadata["@type"], "BlogPosting");
+      assert.ok(llms.includes(url + path + "index.md"));
+      const text = await readFile(join(out, path, "index.md"), "utf8");
+      assert.ok(text.startsWith("# " + metadata.headline));
+      assert.ok(text.includes(url + path));
+      const headings = [...page.matchAll(/<h2 id="([^"]+)"/g)].map((m) => m[1]);
+      assert.equal(page.includes('class="contents"'), headings.length > 0);
+      for (const id of headings) assert.ok(page.includes(`href="#${id}"`));
+      if (text.includes("| --- |")) assert.match(page, /<th scope="row">/);
+      if (text.includes("```rust")) assert.match(page, /<pre><code>/);
+      assert.doesNotMatch(page, /```rust|\| --- \|/);
+    }
+  }
+  const locales = [
+    "en",
+    "es",
+    "pt-BR",
+    "ja",
+    "ko",
+    "zh-Hans",
+    "zh-Hant",
+    "yue",
+  ];
+  const route = (code) => (code === "en" ? "" : code.toLowerCase() + "/");
+  for (const code of locales) {
+    const path = route(code);
+    const content = await readFile(join(out, path, "index.html"), "utf8");
+    const messages = JSON.parse(
+      await readFile(join(out, "locales", code + ".json"), "utf8"),
+    );
+    assert.ok(locationSet.has(url + path));
+    assert.ok(
+      content.includes(`hreflang="en" href="${path ? "../" : ""}blog/"`),
+    );
+    assert.ok(content.includes(`<html lang="${code}"`));
+    assert.ok(content.includes(`<link rel="canonical" href="${url + path}"`));
+    assert.ok(content.includes(`<h1>${messages["Serverless LAN chat"]}`));
+    for (const other of [...locales, "x-default"]) {
+      const target = other === "x-default" ? url : url + route(other);
+      assert.ok(content.includes(`hreflang="${other}" href="${target}"`));
+    }
+    if (path) {
+      assert.ok(content.includes('src="../i18n.js"'));
+      assert.ok(content.includes('href="../help/index.html"'));
+      assert.ok(content.includes('src="../screenshots/'));
+      assert.ok(content.includes('href="../index.md"'));
+      const app = JSON.parse(
+        content.match(
+          /<script type="application\/ld\+json">([\s\S]*?)<\/script>/,
+        )[1],
+      );
+      assert.equal(app.url, url + path);
+      assert.ok(
+        content.includes(
+          `property="og:description" content="${app.description}"`,
+        ),
+      );
+    }
+  }
   assert.ok(locationSet.has(`${url}help/offline-office.html`));
   assert.ok(llms.includes(`${url}help/offline-office.md`));
   assert.ok(locationSet.has(`${url}architecture/index.html`));
   assert.match(html, /href="architecture\/index\.html"/);
   const gallery = await readFile(join(out, "architecture/index.html"), "utf8");
-  assert.ok(gallery.includes(`<link rel="canonical" href="${url}architecture/index.html"`));
+  assert.ok(
+    gallery.includes(
+      `<link rel="canonical" href="${url}architecture/index.html"`,
+    ),
+  );
   const diagrams = [
     ...gallery.matchAll(/href="([a-z]+(?:-[a-z]+)+)\.html"/g),
   ].map(([, slug]) => slug);
@@ -219,4 +321,121 @@ test("the PWA development label follows the build and changes its offline revisi
   assert.equal(dev.short_name, "Mesh Talk Dev");
   assert.match(await asset("index.html"), /id="dev-badge" data-zh="开发版">DEV/);
   assert.notEqual(await asset("sw.js"), worker);
+});
+
+test("one Markdown file adds an independent proposal without changing earlier exports", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "mesh-post-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const source = join(root, "posts");
+  await mkdir(source);
+  const doc = (date, category, fields = "") => `---
+date: ${date}
+category: ${category}
+${fields}---
+
+# A question
+
+An introduction.
+
+One paragraph without headings.
+`;
+  const first = join(source, "prior.md");
+  await writeFile(
+    first,
+    doc(
+      "2024-01-10",
+      "Field Notes",
+      "revision: " + "a".repeat(40) + "\nevidence: retired/path.rs\n",
+    ),
+  );
+  const publish = () =>
+    publishBlog(root, new URL("https://example.test/p/"), source);
+  const read = (name) => readFile(join(root, "blog", name), "utf8");
+  await publish();
+  const before = await read("prior/index.md");
+  for (const output of [before, await read("prior/index.html")]) {
+    assert.doesNotMatch(output, /at publication|retired\/path|a{40}/i);
+  }
+  assert.doesNotMatch(
+    await read("prior/index.html"),
+    /Read next|In this article/,
+  );
+  const second = join(source, "idea.md");
+  await writeFile(
+    second,
+    doc("2026-02-10", "Design", "kind: Proposal\n") +
+      "\n```js\n<x>\n\na()\n```\n" +
+      "\n```paths\nA & B\nLive | Alice > Bob\nLater | Alice > <office> > Bob\n```\n",
+  );
+  const { urls, index } = await publish();
+  assert.ok(urls.some((url) => url.pathname === "/p/blog/design/"));
+  assert.match(index, /idea\/index.md.*Proposal/);
+  assert.equal(await read("prior/index.md"), before);
+  assert.match(
+    await read("archive/index.html"),
+    /year-2026.*idea\/.*year-2024.*prior\//s,
+  );
+  assert.match(await read("feed.xml"), /idea\/.*prior\//s);
+  assert.match(
+    await read("idea/index.html"),
+    /Design · Proposal.*&lt;x&gt;\n\na\(\)/s,
+  );
+  const illustrated = await read("idea/index.html");
+  assert.match(illustrated, /<figcaption>A &amp; B<\/figcaption>/);
+  assert.match(illustrated, /<li>&lt;office&gt;<\/li>/);
+  assert.match(await read("idea/index.md"), /Alice > <office> > Bob/);
+  const [proposal] = await readPosts(source);
+  const review = await reviewCase(proposal, root);
+  assert.deepEqual(review.context_files, []);
+  assert.match(review.scenario, /Proposal/);
+  for (const [input, error] of [
+    [
+      doc("2025-01-01", "Design") + "\n```paths\nBad\nLive | A > > B\n```",
+      /Invalid blog diagram path/,
+    ],
+    [doc("2025-02-29", "Design"), /publication date/],
+    [doc("2025-02-28", "Prior"), /Conflicting/],
+    [doc("2025-02-28", "Archive"), /Conflicting/],
+    [
+      doc("2025-02-28", "Ideas", "kind: Proposal\nkind: Guide\n"),
+      /invalid field/,
+    ],
+    [doc("2025-02-28", "Ideas", "evidence: missing.rs\n"), /invalid snapshot/],
+    [
+      doc("2025-02-28", "Ideas") +
+        "https://github.com/OctopusGarage/mesh-talk/blob/main/x",
+      /pin historical/,
+    ],
+  ]) {
+    await writeFile(second, input);
+    await assert.rejects(publish, error);
+  }
+});
+
+test("blog diagrams preserve direction, proportions and escaped text without scripts", () => {
+  const figure = (type, data) =>
+    renderFigure(["```" + type, "<title>", data, "```"].join("\n"));
+  const sequence = figure("sequence", "A | B | C\n3 > 1 | <img>\n--- | Later");
+  assert.match(sequence, /signal back.*grid-column:1 \/ 3/);
+  assert.match(sequence, /&lt;img&gt;/);
+  assert.doesNotMatch(sequence, /<img>|<title>/);
+  assert.match(sequence, /3 &gt; 1 \| &lt;img&gt;/);
+  assert.match(
+    figure("window", "10:00 | 11:00 | 12:00 | 13:00\nA | 45 | 135"),
+    /margin-left:25%;width:50%/,
+  );
+  assert.match(figure("bars", "A | 1.5\nB | 6"), /width:25%/);
+  assert.match(figure("pieces", "A | 10"), /class="full".*class="empty"/);
+  assert.equal(figure("rust", "fn main() {}"), null);
+  for (const [type, data] of [
+    ["sequence", "A | B | C\n1 > 1 | Loop"],
+    ["sequence", "A | B | C\n1 > 4 | Unknown"],
+    ["window", "10:00 | 10:15 | 11:00 | 13:00\nA | 0 | 20"],
+    ["window", "10:00 | 11:00 | 12:00 | 13:00\nA | 0 | 181"],
+    ["pieces", "A | 01\nB | 1"],
+    ["pieces", "A | 02"],
+    ["bars", "A | 3;display:none"],
+    ["bars", "A | 0"],
+  ])
+    assert.throws(() => figure(type, data), /Invalid blog figure/);
 });

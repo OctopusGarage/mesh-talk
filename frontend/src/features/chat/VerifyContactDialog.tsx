@@ -359,6 +359,7 @@ export function VerifyContactDialog({
             />
           )}
 
+          <p className="text-xs text-muted-foreground">{t("moments.verify")}</p>
           <div className="flex justify-end">
             <Button
               autoFocus

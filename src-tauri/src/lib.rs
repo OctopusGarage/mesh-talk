@@ -70,6 +70,8 @@ mod routed_discovery;
 mod runtime_admission;
 mod runtime_bootstrap;
 mod screenshot_shortcuts;
+#[cfg(target_os = "macos")]
+mod sensitive_clipboard;
 pub mod services;
 pub mod session_store;
 pub mod settings;
@@ -456,6 +458,8 @@ pub fn run_tauri_configured(
                 owner_commands::owner_reveal_message,
                 owner_commands::owner_reveal_image,
                 image_text::owner_recognize_image_text,
+                #[cfg(target_os = "macos")]
+                sensitive_clipboard::copy_expiring_text,
                 owner_commands::owner_enqueue_channel_text,
                 owner_commands::owner_enqueue_channel_sticker,
                 owner_commands::owner_enqueue_channel_file,
@@ -665,6 +669,9 @@ pub fn run_tauri_configured(
                 crate::chat_commands::write_camera_video,
                 crate::chat_commands::write_temp_file,
                 crate::chat_commands::save_whiteboard_snapshot,
+                crate::chat_commands::moment_feed,
+                crate::chat_commands::moment_write,
+                crate::chat_commands::moment_refresh,
                 crate::chat_commands::nearby_board,
                 crate::chat_commands::nearby_close,
                 crate::chat_commands::nearby_refresh,
@@ -734,6 +741,7 @@ pub fn run_tauri_configured(
                 crate::account_documents::publish_legacy_account_controls,
                 crate::account_profile::get_account_profile,
                 crate::account_profile::save_account_bio,
+                crate::account_profile::set_personal_status,
                 crate::favorites::get_favorites,
                 crate::favorites::set_favorite,
                 crate::favorites::set_favorite_records,

@@ -3257,6 +3257,9 @@ fn publish_attachment_export(
 /// fallback, but a correct manifest MIME lets a typed blob (and any future consumer) pick a
 /// decoder. Unknown extensions stay `application/octet-stream`.
 pub(in crate::node) fn mime_from_name(name: &str) -> String {
+    if let Some(mime) = super::media_store::voice_mime(name) {
+        return mime.to_owned();
+    }
     let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
     let mime = match ext.as_str() {
         "png" => "image/png",
