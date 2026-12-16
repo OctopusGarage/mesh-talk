@@ -202,6 +202,13 @@ fn rank_header_reuse_rechecks_finite_cutoff_and_current_order() {
         .unwrap()
         .job;
     let current = repo.open_view(&conv).unwrap();
+    repo.validate_view(&current).unwrap();
+    // Plain view validation cannot attest to a particular logical order.
+    assert!(matches!(
+        repo.selection_rank_header(&current, [0; 16], 1, true),
+        Err(LogError::StaleCursor)
+    ));
+    repo.scope_queries.store(0, Ordering::Relaxed);
     let before = repo.network_header_fetches.load(Ordering::Relaxed);
     for _ in 0..5 {
         let header = repo
@@ -210,6 +217,8 @@ fn rank_header_reuse_rechecks_finite_cutoff_and_current_order() {
             .unwrap();
         assert_eq!(header.id, second.id);
     }
+    repo.validate_view(&current).unwrap();
+    assert_eq!(repo.scope_queries.load(Ordering::Relaxed), 1);
     assert_eq!(
         repo.network_header_fetches.load(Ordering::Relaxed) - before,
         1,
@@ -259,6 +268,19 @@ fn rank_header_reuse_rechecks_finite_cutoff_and_current_order() {
         1,
         "a durable source change must force a new header read"
     );
+    repo.database
+        .transaction(|c| {
+            c.execute(
+                "DELETE FROM event_order_current WHERE job=?1",
+                [job.as_slice()],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    assert!(matches!(
+        repo.selection_rank_header(&current, job, 1, true),
+        Err(LogError::StaleCursor)
+    ));
 }
 
 #[test]

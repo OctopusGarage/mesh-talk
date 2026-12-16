@@ -11,6 +11,10 @@ Both directions of authorized range sync share the same page builder.
 Coalesce shared branches within that transaction only. Preserve the SDK
 digest and selection lifetime across every page boundary.
 
+Ranked reads may share [view validation](performance-requirements.md#preserve-interactive-send-and-receive-capacity)
+when the same leased database still reports the same committed source and
+logical order job. Plain view checks cannot establish order validity.
+
 ## Coalesce unchanged mailbox work at its owner
 
 Use [keyed work coalescing](https://pkg.go.dev/k8s.io/client-go/util/workqueue)

@@ -149,8 +149,7 @@ impl EventRepository {
         require_finite_prefix: bool,
     ) -> Result<Option<EventHeader>, LogError> {
         self.database.read(|c| {
-            self.validate_network_on(c,view)?;
-            self.require_selection_order_on(c,view,job)?;
+            self.validate_committed_view_on(c, view, Some(job))?;
             // This is a cache of raw headers only. Every caller first checks the
             // live network view and order job, including retirement and capability.
             const SLOTS: usize = 256;
@@ -186,7 +185,7 @@ impl EventRepository {
             Ok(Some(entry.header))
         })
     }
-    fn require_selection_order_on(
+    pub(in crate::eventlog::repository) fn require_selection_order_on(
         &self,
         c: &Connection,
         view: &NetworkView,

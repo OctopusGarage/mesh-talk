@@ -53,6 +53,14 @@ is prompt but delivery still stalls. Bound history scans by page and work
 turn, reuse unchanged verified results and defer unchanged failures through
 the existing retry owner. Never add a polling loop to reclaim capacity.
 
+During ranked history preparation, a stable committed source and logical
+order job should cost one scope validation across repeated reads of a view.
+Keep only the last successful check on the leased view. Revalidate on a
+changed job, connection or source, or when a committed version is unavailable.
+Check each rank against its requested cutoff and keep recipient policy live.
+Exercise `rank_header_reuse_rechecks_finite_cutoff_and_current_order` with
+a warm view, a mismatched job and removal of the current order.
+
 ## Budgets and measurement
 
 These are initial project targets, **not industry standards or claims that the
