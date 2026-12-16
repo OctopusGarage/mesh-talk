@@ -222,6 +222,33 @@ struct DrainPeer {
     history_only: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DrainBatchOutcome {
+    Complete,
+    Failed,
+    Yielded,
+}
+
+impl DrainBatchOutcome {
+    fn interrupted_by_limit(prior_success: bool) -> Self {
+        // A later fairness yield must not obscure an earlier lookup error.
+        if prior_success {
+            Self::Yielded
+        } else {
+            Self::Failed
+        }
+    }
+
+    fn watch_interruption(self) -> Option<usize> {
+        use super::work_observation::reason;
+        match self {
+            Self::Complete => None,
+            Self::Failed => Some(reason::RECEIVE_DRAIN_FAILED),
+            Self::Yielded => Some(reason::RECEIVE_DRAIN_YIELDED),
+        }
+    }
+}
+
 impl Node {
     fn drain_key(&self, peer: &PeerRecord) -> DrainKey {
         DrainKey {
@@ -3981,6 +4008,7 @@ impl Node {
         };
         self.drain_one_post_office_with_channel(po, peers, batch, None, false)
             .await
+            == DrainBatchOutcome::Complete
     }
 
     async fn drain_one_post_office_with_channel(
@@ -3990,11 +4018,11 @@ impl Node {
         batch: std::ops::Range<usize>,
         mut channel: Option<SecureChannel<TcpStream>>,
         background: bool,
-    ) -> bool {
+    ) -> DrainBatchOutcome {
         use super::opaque_relay::{DrainBudget, DrainExpiry};
         if !self.relay_receive_allowed(&po.public) || !self.relay_retry_due(&po.public) {
             self.observe_mailbox_work(super::work_observation::reason::DRAIN_RECEIVE_GATE, None);
-            return false;
+            return DrainBatchOutcome::Failed;
         }
         let relay_id = po.public.user_id();
         let mut success = true;
@@ -4088,7 +4116,7 @@ impl Node {
                 Err(DrainExpiry::Yield) => {
                     // Our fairness cap expired with live progress. Discard the
                     // partial stream without cooling down unrelated relay sends.
-                    return false;
+                    return DrainBatchOutcome::interrupted_by_limit(success);
                 }
             };
             if let Some(reason) = reason {
@@ -4104,10 +4132,14 @@ impl Node {
         if let Some(channel) = channel {
             self.recycle_sync_channel(channel);
         }
-        self.record_relay_attempt_result(
+        if self.record_relay_attempt_result(
             &po.public,
             exchange_error.as_ref().map_or(Ok(success), Err),
-        )
+        ) {
+            DrainBatchOutcome::Complete
+        } else {
+            DrainBatchOutcome::Failed
+        }
     }
 
     /// Decrypt (via the Double Ratchet) and emit any not-yet-emitted, non-self

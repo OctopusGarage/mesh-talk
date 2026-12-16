@@ -85,7 +85,7 @@ struct Window {
     total: Cost,
     overflow: u64,
     unknown: u64,
-    work: [u64; 12],
+    work: [u64; 15],
 }
 impl Window {
     fn new(started: Instant) -> Self {
@@ -145,10 +145,13 @@ impl fmt::Display for Summary {
             applied,
             transport,
             ipc,
+            yielded,
+            success,
+            timeout,
         ] = w.work;
         write!(
             f,
-            "window_ms={} sql=[{}] unknown_pages={} overflow={} dropped={} drains={drains} drain_failed={failed} topology_cancel={topology} history_checks={authority} probes={probes} misses={misses} retries={retries} rejected={rejected} group_empty={empty} group_applied={applied} group_transport_failed={transport} ipc={ipc}",
+            "window_ms={} sql=[{}] unknown_pages={} overflow={} dropped={} drains={drains} drain_failed={failed} topology_cancel={topology} history_checks={authority} probes={probes} misses={misses} retries={retries} rejected={rejected} group_empty={empty} group_applied={applied} group_transport_failed={transport} ipc={ipc} drain_yielded={yielded} drain_success={success} drain_timeout={timeout}",
             self.elapsed.as_millis(),
             w.total,
             w.unknown,
@@ -202,6 +205,9 @@ pub(crate) enum Activity {
     Applied,
     Transport,
     Ipc,
+    Yielded,
+    Success,
+    Timeout,
 }
 pub(crate) fn activity(event: Activity) {
     if let Some(collector) = COLLECTOR.get() {
@@ -264,7 +270,11 @@ mod tests {
             w.take_due(now + INTERVAL - Duration::from_millis(1))
                 .is_none()
         );
+        w.work[Activity::Yielded as usize] = 2;
+        w.work[Activity::Success as usize] = 1;
         let text = w.take_due(now + INTERVAL).unwrap().to_string();
+        assert!(text.contains("drain_yielded=2 drain_success=1 drain_timeout=0"));
+        assert!(text.contains("drain_failed=0"));
         assert!(text.contains("writes=[scope.rs:2 ") && text.contains("time=[scope.rs:9 "));
         assert!(text.contains("overflow=1") && !text.contains("private"));
         assert!(text.len() < 1536 && w.sites.is_empty());

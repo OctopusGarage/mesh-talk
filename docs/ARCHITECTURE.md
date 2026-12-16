@@ -3124,6 +3124,14 @@ the top three by each of pages and elapsed time include a Rust basename
 and line number. Never include paths, SQL, arguments, identities or message
 content. No new support export or remote telemetry is enabled.
 
+For watched mailbox drains, `drain_yielded` counts the 15-second fairness
+limit reached with continuing progress and no prior batch error. It cannot
+admit a quiet watch. `drain_success` counts completed passes. `drain_failed`
+includes local admission deferrals and earlier batch errors, so it cannot
+establish remote fault. `drain_timeout` counts stalled attempts and can overlap
+failures. Counts are observations per window, not a partition of starts.
+The detailed receive trace appends the new yield count after existing labels.
+
 With `MESH_TALK_TRACE_WORK=1`, the desktop also counts registered IPC dispatch
 attempts by command name, with at most 256 names per window and a drop counter.
 Handled requests drive emission after a five-second window. The observer

@@ -1269,6 +1269,12 @@ failed builders reuse their namespace instead of accumulating orphan generations
 The prior process-wide 32 MiB RAM index admission ceiling therefore does not apply
 to production SQL indexes. The in-memory primitive still has explicit admission.
 
+For parent traversal, reuse the connection's bounded prepared statement
+cache for the selection owner check and the two parent query shapes.
+Rebind the job inputs and recheck live authorization on every step.
+Receipt-only traversal and ordinary traversal must keep separate membership
+tables. Never memoize the result of either authorization check.
+
 Recent pages select at most 200 authorized Message IDs with descending indexed
 rank keysets and an immutable source cutoff, independently capped at 1,000 rows
 examined and 60 KiB encoded bodies. No OFFSET or full-history sort is used. The

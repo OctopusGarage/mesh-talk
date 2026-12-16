@@ -4407,6 +4407,10 @@
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
           },
           {
+            "name": "A progressing watched drain that reaches its fair turn limit remains incomplete without counting a failure. An earlier lookup error remains visible. Stalled attempts retain independent timeout evidence.",
+            "reference": "docs/ARCHITECTURE.md#operational-logging-and-diagnostic-exports"
+          },
+          {
             "name": "Local desktop work summaries bound site cardinality and report independent write and latency rankings without paths, payloads or SQL text.",
             "reference": "docs/ARCHITECTURE.md#operational-logging-and-diagnostic-exports"
           },

@@ -89,8 +89,20 @@ impl EventRepository {
         self.database.read(|c| {
             self.require_selection_on(c, selection)?;
             self.validate_network_on(c, view)?;
-            let table=if receipts_only {"participant_work.participant_sync_receipts"} else {"participant_work.participant_sync_rows"};
-            let mut stmt=c.prepare(&format!("SELECT p.parent,EXISTS(SELECT 1 FROM {table} a WHERE a.view=?3 AND a.id=p.parent) FROM retained_event_parents p WHERE p.domain=?1 AND p.child=?2 AND p.parent>COALESCE(?4,x'') ORDER BY p.parent LIMIT ?5"))?;
+            // Cache only the two statement shapes. Each execution checks
+            // this view and the current transaction's selected parents.
+            macro_rules! parents {
+                ($table:literal) => {concat!(
+                    "SELECT p.parent,EXISTS(SELECT 1 FROM participant_work.", $table,
+                    " a WHERE a.view=?3 AND a.id=p.parent) FROM retained_event_parents p ",
+                    "WHERE p.domain=?1 AND p.child=?2 AND p.parent>COALESCE(?4,x'') ORDER BY p.parent LIMIT ?5"
+                )};
+            }
+            let mut stmt=c.prepare_cached(if receipts_only {
+                parents!("participant_sync_receipts")
+            } else {
+                parents!("participant_sync_rows")
+            })?;
             let mut rows=stmt.query(params![self.domain.0.as_slice(),event.as_bytes().as_slice(),selection.id.as_slice(),after.map(|id|*id.as_bytes()),limit])?;
             let mut result=ParentStep { closed:true, ..Default::default() };
             while let Some(row)=rows.next()? {

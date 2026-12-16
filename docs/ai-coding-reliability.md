@@ -2964,6 +2964,13 @@ from actual first poll; a dropped unpolled future did no business work. The
 exercise held-owner reporting, disabled hooks, cancellation and bounded static
 call-site counts without adding a background task or reporting timer.
 
+Preserve a scheduler's termination reason across observation boundaries.
+A progressing mailbox turn that reaches its fairness limit must retry without
+claiming quietness or a fault. Keep earlier lookup errors visible. Exercise
+both deadline causes with `stalled_peer_and_busy_local_turn_expire_separately`
+and verify the watched result with
+`fairness_yield_interrupts_watch_without_masking_prior_errors`.
+
 Before using a platform counter to make scheduling decisions, verify its
 unit against an independent OS reading for the same PID and interval.
 The [desktop process reader](../src-tauri/src/diagnostics/process_resources.rs)

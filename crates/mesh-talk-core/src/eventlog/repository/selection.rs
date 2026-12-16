@@ -405,7 +405,7 @@ impl EventRepository {
         if selection.admission.is_none() {
             return Err(LogError::StaleCursor);
         }
-        let valid:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM participant_work.participant_sync_views WHERE id=?1 AND owner=?2 AND domain=?3 AND retired=0)",params![selection.id.as_slice(),self.selection_owner.as_slice(),self.domain.0.as_slice()],|r|r.get(0))?;
+        let valid:bool=c.prepare_cached("SELECT EXISTS(SELECT 1 FROM participant_work.participant_sync_views WHERE id=?1 AND owner=?2 AND domain=?3 AND retired=0)")?.query_row(params![selection.id.as_slice(),self.selection_owner.as_slice(),self.domain.0.as_slice()],|r|r.get(0))?;
         if !valid {
             return Err(LogError::StaleCursor);
         }

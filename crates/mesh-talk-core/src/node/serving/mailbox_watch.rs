@@ -150,11 +150,12 @@ impl Node {
         // Observe BEFORE draining. Every captured peer gets a bounded turn before
         // quiet admission; a shared rotating cursor alone is not full coverage.
         for batch in self.drain_batches(&po.public.user_id(), peers.len()) {
-            if !self
+            if let Some(reason) = self
                 .drain_one_post_office_with_channel(po, &peers, batch, legacy_channel.take(), true)
                 .await
+                .watch_interruption()
             {
-                self.observe_mailbox_work(work::RECEIVE_DRAIN_FAILED, None);
+                self.observe_mailbox_work(reason, None);
                 return Completion::Drain {
                     result: Some(false),
                     watch: None,
@@ -423,6 +424,24 @@ mod tests {
         discovery::Announce,
         identity::{account::Account, device::DeviceIdentity},
     };
+
+    #[test]
+    fn fairness_yield_interrupts_watch_without_masking_prior_errors() {
+        assert_eq!(DrainBatchOutcome::Complete.watch_interruption(), None);
+        assert_eq!(
+            DrainBatchOutcome::interrupted_by_limit(true).watch_interruption(),
+            Some(work::RECEIVE_DRAIN_YIELDED)
+        );
+        for outcome in [
+            DrainBatchOutcome::Failed,
+            DrainBatchOutcome::interrupted_by_limit(false),
+        ] {
+            assert_eq!(
+                outcome.watch_interruption(),
+                Some(work::RECEIVE_DRAIN_FAILED)
+            );
+        }
+    }
 
     #[test]
     fn watched_drain_freezes_start_and_never_wraps_a_partial_batch_twice() {
