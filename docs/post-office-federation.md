@@ -531,6 +531,13 @@ with a dedicated key and cursor file, no presence forwarding and no
 `startOnPhone`. Run the watcher independently of the user's computer.
 Revoke the device and bridge grants separately when retiring this route.
 
+Enable post-office reception, bridge discovery and history sync on the paired
+computer. Its existing mailbox watch includes the federated scope of a
+certified sibling even when the phone has no current directory entry.
+The membership watch and history setting invalidate this selection.
+The additional receive scope never publishes local history or opens a
+legacy mailbox. Existing per-relay drain batches and watch limits apply.
+
 The phone deposits only after contact custody. Native account DM fanout
 preserves the recipient account, text, logical ID and clock, encrypting to
 the paired device on its own ratchet. A single submission writer checkpoints

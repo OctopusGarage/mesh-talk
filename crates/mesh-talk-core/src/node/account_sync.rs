@@ -797,6 +797,9 @@ impl Node {
         self.account_sync_notify.notify_one();
         self.note_ui_change();
         self.note_account_local_change();
+        if changed && category == SyncCategory::History {
+            self.post_office_receive_notify.notify_one();
+        }
         if category == SyncCategory::History && enabled {
             let conversations = self
                 .log

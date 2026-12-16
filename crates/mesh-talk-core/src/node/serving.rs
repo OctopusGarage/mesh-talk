@@ -215,6 +215,13 @@ struct DrainKey {
     generation: u64,
 }
 
+// Ordinary peers retain their existing exchange rights. A certificate alone
+// adds only a receive scope for the account's federated history mailbox.
+struct DrainPeer {
+    public: crate::identity::device::PublicIdentity,
+    history_only: bool,
+}
+
 impl Node {
     fn drain_key(&self, peer: &PeerRecord) -> DrainKey {
         DrainKey {
@@ -3909,7 +3916,7 @@ impl Node {
             .await;
     }
 
-    fn post_office_drain_peers(&self) -> (Vec<crate::discovery::Announce>, bool) {
+    fn post_office_drain_peers(&self) -> (Vec<DrainPeer>, bool) {
         let proofs = self.historical_peer_proofs();
         let mut peers: Vec<_> = proofs
             .iter()
@@ -3918,20 +3925,34 @@ impl Node {
                     && self.personal_peer_allowed(&proof.public(), Some(proof))
                     && self.verified_dm_pull_peer(&proof.public().user_id())
             })
-            .cloned()
+            .map(|proof| DrainPeer {
+                public: proof.public(),
+                history_only: false,
+            })
             .collect();
         let (groups, pending) = self.group_mailbox_peers(&proofs);
-        peers.extend(groups);
-        peers.sort_unstable_by_key(|peer| peer.public().user_id());
-        peers.dedup_by_key(|peer| peer.public().user_id());
+        peers.extend(groups.into_iter().map(|proof| DrainPeer {
+            public: proof.public(),
+            history_only: false,
+        }));
+        if self.bridge_directory_allowed() && self.device_sync_policy().history {
+            let own = self.identity.public();
+            peers.extend(
+                self.linked_devices()
+                    .into_iter()
+                    .filter(|device| device.public != own)
+                    .map(|device| DrainPeer {
+                        public: device.public,
+                        history_only: true,
+                    }),
+            );
+        }
+        peers.sort_unstable_by_key(|peer| (peer.public.user_id(), peer.history_only));
+        peers.dedup_by(|a, b| a.public == b.public);
         (peers, pending)
     }
 
-    async fn drain_one_post_office(
-        &self,
-        po: &PeerRecord,
-        peers: &[crate::discovery::Announce],
-    ) -> bool {
+    async fn drain_one_post_office(&self, po: &PeerRecord, peers: &[DrainPeer]) -> bool {
         self.drain_one_post_office_with_channel(po, peers, None)
             .await
     }
@@ -3939,7 +3960,7 @@ impl Node {
     async fn drain_one_post_office_with_channel(
         &self,
         po: &PeerRecord,
-        peers: &[crate::discovery::Announce],
+        peers: &[DrainPeer],
         mut channel: Option<SecureChannel<TcpStream>>,
     ) -> bool {
         if !self.relay_receive_allowed(&po.public) || !self.relay_retry_due(&po.public) {
@@ -3974,8 +3995,8 @@ impl Node {
                 cursors.insert(relay_id.clone(), index.wrapping_add(1));
             }
             let peer = &peers[index];
-            if !self.verified_dm_pull_peer(&peer.public().user_id()) {
-                match self.group_member(&peer.public()) {
+            if !peer.history_only && !self.verified_dm_pull_peer(&peer.public.user_id()) {
+                match self.group_member(&peer.public) {
                     Ok(true) => {}
                     Ok(false) => continue,
                     Err(error) => {
@@ -4008,7 +4029,12 @@ impl Node {
                 if !self.relay_receive_allowed(&po.public) {
                     return Err(super::session::SessionError::UnexpectedMessage);
                 }
-                self.opaque_relay_round(channel.as_mut().unwrap(), &peer.public(), None)
+                if peer.history_only {
+                    return self
+                        .receive_sibling_history(channel.as_mut().unwrap(), &peer.public)
+                        .await;
+                }
+                self.opaque_relay_round(channel.as_mut().unwrap(), &peer.public, None)
                     .await
                     .map(|_| ())
             };
@@ -4643,6 +4669,43 @@ mod post_office_drain_schedule_tests {
             &peer,
         )
         .0
+    }
+
+    #[test]
+    fn phone_mailbox_without_presence_requires_certified_membership_and_history() {
+        use crate::node::{SyncCategory, account_devices::AccountDevice};
+        let dir = tempfile::tempdir().unwrap();
+        let pc = node(dir.path());
+        let phone = DeviceIdentity::generate().public();
+        pc.set_post_office_enabled(true);
+        pc.set_bridge_discovery_enabled(true);
+        let before = pc.post_office_drain_peers().0.len();
+        assert!(!pc.verified_dm_pull_peer(&phone.user_id()));
+        assert!(pc.historical_author(&phone.ed25519_pub).is_none());
+        pc.account_devices
+            .lock()
+            .unwrap()
+            .insert(AccountDevice {
+                certificate: pc.account.certify(&phone.ed25519_pub),
+                public: phone.clone(),
+            })
+            .unwrap();
+        assert_eq!(pc.post_office_drain_peers().0.len(), before + 1);
+        assert!(
+            pc.post_office_drain_peers()
+                .0
+                .iter()
+                .any(|p| p.history_only && p.public == phone)
+        );
+        pc.set_bridge_discovery_enabled(false);
+        assert_eq!(pc.post_office_drain_peers().0.len(), before);
+        pc.set_bridge_discovery_enabled(true);
+        pc.set_device_sync_category(SyncCategory::History, false)
+            .unwrap();
+        assert_eq!(pc.post_office_drain_peers().0.len(), before);
+        pc.set_device_sync_category(SyncCategory::History, true)
+            .unwrap();
+        assert_eq!(pc.post_office_drain_peers().0.len(), before + 1);
     }
 
     #[test]
