@@ -641,6 +641,12 @@ timeout while keeping the native read counted until it settles. The
 [linked view tests](../frontend/src/store/linkedView.test.ts) cover a stalled
 refresh during sharing and an invalidation that requires a second read.
 
+Before opening a system permission prompt, check the live session and the
+exact displayed snapshot in the user gesture. Invalidate the snapshot
+synchronously so a click before React commits cannot reuse it. The
+[remote access settings tests](../frontend/src/features/chat/settings/NotificationSettings.test.ts)
+exercise that click, a delayed read and explicit recovery.
+
 For a renewable heartbeat, test silence **before** a message refreshes the
 deadline. Recheck queued actions at dispatch. The [linked control tests](../frontend/src/store/linkedControl.test.ts)
 deliver a recent challenge reply after silence but before the next tick,

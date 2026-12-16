@@ -1,8 +1,14 @@
 import { RemoteViewStage } from "@/features/chat/FeatureStage";
-import { useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { chat } from "@/lib/api/chat";
+import { readWithDeadline } from "@/lib/readDeadline";
+import {
+  isDeviceSyncInvalidation,
+  isDocumentInvalidation,
+  subscribeSyncInvalidation,
+} from "@/lib/syncInvalidation";
 import {
   supportsLinkedInputHost,
   lacksSystemWindowPicker,
@@ -92,41 +98,136 @@ export function PreparedViewBanner({ owner }: { owner: string }) {
   );
 }
 
+const runtimeKey = (s: ReturnType<typeof useChat.getState>) =>
+  `${s.runEpoch}:${s.identityEpoch}`;
+
 export function PreparedViewSettings({ owner }: { owner: string }) {
-  const { t } = useTranslation();
   const enabled = useSettings((s) => s.owner === owner && s.callsEnabled);
   const account = useChat((s) => s.myAccountId);
   const self = useChat((s) => s.myId);
   const ready = useChat((s) => s.ready);
+  const runtime = useChat(runtimeKey);
+  if (!enabled || !account || !self || !ready) return null;
+  return (
+    <AccessSetup
+      key={JSON.stringify([owner, account, self, runtime])}
+      owner={owner}
+      account={account}
+      self={self}
+      runtime={runtime}
+    />
+  );
+}
+
+function AccessSetup({
+  owner,
+  account,
+  self,
+  runtime,
+}: {
+  owner: string;
+  account: string;
+  self: string;
+  runtime: string;
+}) {
+  const { t } = useTranslation();
   const active = usePreparedView((s) => s.status !== null);
   const [devices, setDevices] = useState<Record<string, string> | null>(null);
   const [peer, setPeer] = useState("");
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
-  if (!enabled || !account || !self || !ready) return null;
+  // A rendered button may still receive a click before React commits an
+  // invalidation. Check the exact snapshot again in the picker gesture.
+  const snapshot = useRef<Record<string, string> | null>(null);
+  const approval = useRef<Promise<boolean> | null>(null);
+  const subscription = useRef<(() => void) | null>(null);
+  useLayoutEffect(
+    () => () => {
+      subscription.current?.();
+      subscription.current = null;
+      snapshot.current = null;
+      approval.current = null;
+    },
+    [],
+  );
+  function current() {
+    const settings = useSettings.getState();
+    const session = useChat.getState();
+    return (
+      settings.owner === owner &&
+      settings.callsEnabled &&
+      session.ready &&
+      session.myAccountId === account &&
+      session.myId === self &&
+      runtimeKey(session) === runtime
+    );
+  }
+  function discard() {
+    subscription.current?.();
+    subscription.current = null;
+    snapshot.current = null;
+    setDevices(null);
+    setPeer("");
+    setBusy(false);
+  }
   const load = async () => {
+    if (subscription.current || !current()) return;
+    approval.current = null;
     setBusy(true);
     setFailed(false);
+    const unsubscribe = subscribeSyncInvalidation((change) => {
+      if (change.origin === "favorites-store") return;
+      if (
+        isDeviceSyncInvalidation(change, owner) ||
+        (change.owner === owner && isDocumentInvalidation(change))
+      )
+        discard();
+    });
+    subscription.current = unsubscribe;
+    const deadline = performance.now() + 10_000;
     try {
       const [rows, names] = await Promise.all([
-        chat.getDeviceSyncStatus(owner),
-        chat.getDeviceHostnames(owner, account),
+        readWithDeadline(() => chat.getDeviceSyncStatus(owner)),
+        readWithDeadline(() => chat.getDeviceHostnames(owner, account)),
       ]);
-      setDevices(
-        Object.fromEntries(
-          rows
-            .filter((d) => d.device_id !== self)
-            .map((d) => [
-              d.device_id,
-              names[d.device_id] || t("personal.linkedDevice"),
-            ]),
-        ),
+      if (subscription.current !== unsubscribe) return;
+      if (!current() || performance.now() >= deadline) {
+        discard();
+        setFailed(true);
+        return;
+      }
+      const choices = Object.fromEntries(
+        rows
+          .filter((d) => d.device_id !== self)
+          .map((d) => [
+            d.device_id,
+            names[d.device_id] || t("personal.linkedDevice"),
+          ]),
       );
-    } catch {
-      setFailed(true);
-    } finally {
+      if (!Object.keys(choices).length) {
+        unsubscribe();
+        subscription.current = null;
+      }
+      snapshot.current = choices;
+      setDevices(choices);
       setBusy(false);
+    } catch {
+      if (subscription.current !== unsubscribe) return;
+      discard();
+      setFailed(true);
     }
+  };
+  const prepare = (control: boolean) => {
+    if (!peer || !devices || devices !== snapshot.current || !current()) return;
+    discard();
+    setFailed(false);
+    const attempt = prepareView(owner, peer, control, devices[peer]);
+    approval.current = attempt;
+    void attempt.then((ok) => {
+      if (approval.current !== attempt) return;
+      approval.current = null;
+      if (!ok) setFailed(true);
+    });
   };
   return (
     <section className="space-y-2 border-t py-3 text-sm">
@@ -179,16 +280,7 @@ export function PreparedViewSettings({ owner }: { owner: string }) {
                 ))}
               </select>
               {peer && <p className="break-all font-mono text-xs">{peer}</p>}
-              <Button
-                size="sm"
-                disabled={!peer}
-                onClick={() => {
-                  setFailed(false);
-                  void prepareView(owner, peer, false, devices[peer]).then(
-                    (ok) => setFailed(!ok),
-                  );
-                }}
-              >
+              <Button size="sm" disabled={!peer} onClick={() => prepare(false)}>
                 {t("linkedView.enable")}
               </Button>
             </>
@@ -196,16 +288,7 @@ export function PreparedViewSettings({ owner }: { owner: string }) {
           {peer && supportsLinkedInputHost() && (
             <>
               <p className="text-xs">{t("linkedView.inputDetail")}</p>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  setFailed(false);
-                  void prepareView(owner, peer, true, devices?.[peer]).then(
-                    (ok) => setFailed(!ok),
-                  );
-                }}
-              >
+              <Button variant="outline" size="sm" onClick={() => prepare(true)}>
                 {t("linkedView.prepareInput")}
               </Button>
             </>

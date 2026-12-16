@@ -486,3 +486,134 @@ it("keeps a selected screen available after leaving settings and explicitly revo
     else Reflect.deleteProperty(navigator, "mediaDevices");
   }
 });
+
+it.each([
+  "account",
+  "runtime",
+  "local device",
+  "calls",
+  "membership",
+  "name",
+  "pending",
+  "timeout",
+  "overdue",
+])(
+  "discards stale remote access choices after a change to %s",
+  async (cause) => {
+    const { PreparedViewSettings } = await import("./PreparedViewSettings");
+    const { useChat } = await import("@/store/chat");
+    const { useSettings } = await import("@/store/settings");
+    const { chat } = await import("@/lib/api/chat");
+    const { notifySyncInvalidation } = await import("@/lib/syncInvalidation");
+    const previous = useSettings.getState();
+    const before = useChat.getState();
+    const rows = [
+      {
+        device_id: "other",
+        phase: "offline" as const,
+        pending_attachments: 0,
+        error: null,
+      },
+    ];
+    const pending = defer<typeof rows>();
+    const devices = vi
+      .spyOn(chat, "getDeviceSyncStatus")
+      .mockResolvedValue(rows);
+    const names = vi
+      .spyOn(chat, "getDeviceHostnames")
+      .mockResolvedValue({ other: "First PC" });
+    const picker = vi.fn().mockRejectedValue(new Error("Unexpected capture"));
+    const old = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: { getDisplayMedia: picker },
+    });
+    vi.stubGlobal("RTCPeerConnection", class {});
+    const load = async () =>
+      act(async () => host.querySelector("button")!.click());
+    try {
+      const waiting = ["pending", "timeout", "overdue"].includes(cause);
+      if (waiting) devices.mockReturnValueOnce(pending.promise);
+      if (cause === "timeout" || cause === "overdue") vi.useFakeTimers();
+      useSettings.setState({ owner: "alice", callsEnabled: true });
+      useChat.setState({ myId: "here", myAccountId: "account", ready: true });
+      await act(async () =>
+        root.render(createElement(PreparedViewSettings, { owner: "alice" })),
+      );
+      expect(devices).not.toHaveBeenCalled();
+      await load();
+      if (!waiting) {
+        const select = host.querySelector("select")!;
+        await act(async () => {
+          select.value = "other";
+          select.dispatchEvent(new Event("change", { bubbles: true }));
+          notifySyncInvalidation({
+            owner: "alice",
+            kind: "state",
+            origin: "favorites-store",
+          });
+          notifySyncInvalidation({
+            owner: "bob",
+            kind: "state",
+            scope: "sync_status",
+          });
+          notifySyncInvalidation({
+            owner: "alice",
+            kind: "state",
+            scope: "read_receipts",
+          });
+        });
+        expect(select.value).toBe("other");
+        expect(host.querySelector("button")!.disabled).toBe(false);
+      }
+      await act(async () => {
+        if (cause === "account") useChat.setState({ myAccountId: "second" });
+        else if (cause === "runtime")
+          useChat.setState({ runEpoch: before.runEpoch + 1 });
+        else if (cause === "local device")
+          useChat.setState({ myId: "replacement" });
+        else if (cause === "calls")
+          useSettings.setState({ callsEnabled: false });
+        else if (cause === "timeout") await vi.advanceTimersByTimeAsync(10001);
+        else if (cause === "overdue") {
+          vi.spyOn(performance, "now").mockReturnValue(10001);
+          pending.resolve(rows);
+        } else {
+          notifySyncInvalidation({
+            owner: "alice",
+            kind: "state",
+            scope: cause === "name" ? "documents" : "sync_status",
+          });
+        }
+        // A stale rendered button may fire before the store change commits.
+        if (!waiting) host.querySelector("button")!.click();
+      });
+      if (cause === "calls")
+        await act(async () => useSettings.setState({ callsEnabled: true }));
+      expect(picker).not.toHaveBeenCalled();
+      expect(host.querySelector("select")).toBeNull();
+      expect(host.querySelector("button")!.disabled).toBe(false);
+      expect(devices).toHaveBeenCalledOnce();
+      names.mockResolvedValue({ other: "Second PC" });
+      await load();
+      await act(async () => pending.resolve(rows));
+      expect(host.querySelector("select")!.textContent).toContain("Second PC");
+      expect(host.querySelector("select")!.value).toBe("");
+      expect(host.querySelector("button")!.disabled).toBe(true);
+      expect(devices).toHaveBeenCalledTimes(2);
+    } finally {
+      await act(async () => {
+        pending.resolve(rows);
+        root.render(null);
+      });
+      devices.mockRestore();
+      names.mockRestore();
+      if (cause === "overdue") vi.mocked(performance.now).mockRestore();
+      useSettings.setState(previous);
+      useChat.setState(before);
+      vi.useRealTimers();
+      if (old) Object.defineProperty(navigator, "mediaDevices", old);
+      else Reflect.deleteProperty(navigator, "mediaDevices");
+    }
+  },
+);

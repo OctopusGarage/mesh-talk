@@ -74,8 +74,16 @@ shortcut focuses **Remote viewing** directly. Opening the settings never
 starts capture or authorizes a device. This shortcut works even when the
 other PC has no current route. You can also go to **Settings → Notifications
 → Calls**.
-Choose Devices, select the exact linked PC, check its full device ID, then
-choose the screen or window to share. A system picker is required once for
+
+Choose **Devices** to load linked PCs and their names on demand. If either
+read fails or takes ten seconds, retry with **Devices**. Changing accounts,
+restarting the local session, disabling calls or receiving a device or name
+update clears pending and displayed choices. Reload and select the exact
+linked PC again. A discarded choice cannot open the system picker.
+
+Check the full device ID, then choose the screen or window to share. Cancelling
+the picker clears the selection. After approval, the host checks membership
+again before accepting visits. A system picker is required once for
 this grant. Keep the host running, unlocked and awake. The host banner shows
 the device name selected in Settings, its ID and the local expiry time.
 The name is a display hint. Authorization always uses the selected device identity.

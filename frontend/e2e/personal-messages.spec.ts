@@ -281,6 +281,51 @@ for (const enabled of [false, true]) {
       await expect(calls).toBeChecked({ checked: enabled });
       await expect(heading).toHaveCount(enabled ? 1 : 0);
       await expect(enabled ? heading : calls).toBeInViewport();
+      if (enabled) {
+        const access = heading.locator("..");
+        const load = access.getByRole("button", {
+          name: "Devices",
+          exact: true,
+        });
+        const choices = access.getByRole("combobox", { name: "Devices" });
+        const approve = access.getByRole("button", {
+          name: "Choose what to share for 8 hours",
+        });
+        await load.click();
+        await choices.selectOption("remote-pc");
+        await expect(approve).toBeEnabled();
+        await page.evaluate(async () => {
+          const host = window as unknown as {
+            __mockEmit: (event: string, payload: unknown) => void;
+            __TAURI_INTERNALS__: {
+              invoke: (command: string, args: unknown) => Promise<unknown>;
+            };
+          };
+          const api = host.__TAURI_INTERNALS__;
+          const invoke = api.invoke;
+          const identity = await invoke("owner_node_identity", {
+            owner: "u_self",
+          });
+          api.invoke = async (command, args) => {
+            const result = await invoke(command, args);
+            if (command !== "owner_reception_page") return result;
+            api.invoke = invoke;
+            const page = result as { receipts: unknown[] };
+            return {
+              ...page,
+              receipts: [
+                ...page.receipts,
+                { kind: "state", event: { kinds: ["sync_status"] } },
+              ],
+            };
+          };
+          host.__mockEmit("node-reception-wake", identity);
+        });
+        await expect(choices).toHaveCount(0);
+        await load.click();
+        await expect(choices).toHaveValue("");
+        await expect(approve).toBeDisabled();
+      }
       expect(keyErrors).toEqual([]);
       await expect(page.locator("body")).not.toHaveAttribute(
         "data-picker-opened",
