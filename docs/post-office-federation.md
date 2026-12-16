@@ -720,6 +720,31 @@ least 32 bytes) and the exact 32-character lowercase device IDs at deployment.
 }
 ```
 
+If the same service accepts both client transports with the same credentials,
+you can replace the example's `urls` field with the following pair. Advertise
+only transports the site permits and the listener actually serves.
+
+```json
+{
+  "urls": [
+    "turn:office-e.example:3478?transport=tcp",
+    "turn:office-e.example:3478?transport=udp"
+  ]
+}
+```
+
+WebRTC can gather candidates for both URLs during one attempt. The two
+computers may select different client transports. URL order does not
+guarantee a preferred transport. Keep normal proxy settings during
+acceptance and check the selected pair on each computer.
+
+Measure peak concurrent allocations at the listener with both URLs enabled.
+Test each computer as the caller and then reconnect. An offer can consume
+the shared quota before the answering computer gathers a single candidate.
+Check for a 486 on the answering side even if the caller sees only a
+timeout. Include both sides when sizing a shared pool and keep per-user
+and total limits finite. See the [remote control checks](remote-control-requirements.md#input-admission-and-verification).
+
 Set `MESH_TALK_CALL_TURN_OFFICE` on each desktop process to its local office's
 verified device ID. A site without multicast can append a unicast discovery socket, for example `<device-id>@192.0.2.10:47478`. An explicit call then sends one ordinary signed-reply discovery query under the existing disclosure policy. The hint never replaces the device pin. An outgoing call commits account reply permission locally before publishing its authenticated offer. The offer owns network delivery. On a cold start, the desktop restores the current account’s authorized origin-sharing policy before exposing the runtime to calls. The unlocked client then waits up to 15 seconds for discovery of the pinned office’s direct route, then requests credentials over a pinned Noise connection. Discovery and the credential exchange share an 18-second total budget. The office issues a credential to an enrolled
 device with 30–60 minutes of validity. At most two grant usernames overlap per device. A configuration change takes

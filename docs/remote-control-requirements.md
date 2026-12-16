@@ -450,6 +450,13 @@ cannot establish a WebRTC connection. If policy allows a comparison using a
 disposable direct browser profile, record it separately and keep the default
 profile failure visible. Leave system proxy settings unchanged.
 
+If the site supports both transports, repeat with the
+[paired TURN URLs](post-office-federation.md#one-to-one-call-deployment).
+Keep relay-only ICE for this check. When one transport fails, verify that
+the other can still carry the visit without a second request. A 701 for
+one URL must not end a working visit. Reverse the controller and host roles
+to check that both can obtain allocations from the shared pool.
+
 For the dual NAT variant, use a disposable Linux Docker environment and
 set `MESH_TALK_TEST_NAT_IMAGE` to a trusted, locally built image containing
 `sleep`, `ip` (iproute2) and `iptables` with conntrack and SNAT support.
