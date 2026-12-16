@@ -12,7 +12,7 @@
   <a href="https://github.com/OctopusGarage/mesh-talk/releases/latest"><strong>Download Mesh-Talk</strong></a>
   &nbsp; · &nbsp; <a href="docs/help/README.md">User guide</a>
   &nbsp; · &nbsp; <a href="https://octopusgarage.github.io/mesh-talk/">Website</a>
-  &nbsp; · &nbsp; <a href="https://octopusgarage.github.io/mesh-talk/zh-hans/" lang="zh-Hans">简体中文</a>
+  &nbsp; · &nbsp; <a href="https://octopusgarage.github.io/mesh-talk/blog/">Blog</a>
   &nbsp; · &nbsp; <a href="#build-from-source">Build from source</a>
 </p>
 
@@ -21,7 +21,7 @@ Built with Rust and Tauri, it uses local accounts and peer-to-peer (P2P) connect
 On a LAN where devices can reach each other, direct messages, group chats and file
 sharing are end-to-end encrypted by default. No internet connection or central
 server is required. Across subnets or offices, Mesh-Talk uses existing network
-routes such as [Tailscale or EasyTier](docs/help/topics/routed-networks.md)
+[routes](docs/help/topics/routed-networks.md)
 or a trusted bridge over a reachable path.
 
 <p align="center">

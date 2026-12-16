@@ -35,7 +35,7 @@
   "Signed discovery finds devices on the same LAN, even without internet. Peers connect directly and sync encrypted events.": "帶簽章的發現機制可在同一區域網路內找到裝置，即使沒有網際網路也能工作。節點直接連接，同步加密事件。",
   "Find nearby people": "尋找附近的人",
   "Reach another LAN": "連接另一個區域網路",
-  "Use an existing route, such as your Tailscale network, to find reachable peers. Mesh-Talk verifies their identity separately.": "利用現有路由（例如你的 Tailscale 網路）尋找可達節點。Mesh-Talk 會另行驗證對方身分。",
+  "Use an existing route to find reachable peers. Mesh-Talk verifies their identity separately.": "利用現有路由尋找可達節點。Mesh-Talk 會另行驗證對方身分。",
   "Connect your sites": "連接不同地點",
   "Deliver while away": "離線時也可暫存訊息",
   "A peer-operated post office holds recipient-encrypted events temporarily, subject to capacity and a 30-day maximum age.": "由節點營運的郵局可暫存面向收件人加密的事件，受容量限制，保留時間最長為 30 天。",
@@ -147,7 +147,7 @@
   "Does it work without the internet?": "沒有網際網路也能使用嗎？",
   "Link to this answer": "此回答的連結",
   "Can Mesh-Talk work across different LANs?": "Mesh-Talk 可以跨區域網路使用嗎？",
-  "Yes. Use an existing route, such as Tailscale or EasyTier, or a trusted post-office bridge over a reachable path. If a colleague is offline, an eligible post office can hold encrypted messages for later pickup within its capacity and retention limits.": "可以。使用 Tailscale 或 EasyTier 等既有路由，或在可達路徑上設定受信任的郵局橋接。同事離線時，符合資格的郵局可在容量及保留期限內暫存加密訊息，供對方稍後領取。",
+  "Yes. Use an existing route or a trusted post-office bridge over a reachable path. If a colleague is offline, an eligible post office can hold encrypted messages for later pickup within its capacity and retention limits.": "可以。使用既有路由，或在可達路徑上設定受信任的郵局橋接。同事離線時，符合資格的郵局可在容量及保留期限內暫存加密訊息，供對方稍後領取。",
   "Read the cross-network setup guide.": "閱讀跨網路連線指南。",
   "Can I sync missed group messages after the sender goes offline?": "原傳送者離線後，還能同步錯過的群組訊息嗎？",
   "Yes. When you reconnect, another reachable group member can supply messages you are authorized to read if their device permits sharing and still has the messages and required keys. The original sender can stay offline.": "可以。重新上線時，只要另一位可連線的群組成員允許裝置分享，且仍保有訊息和所需金鑰，你就能向對方補回有權讀取的訊息。原傳送者無須上線。",
@@ -309,8 +309,7 @@
   "Yes. Windows, macOS and Linux coworkers can use private group channels and share encrypted files during an internet outage. Their computers must still be able to reach each other on the office LAN. No central server is required.": "可以。網際網路中斷時，使用 Windows、macOS 和 Linux 的同事仍可在私人群組頻道聊天、分享加密檔案。電腦之間必須仍能透過辦公室區域網路互通，無須中央伺服器。",
   "Set up an offline office.": "查看辦公室離線使用指南。",
   "Mesh-Talk — open-source P2P LAN messenger and file transfer": "Mesh-Talk — 開源區域網路聊天與 P2P 檔案傳輸工具",
-  "Decentralized, open-source LAN messenger with end-to-end encrypted group chat and P2P file transfer. Works without internet on a LAN and across subnets over existing routes.": "在區域網路內無需網際網路、中央伺服器或雲端帳號。支援端對端加密私訊、群組聊天、檔案傳輸與離線訊息，可透過現有的 Tailscale 或 EasyTier 網路跨網段通訊。",
+  "Decentralized, open-source LAN messenger with end-to-end encrypted group chat and P2P file transfer. Works without internet on a LAN and across subnets over existing routes.": "在區域網路內無需網際網路、中央伺服器或雲端帳號。支援端對端加密私訊、群組聊天、檔案傳輸與離線訊息，可透過現有的網路跨網段通訊。",
   "Mesh-Talk desktop app showing a demo team conversation": "Mesh-Talk 桌面版的團隊群組聊天範例",
-  "Can I keep a group discussion with the files we share?": "可以把討論和分享的檔案放在同一個群組嗎？",
-  "If you use LocalSend for file handoffs and want a conversation too, try sharing a folder in a Mesh-Talk group. Reply to the file in context. A teammate catching up later may recover the discussion before a source with the file comes online.": "如果你平常用 LocalSend 傳檔案，也想保留對話，可以在 Mesh-Talk 群組傳送資料夾，再直接回覆該則訊息。離線成員可能先取得對話紀錄，等持有檔案的裝置上線後才能下載。"
+  "Blog": "網誌"
 }

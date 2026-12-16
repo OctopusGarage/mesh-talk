@@ -143,3 +143,31 @@ test("language links open translated HTML without scripts", async ({
   await expect(page).toHaveURL(/\/ja\/$/);
   await expect(page.locator(".hero__sub")).toContainText("インターネット");
 });
+
+test("English blog works from translated landing pages without JavaScript", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.goto(new URL("es/", hosted.url).href);
+  await page.locator('footer a[href="../blog/"]').click();
+  await expect(page).toHaveURL(/\/blog\/$/);
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  await expect(page.locator(".lead")).toContainText(
+    "When the sender closes their laptop",
+  );
+  await expect(page.locator(".story")).toHaveCount(5);
+  await page.getByRole("link", { name: "Engineering", exact: true }).click();
+  await expect(page.locator("nav [aria-current]")).toHaveText("Engineering");
+  await expect(page.locator(".story")).toHaveCount(2);
+  await page.locator(".story").first().click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    "When the sender closes their laptop",
+  );
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(320);
+  await page.locator("aside a").click();
+  await expect(page).toHaveURL(/\/blog\/core\/$/);
+  await page.getByRole("link", { name: "All articles" }).click();
+  await expect(page).toHaveURL(/\/blog\/$/);
+});

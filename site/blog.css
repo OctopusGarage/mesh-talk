@@ -1,0 +1,164 @@
+body {
+  max-width: 1120px;
+  margin: auto;
+  padding: 0 var(--pad);
+  overflow-wrap: anywhere;
+}
+a {
+  color: inherit;
+  text-decoration: none;
+}
+a:hover,
+article a {
+  color: var(--signal);
+  text-decoration: underline;
+}
+header,
+footer,
+nav,
+.stamp {
+  display: flex;
+  align-items: baseline;
+  gap: clamp(0.75rem, 3vw, 2rem);
+  flex-wrap: wrap;
+}
+header,
+footer {
+  padding: 1.35rem 0;
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+header,
+nav,
+.story {
+  border-bottom: 1px solid var(--line);
+}
+.brand {
+  font: 650 1.22rem var(--display);
+  color: var(--paper);
+  margin-right: auto;
+}
+h1,
+h2 {
+  font-family: var(--display);
+  font-weight: 550;
+  line-height: 1.1;
+  letter-spacing: -0.04em;
+}
+h1 {
+  font-size: clamp(3rem, 7vw, 5.5rem);
+  margin: clamp(2rem, 5vw, 4.2rem) 0 1.8rem;
+}
+nav {
+  color: var(--muted);
+  row-gap: 0.2rem;
+}
+nav a {
+  padding: 0.55rem 0;
+}
+nav [aria-current] {
+  color: var(--signal);
+  border-bottom: 2px solid;
+}
+.story {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2rem;
+  padding: 2rem 0;
+}
+.story:hover {
+  text-decoration: none;
+  color: inherit;
+}
+.story:hover h2,
+.arrow {
+  color: var(--signal);
+}
+.story h2 {
+  margin: 0.65rem 0;
+  font-size: clamp(1.55rem, 3vw, 2.1rem);
+}
+.story p,
+.intro {
+  color: var(--muted);
+  max-width: 66ch;
+  margin: 0;
+}
+.lead {
+  padding: clamp(2rem, 4vw, 3.5rem) 0;
+  gap: 6%;
+}
+.lead h2 {
+  font-size: clamp(2rem, 4vw, 3.35rem);
+  margin: 1rem 0;
+}
+.handoff {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.lead .handoff {
+  width: 48%;
+  flex-shrink: 0;
+}
+.stamp {
+  font: 0.84rem var(--mono);
+  color: var(--signal);
+  gap: 1.25rem;
+}
+time,
+aside {
+  color: var(--muted);
+}
+.arrow {
+  font-size: 1.4rem;
+}
+article {
+  max-width: 680px;
+  margin: clamp(2.5rem, 7vw, 6rem) auto;
+  font-size: 1.14rem;
+}
+article h1 {
+  font-size: clamp(2.4rem, 5vw, 4rem);
+  margin: 1.25rem 0;
+}
+article h2 {
+  font-size: 1.75rem;
+  margin-top: 2.5rem;
+}
+.intro {
+  font-size: 1.35rem;
+  line-height: 1.5;
+  margin-bottom: 2rem;
+}
+aside {
+  border-top: 1px solid var(--line);
+  padding-top: 1.5rem;
+  margin-top: 3rem;
+}
+aside a {
+  display: block;
+}
+footer {
+  justify-content: space-between;
+  padding-bottom: 3rem;
+}
+@media (max-width: 720px) {
+  .lead {
+    display: block;
+  }
+  .lead .handoff {
+    width: 100%;
+    margin-top: 1.5rem;
+  }
+  .arrow {
+    display: none;
+  }
+  header {
+    font-size: 0.85rem;
+  }
+  .brand {
+    font-size: 1rem;
+  }
+}

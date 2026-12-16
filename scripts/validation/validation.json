@@ -734,6 +734,7 @@
         "tools/help/",
         "docs/help/",
         "site/architecture/",
+        "site/blog.css",
         ".github/workflows/pages.yml"
       ],
       "node": [

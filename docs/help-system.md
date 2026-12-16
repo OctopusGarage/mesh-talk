@@ -48,7 +48,7 @@ load only when the reader opens; lightweight topic targets remain separate. A lo
 failure offers Retry within the same dialog, and closing or replacing the account
 retires pending reader publication. Interface labels follow existing app localization;
 articles declare English and show an explicit fallback notice in other languages.
-Common Chinese aliases are a search aid, not translated documentation.
+Localized aliases help readers find the corresponding English article.
 
 ## Publication and version scope
 
@@ -136,6 +136,21 @@ to measure retrieval, citations and claim accuracy separately. Generated answers
 belong in ignored output; never report successful static builds as model-backed
 GEO gains. Public articles are English; translated navigation is not a translated
 manual and does not justify language annotations for nonexistent translated pages.
+
+## Publishing blog articles
+
+The [blog publisher](../tools/help/blog.mjs) owns the English editorial index,
+category pages, RSS feed and article metadata. Add an English Markdown file to
+[posts](../tools/help/posts/) with one H1, an opening paragraph and H2 sections.
+Use a stable lowercase slug and add its category, editorial date and related
+guide to the newest-first list. The first post leads the index. The recovery
+diagram belongs only to the recovery story. Link to the manual for evolving
+instructions. The site build publishes each post as HTML and Markdown, lists
+its canonical HTML in the sitemap and links its Markdown from the AI index.
+
+All localized landing pages link to the same English blog. Keep the repository
+introduction, product glossary and editorial examples in English. Preserve
+translations, language names, localized search aliases and Unicode test cases.
 
 ## Maintaining a topic
 

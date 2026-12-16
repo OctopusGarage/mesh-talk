@@ -13,8 +13,8 @@
         "peer-to-peer instant messaging",
         "P2P LAN messenger",
         "E2EE group chat",
-        "局域网聊天",
-        "内网传文件",
+        "LAN group chat",
+        "local file transfer",
         "local account",
         "cloud account",
         "internet",
@@ -89,7 +89,7 @@
     {
       "id": "routed-networks",
       "title": "Connect across networks",
-      "summary": "Connect offices over existing Tailscale or EasyTier routes or a trusted bridge. An eligible post office can hold encrypted messages for offline colleagues.",
+      "summary": "Connect offices over existing network routes or a trusted bridge. An eligible post office can hold encrypted messages for offline colleagues.",
       "category": "connection",
       "keywords": [
         "Tailscale",

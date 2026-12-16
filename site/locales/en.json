@@ -35,7 +35,7 @@
   "Signed discovery finds devices on the same LAN, even without internet. Peers connect directly and sync encrypted events.": "Signed discovery finds devices on the same LAN, even without internet. Peers connect directly and sync encrypted events.",
   "Find nearby people": "Find nearby people",
   "Reach another LAN": "Reach another LAN",
-  "Use an existing route, such as your Tailscale network, to find reachable peers. Mesh-Talk verifies their identity separately.": "Use an existing route, such as your Tailscale network, to find reachable peers. Mesh-Talk verifies their identity separately.",
+  "Use an existing route to find reachable peers. Mesh-Talk verifies their identity separately.": "Use an existing route to find reachable peers. Mesh-Talk verifies their identity separately.",
   "Connect your sites": "Connect your sites",
   "Deliver while away": "Deliver while away",
   "A peer-operated post office holds recipient-encrypted events temporarily, subject to capacity and a 30-day maximum age.": "A peer-operated post office holds recipient-encrypted events temporarily, subject to capacity and a 30-day maximum age.",
@@ -147,7 +147,7 @@
   "Does it work without the internet?": "Does it work without the internet?",
   "Link to this answer": "Link to this answer",
   "Can Mesh-Talk work across different LANs?": "Can Mesh-Talk work across different LANs?",
-  "Yes. Use an existing route, such as Tailscale or EasyTier, or a trusted post-office bridge over a reachable path. If a colleague is offline, an eligible post office can hold encrypted messages for later pickup within its capacity and retention limits.": "Yes. Use an existing route, such as Tailscale or EasyTier, or a trusted post-office bridge over a reachable path. If a colleague is offline, an eligible post office can hold encrypted messages for later pickup within its capacity and retention limits.",
+  "Yes. Use an existing route or a trusted post-office bridge over a reachable path. If a colleague is offline, an eligible post office can hold encrypted messages for later pickup within its capacity and retention limits.": "Yes. Use an existing route or a trusted post-office bridge over a reachable path. If a colleague is offline, an eligible post office can hold encrypted messages for later pickup within its capacity and retention limits.",
   "Read the cross-network setup guide.": "Read the cross-network setup guide.",
   "Can I sync missed group messages after the sender goes offline?": "Can I sync missed group messages after the sender goes offline?",
   "Yes. When you reconnect, another reachable group member can supply messages you are authorized to read if their device permits sharing and still has the messages and required keys. The original sender can stay offline.": "Yes. When you reconnect, another reachable group member can supply messages you are authorized to read if their device permits sharing and still has the messages and required keys. The original sender can stay offline.",
@@ -311,6 +311,5 @@
   "Mesh-Talk — open-source P2P LAN messenger and file transfer": "Mesh-Talk — open-source P2P LAN messenger and file transfer",
   "Decentralized, open-source LAN messenger with end-to-end encrypted group chat and P2P file transfer. Works without internet on a LAN and across subnets over existing routes.": "Decentralized, open-source LAN messenger with end-to-end encrypted group chat and P2P file transfer. Works without internet on a LAN and across subnets over existing routes.",
   "Mesh-Talk desktop app showing a demo team conversation": "Mesh-Talk desktop app showing a demo team conversation",
-  "Can I keep a group discussion with the files we share?": "Can I keep a group discussion with the files we share?",
-  "If you use LocalSend for file handoffs and want a conversation too, try sharing a folder in a Mesh-Talk group. Reply to the file in context. A teammate catching up later may recover the discussion before a source with the file comes online.": "If you use LocalSend for file handoffs and want a conversation too, try sharing a folder in a Mesh-Talk group. Reply to the file in context. A teammate catching up later may recover the discussion before a source with the file comes online."
+  "Blog": "Blog"
 }

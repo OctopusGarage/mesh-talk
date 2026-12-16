@@ -35,7 +35,7 @@
   "Signed discovery finds devices on the same LAN, even without internet. Peers connect directly and sync encrypted events.": "A descoberta assinada encontra dispositivos na mesma LAN, mesmo sem internet. Os participantes se conectam diretamente e sincronizam eventos criptografados.",
   "Find nearby people": "Encontrar pessoas próximas",
   "Reach another LAN": "Alcance outra LAN",
-  "Use an existing route, such as your Tailscale network, to find reachable peers. Mesh-Talk verifies their identity separately.": "Use uma rota existente, como sua rede Tailscale, para encontrar participantes acessíveis. O Mesh-Talk verifica a identidade deles separadamente.",
+  "Use an existing route to find reachable peers. Mesh-Talk verifies their identity separately.": "Use uma rota existente para encontrar participantes acessíveis. O Mesh-Talk verifica a identidade deles separadamente.",
   "Connect your sites": "Conectar seus locais",
   "Deliver while away": "Entregue mesmo durante ausências",
   "A peer-operated post office holds recipient-encrypted events temporarily, subject to capacity and a 30-day maximum age.": "Um posto de correio operado por um participante armazena temporariamente eventos criptografados para o destinatário, conforme a capacidade e por até 30 dias.",
@@ -147,7 +147,7 @@
   "Does it work without the internet?": "Funciona sem internet?",
   "Link to this answer": "Link para esta resposta",
   "Can Mesh-Talk work across different LANs?": "O Mesh-Talk funciona entre redes locais diferentes?",
-  "Yes. Use an existing route, such as Tailscale or EasyTier, or a trusted post-office bridge over a reachable path. If a colleague is offline, an eligible post office can hold encrypted messages for later pickup within its capacity and retention limits.": "Sim. Use uma rota existente, como Tailscale ou EasyTier, ou uma ponte confiável entre postos de entrega com um caminho acessível. Se um colega estiver offline, um posto qualificado pode guardar mensagens criptografadas para retirada posterior, dentro dos limites de capacidade e retenção.",
+  "Yes. Use an existing route or a trusted post-office bridge over a reachable path. If a colleague is offline, an eligible post office can hold encrypted messages for later pickup within its capacity and retention limits.": "Sim. Use uma rota existente ou uma ponte confiável entre postos de entrega com um caminho acessível. Se um colega estiver offline, um posto qualificado pode guardar mensagens criptografadas para retirada posterior, dentro dos limites de capacidade e retenção.",
   "Read the cross-network setup guide.": "Leia o guia de configuração entre redes.",
   "Can I sync missed group messages after the sender goes offline?": "Posso sincronizar mensagens do grupo depois que o remetente ficar offline?",
   "Yes. When you reconnect, another reachable group member can supply messages you are authorized to read if their device permits sharing and still has the messages and required keys. The original sender can stay offline.": "Sim. Quando você se reconectar, outro membro acessível poderá fornecer as mensagens que você tem permissão para ler se o dispositivo dele permitir o compartilhamento e ainda tiver as mensagens e as chaves necessárias. O remetente pode continuar offline.",
@@ -311,6 +311,5 @@
   "Mesh-Talk — open-source P2P LAN messenger and file transfer": "Mesh-Talk — chat em rede local e transferência P2P de código aberto",
   "Decentralized, open-source LAN messenger with end-to-end encrypted group chat and P2P file transfer. Works without internet on a LAN and across subnets over existing routes.": "Converse em grupo e transfira arquivos com criptografia de ponta a ponta na rede local, sem internet ou servidor central. Use rotas existentes entre redes.",
   "Mesh-Talk desktop app showing a demo team conversation": "Exemplo de conversa em equipe no Mesh-Talk para computador",
-  "Can I keep a group discussion with the files we share?": "Posso manter a conversa junto dos arquivos compartilhados?",
-  "If you use LocalSend for file handoffs and want a conversation too, try sharing a folder in a Mesh-Talk group. Reply to the file in context. A teammate catching up later may recover the discussion before a source with the file comes online.": "Se você usa o LocalSend para enviar arquivos e também quer conversar, envie uma pasta em um grupo do Mesh-Talk e responda à mensagem. Quem entrar depois pode recuperar a conversa antes que um dispositivo com o arquivo fique disponível."
+  "Blog": "Blog"
 }

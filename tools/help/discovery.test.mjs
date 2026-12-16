@@ -152,6 +152,31 @@ test("public site builds share the manual and honor a custom project subpath", a
   const locationSet = new Set(locations);
   assert.equal(locationSet.size, locations.length);
   assert.ok(locationSet.has(url));
+  const feed = await readFile(join(out, "blog/feed.xml"), "utf8");
+  const posts = [...feed.matchAll(/<guid>([^<]+)<\/guid>/g)].map((m) => m[1]);
+  assert.equal(new Set(posts).size, 5);
+  for (const path of [
+    "blog/",
+    "blog/engineering/",
+    "blog/product/",
+    "blog/guides/",
+    ...posts.map((u) => u.slice(url.length)),
+  ]) {
+    const page = await readFile(join(out, path, "index.html"), "utf8");
+    assert.ok(locationSet.has(url + path));
+    assert.ok(page.includes(`rel="canonical" href="${url + path}"`));
+    assert.match(page, /<html lang="en"/);
+    const metadata = JSON.parse(
+      page.match(/<script type="application\/ld\+json">(.+?)<\/script>/)[1],
+    );
+    if (posts.includes(url + path)) {
+      assert.equal(metadata["@type"], "BlogPosting");
+      assert.ok(llms.includes(url + path + "index.md"));
+      const text = await readFile(join(out, path, "index.md"), "utf8");
+      assert.ok(text.startsWith("# " + metadata.headline));
+      assert.ok(text.includes(url + path));
+    }
+  }
   const locales = [
     "en",
     "es",
@@ -170,6 +195,9 @@ test("public site builds share the manual and honor a custom project subpath", a
       await readFile(join(out, "locales", code + ".json"), "utf8"),
     );
     assert.ok(locationSet.has(url + path));
+    assert.ok(
+      content.includes(`hreflang="en" href="${path ? "../" : ""}blog/"`),
+    );
     assert.ok(content.includes(`<html lang="${code}"`));
     assert.ok(content.includes(`<link rel="canonical" href="${url + path}"`));
     assert.ok(content.includes(`<h1>${messages["Serverless LAN chat"]}`));

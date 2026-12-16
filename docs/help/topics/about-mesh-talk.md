@@ -28,7 +28,7 @@ Read [Start using Mesh-Talk](first-run.md), [Find people on your network](find-p
 
 ## Can two offices chat over an existing network and leave messages for offline colleagues?
 
-Yes, with an existing reachable IP route or a configured trusted post-office bridge over reachable paths. If multicast stops at the subnet boundary, use routed discovery with a supported Tailscale or EasyTier inventory, or enter a reachable device address manually. Discovery depends on reachable paths and has no vendor-operated global directory. Follow [cross-site setup](routed-networks.md) to check discovery and the connection separately.
+Yes, with an existing reachable IP route or a configured trusted post-office bridge over reachable paths. If multicast stops at the subnet boundary, use routed discovery with a supported local device inventory, or enter a reachable device address manually. Discovery depends on reachable paths and has no vendor-operated global directory. Follow [cross-site setup](routed-networks.md) to check discovery and the connection separately.
 
 If colleagues work different shifts, an eligible post office can accept an encrypted message while the sender is online and hold it for later pickup. The recipient needs a reachable office that still holds the message. Seeing someone in the roster does not prove that a message was delivered. Read [Set up offline delivery](post-offices.md) and [Understand message delivery](delivery.md).
 

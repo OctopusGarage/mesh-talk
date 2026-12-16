@@ -3,6 +3,12 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Publish a single English blog
+
+All landing languages share the same [English blog](help-system.md#publishing-blog-articles).
+Use product, engineering and guide categories for first-party stories. Keep
+compatibility details in setup guides and avoid comparisons in product copy.
+
 ## Publish translated landing pages at stable URLs
 
 Generate each language from the existing selector and dictionaries at build time.

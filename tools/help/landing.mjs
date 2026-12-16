@@ -29,7 +29,8 @@ function localize(node, messages, code) {
     if (["alt", "aria-label", "placeholder", "title"].includes(attr.name))
       attr.value = messages[attr.value] ?? attr.value;
     if (
-      !node.attrs.some((a) => a.name === "hreflang") &&
+      (!node.attrs.some((a) => a.name === "hreflang") ||
+        attr.value === "blog/") &&
       ["src", "href"].includes(attr.name) &&
       !/^(?:[a-z]+:|[#/])/i.test(attr.value)
     )
