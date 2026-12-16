@@ -414,6 +414,22 @@ it("allows a routed sibling without fresh presence and revalidates membership on
       account: "our-account",
       entries: new Map([["relay", Math.floor(Date.now() / 1000) - 120]]),
     },
+    map: {
+      "our-account": {
+        online: true,
+        last_seen_secs: 0,
+        devices: ["none", "wrong"].map((user_id) => ({
+          user_id,
+          evidence: [
+            {
+              source: "authenticated" as const,
+              last_seen_secs: 0,
+              expires_in_secs: 20,
+            },
+          ],
+        })),
+      },
+    },
   });
   try {
     await render();
@@ -427,6 +443,10 @@ it("allows a routed sibling without fresh presence and revalidates membership on
     expect(row("relay").textContent).toContain("Offline");
     expect(row("relay").textContent).toContain("2m ago");
     expect(view("direct")).toBeDefined();
+    expect(row("relay").textContent).not.toContain("No known route");
+    expect(row("none").textContent).toContain("Online");
+    expect(row("none").textContent).toContain("No known route");
+    expect(row("wrong").textContent).toContain("No known route");
     expect(view("none")).toBeUndefined();
     expect(view("wrong")).toBeUndefined();
     expect(ice).not.toHaveBeenCalled();
@@ -575,3 +595,33 @@ async function checkViewerRetry(failure: "playback" | "disconnect") {
   expect(document.body.textContent).not.toContain(message);
   expect(document.body.textContent).not.toContain("640 × 360");
 }
+
+it("distinguishes local call settings, WebRTC support and a missing route without contacting a peer", async () => {
+  const original = useSettings.getState();
+  vi.stubGlobal("isTauri", true);
+  vi.stubGlobal("RTCPeerConnection", class {});
+  vi.mocked(chat.getDeviceSyncStatus).mockResolvedValue([status("home")]);
+  const signal = vi.spyOn(calls, "signal");
+  const ice = vi.spyOn(calls, "iceServers");
+  useSettings.setState({ owner: "owner", callsEnabled: false });
+  try {
+    await render();
+    const panel = await open();
+    expect(panel.textContent).toContain("Remote access settings");
+    expect(panel.textContent).toContain("Calls are off on this computer");
+    expect(panel.textContent).not.toContain("No known route");
+    expect(panel.textContent).not.toContain("View screen");
+    vi.stubGlobal("RTCPeerConnection", undefined);
+    await act(async () => useSettings.setState({ callsEnabled: true }));
+    expect(panel.textContent).toContain("WebRTC");
+    expect(panel.textContent).not.toContain("No known route");
+    vi.stubGlobal("RTCPeerConnection", class {});
+    await act(async () => useChat.setState({ peers: [] }));
+    expect(panel.textContent).toContain("No known route");
+    expect(panel.textContent).not.toContain("View screen");
+    expect(ice).not.toHaveBeenCalled();
+    expect(signal).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => useSettings.setState(original));
+  }
+});

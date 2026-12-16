@@ -1913,6 +1913,9 @@
     "viewNamed": "睇{{name}}嘅資料"
   },
   "linkedView": {
+    "openSettings": "遙距存取設定",
+    "callsOff": "呢部電腦已經關咗通話，開返先可以用遙距存取。",
+    "noRoute": "暫時冇路徑可以連到呢部裝置。",
     "routeHint": "連線可能經郵局或 TURN 中繼。遙距存取要另外授權。",
     "request": "呢部電腦要求用鍵盤同滑鼠，最多 10 分鐘。",
     "onlyView": "只准睇畫面",

@@ -130,7 +130,11 @@ export function PreparedViewSettings({ owner }: { owner: string }) {
   };
   return (
     <section className="space-y-2 border-t py-3 text-sm">
-      <h3 className="flex flex-wrap items-center gap-2 font-medium">
+      <h3
+        id="setting-remote-view"
+        tabIndex={-1}
+        className="flex flex-wrap items-center gap-2 font-medium"
+      >
         {t("linkedView.access")} <RemoteViewStage />
       </h3>
       {active ? (

@@ -13,8 +13,10 @@ on each. A certified device may retain a direct or live post-office route
 after public presence expires. The device list keeps its offline label
 and last observation while allowing a manual attempt over that route.
 The online count, roster visibility window and host permissions stay
-unchanged. Older desktops without route flags use online presence to
-show the actions. On the sharing PC choose
+unchanged. Use online presence as a fallback only for a matching
+same-account peer that omits both route flags. Show **No known route**
+when neither path is known. This describes local routing evidence and
+says nothing about the other computer's permissions or software version. On the sharing PC choose
 **Prepare to share** next to the viewer. Within one minute, choose **View
 screen** next to the host on the viewing PC. Check the device ID on the
 host and select **Choose screen or window**. Use the system picker to
@@ -65,7 +67,13 @@ device actions and the session dialog. Stage metadata grants no permission.
 
 ## Prepare a computer before leaving
 
-In Settings → Notifications → Calls, enable calls and open **Remote viewing**.
+On the PC you want to control, open **Message Yourself → Devices → Remote
+access settings**. With calls off, this opens the voice and video calls
+switch. Turn it on to reveal **Remote viewing**. With calls on, the
+shortcut focuses **Remote viewing** directly. Opening the settings never
+starts capture or authorizes a device. This shortcut works even when the
+other PC has no current route. You can also go to **Settings → Notifications
+→ Calls**.
 Choose Devices, select the exact linked PC, check its full device ID, then
 choose the screen or window to share. A system picker is required once for
 this grant. Keep the host running, unlocked and awake. The host banner shows

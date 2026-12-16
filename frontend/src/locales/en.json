@@ -1913,6 +1913,9 @@
     "viewNamed": "View {{name}}'s profile"
   },
   "linkedView": {
+    "openSettings": "Remote access settings",
+    "callsOff": "Calls are off on this computer. Turn them on to use remote access.",
+    "noRoute": "No known route to this device.",
     "routeHint": "A connection may use a post office or TURN relay. Access requires separate approval.",
     "request": "This PC is requesting keyboard and mouse control for up to 10 minutes.",
     "onlyView": "Share view only",

@@ -214,3 +214,81 @@ test("Message Yourself shows certified online and offline devices without exposi
   await expect(panel).toHaveCount(0);
   await expect(trigger).toBeFocused();
 });
+
+for (const enabled of [false, true]) {
+  test.describe(`Linked PC settings with calls ${enabled ? "on" : "off"}`, () => {
+    test.use({ mockCallsEnabled: enabled });
+    test("opens remote access settings without starting capture", async ({
+      page,
+    }, testInfo) => {
+      const keyErrors: string[] = [];
+      page.on("console", (message) => {
+        if (message.type() === "error" && message.text().includes("same key"))
+          keyErrors.push(message.text());
+      });
+      await page.setViewportSize({ width: 760, height: 620 });
+      await enterChat(page);
+      await page.evaluate(() => {
+        Object.defineProperty(window, "isTauri", {
+          value: true,
+          configurable: true,
+        });
+        Object.defineProperty(navigator.mediaDevices, "getDisplayMedia", {
+          value: async () => {
+            document.body.dataset.pickerOpened = "yes";
+            throw new Error("Unexpected picker");
+          },
+        });
+        const api = (
+          window as unknown as {
+            __TAURI_INTERNALS__: {
+              invoke: (command: string, args: unknown) => Promise<unknown>;
+            };
+          }
+        ).__TAURI_INTERNALS__;
+        const invoke = api.invoke;
+        api.invoke = (command, args) =>
+          command === "get_device_sync_status"
+            ? Promise.resolve([
+                {
+                  device_id: "remote-pc",
+                  phase: "offline",
+                  pending_attachments: 0,
+                  error: null,
+                },
+              ])
+            : invoke(command, args);
+      });
+      await page.getByTestId(`conversation-row-${PERSONAL}`).click();
+      const trigger = page.getByTestId("personal-devices-trigger");
+      await trigger.click();
+      const panel = page.getByTestId("personal-devices");
+      await expect(panel).toContainText(
+        enabled ? "No known route" : "Calls are off",
+      );
+      await expect(panel).toContainText("Experimental");
+      await page.screenshot({
+        path: testInfo.outputPath("devices.png"),
+        animations: "disabled",
+      });
+      await panel
+        .getByRole("button", { name: "Remote access settings" })
+        .click();
+      await expect(panel).toHaveCount(0);
+      const calls = page.locator("#setting-calls");
+      const heading = page.locator("#setting-remote-view");
+      await expect(enabled ? heading : calls).toBeFocused();
+      await expect(calls).toBeChecked({ checked: enabled });
+      await expect(heading).toHaveCount(enabled ? 1 : 0);
+      await expect(enabled ? heading : calls).toBeInViewport();
+      expect(keyErrors).toEqual([]);
+      await expect(page.locator("body")).not.toHaveAttribute(
+        "data-picker-opened",
+        "yes",
+      );
+      await page.keyboard.press("Escape");
+      await expect(trigger).toBeFocused();
+      await expect(panel).toHaveCount(0);
+    });
+  });
+}

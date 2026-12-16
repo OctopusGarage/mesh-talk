@@ -1607,6 +1607,11 @@ on each demand and retain the normal committed-source discovery recovery.
 
 ## R06: Exact authority and stale completions
 
+When sibling editors reset with the same session, distinguish their React
+keys by role as well as session identity. The [linked PC settings cases](../frontend/e2e/personal-messages.spec.ts)
+mount both the capture and media check controls, check for duplicate keys
+and verify focus returns to the originating device list button.
+
 When a grant depends on a live source and a per-session copy, check both
 before committing queued work and before reusing the grant. A missing or
 delayed change notification cannot extend authority. Detach callbacks

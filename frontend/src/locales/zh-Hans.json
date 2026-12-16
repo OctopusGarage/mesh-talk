@@ -1913,6 +1913,9 @@
     "viewNamed": "查看{{name}}的资料"
   },
   "linkedView": {
+    "openSettings": "远程访问设置",
+    "callsOff": "本机已关闭通话，开启后才能使用远程访问。",
+    "noRoute": "暂未找到通往此设备的网络路径。",
     "routeHint": "连接可能经由邮局或 TURN 中继。远程访问需单独授权。",
     "request": "此电脑请求使用键盘和鼠标，最长 10 分钟。",
     "onlyView": "仅允许查看",

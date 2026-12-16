@@ -238,7 +238,10 @@ export function NotificationSettings({
             }
           />
           {s.calls_enabled && c.owner && (
-            <PreparedViewSettings key={c.identity} owner={c.owner} />
+            <PreparedViewSettings
+              key={`remote-view:${c.identity}`}
+              owner={c.owner}
+            />
           )}
           {s.calls_enabled && (
             <SettingsRow

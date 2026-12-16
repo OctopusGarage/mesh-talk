@@ -1913,6 +1913,9 @@
     "viewNamed": "Ver perfil de {{name}}"
   },
   "linkedView": {
+    "openSettings": "Ajustes de acceso remoto",
+    "callsOff": "Las llamadas están desactivadas en este equipo. Actívalas para usar el acceso remoto.",
+    "noRoute": "No se conoce ninguna ruta a este dispositivo.",
     "routeHint": "La conexión puede usar una oficina de correo o un servidor TURN. El acceso remoto requiere autorización por separado.",
     "request": "Este PC solicita usar el teclado y el ratón durante un máximo de 10 minutos.",
     "onlyView": "Permitir solo visualización",
