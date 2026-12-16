@@ -4,6 +4,31 @@ import assert from "node:assert/strict";
 // Synthetic accounts only. Never export an invitation, grant or raw camera frame.
 export async function capturePhone(page, name) {
   if (!process.env.PWA_EVAL_DIR) return;
+  // A viewport resize can precede the app's scheduled layout by a frame.
+  if (name === "chat")
+    await page.waitForFunction(
+      (height) =>
+        Math.abs(document.querySelector("main").clientHeight - height) <= 1,
+      page.viewportSize().height,
+    );
+  // An expanded section may be below the fold even when Playwright reports
+  // the content as visible. Frame its last field before masking it.
+  const anchor = {
+    devices: "#peer-details",
+    suggested: "#manual-office summary",
+    grant: "#copy-grant",
+  }[name];
+  if (anchor) {
+    const field = page.locator(anchor);
+    await field.scrollIntoViewIfNeeded();
+    assert.ok(
+      await field.evaluate((el) => {
+        const rect = el.getBoundingClientRect();
+        return rect.top >= 0 && rect.bottom <= innerHeight + 1;
+      }),
+      name + " detail outside viewport",
+    );
+  }
   const overflow = await page.evaluate(
     () => document.documentElement.scrollWidth - innerWidth,
   );
