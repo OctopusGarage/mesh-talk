@@ -19,6 +19,15 @@ explanations, unsupported certainty, hidden prerequisites and unsafe advice.
 Identify missing evidence separately from contradictions. Do not require an
 unrelated feature survey or implementation detail outside the article's scope.
 
+Read each figure as a claim. Trace the actors and arrow directions, recompute
+intervals, ratios and comparisons, and check units against the supplied sources.
+Distinguish illustrative schedules and conceptual diagrams from measurements.
+For long-form overviews, require an explanatory model, a decision the model
+changes, a concrete counterexample and evidence that supports the conclusion.
+A feature list with illustrations alone falls short. Check whether each figure
+clarifies a different point and whether prose and figures agree. Include a
+specific judgment on depth and figures in the usefulness evidence.
+
 Then judge editorial value independently. Does the opening pose a concrete
 problem, does the example do useful reasoning, and can the intended reader
 make a better decision at the end? Flag filler, ambiguous terms and misleading

@@ -735,6 +735,7 @@
         "tools/help/",
         "docs/help/",
         "site/architecture/",
+        "site/blog-art/",
         "site/blog.css",
         ".github/workflows/pages.yml"
       ],

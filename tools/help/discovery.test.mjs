@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fixture, topic } from "./fixture.mjs";
 import { readPosts, categoryPath } from "./blog-posts.mjs";
+import { renderFigure } from "./blog-figures.mjs";
 import { publishBlog } from "./blog.mjs";
 import { reviewCase } from "./blog-eval.mjs";
 import { buildHelp } from "./build.mjs";
@@ -382,4 +383,32 @@ One paragraph without headings.
     await writeFile(second, input);
     await assert.rejects(publish, error);
   }
+});
+
+test("blog diagrams preserve direction, proportions and escaped text without scripts", () => {
+  const figure = (type, data) =>
+    renderFigure(["```" + type, "<title>", data, "```"].join("\n"));
+  const sequence = figure("sequence", "A | B | C\n3 > 1 | <img>\n--- | Later");
+  assert.match(sequence, /signal back.*grid-column:1 \/ 3/);
+  assert.match(sequence, /&lt;img&gt;/);
+  assert.doesNotMatch(sequence, /<img>|<title>/);
+  assert.match(sequence, /3 &gt; 1 \| &lt;img&gt;/);
+  assert.match(
+    figure("window", "10:00 | 11:00 | 12:00 | 13:00\nA | 45 | 135"),
+    /margin-left:25%;width:50%/,
+  );
+  assert.match(figure("bars", "A | 1.5\nB | 6"), /width:25%/);
+  assert.match(figure("pieces", "A | 10"), /class="full".*class="empty"/);
+  assert.equal(figure("rust", "fn main() {}"), null);
+  for (const [type, data] of [
+    ["sequence", "A | B | C\n1 > 1 | Loop"],
+    ["sequence", "A | B | C\n1 > 4 | Unknown"],
+    ["window", "10:00 | 10:15 | 11:00 | 13:00\nA | 0 | 20"],
+    ["window", "10:00 | 11:00 | 12:00 | 13:00\nA | 0 | 181"],
+    ["pieces", "A | 01\nB | 1"],
+    ["pieces", "A | 02"],
+    ["bars", "A | 3;display:none"],
+    ["bars", "A | 0"],
+  ])
+    assert.throws(() => figure(type, data), /Invalid blog figure/);
 });

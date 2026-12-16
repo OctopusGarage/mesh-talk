@@ -1,7 +1,8 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { escapeHtml as escape, renderMarkdown } from "./render.mjs";
 
+import { renderFigure } from "./blog-figures.mjs";
 import { categoryPath, readPosts } from "./blog-posts.mjs";
 
 const stamp = (p) =>
@@ -66,7 +67,10 @@ function renderStory(body) {
     }
     if (block.startsWith("```paths\n")) return renderPaths(block);
     if (block.startsWith("```"))
-      return `<pre><code>${escape(block.split("\n").slice(1, -1).join("\n"))}</code></pre>`;
+      return (
+        renderFigure(block) ??
+        `<pre><code>${escape(block.split("\n").slice(1, -1).join("\n"))}</code></pre>`
+      );
     if (block.startsWith("|")) {
       const [names, divider, ...rows] = block.split("\n").map((line) =>
         line
@@ -98,15 +102,30 @@ function renderStory(body) {
   const links = headings
     .map(({ title, id }) => `<a href="#${id}">${escape(title)}</a>`)
     .join("");
-  if (!links) return blocks.join("\n");
-  return `<details class="contents"><summary>In this article</summary>${links}</details>${blocks.join("\n")}`;
+  const contents = links
+    ? `<details class="contents"><summary>In this article</summary>${links}</details><div class="rail"><b>In this article</b>${links}</div>`
+    : "";
+  return `<div class="reading">${contents}<div class="prose">${blocks.join("\n")}</div></div>`;
 }
 
 export async function publishBlog(destination, base, directory) {
   const root = join(destination, "blog");
   const home = new URL("blog/", base);
+  const art = new Set(
+    await readdir(join(destination, "blog-art")).catch((error) => {
+      if (error.code === "ENOENT") return [];
+      throw error;
+    }),
+  );
+  const cover = (post, prefix, priority) =>
+    post.art
+      ? `<img class="cover" alt="" src="${prefix}${post.art}" width="1774" height="887" ${priority ? 'fetchpriority="high"' : 'loading="lazy"'}>`
+      : "";
   const posts = (await readPosts(directory)).map((post) => ({
     ...post,
+    art: art.has(post.slug + ".webp")
+      ? "blog-art/" + post.slug + ".webp"
+      : null,
     body: renderStory(post.body),
     url: new URL(post.slug + "/", home),
   }));
@@ -117,6 +136,10 @@ export async function publishBlog(destination, base, directory) {
       url = new URL(path, home);
     const prefix = path ? "../" : "./",
       site = prefix + "../";
+    const image = new URL(
+      post?.art ?? "screenshots/app-conversations.webp",
+      base,
+    ).href;
     const data = {
       "@context": "https://schema.org",
       "@type": post ? "BlogPosting" : "Blog",
@@ -127,6 +150,7 @@ export async function publishBlog(destination, base, directory) {
       ...(post
         ? {
             headline: title,
+            image,
             articleSection: post.category,
             genre: post.kind,
             datePublished: post.date,
@@ -158,7 +182,7 @@ export async function publishBlog(destination, base, directory) {
 ${post ? '<link rel="alternate" type="text/markdown" href="index.md">' : ""}
 <meta property="og:title" content="${escape(title)}"><meta property="og:type" content="${post ? "article" : "website"}">
 <meta property="og:url" content="${escape(url)}"><meta property="og:description" content="${escape(description)}">
-<meta property="og:image" content="${escape(new URL("screenshots/app-conversations.webp", base))}">
+<meta property="og:image" content="${escape(image)}">
 <script type="application/ld+json">${JSON.stringify(data).replaceAll("<", "\\u003c")}</script>
 <link rel="stylesheet" href="${site}theme.css"><link rel="stylesheet" href="${site}blog.css"></head>
 <body><a class="skip" href="#content">Skip to content</a><header><a class="brand" href="${site}">Mesh-Talk</a><a href="${prefix}">Blog</a><a href="${site}help/index.html">User guide</a><a href="${prefix}feed.xml">RSS</a></header>
@@ -187,7 +211,7 @@ ${post ? '<link rel="alternate" type="text/markdown" href="index.md">' : ""}
           return `${heading}<a class="archive-entry" href="../${p.slug}/"><time datetime="${p.date}">${p.date}</time><strong>${escape(p.title)}</strong><span>${p.category} · ${p.kind}</span></a>`;
         }
         const lead = all && i === 0;
-        return `<a class="story ${lead ? "lead" : ""}" href="${prefix}${p.slug}/"><div>${stamp(p)}<h2>${escape(p.title)}</h2><p>${escape(p.summary)}</p></div><span class="arrow" aria-hidden="true">↗</span></a>`;
+        return `<a class="story ${lead ? "lead" : ""}" href="${prefix}${p.slug}/">${cover(p, prefix + "../", lead)}<div>${stamp(p)}<h2>${escape(p.title)}</h2><p>${escape(p.summary)}</p></div></a>`;
       })
       .join("");
     await page(
@@ -207,7 +231,7 @@ ${post ? '<link rel="alternate" type="text/markdown" href="index.md">' : ""}
       p.slug + "/",
       p.title,
       p.summary,
-      `<article>${stamp(p)}<h1>${escape(p.title)}</h1><p class="intro">${escape(p.summary)}</p>${p.body}${next ? `<aside>Read next <a href="../${next.slug}/">${escape(next.title)}</a></aside>` : ""}</article>`,
+      `<article><div class="opening">${stamp(p)}<h1>${escape(p.title)}</h1><p class="intro">${escape(p.summary)}</p></div>${cover(p, "../../", true)}${p.body}${next ? `<aside>Read next <a href="../${next.slug}/">${escape(next.title)}</a></aside>` : ""}</article>`,
       p,
     );
   }

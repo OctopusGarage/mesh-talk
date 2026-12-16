@@ -184,6 +184,20 @@ Live | Sender > Recipient
 Later | Sender > Post office > Recipient
 ```
 
+Optional cover art goes in `site/blog-art/<slug>.webp` at a 2:1 aspect ratio.
+A Markdown file alone still publishes a complete article. For more detailed
+figures, put a title on the first line inside the fence, then use pipe-separated
+fields. The build validates the data and includes a text version.
+
+- `sequence` starts with three participant names. Use `1 > 2 | Request`
+  for a directed message or `--- | Later` for a pause.
+- `window` starts with four equally spaced 24-hour times on one day.
+  Use `Desk | 15 | 60` for start and end minutes from the first tick.
+- `pieces` uses rows like `Desk | 1010`. Use the same number of bits
+  in every row, up to 24. A one marks an available piece.
+- `bars` uses rows like `Encrypted | 3.21` for nonnegative durations in
+  seconds. At least one duration must be positive.
+
 For implementation claims, keep evaluation evidence in front matter. Use `revision`
 with a full commit SHA and `evidence` with comma-separated paths in that
 commit. Keep revision notices and source inventories out of the published article.
