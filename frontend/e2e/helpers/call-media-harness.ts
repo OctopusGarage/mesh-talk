@@ -2,6 +2,12 @@ import { expect, type Page } from "@playwright/test";
 
 export type Harness = {
   inputLog: () => string[];
+  linkedStatus: () => {
+    phase?: string;
+    videoFailure?: string;
+    captureGeneration: number;
+    iceFailed: boolean;
+  };
   pauseInput: () => void;
   linked: (peer: string, host: boolean, control?: boolean) => Promise<boolean>;
   disconnectViewer: () => void;
@@ -44,6 +50,7 @@ export async function prepareCallMedia(
   cameraUnavailable = false,
   candidateAddresses?: readonly string[],
   iceServers: RTCIceServer[] = [],
+  linkedOnly = false,
 ) {
   await page.route("**/__call-media", (route) =>
     route.fulfill({
@@ -54,7 +61,9 @@ export async function prepareCallMedia(
       window.$RefreshReg$ = () => {};
       window.$RefreshSig$ = () => type => type;
       window.__vite_plugin_react_preamble_installed__ = true;
-      const { mountCallDialog } = await import('/e2e/call-dialog-harness.tsx');
+      // Remote viewing uses its own player. Keep the ordinary call UI off
+      // the management tunnel in linked-only physical tests.
+      const dialog = ${JSON.stringify(linkedOnly)} ? null : await import('/e2e/call-dialog-harness.tsx');
       import { useCalls } from '/src/store/calls.ts';
       import { useChat } from '/src/store/chat.ts';
       import { useAuth } from '/src/store/auth.ts';
@@ -95,7 +104,7 @@ export async function prepareCallMedia(
       };
       const inputLog=[];
       let peerRemoved = false;
-      let linkedPeer, viewPhase, prepared, views, viewer, inputSession;
+      let linkedPeer, viewPhase, videoFailure, prepared, views, viewer, inputSession;
       const callRows = new Map();
       let captureGeneration = 0;
       window.__TAURI_INTERNALS__ = { transformCallback: () => 1, unregisterCallback: () => {}, invoke: async (command, args) => {
@@ -134,7 +143,7 @@ export async function prepareCallMedia(
       useAuth.setState({ user: { id: ${JSON.stringify(id)}, display_name: ${JSON.stringify(id)} } });
       useSettings.setState({ callsEnabled: true });
       useChat.setState({ ready: true, myAccountId: ${JSON.stringify(id)} });
-      mountCallDialog();
+      dialog?.mountCallDialog();
       let everConnected = false;
       useCalls.subscribe(state => {
         if (state.phase === 'connected') everConnected = true;
@@ -162,6 +171,7 @@ export async function prepareCallMedia(
         }),
         connectionWaiters: () => connectionWaiters,
         inputLog:()=>inputLog,
+        linkedStatus:()=>({phase:viewPhase,videoFailure,captureGeneration,iceFailed}),
         pauseInput:()=>prepared.pausePreparedInput(),
         linked: async (peer, host, control=false) => {
           linkedPeer = peer;
@@ -190,13 +200,14 @@ export async function prepareCallMedia(
           video.tabIndex=0;
           video.autoplay = video.muted = true;
           document.body.append(video);
-          const session = viewer = new views.LinkedView(peer, owner, false, ({phase,stream,control:active}) => {
+          const session = viewer = new views.LinkedView(peer, owner, false, ({phase,stream,control:active,videoFailure:failure}) => {
+            videoFailure = failure;
             if(active&&!release)release=captureInput(video,input=>session.input(input),()=>session.close());
             if(!active&&release){release();release=null;}
             video.dataset.active=String(!!active);
             viewPhase = phase;
             if (phase === 'viewing') everConnected = true;
-            if (phase === 'connecting' && stream) {
+            if (phase === 'connecting' && stream && video.srcObject !== stream) {
               video.onloadeddata = () => session.firstFrame(stream, video);
               video.srcObject = stream;
             }

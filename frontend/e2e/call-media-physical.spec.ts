@@ -1,4 +1,4 @@
-import { test, expect, chromium } from "@playwright/test";
+import { test, expect, chromium, type Page } from "@playwright/test";
 import {
   spawn,
   execFileSync,
@@ -26,6 +26,7 @@ test.use({
   },
 });
 
+const linked = process.env.MESH_TEST_LINKED_VIEW === "1";
 const enabled = process.env.MESH_TALK_PHYSICAL_MEDIA === "1";
 test.skip(
   !enabled,
@@ -107,10 +108,168 @@ class Host {
   }
 }
 
-// Both modes own the same temporary remote ports and must run sequentially.
+// Reuse the public SDK's linking flow. Reopen both disposable profiles
+// before signaling so a cached discovery result cannot prove adoption.
+async function pair(
+  a: Host,
+  b: Host,
+  owner: string,
+  account: string,
+  sibling: string,
+) {
+  const offer =
+    "linked-view/1 " +
+    JSON.stringify({
+      type: "offer",
+      id: "12345678-1234-4123-8123-123456789abc",
+      sdp: "v=0\r\n",
+    });
+  a.send(`signal ${sibling} ${Buffer.from(offer).toString("base64")}`);
+  await expect.poll(() => a.errors.length).toBe(1);
+  const error = a.errors.shift()!;
+  expect(
+    Buffer.from(error.slice("error ".length), "base64").toString(),
+  ).toContain("Linked device required");
+  expect(b.lines.some((line) => line.startsWith("signal "))).toBe(false);
+  a.send("link-code");
+  await expect
+    .poll(() => a.lines.some((line) => line.startsWith("link-code ")))
+    .toBe(true);
+  const code = a.lines
+    .find((line) => line.startsWith("link-code "))!
+    .slice("link-code ".length);
+  b.send(`link ${owner} ${code}`);
+  await expect
+    .poll(() => b.lines.includes(`linked ${account}`), { timeout: 60000 })
+    .toBe(true);
+  for (const host of [a, b]) {
+    host.lines.length = 0;
+    host.send("restart");
+  }
+  const [first, second] = await Promise.all([a.ready(), b.ready()]);
+  expect(first).toMatchObject({ id: owner, account });
+  expect(second).toMatchObject({ id: sibling, account });
+  return [first, second] as const;
+}
+
+async function linkedVisits(
+  viewer: Page,
+  host: Page,
+  viewerId: string,
+  hostId: string,
+  viewerIp: string,
+  hostIp: string,
+) {
+  const input = () => host.evaluate(() => window.__callMediaHarness.inputLog());
+  const phase = (page: Page) =>
+    page.evaluate(() => window.__callMediaHarness.phase());
+  expect(
+    await host.evaluate(
+      (peer) => window.__callMediaHarness.linked(peer, true),
+      viewerId,
+    ),
+  ).toBe(true);
+  const evidence = [];
+  for (const visit of [0, 1, 2]) {
+    expect(
+      await viewer.evaluate(
+        (peer) => window.__callMediaHarness.linked(peer, false, true),
+        hostId,
+      ),
+    ).toBe(true);
+    await expect
+      .poll(
+        () => viewer.evaluate(() => window.__callMediaHarness.linkedStatus()),
+        { timeout: 30000, message: `Expected video on visit ${visit + 1}` },
+      )
+      .toMatchObject({ phase: "viewing", iceFailed: false });
+    expect(
+      await host.evaluate(() => window.__callMediaHarness.linkedStatus()),
+    ).toMatchObject({ captureGeneration: 1, iceFailed: false });
+    const video = viewer.locator("video");
+    await expect(video).toHaveAttribute("data-active", String(visit !== 2));
+    const sample = (page: Page) =>
+      page.evaluate((index) => window.__callMediaHarness.stats(index), visit);
+    await expect
+      .poll(async () => Number((await sample(viewer)).videoFrames), {
+        timeout: 15000,
+      })
+      .toBeGreaterThan(5);
+    const received = await sample(viewer),
+      sent = await sample(host);
+    for (const [stats, localAddress, remoteAddress] of [
+      [received, viewerIp, hostIp],
+      [sent, hostIp, viewerIp],
+    ] as const)
+      expect(stats).toMatchObject({
+        localAddress,
+        remoteAddress,
+        dtls: true,
+        localType: "host",
+        remoteType: "host",
+        audioSent: 0,
+        audioReceived: 0,
+      });
+    expect(Number(sent.videoSent)).toBeGreaterThan(0);
+    const before = await input();
+    await video.click();
+    await viewer.keyboard.press(["k", "j", "x"][visit]);
+    if (visit === 2) {
+      await host.evaluate(() => window.__callMediaHarness.revoke());
+      await expect.poll(() => phase(viewer), { timeout: 20000 }).toBe("ended");
+      expect(await input()).toEqual(before);
+    } else {
+      await expect.poll(input).toContain(visit === 0 ? "k" : "j");
+      if (visit === 0) {
+        const r = await video.boundingBox();
+        await viewer.mouse.move(r!.x + r!.width / 2, r!.y + r!.height / 2);
+        await viewer.mouse.down();
+        try {
+          await viewer.mouse.move(
+            r!.x + r!.width / 2 + 35,
+            r!.y + r!.height / 2,
+          );
+          await expect
+            .poll(
+              async () => (await input()).filter((e) => e === "down").length,
+            )
+            .toBe(2);
+          await viewer.evaluate(() =>
+            window.__callMediaHarness.disconnectViewer(),
+          );
+          await expect
+            .poll(() => phase(host), { timeout: 20000 })
+            .toBe("ready");
+          await expect
+            .poll(async () => (await input()).slice(-1)[0])
+            .toBe("end");
+          expect((await input()).filter((e) => e === "up")).toHaveLength(1);
+        } finally {
+          await viewer.mouse.up();
+        }
+      } else {
+        await host.evaluate(() => window.__callMediaHarness.pauseInput());
+        await expect(video).toHaveAttribute("data-active", "false");
+        await viewer.evaluate(() =>
+          window.__callMediaHarness.disconnectViewer(),
+        );
+        await expect.poll(() => phase(host), { timeout: 20000 }).toBe("ready");
+      }
+    }
+    evidence.push({ visit, received, sent });
+  }
+  expect((await input()).filter((e) => e === "begin")).toHaveLength(2);
+  await expect
+    .poll(() => host.evaluate(() => window.__callMediaHarness.cleaned()))
+    .toBe(true);
+  return evidence;
+}
+
+// All modes share the same temporary remote ports.
 test.describe.configure({ mode: "default" });
-for (const video of [false, true]) {
-  test(`physical Mac/Windows ${topology} ${video ? "video" : "voice"} uses authenticated backend signaling and shipped playback`, async ({
+for (const mode of linked ? ["windows-host", "mac-host"] : ["voice", "video"]) {
+  const video = mode === "video";
+  test(`physical Mac/Windows ${topology} ${mode} uses authenticated backend signaling`, async ({
     browser,
     baseURL,
   }, testInfo) => {
@@ -162,6 +321,7 @@ for (const video of [false, true]) {
         "scp",
         [
           "-q",
+          "-C",
           windowsBinary,
           `${windowsHost}:D:/Temp/${token}/network-acceptance.exe`,
         ],
@@ -176,7 +336,10 @@ for (const video of [false, true]) {
       remote(
         `New-NetFirewallRule -DisplayName '${rule}-sdk' -Direction Inbound -Action Allow -Program '${remoteDir}\\network-acceptance.exe' -RemoteAddress '${localIp}' | Out-Null; New-NetFirewallRule -DisplayName '${rule}-media' -Direction Inbound -Action Allow -Protocol UDP -Program 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe' -RemoteAddress '${localIp}' | Out-Null`,
       );
+      // Compress the cold Vite module graph on the management tunnel.
+      // Media and SDK signaling still use their own network paths.
       tunnel = spawn("ssh", [
+        "-C",
         "-N",
         "-o",
         "BatchMode=yes",
@@ -232,35 +395,49 @@ for (const video of [false, true]) {
           `$env:TEMP='${remoteDir}'; $env:TMP='${remoteDir}'; Set-Location '${remoteDir}'; & '${remoteDir}\\network-acceptance.exe' --data '${remoteDir}\\node' --name 'Media Windows' --discovery-port 59165`,
         ),
       ]);
-      const [identityA, identityB] = await Promise.all([a.ready(), b.ready()]);
-      a.send(`probe ${remoteIp}:${identityB.udp}`);
-      b.send(`probe ${localIp}:${identityA.udp}`);
-      await expect
-        .poll(
-          () => {
-            a!.send("peers");
-            return a!.lines.some(
-              (line) =>
-                line.startsWith(`peer ${identityB.id} `) &&
-                line.includes(remoteIp),
-            );
-          },
-          { timeout: 30_000 },
-        )
-        .toBe(true);
-      await expect
-        .poll(
-          () => {
-            b!.send("peers");
-            return b!.lines.some(
-              (line) =>
-                line.startsWith(`peer ${identityA.id} `) &&
-                line.includes(localIp),
-            );
-          },
-          { timeout: 30_000 },
-        )
-        .toBe(true);
+      let [identityA, identityB] = await Promise.all([a.ready(), b.ready()]);
+      const discover = async () => {
+        a!.send(`probe ${remoteIp}:${identityB.udp}`);
+        b!.send(`probe ${localIp}:${identityA.udp}`);
+        await expect
+          .poll(
+            () => {
+              a!.send("peers");
+              return a!.lines.some(
+                (line) =>
+                  line.startsWith(`peer ${identityB.id} `) &&
+                  line.includes(remoteIp),
+              );
+            },
+            { timeout: 30_000 },
+          )
+          .toBe(true);
+        await expect
+          .poll(
+            () => {
+              b!.send("peers");
+              return b!.lines.some(
+                (line) =>
+                  line.startsWith(`peer ${identityA.id} `) &&
+                  line.includes(localIp),
+              );
+            },
+            { timeout: 30_000 },
+          )
+          .toBe(true);
+      };
+      await discover();
+      if (linked) {
+        expect(identityA.account).not.toBe(identityB.account);
+        [identityA, identityB] = await pair(
+          a,
+          b,
+          identityA.id,
+          identityA.account,
+          identityB.id,
+        );
+        await discover();
+      }
       const pageA = await localContext.newPage();
       const pageB = await remoteBrowser!.contexts()[0].newPage();
       const finishedRequests: Record<
@@ -338,6 +515,8 @@ for (const video of [false, true]) {
             topology === "tailscale",
             false,
             topology === "lan" ? [address] : undefined,
+            [],
+            linked,
           );
         } finally {
           const observation = {
@@ -388,6 +567,74 @@ for (const video of [false, true]) {
           remoteIp,
         ),
       ]);
+      const recordEvidence = async (details: Record<string, unknown>) => {
+        const evidencePath = testInfo.outputPath("media-evidence.json");
+        writeFileSync(
+          evidencePath,
+          JSON.stringify(
+            {
+              topology,
+              recordedAt: new Date().toISOString(),
+              checkout: execFileSync("git", ["rev-parse", "HEAD"], {
+                cwd: root,
+                encoding: "utf8",
+              }).trim(),
+              checkoutDirty: Boolean(
+                execFileSync("git", ["status", "--porcelain"], {
+                  cwd: root,
+                  encoding: "utf8",
+                }).trim(),
+              ),
+              mac: {
+                browser: browser.version(),
+                binarySha256: await binaryDigest(localBinary),
+              },
+              windows: {
+                browser: remoteBrowser!.version(),
+                binarySha256: windowsDigest,
+              },
+              mode,
+              ...details,
+            },
+            null,
+            2,
+          ),
+        );
+        await testInfo.attach(`physical-${topology}-${mode}-media`, {
+          path: evidencePath,
+          contentType: "application/json",
+        });
+      };
+      if (linked) {
+        const visits =
+          mode === "windows-host"
+            ? await linkedVisits(
+                pageA,
+                pageB,
+                identityA.id,
+                identityB.id,
+                localIp,
+                remoteIp,
+              )
+            : await linkedVisits(
+                pageB,
+                pageA,
+                identityB.id,
+                identityA.id,
+                remoteIp,
+                localIp,
+              );
+        expect([...a.errors, ...b.errors]).toEqual([]);
+        await recordEvidence({
+          visits,
+          signaling:
+            "unpaired offer rejected, paired SDK profiles after restart",
+          capture: "synthetic video",
+          input: "simulated native sink",
+          cleanup: "host revoked, capture stopped, viewer ended",
+        });
+        return;
+      }
       await pageA.evaluate(
         ({ target, video }) => window.__callMediaHarness.start(target, video),
         { target: identityB.id, video },
@@ -469,47 +716,14 @@ for (const video of [false, true]) {
       }
       expect(a.errors).toEqual([]);
       expect(b.errors).toEqual([]);
-      const evidencePath = testInfo.outputPath("media-evidence.json");
-      writeFileSync(
-        evidencePath,
-        JSON.stringify(
-          {
-            topology,
-            recordedAt: new Date().toISOString(),
-            checkout: execFileSync("git", ["rev-parse", "HEAD"], {
-              cwd: root,
-              encoding: "utf8",
-            }).trim(),
-            checkoutDirty: Boolean(
-              execFileSync("git", ["status", "--porcelain"], {
-                cwd: root,
-                encoding: "utf8",
-              }).trim(),
-            ),
-            mac: {
-              browser: browser.version(),
-              binarySha256: await binaryDigest(localBinary),
-            },
-            windows: {
-              browser: remoteBrowser!.version(),
-              binarySha256: windowsDigest,
-            },
-            mode: video ? "video" : "voice",
-            capture: "synthetic browser microphone/camera",
-            renderer: "macOS Chromium / Windows Edge; production CallDialog",
-            signaling: "authenticated mesh-talk-core SDK",
-            cleanup:
-              "both peers idle; capture stopped, connections closed, playback detached",
-            peers: evidence,
-          },
-          null,
-          2,
-        ),
-      );
-      await testInfo.attach(
-        `physical-${topology}-${video ? "video" : "voice"}-media`,
-        { path: evidencePath, contentType: "application/json" },
-      );
+      await recordEvidence({
+        capture: "synthetic browser microphone/camera",
+        renderer: "macOS Chromium / Windows Edge; production CallDialog",
+        signaling: "authenticated mesh-talk-core SDK",
+        cleanup:
+          "both peers idle; capture stopped, connections closed, playback detached",
+        peers: evidence,
+      });
       console.log(
         `Physical ${topology} ${video ? "video" : "voice"} ICE/DTLS/RTP/playback evidence`,
         JSON.stringify(evidence),

@@ -230,6 +230,19 @@ configuration changes. Retire native authority before notifying the WebView.
 An old observer callback cannot affect the next capture. A muted or ended
 source also revokes the grant.
 
+For two computers, prepare the [physical media fixture](testing-feedback-loop.md#explicit-physical-network-acceptance).
+Set both `MESH_TALK_PHYSICAL_MEDIA=1` and `MESH_TEST_LINKED_VIEW=1` and run
+`npx playwright test e2e/call-media-physical.spec.ts --workers=1` in
+`frontend/`. Run separately for LAN and Tailscale. Verify rejection before
+pairing, adoption of the same account after restarting the SDKs, and the
+selected addresses on both peers. Each direction prepares one grant.
+Disconnect during a drag, reconnect with control, then downgrade and verify
+that the third control request only receives video. Stop sharing locally.
+The headless browsers substitute a synthetic camera and a simulated input
+sink. Pairing, authenticated signaling and the WebRTC connection cross the
+machines. A tailnet route can use the same underlying LAN. Neither run
+establishes separate public NATs or native OS input effects.
+
 The opt-in TURN test in the frontend validation contract uses two headless
 browsers and substitutes capture and the native input sink. With the Rust
 host it exercises real office signaling, credentials, video, input and
