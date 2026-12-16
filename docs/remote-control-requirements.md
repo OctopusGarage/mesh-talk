@@ -280,7 +280,37 @@ with TCP TURN listeners that reject UDP client traffic. Confirm both relay
 addresses and the local TURN transport on the initial view and after each
 reconnect. The TCP case still uses UDP between relays. Neither a missing
 route nor denied relay transit may deliver a frame or begin native input.
-These isolated networks do not measure public WAN latency or NAT behavior.
+
+For the dual NAT variant, use a disposable Linux Docker environment and
+set `MESH_TALK_TEST_NAT_IMAGE` to a trusted, locally built image containing
+`sleep`, `ip` (iproute2) and `iptables` with conntrack and SNAT support.
+The image must run as root in the test namespaces. Only the two gateway
+containers and one short-lived route helper per client need `NET_ADMIN`.
+The fixture uses internal networks only, with no host port publishing.
+Set `SDK_TEST_BINARY` to the absolute path of the
+[core test executable](post-office-federation.md#one-to-one-call-deployment)
+and `GATEWAY_IMAGE` to the local image name. Run from `frontend/` with
+`MESH_TEST_TURN_LOOPBACK` unset.
+
+```sh
+MESH_TEST_LINKED_VIEW=1 MESH_TALK_TURN_MEDIA=1 \
+MESH_TALK_TURN_SDK_HOST="$SDK_TEST_BINARY" \
+MESH_TALK_TEST_NAT_IMAGE="$GATEWAY_IMAGE" \
+npx playwright test e2e/call-media-turn.spec.ts --workers=1
+```
+
+Both TURN servers attach only to transit. Each browser has a route to
+its own listener through a separate gateway. Only the selected transport
+to that listener and established replies may cross the gateway. Check
+the `nat-counters` attachment for distinct translated source addresses and
+positive flow and return packet counts on **both** gateways. Without ICE
+servers both counts must stay zero. When relay transit is denied, clients
+must still reach their own TURN servers without receiving media or input.
+Together with selected relay pairs and input assertions, this exercises
+restrictive source NAT on the WebRTC path. The SDK signaling fixture
+runs outside those namespaces. Public WAN performance, independent ISP
+networks and native desktop behavior still require physical verification.
+
 In the direct case, loop one two-tone source frame. Check both halves of the
 received picture, advancing decode counts and active input over at least
 four seconds before dragging. This exercises repeated fresh frames with

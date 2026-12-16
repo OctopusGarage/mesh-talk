@@ -18,6 +18,140 @@ const docker = (...args: string[]) =>
 const linked = process.env.MESH_TEST_LINKED_VIEW === "1";
 const loopback = linked && process.env.MESH_TEST_TURN_LOOPBACK === "1";
 const sdkBinary = process.env.MESH_TALK_TURN_SDK_HOST;
+const natImage = process.env.MESH_TALK_TEST_NAT_IMAGE;
+if (natImage && (loopback || !linked || !sdkBinary))
+  throw Error("Dual NAT needs linked Docker mode and the SDK signaling host");
+
+const address = (container: string, network: string) =>
+  docker(
+    "inspect",
+    "-f",
+    `{{(index .NetworkSettings.Networks "${network}").IPAddress}}`,
+    container,
+  );
+
+// A browser has only its own LAN interface. Give it a route to one TURN
+// listener through a test gateway. Neither browser gets NET_ADMIN.
+function installGateway(
+  image: string,
+  client: string,
+  lan: string,
+  transit: string,
+  listener: string,
+  protocol: string,
+  containers: string[],
+) {
+  const gateway = client + "-gateway";
+  docker(
+    "create",
+    "--pull=never",
+    "--name",
+    gateway,
+    "--network",
+    lan,
+    "--cap-add=NET_ADMIN",
+    "--sysctl",
+    "net.ipv4.ip_forward=1",
+    "--entrypoint",
+    "sleep",
+    image,
+    "infinity",
+  );
+  containers.push(gateway);
+  docker("start", gateway);
+  docker("network", "connect", transit, gateway);
+  const inside = address(client, lan);
+  const outside = address(gateway, transit);
+  const rule = (...args: string[]) =>
+    docker("exec", gateway, "iptables", ...args);
+  const outbound = [
+    "-s",
+    inside,
+    "-d",
+    listener,
+    "-p",
+    protocol,
+    "--dport",
+    "3478",
+  ];
+  rule("-P", "FORWARD", "DROP");
+  rule("-A", "FORWARD", ...outbound, "-j", "ACCEPT");
+  rule(
+    "-A",
+    "FORWARD",
+    "-s",
+    listener,
+    "-d",
+    inside,
+    "-p",
+    protocol,
+    "--sport",
+    "3478",
+    "-m",
+    "conntrack",
+    "--ctstate",
+    "ESTABLISHED",
+    "-j",
+    "ACCEPT",
+  );
+  rule(
+    "-t",
+    "nat",
+    "-A",
+    "POSTROUTING",
+    ...outbound,
+    "-j",
+    "SNAT",
+    "--to-source",
+    outside,
+  );
+  docker(
+    "run",
+    "--rm",
+    "--pull=never",
+    "--network",
+    "container:" + client,
+    "--cap-add=NET_ADMIN",
+    "--entrypoint",
+    "ip",
+    image,
+    "route",
+    "add",
+    listener + "/32",
+    "via",
+    address(gateway, lan),
+  );
+  // Docker may prepend its own DNS rules. Match the actual test flow
+  // rather than assuming stable positions in either chain.
+  function packets(
+    table: string,
+    chain: string,
+    target: string,
+    src: string,
+    dst: string,
+  ) {
+    const rows = rule("-t", table, "-nvxL", chain)
+      .split("\n")
+      .map((line) => line.trim().split(/\s+/))
+      .filter(
+        (fields) =>
+          fields[2] === target && fields[7] === src && fields[8] === dst,
+      );
+    expect(rows).toHaveLength(1);
+    if (target === "SNAT") expect(rows[0]).toContain("to:" + outside);
+    expect(rows[0][0]).toMatch(/^\d+$/);
+    return Number(rows[0][0]);
+  }
+  return () => ({
+    inside,
+    outside,
+    listener,
+    protocol,
+    translatedFlows: packets("nat", "POSTROUTING", "SNAT", inside, listener),
+    returnPackets: packets("filter", "FORWARD", "ACCEPT", listener, inside),
+  });
+}
+
 // With separate client networks, keep the browser's default ICE policy.
 // Prove that the same topology cannot connect without relay credentials.
 const paths =
@@ -33,7 +167,7 @@ for (const path of paths) {
   const scenario = noRelay
     ? `${path} without ICE servers`
     : `dual TURN sites with ${path} relay peers`;
-  test(`${loopback ? "Loopback " : ""}${sdkBinary ? "SDK-signaled" : "fixture-signaled"} ${linked ? "linked view" : "call"} ${scenario}`, async ({
+  test(`${natImage ? "Dual NAT " : loopback ? "Loopback " : ""}${sdkBinary ? "SDK-signaled" : "fixture-signaled"} ${linked ? "linked view" : "call"} ${scenario}`, async ({
     baseURL,
   }, testInfo) => {
     test.setTimeout(240_000);
@@ -43,13 +177,7 @@ for (const path of paths) {
     const relays: ChildProcess[] = [];
     const browsers: Browser[] = [];
     let host: ReturnType<typeof openCallSignalingHost> | undefined;
-    const address = (container: string, network: string) =>
-      docker(
-        "inspect",
-        "-f",
-        `{{(index .NetworkSettings.Networks "${network}").IPAddress}}`,
-        container,
-      );
+    const gateways: ReturnType<typeof installGateway>[] = [];
     try {
       for (const name of loopback ? [] : ["transit", "a", "b"]) {
         const network = `${token}-${name}`;
@@ -97,7 +225,7 @@ for (const path of paths) {
             "--name",
             name,
             "--network",
-            network,
+            natImage && name === relay ? networks[0] : network,
             "--shm-size",
             "256m",
             "--entrypoint",
@@ -108,8 +236,20 @@ for (const path of paths) {
           containers.push(name);
           docker("start", name);
         }
-        docker("network", "connect", networks[0], relay);
-        const listener = address(relay, network);
+        if (!natImage) docker("network", "connect", networks[0], relay);
+        const listener = address(relay, natImage ? networks[0] : network);
+        if (natImage)
+          gateways.push(
+            installGateway(
+              natImage,
+              client,
+              network,
+              networks[0],
+              listener,
+              transport,
+              containers,
+            ),
+          );
         sites.push({
           id,
           relay,
@@ -574,6 +714,23 @@ for (const path of paths) {
             .toBeGreaterThan(1);
           expect(await inputs()).toEqual(afterDowngrade);
           expect(await phase()).toBe("viewing");
+        }
+        if (natImage) {
+          const translations = gateways.map((read) => read());
+          await testInfo.attach("nat-counters", {
+            body: JSON.stringify(translations),
+            contentType: "application/json",
+          });
+          expect(new Set(translations.map((site) => site.outside)).size).toBe(
+            2,
+          );
+          for (const site of translations) {
+            expect(site.outside).not.toBe(site.inside);
+            for (const count of [site.translatedFlows, site.returnPackets]) {
+              if (noRelay) expect(count).toBe(0);
+              else expect(count).toBeGreaterThan(0);
+            }
+          }
         }
         if (direct)
           await pages[1].evaluate(() =>
