@@ -861,6 +861,58 @@ export async function verifyNativeOffice({
       "Computer · Backup available",
     );
     await capturePhone(page, "backup");
+    // Exercise two real saved grants after reload, with no route button clicks.
+    await page.locator("#close").click();
+    await page.waitForFunction(
+      () =>
+        history.state?.view === "chat" &&
+        !document.querySelector("#refresh").disabled,
+    );
+    await page.evaluate((local) => {
+      const fetch = window.fetch;
+      window.restorePrimary = () => {
+        window.fetch = fetch;
+        delete window.restorePrimary;
+      };
+      window.fetch = (input, ...args) => {
+        const url = new URL(input, location.href);
+        if (url.pathname === "/v1/account-chat" || url.origin === local)
+          return Promise.reject(new TypeError("Primary routes offline"));
+        return fetch.call(window, input, ...args);
+      };
+    }, local);
+    try {
+      await page.locator("#refresh").click();
+      await page.waitForFunction(
+        (host) =>
+          !document.querySelector("#refresh").disabled &&
+          document.querySelector("#nodes li.current bdi")?.textContent === host,
+        new URL(office).host,
+      );
+      const saved = await page.evaluate(async () => {
+        const { localPreference } = await import("./outbox.js");
+        const peer = await localPreference("last-recipient");
+        const route = await localPreference(
+          "route/" + peer.account + "/" + peer.device,
+        );
+        return [route.office?.url, route.backup?.url, route.backups?.length];
+      });
+      assert.deepEqual(saved, [office, local, 2]);
+    } finally {
+      await page.evaluate(() => window.restorePrimary());
+    }
+    await page.locator("#refresh").click();
+    await page.waitForFunction(
+      () => !document.querySelector("#refresh").disabled,
+    );
+    await page.locator("#settings").click();
+    await page
+      .locator("#nodes li.current")
+      .getByText("Same-account PC · Loopback")
+      .waitFor();
+    console.log(
+      "Passed automatic second-office failover after reload and authenticated PC return.",
+    );
     // Drop connectivity between selecting the backup and committing its route.
     await page.locator("#close").click();
     await page.waitForFunction(
