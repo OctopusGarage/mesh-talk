@@ -853,7 +853,9 @@ the message delivery WAL; portable recovery snapshots currently omit reactions.
   recovery rounds. Sequential-sync operations use a Node-owned authenticated
   session pool. A shared
   eight-slot TCP budget covers both directions, handshakes and idle sessions;
-  seven-slot direction limits preserve opposite-direction progress. Idle sessions
+  each direction has a seven-slot ceiling. The [network budget](network-design-reference.md#8-resource-budgets-compatibility-and-performance)
+  reserves immediate send, mailbox receive and inbound capacity within that ceiling.
+  Four outgoing mailbox watches use their own budget. Idle sessions
   expire after 15 seconds. Full identity, endpoint, account/role and policy checks
   prevent cross-principal or stale-policy reuse. Negotiated V2 sibling history,
   attachment and wake requests share a separate reusable protocol class;

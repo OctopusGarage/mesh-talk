@@ -745,6 +745,15 @@ that continuous irrelevant observations cannot postpone. The [badge writer tests
 check both the native call limit and the absence of scheduled retries while every
 slot is occupied. A bound on call count alone can conceal periodic empty wakes.
 
+Test capacity isolation with competing sockets still open. A separate FIFO
+cannot guarantee progress when active owners already hold all permits.
+SessionPool owns the class permit through actual socket and reception release.
+Exercise simultaneous send, mailbox and inbound admission in
+`background_saturation_preserves_send_mail_and_inbound_until_socket_drop`
+and stalled direct delivery in
+`immediate_delivery_uploads_while_authenticated_direct_sync_is_stalled`.
+Keep retained retries and idle reuse from inheriting reserved capacity.
+
 Select serialized admission budgets with the caller's error and deadline contract.
 Bounded delivery can explicitly wait through one valid slow authentication owner,
 but short account negotiation must first receive local backpressure and retain

@@ -978,6 +978,11 @@ async fn immediate_delivery_with_stalled_exchanges(live_relay: bool) {
             relay_release,
         ))
     };
+    // Both real paths must progress while all ordinary leases remain held.
+    let mut busy = Vec::new();
+    for _ in 0..super::session_pool::SHARED_TCP {
+        busy.push(sender.sessions.outbound().await.unwrap());
+    }
     let flushing = sender.clone();
     // Deliberately omit background recovery: the public immediate flush must
     // itself upload despite the held direct exchange, without resending.
@@ -1035,6 +1040,7 @@ async fn immediate_delivery_with_stalled_exchanges(live_relay: bool) {
     if let Err(error) = relay_result {
         assert!(error.is_cancelled());
     }
+    drop(busy);
     assert_eq!(
         sender.sessions.test_capacity_snapshot().0,
         super::session_pool::MAX_TCP_CONNECTIONS

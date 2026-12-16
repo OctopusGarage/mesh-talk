@@ -422,14 +422,14 @@ async fn outbound_handshakes_are_bounded_and_cancellation_releases_capacity() {
     tokio::time::sleep(Duration::from_millis(250)).await;
     assert_eq!(
         accepted.load(Ordering::SeqCst),
-        7,
-        "one shared TCP slot must remain available to inbound traffic"
+        session_pool::SHARED_TCP,
+        "ordinary handshakes must leave chat and receive capacity free"
     );
     callers.abort_all();
     while callers.join_next().await.is_some() {}
     let attempt = tokio::spawn(async move { alice.privacy_dial(addr, &expected).await });
     tokio::time::timeout(Duration::from_secs(1), async {
-        while accepted.load(Ordering::SeqCst) != 8 {
+        while accepted.load(Ordering::SeqCst) != session_pool::SHARED_TCP + 1 {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
@@ -703,7 +703,7 @@ async fn shared_tcp_budget_limits_combined_inbound_and_outbound_and_accepts_afte
         }
     });
     let mut outgoing = tokio::task::JoinSet::new();
-    for _ in 0..7 {
+    for _ in 0..session_pool::SHARED_TCP {
         let alice = alice.clone();
         outgoing.spawn(async move {
             alice
@@ -712,7 +712,33 @@ async fn shared_tcp_budget_limits_combined_inbound_and_outbound_and_accepts_afte
         });
     }
     tokio::time::timeout(Duration::from_secs(1), async {
-        while count.load(Ordering::SeqCst) != 7 {
+        while count.load(Ordering::SeqCst) != session_pool::SHARED_TCP {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    // Keep the ordinary handshakes stalled throughout three independent
+    // live handshakes. A normal inbound connection must still be admitted.
+    for mail in [false, false, true] {
+        let alice = alice.clone();
+        outgoing.spawn(async move {
+            let expected = DeviceIdentity::generate().public();
+            if mail {
+                alice
+                    .privacy_dial_with_admission(
+                        target,
+                        &expected,
+                        session_pool::AuthenticationAdmission::Mailbox,
+                    )
+                    .await
+            } else {
+                session_pool::live_chat(alice.privacy_dial(target, &expected)).await
+            }
+        });
+    }
+    tokio::time::timeout(Duration::from_secs(1), async {
+        while count.load(Ordering::SeqCst) != session_pool::MAX_DIRECTION_CONNECTIONS {
             tokio::task::yield_now().await;
         }
     })

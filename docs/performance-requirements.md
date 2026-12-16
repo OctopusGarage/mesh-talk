@@ -6,6 +6,33 @@ bounded as history grows. This guide owns cross-cutting performance requirements
 [module ownership](module-boundaries.md), [network budgets](network-design-reference.md#8-resource-budgets-compatibility-and-performance)
 and [reliability rules](ai-coding-reliability.md) own their implementation contracts.
 
+## Preserve interactive send and receive capacity
+
+Keep the [TCP reservations](network-design-reference.md#8-resource-budgets-compatibility-and-performance)
+available throughout startup, catch-up, idle and active use. Background work
+cannot borrow them while the window is hidden. Classify each operation at its
+trigger. Carry immediate priority through direct and relay alternatives without
+promoting later repair, attachment traffic or unrelated work on the same peer.
+
+Exercise a restored profile with slow peers, busy file transfers, channel
+recovery and mailbox history. Saturate common capacity before sending. Require
+two simultaneous fresh sends, mailbox retrieval and inbound admission without
+releasing background leases. Verify cancellation, stale route rejection,
+successful background resumption and return to idle. Count unresolved and
+timed-out requests alongside successful samples. Report actual pending work,
+socket occupancy, disk bytes, CPU and visibility over the entire window.
+A retry loop with no useful progress fails the quiet workload criterion.
+
+For healthy routes, investigate p95 local admission above 50 ms, durable local
+acceptance above 100 ms, LAN receipt above 500 ms or relayed receipt above two
+seconds. Measure each separately. These are investigation thresholds, not
+network guarantees. Include queueing and authentication in the trace. A
+post-office hold cannot stand in for recipient confirmation. Investigate
+shared storage locks, executor saturation and bandwidth if socket admission
+is prompt but delivery still stalls. Bound history scans by page and work
+turn, reuse unchanged verified results and defer unchanged failures through
+the existing retry owner. Never add a polling loop to reclaim capacity.
+
 ## Budgets and measurement
 
 These are initial project targets, **not industry standards or claims that the
@@ -913,6 +940,14 @@ Use cold and warm desktop opens to verify focus, input responsiveness and
 return to idle.
 
 ## Desktop resource monitor
+
+The opt-in message counters include fixed elapsed-time buckets for durable
+account acceptance, successful send and mailbox admission, successful chat TCP
+connect and authentication, and completed direct and relay attempts. Upper
+bounds in milliseconds are 50, 100, 250, 500, 1000, 2000 and 10000, followed
+by overflow. These aggregate phases can overlap. A completed attempt can fail.
+Use the existing receipt counters to qualify delivery. Keep message bodies,
+event IDs and peer identities out of the samples.
 
 Open Diagnostics from the tray or sidebar and enable sampling in the Overview
 tab. Sampling uses the visible serial refresh owner at three-second intervals.

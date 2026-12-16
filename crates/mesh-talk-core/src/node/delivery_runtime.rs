@@ -15,15 +15,15 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 // Owned by the delivery loop: cancellation drops every retained channel. Keep
-// eight scheduling slots, at most six retained sockets (one outbound permit
-// reserved for controls), and discard idle or unauthorized state.
+// eight scheduling slots, cap file sockets at half of common capacity,
+// and discard idle or unauthorized state.
 #[cfg(test)]
 thread_local! {
     static FILE_RETRY_ROUTE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 pub(in crate::node) const MAX_FILE_TRANSFERS: usize = 8;
-const MAX_FILE_SOCKETS: usize = super::session_pool::MAX_DIRECTION_CONNECTIONS - 1;
+const MAX_FILE_SOCKETS: usize = super::session_pool::SHARED_TCP / 2;
 const MAX_RELAY_CUSTODY_HINTS: usize = 256;
 const FILE_TRANSFER_IDLE: std::time::Duration = std::time::Duration::from_secs(30);
 // Signed decisions wake delivery immediately. This fallback also serves peers
@@ -2542,7 +2542,11 @@ impl Node {
                     .await;
                 }
             };
-        let _ = tokio::time::timeout(super::route_timing::MAX_CONTROL_DEADLINE, transfer).await;
+        let _ = tokio::time::timeout(
+            super::route_timing::MAX_CONTROL_DEADLINE,
+            super::session_pool::live_chat(transfer),
+        )
+        .await;
     }
 
     /// Bounded direct receipt transfer hook. The shared worker separately
@@ -3116,27 +3120,60 @@ impl Node {
             .collect();
         let interrupted = !changed.is_empty();
         for (key, trigger) in changed {
-            owners.cancel(&key);
-            // A completed-but-unjoined old task may have moved its observation
-            // token out of its Drop guard. Remove only that exact destination.
-            if let ControlWork::Destination(event) = key {
-                if let Some(trigger) = trigger {
-                    self.delivery
-                        .lock()
-                        .expect("delivery lock")
-                        .restore_interrupted_destination(event, trigger);
-                }
+            if matches!(key, ControlWork::Destination(_)) {
                 crate::transport::diagnostics::record_message(|metrics| {
                     metrics.route_restarts = metrics.route_restarts.saturating_add(1);
                 });
-                self.delivery_observations
-                    .lock()
-                    .expect("delivery observations lock not poisoned")
-                    .retain(|_, destination| destination != event);
-                self.delivery_status_notify.notify_waiters();
             }
+            self.interrupt_delivery_control(owners, key, trigger);
         }
         interrupted
+    }
+
+    fn interrupt_delivery_control(
+        &self,
+        owners: &mut ControlTaskOwners,
+        key: ControlWork,
+        trigger: Option<SendTrigger>,
+    ) {
+        owners.cancel(&key);
+        // A completed-but-unjoined old task may have moved its observation
+        // token out of its Drop guard. Remove only that exact destination.
+        if let ControlWork::Destination(event) = key {
+            if let Some(trigger) = trigger {
+                self.delivery
+                    .lock()
+                    .expect("delivery lock")
+                    .restore_interrupted_destination(event, trigger);
+            }
+
+            self.delivery_observations
+                .lock()
+                .expect("delivery observations lock not poisoned")
+                .retain(|_, destination| destination != event);
+            self.delivery_status_notify.notify_waiters();
+        }
+    }
+
+    // Prefer interrupting an old attempt for this exact peer. Otherwise keep
+    // one recovery owner running, even under continuous foreground demand.
+    fn yield_recovery_for_send(
+        &self,
+        owners: &mut ControlTaskOwners,
+        peer: &crate::identity::device::PublicIdentity,
+    ) {
+        let mut recovery = owners.current.iter().filter(|(key, active)| {
+            matches!(key, ControlWork::Destination(_))
+                && active.trigger != Some(SendTrigger::Accepted)
+        });
+        let same = recovery
+            .clone()
+            .find(|(_, active)| active.routes.peer == *peer);
+        let victim = same.or_else(|| recovery.nth(1));
+        if let Some((key, active)) = victim {
+            let (key, trigger) = (key.clone(), active.trigger);
+            self.interrupt_delivery_control(owners, key, trigger);
+        }
     }
 
     async fn finish_delivery_control(
@@ -3209,6 +3246,7 @@ impl Node {
     fn read_delivery_snapshot(
         &self,
         destination_cursor: Option<Option<EventId>>,
+        prefer_first: bool,
         receipt_cursor: Option<Option<EventId>>,
         file_scan: FileScan,
     ) -> Result<DeliverySnapshot, LogError> {
@@ -3220,8 +3258,8 @@ impl Node {
         self.recover_delivery(&mut store)?;
         // Parked destinations need only a durable reference until retry admission.
         let now = super::node::now_millis();
-        let destination =
-            destination_cursor.and_then(|cursor| store.next_ready_destination(cursor, now));
+        let destination = destination_cursor
+            .and_then(|cursor| store.select_ready_destination(cursor, now, prefer_first));
         let receipt = receipt_cursor.and_then(|cursor| {
             store
                 .retry_receipts_after(cursor, 1)
@@ -3443,12 +3481,19 @@ impl Node {
             // select work when its lane can admit it, so busy lanes preserve
             // the next queued turn instead of repeatedly skipping it.
             mailbox_deadline = self.next_mailbox_retry(office_returned);
-            let destination_capacity = control_owners
+            let mut destinations = control_owners
                 .current
-                .keys()
-                .filter(|key| matches!(key, ControlWork::Destination(_)))
-                .count()
-                < 2;
+                .iter()
+                .filter(|(key, _)| matches!(key, ControlWork::Destination(_)));
+            let prefer_first =
+                !destinations.any(|(_, owner)| owner.trigger == Some(SendTrigger::Accepted));
+            let destination_capacity = prefer_first
+                || control_owners
+                    .current
+                    .keys()
+                    .filter(|key| matches!(key, ControlWork::Destination(_)))
+                    .count()
+                    < 2;
             let receipt_capacity = !control_owners
                 .current
                 .keys()
@@ -3466,6 +3511,7 @@ impl Node {
                 .spawn_blocking(move || {
                     node.read_delivery_snapshot(
                         destination_capacity.then_some(destination_cursor),
+                        prefer_first,
                         receipt_capacity.then_some(receipt_cursor),
                         file_scan,
                     )
@@ -3496,6 +3542,9 @@ impl Node {
                 let key = ControlWork::Destination(destination.event_id);
                 let routes = self.control_routes(&destination.device);
                 let input = routes.retry_routes();
+                if prefer_first && trigger == SendTrigger::Accepted {
+                    self.yield_recovery_for_send(&mut control_owners, &destination.device);
+                }
                 if trigger == SendTrigger::PeerOnline && !routes.publicly_observed {
                     self.delivery
                         .lock()
@@ -3624,11 +3673,15 @@ impl Node {
                                         TransferContinuation::None,
                                     )
                                 } else if live {
-                                    node.retry_one_destination_outcome(
+                                    let attempt = node.retry_one_destination_outcome(
                                         &destination,
                                         DeliveryAttemptContext::RetainedRecovery,
-                                    )
-                                    .await
+                                    );
+                                    if trigger == SendTrigger::Accepted {
+                                        super::session_pool::live_chat(attempt).await
+                                    } else {
+                                        attempt.await
+                                    }
                                 } else {
                                     (false, None, TransferContinuation::None)
                                 };
@@ -4204,6 +4257,7 @@ impl Node {
         let budget = super::route_timing::MAX_CONTROL_DEADLINE;
         let direct_more = std::sync::atomic::AtomicBool::new(false);
         let direct_limited = std::sync::atomic::AtomicBool::new(false);
+        let has_direct = direct_peer.is_some();
         let direct = async {
             let mut held = false;
             let mut timed_out = false;
@@ -4352,6 +4406,18 @@ impl Node {
                     }
                 }
             }
+        }
+        if super::session_pool::is_live_chat() {
+            crate::transport::diagnostics::record_message(|m| {
+                if let Some((_, elapsed, ..)) = direct_result
+                    && has_direct
+                {
+                    m.direct_attempt.observe(elapsed);
+                }
+                if let Some((_, elapsed, _)) = relay_result {
+                    m.relay_attempt.observe(elapsed);
+                }
+            });
         }
         // Dropping an unfinished alternative releases its socket and peer lane.
         // Custody or another destination's receipt leaves this event pending.
@@ -6376,6 +6442,45 @@ mod diagnostic_tests {
     }
 
     #[tokio::test]
+    async fn first_send_interrupts_only_the_matching_background_owner() {
+        use super::super::test_support::node_with_files;
+        use crate::discovery::Announce;
+        use crate::identity::{account::Account, device::DeviceIdentity};
+        let dir = tempfile::tempdir().unwrap();
+        let peer = DeviceIdentity::generate();
+        let proof = Announce::new_with_account(&peer, &Account::generate(), "Peer", 9);
+        let (node, _, _) = node_with_files(
+            dir.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &proof,
+        );
+        let mut owners = super::ControlTaskOwners::default();
+        let mut jobs = tokio::task::JoinSet::new();
+        let old = super::ControlWork::Destination(crate::eventlog::EventId::new([1; 32]));
+        let other = super::ControlWork::Destination(crate::eventlog::EventId::new([2; 32]));
+        for (key, device) in [
+            (old.clone(), peer.public()),
+            (other.clone(), DeviceIdentity::generate().public()),
+        ] {
+            owners
+                .insert(
+                    key,
+                    node.control_routes(&device),
+                    jobs.spawn(std::future::pending::<()>()),
+                )
+                .trigger = Some(super::SendTrigger::RelayRecovery);
+        }
+        node.yield_recovery_for_send(&mut owners, &peer.public());
+        assert!(!owners.current.contains_key(&old));
+        assert!(owners.current.contains_key(&other));
+        let aborted = jobs.join_next_with_id().await.unwrap().unwrap_err();
+        assert!(aborted.is_cancelled());
+        assert!(owners.finished(aborted.id()).is_none());
+        jobs.shutdown().await;
+    }
+
+    #[tokio::test]
     async fn stale_control_completion_cannot_retire_replacement_or_wake_delivery() {
         use super::super::test_support::node_with_files;
         use crate::discovery::Announce;
@@ -6947,10 +7052,10 @@ mod diagnostic_tests {
                     "unrelated wake retried a failed route before its deadline"
                 );
             }
-            // Eight transfers share fewer socket slots. Drain both bounded
-            // batches before judging failed work, including first admissions.
-            for _ in 0..2 {
+            // Drain exactly one window of admitted work at the socket cap.
+            for _ in 0..super::MAX_FILE_TRANSFERS.div_ceil(super::MAX_FILE_SOCKETS) {
                 scheduler.advance(&node);
+                assert!(scheduler.running_sockets.len() <= super::MAX_FILE_SOCKETS);
                 while let Some(result) = scheduler.workers.join_next().await {
                     scheduler.finish_at(&node, result, &mut diagnostics, now);
                 }

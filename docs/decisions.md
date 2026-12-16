@@ -3,6 +3,24 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Reserve chat capacity in both directions
+
+Keep immediate chat, outbound mailbox retrieval and inbound acceptance
+available when background transfers saturate the common TCP budget. Preserve
+the total ceiling and release reservations with their actual socket owners.
+See the [network budget](network-design-reference.md#8-resource-budgets-compatibility-and-performance)
+and [performance checks](performance-requirements.md#preserve-interactive-send-and-receive-capacity).
+
+Eight is a per-Node operating budget introduced in `b59c2952c`. Revisit it
+with matched workload measurements. Keep one accounting owner across traffic
+classes. [libp2p](https://github.com/libp2p/go-libp2p/blob/master/p2p/host/resource-manager/README.md)
+separates resource scopes from scheduling, and [Syncthing](https://docs.syncthing.net/advanced/device-numconnections.html)
+isolates metadata when multiple connections are available. Mesh Talk uses
+sequential authenticated exchanges, so a slow transfer cannot yield a stream
+on its busy socket. Compare common-capacity variants with fixed reservations,
+identical peers, relay delays and file sizes. Require both timely chat receipts
+and background completion before raising the ceiling.
+
 ## Join desktop retirement before releasing native exit
 
 Native macOS termination can reach final cleanup without a vetoable Tauri

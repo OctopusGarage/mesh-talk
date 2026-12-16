@@ -408,6 +408,7 @@ impl Node {
         request: Option<super::delivery_store::RequestRecord>,
         mut authorize: impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
     ) -> Result<EventId, NodeError> {
+        let started = std::time::Instant::now();
         authorize(&mut || Ok(()))?;
         let self_target = target == self.account_id();
         let dests = self.account_fanout_targets(target);
@@ -443,6 +444,11 @@ impl Node {
             )?);
             Ok(())
         })?;
+        if accepted.is_some() {
+            crate::transport::diagnostics::record_message(|m| {
+                m.local_acceptance.observe(started.elapsed())
+            });
+        }
         accepted.ok_or_else(|| {
             NodeError::Authorization("authorization did not execute acceptance".into())
         })

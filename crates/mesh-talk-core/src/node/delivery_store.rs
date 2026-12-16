@@ -712,6 +712,8 @@ pub(crate) struct DeliveryStore {
     retry_by_device: BTreeSet<RetryIndexKey>,
     online_scans: VecDeque<OnlineRetryScan>,
     ready_destinations: BTreeMap<EventId, SendTrigger>,
+    // Volatile subset of the bounded ready map. Never promote restored history.
+    first_attempts: BTreeSet<EventId>,
     mailbox_retries: MailboxRetries,
     #[cfg(test)]
     active_work: BTreeSet<EventId>,
@@ -1152,6 +1154,7 @@ impl DeliveryStore {
             retry_by_device: BTreeSet::new(),
             online_scans: VecDeque::new(),
             ready_destinations: BTreeMap::new(),
+            first_attempts: BTreeSet::new(),
             mailbox_retries: MailboxRetries::default(),
             #[cfg(test)]
             active_work: BTreeSet::new(),
@@ -2578,6 +2581,7 @@ impl DeliveryStore {
                     if copy {
                         SendTrigger::PeerOnline
                     } else {
+                        self.first_attempts.insert(destination.event.id);
                         SendTrigger::Accepted
                     },
                 );
@@ -2672,6 +2676,7 @@ impl DeliveryStore {
     pub(super) fn mailbox_held(&mut self, event: EventId) {
         self.mailbox_retries.remove(event);
         if self.ready_destinations.get(&event) == Some(&SendTrigger::RelayRecovery) {
+            self.first_attempts.remove(&event);
             self.ready_destinations.remove(&event);
         }
     }
@@ -2742,10 +2747,29 @@ impl DeliveryStore {
         }
     }
 
+    fn first_attempt_cursor(&self, cursor: Option<EventId>) -> Option<EventId> {
+        let start = cursor.map_or(std::ops::Bound::Unbounded, std::ops::Bound::Excluded);
+        self.first_attempts
+            .range((start, std::ops::Bound::Unbounded))
+            .next()
+            .or_else(|| self.first_attempts.first())
+            .copied()
+    }
+
+    #[cfg(test)]
     pub(crate) fn next_ready_destination(
         &mut self,
         cursor: Option<EventId>,
         now_ms: u64,
+    ) -> Option<(EventId, DeliveryReference, SendTrigger)> {
+        self.select_ready_destination(cursor, now_ms, true)
+    }
+
+    pub(super) fn select_ready_destination(
+        &mut self,
+        cursor: Option<EventId>,
+        now_ms: u64,
+        prefer_first: bool,
     ) -> Option<(EventId, DeliveryReference, SendTrigger)> {
         if self.needs_sync || !self.pending.is_empty() {
             return None;
@@ -2753,11 +2777,16 @@ impl DeliveryStore {
         let start = cursor.map_or(std::ops::Bound::Unbounded, std::ops::Bound::Excluded);
         loop {
             self.refill_online_retries(now_ms.saturating_sub(RETRY_WINDOW_MS));
-            let (&event, &trigger) = self
-                .ready_destinations
-                .range((start, std::ops::Bound::Unbounded))
-                .next()
-                .or_else(|| self.ready_destinations.first_key_value())?;
+            let (&event, &trigger) = prefer_first
+                .then(|| self.first_attempt_cursor(cursor))
+                .flatten()
+                .and_then(|event| self.ready_destinations.get_key_value(&event))
+                .or_else(|| {
+                    self.ready_destinations
+                        .range((start, std::ops::Bound::Unbounded))
+                        .next()
+                        .or_else(|| self.ready_destinations.first_key_value())
+                })?;
             if let Some(&id) = self.work_events.get(&event) {
                 let cutoff = now_ms.saturating_sub(RETRY_WINDOW_MS);
                 if let Some(m) = self.messages.get(&id).filter(|m| m.wall_clock >= cutoff)
@@ -2780,13 +2809,19 @@ impl DeliveryStore {
                     return Some((id, d.clone(), trigger));
                 }
             }
+            self.first_attempts.remove(&event);
             self.ready_destinations.remove(&event);
         }
     }
 
     pub(crate) fn restore_interrupted_destination(&mut self, event: EventId, trigger: SendTrigger) {
         if self.work_events.contains_key(&event) {
-            self.ready_destinations.entry(event).or_insert(trigger);
+            if trigger == SendTrigger::Accepted {
+                self.first_attempts.insert(event);
+                self.ready_destinations.insert(event, trigger);
+            } else {
+                self.ready_destinations.entry(event).or_insert(trigger);
+            }
         }
     }
 
@@ -2794,6 +2829,7 @@ impl DeliveryStore {
         if self.ready_destinations.get(&event) != Some(&trigger) {
             return false;
         }
+        self.first_attempts.remove(&event);
         self.ready_destinations.remove(&event);
         true
     }
@@ -3236,6 +3272,7 @@ impl DeliveryStore {
                             .any(|d| d.event_id == destination.event.id)
                         {
                             self.mailbox_retries.remove(destination.event.id);
+                            self.first_attempts.remove(&destination.event.id);
                             self.ready_destinations.remove(&destination.event.id);
                         }
                     }
@@ -3267,6 +3304,7 @@ impl DeliveryStore {
                     .get_mut(&id)
                     .ok_or_else(|| invalid("unknown completed delivery"))?;
                 self.mailbox_retries.remove(event);
+                self.first_attempts.remove(&event);
                 self.ready_destinations.remove(&event);
                 completed.remaining.retain(|d| d.event_id != event);
                 if completed.remaining.is_empty() {
@@ -3322,6 +3360,7 @@ impl DeliveryStore {
                 {
                     for d in message.destinations {
                         self.mailbox_retries.remove(d.event.id);
+                        self.first_attempts.remove(&d.event.id);
                         self.ready_destinations.remove(&d.event.id);
                     }
                 }
@@ -3333,6 +3372,7 @@ impl DeliveryStore {
                 {
                     for d in message.remaining {
                         self.mailbox_retries.remove(d.event_id);
+                        self.first_attempts.remove(&d.event_id);
                         self.ready_destinations.remove(&d.event_id);
                     }
                 }

@@ -117,6 +117,24 @@ pub struct MessageCounters {
     pub attachments_verified: u64,
     pub verified_attachment_bytes: u64,
     delivery_latency: [u64; 8],
+    pub(crate) local_acceptance: Latency,
+    pub(crate) send_admission: Latency,
+    pub(crate) mail_admission: Latency,
+    pub(crate) chat_connect: Latency,
+    pub(crate) chat_authentication: Latency,
+    pub(crate) direct_attempt: Latency,
+    pub(crate) relay_attempt: Latency,
+}
+
+#[derive(Clone, Copy, Default, serde::Serialize)]
+pub(crate) struct Latency([u64; 8]);
+
+impl Latency {
+    pub(crate) fn observe(&mut self, elapsed: Duration) {
+        let index = [50, 100, 250, 500, 1000, 2000, 10000]
+            .partition_point(|ms| Duration::from_millis(*ms) < elapsed);
+        self.0[index] = self.0[index].saturating_add(1);
+    }
 }
 
 #[derive(Clone, Copy, Default, serde::Serialize)]
@@ -218,6 +236,13 @@ mod tests {
         assert_eq!(counters.received_direct[3].count, 0);
         assert_eq!(counters.received_group[3].bytes, 1024);
         assert_eq!(counters.delivered, 3);
+        counters.send_admission.observe(Duration::from_millis(50));
+        counters
+            .send_admission
+            .observe(Duration::from_micros(50001));
+        counters.send_admission.observe(Duration::from_secs(11));
+        assert_eq!(counters.send_admission.0, [1, 1, 0, 0, 0, 0, 0, 1]);
+        assert_eq!(counters.mail_admission.0, [0; 8]);
         assert_eq!(counters.delivery_latency, [1, 1, 0, 0, 0, 0, 0, 0]);
     }
 

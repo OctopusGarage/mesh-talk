@@ -604,6 +604,34 @@ fn account_dm_mailbox_retry_survives_sibling_confirmation() {
 }
 
 #[test]
+fn accepted_destination_precedes_repair_and_interruption_restores_exact_trigger() {
+    let dir = tempfile::tempdir().unwrap();
+    let now = super::super::node::now_millis();
+    let mut store = DeliveryStore::open(dir.path(), "pw").unwrap();
+    let tx = outgoing_at(dir.path(), 7, None, now);
+    store.install_record(metadata_for(&tx).unwrap()).unwrap();
+    let DeliveryTransaction::Outgoing { message, .. } = tx else {
+        unreachable!()
+    };
+    let event = message.destinations[0].event.id;
+    store.restore_interrupted_destination(event, SendTrigger::RelayRecovery);
+    store.restore_interrupted_destination(event, SendTrigger::Accepted);
+    assert_eq!(
+        store.next_ready_destination(None, now).unwrap().2,
+        SendTrigger::Accepted
+    );
+    assert!(!store.claim_destination(event, SendTrigger::RelayRecovery));
+    assert!(store.claim_destination(event, SendTrigger::Accepted));
+    assert!(store.first_attempts.is_empty());
+    store.restore_interrupted_destination(event, SendTrigger::RelayRecovery);
+    assert_eq!(
+        store.next_ready_destination(None, now).unwrap().2,
+        SendTrigger::RelayRecovery
+    );
+    assert!(store.first_attempts.is_empty());
+}
+
+#[test]
 fn online_retry_requires_matching_edge_and_includes_exact_ten_day_boundary() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = DeliveryStore::open(dir.path(), "pw").unwrap();

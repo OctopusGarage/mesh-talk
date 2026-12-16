@@ -281,8 +281,10 @@ impl Node {
             .state(&channel)
             .map(|s| s.members().to_vec());
         if let Some(members) = members {
-            self.distribute_channel_message(channel, &members, message_id)
-                .await;
+            super::session_pool::live_chat(
+                self.distribute_channel_message(channel, &members, message_id),
+            )
+            .await;
         }
     }
 

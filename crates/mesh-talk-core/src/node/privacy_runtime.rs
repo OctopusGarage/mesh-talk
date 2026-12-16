@@ -1699,6 +1699,16 @@ impl Node {
     ) -> Result<SecureChannel<TcpStream>, TransportError> {
         #[cfg(test)]
         let mut timing = super::delivery_runtime::TestTiming::new("dial-own-presence");
+        let live = super::session_pool::is_live_chat();
+        let priority = if live
+            || matches!(
+                admission,
+                super::session_pool::AuthenticationAdmission::Mailbox
+            ) {
+            super::session_pool::AuthenticationPriority::Control
+        } else {
+            priority
+        };
         let mut addr = addr;
         addr.set_ip(crate::transport::net::canonical_peer_ip(addr.ip()));
         #[cfg(test)]
@@ -1825,6 +1835,10 @@ impl Node {
                     let waiting = waiting_for_socket.enter();
                     let permits = if watch {
                         self.sessions.watch_outbound().await?
+                    } else if live {
+                        self.sessions.live_outbound().await?
+                    } else if matches!(admission, super::session_pool::AuthenticationAdmission::Mailbox) {
+                        self.sessions.mail_outbound().await?
                     } else if matches!(admission, super::session_pool::AuthenticationAdmission::Receive) {
                         self.sessions.receive_outbound().await?
                     } else if recipient_delivery {
@@ -1854,6 +1868,10 @@ impl Node {
                                 let _connecting = (!watch).then(|| self.sessions.connecting());
                                 TcpStream::connect(candidate).await?
                             };
+                            let connected = std::time::Instant::now();
+                            if live {
+                                crate::transport::diagnostics::record_message(|m| m.chat_connect.observe(connected.duration_since(started)));
+                            }
                             let _authenticating = (!watch).then(|| self.sessions.authenticating());
                             #[cfg(test)]
                             self.trace_account_client(expected, || "dial_tcp_connect_end".into());
@@ -1876,7 +1894,7 @@ impl Node {
                             let publicly_visible = self.publicly_visible_at(stream.peer_addr()?);
                             #[cfg(test)]
                             self.trace_account_client(expected, || "dial_noise_begin".into());
-                            SecureChannel::connect_with_transitions(
+                            let channel = SecureChannel::connect_with_transitions(
                                 stream,
                                 &self.identity,
                                 Some(expected),
@@ -1884,7 +1902,11 @@ impl Node {
                                 publicly_visible,
                                 transitions,
                             )
-                            .await
+                            .await;
+                            if live && channel.is_ok() {
+                                crate::transport::diagnostics::record_message(|m| m.chat_authentication.observe(connected.elapsed()));
+                            }
+                            channel
                         },
                     )
                     .await

@@ -614,6 +614,15 @@ not delay already qualified receipt relay custody. The receipt recovery tests
 retain exact wrapped-ack storage, no-holder failure, original Awaiting on custody,
 and eventual authenticated receipt recovery after both original peers stop.
 
+Within the two destination workers the delivery store tracks a volatile
+ordered subset of accepted event IDs, bounded by the existing ready map.
+When neither worker owns a first attempt, select a new send ahead of repair.
+Interrupt matching peer repair first, or one of two busy repair workers.
+Restore the interrupted trigger while its exact event remains pending. An
+active first attempt keeps the other worker on ordinary cursor rotation.
+Discard index entries on claim, expiry, cancellation or retirement. Reopening
+a profile does not promote old history to interactive demand.
+
 When a changed endpoint interrupts an active destination, the delivery worker restores
 its claimed send trigger if that exact event is still pending. A roster refresh
 with unchanged endpoints leaves the active attempt in place.
@@ -4030,18 +4039,29 @@ consumed channel to the pool. Production inbound and
 outbound sockets use `TCP_NODELAY` and best-effort TCP keepalive; application
 deadlines remain authoritative for liveness.
 
-Outbound TCP admission queues incoming mailbox drains and encrypted downloads
-that fit one storage batch separately from other dials. Authenticated phone
-submissions have a third FIFO. Direct recipient DM and receipt exchanges
-using RecipientDelivery have a fourth FIFO. Background phone polls, relay
-progress and channel recovery stay in the ordinary queue. Only each head waits on shared socket permits. Capacity deadlines
-include queueing and allow two seconds normally or six seconds for phone
-submission within its existing twelve-second gateway deadline. The turn
-ends on admission, cancellation or timeout, while the socket retains both
-permits for its full lifetime. No queue reserves
-capacity while idle. The throttled timeout total includes separate short
-receive and direct recipient subtotals. These count admission attempts and
-cannot establish message loss.
+The eight ordinary TCP permits include four common permits, two reserved for
+immediate chat sends and authenticated phone submissions, one for mailbox
+receive and one for inbound acceptance. The seven-per-direction ceiling still
+applies. A reservation is unused capacity, never a preconnected socket.
+The listener parks on its inbound permit before accepting. Eligible outbound
+callers try common capacity first and may wait for either source.
+Ordinary traffic cannot borrow a reservation. Incoming identity and purpose
+are unknown before authentication, so the inbound reservation protects
+acceptance under outbound pressure only. Mailbox drains are outbound dials.
+Short attachment pulls share no mailbox reservation. File recovery schedules
+at most two socket-bearing transfers at once per scheduler.
+
+The immediate account attempt covers direct and post-office paths, including
+an accepted attempt claimed by the recovery worker. Initial channel distribution
+inherits the same priority. Independent retries, historical probes, older
+receipts, attachment work and phone polls remain on common capacity. Ordinary,
+short attachment, retained recipient and phone queues serialize their own heads.
+Immediate sends and drains bypass ordinary waiters. The socket and outstanding
+reception owners retain class, directional and total permits until actual
+release. Never recycle a reserved outbound socket into the general idle pool.
+Capacity waits include queueing and allow two seconds normally or six seconds
+for phone submission within its twelve-second gateway deadline. Timeout
+subtotals count attempts across direct and relay paths, never message loss.
 
 The staggered dialer skips speculative launches while a sibling waits for
 physical capacity. It can still race a slow connection or a route-specific

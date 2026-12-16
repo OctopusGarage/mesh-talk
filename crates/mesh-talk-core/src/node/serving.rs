@@ -4038,7 +4038,7 @@ impl Node {
                         self.privacy_sync_dial_with_admission(
                             po.addr,
                             &po.public,
-                            super::session_pool::AuthenticationAdmission::Receive,
+                            super::session_pool::AuthenticationAdmission::Mailbox,
                         )
                         .await
                         .map(|(channel, _)| channel)

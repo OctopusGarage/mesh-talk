@@ -1038,9 +1038,10 @@ impl Node {
         if channel.peer_identity() != &progress.relay {
             return Err(super::session::SessionError::UnexpectedMessage);
         }
-        if let Some(complete) = self
-            .advance_incremental_mailbox(channel, progress, authorize_upload)
-            .await?
+        // Keep the incremental exchange state out of every enclosing
+        // send, receive and recovery future. Cancellation stays caller-owned.
+        if let Some(complete) =
+            Box::pin(self.advance_incremental_mailbox(channel, progress, authorize_upload)).await?
         {
             return Ok(complete);
         }

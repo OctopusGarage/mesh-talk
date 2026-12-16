@@ -17,6 +17,25 @@ use tokio::{
 };
 
 pub(super) const MAX_TCP_CONNECTIONS: usize = 8;
+const CHAT_SEND: usize = 2;
+const MAIL_RECEIVE: usize = 1;
+const INCOMING: usize = 1;
+pub(super) const SHARED_TCP: usize = MAX_TCP_CONNECTIONS - CHAT_SEND - MAIL_RECEIVE - INCOMING;
+
+// Scope only the initiating future. Spawned maintenance and retained retries
+// do not inherit a user's priority. Route selection remains independent.
+tokio::task_local! {
+    static LIVE_CHAT: ();
+}
+
+pub(super) async fn live_chat<T>(work: impl std::future::Future<Output = T>) -> T {
+    LIVE_CHAT.scope((), Box::pin(work)).await
+}
+
+pub(super) fn is_live_chat() -> bool {
+    LIVE_CHAT.try_with(|_| ()).is_ok()
+}
+
 const MAX_CONFERENCE_CONTROLS: usize = 16;
 pub(super) const MAX_WATCH_CONNECTIONS: usize = 4;
 pub(super) const MAX_DIRECTION_CONNECTIONS: usize = MAX_TCP_CONNECTIONS - 1;
@@ -131,6 +150,7 @@ pub(in crate::node) enum AuthenticationAdmission {
     Backpressure,
     /// Bounded small attachment pulls and incoming mailbox drains.
     Receive,
+    Mailbox,
     RouteProgress,
     /// Direct DM and receipt delivery only uses endpoints with current evidence.
     RecipientDelivery,
@@ -178,6 +198,8 @@ impl Drop for ExpiryTask {
 #[derive(Clone, Copy)]
 enum TcpQueue {
     Inbound,
+    Live,
+    Mail,
     Recipient,
     Ordinary,
     PhoneSubmit,
@@ -194,10 +216,10 @@ struct CapacityDiagnostics {
 
 impl CapacityDiagnostics {
     fn timed_out(&mut self, now: Instant, queue: TcpQueue) -> Option<(u64, u64, u64)> {
-        if matches!(queue, TcpQueue::Recipient) {
+        if matches!(queue, TcpQueue::Recipient | TcpQueue::Live) {
             self.recipient_timeouts = self.recipient_timeouts.saturating_add(1);
         }
-        if matches!(queue, TcpQueue::Receive) {
+        if matches!(queue, TcpQueue::Receive | TcpQueue::Mail) {
             self.receive_timeouts = self.receive_timeouts.saturating_add(1);
         }
         self.timeouts = self.timeouts.saturating_add(1);
@@ -373,6 +395,10 @@ pub(in crate::node) struct SessionPool {
     capacity_diagnostics: Mutex<CapacityDiagnostics>,
     historical_authentication_retries: Mutex<HistoricalAuthenticationRetries>,
     slow_authentication_diagnostics: Mutex<SlowAuthenticationDiagnostics>,
+    common: Arc<Semaphore>,
+    send: Arc<Semaphore>,
+    mail: Arc<Semaphore>,
+    incoming: Arc<Semaphore>,
     total: Arc<Semaphore>,
     outbound: Arc<Semaphore>,
     ordinary_turn: tokio::sync::Mutex<()>,
@@ -406,6 +432,10 @@ impl Default for SessionPool {
                 ),
             ),
             slow_authentication_diagnostics: Mutex::new(SlowAuthenticationDiagnostics::default()),
+            common: Arc::new(Semaphore::new(SHARED_TCP)),
+            send: Arc::new(Semaphore::new(CHAT_SEND)),
+            mail: Arc::new(Semaphore::new(MAIL_RECEIVE)),
+            incoming: Arc::new(Semaphore::new(INCOMING)),
             total: Arc::new(Semaphore::new(MAX_TCP_CONNECTIONS)),
             outbound: Arc::new(Semaphore::new(MAX_DIRECTION_CONNECTIONS)),
             ordinary_turn: Default::default(),
@@ -543,9 +573,9 @@ impl SessionPool {
         admission: AuthenticationAdmission,
     ) -> Result<AuthenticationLease, TransportError> {
         let admission_wait = match admission {
-            AuthenticationAdmission::Backpressure | AuthenticationAdmission::Receive => {
-                CAPACITY_WAIT
-            }
+            AuthenticationAdmission::Backpressure
+            | AuthenticationAdmission::Receive
+            | AuthenticationAdmission::Mailbox => CAPACITY_WAIT,
             AuthenticationAdmission::PhoneSubmit
             | AuthenticationAdmission::RouteProgress
             | AuthenticationAdmission::RecipientDelivery => {
@@ -772,10 +802,13 @@ impl SessionPool {
         }
     }
 
-    fn prepare_capacity(&self, direction: &Arc<Semaphore>) {
+    fn prepare_capacity(&self, direction: &Arc<Semaphore>, full: bool) {
         self.prune();
         let inbound = Arc::ptr_eq(direction, &self.inbound);
-        if (!inbound && direction.available_permits() == 0) || self.total.available_permits() == 0 {
+        if full
+            || (!inbound && direction.available_permits() == 0)
+            || self.total.available_permits() == 0
+        {
             // A new socket needs one slot. Keep other authenticated routes warm.
             let mut idle = self.idle.lock().unwrap();
             if let Some((index, _)) = idle
@@ -786,7 +819,10 @@ impl SessionPool {
                 idle.swap_remove(index);
             }
         }
-        if self.total.available_permits() == 0 || (inbound && direction.available_permits() == 0) {
+        if full
+            || self.total.available_permits() == 0
+            || (inbound && direction.available_permits() == 0)
+        {
             self.retire_oldest_inbound_idle();
         }
     }
@@ -824,11 +860,17 @@ impl SessionPool {
         } else {
             CAPACITY_WAIT
         };
-        tokio::time::timeout(wait, async {
-            // Only each FIFO's head joins the physical permit queues. A burst
-            // cannot bury another class, and no class reserves an idle
-            // socket. Drop the turn before dialing, including on cancellation.
+        let result = tokio::time::timeout(wait, async {
+            // Never queue an immediate send behind a retained retry waiting
+            // for common capacity. The class permit lives with the socket.
+            let reserve = match queue {
+                TcpQueue::Live | TcpQueue::PhoneSubmit => Some(&self.send),
+                TcpQueue::Mail => Some(&self.mail),
+                TcpQueue::Inbound => Some(&self.incoming),
+                _ => None,
+            };
             let (direction, _turn) = match queue {
+                TcpQueue::Live | TcpQueue::Mail => (&self.outbound, None),
                 TcpQueue::PhoneSubmit => (&self.outbound, Some(self.phone_turn.lock().await)),
                 TcpQueue::Receive => (&self.outbound, Some(self.receive_turn.lock().await)),
                 TcpQueue::Recipient => (&self.outbound, Some(self.recipient_turn.lock().await)),
@@ -839,6 +881,23 @@ impl SessionPool {
             // An active connection can become idle after the initial capacity
             // check; only its actual owner can release the TCP permits.
             let acquisition = async {
+                let class = if let Some(reserve) = reserve {
+                    // The listener acquires before accept. Park it on inbound
+                    // capacity so an idle listener never costs a common slot.
+                    let (first, second) = if matches!(queue, TcpQueue::Inbound) {
+                        (reserve, &self.common)
+                    } else {
+                        (&self.common, reserve)
+                    };
+                    tokio::select! {
+                        biased;
+                        permit = first.clone().acquire_owned() => permit,
+                        permit = second.clone().acquire_owned() => permit,
+                    }
+                } else {
+                    self.common.clone().acquire_owned().await
+                }
+                .map_err(|_| TransportError::AdmissionDenied)?;
                 let directional = direction
                     .clone()
                     .acquire_owned()
@@ -850,14 +909,16 @@ impl SessionPool {
                     .acquire_owned()
                     .await
                     .map_err(|_| TransportError::AdmissionDenied)?;
-                Ok(vec![directional, shared])
+                Ok(vec![directional, shared, class])
             };
             tokio::pin!(acquisition);
             loop {
                 let changed = self.inbound_idle.changed.notified();
                 tokio::pin!(changed);
                 changed.as_mut().enable();
-                self.prepare_capacity(direction);
+                let full = self.common.available_permits() == 0
+                    && reserve.is_none_or(|r| r.available_permits() == 0);
+                self.prepare_capacity(direction, full);
                 tokio::select! {
                     result = &mut acquisition => return result,
                     _ = changed => {}
@@ -870,13 +931,32 @@ impl SessionPool {
                 self.report_outbound_capacity_timeout(waiting_since, queue);
             }
             DialFailure::Tcp.transport()
-        })?
+        })?;
+        if result.is_ok() {
+            crate::transport::diagnostics::record_message(|m| {
+                let bucket = match queue {
+                    TcpQueue::Live | TcpQueue::PhoneSubmit => &mut m.send_admission,
+                    TcpQueue::Mail => &mut m.mail_admission,
+                    _ => return,
+                };
+                bucket.observe(waiting_since.elapsed());
+            });
+        }
+        result
     }
 
     pub(in crate::node) async fn outbound(
         &self,
     ) -> Result<Vec<OwnedSemaphorePermit>, TransportError> {
         self.acquire(TcpQueue::Ordinary).await
+    }
+
+    pub(super) async fn live_outbound(&self) -> Result<Vec<OwnedSemaphorePermit>, TransportError> {
+        self.acquire(TcpQueue::Live).await
+    }
+
+    pub(super) async fn mail_outbound(&self) -> Result<Vec<OwnedSemaphorePermit>, TransportError> {
+        self.acquire(TcpQueue::Mail).await
     }
 
     pub(in crate::node) async fn recipient_outbound(
@@ -924,6 +1004,14 @@ impl SessionPool {
     ) -> Result<Vec<OwnedSemaphorePermit>, TransportError> {
         self.prune();
         let busy = || DialFailure::Historical.transport();
+        let class = self
+            .common
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| busy())?;
+        if self.common.available_permits() == 0 {
+            return Err(busy());
+        }
         let directional = self
             .outbound
             .clone()
@@ -933,13 +1021,13 @@ impl SessionPool {
         if self.outbound.available_permits() == 0 || self.total.available_permits() == 0 {
             return Err(busy());
         }
-        Ok(vec![directional, shared])
+        Ok(vec![directional, shared, class])
     }
 
     /// Fill the real budgets synchronously in saturation fixtures.
     #[cfg(test)]
     pub(in crate::node) fn try_outbound(&self) -> Option<Vec<OwnedSemaphorePermit>> {
-        self.prepare_capacity(&self.outbound);
+        self.prepare_capacity(&self.outbound, false);
         let directional = self.outbound.clone().try_acquire_owned().ok()?;
         let shared = self.total.clone().try_acquire_owned().ok()?;
         Some(vec![directional, shared])
@@ -1514,7 +1602,12 @@ impl Node {
         }
         // Keep at most one idle channel per exact identity/route. Do not keep
         // the final outbound slot idle while other work is awaiting capacity.
-        if self.sessions.outbound.available_permits() == 0
+        // A reserved connection must never become an ordinary warm lease.
+        if channel.reception_capacity().iter().any(|p| {
+            Arc::ptr_eq(p.semaphore(), &self.sessions.send)
+                || Arc::ptr_eq(p.semaphore(), &self.sessions.mail)
+        }) || self.sessions.common.available_permits() == 0
+            || self.sessions.outbound.available_permits() == 0
             || self.sessions.total.available_permits() == 0
         {
             return;
@@ -1612,7 +1705,7 @@ mod tests {
         assert_eq!(pool.test_capacity_snapshot().0, MAX_TCP_CONNECTIONS);
         let mut ordinary = Vec::new();
         for _ in 0..MAX_DIRECTION_CONNECTIONS {
-            ordinary.push(pool.outbound().await.unwrap());
+            ordinary.push(pool.try_outbound().unwrap());
         }
         let inbound = pool.inbound().await.unwrap();
         assert_eq!(pool.test_capacity_snapshot().0, 0);
@@ -1631,6 +1724,44 @@ mod tests {
         for _ in 0..4 {
             restored.push(pool.watch_outbound().await.unwrap());
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn background_saturation_preserves_send_mail_and_inbound_until_socket_drop() {
+        let pool = SessionPool::default();
+        let incoming = pool.inbound().await.unwrap();
+        let mut held = Vec::new();
+        for _ in 0..SHARED_TCP {
+            held.push(pool.outbound().await.unwrap());
+        }
+        let mut queued = Box::pin(pool.outbound());
+        assert!(futures_util::poll!(&mut queued).is_pending());
+        assert!(pool.speculative_outbound().is_err());
+        let start = tokio::time::Instant::now();
+        let direct = pool.live_outbound().await.unwrap();
+        let relay = pool.phone_outbound().await.unwrap();
+        let mail = pool.mail_outbound().await.unwrap();
+        assert_eq!(start, tokio::time::Instant::now());
+        assert_eq!(pool.total.available_permits(), 0);
+        let mut cancelled = Box::pin(pool.live_outbound());
+        assert!(futures_util::poll!(&mut cancelled).is_pending());
+        drop(cancelled);
+        drop(mail);
+        assert!(futures_util::poll!(&mut queued).is_pending());
+        let mut short_file = Box::pin(pool.receive_outbound());
+        assert!(futures_util::poll!(&mut short_file).is_pending());
+        drop(short_file);
+        let mail = pool.mail_outbound().await.unwrap();
+        drop((direct, relay, mail, incoming));
+        assert!(futures_util::poll!(&mut queued).is_pending());
+        drop(held.pop());
+        drop(queued.await.unwrap());
+        drop(held);
+        assert_eq!(pool.common.available_permits(), SHARED_TCP);
+        assert_eq!(pool.send.available_permits(), CHAT_SEND);
+        assert_eq!(pool.mail.available_permits(), MAIL_RECEIVE);
+        assert_eq!(pool.incoming.available_permits(), INCOMING);
+        assert_eq!(pool.total.available_permits(), MAX_TCP_CONNECTIONS);
     }
 
     #[tokio::test(start_paused = true)]
@@ -2258,7 +2389,7 @@ mod tests {
         let pool = SessionPool::default();
         let mut active = Vec::new();
         for _ in 0..MAX_DIRECTION_CONNECTIONS {
-            active.push(pool.outbound().await.unwrap());
+            active.push(pool.try_outbound().unwrap());
         }
         let mut cancelled = Box::pin(pool.receive_outbound());
         let mut waiting = Box::pin(pool.receive_outbound());
