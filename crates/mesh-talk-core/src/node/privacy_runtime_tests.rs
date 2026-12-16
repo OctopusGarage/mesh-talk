@@ -4538,21 +4538,22 @@ async fn alternate_route_reclaims_idle_sessions_before_waiting_on_stale_route() 
         .unwrap()
         .update_routed(&proof, address.ip(), &alice.user_id());
     let expected = bob.identity.public();
-    let mut inbound = Vec::new();
-    // One common slot remains for the stale dial. The alternate must
-    // reclaim an idle channel without borrowing a chat reservation.
-    for _ in 1..crate::node::session_pool::SHARED_TCP {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let (outbound, accepted) = tokio::join!(
-            alice.privacy_dial(listener.local_addr().unwrap(), &expected),
-            async {
-                let (stream, _) = listener.accept().await.unwrap();
-                bob.privacy_accept(stream).await.unwrap()
-            },
-        );
-        alice.recycle_sync_channel(outbound.unwrap());
-        inbound.push(accepted);
+    // Fill the shared pool independently of per-peer socket limits.
+    // Only one reclaimable channel and one free slot for the stale dial.
+    let mut busy = Vec::new();
+    for _ in 2..crate::node::session_pool::SHARED_TCP {
+        busy.push(alice.sessions.outbound().await.unwrap());
     }
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (outbound, _inbound) = tokio::join!(
+        alice.privacy_dial(listener.local_addr().unwrap(), &expected),
+        async {
+            let (stream, _) = listener.accept().await.unwrap();
+            bob.privacy_accept(stream).await.unwrap()
+        },
+    );
+    alice.recycle_sync_channel(outbound.unwrap());
+    assert_eq!(alice.sessions.test_capacity_snapshot().3, Some(1));
     let old = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let dial = alice.privacy_dial(old.local_addr().unwrap(), &expected);
     let server = async {
@@ -4572,6 +4573,7 @@ async fn alternate_route_reclaims_idle_sessions_before_waiting_on_stale_route() 
         "idle pooled connections must yield capacity to a reachable alternate route"
     );
     assert_eq!(result.unwrap().unwrap().peer_identity(), &expected);
+    assert_eq!(alice.sessions.test_capacity_snapshot().3, Some(0));
 }
 
 #[tokio::test]

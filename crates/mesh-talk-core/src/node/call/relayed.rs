@@ -911,12 +911,17 @@ mod tests {
                 let (stream, _) = listener.accept().await.unwrap();
                 // Before answering Noise the offer still owns the last
                 // common slot. Both chat paths and mailbox must fit now.
+                let mut ordinary = Box::pin(node.sessions.outbound());
+                assert!(futures_util::poll!(&mut ordinary).is_pending());
+                drop(ordinary);
+                let reserved = node.sessions.test_capacity_snapshot().0;
                 let direct = node.sessions.live_outbound().await.unwrap();
                 let relay = node.sessions.live_outbound().await.unwrap();
                 let mailbox = node.sessions.mail_outbound().await.unwrap();
                 let inbound = node.sessions.inbound().await.unwrap();
-                assert_eq!(node.sessions.test_capacity_snapshot().0, 0);
+                assert_eq!(node.sessions.test_capacity_snapshot().0 + 4, reserved);
                 drop((direct, relay, mailbox, inbound));
+                assert_eq!(node.sessions.test_capacity_snapshot().0, reserved);
                 let mut channel = crate::transport::SecureChannel::accept_with_presence(
                     stream,
                     &peer,
