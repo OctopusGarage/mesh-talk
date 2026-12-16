@@ -806,7 +806,7 @@ detection flags, all eight smoke controls and the complete runnable union.
 Check compilation plus the longest serial partition before accepting a speedup.
 A different profile must fail identity validation before consumer execution.
 
-ASan's archive producer admits two Cargo compiler jobs, including LLVM jobserver
+ASan's archive producer admits one Cargo compiler job, including LLVM jobserver
 work, on the hosted Linux runner. Apply this bound only at the compile step after
 cache restoration to retain the compatible dependency cohort. The CLI rejects an
 unbounded producer; consumer execution remains serial and every instrumentation
