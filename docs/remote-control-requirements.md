@@ -277,7 +277,19 @@ queue budget immediately before forwarding input to native code.
 The host checks order, limits incoming JSON to 512 characters, serializes
 at most 16 pending events and rejects local IPC delayed over 800 ms.
 The sender stops above 8 KiB of buffered data. Native visits expire after
-four seconds of silence or ten minutes, whichever comes first. On normal release,
+four seconds of silence or ten minutes, whichever comes first.
+
+Native input inherits the eight-hour deadline from display registration.
+Completing a local approval prompt never starts a new window. At approval,
+on every packet and at watchdog wake, compare the applicable wall and
+monotonic elapsed times. Use the earlier cutoff and reject clock rollback
+past the corresponding start. A heartbeat can refresh only the silence
+limit. When the next expected event arrives late or its display becomes
+unavailable, release any owned drag and retire the visit, even if the
+WebView has yet to process a disconnect. An obsolete session or sequence
+cannot release a replacement visit. These checks add no timer or idle work.
+
+On normal release,
 use the final pointer coordinates even if the controller skipped a move.
 Before sending a primary press, the controller must confirm that the
 viewer captured the pointer. Refusal ends the visit without sending the

@@ -43,7 +43,41 @@ const SESSION: Duration = Duration::from_secs(600);
 const SILENCE: Duration = Duration::from_secs(4);
 static GRANT: Mutex<Option<Grant>> = Mutex::new(None);
 
+// A suspended machine may advance only the wall clock. Neither clock
+// moving backwards may give a capture or an in-flight visit more time.
+#[derive(Clone, Copy)]
+struct TimeSample {
+    steady: Instant,
+    wall: SystemTime,
+}
+
+impl TimeSample {
+    fn now() -> Self {
+        Self {
+            steady: Instant::now(),
+            wall: SystemTime::now(),
+        }
+    }
+
+    fn fresh_packet(self, at: u64) -> bool {
+        self.wall
+            .duration_since(UNIX_EPOCH)
+            .is_ok_and(|wall| wall.as_millis().abs_diff(u128::from(at)) <= 800)
+    }
+
+    fn remaining(self, now: Self, limit: Duration) -> Duration {
+        match (
+            now.steady.checked_duration_since(self.steady),
+            now.wall.duration_since(self.wall),
+        ) {
+            (Some(steady), Ok(wall)) => limit.saturating_sub(steady.max(wall)),
+            _ => Duration::ZERO,
+        }
+    }
+}
+
 struct Capture {
+    started: TimeSample,
     #[cfg(windows)]
     observer: usize,
     generation: u32,
@@ -106,6 +140,7 @@ pub(crate) async fn watch_linked_display(
     let mut switched = app.session().subscribe_changes();
     RuntimeAdmission::capture(&app, &state, &owner)?;
     let generation = rand::random::<u32>().max(1);
+    let started = TimeSample::now();
     let (retired, cancelled) = tokio::sync::oneshot::channel();
     {
         let mut slot = CAPTURE.lock().map_err(|_| denied())?;
@@ -113,6 +148,7 @@ pub(crate) async fn watch_linked_display(
             return Err(denied());
         }
         *slot = Some(Capture {
+            started,
             #[cfg(windows)]
             observer: 0,
             generation,
@@ -131,7 +167,7 @@ pub(crate) async fn watch_linked_display(
         tokio::select! {
             _=locked.changed()=>{},
             _=switched.changed()=>{},
-            _=tokio::time::sleep(WINDOW)=>{},
+            _=tokio::time::sleep(started.remaining(TimeSample::now(), WINDOW))=>{},
             _=cancelled=>return,
         }
         retire_capture(generation, true);
@@ -191,15 +227,15 @@ struct Grant {
     revision: u64,
     admission: RuntimeAdmission,
     display: u64,
-    expires: Instant,
+    started: TimeSample,
     seen: Vec<String>,
     active: Option<Visit>,
 }
 struct Visit {
     id: String,
     next: u64,
-    expires: Instant,
-    last: Instant,
+    started: TimeSample,
+    last: TimeSample,
     dragging: bool,
     _retired: tokio::sync::oneshot::Sender<()>,
 }
@@ -293,15 +329,15 @@ fn apply_to_visit(
     active: &mut Option<Visit>,
     session: &str,
     seq: u64,
-    now: Instant,
+    now: TimeSample,
     input: Input,
-    display: u64,
+    display: Option<u64>,
 ) -> Result<(), CommandError> {
     let v = active
         .as_mut()
-        .filter(|v| v.valid(session, seq, now))
+        .filter(|v| v.id == session && v.next == seq)
         .ok_or_else(denied)?;
-    if !v.apply(input, display) {
+    if v.remaining(now).is_zero() || !display.is_some_and(|screen| v.apply(input, screen)) {
         // A partial native post may leave the primary button held.
         *active = None;
         return Err(denied());
@@ -312,11 +348,10 @@ fn apply_to_visit(
 }
 
 impl Visit {
-    fn valid(&self, id: &str, seq: u64, now: Instant) -> bool {
-        self.id == id
-            && self.next == seq
-            && now < self.expires
-            && now.duration_since(self.last) < SILENCE
+    fn remaining(&self, now: TimeSample) -> Duration {
+        self.started
+            .remaining(now, SESSION)
+            .min(self.last.remaining(now, SILENCE))
     }
     fn apply(&mut self, input: Input, display: u64) -> bool {
         match input {
@@ -420,11 +455,13 @@ pub(crate) async fn authorize_linked_input(
             }
             proof.commit_at_revision(revision, || {
                 let active = CAPTURE.lock().map_err(|_| denied())?;
-                if active.as_ref().map(|c| c.generation) != Some(capture) {
-                    return Err(denied());
-                }
+                let started = active
+                    .as_ref()
+                    .filter(|c| c.generation == capture)
+                    .ok_or_else(denied)?
+                    .started;
                 let mut slot = GRANT.lock().map_err(|_| denied())?;
-                if slot.is_some() {
+                if slot.is_some() || started.remaining(TimeSample::now(), WINDOW).is_zero() {
                     return Err(denied());
                 }
                 *slot = Some(Grant {
@@ -435,7 +472,7 @@ pub(crate) async fn authorize_linked_input(
                     revision,
                     admission: admission.clone(),
                     display: screen,
-                    expires: Instant::now() + WINDOW,
+                    started,
                     seen: Vec::new(),
                     active: None,
                 });
@@ -506,22 +543,23 @@ pub(crate) async fn linked_input(
             {
                 return Err(denied());
             }
-            let screen = display()?;
+            let screen = display().ok();
             app.app_lock().with_unchanged_revision(revision, || {
                 let mut slot = GRANT.lock().map_err(|_| denied())?;
                 let g = slot
                     .as_mut()
                     .filter(|g| g.token == token)
                     .ok_or_else(denied)?;
-                let now = Instant::now();
-                let wall = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .map_err(|_| denied())?
-                    .as_millis();
-                if now >= g.expires || screen != g.display || wall.abs_diff(u128::from(at)) > 800 {
+                let now = TimeSample::now();
+                if g.started.remaining(now, WINDOW).is_zero() {
+                    *slot = None;
                     return Err(denied());
                 }
+                // Check visit identity and order before retiring a held drag.
+                // A delayed packet from an older visit must leave its successor alone.
+                let screen = screen.filter(|&display| display == g.display && now.fresh_packet(at));
                 if let Input::Begin { width, height } = input {
+                    let screen = screen.ok_or_else(denied)?;
                     if seq != 0
                         || session.len() != 36
                         || g.active.is_some()
@@ -533,12 +571,12 @@ pub(crate) async fn linked_input(
                     }
                     g.seen.push(session.clone());
                     let (retired, cancelled) = tokio::sync::oneshot::channel();
-                    watchdog = Some(cancelled);
+                    watchdog = Some((cancelled, now, g.started));
                     g.active = Some(Visit {
                         _retired: retired,
                         id: session.clone(),
                         next: 1,
-                        expires: now + SESSION,
+                        started: now,
                         last: now,
                         dragging: false,
                     });
@@ -548,9 +586,12 @@ pub(crate) async fn linked_input(
             })
         })
         .await?;
-    if let Some(mut cancelled) = watchdog {
+    if let Some((mut cancelled, started, capture_started)) = watchdog {
         tauri::async_runtime::spawn(async move {
-            let mut delay = SILENCE;
+            let now = TimeSample::now();
+            let mut delay = started
+                .remaining(now, SILENCE)
+                .min(capture_started.remaining(now, WINDOW));
             loop {
                 tokio::select! {
                     _=&mut cancelled=>return,
@@ -563,11 +604,13 @@ pub(crate) async fn linked_input(
                 let Some(v) = g.active.as_ref().filter(|v| v.id == session) else {
                     return;
                 };
-                let now = Instant::now();
-                delay = (v.last + SILENCE)
-                    .min(v.expires)
-                    .min(g.expires)
-                    .saturating_duration_since(now);
+                let now = TimeSample::now();
+                let grant_left = g.started.remaining(now, WINDOW);
+                if grant_left.is_zero() {
+                    *slot = None;
+                    return;
+                }
+                delay = v.remaining(now).min(grant_left);
                 if delay.is_zero() {
                     g.active = None;
                     return;
@@ -583,29 +626,126 @@ mod tests {
     use super::*;
     #[test]
     fn rejects_other_visits_duplicate_input_and_silence() {
-        let now = Instant::now();
+        let now = TimeSample::now();
         let visit = Visit {
             _retired: tokio::sync::oneshot::channel().0,
             id: "a".into(),
             next: 4,
-            expires: now + SESSION,
+            started: now,
             last: now,
             dragging: false,
         };
-        assert!(visit.valid("a", 4, now));
-        assert!(!visit.valid("b", 4, now));
-        assert!(!visit.valid("a", 3, now));
-        assert!(!visit.valid("a", 5, now));
-        assert!(!visit.valid("a", 4, now + SILENCE));
+        let mut active = Some(visit);
+        for (id, seq) in [("b", 4), ("a", 3), ("a", 5)] {
+            assert!(apply_to_visit(&mut active, id, seq, now, Input::Pulse, Some(1)).is_err());
+        }
+        assert!(apply_to_visit(&mut active, "a", 4, now, Input::Pulse, Some(1)).is_ok());
+        let late = TimeSample {
+            steady: now.steady + SILENCE,
+            ..now
+        };
+        assert!(apply_to_visit(&mut active, "a", 5, late, Input::Pulse, Some(1)).is_err());
+        assert!(active.is_none());
     }
     #[test]
+    fn capture_deadline_uses_the_earlier_clock_and_rejects_rollback() {
+        let start = TimeSample::now();
+        let tick = Duration::from_millis(1);
+        for (steady, wall, left) in [
+            (WINDOW - tick, Duration::ZERO, tick),
+            (Duration::ZERO, WINDOW - tick, tick),
+            (WINDOW, Duration::ZERO, Duration::ZERO),
+            (Duration::ZERO, WINDOW, Duration::ZERO),
+        ] {
+            let now = TimeSample {
+                steady: start.steady + steady,
+                wall: start.wall + wall,
+            };
+            assert_eq!(start.remaining(now, WINDOW), left);
+        }
+        for future in [
+            TimeSample {
+                steady: start.steady + tick,
+                ..start
+            },
+            TimeSample {
+                wall: start.wall + tick,
+                ..start
+            },
+        ] {
+            assert!(future.remaining(start, WINDOW).is_zero());
+        }
+    }
+
+    #[test]
+    fn packet_age_is_checked_in_both_directions() {
+        let now = TimeSample {
+            steady: Instant::now(),
+            wall: UNIX_EPOCH + Duration::from_secs(2),
+        };
+        assert!(now.fresh_packet(1200));
+        assert!(now.fresh_packet(2800));
+        assert!(!now.fresh_packet(1199));
+        assert!(!now.fresh_packet(2801));
+        assert!(!now.fresh_packet(u64::MAX));
+    }
+
+    #[test]
+    fn delayed_input_cannot_resume_or_hold_a_drag_after_interruption() {
+        let start = TimeSample::now();
+        let display = (1920 << 16) | 1080;
+        let resumed = TimeSample {
+            wall: start.wall + SILENCE,
+            ..start
+        };
+        let expired = TimeSample {
+            wall: start.wall + SESSION,
+            ..start
+        };
+        // A recent heartbeat cannot extend the absolute visit limit.
+        for (last, now, screen) in [
+            (start, resumed, Some(display)),
+            (expired, expired, Some(display)),
+            (start, start, None),
+        ] {
+            let (retired, mut cancelled) = tokio::sync::oneshot::channel();
+            let mut active = Some(Visit {
+                id: "new".into(),
+                next: 1,
+                started: start,
+                last,
+                dragging: true,
+                _retired: retired,
+            });
+            assert!(apply_to_visit(&mut active, "old", 1, now, Input::Pulse, screen).is_err());
+            assert!(active.is_some());
+            let release = Input::Point {
+                action: Action::Up,
+                x: 0.75,
+                y: 0.25,
+                delta: 0,
+            };
+            assert!(apply_to_visit(&mut active, "new", 1, now, release, screen).is_err());
+            assert!(active.is_none());
+            assert!(matches!(
+                cancelled.try_recv(),
+                Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+            ));
+            assert!(
+                apply_to_visit(&mut active, "new", 1, start, Input::Pulse, Some(display)).is_err()
+            );
+            POINTER.with_borrow_mut(|events| assert_eq!(std::mem::take(events), [-1]));
+        }
+    }
+
+    #[test]
     fn normal_and_interrupted_drags_release_once() {
-        let now = Instant::now();
+        let now = TimeSample::now();
         let visit = || Visit {
             id: "test".into(),
             next: 1,
             last: now,
-            expires: now + SESSION,
+            started: now,
             dragging: false,
             _retired: tokio::sync::oneshot::channel().0,
         };
@@ -629,8 +769,16 @@ mod tests {
         assert!(!v.apply(pointer(Action::Down, 0.5), display));
         assert!(v.apply(pointer(Action::Move, 0.25), display));
         let mut active = Some(v);
-        let mut apply =
-            |id, x| apply_to_visit(&mut active, id, 1, now, pointer(Action::Up, x), display);
+        let mut apply = |id, x| {
+            apply_to_visit(
+                &mut active,
+                id,
+                1,
+                now,
+                pointer(Action::Up, x),
+                Some(display),
+            )
+        };
         assert!(apply("other", 0.3).is_err());
         POINTER.with_borrow(|events| assert_eq!(events.as_slice(), [1, 2]));
         assert!(apply("test", f64::NAN).is_err());
