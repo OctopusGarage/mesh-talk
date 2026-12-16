@@ -3339,6 +3339,14 @@ assert the intended failure reason or the published output so an earlier consent
 error cannot satisfy the test. The [indexed file export fixtures](../crates/mesh-talk-core/src/node/files.rs)
 exercise both the pending-consent rejection and the accepted export path.
 
+Conversely, consent and a successful video HEAD request establish no byte
+availability. For the [registered window reader](../src-tauri/src/owner_commands.rs),
+subscribe to file changes before checking local readiness and bound the wait.
+Keep the first GET and tail range assertions strict. Pair this with
+[`progressive_reads_are_ephemeral_bound_and_revocable`](../crates/mesh-talk-core/src/node/serving/progressive.rs)
+to prove authenticated remote reads before download, zero receipt progress
+and rejection after revocation.
+
 Raw storage injection in concurrency fixtures must publish through the normal
 owner notification before requiring a peer's unrelated scope to settle. Preserve
 the protected in-flight page, exact inventory assertions and original latency

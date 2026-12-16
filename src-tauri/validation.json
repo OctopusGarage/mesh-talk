@@ -1920,6 +1920,7 @@
       "id": "desktop-inline-media-preview",
       "paths": [
         "src-tauri/src/chat_commands/playback.rs",
+        "src-tauri/src/owner_commands.rs",
         "src-tauri/tauri.conf.json",
         "src-tauri/src/chat_commands/files.rs",
         "src-tauri/src/lib.rs",
@@ -1927,6 +1928,12 @@
         "src-tauri/src/sensitive_clipboard.rs"
       ],
       "rust": [
+        {
+          "package": "mesh-talk-core",
+          "filters": [
+            "node::serving::progressive::tests::progressive_reads_are_ephemeral_bound_and_revocable"
+          ]
+        },
         {
           "package": "mesh-talk",
           "filters": [
@@ -1955,6 +1962,10 @@
         "summary": "Expose bounded media previews and pre-send local image geometry under current runtime authority and bounded worker admission.",
         "guide": "docs/module-boundaries.md#inline-media-presentation",
         "invariants": [
+          {
+            "name": "Verify exact window-bound video ranges after local receipt. Independently verify authenticated partial reads before completion, without advancing receipt or retaining access after revocation.",
+            "reference": "docs/attachment-transfer.md#preview-an-incomplete-attachment"
+          },
           {
             "name": "Vision returns clipped top-left image regions only for layout requests. Plain sticker recognition shares worker admission, input limits and authorization checks.",
             "reference": "docs/module-boundaries.md#inline-media-presentation"

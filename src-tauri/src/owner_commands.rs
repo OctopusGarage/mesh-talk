@@ -3199,6 +3199,20 @@ mod tests {
         assert!(head.body().is_empty());
         assert_eq!(head.headers()["content-length"], "65536");
         assert_eq!(head.headers()["content-type"], "video/mp4");
+        // Consent starts the receiver's background download. HEAD checks
+        // authority and metadata only. Make this window/range test independent
+        // of a competing network pull. The core progressive test separately
+        // requires remote range reads with zero retained chunks.
+        tauri::async_runtime::block_on(async {
+            let mut changes = target.subscribe_file_changes();
+            tokio::time::timeout(std::time::Duration::from_secs(20), async {
+                while !target.file_ready_to_save(file).unwrap() {
+                    changes.changed().await.unwrap();
+                }
+            })
+            .await
+            .expect("accepted video bytes were not received");
+        });
         let read = request("main", "GET", "bytes=11-33").unwrap();
         assert_eq!(read.status(), 206);
         assert_eq!(read.headers()["content-range"], "bytes 11-33/65536");
