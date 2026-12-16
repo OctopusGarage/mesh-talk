@@ -413,6 +413,13 @@ the source port separation with
 `fallback_sweep_leaves_linux_routed_sender_independent` and exercise a routed
 query during a sweep on a sparse LAN. Retain per-packet visibility checks.
 
+Freeze coverage for a watched pass. A shared retry cursor can move during an
+await and cannot prove that a captured set was visited. Test a partial last
+batch with a competing cursor writer in
+`watched_drain_freezes_start_and_never_wraps_a_partial_batch_twice`.
+Separate an idle deadline from a fairness cap when validated work can span
+multiple exchanges. Exercise both with `drain_budget_tests`.
+
 An empty discovery snapshot admits no blocking cache task. A relay drain with
 no relay candidates must return before consulting historical peer proofs. A
 retirement fixture that holds the cache writer must seed a signed peer so it

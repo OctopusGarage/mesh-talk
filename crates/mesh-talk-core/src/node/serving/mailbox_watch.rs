@@ -149,9 +149,9 @@ impl Node {
         });
         // Observe BEFORE draining. Every captured peer gets a bounded turn before
         // quiet admission; a shared rotating cursor alone is not full coverage.
-        for _ in 0..peers.len().div_ceil(8) {
+        for batch in self.drain_batches(&po.public.user_id(), peers.len()) {
             if !self
-                .drain_one_post_office_with_channel(po, &peers, legacy_channel.take())
+                .drain_one_post_office_with_channel(po, &peers, batch, legacy_channel.take(), true)
                 .await
             {
                 self.observe_mailbox_work(work::RECEIVE_DRAIN_FAILED, None);
@@ -423,6 +423,41 @@ mod tests {
         discovery::Announce,
         identity::{account::Account, device::DeviceIdentity},
     };
+
+    #[test]
+    fn watched_drain_freezes_start_and_never_wraps_a_partial_batch_twice() {
+        let root = tempfile::tempdir().unwrap();
+        let peer = Announce::new_with_account(
+            &DeviceIdentity::generate(),
+            &Account::generate(),
+            "Peer",
+            9,
+        );
+        let (node, _, _) = super::super::super::test_support::node_with_files(
+            root.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &peer,
+        );
+        for n in [0, 1, 7, 8, 9, 15, 16, 17, 257] {
+            node.relay_drain_cursor
+                .lock()
+                .unwrap()
+                .insert("relay".into(), 7);
+            let mut batches = node.drain_batches("relay", n);
+            let mut turns = Vec::new();
+            for batch in &mut batches {
+                assert!((1..=8).contains(&batch.len()));
+                turns.extend(batch.map(|i| i % n));
+                // Simulate a concurrent foreground drain changing the next pass.
+                node.relay_drain_cursor
+                    .lock()
+                    .unwrap()
+                    .insert("relay".into(), 2);
+            }
+            assert_eq!(turns, (0..n).map(|i| (7 + i) % n).collect::<Vec<_>>());
+        }
+    }
 
     #[test]
     fn failed_relay_retains_its_deadline_while_modern_watches_park() {

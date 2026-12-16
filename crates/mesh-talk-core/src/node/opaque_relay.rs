@@ -213,6 +213,65 @@ enum MailboxIntent {
     FileDispatch,
 }
 
+#[derive(Clone, Copy)]
+enum RoundObservation<'a> {
+    None,
+    Publication,
+    Drain(&'a DrainBudget),
+}
+
+/// One authenticated peer turn, including dial and both mailbox generations.
+/// Only the owning future can report progress. No timer or task survives it.
+pub(super) struct DrainBudget {
+    idle: Mutex<tokio::time::Instant>,
+    hard: tokio::time::Instant,
+}
+
+impl DrainBudget {
+    pub(super) fn new() -> Self {
+        let now = tokio::time::Instant::now();
+        Self {
+            idle: Mutex::new(now + super::delivery_runtime::RELAY_EXCHANGE_TIMEOUT),
+            hard: now + std::time::Duration::from_secs(15),
+        }
+    }
+
+    fn admitted(&self) {
+        let now = tokio::time::Instant::now();
+        let mut idle = self.idle.lock().expect("drain deadline");
+        if now < *idle && now < self.hard {
+            *idle = now + super::delivery_runtime::RELAY_EXCHANGE_TIMEOUT;
+        }
+    }
+
+    pub(super) async fn run<F: std::future::Future>(
+        &self,
+        attempt: F,
+    ) -> Result<F::Output, DrainExpiry> {
+        tokio::pin!(attempt);
+        loop {
+            let deadline = *self.idle.lock().expect("drain deadline");
+            if deadline <= tokio::time::Instant::now() && deadline <= self.hard {
+                return Err(DrainExpiry::Stalled);
+            }
+            if self.hard <= tokio::time::Instant::now() {
+                return Err(DrainExpiry::Yield);
+            }
+            // Recheck the latest progress only when the previous deadline fires.
+            if let Ok(result) = tokio::time::timeout_at(deadline.min(self.hard), &mut attempt).await
+            {
+                return Ok(result);
+            }
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum DrainExpiry {
+    Stalled,
+    Yield,
+}
+
 /// Transport progress is separate from retained event custody. Semantic
 /// completion survives restart only after its owning durable fact is proved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -246,6 +305,7 @@ pub(in crate::node) struct OpaqueMailboxProgress {
     assembled: std::collections::VecDeque<(EventId, Event)>,
     wrapper_ids: HashMap<EventId, EventId>,
     wrappers: Mutex<WrapperCache>,
+    admitted_incoming: bool,
     incremental: incremental::Mode,
     uninvited_channels: super::privacy_sync::UninvitedChannelStaging,
 }
@@ -285,6 +345,7 @@ impl OpaqueMailboxProgress {
             assembled: Default::default(),
             wrapper_ids: HashMap::new(),
             wrappers: Mutex::new(WrapperCache::default()),
+            admitted_incoming: false,
             incremental: incremental::Mode::default(),
             uninvited_channels: super::privacy_sync::UninvitedChannelStaging::new(relay),
         }
@@ -484,6 +545,24 @@ impl Node {
         Ok(())
     }
 
+    pub(super) async fn drain_opaque_relay<IO: AsyncRead + AsyncWrite + Unpin + Send>(
+        &self,
+        channel: &mut crate::transport::SecureChannel<IO>,
+        recipient: &PublicIdentity,
+        budget: &DrainBudget,
+    ) -> Result<(), super::session::SessionError> {
+        self.opaque_relay_round_with_intent_observing(
+            channel,
+            recipient,
+            None,
+            None,
+            MailboxIntent::Duplex,
+            RoundObservation::Drain(budget),
+        )
+        .await
+        .map(|_| ())
+    }
+
     /// Reconcile one pairwise mailbox, uploading only events authorized for
     /// `recipient`. Every event returned by the relay is decrypted and passed
     /// through the ordinary local admission gate before it is surfaced.
@@ -543,7 +622,7 @@ impl Node {
                 Some(conversation),
                 confirm,
                 MailboxIntent::HistoryPublication,
-                false,
+                RoundObservation::None,
             )
             .await?;
         let mut held = publication.confirmed;
@@ -631,7 +710,7 @@ impl Node {
                 Some(conversation),
                 None,
                 MailboxIntent::HistoryPublication,
-                true,
+                RoundObservation::Publication,
             )
             .await?;
         let observation = if !result.selected.is_empty() {
@@ -662,7 +741,7 @@ impl Node {
                 conversation,
                 confirm,
                 intent,
-                false,
+                RoundObservation::None,
             )
             .await?
             .selected)
@@ -675,7 +754,7 @@ impl Node {
         conversation: Option<ConversationId>,
         confirm: Option<EventId>,
         intent: MailboxIntent,
-        observe: bool,
+        observe: RoundObservation<'_>,
     ) -> Result<PublicationRound, super::session::SessionError>
     where
         IO: AsyncRead + AsyncWrite + Unpin + Send,
@@ -772,7 +851,7 @@ impl Node {
                 mailbox,
                 confirm,
                 intent,
-                false,
+                RoundObservation::None,
             )
             .await?
             .selected)
@@ -786,7 +865,7 @@ impl Node {
         mailbox: RelayMailbox,
         confirm: Option<EventId>,
         intent: MailboxIntent,
-        observe: bool,
+        observe: RoundObservation<'_>,
     ) -> Result<PublicationRound, super::session::SessionError>
     where
         IO: AsyncRead + AsyncWrite + Unpin + Send,
@@ -814,7 +893,17 @@ impl Node {
                 None,
             ),
         };
-        while !self.advance_opaque_mailbox(channel, &mut progress).await? {}
+        loop {
+            let done = self.advance_opaque_mailbox(channel, &mut progress).await?;
+            if let RoundObservation::Drain(budget) = observe
+                && std::mem::take(&mut progress.admitted_incoming)
+            {
+                budget.admitted();
+            }
+            if done {
+                break;
+            }
+        }
         let mut confirmed = false;
         let mut legacy_confirmation_targets = Vec::new();
         if let Some(inner) = confirm {
@@ -890,7 +979,7 @@ impl Node {
                 }
             }
         }
-        let local = if observe
+        let local = if matches!(observe, RoundObservation::Publication)
             && confirm.is_none()
             && channel.io_admitted()
             && channel.peer_identity() == &progress.relay
@@ -1506,6 +1595,54 @@ impl Node {
             .expect("projection lock not poisoned")
             .swap_uninvited_channel_staging(&mut progress.uninvited_channels)?;
         result
+    }
+}
+
+#[cfg(test)]
+mod drain_budget_tests {
+    use super::{DrainBudget, DrainExpiry};
+    use std::time::Duration;
+    use tokio::time::{Instant, sleep};
+
+    #[tokio::test(start_paused = true)]
+    async fn admitted_work_extends_one_attempt_but_never_restarts_it() {
+        let budget = DrainBudget::new();
+        let mut starts = 0;
+        let result = budget
+            .run(async {
+                starts += 1;
+                for _ in 0..3 {
+                    sleep(Duration::from_secs(4)).await;
+                    budget.admitted();
+                }
+                42
+            })
+            .await;
+        assert_eq!(result, Ok(42));
+        assert_eq!(starts, 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stalled_peer_and_busy_local_turn_expire_separately() {
+        for (steps, seconds, cause) in [
+            (0, 5, DrainExpiry::Stalled),
+            (1, 9, DrainExpiry::Stalled),
+            (4, 15, DrainExpiry::Yield),
+        ] {
+            let started = Instant::now();
+            let budget = DrainBudget::new();
+            let result = budget
+                .run(async {
+                    for _ in 0..steps {
+                        sleep(Duration::from_secs(4)).await;
+                        budget.admitted();
+                    }
+                    std::future::pending::<()>().await
+                })
+                .await;
+            assert_eq!(result, Err(cause));
+            assert_eq!(started.elapsed(), Duration::from_secs(seconds));
+        }
     }
 }
 

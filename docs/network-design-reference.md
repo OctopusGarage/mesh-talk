@@ -3289,6 +3289,18 @@ selection after its proof is persisted and policy rechecked. The existing receiv
 owner coalesces these notifications and rebuilds the scope set. Renewing a live
 lease or changing only the gateway port adds no receive work.
 
+Each pass captures its starting offset once and visits at most eight scopes per
+connection batch. The last batch stops at the captured count. Record the next
+turn before awaiting each scope so cancellation leaves a fair restart point.
+An incomplete pass never admits a quiet watch.
+
+Background duplex receive has five seconds to make progress, including dial.
+Only a successfully processed, non-deferred incoming page entry renews that
+deadline. Negotiation, retries and empty pages do not. Both mailbox forms
+share a fifteen-second turn cap. Expiry during progress drops the stream
+without penalizing relay health. Five seconds of inactivity still counts as a
+stall. Foreground pulls and sibling-only history retain their five-second limit.
+
 Notification sockets have a separate four-socket outgoing budget per participant,
 including raced routes, alongside the existing eight ordinary TCP slots. Relays
 admit at most 64 watch connections inside their existing 256-connection cap.

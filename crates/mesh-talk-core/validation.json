@@ -4282,6 +4282,7 @@
             "profile_republish_actual_relay_scope_preserves_heartbeats_and_admits_recovery",
             "healthy_relay_receive_",
             "receive_worker_",
+            "node::opaque_relay::drain_budget_tests::",
             "modern_relay_receive_",
             "source_notifications_exclude_reads_rollbacks_and_derived_work",
             "parked_mailbox_watches_preserve_normal_capacity_and_release_on_drop",

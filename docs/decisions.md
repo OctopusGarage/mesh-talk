@@ -3,6 +3,13 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Bound background mailbox turns by progress and elapsed time
+
+The receive owner captures one traversal order per pass. Shared cursors serve
+future attempts. A live transfer can yield its turn without reporting a relay
+failure or admitting a quiet watch. See the [network contract](network-design-reference.md)
+for progress evidence and limits.
+
 ## Keep reclaimed media out of incremental mailbox replay
 
 A saved media copy and its verified original-author completion can end local

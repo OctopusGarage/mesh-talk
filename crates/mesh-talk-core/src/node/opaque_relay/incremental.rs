@@ -2413,6 +2413,7 @@ impl Node {
             self.advance_retained_mailbox_prefix(p)?;
             if let Some(id) = state(p).incoming.front().copied() {
                 self.incremental_receive_one(channel, p, id, false).await?;
+                p.admitted_incoming = !p.deferred_events.contains(&id);
                 state_mut(p).incoming.pop_front();
             }
             if state(p).incoming.is_empty() && state(p).page.is_some() {

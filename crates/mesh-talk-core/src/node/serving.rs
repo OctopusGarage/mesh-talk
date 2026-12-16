@@ -3952,8 +3952,30 @@ impl Node {
         (peers, pending)
     }
 
+    fn drain_batches(
+        &self,
+        relay_id: &str,
+        count: usize,
+    ) -> impl Iterator<Item = std::ops::Range<usize>> + use<> {
+        let start = self
+            .relay_drain_cursor
+            .lock()
+            .expect("relay cursor lock not poisoned")
+            .get(relay_id)
+            .copied()
+            .unwrap_or(0)
+            % count.max(1);
+        const BATCH: usize = 8;
+        (0..count)
+            .step_by(BATCH)
+            .map(move |offset| start + offset..start + (offset + BATCH).min(count))
+    }
+
     async fn drain_one_post_office(&self, po: &PeerRecord, peers: &[DrainPeer]) -> bool {
-        self.drain_one_post_office_with_channel(po, peers, None)
+        let Some(batch) = self.drain_batches(&po.public.user_id(), peers.len()).next() else {
+            return false;
+        };
+        self.drain_one_post_office_with_channel(po, peers, batch, None, false)
             .await
     }
 
@@ -3961,24 +3983,20 @@ impl Node {
         &self,
         po: &PeerRecord,
         peers: &[DrainPeer],
+        batch: std::ops::Range<usize>,
         mut channel: Option<SecureChannel<TcpStream>>,
+        background: bool,
     ) -> bool {
+        use super::opaque_relay::{DrainBudget, DrainExpiry};
         if !self.relay_receive_allowed(&po.public) || !self.relay_retry_due(&po.public) {
             self.observe_mailbox_work(super::work_observation::reason::DRAIN_RECEIVE_GATE, None);
             return false;
         }
         let relay_id = po.public.user_id();
-        let start = self
-            .relay_drain_cursor
-            .lock()
-            .expect("relay cursor lock not poisoned")
-            .get(&relay_id)
-            .copied()
-            .unwrap_or(0);
         let mut success = true;
         let mut exchange_error = None;
-        for offset in 0..peers.len().min(8) {
-            let index = start.wrapping_add(offset) % peers.len();
+        for turn in batch {
+            let index = turn % peers.len();
             // Record the turn before awaiting. Neither a huge mailbox
             // nor a silent relay can pin all later mailbox scopes.
             {
@@ -4013,6 +4031,7 @@ impl Node {
                     }
                 }
             }
+            let budget = DrainBudget::new();
             let attempt = async {
                 if channel.is_none() {
                     channel = Some(
@@ -4034,13 +4053,16 @@ impl Node {
                         .receive_sibling_history(channel.as_mut().unwrap(), &peer.public)
                         .await;
                 }
-                self.opaque_relay_round(channel.as_mut().unwrap(), &peer.public, None)
-                    .await
-                    .map(|_| ())
+                if background {
+                    self.drain_opaque_relay(channel.as_mut().unwrap(), &peer.public, &budget)
+                        .await
+                } else {
+                    self.opaque_relay_round(channel.as_mut().unwrap(), &peer.public, None)
+                        .await
+                        .map(|_| ())
+                }
             };
-            let result =
-                tokio::time::timeout(super::delivery_runtime::RELAY_EXCHANGE_TIMEOUT, attempt)
-                    .await;
+            let result = budget.run(attempt).await;
             let reason = match &result {
                 Ok(Ok(())) => None,
                 Ok(Err(super::session::SessionError::NoProgress)) => {
@@ -4058,7 +4080,12 @@ impl Node {
                     | super::session::SessionError::ResourceUnavailable
                     | super::session::SessionError::ShortCustodyUnsupported,
                 )) => Some(super::work_observation::reason::DRAIN_PROTOCOL_FAILED),
-                Err(_) => Some(super::work_observation::reason::DRAIN_TIMEOUT),
+                Err(DrainExpiry::Stalled) => Some(super::work_observation::reason::DRAIN_TIMEOUT),
+                Err(DrainExpiry::Yield) => {
+                    // Our fairness cap expired with live progress. Discard the
+                    // partial stream without cooling down unrelated relay sends.
+                    return false;
+                }
             };
             if let Some(reason) = reason {
                 self.observe_mailbox_work(reason, None);
