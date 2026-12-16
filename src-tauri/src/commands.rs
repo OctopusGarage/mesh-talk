@@ -1137,6 +1137,7 @@ mod tests {
                 .manage(app_state.app_lock().clone())
                 .manage(node.clone())
                 .manage(crate::reception_host::ReceptionHostState::default())
+                .manage(crate::trust::TrustState::default())
                 .manage(settings.clone())
                 .invoke_handler(tauri::generate_handler![
                     login,

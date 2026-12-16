@@ -2713,6 +2713,13 @@ send timeout or qualify production behavior under network pressure.
 
 ### Test selection and browser observations
 
+When startup reads a new Tauri managed state, register it in mock hosts that
+start or restart the runtime through IPC. A successful command response can
+precede a background startup failure. Exercise a subsequent authenticated
+operation, as in the [backup status regression](../src-tauri/src/google_drive/command_tests.rs),
+and keep [restart coverage](../scripts/diagnostics/capability-contracts.test.mjs)
+selected for changes to startup and trust installation.
+
 For preloaded views, distinguish speculative failure from a failed user action.
 A single aborted request may already have recovered before the click. In the
 [settings recovery regression](../frontend/e2e/settings-recovery.spec.ts),

@@ -281,6 +281,26 @@ test("session capability retains executable generation and retirement obligation
   }
 });
 
+test("runtime and trust changes exercise a registered backup restart", () => {
+  const restart =
+    "google_drive::command_tests::registered_cloud_commands_round_trip_real_archive_and_restart_runtime";
+  for (const path of [
+    "src-tauri/src/runtime_bootstrap.rs",
+    "src-tauri/src/trust.rs",
+    "src-tauri/src/google_drive/command_tests.rs",
+  ]) {
+    const plan = select(path, "desktop-recovery");
+    assert.ok(
+      plan.rust.some(
+        (target) =>
+          target.package === "mesh-talk" &&
+          target.filters.some((filter) => restart.includes(filter)),
+      ),
+      path,
+    );
+  }
+});
+
 test("private account login boundaries retain pairing, relogin and retirement evidence", () => {
   const all = [
     ...contracts,
