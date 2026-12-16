@@ -1024,6 +1024,11 @@ on unchanged endpoints, network and privacy generations. Selection skips
 cooling members before allocating the three peer slots. Successful exchange
 clears the hint. Local capacity pressure and child cancellation leave no peer
 failure evidence. The existing failed-group sweep owns retry opportunities.
+Local dial pressure may insert a three-second pause in the same table.
+It does not renew an existing deadline, displace unexpired entries or change
+a matching route's failure count. If all entries are protected, omit the hint.
+Selection still rotates through other ready members. The session pool maps
+host dial failures at the SDK boundary, including separate watch capacity.
 
 The same recovery owner drains outbound signed control replay through finite
 pages of at most 32 channel IDs. It rereads current eligibility and recipients

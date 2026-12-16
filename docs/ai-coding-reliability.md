@@ -849,6 +849,10 @@ count alone cannot establish that the peer has done no work. Exercise closure
 after checkout in `group_recovery_reused_close_tries_one_fresh_exchange`.
 Keep jitter within both retry bounds even at saturation, as checked by
 `capped_retry_spreads_keys_without_shortening_fixed_cooldowns`.
+Local admission timeouts can still trigger immediate duplicate work. Keep
+a finite local pause separate from negative route evidence and verify both
+repeat wakes and fresh-route admission with
+`group_recovery_local_pressure_defers_repeat_wakes_without_losing_route_change`.
 A failed or incomplete cycle must not erase its scheduling observation merely
 because it cannot acknowledge success. Ordinary unchanged notifications still
 respect its retained retry deadline, before routing or eligibility preparation;

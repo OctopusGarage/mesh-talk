@@ -50,6 +50,7 @@ pub(super) fn recovery_retries() -> RecoveryRetries {
 /// Only transport failures contribute negative route evidence.
 enum RecoveryFailure {
     Transport,
+    LocalPressure,
     Deferred,
 }
 
@@ -4948,7 +4949,9 @@ impl Node {
                         super::work_observation::reason::CHANNEL_SYNC_TRANSPORT_FAILED,
                         None,
                     );
-                    return Err(if remote_failure {
+                    return Err(if super::session_pool::local_capacity_busy(&error) {
+                        RecoveryFailure::LocalPressure
+                    } else if remote_failure {
                         RecoveryFailure::Transport
                     } else {
                         RecoveryFailure::Deferred
@@ -5210,6 +5213,13 @@ impl Node {
                             key,
                             route,
                             false,
+                            Instant::now(),
+                        );
+                    } else if matches!(result, Ok(Err(RecoveryFailure::LocalPressure))) {
+                        node.channel_recovery_retries.lock().unwrap().pause_ready(
+                            key,
+                            route,
+                            CHANNEL_RECOVERY_INTERVAL,
                             Instant::now(),
                         );
                     } else if matches!(result, Ok(Ok(_))) {
@@ -9533,6 +9543,55 @@ mod fanout_tests {
         } else {
             assert!(matches!(result, Some(ChannelRetry::Members(_))));
         }
+    }
+
+    #[tokio::test]
+    async fn group_recovery_local_pressure_defers_repeat_wakes_without_losing_route_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let remote_dir = tempfile::tempdir().unwrap();
+        let node = control_retry_node(dir.path());
+        let remote = control_retry_node(remote_dir.path());
+        let group = node
+            .create_channel("retry", vec![remote.identity.public()])
+            .await
+            .unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        node.roster.lock().unwrap().update(
+            &Announce::new(
+                &remote.identity,
+                "peer",
+                listener.local_addr().unwrap().port(),
+            ),
+            Ipv4Addr::LOCALHOST.into(),
+            &node.user_id(),
+        );
+        let mut held = Vec::new();
+        while let Some(permits) = node.sessions.try_outbound() {
+            held.push(permits);
+        }
+        assert!(matches!(
+            node.pull_channel_from_members(group, 0, false, None).await,
+            Some(ChannelRetry::Members(_))
+        ));
+        drop(held);
+        tokio::select! {
+            biased;
+            accepted = listener.accept() => panic!("duplicate dial after local contention: {accepted:?}"),
+            result = node.pull_channel_from_members(group, 1, true, None) => assert!(matches!(result, Some(ChannelRetry::Members(_)))),
+        }
+        node.network_changes
+            .send_modify(|generation| *generation += 1);
+        tokio::time::timeout(Duration::from_secs(3), async {
+            tokio::join!(
+                node.pull_channel_from_members(group, 2, true, None),
+                async {
+                    let (stream, _) = listener.accept().await.unwrap();
+                    drop(remote.privacy_accept(stream).await.unwrap());
+                }
+            );
+        })
+        .await
+        .expect("a changed network must bypass local deferral");
     }
 
     #[tokio::test]

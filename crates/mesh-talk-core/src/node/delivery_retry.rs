@@ -177,6 +177,25 @@ impl<K: Eq + Hash + Clone, R: Eq + Clone> RetrySchedule<K, R> {
         self.entries.remove(key);
     }
 
+    /// A completed unreserved attempt met local contention. Preserve learned
+    /// failures without applying another remote penalty or sliding an active wait.
+    pub(super) fn pause_ready(&mut self, key: K, routes: R, delay: Duration, now: Instant) {
+        if self
+            .entries
+            .get(&key)
+            .is_some_and(|entry| entry.reservation.is_some())
+        {
+            return;
+        }
+        // Use the bounded reservation admission so a full table cannot displace
+        // live work. This entire transition holds the caller's exclusive borrow.
+        if self.reserve(key.clone(), routes, now).is_some() {
+            let entry = self.entries.get_mut(&key).expect("just reserved");
+            entry.next = now + delay;
+            entry.reservation = None;
+        }
+    }
+
     /// Local admission pressure proves neither remote failure nor success.
     /// Retain learned failures and release only this attempt's reservation.
     pub(super) fn defer(&mut self, key: &K, token: u64, delay: Duration, now: Instant) {
@@ -281,6 +300,24 @@ mod tests {
         );
         assert!(hints.ready(&"event", &1, now + Duration::from_secs(300)));
         assert_eq!(hints.entries["event"].next, now + Duration::from_secs(300));
+    }
+
+    #[test]
+    fn pressure_pause_does_not_slide_or_erase_route_failures() {
+        let mut retries = RetrySchedule::default();
+        let now = Instant::now();
+        let delay = Duration::from_secs(3);
+        retries.finished("peer", 1, false, now);
+        let ready = now + delay;
+        retries.pause_ready("peer", 1, delay, ready);
+        retries.pause_ready("peer", 1, delay, ready + Duration::from_secs(1));
+        assert_eq!(retries.entries["peer"].failures, 1);
+        assert_eq!(retries.remaining(&"peer", &1, ready), Some(delay));
+        assert!(retries.ready(&"peer", &2, ready));
+        assert!(retries.ready(&"peer", &1, ready + delay));
+        let (token, _) = retries.reserve("other", 1, ready).unwrap();
+        retries.pause_ready("other", 1, delay, ready + delay);
+        assert!(retries.owns(&"other", token));
     }
 
     #[test]

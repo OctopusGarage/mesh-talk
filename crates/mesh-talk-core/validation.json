@@ -396,6 +396,7 @@
           "filters": [
             "group_recovery_reconnect_resets_idle_backoff_immediately",
             "group_recovery_reused_close_",
+            "group_recovery_local_pressure_defers_repeat_wakes_without_losing_route_change",
             "group_recovery_closed_exchange_paces_repeat_wakes_and_allows_reconnect",
             "early_retry_only_contacts_the_failed_member_of_a_mixed_group",
             "replica_event_upgrades_before_transfer_and_legacy_peer_closes_safely"

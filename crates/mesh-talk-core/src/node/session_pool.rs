@@ -432,7 +432,7 @@ impl SessionPool {
             .lock()
             .unwrap()
             .reserve(route, (key.generation, network), now)
-            .ok_or_else(|| TransportError::Noise("historical route retry deferred".into()))?;
+            .ok_or_else(|| DialFailure::HistoricalCooldown.transport())?;
         Ok(HistoricalAuthenticationAttempt {
             retries: &self.historical_authentication_retries,
             key: route,
@@ -465,7 +465,7 @@ impl SessionPool {
         self.historical
             .clone()
             .try_acquire_owned()
-            .map_err(|_| TransportError::Noise("historical route capacity busy".into()))
+            .map_err(|_| DialFailure::Historical.transport())
     }
 
     pub(in crate::node) fn historical_capacity_available(&self) -> bool {
@@ -554,9 +554,7 @@ impl SessionPool {
                 gate
             } else {
                 if gates.len() >= MAX_AUTHENTICATION_GATES {
-                    return Err(TransportError::Noise(
-                        "peer authentication capacity busy".into(),
-                    ));
+                    return Err(DialFailure::Authentication.transport());
                 }
                 let gate = Arc::new(AuthenticationGate::default());
                 gates.push((key, Arc::downgrade(&gate)));
@@ -568,7 +566,7 @@ impl SessionPool {
             let ticket = state.next_ticket;
             state.next_ticket = ticket
                 .checked_add(1)
-                .ok_or_else(|| TransportError::Noise("peer authentication capacity busy".into()))?;
+                .ok_or_else(|| DialFailure::Authentication.transport())?;
             state.queue(priority).push_back(ticket);
             ticket
         };
@@ -580,7 +578,7 @@ impl SessionPool {
         };
         tokio::time::timeout(admission_wait, waiter.wait())
             .await
-            .map_err(|_| TransportError::Noise("peer authentication capacity busy".into()))
+            .map_err(|_| DialFailure::Authentication.transport())
     }
 
     fn prune(&self) {
@@ -865,7 +863,7 @@ impl SessionPool {
                     matches!(queue, TcpQueue::Receive),
                 );
             }
-            TransportError::Noise("TCP connection capacity busy".into())
+            DialFailure::Tcp.transport()
         })?
     }
 
@@ -901,7 +899,7 @@ impl SessionPool {
     ) -> Result<Vec<OwnedSemaphorePermit>, TransportError> {
         let permit = tokio::time::timeout(CAPACITY_WAIT, self.watches.clone().acquire_owned())
             .await
-            .map_err(|_| TransportError::Noise("mailbox watch capacity busy".into()))?
+            .map_err(|_| DialFailure::Watch.transport())?
             .map_err(|_| TransportError::AdmissionDenied)?;
         Ok(vec![permit])
     }
@@ -1067,16 +1065,68 @@ impl SessionPool {
     }
 }
 
-/// Admission backpressure occurs locally, before any peer exchange. It provides
-/// no negative evidence about the peer's identity or protocol capabilities.
+/// Host dial outcomes cross the SDK's existing Noise(String) boundary here.
+/// Keep stable spellings for older consumers. Unknown failures never authorize
+/// replay or count as admission pressure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::node) enum DialFailure {
+    Authentication,
+    Tcp,
+    Historical,
+    HistoricalCooldown,
+    Watch,
+    RemoteTimeout,
+}
+
+impl DialFailure {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Authentication => "peer authentication capacity busy",
+            Self::Tcp => "TCP connection capacity busy",
+            Self::Historical => "historical route capacity busy",
+            Self::HistoricalCooldown => "historical route retry deferred",
+            Self::Watch => "mailbox watch capacity busy",
+            Self::RemoteTimeout => "dial timed out",
+        }
+    }
+
+    pub(in crate::node) fn transport(self) -> TransportError {
+        TransportError::Noise(self.label().into())
+    }
+
+    fn classify(error: &TransportError) -> Option<Self> {
+        let TransportError::Noise(message) = error else {
+            return None;
+        };
+        [
+            Self::Authentication,
+            Self::Tcp,
+            Self::Historical,
+            Self::HistoricalCooldown,
+            Self::Watch,
+            Self::RemoteTimeout,
+        ]
+        .into_iter()
+        .find(|kind| kind.label() == message)
+    }
+}
+
 pub(in crate::node) fn local_capacity_busy(error: &TransportError) -> bool {
-    matches!(error, TransportError::Noise(message) if matches!(message.as_str(),
-        "peer authentication capacity busy" | "TCP connection capacity busy" | "historical route capacity busy" | "historical route retry deferred"))
+    matches!(
+        DialFailure::classify(error),
+        Some(
+            DialFailure::Authentication
+                | DialFailure::Tcp
+                | DialFailure::Historical
+                | DialFailure::HistoricalCooldown
+                | DialFailure::Watch
+        )
+    )
 }
 
 /// Only the deadline around the admitted TCP/Noise exchange signals a remote timeout.
 pub(in crate::node) fn remote_dial_timed_out(error: &TransportError) -> bool {
-    matches!(error, TransportError::Noise(message) if message == "dial timed out")
+    DialFailure::classify(error) == Some(DialFailure::RemoteTimeout)
 }
 
 pub(in crate::node) fn retryable_transport_error(error: &TransportError) -> bool {
@@ -1841,6 +1891,8 @@ mod tests {
             "peer authentication capacity busy",
             "TCP connection capacity busy",
             "historical route capacity busy",
+            "historical route retry deferred",
+            "mailbox watch capacity busy",
         ] {
             assert!(local_capacity_busy(&TransportError::Noise(message.into())));
         }

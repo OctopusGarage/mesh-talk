@@ -1880,7 +1880,7 @@ impl Node {
                     .await
                     .unwrap_or_else(|_| {
                         self.sessions.authentication_timed_out(expected, candidate);
-                        Err(TransportError::Noise("dial timed out".into()))
+                        Err(super::session_pool::DialFailure::RemoteTimeout.transport())
                     });
                     if let Some(attempt) = &mut historical_attempt {
                         attempt.complete(result.is_ok(), std::time::Instant::now());
