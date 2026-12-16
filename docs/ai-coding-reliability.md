@@ -2330,6 +2330,12 @@ existing frame, file, count, depth and byte limits. Preserve exact account/devic
 bindings and path/consent checks. Display metadata and frontend validation are
 not authorization. Bound queues and retained retry state as well as active work;
 do not remove backpressure to make a benchmark look faster.
+When a native notification can preserve access, validate its identifier,
+payload size and complete typed value before accepting it. The
+[Windows display fixture](../src-tauri/windows/LinkedInputTests.c) sends
+an unknown state with the same low byte as the allowed state, a short
+payload and a different setting identifier through the observer window.
+
 Enforce a cache budget when a result is published or its active exemption ends.
 The [history cache regressions](../frontend/src/store/conversationHistory.test.ts)
 exercise a delayed page and the last active page becoming inactive.

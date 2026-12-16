@@ -5,6 +5,7 @@
 #include <wtsapi32.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <string.h>
 
 static const GUID displayState = {0x6fe69556,0x704a,0x47a0,{0x8f,0x24,0xc2,0x8d,0x93,0x6f,0xda,0x47}};
 static const WCHAR className[] = L"MeshTalkLinkedDisplayObserver";
@@ -23,7 +24,11 @@ static bool interrupted(UINT msg, WPARAM reason, LPARAM detail) {
     if (msg != WM_POWERBROADCAST) return false;
     if (reason == PBT_POWERSETTINGCHANGE) {
         const POWERBROADCAST_SETTING *setting = (const POWERBROADCAST_SETTING *)detail;
-        return !setting || setting->DataLength != sizeof(DWORD) || setting->Data[0] != 1;
+        DWORD state;
+        if (!setting || setting->DataLength != sizeof(state) ||
+            !IsEqualGUID(&setting->PowerSetting, &displayState)) return true;
+        memcpy(&state, setting->Data, sizeof(state));
+        return state != PowerMonitorOn;
     }
     return reason == PBT_APMSUSPEND || reason == PBT_APMRESUMEAUTOMATIC ||
            reason == PBT_APMRESUMESUSPEND;

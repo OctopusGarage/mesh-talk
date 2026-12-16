@@ -170,7 +170,10 @@ are flowing.
 The Windows host creates one hidden message window on the UI thread while
 the picker grant exists. Registration must succeed within five seconds.
 Session changes, display changes, sleep and screen power loss retire the
-grant. Closing a previous observer cannot close a replacement. The local
+grant. Only a [console display notification](https://learn.microsoft.com/en-us/windows/win32/power/power-setting-guids)
+with the expected GUID, a DWORD payload and the full value `PowerMonitorOn`
+preserves access on a power setting change. A dimmed screen or malformed
+notification ends access. Closing a previous observer cannot close a replacement. The local
 password verification must refer to the original capture generation.
 Require a single active monitor on the local default desktop. Reject input
 while local modifiers are down. Use Ctrl for the supported shortcuts.
@@ -180,7 +183,10 @@ desktop are outside the supported scope.
 From a Windows developer shell, run the background-only observer and event
 fixture. It substitutes a recorder for every input post and simulates the
 desktop queries. The hidden window and its notification registrations are
-real. Verify the system picker, lock, drag cancellation, display scaling and
+real. Send synthetic lock, logoff, suspend, resume, display and power
+messages only to the fixture window. Each interruption must retire the
+matching generation once and permit the next registration.
+Verify the system picker, lock, drag cancellation, display scaling and
 typing separately with a test account on an isolated interactive desktop.
 
 ```powershell
@@ -340,7 +346,11 @@ input. Verify the actual button release on the host separately. Neither
 topology establishes public NAT traversal.
 
 The Mac event fixture intercepts posting at compile time and inspects real
-CoreGraphics events. Run it from the repository root on a Mac.
+CoreGraphics events. It posts sleep, screen sleep, session deactivation
+and display changes in process. The simulated lock uses a private notification
+center so other applications never receive a synthetic lock. Verify cleanup
+after each interruption and rejection of stale teardown. Run it from the
+repository root on a Mac.
 
 ```sh
 mkdir -p tmp

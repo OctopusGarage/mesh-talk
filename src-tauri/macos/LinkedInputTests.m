@@ -3,6 +3,18 @@
 #import <ApplicationServices/ApplicationServices.h>
 #import <Carbon/Carbon.h>
 #include <assert.h>
+// Keep the real registration in the display test. Route synthetic lock
+// notifications exclusively through a private, in-process center.
+static NSNotificationCenter *lockCenter;
+@interface FixtureLockCenter : NSObject
++ (NSNotificationCenter *)defaultCenter;
+@end
+@implementation FixtureLockCenter
++ (NSNotificationCenter *)defaultCenter {
+    return lockCenter ?: NSDistributedNotificationCenter.defaultCenter;
+}
+@end
+
 static CGEventRef events[16];
 static size_t count;
 static void recordEvent(CGEventTapLocation tap, CGEventRef event) {
@@ -17,29 +29,47 @@ static CGEventRef mouseEvent(CGEventSourceRef source, CGEventType type, CGPoint 
 #define CGEventCreateMouseEvent mouseEvent
 #define CGEventCreate(source) CGEventCreateMouseEvent(source, kCGEventMouseMoved, CGPointMake(41, 73), kCGMouseButtonLeft)
 #define CGEventPost recordEvent
+#define NSDistributedNotificationCenter FixtureLockCenter
 #include "LinkedInput.m"
+#undef NSDistributedNotificationCenter
 #undef CGEventPost
 #undef CGEventCreate
 #undef CGEventCreateMouseEvent
 
 static uint32_t retired;
 static void retire(uint32_t generation) {
+    assert(!retired);
     retired = generation;
     mesh_unwatch_display(generation);
 }
 
+static void checkInterruption(NSNotificationCenter *center, NSNotificationName name) {
+    static uint32_t next = 12;
+    uint32_t generation = next++;
+    mesh_watch_display(generation, retire);
+    mesh_unwatch_display(generation - 1);
+    assert(activeWatch == generation && observers.count == 5);
+    [center postNotificationName:name object:nil];
+    assert(retired == generation && activeWatch == 0 && !observers);
+    retired = 0;
+    [center postNotificationName:name object:nil];
+    assert(!retired);
+}
+
 int main(void) {
     @autoreleasepool {
-        // Post only inside this process. No session, display or power setting changes.
-        mesh_watch_display(12, retire);
-        mesh_unwatch_display(12);
-        mesh_watch_display(13, retire);
-        mesh_unwatch_display(12);
-        [NSNotificationCenter.defaultCenter postNotificationName:NSApplicationDidChangeScreenParametersNotification object:nil];
-        assert(retired == 13 && activeWatch == 0 && !observers);
-        retired = 0;
-        [NSNotificationCenter.defaultCenter postNotificationName:NSApplicationDidChangeScreenParametersNotification object:nil];
-        assert(retired == 0);
+        mesh_watch_display(11, retire);
+        mesh_unwatch_display(11);
+        assert(!retired && !activeWatch && !observers);
+        checkInterruption(NSNotificationCenter.defaultCenter,
+                          NSApplicationDidChangeScreenParametersNotification);
+        NSNotificationCenter *workspace = NSWorkspace.sharedWorkspace.notificationCenter;
+        checkInterruption(workspace, NSWorkspaceWillSleepNotification);
+        checkInterruption(workspace, NSWorkspaceScreensDidSleepNotification);
+        checkInterruption(workspace, NSWorkspaceSessionDidResignActiveNotification);
+        lockCenter = [NSNotificationCenter new];
+        checkInterruption(lockCenter, @"com.apple.screenIsLocked");
+        lockCenter = nil;
         assert(mesh_input_pointer(1, 100, 200, 0));
         assert(mesh_input_pointer(2, 500, 250, 0));
         assert(mesh_input_pointer(3, 650, 320, 0));

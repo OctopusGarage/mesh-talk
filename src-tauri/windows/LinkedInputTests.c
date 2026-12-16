@@ -45,6 +45,51 @@ static void retire(uint32_t generation) {
     retired = generation;
 }
 
+static void checkInterruption(UINT message, WPARAM reason, LPARAM detail) {
+    static uint32_t next = 42;
+    uint32_t generation = next++;
+    retired = 0;
+    HWND window = (HWND)mesh_watch_display(generation, retire);
+    assert(window && !IsWindowVisible(window));
+    SendMessageW(window, RETIRE_DISPLAY, generation - 1, 0);
+    assert(!retired && IsWindow(window));
+    SendMessageW(window, message, reason, detail);
+    if (retired != generation)
+        fprintf(stderr, "message %u, reason %lu, generation %u, retired %u\n",
+                message, (unsigned long)reason, generation, retired);
+    assert(retired == generation);
+    // No second callback while the first retirement awaits destruction.
+    SendMessageW(window, WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK, 0);
+    mesh_unwatch_display((uintptr_t)window, generation);
+    MSG msg;
+    assert(PeekMessageW(&msg, window, RETIRE_DISPLAY, RETIRE_DISPLAY, PM_REMOVE));
+    DispatchMessageW(&msg);
+    assert(!IsWindow(window));
+}
+
+static void checkDisplayPower(void) {
+    POWERBROADCAST_SETTING *setting = calloc(1, sizeof(*setting) + sizeof(DWORD));
+    assert(setting);
+    setting->PowerSetting = displayState;
+    setting->DataLength = sizeof(DWORD);
+    DWORD state = 1;
+    memcpy(setting->Data, &state, sizeof(state));
+    assert(!interrupted(WM_POWERBROADCAST, PBT_POWERSETTINGCHANGE, (LPARAM)setting));
+    assert(!interrupted(WM_PAINT, 0, 0));
+    const DWORD interruptions[] = {0, 2, 0x101};
+    for (size_t i = 0; i < ARRAYSIZE(interruptions); i++) {
+        memcpy(setting->Data, &interruptions[i], sizeof(state));
+        checkInterruption(WM_POWERBROADCAST, PBT_POWERSETTINGCHANGE, (LPARAM)setting);
+    }
+    memcpy(setting->Data, &state, sizeof(state));
+    setting->DataLength = 1;
+    checkInterruption(WM_POWERBROADCAST, PBT_POWERSETTINGCHANGE, (LPARAM)setting);
+    setting->DataLength = sizeof(DWORD);
+    setting->PowerSetting.Data1 ^= 1;
+    checkInterruption(WM_POWERBROADCAST, PBT_POWERSETTINGCHANGE, (LPARAM)setting);
+    free(setting);
+}
+
 int main(void) {
     assert(mesh_input_display() == ((1920u << 16) | 1080u));
     monitors = 2;
@@ -92,21 +137,13 @@ int main(void) {
     assert(recordedCount == 6 && recorded[2].ki.wVk == VK_CONTROL && recorded[3].ki.wVk == 'C');
     assert(recorded[4].ki.dwFlags == KEYEVENTF_KEYUP && recorded[5].ki.wVk == VK_CONTROL);
     assert(recorded[5].ki.dwFlags == KEYEVENTF_KEYUP);
-    assert(interrupted(WM_POWERBROADCAST, PBT_APMSUSPEND, 0));
-    assert(interrupted(WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK, 0));
-    assert(!interrupted(WM_PAINT, 0, 0));
-    HWND window = (HWND)mesh_watch_display(42, retire);
-    assert(window && !IsWindowVisible(window));
-    SendMessageW(window, RETIRE_DISPLAY, 41, 0);
-    assert(!retired && IsWindow(window));
-    SendMessageW(window, WM_DISPLAYCHANGE, 0, 0);
-    assert(retired == 42);
-    SendMessageW(window, WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK, 0);
-    mesh_unwatch_display((uintptr_t)window, 42);
-    MSG msg;
-    assert(PeekMessageW(&msg, window, RETIRE_DISPLAY, RETIRE_DISPLAY, PM_REMOVE));
-    DispatchMessageW(&msg);
-    assert(!IsWindow(window));
+    checkInterruption(WM_DISPLAYCHANGE, 0, 0);
+    checkInterruption(WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK, 0);
+    checkInterruption(WM_WTSSESSION_CHANGE, WTS_SESSION_LOGOFF, 0);
+    checkInterruption(WM_POWERBROADCAST, PBT_APMSUSPEND, 0);
+    checkInterruption(WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC, 0);
+    checkInterruption(WM_POWERBROADCAST, PBT_APMRESUMESUSPEND, 0);
+    checkDisplayPower();
     puts("Windows linked display observer and non-posting input checks passed");
     return 0;
 }
