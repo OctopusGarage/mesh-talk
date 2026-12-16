@@ -3,6 +3,20 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Join desktop retirement before releasing native exit
+
+Native macOS termination can reach final cleanup without a vetoable Tauri
+exit request. AppKit, the ordinary Tauri exit handler and explicit updater
+restarts share the [desktop retirement fence](ARCHITECTURE.md#desktop-retirement).
+A window hidden to tray keeps its runtime.
+
+## Protect active traffic from speculative historical dials
+
+An ordinary cached-address probe needs headroom in both TCP budgets. Local
+capacity deferral preserves the remote failure history and does not evict
+a warm session. Keep [route qualification](network-design-reference.md) and
+the existing retry scheduler authoritative.
+
 ## Bound background mailbox turns by progress and elapsed time
 
 The receive owner captures one traversal order per pass. Shared cursors serve

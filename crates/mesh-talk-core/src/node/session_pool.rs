@@ -916,6 +916,26 @@ impl SessionPool {
         Ok(vec![permit])
     }
 
+    /// Speculative probes never queue behind real traffic or evict a warm
+    /// channel. Leave headroom in both budgets at admission, without reserving
+    /// capacity from fresh, interactive or recipient dials.
+    pub(in crate::node) fn speculative_outbound(
+        &self,
+    ) -> Result<Vec<OwnedSemaphorePermit>, TransportError> {
+        self.prune();
+        let busy = || DialFailure::Historical.transport();
+        let directional = self
+            .outbound
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| busy())?;
+        let shared = self.total.clone().try_acquire_owned().map_err(|_| busy())?;
+        if self.outbound.available_permits() == 0 || self.total.available_permits() == 0 {
+            return Err(busy());
+        }
+        Ok(vec![directional, shared])
+    }
+
     /// Fill the real budgets synchronously in saturation fixtures.
     #[cfg(test)]
     pub(in crate::node) fn try_outbound(&self) -> Option<Vec<OwnedSemaphorePermit>> {
@@ -1610,6 +1630,35 @@ mod tests {
         let mut restored = Vec::new();
         for _ in 0..4 {
             restored.push(pool.watch_outbound().await.unwrap());
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn speculative_probes_yield_the_last_slot_and_release_partial_acquisitions() {
+        let pool = SessionPool::default();
+        for shared in [false, true] {
+            let mut active = if shared {
+                (1..MAX_TCP_CONNECTIONS)
+                    .map(|_| vec![pool.total.clone().try_acquire_owned().unwrap()])
+                    .collect::<Vec<_>>()
+            } else {
+                (1..MAX_DIRECTION_CONNECTIONS)
+                    .map(|_| pool.try_outbound().unwrap())
+                    .collect()
+            };
+            let before = pool.test_capacity_snapshot();
+            assert!(local_capacity_busy(
+                &pool.speculative_outbound().unwrap_err()
+            ));
+            assert_eq!(pool.test_capacity_snapshot(), before);
+            drop(pool.recipient_outbound().await.unwrap());
+            drop(active.pop());
+            let probe = pool.speculative_outbound().unwrap();
+            drop(pool.recipient_outbound().await.unwrap());
+            drop(probe);
+            drop(active);
+            assert_eq!(pool.total.available_permits(), MAX_TCP_CONNECTIONS);
+            assert_eq!(pool.outbound.available_permits(), MAX_DIRECTION_CONNECTIONS);
         }
     }
 

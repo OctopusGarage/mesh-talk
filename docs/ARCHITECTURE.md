@@ -1558,6 +1558,22 @@ or suppresses due cleanup. Authenticated preferred-route hints share the existin
 256-entry advisory budget; eviction leaves ordinary authenticated route discovery
 and fallback available.
 
+### Desktop retirement
+
+[DesktopExit](../src-tauri/src/desktop_exit.rs) joins concurrent requests on
+one asynchronous NodeState retirement. The resulting profile lifecycle lock
+stays held until process teardown. Ordinary Tauri requests are vetoed until
+retirement completes. Explicit updater restarts join before issuing the
+non-vetoable restart request. Failed preparation does not retire the runtime.
+
+On macOS install the missing termination decision on Tao's retained delegate
+during setup. Return TerminateLater and reply on the main run loop after the
+runtime joins. Never block the main thread waiting for native callbacks.
+Revalidate the delegate name and selector ownership on Tao upgrades. The
+hidden native quit fixture holds a real runtime reader through the request.
+Require both markers in order and a clean process exit. Forced process kills
+and operating system deadlines cannot guarantee a graceful join.
+
 ### Initial native presentation
 
 The application root starts the existing authenticated runtime and account-scoped

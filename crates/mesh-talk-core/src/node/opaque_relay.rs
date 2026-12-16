@@ -1496,6 +1496,10 @@ impl Node {
                         super::work_observation::reason::ADMISSION_FAILED,
                         None,
                     );
+                    self.observe_mailbox_work(
+                        super::work_observation::reason::admission(&error),
+                        None,
+                    );
                     // Valid wrappers are only transport progress: missing parents,
                     // receive policy or storage failure may reject their contents.
                     // Recreating the round store must not make the same rejected

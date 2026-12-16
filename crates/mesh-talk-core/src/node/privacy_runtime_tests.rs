@@ -83,6 +83,20 @@ async fn historical_authentication_failures_are_paced_across_callers_and_fresh_d
         })
     };
     let expected = bob.identity.public();
+    let busy = (1..super::session_pool::MAX_DIRECTION_CONNECTIONS)
+        .map(|_| alice.sessions.try_outbound().unwrap())
+        .collect::<Vec<_>>();
+    let pressure = alice
+        .privacy_dial(address, &expected)
+        .await
+        .err()
+        .expect("probe must yield");
+    assert!(super::session_pool::local_capacity_busy(&pressure));
+    assert_eq!(accepted.load(Ordering::SeqCst), 0);
+    drop(busy);
+    alice
+        .network_changes
+        .send_modify(|generation| *generation += 1);
     assert!(alice.historical_route_candidate(address, &expected, std::time::Instant::now()));
     assert!(alice.privacy_dial(address, &expected).await.is_err());
     assert_eq!(accepted.load(Ordering::SeqCst), 1);

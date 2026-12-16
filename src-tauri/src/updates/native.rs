@@ -350,6 +350,13 @@ pub async fn install_update<R: tauri::Runtime>(
     let _ = on_progress.send(InstallProgress::Restarting);
     // Tauri relaunches macOS bundles through LaunchServices and emits Exit so
     // single-instance resources and window state are released before reopening.
+    // Tauri restart requests cannot be vetoed in ExitRequested.
+    {
+        use tauri::Manager;
+        let exit = app.state::<std::sync::Arc<crate::desktop_exit::DesktopExit>>();
+        let node = app.state::<crate::chat_commands::NodeState>();
+        exit.retire(&node).await;
+    }
     app.request_restart();
     Ok(())
 }

@@ -30,6 +30,7 @@ pub mod commands;
 pub mod config_store;
 pub mod contact_policy;
 mod customization_packs;
+mod desktop_exit;
 mod desktop_session;
 mod device_enrollment;
 mod device_profile;
@@ -151,7 +152,7 @@ pub fn run_tauri_configured(
     crate::diagnostics::record_desktop_start(started);
     let mut desktop_start = Some(started);
     let mut exiting = false;
-    let stopped_profile = std::sync::Arc::new(std::sync::OnceLock::new());
+    let stopped_profile = std::sync::Arc::new(desktop_exit::DesktopExit::default());
     log::info!("Starting Mesh-Talk desktop runtime");
 
     // Data directory + file manager (~/.mesh-talk), shared by the auth keystore.
@@ -255,6 +256,15 @@ pub fn run_tauri_configured(
             Some(vec!["--hidden"]),
         ))
         .setup(move |app| {
+            #[cfg(target_os = "macos")]
+            desktop_exit::mac::install(
+                app.state::<crate::chat_commands::NodeState>()
+                    .inner()
+                    .clone(),
+                app.state::<std::sync::Arc<desktop_exit::DesktopExit>>()
+                    .inner()
+                    .clone(),
+            )?;
             #[cfg(target_os = "windows")]
             app.manage(crate::window_visibility::ObservedMinimized::default());
             #[cfg(target_os = "linux")]
@@ -406,6 +416,7 @@ pub fn run_tauri_configured(
         .manage(favorites_state)
         .manage(avatars_state)
         .manage(crate::contact_policy::HiddenContactsState::default())
+        .manage(stopped_profile.clone())
         .manage(crate::chat_commands::NodeState::empty())
         .manage(crate::google_drive::DriveState::default())
         .invoke_handler({
@@ -765,7 +776,7 @@ pub fn run_tauri_configured(
         // The lifecycle guard remains held through the second exit event.
         if let tauri::RunEvent::ExitRequested { api, code, .. } = &event
             && *code != Some(tauri::RESTART_EXIT_CODE)
-            && stopped_profile.get().is_none()
+            && !stopped_profile.ready()
         {
             api.prevent_exit();
             if !exiting {
@@ -778,8 +789,7 @@ pub fn run_tauri_configured(
                 let stopped = stopped_profile.clone();
                 let code = code.unwrap_or(0);
                 tauri::async_runtime::spawn(async move {
-                    let guard = node.stop_for_exit().await;
-                    let _ = stopped.set(guard);
+                    stopped.retire(&node).await;
                     app.exit(code);
                 });
             }

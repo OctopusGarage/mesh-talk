@@ -439,6 +439,15 @@ replacement can proceed while the batch is held and can fence its result.
 
 ## R03: Actual work owns its lifetime
 
+Verify each native termination entry before global resource cleanup. The
+desktop exit owner must join storage users while the main loop can still
+dispatch callbacks. A final exit notification is too late to start an async
+join. Pair `competing_exit_requests_join_one_stop_and_hold_the_profile_fence`
+with [the native window fixture](../src-tauri/examples/native-window-reopen-eval.rs)
+using a disposable absolute root, `--hidden --native-quit`. Require
+`native quit waiting for runtime reader` before `native quit reached Exit`
+and verify the process status.
+
 A native range operation can consult an implicit handle cursor even when it
 accepts an explicit offset. Reserve the cursor across submission and actual
 completion when the API can do this, and set the native position before each

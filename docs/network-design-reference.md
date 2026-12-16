@@ -4135,6 +4135,19 @@ before publishing retry hints. The round owns its children through the existing 
 and cancellation lifecycle. This is a bound on historical dialing, not a global
 priority scheduler or an end-to-end delivery latency guarantee.
 
+Ordinary speculative historical dials attempt both permits without queueing.
+They release both if either budget has no remaining slot at admission. This
+leaves room for other work without permanently reserving a socket. Mailbox
+watch, receive, recipient, phone and priority control paths retain their
+existing admission classes. Local pressure keeps the short cancellation
+deferral. Fresh evidence or a changed network can restore eligibility.
+
+Opt-in receive diagnostics count speculative pressure separately. Failed
+mailbox admission attempts also increment a fixed reason counter for missing
+dependencies, policy rejection, integrity failure, storage or other causes.
+These best-effort counters include retries. They carry no event IDs or error
+strings and never qualify a checkpoint, suppress retries or prove delivery.
+
 Actual outbound capacity timeouts produce a per-pool warning at most once every
 30 seconds, including the wait duration, sampled shared/outbound availability
 and accumulated timeout count. Successful acquisition and inbound waits do not

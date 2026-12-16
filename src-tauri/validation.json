@@ -1365,6 +1365,7 @@
     {
       "id": "desktop-window",
       "paths": [
+        "src-tauri/src/desktop_exit.rs",
         "src-tauri/examples/native-window-reopen-eval.rs",
         "src-tauri/src/tray.rs",
         "src-tauri/src/window_geometry.rs",
@@ -1379,12 +1380,14 @@
             "tray::",
             "window_geometry::",
             "window_visibility::tests::",
+            "desktop_exit::tests::",
             "exit_waits_for_profile_work_and_fences_subsequent_installation",
             "app_lock::tests::locked_commands_allow_only_unlock_and_preferences"
           ]
         }
       ],
       "escalation": [
+        "On macOS run native-window-reopen-eval with an isolated absolute data root, --hidden and --native-quit. Require the blocked runtime reader marker before Exit and a successful process exit.",
         "On macOS run the native-window-reopen-eval example with an isolated absolute data root and --hidden. Click About in the packaged macOS application menu and verify that the shared About page displays the logical build version. Verify physical packaged Dock and tray Open/click restoration after close-to-tray and minimization, repeated activation, locked entry and hidden autostart. Mock runtime tests do not establish native visibility or focus.",
         "Verify registered main-window presentation IPC, queued hide/ack/fallback ordering and hidden launch. Preserve X11 placement and geometry; require actual packaged first-visible-frame evidence plus browser image/library readiness and unchanged visuals."
       ],

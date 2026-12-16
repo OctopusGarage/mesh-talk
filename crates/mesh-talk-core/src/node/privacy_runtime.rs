@@ -1831,6 +1831,10 @@ impl Node {
                         self.sessions.recipient_outbound().await?
                     } else if matches!(admission, super::session_pool::AuthenticationAdmission::PhoneSubmit) {
                         self.sessions.phone_outbound().await?
+                    } else if historical && matches!(priority, super::session_pool::AuthenticationPriority::Ordinary) {
+                        self.sessions.speculative_outbound().inspect_err(|_| {
+                            self.observe_mailbox_work(super::work_observation::reason::HISTORICAL_PRESSURE, None);
+                        })?
                     } else {
                         self.sessions.outbound().await?
                     };

@@ -45,7 +45,7 @@ const RECENT_IDS: usize = 4096;
 struct ChurnObservation {
     counts: [u64; 32],
     queries: [u64; 28],
-    receive: [u64; 60],
+    receive: [u64; 66],
     recent: HashSet<(ConversationId, EventId)>,
     fifo: VecDeque<(ConversationId, EventId)>,
     repeats: u64,
@@ -61,7 +61,7 @@ impl Default for ChurnObservation {
         Self {
             counts: [0; 32],
             queries: [0; 28],
-            receive: [0; 60],
+            receive: [0; 66],
             recent: HashSet::new(),
             fifo: VecDeque::new(),
             repeats: 0,
@@ -271,6 +271,26 @@ pub(in crate::node) mod reason {
     pub const REPLAY_ROSTER_INPUT: usize = 117;
     pub const REPLAY_AVAILABILITY_INPUT: usize = 118;
     pub const REPLAY_MAINTENANCE_INPUT: usize = 119;
+    pub const HISTORICAL_PRESSURE: usize = 120;
+    pub const ADMISSION_DEPENDENCY: usize = 121;
+    pub const ADMISSION_POLICY: usize = 122;
+    pub const ADMISSION_INTEGRITY: usize = 123;
+    pub const ADMISSION_STORAGE: usize = 124;
+    pub const ADMISSION_OTHER: usize = 125;
+
+    pub(in crate::node) fn admission(error: &crate::eventlog::LogError) -> usize {
+        use crate::eventlog::LogError;
+        match error {
+            LogError::MissingParents(_) => ADMISSION_DEPENDENCY,
+            LogError::AdmissionRejected(_) => ADMISSION_POLICY,
+            LogError::Database(_)
+            | LogError::Io(_)
+            | LogError::Storage(_)
+            | LogError::CorruptFile(_) => ADMISSION_STORAGE,
+            error if error.is_peer_rejection() => ADMISSION_INTEGRITY,
+            _ => ADMISSION_OTHER,
+        }
+    }
     pub const QUERY_STAMP_UNKNOWN: usize = 32;
     pub const QUERY_META_HIT: usize = 33;
     pub const QUERY_META_MISS: usize = 34;
@@ -462,7 +482,7 @@ impl Node {
         emit_info(
             logger,
             format_args!(
-                "receive_work best_effort=true counts={:?} labels=drain_start,drain_success,drain_failed,drain_empty,negotiate_supported,negotiate_legacy,negotiate_error,scope_limit,rearm_ok,rearm_error,wait_changed,wait_equal,wait_error,drain_dirty,source_wake,network_restart,policy_restart,topology_cancel,explicit_restart,watch_abort,drain_receive_gate,drain_group_lookup_failed,drain_no_progress,drain_transport_failed,drain_store_failed,drain_protocol_or_resource_failed,drain_timeout,channel_sync_ok_zero,channel_sync_ok_applied,channel_sync_no_progress,channel_sync_transport_failed,channel_sync_timeout,channel_sync_store_failed,channel_sync_protocol_or_resource_failed,history_authority_check,history_custody_probe,history_custody_miss,retained_prefix_batch,view_reject_repository,view_reject_policy,view_changed_destructive,view_changed_roster,view_changed_proofs,view_changed_files,view_changed_controls,view_changed_receipts,view_changed_members,fanout_account_complete,fanout_account_more,fanout_account_limited,fanout_account_deferred,fanout_replay_complete,fanout_replay_more,fanout_replay_limited,fanout_replay_deferred,replay_metadata_input,replay_network_input,replay_roster_input,replay_availability_input,replay_maintenance_input mailbox_counts={:?} query_counts={:?} mailbox_recent={} mailbox_repeats={} history_probe_repeats={custody_repeats} file_history_probes={file_probes} distribution_origins={:?} distribution_origin_overflow={} age_ms={} native_pull_route_interrupted={native_route_interrupted} native_pull_authorization_changed={native_authorization_changed} native_pull_local_storage={native_local_storage}",
+                "receive_work best_effort=true counts={:?} labels=drain_start,drain_success,drain_failed,drain_empty,negotiate_supported,negotiate_legacy,negotiate_error,scope_limit,rearm_ok,rearm_error,wait_changed,wait_equal,wait_error,drain_dirty,source_wake,network_restart,policy_restart,topology_cancel,explicit_restart,watch_abort,drain_receive_gate,drain_group_lookup_failed,drain_no_progress,drain_transport_failed,drain_store_failed,drain_protocol_or_resource_failed,drain_timeout,channel_sync_ok_zero,channel_sync_ok_applied,channel_sync_no_progress,channel_sync_transport_failed,channel_sync_timeout,channel_sync_store_failed,channel_sync_protocol_or_resource_failed,history_authority_check,history_custody_probe,history_custody_miss,retained_prefix_batch,view_reject_repository,view_reject_policy,view_changed_destructive,view_changed_roster,view_changed_proofs,view_changed_files,view_changed_controls,view_changed_receipts,view_changed_members,fanout_account_complete,fanout_account_more,fanout_account_limited,fanout_account_deferred,fanout_replay_complete,fanout_replay_more,fanout_replay_limited,fanout_replay_deferred,replay_metadata_input,replay_network_input,replay_roster_input,replay_availability_input,replay_maintenance_input,historical_pressure,admission_dependency,admission_policy,admission_integrity,admission_storage,admission_other mailbox_counts={:?} query_counts={:?} mailbox_recent={} mailbox_repeats={} history_probe_repeats={custody_repeats} file_history_probes={file_probes} distribution_origins={:?} distribution_origin_overflow={} age_ms={} native_pull_route_interrupted={native_route_interrupted} native_pull_authorization_changed={native_authorization_changed} native_pull_local_storage={native_local_storage}",
                 receive,
                 counts,
                 queries,
@@ -937,6 +957,22 @@ mod tests {
     }
 
     #[test]
+    fn mailbox_admission_diagnostics_classify_without_retaining_payloads() {
+        use crate::eventlog::LogError;
+        let mut observation = ChurnObservation::default();
+        for error in [
+            LogError::MissingParents(vec![]),
+            LogError::AdmissionRejected("private".into()),
+            LogError::BadSignature,
+            LogError::CorruptFile("private".into()),
+            LogError::StaleCursor,
+        ] {
+            observation.record(reason::admission(&error), None);
+        }
+        assert_eq!(&observation.receive[60..], &[0, 1, 1, 1, 1, 1]);
+    }
+
+    #[test]
     fn receive_observation_has_independent_bounded_saturating_slots() {
         let mut observation = ChurnObservation::default();
         observation.record(reason::OUTER, None);
@@ -946,7 +982,7 @@ mod tests {
         observation.record(reason::CHANNEL_SYNC_PROTOCOL_FAILED, None);
         observation.record(reason::VIEW_CHANGED_MEMBERS, None);
         observation.record(reason::REPLAY_MAINTENANCE_INPUT, None);
-        observation.record(reason::REPLAY_MAINTENANCE_INPUT + 1, None);
+        observation.record(reason::ADMISSION_OTHER + 1, None);
         observation.record(usize::MAX, None);
         assert_eq!(observation.counts[0], 1);
         assert_eq!(observation.queries[1], 1);
