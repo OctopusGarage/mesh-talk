@@ -2039,6 +2039,7 @@
     "ended": "連線已結束",
     "peerEnded": "對方部電腦已經結束咗連線。",
     "connectionLost": "連線中斷咗。請檢查兩部電腦嘅網絡再試。",
+    "relayUnreachable": "連唔到 TURN 中繼。請檢查網絡同代理伺服器設定後再試。",
     "relayQuota": "連線失敗。TURN 中繼嘅可用額度已經用晒，請遲啲再試。",
     "setupExpired": "要求已經過咗一分鐘。請確認兩部電腦都準備好再試。",
     "visitExpired": "今次連線已經滿 10 分鐘。要繼續，請重新連線。",

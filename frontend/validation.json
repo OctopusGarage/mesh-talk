@@ -53,6 +53,10 @@
             "reference": "docs/remote-control-requirements.md#attended-viewing-prototype"
           },
           {
+            "name": "Report TURN reachability only after empty candidate gathering and a TURN-specific 701. Give confirmed quota rejection precedence. Never expose the server URL or override a successful route.",
+            "reference": "docs/remote-control-requirements.md#attended-viewing-prototype"
+          },
+          {
             "name": "Explain device, picker, monitor and local verification failures on the affected computer. Preserve the first reason across late approvals. A failed control approval must release capture without sharing or disclosing local details to the peer.",
             "reference": "docs/remote-control-requirements.md#input-admission-and-verification"
           },

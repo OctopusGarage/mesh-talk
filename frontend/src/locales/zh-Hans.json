@@ -2039,6 +2039,7 @@
     "ended": "会话已结束",
     "peerEnded": "对方电脑已结束会话。",
     "connectionLost": "连接已中断。请检查两台电脑的网络后重试。",
+    "relayUnreachable": "无法连接 TURN 中继。请检查网络和代理设置后重试。",
     "relayQuota": "连接失败。TURN 中继的可用额度已用完，请稍后重试。",
     "setupExpired": "请求已超过一分钟。请确认两台电脑均已就绪后重试。",
     "visitExpired": "本次会话已满 10 分钟。要继续，请发起新会话。",

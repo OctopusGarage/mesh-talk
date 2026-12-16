@@ -2039,6 +2039,7 @@
     "ended": "Sesión finalizada",
     "peerEnded": "El otro equipo finalizó la sesión.",
     "connectionLost": "Se perdió la conexión. Comprueba la red de ambos equipos y vuelve a intentarlo.",
+    "relayUnreachable": "No se pudo acceder al servidor TURN. Comprueba la red y la configuración del proxy e inténtalo de nuevo.",
     "relayQuota": "No se pudo conectar. Un servidor TURN alcanzó su límite de asignaciones. Vuelve a intentarlo más tarde.",
     "setupExpired": "La solicitud caducó al cabo de un minuto. Comprueba que ambos equipos estén listos y vuelve a intentarlo.",
     "visitExpired": "La sesión de 10 minutos ha terminado. Inicia otra para continuar.",

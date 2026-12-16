@@ -38,6 +38,7 @@ export type ViewState = {
     | "connectionLost"
     | "setupExpired"
     | "visitExpired"
+    | "relayUnreachable"
     | "relayQuota";
   videoFailure?: "playbackStopped" | "playerUnsupported";
   control?: boolean;
@@ -509,8 +510,10 @@ export class LinkedView {
     if (!this.current()) return;
     const pc = (this.pc = new RTCPeerConnection({ iceServers }));
     // One TURN allocation can fail while another route still works.
-    // Remember only the quota signal, never the server URL or credentials.
-    pc.onicecandidateerror = ({ errorCode }) => {
+    // Keep only the failure category. A STUN error can also carry code 701.
+    let relayUnreachable = false;
+    pc.onicecandidateerror = ({ errorCode, url }) => {
+      if (errorCode === 701 && /^turns?:/i.test(url)) relayUnreachable = true;
       if (errorCode === 486) this.relayQuota = true;
     };
     pc.onconnectionstatechange = () => {
@@ -578,8 +581,12 @@ export class LinkedView {
         hasSiteRelay(iceServers),
       );
     } catch (error) {
-      if (!this.relayQuota) throw error;
-      this.close("failed", true, "relayQuota");
+      if (!this.relayQuota && !relayUnreachable) throw error;
+      this.close(
+        "failed",
+        true,
+        this.relayQuota ? "relayQuota" : "relayUnreachable",
+      );
       return;
     }
     if (!this.current()) return;

@@ -61,6 +61,13 @@ infer quota exhaustion from an unreachable server, store server addresses
 from error events, replace a peer stop or retry automatically. A successful
 visit must report later connection loss normally.
 
+When gathering ends without a candidate and the browser reported 701 for
+a TURN URL, advise checking network and proxy settings on that computer.
+Do not assume the proxy caused the failure. A STUN error or an event with
+no URL cannot establish a TURN failure. A confirmed quota rejection takes
+precedence. Discard the reachability hint if gathering succeeds. The hint
+uses the existing error callback and adds no probes, timers or retries.
+
 Use the existing authenticated device signaling and configured call ICE
 servers. The `linked-view/1` prefix distinguishes this exchange from voice
 and video calls. It can travel on a direct channel or through the live, sealed

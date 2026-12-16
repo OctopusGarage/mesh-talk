@@ -18,9 +18,10 @@ import {
 } from "./linkedView";
 import { calls, linkedInput } from "@/lib/api/calls";
 import { chat } from "@/lib/api/chat";
+import { gatherComplete } from "./calls";
 
 vi.mock("./calls", () => ({
-  gatherComplete: async () => "local",
+  gatherComplete: vi.fn(async () => "local"),
   hasSiteRelay: () => false,
 }));
 const id = "11111111-1111-4111-8111-111111111111";
@@ -196,6 +197,8 @@ function mockConnection() {
       setRemoteDescription = vi.fn();
       setLocalDescription = vi.fn();
       createAnswer = vi.fn();
+      createOffer = vi.fn();
+      addTransceiver = vi.fn();
       close = close;
     },
   );
@@ -761,7 +764,7 @@ async function startViewer(
     connectionState: "connecting",
     onconnectionstatechange: undefined as undefined | (() => void),
     onicecandidateerror: null as
-      null | ((event: { errorCode: number }) => void),
+      null | ((event: { errorCode: number; url?: string }) => void),
     createDataChannel: (label: string) => Object.assign(channel, { label }),
     addTransceiver: vi.fn(),
     createOffer: vi.fn(),
@@ -818,12 +821,51 @@ async function startViewer(
   return { view, video, pc, stream, channel, player, play, present };
 }
 
+it.each([
+  ["turn:relay.test:3478?transport=tcp", false, "relayUnreachable"],
+  ["turns:relay.test:5349", false, "relayUnreachable"],
+  ["stun:discovery.test:3478", false, undefined],
+  ["", false, undefined],
+  ["turn:relay.test:3478", true, "relayQuota"],
+] as const)(
+  "classifies empty ICE gathering for %s (quota %s) without sending an offer",
+  async (url, quota, endReason) => {
+    const { close } = mockConnection();
+    let closedWhileGathering = false;
+    vi.mocked(gatherComplete).mockImplementationOnce(async (pc) => {
+      const report = (errorCode: number) =>
+        pc.onicecandidateerror!.call(pc, {
+          errorCode,
+          url,
+        } as RTCPeerConnectionIceErrorEvent);
+      report(701);
+      if (quota) report(486);
+      report(701);
+      closedWhileGathering = close.mock.calls.length > 0;
+      throw new Error("No media candidate");
+    });
+    const view = new LinkedView("viewer", "owner", false, update);
+    expect(view.start()).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(gatherComplete).toHaveBeenCalledOnce();
+    expect(closedWhileGathering).toBe(false);
+    expect(update).toHaveBeenLastCalledWith({ phase: "failed", endReason });
+    expect(close).toHaveBeenCalledOnce();
+    expect(calls.signal).toHaveBeenCalledOnce();
+    expect(calls.signal).toHaveBeenCalledWith(
+      "viewer",
+      expect.stringContaining('"type":"stop"'),
+    );
+    expect(vi.getTimerCount()).toBe(0);
+  },
+);
+
 it.each([486, 701])(
   "reports TURN quota only on confirmed allocation rejection (%s)",
   async (errorCode) => {
     const { pc } = await startViewer();
     pc.onicecandidateerror!({ errorCode });
-    pc.onicecandidateerror!({ errorCode: 701 });
+    pc.onicecandidateerror!({ errorCode: 701, url: "turn:relay.test" });
     expect(pc.close).not.toHaveBeenCalled();
     pc.connectionState = "failed";
     pc.onconnectionstatechange!();

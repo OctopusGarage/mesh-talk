@@ -2039,6 +2039,7 @@
     "ended": "連線已結束",
     "peerEnded": "對方電腦已結束工作階段。",
     "connectionLost": "連線已中斷。請檢查兩台電腦的網路後重試。",
+    "relayUnreachable": "無法連線至 TURN 中繼。請檢查網路和代理伺服器設定後重試。",
     "relayQuota": "連線失敗。TURN 中繼的可用額度已用完，請稍後重試。",
     "setupExpired": "請求已超過一分鐘。請確認兩台電腦皆已就緒後重試。",
     "visitExpired": "本次工作階段已滿 10 分鐘。若要繼續，請開始新的工作階段。",
