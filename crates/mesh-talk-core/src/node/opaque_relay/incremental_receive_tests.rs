@@ -2866,6 +2866,73 @@ async fn incremental_receive_batches_retained_prefix_and_fetches_new_tail() {
 }
 
 #[tokio::test]
+async fn incremental_receive_paces_unchanged_rejection_without_consuming_pending() {
+    use crate::eventlog::sync::network::NetworkSyncStore;
+    let directory = tempfile::tempdir().unwrap();
+    let relay_directory = tempfile::tempdir().unwrap();
+    let identity = DeviceIdentity::generate();
+    let account = Account::generate();
+    let remote = DeviceIdentity::generate();
+    let proof = crate::discovery::Announce::new_with_account(
+        &remote,
+        &Account::generate(),
+        "Remote",
+        47475,
+    );
+    let (node, _, _) =
+        super::super::test_support::node_with_files(directory.path(), identity, account, &proof);
+    node.cached_peer_snapshot_async().await.unwrap();
+    node.set_post_office_permissions(false, true);
+    let relay = DeviceIdentity::generate();
+    let mut office = IndexedPostOffice::open_with_lease(
+        ProfileStorageLease::acquire(relay_directory.path()).unwrap(),
+        &relay_directory.path().join("relay.log"),
+        "pw",
+        DeviceIdentity::generate(),
+    )
+    .unwrap();
+    let mailbox = RelayMailbox::federated(&node.identity, &remote.public()).unwrap();
+    let rejected = Event::new(
+        &remote,
+        ConversationId::new([42; 32]),
+        1,
+        vec![],
+        1,
+        0,
+        EventKind::Message,
+        vec![1; 128],
+    );
+    office.ingest(mailbox.wrap(&rejected).unwrap()).unwrap();
+    let proof_public = remote.public();
+    let drain = || exchange_receive_only(&node, office.clone(), &relay, &proof_public);
+    drain().await;
+    let first = office.state.body_read_counts().0;
+    assert!(
+        first >= 2,
+        "initial GET and first pending retry must both run"
+    );
+    drain().await;
+    assert_eq!(office.state.body_read_counts().0, first);
+    assert!(!node.log.lock().unwrap().has(&rejected.id).unwrap());
+    node.set_post_office_permissions(false, false);
+    node.set_post_office_permissions(false, true);
+    drain().await;
+    assert!(
+        office.state.body_read_counts().0 > first,
+        "policy change must retry the pending ID"
+    );
+    let next = office.state.body_read_counts().0;
+    // Age only the scheduling hints. The real relay derives its first-frame
+    // deadline from std::time and must stay on the same clock as the socket.
+    node.opaque_upload_cache
+        .lock()
+        .unwrap()
+        .age_rejections(std::time::Duration::from_secs(31));
+    drain().await;
+    assert!(office.state.body_read_counts().0 > next);
+}
+
+#[tokio::test]
 async fn incremental_receive_restart_preserves_child_pending_and_repairs_missing_inner() {
     use crate::eventlog::sync::network::NetworkSyncStore;
     let directory = tempfile::tempdir().unwrap();

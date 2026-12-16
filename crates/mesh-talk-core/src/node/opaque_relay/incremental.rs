@@ -302,15 +302,64 @@ pub(in crate::node) struct UploadCache {
     unselected: VecDeque<UnselectedTarget>,
     quiet_consents: controls::QuietConsentCache,
     settled_repairs: repair_quiet::QuietRepairCache,
+    rejected: VecDeque<(RejectedRetry, tokio::time::Instant)>,
     // A displaced publisher retains only scalar progress, without holding its selection.
     publication_prefixes: VecDeque<(Vec<u8>, PublicationPrefix)>,
+}
+
+// A short scheduling hint only. The checkpoint remains pending and no
+// transport, retention or application evidence is created by a hit.
+#[derive(PartialEq, Eq)]
+struct RejectedRetry {
+    key: Vec<u8>,
+    id: EventId,
+    cursor: MailboxCursor,
+    local: (i64, i64),
+    privacy: u64,
+    bridge: u64,
+}
+
+impl UploadCache {
+    #[cfg(test)]
+    pub(super) fn age_rejections(&mut self, elapsed: std::time::Duration) {
+        assert!(!self.rejected.is_empty());
+        for (_, until) in &mut self.rejected {
+            *until -= elapsed;
+        }
+    }
+
+    fn rejection_quiet(&mut self, scope: &RejectedRetry) -> bool {
+        let now = tokio::time::Instant::now();
+        self.rejected.retain(|(_, until)| *until > now);
+        self.rejected.iter().any(|(prior, _)| prior == scope)
+    }
+
+    fn remember_rejection(&mut self, scope: RejectedRetry) {
+        if self.rejection_quiet(&scope) {
+            return;
+        }
+        if self.rejected.len() >= MAX_PENDING {
+            self.rejected.pop_front();
+        }
+        self.rejected.push_back((
+            scope,
+            tokio::time::Instant::now() + std::time::Duration::from_secs(30),
+        ));
+    }
 }
 /// Immutable mappings span transient upload views. Keep FIFO ownership separate
 /// from selection, permission and relay custody, which are always checked live.
 #[derive(Default)]
 struct HistoryWrappers {
-    pairs: std::collections::HashMap<(ConversationId, EventId), EventId>,
+    pairs: std::collections::HashMap<(ConversationId, EventId), (EventId, WrapperShape)>,
     order: VecDeque<(ConversationId, EventId)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WrapperShape {
+    Unknown,
+    Single,
+    Segmented { tail: EventId },
 }
 
 impl HistoryWrappers {
@@ -318,7 +367,12 @@ impl HistoryWrappers {
 
     fn remember(&mut self, mailbox: ConversationId, inner: EventId, outer: EventId) {
         let key = (mailbox, inner);
-        if self.pairs.insert(key, outer).is_none() {
+        if let Some(pair) = self.pairs.get_mut(&key) {
+            if pair.0 != outer {
+                *pair = (outer, WrapperShape::Unknown);
+            }
+        } else {
+            self.pairs.insert(key, (outer, WrapperShape::Unknown));
             self.order.push_back(key);
             if self.order.len() > Self::CAPACITY {
                 let oldest = self.order.pop_front().expect("overflowing wrapper cache");
@@ -347,7 +401,10 @@ fn history_wrapper_fifo_is_mailbox_scoped_and_duplicate_observations_are_bounded
     assert_eq!(hints.pairs.len(), HistoryWrappers::CAPACITY);
     assert_eq!(hints.order.len(), hints.pairs.len());
     assert!(!hints.pairs.contains_key(&(mailbox, first)));
-    assert_eq!(hints.pairs.get(&(other, first)), Some(&first));
+    assert_eq!(
+        hints.pairs.get(&(other, first)),
+        Some(&(first, WrapperShape::Unknown))
+    );
 }
 
 struct UnselectedTarget {
@@ -519,10 +576,12 @@ impl UploadCache {
         self.unselected.clear();
         self.publication_prefixes.clear();
         self.quiet_consents = Default::default();
+        self.rejected.clear();
         self.settled_repairs.clear();
     }
 
     pub(in crate::node) fn clear_receive_repair_leases(&mut self) {
+        self.rejected.clear();
         self.settled_repairs.clear();
         for entry in self.entries.values().chain(self.receive_entries.values()) {
             let mut entry = match entry.try_lock() {
@@ -1003,7 +1062,7 @@ impl Node {
             .history_wrappers
             .pairs
             .get(&(mailbox, inner))
-            .copied();
+            .map(|pair| pair.0);
         if warm.is_some() {
             return warm;
         }
@@ -1053,6 +1112,23 @@ impl Node {
             .expect("upload cache")
             .history_wrappers
             .remember(mailbox, inner, outer);
+    }
+
+    fn remember_wrapper_shape(
+        &self,
+        mailbox: ConversationId,
+        inner: EventId,
+        outer: EventId,
+        shape: WrapperShape,
+    ) {
+        let mut cache = self.opaque_upload_cache.lock().expect("upload cache");
+        let wrappers = &mut cache.history_wrappers;
+        wrappers.remember(mailbox, inner, outer);
+        wrappers
+            .pairs
+            .get_mut(&(mailbox, inner))
+            .expect("just inserted")
+            .1 = shape;
     }
 
     fn record_mailbox_result(&self, p: &mut OpaqueMailboxProgress, inner: EventId, outer: EventId) {
@@ -1430,6 +1506,33 @@ impl Node {
         if retry && self.quiet_pending_retry(p, id)? {
             return Ok(());
         }
+        let rejection = if retry
+            && p.intent == MailboxIntent::Duplex
+            && p.required_parent.is_none()
+            && state(p).receipt.repair.is_none()
+            && state(p).key.len() <= 256
+            && let Some(cursor) = state(p).receipt.cursor.clone()
+        {
+            let scope = RejectedRetry {
+                key: state(p).key.clone(),
+                id,
+                cursor,
+                local: self.mailbox_local_binding()?,
+                privacy: self.privacy.generation.load(Ordering::Acquire),
+                bridge: self.bridge_generation.load(Ordering::Acquire),
+            };
+            if self
+                .opaque_upload_cache
+                .lock()
+                .expect("upload cache")
+                .rejection_quiet(&scope)
+            {
+                return Ok(());
+            }
+            Some(scope)
+        } else {
+            None
+        };
         // A competing relay keeps its existing checkpoint when this request
         // is deferred. Only validated receipt state may advance the cursor.
         let _body_request = self
@@ -1486,7 +1589,10 @@ impl Node {
                     },
                     None,
                 );
-                state_mut(p).repair_source = Some(self.mailbox_local_binding()?);
+                state_mut(p).repair_source = Some(match &rejection {
+                    Some(scope) => scope.local,
+                    None => self.mailbox_local_binding()?,
+                });
                 let events = mailbox::get(channel, p.mailbox.id(), &cursor, &[id]).await?;
                 // A policy change can arrive while the authenticated GET is in
                 // flight. Keep this ID queued without admitting its response.
@@ -1502,7 +1608,19 @@ impl Node {
                 {
                     p.defer_event(id)?;
                 } else {
+                    p.rejected_wrapper = None;
                     self.accept_opaque_wrappers(p, events)?;
+                    if p.rejected_wrapper.take() == Some(id)
+                        && let Some(scope) = rejection
+                        && scope.local == self.mailbox_local_binding()?
+                        && scope.privacy == self.privacy.generation.load(Ordering::Acquire)
+                        && scope.bridge == self.bridge_generation.load(Ordering::Acquire)
+                    {
+                        self.opaque_upload_cache
+                            .lock()
+                            .expect("upload cache")
+                            .remember_rejection(scope);
+                    }
                 }
                 if let Some((outer, missing)) = p.missing_parents.take()
                     && outer == id
@@ -2734,26 +2852,11 @@ impl Node {
         if let Some(inner) = state(p).history_ids.front().copied() {
             let known = self.known_upload_wrapper(p.mailbox.id(), inner);
             let outer = if let Some(outer) = known
-                && !self.segmented_history(inner)?
+                && self
+                    .probe_history_wrapper(channel, p, inner, outer, current)
+                    .await?
             {
-                self.validate_mailbox_history(p)?;
-                self.observe_history_custody_probe(
-                    p.relay.ed25519_pub,
-                    p.mailbox.id(),
-                    outer,
-                    p.intent == MailboxIntent::FileDispatch,
-                );
-                if session::request_durable_have(channel, p.mailbox.id(), outer).await? {
-                    self.validate_mailbox_history(p)?;
-                    if !self.upload_permitted(p, current) {
-                        return Err(session::SessionError::UnexpectedMessage);
-                    }
-                    Some(outer)
-                } else {
-                    self.observe_mailbox_work(reason::HISTORY_CUSTODY_MISS, None);
-                    self.upload_history_event(channel, p, inner, current)
-                        .await?
-                }
+                Some(outer)
             } else {
                 self.upload_history_event(channel, p, inner, current)
                     .await?
@@ -2785,6 +2888,60 @@ impl Node {
             state_mut(p).history_done = complete;
         }
         Ok(())
+    }
+    // Only immutable envelope shape is reusable. A segmented head alone
+    // proves nothing about its tail. Probe both on the current relay.
+    async fn probe_history_wrapper<IO: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool + Sync>(
+        &self,
+        channel: &mut crate::transport::SecureChannel<IO>,
+        p: &OpaqueMailboxProgress,
+        inner: EventId,
+        outer: EventId,
+        current: &F,
+    ) -> Result<bool, session::SessionError> {
+        let mailbox = p.mailbox.id();
+        let shape = self
+            .opaque_upload_cache
+            .lock()
+            .expect("upload cache")
+            .history_wrappers
+            .pairs
+            .get(&(mailbox, inner))
+            .filter(|pair| pair.0 == outer)
+            .map_or(WrapperShape::Unknown, |pair| pair.1);
+        let tail = match shape {
+            WrapperShape::Unknown => {
+                if self.segmented_history(inner)? {
+                    return Ok(false);
+                }
+                self.remember_wrapper_shape(mailbox, inner, outer, WrapperShape::Single);
+                None
+            }
+            WrapperShape::Single => None,
+            WrapperShape::Segmented { tail } => Some(tail),
+        };
+        for part in tail.into_iter().chain(std::iter::once(outer)) {
+            self.validate_mailbox_history(p)?;
+            if !self.upload_permitted(p, current) {
+                return Err(session::SessionError::UnexpectedMessage);
+            }
+            self.observe_history_custody_probe(
+                p.relay.ed25519_pub,
+                mailbox,
+                part,
+                p.intent == MailboxIntent::FileDispatch,
+            );
+            let held = session::request_durable_have(channel, mailbox, part).await?;
+            self.validate_mailbox_history(p)?;
+            if !self.upload_permitted(p, current) {
+                return Err(session::SessionError::UnexpectedMessage);
+            }
+            if !held {
+                self.observe_mailbox_work(reason::HISTORY_CUSTODY_MISS, None);
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
     fn segmented_history(&self, id: EventId) -> Result<bool, LogError> {
         Ok(self
@@ -2823,6 +2980,7 @@ impl Node {
                 .mailbox
                 .segment_event(&event)
                 .map_err(|e| session::SessionError::Serialization(e.to_string()))?;
+            let tail = parts[0].id;
             let head = parts[1].id;
             for part in parts {
                 self.validate_mailbox_history(p)?;
@@ -2845,11 +3003,14 @@ impl Node {
             if !self.upload_permitted(p, current) {
                 return Err(session::SessionError::UnexpectedMessage);
             }
+            self.remember_wrapper_shape(p.mailbox.id(), id, head, WrapperShape::Segmented { tail });
             return Ok(Some(head));
         }
-        self.upload_mailbox_event(channel, p, event, current, true)
-            .await
-            .map(Some)
+        let outer = self
+            .upload_mailbox_event(channel, p, event, current, true)
+            .await?;
+        self.remember_wrapper_shape(p.mailbox.id(), id, outer, WrapperShape::Single);
+        Ok(Some(outer))
     }
 }
 

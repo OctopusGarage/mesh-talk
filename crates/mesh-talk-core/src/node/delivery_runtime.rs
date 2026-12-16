@@ -930,7 +930,17 @@ impl FileDeliveryScheduler {
                 node.note_file_change();
             }
         }
-        self.retries.complete(&key, completion.token, !failed, now);
+        if !failed
+            && let Some(transfer) = transfers.get(&key)
+            && !matches!(
+                transfer.phase,
+                FilePhase::RelayHeld | FilePhase::ConsentWait { .. }
+            )
+        {
+            self.retries.continue_transfer(&key, completion.token, now);
+        } else {
+            self.retries.complete(&key, completion.token, !failed, now);
+        }
         if failed {
             // Preserve only scalar candidate traversal outside active capacity.
             // Dropping the transfer closes any remaining observation-failure socket.
@@ -7334,6 +7344,22 @@ mod diagnostic_tests {
             scheduler.retries.ready(&key, &routes, due),
             "clean same-phase chunks must continue immediately"
         );
+        assert!(
+            scheduler.retries.previously_failed(&key, &routes),
+            "an intermediate exchange must not erase repeated transfer failures"
+        );
+        let retry = scheduler
+            .retries
+            .reserve(key, routes.clone(), due)
+            .unwrap()
+            .0;
+        scheduler.retries.complete(&key, retry, false, due);
+        assert!(!scheduler.retries.ready(
+            &key,
+            &routes,
+            due + std::time::Duration::from_millis(1500)
+        ));
+        let due = due + std::time::Duration::from_secs(3);
         // A late result for an older route token cannot retire durable intent
         // or publish its stale continuation over the replacement owner.
         let stale = scheduler

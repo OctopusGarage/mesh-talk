@@ -218,6 +218,20 @@ impl<K: Eq + Hash + Clone, R: Eq + Clone> RetrySchedule<K, R> {
         entry.reservation = None;
     }
 
+    /// Continue the same transfer without waiting. A successful dial or frame
+    /// does not resolve failures at a later step on the same route set.
+    pub(super) fn continue_transfer(&mut self, key: &K, token: u64, now: Instant) {
+        if let Some(entry) = self
+            .entries
+            .get_mut(key)
+            .filter(|entry| entry.reservation == Some(token))
+        {
+            entry.next = now;
+            entry.touched = now;
+            entry.reservation = None;
+        }
+    }
+
     /// A clean protocol boundary clears pacing immediately, even if the phase
     /// did not change. Failed work gets a full deadline from actual completion.
     pub(super) fn complete(&mut self, key: &K, token: u64, clean: bool, now: Instant) {

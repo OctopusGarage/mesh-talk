@@ -719,6 +719,12 @@ in [chat tests](../frontend/src/store/chat.test.ts).
 
 ### Admission and retry deadlines
 
+For multi-step deliveries, separate readiness for the next frame from
+completion of the whole attempt. Preserve failures across a successful dial
+and intermediate frames on unchanged routes. Exercise fail, reconnect, clean
+frame and fail again with a synthetic clock. Check both immediate continuation
+and increasing delay in `file_scheduler_preserves_candidates_and_clean_same_phase_boundaries`.
+
 When an online transition is consumed once, retain the selected device and scan
 cursor across transient local errors. Exercise recovery with the original device
 still online and two pending items. Reconnecting the fixture can hide lost work.

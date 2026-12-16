@@ -3355,13 +3355,15 @@ existing post-office policy owner; a cursor cannot extend retention.
 Paged fingerprint metadata keeps the newest admitted revision per principal,
 conversation and sync mode within the shared cache bound. Reuse still requires
 the exact fresh authority stamp. With no retired selection work, admission
-skips the separate guarded cleanup transaction. Outgoing history reads a
-wrapper hint only when its event reaches the next custody probe. Selected
-controls and history share up to 2,048 mailbox/inner/outer ID triples from
+skips the separate guarded cleanup transaction. Outgoing history warms authenticated wrapper hints for one page of up to
+16 selected IDs. Selected
+controls and history share up to 2,048 mailbox/inner/outer ID mappings from
 authenticated mappings or accepted uploads. Both paths recheck current
 permission and relay custody. At capacity, inserting a new pair evicts the
-oldest pair. The mappings survive upload-view eviction and expire on node exit. Interrupted pages leave their remaining
-hints unread. File dispatch retains the last accepted row when a competing upload
+oldest pair. The mappings survive upload-view eviction and expire on node exit. Each mapping may also retain the envelope shape and one tail ID from local
+segmentation. A warm two-part upload probes the tail and head independently
+under current authority. A miss returns to the selected body and repairs
+missing parts. Eviction discards the shape with its mapping. File dispatch retains the last accepted row when a competing upload
 evicts its prepared view. It shares the existing 64-prefix limit with history
 publication. Resumption requires the same ready selection, source stamp and
 authenticated relay binding, with both relay progress counters at or above
@@ -3712,7 +3714,13 @@ retained local evidence, exact account-scoped terminal Profile-processing or
 authorized superseded-source retirement evidence, the fully verified local-device
 Profile presentation exclusion, an exact current consent classification, or recorded in the same checkpoint's bounded retry set
 of at most 256 IDs. The log is flushed before checkpoint publication. Missing
-causal parents and rejected admission remain retryable; exhaustion fails before
+causal parents and rejected admission remain retryable. After a pending retry
+returns an admission rejection, the node may defer another identical body GET
+for 30 seconds. Up to 256 volatile hints bind the mailbox key, wrapper, exact
+remote cursor, local repair and source revisions, privacy and bridge generations.
+Hits never extend the deadline or remove a pending ID. New arrivals, explicit
+parent repair, storage failures and staging do not create these hints.
+Pending capacity exhaustion fails before
 advancing the page. Uninvited channel ancestry retains the existing 8-MiB
 operation-local staging budget across frames. Staging remains retry evidence,
 never a session-only success hint; cancellation can therefore replay it safely.

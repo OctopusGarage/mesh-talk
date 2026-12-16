@@ -1168,7 +1168,7 @@ async fn incremental_mailbox_warm_history_does_not_fetch_old_bodies() {
                 seq,
                 0,
                 EventKind::Message,
-                vec![7; 8192],
+                vec![7; if seq <= 12 { 62_000 } else { 8192 }],
             );
             previous = Some(event.id);
             node.log.lock().unwrap().append_durable(event).unwrap();
@@ -1213,7 +1213,7 @@ async fn incremental_mailbox_warm_history_does_not_fetch_old_bodies() {
             crate::eventlog::sync::network::NetworkSyncStore::metadata(&office, &view)
                 .unwrap()
                 .count,
-            count,
+            count + 12,
             "initial exchange must place every historical wrapper in custody"
         );
         let before = node

@@ -299,6 +299,7 @@ pub(in crate::node) struct OpaqueMailboxProgress {
     sync: super::session::SyncProgress,
     uploaded: Vec<(EventId, EventId)>,
     deferred_events: HashSet<EventId>,
+    rejected_wrapper: Option<EventId>,
     missing_parents: Option<(EventId, Vec<EventId>)>,
     required_parent: Option<EventId>,
     processed_events: HashMap<EventId, ProcessedWrapper>,
@@ -339,6 +340,7 @@ impl OpaqueMailboxProgress {
             sync: super::session::SyncProgress::default(),
             uploaded: Vec::new(),
             deferred_events: HashSet::new(),
+            rejected_wrapper: None,
             missing_parents: None,
             required_parent: None,
             processed_events: HashMap::new(),
@@ -1507,6 +1509,8 @@ impl Node {
                     // so later drains retry after dependencies or policy recover.
                     if let LogError::MissingParents(parents) = &error {
                         progress.missing_parents = Some((outer_id, parents.clone()));
+                    } else if matches!(error, LogError::AdmissionRejected(_)) {
+                        progress.rejected_wrapper = Some(outer_id);
                     }
                     log::debug!("opaque event admission deferred: {error}");
                     progress.defer_event(outer_id)?;
