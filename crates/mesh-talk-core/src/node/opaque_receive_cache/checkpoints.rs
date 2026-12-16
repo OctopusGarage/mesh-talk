@@ -2,6 +2,7 @@
 //! Callers own envelope authentication and exact protocol-key construction.
 use super::*;
 use crate::node::opaque_relay::incremental::HISTORY_PUBLICATION_KEY_SUFFIX;
+use crate::node::opaque_relay::incremental::WRAPPER_PAGE_IDS;
 use rusqlite::OptionalExtension;
 
 // Runtime-only sealed hints, scoped to one profile connection. No authority
@@ -23,32 +24,66 @@ impl WrapperReads {
             self.entries.clear();
             self.revision = revision;
         }
-        let mut statement = None;
-        keys.iter()
-            .map(|&key| {
-                if let Some(value) = self.entries.get(key) {
-                    return Ok(value.clone());
-                }
-                let query = match &mut statement {
-                    Some(query) => query,
-                    None => statement.insert(
-                        c.prepare_cached("SELECT value FROM opaque_wrapper_ids WHERE key=?1")?,
-                    ),
-                };
-                #[cfg(test)]
-                {
-                    self.queries += 1;
-                }
-                let value = WRAPPERS.read_value(query, key)?;
-                if revision.is_some() {
+        if keys.len() > WRAPPER_PAGE_IDS {
+            return Err(invalid("opaque wrapper page limit"));
+        }
+        let mut missing = [None; WRAPPER_PAGE_IDS];
+        let mut values = Vec::with_capacity(keys.len());
+        let mut misses = 0;
+        for (index, &key) in keys.iter().enumerate() {
+            if let Some(value) = self.entries.get(key) {
+                values.push(value.clone());
+            } else {
+                missing[index] = Some(key);
+                misses += 1;
+                values.push(None);
+            }
+        }
+        if misses == 0 {
+            return Ok(values);
+        }
+        #[cfg(test)]
+        {
+            self.queries += 1;
+        }
+        if misses == 1 {
+            let index = missing.iter().position(Option::is_some).expect("one miss");
+            let mut query =
+                c.prepare_cached("SELECT value FROM opaque_wrapper_ids WHERE key=?1")?;
+            values[index] = WRAPPERS.read_value(&mut query, keys[index])?;
+        } else {
+            // Keep the bounded input outermost. A single indexed join preserves
+            // duplicate positions and skips cached slots (bound as NULL).
+            static SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+                let slots = (0..WRAPPER_PAGE_IDS)
+                    .map(|index| format!("({index},?)"))
+                    .collect::<Vec<_>>()
+                    .join(",");
+                format!(
+                    "WITH wanted(pos,k) AS (VALUES {slots})
+                    SELECT w.value, wanted.pos FROM wanted CROSS JOIN opaque_wrapper_ids w
+                    WHERE wanted.k IS NOT NULL AND w.key=wanted.k"
+                )
+            });
+            let mut query = c.prepare_cached(&SQL)?;
+            let mut rows = query.query(rusqlite::params_from_iter(missing))?;
+            while let Some(row) = rows.next()? {
+                let index = usize::from(row.get::<_, u8>(1)?);
+                values[index] = Some(WRAPPERS.checked_value(row)?);
+            }
+        }
+        // Publish no partial page on SQL or blob validation failure.
+        if revision.is_some() {
+            for (key, value) in missing.into_iter().zip(&values) {
+                if let Some(key) = key {
                     if self.entries.len() == WRAPPER_READ_LIMIT {
                         self.entries.clear();
                     }
                     self.entries.insert(key.to_vec(), value.clone());
                 }
-                Ok(value)
-            })
-            .collect()
+            }
+        }
+        Ok(values)
     }
 }
 
@@ -139,6 +174,10 @@ impl Bucket {
         let Some(row) = rows.next()? else {
             return Ok(None);
         };
+        self.checked_value(row).map(Some)
+    }
+
+    fn checked_value(&self, row: &rusqlite::Row<'_>) -> Result<Vec<u8>, LogError> {
         let value = row
             .get_ref(0)?
             .as_blob()
@@ -146,7 +185,7 @@ impl Bucket {
         if value.len() > self.value_limit {
             return Err(invalid("opaque cache blob limit"));
         }
-        Ok(Some(value.to_vec()))
+        Ok(value.to_vec())
     }
     fn put(&self, cache: &OpaqueReceiveCache, key: &[u8], value: &[u8]) -> Result<bool, LogError> {
         self.key(key)?;
@@ -593,18 +632,75 @@ mod tests {
         assert_eq!(cache.get_wrapper_hint_page(&keys).unwrap(), expected);
         assert_eq!(cache.get_wrapper_hint(b"a").unwrap(), expected[0]);
         assert_eq!(cache.get_wrapper_hint(b"b").unwrap(), None);
-        assert_eq!(cache.wrapper_reads.borrow().queries, 2);
+        assert_eq!(cache.wrapper_reads.borrow().queries, 1);
         cache.put_wrapper_hint(b"a", b"next").unwrap();
         cache.put_wrapper_hint(b"b", b"new").unwrap();
         assert_eq!(
             cache.get_wrapper_hint_page(&keys).unwrap(),
             vec![Some(b"next".to_vec()), Some(b"new".to_vec())]
         );
-        assert_eq!(cache.wrapper_reads.borrow().queries, 4);
+        assert_eq!(cache.wrapper_reads.borrow().queries, 2);
         for n in 0..=WRAPPER_READ_LIMIT {
             cache.get_wrapper_hint(&n.to_le_bytes()).unwrap();
         }
         assert!(cache.wrapper_reads.borrow().entries.len() <= WRAPPER_READ_LIMIT);
+    }
+
+    #[test]
+    fn mixed_wrapper_page_preserves_positions_and_cached_misses_in_one_query() {
+        let (_root, _profile, _device, _account, cache) = fixture();
+        cache.put_wrapper_hint(b"b", b"two").unwrap();
+        cache.put_wrapper_hint(b"a", b"one").unwrap();
+        cache.put_wrapper_hint(b"c", b"three").unwrap();
+        assert_eq!(cache.get_wrapper_hint(b"a").unwrap(), Some(b"one".to_vec()));
+        assert_eq!(cache.get_wrapper_hint(b"x").unwrap(), None);
+        let keys = b"bcaxbz"
+            .iter()
+            .cycle()
+            .take(WRAPPER_PAGE_IDS)
+            .map(|&b| vec![b])
+            .collect::<Vec<_>>();
+        let expected = keys
+            .iter()
+            .map(|key| match key[0] {
+                b'a' => Some(b"one".to_vec()),
+                b'b' => Some(b"two".to_vec()),
+                b'c' => Some(b"three".to_vec()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        for _ in 0..2 {
+            assert_eq!(cache.get_wrapper_hint_page(&keys).unwrap(), expected);
+        }
+        assert_eq!(cache.wrapper_reads.borrow().queries, 3);
+        assert!(cache.get_wrapper_hint_page(&[]).unwrap().is_empty());
+        assert!(
+            cache
+                .get_wrapper_hint_page(&vec![vec![1]; WRAPPER_PAGE_IDS + 1])
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn malformed_wrapper_page_never_caches_partial_results() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(SCHEMA).unwrap();
+        c.execute_batch(
+            "INSERT INTO opaque_wrapper_ids(key,value) VALUES(x'61',x'01'),(x'62','bad')",
+        )
+        .unwrap();
+        let mut reads = WrapperReads::default();
+        assert!(reads.select(&c, &[b"a", b"b"]).is_err());
+        assert!(reads.entries.is_empty());
+        c.execute(
+            "UPDATE opaque_wrapper_ids SET value=x'02' WHERE key=x'62'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(
+            reads.select(&c, &[b"a", b"b"]).unwrap(),
+            vec![Some(vec![1]), Some(vec![2])]
+        );
     }
 
     #[test]

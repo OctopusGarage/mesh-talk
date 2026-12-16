@@ -592,7 +592,10 @@ reproduction; never describe a passing correctness test as performance acceptanc
    Native reception alerts follow the core UI-generation watch and reserve a
    one-shot delay only when a pending change arrives before the next allowed
    observation. Durable reception remains independent.
-   Count actual SQL lookups across repeated single and page reads. Within one
+   Count SQL statement executions separately from indexed key lookups.
+   A wrapper page of up to 16 keys needs at most one statement for uncached
+   positions and none for a fully cached page. Preserve duplicate positions
+   and publish no partial results after a malformed row. Within one
    open profile, cache at most 512 exact sealed wrapper mappings or misses
    (256 bytes each for key and value). Check the publication barrier first.
    Reuse only under unchanged MAIN version and connection change count. Clear
