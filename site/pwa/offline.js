@@ -167,8 +167,7 @@ export async function prepareOfflineLaunch($, t, deviceReady, canReload) {
     }
     repair.onclick = () =>
       registration.active ? check(true) : location.reload();
-    $("settings").addEventListener("click", () => check());
-    $("forwarding").addEventListener("click", () => check());
+    $("details").addEventListener("check-offline", () => check());
     await navigator.serviceWorker.ready;
     const build = await ask(registration.active, "build");
     if (typeof build === "string")

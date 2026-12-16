@@ -240,6 +240,32 @@ try {
     await page.locator("#settings").click();
     await page.locator("#repair").waitFor();
     await capturePhone(page, "repair");
+    // A missing asset cannot silently load a different revision from the edge.
+    await page.evaluate(async () => {
+      const cache = await caches.open((await caches.keys())[0]);
+      await cache.delete("./chat.css");
+    });
+    staleStyle = true;
+    try {
+      assert.equal(
+        await page.evaluate(async () => {
+          try {
+            return (await fetch("./chat.css")).ok;
+          } catch {
+            return false;
+          }
+        }),
+        false,
+      );
+      await page.locator("#repair").click();
+      await page.getByText(/Offline setup failed/).waitFor();
+      assert.equal(
+        await page.evaluate(async () => !!(await caches.match("./chat.css"))),
+        false,
+      );
+    } finally {
+      staleStyle = false;
+    }
     await page.locator("#repair").click();
     await page.getByText("Ready to open offline.", { exact: true }).waitFor();
     assert.ok(
@@ -282,12 +308,16 @@ try {
   }
   const { verifyShell } = await import("./validation/pwa-shell.mjs");
   await verifyShell(browser, contextOptions, origin, useWebKit);
-  for (const blocked of ["IndexedDB", "Web Locks"]) {
+  for (const blocked of ["IndexedDB", "Web Locks", "Web Crypto"]) {
     const restricted = await browser.newContext(contextOptions);
     try {
       await restricted.addInitScript((name) => {
         const [owner, key] =
-          name === "IndexedDB" ? [window, "indexedDB"] : [navigator, "locks"];
+          name === "Web Crypto"
+            ? [window, "crypto"]
+            : name === "IndexedDB"
+              ? [window, "indexedDB"]
+              : [navigator, "locks"];
         Object.defineProperty(owner, key, { value: undefined });
       }, blocked);
       const page = await restricted.newPage();
@@ -738,39 +768,45 @@ try {
   await page.goto("about:blank");
   await page.goto(origin + "/mesh-talk/pwa/");
   // Feed real QR pixels to the app worker. Only the camera hardware is stubbed.
-  await page.evaluate(async (markup) => {
-    const frame = new Image();
-    frame.src =
-      "data:image/svg+xml;charset=utf-8," + encodeURIComponent(markup);
-    await frame.decode();
-    const video = document.querySelector("#camera video");
-    let stopped = 0;
-    Object.defineProperty(navigator, "mediaDevices", {
-      value: {
-        getUserMedia: async () => ({
-          getTracks: () => [
-            {
-              stop: () => {
-                stopped++;
+  async function scanFrame(link) {
+    await page.evaluate(async (markup) => {
+      const frame = new Image();
+      frame.src =
+        "data:image/svg+xml;charset=utf-8," + encodeURIComponent(markup);
+      await frame.decode();
+      const video = document.querySelector("#camera video");
+      let stopped = 0;
+      Object.defineProperty(navigator, "mediaDevices", {
+        value: {
+          getUserMedia: async () => ({
+            getTracks: () => [
+              {
+                stop: () => {
+                  stopped++;
+                },
               },
-            },
-          ],
-        }),
-      },
-    });
-    Object.defineProperties(video, {
-      srcObject: { value: null, writable: true },
-      videoWidth: { value: frame.width },
-      videoHeight: { value: frame.height },
-      play: { value: async () => {} },
-    });
-    const draw = CanvasRenderingContext2D.prototype.drawImage;
-    CanvasRenderingContext2D.prototype.drawImage = function (source, ...args) {
-      return draw.call(this, source === video ? frame : source, ...args);
-    };
-    window.stoppedTracks = () => stopped;
-  }, phoneCode(lanQR).markup);
-  await page.locator("#scan").click();
+            ],
+          }),
+        },
+      });
+      Object.defineProperties(video, {
+        srcObject: { value: null, writable: true },
+        videoWidth: { value: frame.width },
+        videoHeight: { value: frame.height },
+        play: { value: async () => {} },
+      });
+      const draw = CanvasRenderingContext2D.prototype.drawImage;
+      CanvasRenderingContext2D.prototype.drawImage = function (
+        source,
+        ...args
+      ) {
+        return draw.call(this, source === video ? frame : source, ...args);
+      };
+      window.stoppedTracks = () => stopped;
+    }, phoneCode(link).markup);
+    await page.locator("#scan").click();
+  }
+  await scanFrame(lanQR);
   await page.locator("#scan-host:visible").waitFor();
   assert.equal(await page.evaluate(() => window.stoppedTracks()), 1);
   assert.ok(await page.locator("#camera").isHidden());
@@ -944,6 +980,19 @@ try {
   await page.locator("#prefs-tab").click();
   await page.locator("#preferences").waitFor();
   await capture("settings-tab");
+  const priorDevice = await page.locator("#device-id").textContent();
+  await page.evaluate(async () => {
+    const cache = await caches.open((await caches.keys())[0]);
+    if (!(await cache.delete("./icon-192.png")))
+      throw Error("Missing cached app icon");
+  });
+  await page.locator('[data-detail="app-updates"]').click();
+  await page.locator("#repair").waitFor();
+  await page.locator("#repair").click();
+  await page.getByText("Ready to open offline.", { exact: true }).waitFor();
+  assert.equal(await page.locator("#device-id").textContent(), priorDevice);
+  await page.locator("#close").click();
+  await page.waitForFunction(() => history.state?.view !== "details");
   const toggle = page.locator("#text-switch");
   await toggle.click();
   assert.equal(await toggle.getAttribute("aria-checked"), "true");
@@ -1153,7 +1202,18 @@ try {
   console.log(
     "Passed paired phone contact QR, replay rejection and verified chat without device ID entry.",
   );
+  await page.locator("#reload-contacts:enabled").waitFor();
   assert.ok(await hint.isHidden());
+  alteredReplies.set("/v1/contacts", () => []);
+  await page.locator("#reload-contacts").click();
+  await page.getByText(/No contacts available/).waitFor();
+  await page.locator("#recent").waitFor();
+  await search.fill("other name");
+  assert.ok(await page.locator("#no-results").isHidden());
+  await page.locator("#clear-search").click();
+  alteredReplies.delete("/v1/contacts");
+  await page.locator("#reload-contacts").click();
+  await page.locator("#reload-contacts:enabled").waitFor();
   assert.ok(
     requests.length > 0 &&
       requests.every(
@@ -1167,7 +1227,26 @@ try {
   await linked.waitFor();
   await page.locator("#relink").click();
   await capture("relink");
+  const beforeMismatch = enrollRequests;
+  const mismatch =
+    qr.replace(encode(source.ed25519_pub), "0".repeat(64)) +
+    "&to=" +
+    recipientId;
+  await scanFrame(mismatch);
+  await page
+    .locator("#pair-status")
+    .getByText("Gateway identity changed")
+    .waitFor();
+  assert.ok(await page.locator("#scan-host").isHidden());
+  assert.equal(await page.evaluate(() => window.stoppedTracks()), 1);
   await page.locator("#manual summary").click();
+  await page.locator("#pair-status:empty").waitFor({ state: "attached" });
+  await submit(mismatch);
+  await page
+    .locator("#pair-status")
+    .getByText("Gateway identity changed")
+    .waitFor();
+  assert.equal(enrollRequests, beforeMismatch);
   await submit(replacement);
   await page.getByText(/Pairing failed.*declined/).waitFor();
   await page.locator("#return").click();
@@ -1206,6 +1285,51 @@ try {
   await capture("offline");
   const first = await pending();
   assert.equal(first.length, 1);
+  // Exercise the real storage owner with a pending record outside the
+  // rendered inbox. Stay offline and remove only this synthetic marker.
+  await page.evaluate(async () => {
+    const { openDatabase } = await import("./device.js");
+    const { pendingWork, localPreference } = await import("./outbox.js");
+    const peer = await localPreference("last-recipient");
+    const db = await openDatabase();
+    const eventId = "synthetic-hidden-entry";
+    async function change(add) {
+      const tx = db.transaction("outbox", "readwrite");
+      const done = new Promise((resolve, reject) => {
+        tx.oncomplete = resolve;
+        tx.onabort = () => reject(tx.error);
+      });
+      const store = tx.objectStore("outbox");
+      if (add) {
+        const load = store.getAll();
+        load.onsuccess = () => {
+          const { account, recipient } = load.result[0];
+          store.add({
+            account,
+            recipient,
+            eventId,
+            route: "office",
+            requiresRetry: true,
+          });
+        };
+      } else store.delete(eventId);
+      await done;
+    }
+    try {
+      await change(true);
+      if (
+        (await pendingWork(peer, {})) !== "manual" ||
+        (await pendingWork(peer, null)) !== "ready" ||
+        (await pendingWork({ ...peer, device: "other" }, {})) !== null
+      )
+        throw Error("Retry scope mismatch");
+    } finally {
+      await change(false);
+      db.close();
+    }
+    if ((await pendingWork(peer, {})) !== "route")
+      throw Error("Unexpected office submission");
+  });
   await page.reload();
   await page.locator("#compose:visible").waitFor();
   const otherTab = await context.newPage();
@@ -1251,6 +1375,12 @@ try {
     assert.deepEqual(await pending(), second);
   }
   async function assertManualRetry() {
+    await page.reload();
+    await page.getByText(/Sending paused/).waitFor();
+    await page.locator("#return").click();
+    await page.locator("#recent").click();
+    await page.getByText(/Sending paused/).waitFor();
+    assert.deepEqual(await pending(), second);
     await page.waitForFunction(
       () => !document.querySelector("#settings").disabled,
     );
@@ -1459,6 +1589,7 @@ try {
   });
   await page.locator("#history").evaluate((el) => (el.scrollTop = 0));
   await page.locator("#latest").waitFor();
+  await page.locator("#reply-list button").first().focus();
   peer.stdin.write("/account-msg " + account + " Got it, see you soon!\n");
   assert.equal(
     await readMatch(peerLines, /(account message sent|account send failed:.*)/),
@@ -1473,6 +1604,12 @@ try {
     .getByText("1 new", { exact: true })
     .waitFor();
   assert.ok(await page.locator("#history").evaluate((el) => el.scrollTop < 5));
+  assert.ok(
+    await page
+      .locator("#reply-list button")
+      .first()
+      .evaluate((el) => document.activeElement === el),
+  );
   await capture("unread");
   await page.locator("#latest").click();
   await page.locator("#latest").waitFor({ state: "hidden" });
@@ -1706,8 +1843,56 @@ try {
     }),
     true,
   );
+  // Boot with a damaged but present script. In-app settings are unavailable.
+  const linkedDevice = await page.locator("#device-id").textContent();
+  const activeScope = await page.evaluate(async () => {
+    const registration = await navigator.serviceWorker.ready;
+    const cacheName = (await caches.keys()).find((key) =>
+      key.startsWith("mesh-talk-pwa:" + registration.scope + ":"),
+    );
+    const cache = await caches.open(cacheName);
+    if (
+      (await cache.match("./recover.html")) ||
+      (await cache.match("./recover.js"))
+    )
+      throw Error("Recovery must be independent");
+    await cache.put(
+      "./app.js",
+      new Response("// damaged shell", {
+        headers: { "Content-Type": "application/javascript" },
+      }),
+    );
+    await (
+      await caches.open("other-app")
+    ).put("./unrelated", new Response("preserve"));
+    return registration.scope;
+  });
   await page.reload();
+  await page.locator("#launch a").waitFor();
+  assert.ok(await page.locator("#compose").isHidden());
+  await page.locator("#launch a").click();
+  await page.locator("#restore:enabled").waitFor();
+  await capture("recovery-entry");
+  await page.locator("#restore").click();
+  await page.getByText(/App files verified/).waitFor();
+  assert.equal(
+    await page.evaluate(
+      async () => (await navigator.serviceWorker.ready).scope,
+    ),
+    activeScope,
+  );
+  assert.equal(
+    await page.evaluate(async () => (await caches.match("./unrelated")).text()),
+    "preserve",
+  );
+  await context.setOffline(true);
+  await page.locator("a").click();
   await page.locator("#compose:visible").waitFor();
+  assert.equal(await page.locator("#device-id").textContent(), linkedDevice);
+  await context.setOffline(false);
+  console.log(
+    "Passed independent recovery from a corrupt startup module and offline return with the same device.",
+  );
   assert.equal(
     await page.locator("#message-text").inputValue(),
     "Unsent draft",

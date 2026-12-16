@@ -1117,6 +1117,11 @@ main .avatar[data-tone="3"] {
   outline: 3px solid #dd9322;
   outline-offset: 2px;
 }
+#reply-list .match button:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 4px;
+  box-shadow: 0 0 0 2px #dd9322;
+}
 #reply-list .grouped small {
   position: absolute;
   clip-path: inset(50%);
@@ -1685,4 +1690,20 @@ select,
   display: block;
   overflow-wrap: anywhere;
   margin-block: 0.5rem;
+}
+
+#launch a {
+  display: block;
+  min-height: 44px;
+  padding: 12px;
+  color: inherit;
+  animation: reveal-repair 0s 4s backwards;
+}
+@keyframes reveal-repair {
+  from {
+    visibility: hidden;
+  }
+  to {
+    visibility: visible;
+  }
 }

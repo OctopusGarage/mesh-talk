@@ -11,6 +11,8 @@ import {
 } from "./connection.js";
 import {
   deliverPending,
+  pendingWork,
+  temporaryDeliveryFailure,
   openHistory,
   resumeSentHistory,
   verifySentHistory,
@@ -51,6 +53,17 @@ async function scannedInvitation(fragment) {
   if (!fields || new URL(fields[5]).origin !== fields[5])
     throw Error("Invalid desktop invitation");
   const [, code, account, ed, x, gateway, tls, ca, target] = fields;
+  // All incoming links, including camera and paste, share this identity gate.
+  // Read the stored binding even if the initial UI restore is still in flight.
+  const binding = target && (linked || (await savedBinding()));
+  if (
+    binding &&
+    (gateway !== binding.gateway ||
+      account !== hex(binding.certificate.account_ed25519_pub) ||
+      ed !== hex(binding.source.ed25519_pub) ||
+      x !== hex(binding.source.x25519_pub))
+  )
+    throw Error("Gateway identity changed");
   if (tls && tls !== "none") {
     const [, , start, end] = tls.split(".");
     if (Number(start) >= Number(end)) throw Error("Invalid desktop invitation");
@@ -428,6 +441,7 @@ function describe(error, office = false) {
   if (!zh) return reason;
   return (
     {
+      "Retry the saved message first": "发送已暂停，请先重试已保存的消息。",
       "Post-office identity changed": "邮局身份验证失败，请核对签名公钥。",
       "Enter an HTTPS origin for the post office":
         "请输入邮局的 HTTPS 地址，不要包含路径。",
@@ -462,11 +476,17 @@ try {
   const missing = [];
   if (!globalThis.indexedDB?.open) missing.push("IndexedDB");
   if (!navigator.locks?.request) missing.push("Web Locks");
+  if (
+    !globalThis.isSecureContext ||
+    !globalThis.crypto?.subtle ||
+    !globalThis.crypto?.getRandomValues
+  )
+    missing.push("Web Crypto");
   if (missing.length) {
     message.textContent =
       "This browser session blocks " +
       missing.join(" and ") +
-      ". Allow site storage and open this page in a recent version of Safari or Chrome. Then reload.";
+      ". Allow site storage and open this page over HTTPS in a recent version of Safari or Chrome. Then reload.";
   } else {
     identity.textContent = await deviceId(await loadDevice());
     deviceReady = true;
@@ -486,7 +506,7 @@ if (!deviceReady) {
   if (zh)
     message.textContent = t(
       "",
-      "当前浏览器无法安全保存设备或使用所需的加密功能。请检查网站存储权限，或在新版 Safari 或 Chrome 中重新打开。",
+      "当前浏览器无法安全保存设备或使用所需的加密功能。请检查网站存储权限，并使用新版 Safari 或 Chrome 通过 HTTPS 重新打开。",
     );
   identity.textContent = t("Unavailable", "不可用");
   pair.hidden = true;
@@ -609,6 +629,7 @@ function openDetails() {
   showRoute();
   panel.refresh();
   dialog.showModal();
+  dialog.dispatchEvent(new Event("check-offline"));
   void checkSentCopy();
   if (officeRoute && $("office-settings").open) void refreshSuggestions();
   dialog.scrollTop = 0;
@@ -672,9 +693,18 @@ $("return").onclick = () => {
   show("choose");
   loadContacts();
 };
-$("recent").onclick = () => {
+$("recent").onclick = async () => {
+  const target = recipient;
   show("chat");
-  checkOnOpen();
+  clearTimeout(timer);
+  try {
+    await restoreRetry(target);
+    if (screen !== "chat" || recipient !== target || sending) return;
+    if (retry.hidden) checkOnOpen();
+    else schedule();
+  } catch (error) {
+    if (recipient === target) status.textContent = describe(error);
+  }
 };
 let scanned, displayedRoot, releaseRoot;
 const manual = $("manual"),
@@ -732,7 +762,10 @@ function displayScan() {
   $("rescan").hidden = !scanned && !$("link").classList.contains("diagnosing");
   $("link").classList.toggle("confirming", !!scanned);
   linkButton.hidden = !scanned && !manual.open;
-  if (!scanned) linkButton.textContent = t("Link this phone", "连接此设备");
+  if (linked && scanned?.target)
+    linkButton.textContent = t("Open chat", "打开对话");
+  else if (!scanned)
+    linkButton.textContent = t("Link this phone", "连接此设备");
   $("scan-host").textContent = scanned
     ? t("Confirm this is your computer\n", "请确认这是你自己的电脑\n") +
       scanned.invitation.gateway
@@ -909,6 +942,7 @@ async function loadContacts() {
   $("clear-search").hidden = $("no-results").hidden = true;
   $("recipient-status").textContent = "";
   const hint = $("contact-hint");
+  hint.dataset.state = "loading";
   hint.classList.remove("directory-label");
   hint.hidden = false;
   hint.textContent = t("Loading contacts…", "正在加载联系人…");
@@ -933,10 +967,11 @@ async function loadContacts() {
         (recents.get(chatKey(a))?.clock ?? 0),
     );
     if (view !== contactView) return;
+    hint.dataset.state = contacts.length ? "ready" : "empty";
     hint.classList.toggle("directory-label", !!peers.length && !cached);
     hint.textContent = peers.length
       ? t("Start a chat", "发起聊天")
-      : recipient
+      : recipient && contacts.length
         ? ""
         : t(
             "No contacts available. Keep your computer and a contact online, then refresh.",
@@ -985,6 +1020,7 @@ async function loadContacts() {
     }
   } catch (error) {
     if (view !== contactView) return;
+    hint.dataset.state = "failed";
     hint.textContent = t(
       "Your phone is linked. Check your computer and refresh.",
       "手机已连接。请检查电脑是否在线，然后刷新。",
@@ -1214,15 +1250,32 @@ async function openChat(peer, restore = false) {
   }
   if (!restore) await localPreference("last-recipient", peer).catch(() => {});
   recipient = peer;
-  retry.hidden = !rows.some((row) => row.state === "queued");
-  recoveryStep = retry.hidden ? null : 0;
-  status.textContent = retry.hidden
-    ? ""
-    : t("Saved messages are waiting to send.", "还有消息待发送。");
+  await restoreRetry(peer);
   delay = 5000;
   show("chat");
   paint(rows, true, true);
   if (!history.state?.preferences) checkOnOpen();
+}
+async function restoreRetry(peer) {
+  const via = officeRoute;
+  const work = await pendingWork(peer, via);
+  if (peer !== recipient || via !== officeRoute) return;
+  retry.hidden = !work;
+  recoveryStep = work === "ready" ? 0 : null;
+  status.textContent =
+    work === "route"
+      ? t(
+          "Retry pending messages using their original route.",
+          "请切回原来的发送路径重试待发消息。",
+        )
+      : work === "manual"
+        ? t(
+            "Sending paused. Check access and tap Retry.",
+            "发送已暂停。请检查权限后点重试。",
+          )
+        : work
+          ? t("Saved messages are waiting to send.", "还有消息待发送。")
+          : "";
 }
 function checkOnOpen() {
   if (retry.hidden && recipient) {
@@ -1322,7 +1375,17 @@ function paint(rows, bottom = false, opening = false) {
     items.every((node, i) => node.isEqualNode(list.children[i]))
   )
     return;
+  const focused = document.activeElement;
+  const focusId = list.contains(focused)
+    ? focused.closest("li")?.dataset.message
+    : null;
   list.replaceChildren(...items);
+  if (focusId) {
+    const replacement = items.find((node) => node.dataset.message === focusId);
+    (replacement?.querySelector("button") ?? $("find")).focus({
+      preventScroll: true,
+    });
+  }
   const target =
     position && items.find((node) => node.dataset.message === position.id);
   if (target)
@@ -1741,6 +1804,10 @@ async function check(now = false) {
   } catch (error) {
     if (recipient === target && retry.hidden && !sending && active()) {
       connection();
+      if (error.retryRequired) {
+        retry.hidden = false;
+        recoveryStep = null;
+      }
       status.textContent = describe(error, !!officeRoute);
     }
     delay = 30000;
@@ -1892,9 +1959,12 @@ async function send(text, automatic = false) {
         ),
       );
     }
-    await panel.watch(officeRoute, () => deliverPending(officeRoute, target));
-    const waiting = await replies(target, false);
-    if (waiting.some((row) => row.state === "queued"))
+    await panel.watch(officeRoute, () =>
+      deliverPending(officeRoute, target, {
+        explicitRetry: !automatic && !text,
+      }),
+    );
+    if (await pendingWork(target, officeRoute))
       throw Error(
         t(
           "Retry pending messages using their original route.",
@@ -1905,10 +1975,7 @@ async function send(text, automatic = false) {
   } catch (error) {
     status.textContent = describe(error, !!officeRoute);
     retry.hidden = !queued;
-    const transient =
-      waitingForNetwork ||
-      (error instanceof ConnectionProblem && !error.status) ||
-      (error instanceof GatewayError && [502, 503, 504].includes(error.status));
+    const transient = waitingForNetwork || temporaryDeliveryFailure(error);
     if (!queued || !transient) recoveryStep = null;
     else if (
       error instanceof ConnectionProblem &&
@@ -2003,11 +2070,13 @@ async function route(office, backup = false) {
   dialog.close();
   try {
     await saveRoute();
+    await restoreRetry(recipient);
   } catch (error) {
     status.textContent = describe(error);
     return;
   }
-  check();
+  if (retry.hidden) check();
+  else schedule();
 }
 $("use-office").onclick = () => route(selectedOffice);
 $("use-backup").onclick = () => route(selectedOffice, true);
@@ -2193,7 +2262,10 @@ for (const action of [
         if (!office) throw Error("Verify the post office first");
         if (action === "deposit") {
           const count = await panel.watch(office, () =>
-            deliverPending(office, recipient),
+            deliverPending(office, recipient, {
+              explicitRetry: true,
+              transfer: true,
+            }),
           );
           if (count) {
             retry.hidden = true;
@@ -2276,18 +2348,9 @@ async function restore() {
       // or replace its gateway merely because a URL was opened.
       const next = pending ? await scannedInvitation(pending) : null;
       if (next?.target) {
-        const { gateway, account, source } = next.invitation;
-        if (
-          gateway !== binding.gateway ||
-          hex(account) !== hex(binding.certificate.account_ed25519_pub) ||
-          hex(source.ed25519_pub) !== hex(binding.source.ed25519_pub) ||
-          hex(source.x25519_pub) !== hex(binding.source.x25519_pub)
-        )
-          throw Error("Gateway identity changed");
         show("link");
         scanned = next;
         displayScan();
-        linkButton.textContent = t("Open chat", "打开对话");
       } else {
         const peer = await localPreference("last-recipient");
         if (peer) await openChat(peer, true);

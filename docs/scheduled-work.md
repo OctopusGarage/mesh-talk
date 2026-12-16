@@ -189,6 +189,15 @@ Stop capture on recognition, cancellation, backgrounding, error or timeout.
 The contact picker reads once on entry or manual refresh and discards late
 results on exit. It owns no presence timer or persistent roster.
 
+On chat open, route change and completed submission, inspect the phone's
+bounded outbox (at most 256 entries) for eligible work. Do not infer queue
+state from the 32 visible messages. A denial or invalid proof pauses that
+submission across reloads until explicit retry. Automatic recovery shares
+the existing foreground timer. No idle outbox scans are added. Persist up
+to four failed recovery submissions after crossing first sends. A denial
+or invalid proof stops them sooner. Ordinary submissions skip unexpired
+custody. Manual deposit can explicitly transfer the message to an office.
+
 The PWA editor and history view each coalesce local changes with one
 200 ms timeout. Input saves encrypted text. Scrolling or closing search
 saves the visible message and its offset. Skip identical projections.

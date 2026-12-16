@@ -78,7 +78,8 @@ export async function buildPublicSite({
   for (const name of files.sort()) {
     const bytes = await readFile(join(pwa, name));
     hash.update(name).update(bytes);
-    if (name !== "sw.js") {
+    // Keep recovery independent of a broken worker cache and app imports.
+    if (!["sw.js", "recover.html", "recover.js"].includes(name)) {
       integrity[name === "index.html" ? "./" : name] =
         createHash("sha256").update(bytes).digest("hex");
     }

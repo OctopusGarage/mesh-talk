@@ -3,8 +3,10 @@ import { restoreExchangePair } from "./wire.js";
 import { loadDevice, openDatabase, savedBinding } from "./device.js";
 import { makeReceipt, openReceipt } from "./receipt.js";
 import { federatedMailbox, wrapMail, openMail } from "./mailbox.js";
+import { ConnectionProblem } from "./connection.js";
 import { mailRequest } from "./office.js";
 import {
+  GatewayError,
   accountChat,
   phoneAnnouncement,
   verifyRecipient,
@@ -657,7 +659,49 @@ async function depositHistory(
   await submit(copy.state, copy.next, entry);
 }
 
-export async function deliverPending(office, target, recoveryOnly = false) {
+export function temporaryDeliveryFailure(error) {
+  return (
+    (error instanceof ConnectionProblem && !error.status) ||
+    (error instanceof GatewayError && [502, 503, 504].includes(error.status))
+  );
+}
+function canSubmit(row, office) {
+  return office
+    ? row.route !== "desktop"
+    : row.route !== "office" && !row.custody;
+}
+// Only on chat open, route changes or submission. The window of 32 rendered
+// messages cannot prove that the bounded, durable queue is empty.
+export async function pendingWork(target, office) {
+  const binding = await savedBinding();
+  const owner = await fingerprint(
+    "mesh-talk-account-v1",
+    Uint8Array.from(binding.certificate.account_ed25519_pub),
+  );
+  const db = await openDatabase();
+  try {
+    const rows = await result(
+      db.transaction("outbox").objectStore("outbox").getAll(),
+    );
+    const waiting = rows.filter(
+      (row) =>
+        row.account === owner &&
+        row.recipient === target.device &&
+        !(row.custody?.receipt.expires > Date.now()),
+    );
+    const eligible = waiting.filter((row) => canSubmit(row, office));
+    if (eligible.some((row) => row.requiresRetry)) return "manual";
+    if (eligible.length) return "ready";
+    return waiting.length ? "route" : null;
+  } finally {
+    db.close();
+  }
+}
+export async function deliverPending(
+  office,
+  target,
+  { recoveryOnly = false, explicitRetry = false, transfer = false } = {},
+) {
   const binding = await savedBinding();
   const device = { ...(await loadDevice()), certificate: binding.certificate };
   const owner = await fingerprint(
@@ -666,6 +710,7 @@ export async function deliverPending(office, target, recoveryOnly = false) {
   );
   return navigator.locks.request("mesh-talk-pwa/submission", async () => {
     const db = await openDatabase();
+    let attempted;
     try {
       const rows = await result(
         db.transaction("outbox").objectStore("outbox").getAll(),
@@ -681,6 +726,13 @@ export async function deliverPending(office, target, recoveryOnly = false) {
         if (recoveryOnly && (row.recoveryOffice !== office.key || row.custody))
           continue;
         if (row.account !== owner || row.recipient !== target.device) continue;
+        if (!canSubmit(row, office)) continue;
+        if (!transfer && row.custody?.receipt.expires > Date.now()) continue;
+        if (row.requiresRetry && !explicitRetry)
+          throw Object.assign(Error("Retry the saved message first"), {
+            retryRequired: true,
+          });
+        attempted = row.eventId;
         const { peer, text } = await unprotect(key, row.eventId, row.draft);
         if (
           peer.account !== target.account ||
@@ -689,12 +741,6 @@ export async function deliverPending(office, target, recoveryOnly = false) {
           throw Error("Recipient account or exchange key changed");
         // A lost response may mean the first route has already committed.
         // Never resubmit such a row through an independent delivery owner.
-        if (
-          (row.route === "office" && !office) ||
-          (row.route === "desktop" && office) ||
-          (row.custody && !office)
-        )
-          continue;
         if (!office) {
           const scope = owner + "/" + peer.device;
           const answer = await accountChat(peer, { id: row.eventId, text });
@@ -729,6 +775,7 @@ export async function deliverPending(office, target, recoveryOnly = false) {
               await done;
             },
           );
+          attempted = undefined;
           delivered++;
           continue;
         }
@@ -763,13 +810,40 @@ export async function deliverPending(office, target, recoveryOnly = false) {
         )
           tx.objectStore("outbox").put({
             ...row,
+            requiresRetry: false,
             custody: { office: office.key, receipt },
           });
         else tx.objectStore("outbox").delete(row.eventId);
         await done;
+        attempted = undefined;
         delivered++;
       }
       return delivered;
+    } catch (error) {
+      const requiresRetry = !temporaryDeliveryFailure(error);
+      if (attempted && (requiresRetry || explicitRetry || recoveryOnly)) {
+        // Never resurrect a row retired by a concurrent receipt.
+        const tx = db.transaction("outbox", "readwrite"),
+          done = committed(tx),
+          store = tx.objectStore("outbox");
+        const current = await result(store.get(attempted));
+        if (current) {
+          // A crossed first send can also trigger submission from inbox reads.
+          // Bound that path even across reloads, without another retry timer.
+          const recoveryFailures = recoveryOnly
+            ? (current.recoveryFailures ?? 0) + 1
+            : 0;
+          const paused = requiresRetry || recoveryFailures >= 4;
+          if (paused) error.retryRequired = true;
+          if (
+            !!current.requiresRetry !== paused ||
+            recoveryFailures !== (current.recoveryFailures ?? 0)
+          )
+            store.put({ ...current, requiresRetry: paused, recoveryFailures });
+        }
+        await done;
+      }
+      throw error;
     } finally {
       db.close();
     }
@@ -1427,7 +1501,7 @@ export async function replies(
     });
   // Submission may acquire the DM lock. Release it before retrying.
   if (history.recover) {
-    await deliverPending(office, peer, true);
+    await deliverPending(office, peer, { recoveryOnly: true });
     const updated = await replies(peer, false);
     updated.presence = history.presence;
     return updated;

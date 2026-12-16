@@ -6,7 +6,11 @@
       "name": "First launch and return",
       "subject_file": "site/pwa/index.html",
       "context_files": [
-        "site/pwa/app.js"
+        "site/pwa/app.js",
+        "site/pwa/root-setup.js",
+        "site/pwa/enroll.js",
+        "site/pwa/device.js",
+        "site/pwa/outbox.js"
       ],
       "min_score": 0.85,
       "scenario": "A new phone links to an existing account and later reopens the same app. Review only the supplied client behavior. Do not infer runtime, cryptographic or physical device acceptance.",
@@ -26,7 +30,9 @@
       "subject_file": "site/pwa/chat-tools.js",
       "context_files": [
         "site/pwa/app.js",
-        "site/pwa/index.html"
+        "site/pwa/index.html",
+        "site/pwa/outbox.js",
+        "site/pwa/device.js"
       ],
       "min_score": 0.85,
       "scenario": "Search a verified contact list with and without an active draft. Review only the supplied client behavior. Do not infer runtime, cryptographic or physical device acceptance.",
@@ -155,7 +161,8 @@
       "context_files": [
         "site/pwa/index.html",
         "site/pwa/app.js",
-        "site/pwa/chat-tools.js"
+        "site/pwa/chat-tools.js",
+        "site/pwa/shell.js"
       ],
       "min_score": 0.85,
       "scenario": "Review English and Chinese layouts with dark mode and a small viewport. Review only the supplied client behavior. Do not infer runtime, cryptographic or physical device acceptance.",
@@ -174,7 +181,9 @@
       "name": "Blocked startup and storage recovery",
       "subject_file": "site/pwa/app.js",
       "context_files": [
-        "site/pwa/index.html"
+        "site/pwa/index.html",
+        "site/pwa/device.js",
+        "site/pwa/wire.js"
       ],
       "min_score": 0.85,
       "scenario": "Opening a restricted browser or one with missing crypto support. Review the supplied client source only. Describe runtime checks separately.",
@@ -184,7 +193,8 @@
       ],
       "captures": [
         "blocked-IndexedDB",
-        "blocked-Web-Locks"
+        "blocked-Web-Locks",
+        "blocked-Web-Crypto"
       ]
     },
     {
@@ -231,7 +241,12 @@
       "subject_file": "site/pwa/app.js",
       "context_files": [
         "site/pwa/index.html",
-        "site/pwa/connection.js"
+        "site/pwa/connection.js",
+        "site/pwa/enroll.js",
+        "site/pwa/recipient.js",
+        "site/pwa/device.js",
+        "site/pwa/root-setup.js",
+        "site/pwa/wire.js"
       ],
       "min_score": 0.85,
       "scenario": "Inspect a computer link with a target and a certificate hint. Review the supplied client source only. Describe runtime checks separately.",
@@ -288,7 +303,10 @@
       "subject_file": "site/pwa/app.js",
       "context_files": [
         "site/pwa/index.html",
-        "site/pwa/chat-tools.js"
+        "site/pwa/chat-tools.js",
+        "site/pwa/recipient.js",
+        "site/pwa/connection.js",
+        "site/pwa/device.js"
       ],
       "min_score": 0.85,
       "scenario": "Load contacts, then simulate an empty or rejected directory. Review the supplied client source only. Describe runtime checks separately.",
@@ -344,7 +362,11 @@
       "subject_file": "site/pwa/app.js",
       "context_files": [
         "site/pwa/index.html",
-        "site/pwa/outbox.js"
+        "site/pwa/outbox.js",
+        "site/pwa/connection.js",
+        "site/pwa/recipient.js",
+        "site/pwa/office.js",
+        "site/pwa/receipt.js"
       ],
       "min_score": 0.85,
       "scenario": "Go offline and retry without duplicating a pending message. Review the supplied client source only. Describe runtime checks separately.",
@@ -363,7 +385,10 @@
       "subject_file": "site/pwa/app.js",
       "context_files": [
         "site/pwa/index.html",
-        "site/pwa/routes.js"
+        "site/pwa/routes.js",
+        "site/pwa/office.js",
+        "site/pwa/connection.js",
+        "site/pwa/mailbox.js"
       ],
       "min_score": 0.85,
       "scenario": "A suggested office is shown for a paired computer. Review the supplied client source only. Describe runtime checks separately.",
@@ -382,7 +407,11 @@
       "subject_file": "site/pwa/app.js",
       "context_files": [
         "site/pwa/index.html",
-        "site/pwa/connection.js"
+        "site/pwa/connection.js",
+        "site/pwa/office.js",
+        "site/pwa/wire.js",
+        "site/pwa/envelope.js",
+        "site/pwa/device.js"
       ],
       "min_score": 0.85,
       "scenario": "Add an office manually and view its grant. Review the supplied client source only. Describe runtime checks separately.",
@@ -402,7 +431,12 @@
       "subject_file": "site/pwa/app.js",
       "context_files": [
         "site/pwa/index.html",
-        "site/pwa/routes.js"
+        "site/pwa/routes.js",
+        "site/pwa/connection.js",
+        "site/pwa/recipient.js",
+        "site/pwa/outbox.js",
+        "site/pwa/device.js",
+        "site/pwa/office.js"
       ],
       "min_score": 0.85,
       "scenario": "Choose between a saved office, a backup and the computer. Review the supplied client source only. Describe runtime checks separately.",
@@ -485,7 +519,9 @@
       "context_files": [
         "site/pwa/shell.css",
         "site/pwa/chat.css",
-        "site/pwa/index.html"
+        "site/pwa/index.html",
+        "site/pwa/app.js",
+        "site/pwa/chat-tools.js"
       ],
       "min_score": 0.85,
       "scenario": "Compare a tab with an installed window and edit text in landscape. Review the supplied client source only. Describe runtime checks separately.",
@@ -506,7 +542,8 @@
       "subject_file": "site/pwa/install.js",
       "context_files": [
         "site/pwa/index.html",
-        "site/pwa/manifest.webmanifest"
+        "site/pwa/manifest.webmanifest",
+        "site/pwa/shell.js"
       ],
       "min_score": 0.85,
       "scenario": "Dismiss installation, cancel sharing, then deny clipboard access from an invitation URL. Review the supplied client source only. Describe runtime checks separately.",
@@ -525,19 +562,26 @@
       "name": "Offline repair",
       "subject_file": "site/pwa/offline.js",
       "context_files": [
+        "site/pwa/recover.html",
+        "site/pwa/recover.js",
+        "tools/help/build-site.mjs",
         "site/pwa/sw.js",
-        "site/pwa/index.html"
+        "site/pwa/index.html",
+        "site/pwa/app.js",
+        "site/pwa/device.js"
       ],
       "min_score": 0.85,
       "scenario": "Evict one shell asset, reconnect and repair with the same device. Review the supplied client source only. Describe runtime checks separately.",
       "rubric": [
         "Readiness depends on the active cache. An unsuccessful update cannot force a running client to reload.",
         "An open second window or unfinished edit blocks manual activation. An update preserves local device identity.",
+        "A damaged app module cannot block the independent recovery entry. Missing assets from a different release must not execute.",
         "Repair checks revision integrity and never deletes private storage. A failed repair has an actionable retry."
       ],
       "captures": [
         "repair",
-        "repaired"
+        "repaired",
+        "recovery-entry"
       ]
     }
   ]

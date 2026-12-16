@@ -94,12 +94,19 @@ export function chatTools($, t, field, rememberSheet, onSearchClosed) {
         (!directory && key && !term && !row.classList.contains("has-preview"));
     $("recent").hidden = !key || !matches($("recent"));
     const missing = contacts.every((row) => row.hidden);
+    const ready = $("contact-hint").dataset.state === "ready";
     $("contact-hint").hidden =
-      (!!term && missing) ||
-      ($("contact-hint").classList.contains("directory-label") &&
-        (directory || !!key || !!term));
-    $("clear-search").hidden = $("no-results").hidden =
-      !term || !missing || !$("recent").hidden || $("reload-contacts").disabled;
+      ready &&
+      ((!!term && missing) ||
+        ($("contact-hint").classList.contains("directory-label") &&
+          (directory || !!key || !!term)));
+    $("clear-search").hidden = !term;
+    $("no-results").hidden =
+      !ready ||
+      !term ||
+      !missing ||
+      !$("recent").hidden ||
+      $("reload-contacts").disabled;
   }
   search.oninput = filter;
   $("clear-search").onclick = () => {

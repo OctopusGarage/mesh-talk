@@ -675,6 +675,9 @@ can consume the matching draft during submission. A reading anchor and
 a local new-message count never acknowledge delivery or mark remote
 messages read. A missing anchor falls back to the latest message.
 The verified directory remains authoritative for contact selection.
+Keep the online recovery entry independent from the offline shell. Verify
+an evicted asset against the active version before serving its replacement.
+Only an explicit repair rechecks every cached digest. Idle clients do no work.
 Version changes require explicit activation or the normal worker lifecycle.
 Do not replace an active editor or force a different window to reload.
 

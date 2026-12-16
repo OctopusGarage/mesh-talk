@@ -4,9 +4,18 @@ const prefix = "mesh-talk-pwa:" + scope + ":";
 const cacheName = prefix + "__SHELL_REVISION__";
 const files = "__SHELL_FILES__";
 const home = new URL("./", scope).href;
-const urls = new Set(
-  Object.keys(files).map((file) => new URL(file, scope).href),
+const urls = new Map(
+  Object.entries(files).map(([file, hash]) => [
+    new URL(file, scope).href,
+    hash,
+  ]),
 );
+async function verifiedDownload(url) {
+  const response = await fetch(url, { cache: "reload" });
+  if (!response.ok || (await digest(response.clone())) !== urls.get(url))
+    return null;
+  return response;
+}
 
 async function digest(response) {
   const hash = await crypto.subtle.digest(
@@ -22,7 +31,7 @@ async function installShell() {
   const cache = await caches.open(cacheName);
   try {
     await cache.addAll(
-      Array.from(urls, (url) => new Request(url, { cache: "reload" })),
+      Array.from(urls.keys(), (url) => new Request(url, { cache: "reload" })),
     );
     // An edge may still serve the previous release with HTTP 200. Never
     // activate a mixed shell or remove the last working cache in that case.
@@ -61,9 +70,16 @@ self.addEventListener("fetch", (event) => {
       : request.url;
   if (!urls.has(url)) return;
   event.respondWith(
-    caches
-      .open(cacheName)
-      .then(async (cache) => (await cache.match(url)) || fetch(request)),
+    caches.open(cacheName).then(async (cache) => {
+      const hit = await cache.match(url);
+      if (hit) return hit;
+      // A cache miss during rollout must not run newer code in an older page.
+      const file = await verifiedDownload(url);
+      if (file) return file;
+      return url === home
+        ? Response.redirect(new URL("recover.html", scope).href)
+        : Response.error();
+    }),
   );
 });
 
@@ -74,17 +90,24 @@ async function coverage(repair) {
   const present = new Set((await cache.keys()).map((request) => request.url));
   for (const [file, expected] of Object.entries(files)) {
     const url = new URL(file, scope).href;
-    if (present.has(url)) continue;
+    if (present.has(url)) {
+      if (!repair) continue;
+      const cached = await cache.match(url);
+      if (cached?.ok && (await digest(cached)) === expected) continue;
+    }
     if (!repair) return false;
-    const response = await fetch(url, { cache: "reload" });
-    if (!response.ok || (await digest(response.clone())) !== expected)
-      return false;
+    const response = await verifiedDownload(url);
+    if (!response) return false;
     await cache.put(url, response);
   }
   return true;
 }
 self.addEventListener("message", (event) => {
   const port = event.ports[0];
+  if (!event.source?.url?.startsWith(scope)) {
+    port?.postMessage(false);
+    return;
+  }
   if (port && event.data === "build") {
     port.postMessage(cacheName.slice(prefix.length, prefix.length + 10));
     return;
@@ -112,9 +135,13 @@ self.addEventListener("message", (event) => {
     );
     return;
   }
-  if (!port || !["check-shell", "repair-shell"].includes(event.data)) return;
+  if (
+    !port ||
+    !["check-shell", "repair-shell", "verify-and-repair"].includes(event.data)
+  )
+    return;
   event.waitUntil(
-    coverage(event.data === "repair-shell").then(
+    coverage(event.data !== "check-shell").then(
       (ok) => port.postMessage(ok),
       () => port.postMessage(false),
     ),

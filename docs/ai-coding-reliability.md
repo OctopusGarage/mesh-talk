@@ -1881,7 +1881,10 @@ IndexedDB records belong to that installation. Compare a draft revision
 inside the same transaction that consumes it. A stale window must never
 delete a newer edit. For reload tests, wait for the exact committed value
 or anchor and offset. A prior record may already exist. Check the restored
-UI and a second writer in `scripts/e2e-pwa-enrollment.mjs`.
+UI and a second writer in `scripts/e2e-pwa-enrollment.mjs`. Reconstruct
+retry eligibility from the durable queue including any explicit pause.
+A recent-message display window can evict pending rows. Test a hidden
+queued item, a denied submission and a forged response across reloads.
 
 For an offline app shell, HTTP success does not establish a consistent
 release. The site builder records each asset digest before publication.
@@ -1889,6 +1892,9 @@ The service worker validates the complete candidate cache before activation
 and preserves the active cache on failure. Exercise a stale asset served
 with HTTP 200 and recovery on the next load in
 `scripts/e2e-pwa-enrollment.mjs`. Never clear device keys to repair the shell.
+Keep the recovery entry and its dependencies outside the failing cache.
+Test a damaged boot module while the worker is still active, a cache miss
+during rollout and an offline return with the original draft and identity.
 
 Choose the scope separately from durability. A “hide on this device” decision
 survives restart in the matching native profile and stays on that device. Use

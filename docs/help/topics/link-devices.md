@@ -191,8 +191,11 @@ to jump to the bottom. The count covers arrivals in the open chat.
 Open **Settings → Updates and offline access** to check for a new version.
 Finish editing and close other windows before tapping **Update now**.
 If offline setup fails, reconnect and choose **Repair offline launch online**.
-This checks the app files and preserves the device link. If the app cannot
-open at all, reopen it online. Finish drafts before closing all windows for
+This checks the app files and preserves the device link. If startup stops at **Opening chats**, reconnect and tap **Repair online**.
+The independent `recover.html` page beside the app checks the active version
+and replaces missing or damaged files. Return to the app after verification.
+If that version is no longer available, close all windows and reopen online.
+Use the original installation to keep your local data. Finish drafts before closing all windows for
 an update. Offline launch alone does not guarantee message delivery.
 
 ### If the phone cannot connect
@@ -322,7 +325,9 @@ it in the foreground after reconnecting. Mesh Talk retries saved messages
 automatically, including after a restart. If your gateway is still unreachable
 after several attempts, check its connection and tap **Retry** on the original
 message. You can leave a new draft in the composer. Each retry reuses the
-saved message identifier. For 403, check phone and contact permissions.
+saved message identifier. A denial or invalid response pauses automatic
+sending even after restart. For 403, check phone and contact permissions.
+After verifying access, tap **Retry** in that chat on the original route.
 
 To revoke this gateway's access for a lost phone, enter
 `/pwa-revoke <full-phone-device-id>` on the pairing node. This removes its
