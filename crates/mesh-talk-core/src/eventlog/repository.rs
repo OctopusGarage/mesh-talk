@@ -114,6 +114,7 @@ struct PublishedOrder {
 pub(crate) struct EventRepository {
     database: RepositoryOwner,
     domain: EventDomainId,
+    attachment_cleanup_span: std::sync::Mutex<Option<(i64, i64)>>,
     payload_schema: std::sync::OnceLock<()>,
     signature_proofs: Box<std::sync::Mutex<std::collections::HashSet<SignatureProof>>>,
     #[cfg(test)]
@@ -231,6 +232,7 @@ impl EventRepository {
         })?;
         let repository = Self {
             database,
+            attachment_cleanup_span: Default::default(),
             payload_schema: Default::default(),
             domain,
             signature_proofs: Default::default(),

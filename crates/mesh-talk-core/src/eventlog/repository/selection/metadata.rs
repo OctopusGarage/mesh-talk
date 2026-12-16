@@ -94,7 +94,10 @@ impl EventRepository {
         )?;
         Ok(())
     }
-    fn compaction_revisions_on(&self, c: &Connection) -> Result<(i64, i64), LogError> {
+    pub(in crate::eventlog::repository) fn compaction_revisions_on(
+        &self,
+        c: &Connection,
+    ) -> Result<(i64, i64), LogError> {
         // One SQLite snapshot observes both sides of the partition, including
         // concurrent publication. Legacy databases start with no classified row.
         let (destructive, classified): (i64, i64) = c.prepare_cached(

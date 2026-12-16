@@ -252,13 +252,13 @@ impl Node {
         else {
             return Ok(false);
         };
-        let current_epoch = self
+        if !self
             .log
             .lock()
             .expect("log lock")
             .repository()?
-            .receive_repair_revision()?;
-        if current_epoch != epoch {
+            .semantic_hint_epoch_matches(epoch)?
+        {
             return Ok(false);
         }
         // Even the unconditional own-recipient exclusion must cross the current
@@ -344,13 +344,13 @@ impl Node {
         let Some((inner, own, epoch)) = bounded::<([u8; 32], bool, i64)>(&body) else {
             return Ok(false);
         };
-        let current = self
+        if !self
             .log
             .lock()
             .expect("log lock")
             .repository()?
-            .receive_repair_revision()?;
-        if epoch != current {
+            .semantic_hint_epoch_matches(epoch)?
+        {
             return Ok(false);
         }
         // Run the account/lifetime check even for own-author classifications,

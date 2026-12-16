@@ -745,6 +745,43 @@ async fn assert_consent_mapping_survives_reopen(own: bool, unknown: bool, cache_
             .body_read_counts(),
         reads
     );
+    let before_cleanup = office.state.body_read_counts();
+    // Attachment reclamation invalidates traversal, but does not erase
+    // authenticated consent or Profile processing facts.
+    for (byte, chunks) in [(185, 1), (186, 65)] {
+        let file = ConversationId::new([byte; 32]);
+        for _ in 0..chunks {
+            node.append_event(file, EventKind::Message, vec![0; 64])
+                .unwrap();
+        }
+        let mut log = node.log.lock().unwrap();
+        let before = log.repository().unwrap().receive_repair_revision().unwrap();
+        let queued = log.start_file_cleanup(file).unwrap();
+        assert_eq!(queued, chunks > 64);
+        drop(log);
+        if queued {
+            node.finish_file_cleanup(file).unwrap();
+        }
+        assert!(
+            node.log
+                .lock()
+                .unwrap()
+                .repository()
+                .unwrap()
+                .receive_repair_revision()
+                .unwrap()
+                > before
+        );
+        assert!(node.consent_transport_seen(mailbox.id(), outer_id).unwrap());
+    }
+    if !unknown {
+        exchange_receive_only(&node, office.clone(), &relay, &remote.public()).await;
+        assert_eq!(
+            office.state.body_read_counts(),
+            before_cleanup,
+            "cleanup must not cause another control GET"
+        );
+    }
     let mut hint_key = b"consent-v1".to_vec();
     hint_key.extend_from_slice(&node.account.public().ed25519_pub);
     hint_key.extend_from_slice(mailbox.id().as_bytes());
@@ -2059,6 +2096,17 @@ async fn assert_semantic_transport_mapping_reuse(own: bool) {
         "reopened semantic mapping must remain outside retained HAVE/custody"
     );
 
+    let cleanup = || {
+        let file = ConversationId::new([187; 32]);
+        node.append_event(file, EventKind::Message, vec![0; 64])
+            .unwrap();
+        assert!(!node.log.lock().unwrap().start_file_cleanup(file).unwrap());
+    };
+    cleanup();
+    assert!(node.semantic_profile_seen(mailbox.id(), outer_id).unwrap());
+    exchange_receive_only(&node, office.clone(), &relay, &remote.public()).await;
+    assert_eq!(office.state.body_read_counts(), classified_reads);
+
     // Real retained-history deletion must revoke the new semantic shortcut,
     // even when the exact presentation fact itself remains durable.
     let ordinary = ConversationId::new([196; 32]);
@@ -2101,6 +2149,8 @@ async fn assert_semantic_transport_mapping_reuse(own: bool) {
             .unwrap()
             > before_delete
     );
+    // A second cleanup must not bridge the unrelated deletion.
+    cleanup();
     assert!(!node.semantic_profile_seen(mailbox.id(), outer_id).unwrap());
     let reads_before_repair = office.state.body_read_counts();
     exchange_receive_only(&node, office.clone(), &relay, &remote.public()).await;

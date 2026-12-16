@@ -822,6 +822,11 @@ reproduction; never describe a passing correctness test as performance acceptanc
    disposable query work, channel queue scheduling or optional transport checkpoints must not invalidate otherwise unchanged semantic work
    hints. Enforce that exclusion at the SQL table/transaction owner, preserving
    current authority, default write fences and rollback behavior.
+   Attachment retirement may add at most two indexed revision observations
+   per cleanup transaction and one fixed interval per repository. It adds no
+   startup scan, background wake or durable write. Check zero additional relay
+   body reads for already classified Profile and consent controls during cleanup.
+   Measure process writes separately under load and after returning to idle.
    Checkpoint replayable cleanup scans once per bounded page, retaining fresh
    reference/revision checks and durability for each actual deletion. A failed
    page may repeat its bounded reads without losing accepted data or skipping

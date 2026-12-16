@@ -3658,7 +3658,7 @@ skipping an ordinary GET, the receiver rechecks current receive policy, account
 ownership and repair revision. Foreign sources also require their exact durable
 Profile-processing fact; local-device classifications still check the current
 account owner. These mappings never enter retained pairs, HAVE or custody.
-Dependency repair bypasses them. Real destructive changes invalidate them, while
+Dependency repair bypasses them. Unrelated history deletion invalidates them, while
 authorized semantic compaction preserves their qualification. Missing, corrupt,
 evicted or failed optional mappings fall back to the original authenticated GET;
 a failed authoritative fact read cannot acknowledge an event. Unchanged hits
@@ -3673,6 +3673,16 @@ account owner and incoming repair revision; ambiguous, missing or replaced
 received records miss. Authoritative read failures cannot acknowledge progress.
 Dependency repair bypasses these hints, and neither classification grants
 retained HAVE or custody. Optional mapping failures retain authenticated GET.
+
+For these two signed classifications only, a previous incoming repair revision
+also qualifies within a continuous interval ending at the current revision.
+The local repository observes both counters inside the attachment cleanup
+transaction and extends this interval only after commit, for a single raw
+increment with unchanged compaction count. This covers small file cleanup and
+both lifecycle transitions of queued retirement. A gap starts a new interval.
+Reopen forgets it. No persisted revision changes meaning. Receipt cursors,
+pending work, dependency repair, selection views and custody retain their
+original checks. A failed authoritative revision read still fails the lookup.
 
 A page cursor is saved only after every ID is either admitted, supported by
 retained local evidence, exact account-scoped terminal Profile-processing or

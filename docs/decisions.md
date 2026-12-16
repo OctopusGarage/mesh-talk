@@ -3,6 +3,15 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Reuse exact mailbox classifications across attachment cleanup
+
+Retiring transient chunks changes retained history and invalidates traversal.
+It does not change Profile processing or consent decisions. Keep a single
+in-memory interval of consecutive committed attachment cleanup revisions per
+repository for those two signed hints. Preserve exact ownership and fact checks.
+Ordinary deletion breaks continuity and reopening discards the interval.
+See [mailbox synchronization](network-design-reference.md#incremental-opaque-mailbox-synchronization).
+
 ## Keep signed avatar revisions deliverable
 
 The marketplace tests each current avatar on Chromium and WebKit at 256 px.

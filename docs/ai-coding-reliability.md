@@ -2099,6 +2099,13 @@ regression reconstructs the exact legacy serializer and exercises that collision
 through actual compaction and parent retirement. Invalidate only the obsolete
 completion qualification; preserve compatible receive cursors and pending work.
 
+When maintenance invalidates a global cursor, check whether independently
+verified facts would be downloaded and written again. Scope reuse to the exact
+transaction owner and test a real deletion between two cleanups. The
+`incremental_receive_exact_consent_mapping_survives_reopen` and
+`incremental_receive_processed_profile_transport_mapping_survives_fresh_operation_and_reopen`
+tests check relay body reads and forced recovery across that boundary.
+
 Keep presentation availability separate from transport availability. A local
 managed copy can satisfy UI progress/export after signed ciphertext is reclaimed,
 while network custody still requires retained signed chunks and the original final
