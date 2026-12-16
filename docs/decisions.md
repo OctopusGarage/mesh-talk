@@ -358,7 +358,9 @@ Message placement, spacing and reading size share one profile setting per prefer
 
 Use the version generator to prove the exact next patch before narrowing a PR.
 A manifest allowlist alone would also admit dependency and script changes.
-Keep update checks on the PR and full verification on main. See
+Keep update checks on the PR and main. For the same exact patch on main,
+allow each successful parent platform to supply its verified execution and
+coverage while rebuilding version consumers and running security checks. See
 [development patch scope](ci-maintenance.md#development-patch-pr-scope).
 
 ## Track first-pass reliability separately from time to green

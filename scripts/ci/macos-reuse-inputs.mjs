@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { isProseChange, parseRawDiff } from "./docs-scope.mjs";
+import { developmentPush, isProseChange, parseRawDiff } from "./docs-scope.mjs";
 
 // Keep an independent main run for changes outside the excluded desktop Host, renderer and ordinary
 // prose. In particular, first-pass Rust acceptance has diverged on identical trees.
@@ -36,7 +36,8 @@ export function eligibleMacosDiff(raw) {
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   let eligible = false;
   try {
-    eligible = eligibleMacosInputs(process.env.PUSH_BEFORE, process.env.GITHUB_SHA);
+    eligible = eligibleMacosInputs(process.env.PUSH_BEFORE, process.env.GITHUB_SHA) ||
+      await developmentPush(process.env.PUSH_BEFORE, process.env.GITHUB_SHA);
   } catch {
     console.log("Running fresh macOS tests because the changed inputs could not be verified.");
   }

@@ -5,13 +5,18 @@ import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { candidateEvidence, githubReader, requireJob } from "./verified-main-results.mjs";
+import { developmentEvidence, platformEvidence, githubReader, requireJob } from "./verified-main-results.mjs";
 
 export const desktopReuseMode = mode => mode || "enabled";
 
 async function desktopEvidence(options) {
   const { read } = options;
-  const evidence = await candidateEvidence(options, { file: "e2e-ui.yml", gate: "Playwright UI E2E", label: "desktop UI" });
+  const policy = { file: "e2e-ui.yml", gate: "Playwright UI E2E", label: "desktop UI" };
+  const parent = options.mainPush ? await developmentEvidence(options, policy.file) : null;
+  const evidence = await platformEvidence(options, policy, parent, "Full Linux UI regression",
+    "Restore verified browser coverage for main publication");
+  if (parent) evidence.versionParent = parent.url;
+  if (evidence === parent) return evidence;
   const { run } = evidence;
   const { jobs } = evidence;
   // A partial rerun may retain the successful collector from an earlier attempt.
@@ -75,7 +80,7 @@ async function retainedArtifact(read, run, name) {
 export async function linuxEvidence({ jobs, run, pr, candidate, url }, read) {
   assert.equal(run.run_attempt, 1, "retried browser candidate");
   const firstPass = (name, step) => assert.equal(requireJob(jobs, name, step).run_attempt, 1);
-  firstPass("Playwright UI E2E", `Verified core UI for PR ${pr.number} at ${candidate}`);
+  if (run.event !== "push") firstPass("Playwright UI E2E", `Verified core UI for PR ${pr.number} at ${candidate}`);
   for (const step of ["Frontend unit tests and coverage", "Seal browser unit line map from this run",
     "Upload browser unit line map", "Publish frontend coverage"]) firstPass("Frontend unit coverage", step);
   for (let shard = 1; shard <= 4; shard++) {
@@ -87,15 +92,17 @@ export async function linuxEvidence({ jobs, run, pr, candidate, url }, read) {
     "Merge browser coverage", "Preserve candidate browser line coverage", "Upload browser coverage"]) {
     firstPass("Full Linux UI regression", step);
   }
+  const coverage = await retainedArtifact(read, run, `browser-lcov-${candidate}-${run.id}-1`);
+  firstPass("Full Linux UI regression", `Candidate browser LCOV artifact ${coverage.id} at ${coverage.digest.slice(7)}`);
+  // Main executes only the Linux browser suite, without the PR report matrix.
+  if (run.event === "push") return { coverage, reportUrl: url };
   firstPass("Chromium portable evidence", "Validate every OS and the complete portable inventory");
   firstPass("Merged UI reports", "Render each OS report from its raw blobs");
   firstPass("Merged UI reports", "Preserve merged UI reports");
   const report = await retainedArtifact(read, run, "merged-ui-1");
-  const coverage = await retainedArtifact(read, run, `browser-lcov-${candidate}-${run.id}-1`);
   // Bind each immutable artifact ID and digest to the uploading job, even if
   // another job in the run later overwrites an artifact with the same name.
   firstPass("Merged UI reports", `Candidate merged UI artifact ${report.id} at ${report.digest.slice(7)}`);
-  firstPass("Full Linux UI regression", `Candidate browser LCOV artifact ${coverage.id} at ${coverage.digest.slice(7)}`);
   return { coverage, reportUrl: `${url.split("/attempts/")[0]}/artifacts/${report.id}` };
 }
 
@@ -168,7 +175,7 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const mode = desktopReuseMode(REUSE_MODE);
   let linux = "";
   try {
-    const evidence = await desktopEvidence({ repo, before, after, read });
+    const evidence = await desktopEvidence({ repo, before, after, read, mainPush: true });
     const proof = await linuxEvidence(evidence, read);
     assert.ok(proof.coverage.size_in_bytes <= 8 * 1024 * 1024, "oversized coverage archive");
     const zip = execFileSync("gh", ["api", `repos/${repo}/actions/artifacts/${proof.coverage.id}/zip`],
@@ -178,6 +185,10 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
       mkdirSync("target/reused-browser", { recursive: true });
       writeFileSync("target/reused-browser/e2e.lcov", data.browser);
       writeFileSync("target/reused-browser/lcov.info", data.unit);
+      if (evidence.versionParent) {
+        appendFileSync(process.env.GITHUB_OUTPUT, "version_parent=true\n");
+        appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Version-only parent: ${evidence.versionParent}.\n`);
+      }
       linux = evidence.url;
     }
     console.log("Verified frontend unit and browser coverage:", proof.reportUrl);

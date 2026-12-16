@@ -123,6 +123,51 @@ export function githubReader(repo, token) {
   };
 }
 
+// Only the immediate predecessor is eligible. Require successful, first-pass
+// platform evidence even if an unrelated platform made the whole run fail.
+export async function versionParent({ repo, before, after, read, now = Date.now }, file) {
+  const pulls = await read(`commits/${after}/pulls?per_page=100`);
+  const [pr] = pulls;
+  assert.ok(pulls.length === 1 && pr.merged_at && pr.merge_commit_sha === after &&
+    pr.base.ref === "main" && pr.base.repo.full_name === repo && pr.head.repo.full_name === repo &&
+    sha.test(pr.head.sha), "unverified development PR");
+  const [run] = (await read(`actions/workflows/${file}/runs?event=push&branch=main&head_sha=${before}&per_page=1`)).workflow_runs;
+  assert.ok(run && Number.isSafeInteger(run.id) && run.id > 0 && run.path === `.github/workflows/${file}` &&
+    run.repository.full_name === repo && run.head_repository.full_name === repo &&
+    run.head_sha === before && run.head_branch === "main" && run.event === "push" &&
+    run.status === "completed" && ["success", "failure"].includes(run.conclusion) &&
+    Number.isSafeInteger(run.run_attempt) && run.run_attempt > 0, "unverified parent run");
+  const age = now() - Date.parse(run.created_at);
+  assert.ok(age >= 0 && age <= 86400000, "parent outside 24-hour window");
+  const load = async path => {
+    const page = await read(`actions/runs/${run.id}/${path}`);
+    assert.equal(page.jobs.length, page.total_count, "incomplete parent jobs");
+    for (const job of page.jobs) assert.ok(job.run_id === run.id && job.head_sha === before &&
+      job.status === "completed", "different parent job source");
+    return page.jobs;
+  };
+  const jobs = await load("jobs?filter=latest&per_page=100");
+  const firstJobs = run.run_attempt > 1 ? await load("attempts/1/jobs?per_page=100") : undefined;
+  return { run, jobs, firstJobs, candidate: before, url: `https://github.com/${repo}/actions/runs/${run.id}/attempts/${run.run_attempt}` };
+}
+
+// When main imported a PR report, revalidate the original full candidate
+// against that parent tree. Never follow another version-only substitution.
+export async function platformEvidence(options, policy, parent, name, accepted) {
+  if (!parent) return candidateEvidence(options, policy);
+  requireFirstExecution(parent, name);
+  if (!requireJob(parent.jobs, name).steps.some(s => s.name === accepted && s.conclusion === "success")) return parent;
+  const commit = await options.read(`git/commits/${options.before}`);
+  assert.ok(commit.sha === options.before && commit.parents.length === 1, "ambiguous parent history");
+  return candidateEvidence({ ...options, before: commit.parents[0].sha, after: options.before }, policy);
+}
+
+export async function developmentEvidence(options, file) {
+  const { developmentPush } = await import("./docs-scope.mjs");
+  if (!await developmentPush(options.before, options.after)) return null;
+  return versionParent(options, file);
+}
+
 const profiles = {
   ci: {
     file: "ci.yml", gate: "Full Rust CI candidate", label: "ci",
@@ -145,7 +190,9 @@ const profiles = {
 export async function findMainResults(profile, options) {
   const policy = profiles[profile];
   assert.ok(policy, "unknown main CI profile");
-  const evidence = await candidateEvidence(options, policy);
+  const parent = profile === "ci" && options.mainPush ? await developmentEvidence(options, policy.file) : null;
+  const evidence = await platformEvidence(options, policy, parent, "checks (macos-latest)",
+    "Accept verified PR partitions and require fresh native coverage");
   if (profile !== "ci") assert.equal(evidence.run.run_attempt, 1, "retried PR requires fresh main tests");
   for (const [name, step] of policy.jobs) requireFirstExecution(evidence, name, step);
   const { run, candidate } = evidence;
@@ -167,7 +214,7 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const mode = REUSE_MODE || "enabled";
   if (mode === "enabled" || mode === "observe") {
     try {
-      const url = await findMainResults(process.argv[2], { repo, before, after, read: githubReader(repo, GH_TOKEN) });
+      const url = await findMainResults(process.argv[2], { repo, before, after, read: githubReader(repo, GH_TOKEN), mainPush: true });
       if (mode === "enabled") source = url;
       summary = source ? `reusing ${source}` : `eligible ${url}, running fresh`;
     } catch (error) {
