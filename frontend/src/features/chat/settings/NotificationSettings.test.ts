@@ -360,6 +360,51 @@ it("discards a tone import that finishes after the account changes", async () =>
   expect(mocks.update).not.toHaveBeenCalled();
 });
 
+it("shows completed visits only to their owner and clears them from settings", async () => {
+  const { PreparedViewSettings } = await import("./PreparedViewSettings");
+  const { useChat } = await import("@/store/chat");
+  const { useSettings } = await import("@/store/settings");
+  const { useLinkedActivity } = await import("@/store/linkedView");
+  const previous = useSettings.getState(),
+    before = useChat.getState();
+  try {
+    useSettings.setState({ owner: "alice", callsEnabled: true });
+    useChat.setState({ myId: "here", myAccountId: "account", ready: true });
+    useLinkedActivity.setState({
+      owner: "bob",
+      visits: [
+        {
+          peer: "peer-id",
+          host: true,
+          control: true,
+          route: "turn",
+          startedAt: 1,
+          endedAt: 2,
+          outcome: "peerEnded",
+        },
+      ],
+    });
+    await act(async () =>
+      root.render(createElement(PreparedViewSettings, { owner: "alice" })),
+    );
+    expect(host.textContent).not.toContain("peer-id");
+    await act(async () => useLinkedActivity.setState({ owner: "alice" }));
+    const details = host.querySelector("details")!;
+    await act(async () => details.querySelector("summary")!.click());
+    expect(details.textContent).toContain("peer-id");
+    expect(details.textContent).toContain("Remote control · TURN");
+    expect(details.textContent).toContain(i18n.t("linkedView.peerEnded"));
+    await act(async () => details.querySelector("button")!.click());
+    expect(host.querySelector("details")).toBeNull();
+    expect(useLinkedActivity.getState().visits).toEqual([]);
+  } finally {
+    await act(async () => root.render(null));
+    useLinkedActivity.setState({ owner: undefined, visits: [] });
+    useSettings.setState(previous);
+    useChat.setState(before);
+  }
+});
+
 it("explains a window-only selection and clears the alert on explicit retry", async () => {
   const { PreparedViewSettings } = await import("./PreparedViewSettings");
   const { useChat } = await import("@/store/chat");

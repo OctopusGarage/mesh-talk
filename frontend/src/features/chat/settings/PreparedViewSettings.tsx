@@ -13,6 +13,7 @@ import {
   supportsLinkedInputHost,
   lacksSystemWindowPicker,
 } from "@/lib/platform";
+import { useLinkedActivity, clearLinkedActivity } from "@/store/linkedView";
 import { linkedDeadline } from "@/store/linkedControl";
 import { useSettings } from "@/store/settings";
 import { useChat } from "@/store/chat";
@@ -24,6 +25,52 @@ import {
   usePreparedView,
 } from "@/store/preparedView";
 import { SELECT_CLASS } from "./primitives";
+
+function RecentVisits({ owner }: { owner: string }) {
+  const { t } = useTranslation();
+  const visits = useLinkedActivity((s) =>
+    s.owner === owner ? s.visits : undefined,
+  );
+  if (!visits?.length) return null;
+  return (
+    <details>
+      <summary className="cursor-pointer">
+        {t("linkedView.recentVisits")}
+      </summary>
+      <ol className="max-h-56 overflow-y-auto text-xs">
+        {visits.map((visit, index) => (
+          <li key={index} className="py-2">
+            <div>
+              {new Date(visit.startedAt).toLocaleString()} –{" "}
+              {new Date(visit.endedAt).toLocaleString()}
+            </div>
+            {t(visit.host ? "linkedView.sharedWith" : "linkedView.viewedFrom")}{" "}
+            <bdi className="break-all font-mono">{visit.peer}</bdi>
+            <div>
+              {t(visit.control ? "linkedView.control" : "linkedView.readOnly")}{" "}
+              ·{" "}
+              {visit.route === "turn"
+                ? "TURN"
+                : t(
+                    visit.route === "direct"
+                      ? "direct.directShort"
+                      : "linkedView.unknownRoute",
+                  )}
+            </div>
+            {t(`linkedView.${visit.outcome}`)}
+          </li>
+        ))}
+      </ol>
+      <Button
+        size="sm"
+        variant="outline"
+        onClick={() => clearLinkedActivity(owner)}
+      >
+        {t("linkedView.clearVisits")}
+      </Button>
+    </details>
+  );
+}
 
 function AccessStatus() {
   const { t } = useTranslation();
@@ -53,6 +100,11 @@ function AccessStatus() {
           </bdi>
         </div>
         {activity && <strong className="mr-2">{activity}</strong>}
+        {status.route && (
+          <span className="mr-2">
+            {status.route === "turn" ? "TURN" : t("direct.directShort")}
+          </span>
+        )}
         {status.phase === "choosing" ? (
           <span>{t("linkedView.choose")}</span>
         ) : (
@@ -298,6 +350,7 @@ function AccessSetup({
           {failure && <p role="alert">{t(`linkedView.${failure}`)}</p>}
         </>
       )}
+      <RecentVisits owner={owner} />
     </section>
   );
 }

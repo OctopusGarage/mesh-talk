@@ -153,7 +153,9 @@ on session, display or power interruption. Linux hosts remain view-only
 until input and capture can be bound to the same portal session.
 Accept omitted WebKitGTK surface metadata only for single-track Linux
 portal viewing. Keep window-only calls and monitor input strict.
-Keep input on the live channel. See the
+Keep input on the live channel. Keep the last 20 completed visits in
+local runtime memory only. Clear them on request or session teardown.
+See the
 [remote control requirements](remote-control-requirements.md).
 
 ## Keep range completion distinct from direct attachment negotiation

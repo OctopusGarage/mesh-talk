@@ -33,8 +33,17 @@ A disconnected or failed WebRTC connection releases input and media immediately
 and offers a manual retry. Never reconnect in the background. Distinguish
 the one-minute setup timeout from the ten-minute visit limit, including when
 a resumed WebView processes an event before the overdue timer. These outcomes
-use the existing visit deadline and connection events. They add no idle work,
-retained session history or signaling fields.
+use the existing visit deadline and connection events. They add no idle work or signaling fields.
+
+In **Settings → Notifications → Remote viewing**, show the last 20 completed
+visits for the current local user, newest first. Start counting at sharing
+on the host and the first displayed frame on the viewer. Omit unanswered
+requests and failed setup. Record only the other device ID, direction,
+local start and end times, highest access actually enabled, initial media
+route and local outcome. A later downgrade cannot erase earlier control.
+Clear the list on explicit removal or chat runtime teardown. Keep it in
+memory only, outside message history, synchronization and diagnostics.
+A new login or WebView reload starts with an empty list.
 
 If the local browser reports TURN allocation quota exhaustion (486), keep
 trying the other candidates in the same negotiation. Show the quota error
@@ -55,8 +64,10 @@ or a different account blocks the exchange even if both device keys match.
 The relay never stores requests for offline delivery. These checks use local
 evidence. They do not propagate desktop unlink events across computers.
 To withdraw prepared access, stop sharing on the host.
-The viewer reports the initial selected media pair (direct or TURN) when
-available and supports fit and scrollable actual size. Only the selected
+Each endpoint reads connection statistics once on entering sharing or
+viewing. Show the initial media route (direct or TURN) when available.
+Ignore late results and mark missing statistics as unknown in recent visits.
+The viewer supports fit and scrollable actual size. Only the selected
 device can answer. Recheck the linked-device
 inventory before negotiation and before sending SDP. A missing device,
 lost inventory, disabled calls, or runtime teardown retires the session.

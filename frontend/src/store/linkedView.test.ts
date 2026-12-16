@@ -13,6 +13,8 @@ import {
   LinkedView,
   dispatchLinkedView,
   stopLinkedView,
+  clearLinkedActivity,
+  useLinkedActivity,
 } from "./linkedView";
 import { calls, linkedInput } from "@/lib/api/calls";
 import { chat } from "@/lib/api/chat";
@@ -305,12 +307,31 @@ it.each(["connecting", "sharing"])(
     if (phase === "sharing") {
       await vi.advanceTimersByTimeAsync(1);
       Object.defineProperty(pc, "connectionState", { value: "connected" });
+      Object.assign(pc, { getStats: async () => selectedPair("relay") });
       pc.onconnectionstatechange!({} as Event);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(status().route).toBe("turn");
     }
     expect(status().phase).toBe(phase);
     const disconnect = status().disconnect!;
     disconnect();
     await vi.advanceTimersByTimeAsync(1);
+    expect(status().route).toBeUndefined();
+    expect(useLinkedActivity.getState().visits).toEqual(
+      phase === "sharing"
+        ? [
+            {
+              peer: "viewer",
+              host: true,
+              control: false,
+              route: "turn",
+              startedAt: expect.any(Number),
+              endedAt: expect.any(Number),
+              outcome: "ended",
+            },
+          ]
+        : [],
+    );
     expect(status()).toMatchObject({
       phase: "ready",
       peer: "viewer",
@@ -949,6 +970,8 @@ it("releases the frame callback on downgrade and leaves viewing available", asyn
   expect(player.cancelVideoFrameCallback).toHaveBeenCalledOnce();
   expect(player.requestVideoFrameCallback).toHaveBeenCalledTimes(2);
   expect(update.mock.lastCall![0].phase).toBe("viewing");
+  view.close();
+  expect(useLinkedActivity.getState().visits[0].control).toBe(true);
 });
 
 it("ignores a stale frame and ends a visit if the receiving video becomes muted", async () => {
@@ -1011,15 +1034,37 @@ it("rejects a first frame if the track is no longer delivering video", async () 
   expect(vi.getTimerCount()).toBe(0);
 });
 
+function selectedPair(candidate: string) {
+  return new Map<string, unknown>([
+    ["transport", { type: "transport", selectedCandidatePairId: "pair" }],
+    ["pair", { localCandidateId: "local", remoteCandidateId: "remote" }],
+    ["local", { candidateType: "host" }],
+    ["remote", { candidateType: candidate }],
+  ]);
+}
+
+it("bounds completed visits, ignores stale clears and forgets visits on teardown", async () => {
+  const state = useLinkedActivity.getState;
+  for (let i = 0; i < 21; i++) {
+    const { view, stream } = await startViewer();
+    view.firstFrame(stream);
+    await vi.advanceTimersByTimeAsync(2);
+    view.close("ended", false, i === 0 ? "visitExpired" : "peerEnded");
+    view.close();
+  }
+  expect(state().visits).toHaveLength(20);
+  expect(state().visits.every((v) => v.outcome === "peerEnded")).toBe(true);
+  expect(state().visits[0].endedAt).toBeGreaterThan(state().visits[19].endedAt);
+  clearLinkedActivity("stale");
+  expect(state().visits).toHaveLength(20);
+  stopLinkedView();
+  expect(state()).toEqual({ owner: undefined, visits: [] });
+});
+
 it.each(["host", "relay", "late"])(
   "reports a selected %s route only during playback",
   async (candidate) => {
-    const stats = new Map<string, unknown>([
-      ["transport", { type: "transport", selectedCandidatePairId: "pair" }],
-      ["pair", { localCandidateId: "local", remoteCandidateId: "remote" }],
-      ["local", { candidateType: "host" }],
-      ["remote", { candidateType: candidate }],
-    ]);
+    const stats = selectedPair(candidate);
     const { view, stream } = await startViewer(stats);
     view.firstFrame(stream);
     if (candidate === "late") view.close();
@@ -1033,6 +1078,23 @@ it.each(["host", "relay", "late"])(
             route: candidate === "relay" ? "turn" : "direct",
           },
     );
+    view.close();
+    expect(useLinkedActivity.getState().visits).toEqual([
+      {
+        peer: "viewer",
+        host: false,
+        control: false,
+        startedAt: expect.any(Number),
+        endedAt: expect.any(Number),
+        outcome: "ended",
+        route:
+          candidate === "late"
+            ? undefined
+            : candidate === "relay"
+              ? "turn"
+              : "direct",
+      },
+    ]);
   },
 );
 

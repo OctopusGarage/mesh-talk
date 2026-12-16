@@ -8,6 +8,7 @@ import {
 } from "@/lib/syncInvalidation";
 import {
   type HostApprovalFailure,
+  type ViewState,
   LinkedView,
   LINKED_PREFIX,
   chooseDisplay,
@@ -23,6 +24,7 @@ export type PreparationFailure = HostApprovalFailure | "devicesFailed";
 type PreparationEnd = "cancelled" | PreparationFailure;
 type PreparationResult = "ready" | PreparationEnd;
 type Status = {
+  route?: ViewState["route"];
   activeInput: boolean;
   control: boolean;
   peer: string;
@@ -55,7 +57,11 @@ class Preparation {
     private control: boolean,
     private readonly peerName?: string,
   ) {}
-  private publish(phase: Status["phase"], activeInput = false) {
+  private publish(
+    phase: Status["phase"],
+    activeInput = false,
+    route?: ViewState["route"],
+  ) {
     // A click queued for a previous visit must not close the next one.
     // LinkedView.close checks the exact active instance before teardown.
     const visit = this.session;
@@ -63,6 +69,7 @@ class Preparation {
       usePreparedView.setState({
         status: {
           activeInput,
+          route,
           control: this.control,
           peer: this.peer,
           peerName: this.peerName,
@@ -195,12 +202,12 @@ class Preparation {
       from,
       this.owner,
       true,
-      ({ phase, control }) => {
+      ({ phase, control, route }) => {
         if (this.session !== session || current !== this) return;
         if (phase === "approve")
           void session.acceptPrepared(source, this.token, () => this.refresh());
         else if (phase === "connecting" || phase === "sharing")
-          this.publish(phase, control);
+          this.publish(phase, control, route);
         else if (phase === "ended" || phase === "failed") {
           this.session = undefined;
           this.publish("ready");

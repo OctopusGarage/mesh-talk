@@ -1,3 +1,4 @@
+import { create } from "zustand";
 import { readWithDeadline } from "@/lib/readDeadline";
 import { isLinuxDesktop, supportsLinkedInputHost } from "@/lib/platform";
 import type { CallSignalEvent } from "@/lib/types";
@@ -44,6 +45,27 @@ export type ViewState = {
   stream?: MediaStream;
   route?: "direct" | "turn";
 };
+type Visit = {
+  peer: string;
+  host: boolean;
+  startedAt: number;
+  endedAt: number;
+  control: boolean;
+  route?: ViewState["route"];
+  outcome:
+    | NonNullable<ViewState["videoFailure"] | ViewState["endReason"]>
+    | "ended"
+    | "failed";
+};
+export const useLinkedActivity = create<{ owner?: string; visits: Visit[] }>(
+  () => ({ visits: [] }),
+);
+
+export function clearLinkedActivity(owner: string) {
+  if (useLinkedActivity.getState().owner === owner)
+    useLinkedActivity.setState({ owner: undefined, visits: [] });
+}
+
 const slot: { active?: LinkedView } = {};
 
 export function dispatchLinkedView({ from, payload }: CallSignalEvent) {
@@ -55,6 +77,7 @@ export function dispatchLinkedView({ from, payload }: CallSignalEvent) {
 
 export function stopLinkedView() {
   slot.active?.close("ended", false);
+  useLinkedActivity.setState({ owner: undefined, visits: [] });
 }
 
 const registrations = new WeakMap<
@@ -193,6 +216,8 @@ export class LinkedView {
   private requested = false;
   private localToken?: string;
   private stream?: MediaStream;
+  private startedAt?: number;
+  private hadControl = false;
   private route?: ViewState["route"];
   private phase: Phase = "waiting";
 
@@ -305,16 +330,19 @@ export class LinkedView {
       if (!this.watchPresentation())
         return this.playbackFailed("playerUnsupported");
     }
+    const connected = phase === "sharing" || phase === "viewing";
+    const control =
+      this.enabled &&
+      ((phase === "viewing" && this.presented) || phase === "sharing");
+    if (connected) this.startedAt ??= Date.now();
+    if (control) this.hadControl = true;
     this.update({
       phase,
       stream,
       ...(endReason && { endReason }),
       ...(this.videoFailure && { videoFailure: this.videoFailure }),
-      ...(this.route && stream ? { route: this.route } : {}),
-      ...(this.enabled &&
-      ((phase === "viewing" && this.presented) || phase === "sharing")
-        ? { control: true }
-        : {}),
+      ...(this.route && connected ? { route: this.route } : {}),
+      ...(control ? { control: true } : {}),
       ...(phase === "approve" && this.requested ? { requested: true } : {}),
     });
   }
@@ -480,6 +508,7 @@ export class LinkedView {
       ) {
         this.limit(LIMIT_MS);
         this.publish("sharing");
+        void this.initialRoute();
       }
     };
     if (track) {
@@ -597,14 +626,19 @@ export class LinkedView {
       if (this.requestInput) this.player = player;
       this.limit(LIMIT_MS);
       this.publish("viewing", stream);
-      void this.initialRoute(stream);
+      void this.initialRoute();
     }
   }
 
-  private async initialRoute(stream: MediaStream) {
+  private async initialRoute() {
     try {
       const stats = await this.pc?.getStats();
-      if (!stats || !this.current() || this.phase !== "viewing") return;
+      if (
+        !stats ||
+        !this.current() ||
+        (this.phase !== "viewing" && this.phase !== "sharing")
+      )
+        return;
       for (const row of stats.values()) {
         if (row.type !== "transport" || !row.selectedCandidatePairId) continue;
         const pair = stats.get(row.selectedCandidatePairId);
@@ -613,7 +647,7 @@ export class LinkedView {
         if (!local || !remote) continue;
         this.route =
           local === "relay" || remote === "relay" ? "turn" : "direct";
-        this.publish("viewing", stream);
+        this.publish(this.phase, this.stream);
         return;
       }
     } catch {
@@ -650,6 +684,23 @@ export class LinkedView {
     )
       endReason = "relayQuota";
     this.pc?.close();
+    if (this.startedAt !== undefined) {
+      // Project only completed visit metadata. Never retain a stream or session handle.
+      const visit: Visit = {
+        peer: this.peer,
+        host: this.host,
+        startedAt: this.startedAt,
+        endedAt: Date.now(),
+        control: this.hadControl,
+        route: this.route,
+        outcome: this.videoFailure ?? endReason ?? phase,
+      };
+      useLinkedActivity.setState(({ owner, visits }) => ({
+        owner: this.owner,
+        visits:
+          owner === this.owner ? [visit, ...visits.slice(0, 19)] : [visit],
+      }));
+    }
     this.publish(phase, undefined, endReason);
     if (notify && this.id) void this.send("stop").catch(() => {});
   }

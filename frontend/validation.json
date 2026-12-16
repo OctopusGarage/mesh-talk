@@ -49,6 +49,10 @@
         "guide": "docs/remote-control-requirements.md#attended-viewing-prototype",
         "invariants": [
           {
+            "name": "Retain at most 20 completed visits in memory for the active local user. Record only device, direction, times, highest enabled access, initial route and outcome. Ignore stale route results. Clear on request and runtime teardown.",
+            "reference": "docs/remote-control-requirements.md#attended-viewing-prototype"
+          },
+          {
             "name": "Explain device, picker, monitor and local verification failures on the affected computer. Preserve the first reason across late approvals. A failed control approval must release capture without sharing or disclosing local details to the peer.",
             "reference": "docs/remote-control-requirements.md#input-admission-and-verification"
           },
