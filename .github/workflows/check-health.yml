@@ -193,6 +193,9 @@ jobs:
       - name: Install documentation validator dependencies
         if: steps.scope.outputs.full == 'false'
         run: npm ci --prefix frontend --ignore-scripts --no-audit --no-fund --prefer-offline
+      - name: Verify updater signatures with the installed Tauri CLI
+        if: steps.scope.outputs.full == 'false' && steps.scope.outputs.profile == 'version-only'
+        run: node --test scripts/diagnostics/release-updater.test.mjs
       - name: Test update display and restart for a development version change
         if: steps.scope.outputs.full == 'false' && steps.scope.outputs.profile == 'version-only'
         working-directory: frontend
