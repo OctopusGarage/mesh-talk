@@ -403,6 +403,7 @@ function bind(binding) {
     t("Paired computer · ", "已配对电脑 · ") + binding.gateway;
   show("choose");
 }
+const readWindowMs = 5000;
 let deliveredCopy,
   historyCheck,
   detailsSession = 0;
@@ -431,12 +432,30 @@ async function checkSentCopy() {
       !historyCheck ||
       historyCheck.peer !== peer ||
       historyCheck.id !== copy.id ||
-      historyCheck.binding !== binding
+      historyCheck.binding !== binding ||
+      historyCheck.epoch !== routeEpoch ||
+      historyCheck.until <= performance.now()
     ) {
-      const request = verifySentHistory(peer, binding, copy.id).finally(() => {
-        if (historyCheck?.request === request) historyCheck = undefined;
-      });
-      historyCheck = { peer, binding, id: copy.id, request };
+      // Share an in-flight check. Only a confirmed copy earns a short reuse
+      // window. Missing, denied and offline results remain immediately retryable.
+      const entry = {
+        peer,
+        binding,
+        id: copy.id,
+        epoch: routeEpoch,
+        until: Infinity,
+      };
+      entry.request = verifySentHistory(peer, binding, copy.id)
+        .then((value) => {
+          if (value === "confirmed")
+            entry.until = performance.now() + readWindowMs;
+          return value;
+        })
+        .finally(() => {
+          if (historyCheck === entry && entry.until === Infinity)
+            historyCheck = undefined;
+        });
+      historyCheck = entry;
     }
     const result = await historyCheck.request;
     if (!current()) return;
@@ -934,7 +953,7 @@ function checkOnOpen() {
   if (retry.hidden && recipient) {
     const remaining =
       lastRead?.key === chatKey(recipient) && lastRead.epoch === routeEpoch
-        ? lastRead.at + 5000 - performance.now()
+        ? lastRead.at + readWindowMs - performance.now()
         : 0;
     if (remaining > 0 && active()) {
       schedule(remaining);
@@ -1428,8 +1447,12 @@ function resumeChat(now = false) {
     send(undefined, true);
   }
 }
-refresh.onclick = () => check(true);
+refresh.onclick = () => {
+  historyCheck = undefined;
+  check(true);
+};
 document.addEventListener("visibilitychange", () => {
+  historyCheck = undefined;
   connection();
   if (!document.hidden) {
     resumeLink();
@@ -1439,6 +1462,7 @@ document.addEventListener("visibilitychange", () => {
   resumeChat(true);
 });
 window.addEventListener("offline", () => {
+  historyCheck = undefined;
   lastRead = undefined;
   panel.reset();
   connection();

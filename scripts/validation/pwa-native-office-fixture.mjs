@@ -721,6 +721,28 @@ export async function verifyNativeOffice({
       .locator("#history-sync")
       .filter({ hasText: "My PC has the last delivered post office message." })
       .waitFor();
+    // Reopening details must reuse the verified result, without another
+    // account-chat request or a transient checking state.
+    await page.locator("#close").click();
+    await page.waitForFunction(() => history.state?.view === "chat");
+    const detailReads = [];
+    const observeRead = (request) => {
+      if (request.url().endsWith("/v1/account-chat"))
+        detailReads.push(request.method());
+    };
+    page.on("request", observeRead);
+    try {
+      await page.locator("#settings").click();
+      await page
+        .locator("#history-sync")
+        .filter({
+          hasText: "My PC has the last delivered post office message.",
+        })
+        .waitFor();
+      assert.deepEqual(detailReads, []);
+    } finally {
+      page.off("request", observeRead);
+    }
     await page
       .locator("#nodes li.current")
       .getByText("Same-account PC · Loopback")

@@ -204,6 +204,10 @@ Reopening the last successful conversation on the same route within five
 seconds preserves the next read deadline. A route change, manual refresh,
 network recovery or queued send does not wait for that window. Exercise
 rapid reopening and encrypted full/conditional reads in the enrollment test.
+The details sheet shares a pending check of the latest delivered office ID.
+Reuse only a positive result for five seconds on the same binding, chat and
+route. Refresh, backgrounding or disconnection invalidates it. A failure or
+missing copy can be retried immediately.
 
 The first unpublished sibling revision opens a fixed 500 ms window. Release
 the newest revision at its deadline even during continuous changes. Roster
