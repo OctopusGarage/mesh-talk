@@ -584,6 +584,10 @@ reproduction; never describe a passing correctness test as performance acceptanc
    Native reception alerts follow the core UI-generation watch and reserve a
    one-shot delay only when a pending change arrives before the next allowed
    observation. Durable reception remains independent.
+   With a pending mailbox admission rejection, count relay body reads across
+   repeated drains. The initial fetch and first pending retry stay prompt.
+   Further identical rejections wait 30, 60, 120, 240 and then 300 seconds.
+   Do not delay new arrivals, changed policy or explicit parent repair.
    Pending work still owns its retry deadline. Suppress unchanged ordinary wakes
    using scheduling evidence, independently of successful completion; preserve
    explicit drivers and event-only progress when no timer owns continuation.

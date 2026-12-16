@@ -740,6 +740,12 @@ in [chat tests](../frontend/src/store/chat.test.ts).
 
 ### Admission and retry deadlines
 
+A rate limit per retry can still cause repeated network reads for an unchanged
+rejection. Check actual body reads through the backoff ceiling and interrupt the
+longest wait with changed policy. The mailbox regression
+`incremental_receive_paces_unchanged_rejection_without_consuming_pending`
+keeps the ID pending and tests both the reset and the next short deadline.
+
 For multi-step deliveries, separate readiness for the next frame from
 completion of the whole attempt. Preserve failures across a successful dial
 and intermediate frames on unchanged routes. Exercise fail, reconnect, clean

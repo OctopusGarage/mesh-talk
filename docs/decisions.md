@@ -26,6 +26,13 @@ on its busy socket. Compare common-capacity variants with fixed reservations,
 identical peers, relay delays and file sizes. Require both timely chat receipts
 and background completion before raising the ceiling.
 
+## Pace unchanged mailbox admission rejections
+
+Retain the durable pending ID and back off only after the same authenticated
+body is rejected again. Use the [existing bounded mailbox hints](network-design-reference.md)
+without a timer, persistent failure marker or new receive worker. Recheck
+changes to policy, cursor or local source on the next drain.
+
 ## Separate private delivery progress from group custody reads
 
 A private retry used to cause signed message reads for every loaded outgoing

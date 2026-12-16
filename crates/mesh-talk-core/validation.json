@@ -4308,6 +4308,7 @@
             "healthy_relay_receive_",
             "receive_worker_",
             "node::opaque_relay::drain_budget_tests::",
+            "incremental_receive_paces_unchanged_rejection_without_consuming_pending",
             "modern_relay_receive_",
             "source_notifications_exclude_reads_rollbacks_and_derived_work",
             "parked_mailbox_watches_preserve_normal_capacity_and_release_on_drop",

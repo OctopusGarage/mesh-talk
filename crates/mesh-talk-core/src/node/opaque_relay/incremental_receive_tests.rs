@@ -2924,12 +2924,35 @@ async fn incremental_receive_paces_unchanged_rejection_without_consuming_pending
     let next = office.state.body_read_counts().0;
     // Age only the scheduling hints. The real relay derives its first-frame
     // deadline from std::time and must stay on the same clock as the socket.
-    node.opaque_upload_cache
-        .lock()
-        .unwrap()
-        .age_rejections(std::time::Duration::from_secs(31));
+    let age = |seconds| {
+        node.opaque_upload_cache
+            .lock()
+            .unwrap()
+            .age_rejections(std::time::Duration::from_secs(seconds));
+    };
+    age(31);
     drain().await;
     assert!(office.state.body_read_counts().0 > next);
+    for delay in [60, 120, 240, 300, 300] {
+        let before = office.state.body_read_counts().0;
+        age(delay - 15);
+        drain().await;
+        assert_eq!(office.state.body_read_counts().0, before, "delay={delay}");
+        age(16);
+        drain().await;
+        assert!(office.state.body_read_counts().0 > before, "delay={delay}");
+    }
+    // A new policy must interrupt even the longest wait, then start at 30 s.
+    let before = office.state.body_read_counts().0;
+    node.set_post_office_permissions(false, false);
+    node.set_post_office_permissions(false, true);
+    drain().await;
+    let fresh = office.state.body_read_counts().0;
+    assert!(fresh > before);
+    age(31);
+    drain().await;
+    assert!(office.state.body_read_counts().0 > fresh);
+    assert!(!node.log.lock().unwrap().has(&rejected.id).unwrap());
 }
 
 #[tokio::test]
@@ -3379,11 +3402,11 @@ async fn check_completed_media_replay(size: usize) {
     let alice = DeviceIdentity::generate();
     let bob = DeviceIdentity::generate();
     let aa = Account::generate();
-    let ba = Account::generate();
+    let bob_account = Account::generate();
     let ap = Announce::new_with_account(&alice, &aa, "Alice", 47475);
-    let bp = Announce::new_with_account(&bob, &ba, "Bob", 47476);
+    let bp = Announce::new_with_account(&bob, &bob_account, "Bob", 47476);
     let (a, _, _) = node_with_files(ad.path(), alice, aa, &bp);
-    let (b, _, _) = node_with_files(bd.path(), bob, ba, &ap);
+    let (b, _, _) = node_with_files(bd.path(), bob, bob_account, &ap);
     a.cached_peer_snapshot_async().await.unwrap();
     b.cached_peer_snapshot_async().await.unwrap();
     b.set_post_office_permissions(false, true);

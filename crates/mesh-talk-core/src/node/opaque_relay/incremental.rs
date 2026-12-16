@@ -302,7 +302,7 @@ pub(in crate::node) struct UploadCache {
     unselected: VecDeque<UnselectedTarget>,
     quiet_consents: controls::QuietConsentCache,
     settled_repairs: repair_quiet::QuietRepairCache,
-    rejected: VecDeque<(RejectedRetry, tokio::time::Instant)>,
+    rejected: VecDeque<RejectionPause>,
     // A displaced publisher retains only scalar progress, without holding its selection.
     publication_prefixes: VecDeque<(Vec<u8>, PublicationPrefix)>,
     // Send-only receipts can lose their optional SQL slot to receive progress.
@@ -322,32 +322,58 @@ struct RejectedRetry {
     bridge: u64,
 }
 
+struct RejectionPause {
+    scope: RejectedRetry,
+    until: tokio::time::Instant,
+    delay: std::time::Duration,
+}
+
 impl UploadCache {
     #[cfg(test)]
     pub(super) fn age_rejections(&mut self, elapsed: std::time::Duration) {
         assert!(!self.rejected.is_empty());
-        for (_, until) in &mut self.rejected {
-            *until -= elapsed;
+        for hint in &mut self.rejected {
+            hint.until -= elapsed;
         }
     }
 
-    fn rejection_quiet(&mut self, scope: &RejectedRetry) -> bool {
+    // Extract an expired hint only for its next attempt. A lookup during
+    // cooldown cannot slide it. Cancellation or any other outcome drops the
+    // old streak, and only a second authenticated rejection can lengthen it.
+    fn next_rejection_delay(&mut self, scope: &RejectedRetry) -> Option<std::time::Duration> {
+        use std::time::Duration;
+        const INITIAL: Duration = Duration::from_secs(30);
+        const LIMIT: Duration = Duration::from_secs(300);
         let now = tokio::time::Instant::now();
-        self.rejected.retain(|(_, until)| *until > now);
-        self.rejected.iter().any(|(prior, _)| prior == scope)
+        let Some(index) = self
+            .rejected
+            .iter()
+            .position(|hint| hint.scope.id == scope.id && hint.scope.key == scope.key)
+        else {
+            return Some(INITIAL);
+        };
+        let hint = &self.rejected[index];
+        if hint.scope == *scope && hint.until > now {
+            return None;
+        }
+        let delay = if hint.scope == *scope && now.saturating_duration_since(hint.until) < LIMIT {
+            (hint.delay * 2).min(LIMIT)
+        } else {
+            INITIAL
+        };
+        self.rejected.remove(index);
+        Some(delay)
     }
 
-    fn remember_rejection(&mut self, scope: RejectedRetry) {
-        if self.rejection_quiet(&scope) {
-            return;
-        }
+    fn remember_rejection(&mut self, scope: RejectedRetry, delay: std::time::Duration) {
         if self.rejected.len() >= MAX_PENDING {
             self.rejected.pop_front();
         }
-        self.rejected.push_back((
+        self.rejected.push_back(RejectionPause {
             scope,
-            tokio::time::Instant::now() + std::time::Duration::from_secs(30),
-        ));
+            until: tokio::time::Instant::now() + delay,
+            delay,
+        });
     }
 }
 /// Immutable mappings span transient upload views. Keep FIFO ownership separate
@@ -1577,15 +1603,15 @@ impl Node {
                 privacy: self.privacy.generation.load(Ordering::Acquire),
                 bridge: self.bridge_generation.load(Ordering::Acquire),
             };
-            if self
+            let Some(delay) = self
                 .opaque_upload_cache
                 .lock()
                 .expect("upload cache")
-                .rejection_quiet(&scope)
-            {
+                .next_rejection_delay(&scope)
+            else {
                 return Ok(());
-            }
-            Some(scope)
+            };
+            Some((scope, delay))
         } else {
             None
         };
@@ -1646,7 +1672,7 @@ impl Node {
                     None,
                 );
                 state_mut(p).repair_source = Some(match &rejection {
-                    Some(scope) => scope.local,
+                    Some((scope, _)) => scope.local,
                     None => self.mailbox_local_binding()?,
                 });
                 let events = mailbox::get(channel, p.mailbox.id(), &cursor, &[id]).await?;
@@ -1667,7 +1693,7 @@ impl Node {
                     p.rejected_wrapper = None;
                     self.accept_opaque_wrappers(p, events)?;
                     if p.rejected_wrapper.take() == Some(id)
-                        && let Some(scope) = rejection
+                        && let Some((scope, delay)) = rejection
                         && scope.local == self.mailbox_local_binding()?
                         && scope.privacy == self.privacy.generation.load(Ordering::Acquire)
                         && scope.bridge == self.bridge_generation.load(Ordering::Acquire)
@@ -1675,7 +1701,7 @@ impl Node {
                         self.opaque_upload_cache
                             .lock()
                             .expect("upload cache")
-                            .remember_rejection(scope);
+                            .remember_rejection(scope, delay);
                     }
                 }
                 if let Some((outer, missing)) = p.missing_parents.take()

@@ -3754,9 +3754,12 @@ Profile presentation exclusion, an exact current consent classification, or reco
 of at most 256 IDs. The log is flushed before checkpoint publication. Missing
 causal parents and rejected admission remain retryable. After a pending retry
 returns an admission rejection, the node may defer another identical body GET
-for 30 seconds. Up to 256 volatile hints bind the mailbox key, wrapper, exact
-remote cursor, local repair and source revisions, privacy and bridge generations.
-Hits never extend the deadline or remove a pending ID. New arrivals, explicit
+for 30 seconds. Consecutive rejections under the same scope double that
+pause up to five minutes. Up to 256 volatile hints bind the mailbox key,
+wrapper, exact remote cursor, local repair and source revisions, privacy and
+bridge generations. A changed scope bypasses the pause. A retry more than
+five minutes past expiry starts at the initial delay again. Checking a live
+pause never extends it or removes a pending ID. New arrivals, explicit
 parent repair, storage failures and staging do not create these hints.
 Pending capacity exhaustion fails before
 advancing the page. Uninvited channel ancestry retains the existing 8-MiB
