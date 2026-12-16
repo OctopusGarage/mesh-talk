@@ -307,5 +307,10 @@
   "Mute a group and keep mentions": "Silenciar um grupo e manter as menções",
   "Sketch during voice and video calls": "Desenhar durante chamadas de voz e vídeo",
   "Yes. Windows, macOS and Linux coworkers can use private group channels and share encrypted files during an internet outage. Their computers must still be able to reach each other on the office LAN. No central server is required.": "Sim. Colegas que usam Windows, macOS e Linux podem usar canais privados de grupo e compartilhar arquivos criptografados durante uma queda da internet. Os computadores ainda precisam se comunicar pela rede local do escritório. Não é necessário um servidor central.",
-  "Set up an offline office.": "Configure um escritório sem internet."
+  "Set up an offline office.": "Configure um escritório sem internet.",
+  "Mesh-Talk — open-source P2P LAN messenger and file transfer": "Mesh-Talk — chat em rede local e transferência P2P de código aberto",
+  "Decentralized, open-source LAN messenger with end-to-end encrypted group chat and P2P file transfer. Works without internet on a LAN and across subnets over existing routes.": "Converse em grupo e transfira arquivos com criptografia de ponta a ponta na rede local, sem internet ou servidor central. Use rotas existentes entre redes.",
+  "Mesh-Talk desktop app showing a demo team conversation": "Exemplo de conversa em equipe no Mesh-Talk para computador",
+  "Can I keep a group discussion with the files we share?": "Posso manter a conversa junto dos arquivos compartilhados?",
+  "If you use LocalSend for file handoffs and want a conversation too, try sharing a folder in a Mesh-Talk group. Reply to the file in context. A teammate catching up later may recover the discussion before a source with the file comes online.": "Se você usa o LocalSend para enviar arquivos e também quer conversar, envie uma pasta em um grupo do Mesh-Talk e responda à mensagem. Quem entrar depois pode recuperar a conversa antes que um dispositivo com o arquivo fique disponível."
 }

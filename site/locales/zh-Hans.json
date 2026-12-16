@@ -307,5 +307,10 @@
   "Mute a group and keep mentions": "群聊静音，保留提及提醒",
   "Sketch during voice and video calls": "在语音和视频通话中绘图",
   "Yes. Windows, macOS and Linux coworkers can use private group channels and share encrypted files during an internet outage. Their computers must still be able to reach each other on the office LAN. No central server is required.": "可以。外网中断时，使用 Windows、macOS 和 Linux 的同事仍可在私密群组频道里聊天、分享加密文件。电脑之间必须仍能通过办公室局域网互通，无需中央服务器。",
-  "Set up an offline office.": "查看办公室断网使用指南。"
+  "Set up an offline office.": "查看办公室断网使用指南。",
+  "Mesh-Talk — open-source P2P LAN messenger and file transfer": "Mesh-Talk — 开源局域网聊天软件与 P2P 文件传输工具",
+  "Decentralized, open-source LAN messenger with end-to-end encrypted group chat and P2P file transfer. Works without internet on a LAN and across subnets over existing routes.": "局域网内无需互联网、中心服务器或云端账号。支持端到端加密私聊、群聊、文件传输和离线消息，可通过已有的 Tailscale 或 EasyTier 网络跨网段通信。",
+  "Mesh-Talk desktop app showing a demo team conversation": "Mesh-Talk 桌面端的团队群聊示例",
+  "Can I keep a group discussion with the files we share?": "想找飞秋或飞鸽传书的跨平台替代品，怎么试用？",
+  "If you use LocalSend for file handoffs and want a conversation too, try sharing a folder in a Mesh-Talk group. Reply to the file in context. A teammate catching up later may recover the discussion before a source with the file comes online.": "在 Windows、macOS 或 Linux 上各选一台电脑，连到同一局域网，建群后发送一个文件夹，再直接回复这条消息。如果你平时用 LocalSend 传文件，也可以这样试试把讨论和文件放在一起。离线成员稍后可能先补齐聊天记录，等持有文件的设备上线后才能下载。"
 }

@@ -730,6 +730,7 @@
     {
       "id": "public-help",
       "paths": [
+        "PROJECT.md",
         "tools/help/",
         "docs/help/",
         "site/architecture/",
@@ -739,6 +740,7 @@
         "tools/help/corpus.test.mjs",
         "tools/help/help.test.mjs",
         "tools/help/server.test.mjs",
+        "tools/help/public-language.test.mjs",
         "tools/help/discovery.test.mjs"
       ],
       "escalation": [

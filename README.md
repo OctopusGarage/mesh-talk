@@ -12,14 +12,17 @@
   <a href="https://github.com/OctopusGarage/mesh-talk/releases/latest"><strong>Download Mesh-Talk</strong></a>
   &nbsp; · &nbsp; <a href="docs/help/README.md">User guide</a>
   &nbsp; · &nbsp; <a href="https://octopusgarage.github.io/mesh-talk/">Website</a>
+  &nbsp; · &nbsp; <a href="https://octopusgarage.github.io/mesh-talk/zh-hans/" lang="zh-Hans">简体中文</a>
   &nbsp; · &nbsp; <a href="#build-from-source">Build from source</a>
 </p>
 
 Mesh-Talk is an open-source, decentralized LAN messenger for **macOS, Windows and Linux**.
+Built with Rust and Tauri, it uses local accounts and peer-to-peer (P2P) connections.
 On a LAN where devices can reach each other, direct messages, group chats and file
 sharing are end-to-end encrypted by default. No internet connection or central
 server is required. Across subnets or offices, Mesh-Talk uses existing network
-routes or a trusted bridge over a reachable path.
+routes such as [Tailscale or EasyTier](docs/help/topics/routed-networks.md)
+or a trusted bridge over a reachable path.
 
 <p align="center">
   <a href="site/screenshots/app-conversations@2x.webp">
@@ -32,6 +35,19 @@ routes or a trusted bridge over a reachable path.
   <a href="https://github.com/OctopusGarage/mesh-talk/actions/workflows/ci.yml"><img src="https://github.com/OctopusGarage/mesh-talk/actions/workflows/ci.yml/badge.svg" alt="Build and test status"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-16786c?style=flat-square" alt="MIT license"></a>
 </p>
+
+## What can I do with Mesh-Talk?
+
+| Feature | What to try |
+| --- | --- |
+| [Serverless LAN chat](docs/help/topics/offline-office.md) | Disconnect the internet uplink and keep chatting on the office LAN. |
+| [Encrypted group chat](docs/help/topics/channels.md) | Invite teammates and recover missed messages from eligible members. |
+| [P2P file transfer](docs/help/topics/send-files.md) | Share a folder in a conversation and resume from an available source. |
+| [Offline messaging](docs/help/topics/post-offices.md) | Let a peer-operated post office hold encrypted messages for later pickup. |
+| [Multi-device sync](docs/help/topics/link-devices.md) | Link another computer and choose what to sync. |
+| [Disappearing messages](docs/help/topics/delivery.md) | Set an expiry measured from sending. Exported copies may survive. |
+| [Voice and video calls](docs/help/topics/calls.md) | Call a contact or host a group voice meeting. |
+| [Custom stickers](docs/CUSTOMIZATION_PACKS.md) | Install a sticker pack and use it offline. |
 
 ## Install
 
@@ -60,6 +76,10 @@ If the sidebar is empty, [check local discovery](docs/help/topics/find-people.md
 If you are setting up an office, [test with the internet disconnected](docs/help/topics/offline-office.md).
 
 ## When a teammate goes offline
+
+An internet outage and an offline recipient are different situations.
+Two reachable computers can chat directly during an outage. If a teammate’s
+computer is off, someone needs to retain the message until they return.
 
 Imagine you post a drawing in a group. A colleague receives it, you close your
 laptop, and a third teammate comes online later. **Your colleague can supply

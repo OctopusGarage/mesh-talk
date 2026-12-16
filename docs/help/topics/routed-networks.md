@@ -1,6 +1,8 @@
 # Connect across networks
 
-Use an existing routed network or a configured post-office bridge to reach another site.
+## How do I chat over Tailscale or EasyTier?
+
+First confirm that the two computers can reach each other through the existing network. Mesh-Talk does not create a VPN. A coworker can be missing from the LAN list even when a direct connection works because local multicast discovery may stop at a subnet boundary. Try the routed discovery steps below, then send a test message and ask your coworker to reply.
 
 ## Can two offices chat when their users are online at different times?
 

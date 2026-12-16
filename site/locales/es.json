@@ -307,5 +307,10 @@
   "Mute a group and keep mentions": "Silenciar un grupo y conservar las menciones",
   "Sketch during voice and video calls": "Dibujar durante llamadas de voz y vídeo",
   "Yes. Windows, macOS and Linux coworkers can use private group channels and share encrypted files during an internet outage. Their computers must still be able to reach each other on the office LAN. No central server is required.": "Sí. Los compañeros que usan Windows, macOS y Linux pueden seguir usando canales de grupo privados y compartiendo archivos cifrados si se corta Internet. Sus equipos deben poder comunicarse entre sí en la red local de la oficina. No se necesita un servidor central.",
-  "Set up an offline office.": "Configura una oficina sin Internet."
+  "Set up an offline office.": "Configura una oficina sin Internet.",
+  "Mesh-Talk — open-source P2P LAN messenger and file transfer": "Mesh-Talk — chat LAN de código abierto y transferencia P2P",
+  "Decentralized, open-source LAN messenger with end-to-end encrypted group chat and P2P file transfer. Works without internet on a LAN and across subnets over existing routes.": "Chatea en grupo y comparte archivos con cifrado de extremo a extremo en una red local sin internet ni servidor central. Conecta redes mediante rutas existentes.",
+  "Mesh-Talk desktop app showing a demo team conversation": "Conversación de equipo de ejemplo en Mesh-Talk para escritorio",
+  "Can I keep a group discussion with the files we share?": "¿Puedo mantener la conversación junto a los archivos compartidos?",
+  "If you use LocalSend for file handoffs and want a conversation too, try sharing a folder in a Mesh-Talk group. Reply to the file in context. A teammate catching up later may recover the discussion before a source with the file comes online.": "Si usas LocalSend para pasar archivos y también quieres conversar, envía una carpeta en un grupo de Mesh-Talk y responde al mensaje. Quien se conecte más tarde podría recuperar la conversación antes de que esté disponible un equipo con el archivo."
 }

@@ -142,3 +142,31 @@ surfaces. Those counts supplement sampled answers and do not establish
 recommendation accuracy or placement.
 [Google Search guidance](https://developers.google.com/search/docs/fundamentals/ai-optimization-guide)
 · [Bing Webmaster AI Performance](https://blogs.bing.com/webmaster/2026/2/Introducing-AI-Performance-in-Bing-Webmaster-Tools-Public-Preview/)
+
+## Search and language rollout checks
+
+Capture a baseline before changing the description, topics or published pages.
+Repeat repository search after 1–3 days with and without `org:OctopusGarage`.
+Record inclusion separately from global position. Use these queries without
+`in:readme` to isolate default repository matching.
+
+- lan messenger, p2p messenger, serverless chat, offline messaging
+- encrypted lan chat, file transfer, group chat
+- rust messenger, tauri messenger, tailscale chat
+
+At day 7, fetch every language link from the deployed sitemap without scripts.
+Check localized headings, self-canonicals, reciprocal alternates, screenshots and
+download links. Compare indexed URLs with the submitted sitemap in authorized
+Google Search Console and Bing Webmaster Tools properties. Distinguish an
+unindexed page from a failed fetch or an older cached result.
+
+At days 14, 30 and 60, segment impressions, clicks and click-through rates by
+landing page, language and branded versus unbranded queries. Include Chinese
+queries such as “局域网聊天软件” and “内网传文件”. Compare release asset downloads,
+referrers and stars over matching windows. Record announcements and releases
+that could affect traffic. Do not attribute a ranking change to a single edit.
+
+Include neutral Chinese questions in the repeated discovery track, for example
+“有哪些无需中心服务器的开源局域网聊天工具？” and “有什么能在 Windows 和 macOS
+之间群聊和传文件的飞秋替代品？”. Score whether answers distinguish a disconnected
+internet uplink from an offline recipient and a retained file card from bytes.

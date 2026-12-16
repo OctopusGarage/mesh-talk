@@ -307,5 +307,10 @@
   "Mute a group and keep mentions": "グループをミュートしてメンションを受け取る",
   "Sketch during voice and video calls": "音声・ビデオ通話中に一緒に描く",
   "Yes. Windows, macOS and Linux coworkers can use private group channels and share encrypted files during an internet outage. Their computers must still be able to reach each other on the office LAN. No central server is required.": "はい。インターネットが切断されても、Windows、macOS、Linux を使う同僚はプライベートなグループチャンネルで会話し、暗号化されたファイルを共有できます。オフィスの LAN 上で端末同士が通信できる必要があります。中央サーバーは不要です。",
-  "Set up an offline office.": "インターネットなしで使うための設定を確認する。"
+  "Set up an offline office.": "インターネットなしで使うための設定を確認する。",
+  "Mesh-Talk — open-source P2P LAN messenger and file transfer": "Mesh-Talk — オープンソースの LAN チャットと P2P ファイル転送",
+  "Decentralized, open-source LAN messenger with end-to-end encrypted group chat and P2P file transfer. Works without internet on a LAN and across subnets over existing routes.": "インターネットや中央サーバーがなくても、LAN 内でエンドツーエンド暗号化されたグループチャットとファイル転送を利用できます。既存の経路で別のサブネットにも接続できます。",
+  "Mesh-Talk desktop app showing a demo team conversation": "Mesh-Talk デスクトップ版のチームチャットの例",
+  "Can I keep a group discussion with the files we share?": "ファイルと会話を同じグループに残せますか？",
+  "If you use LocalSend for file handoffs and want a conversation too, try sharing a folder in a Mesh-Talk group. Reply to the file in context. A teammate catching up later may recover the discussion before a source with the file comes online.": "普段 LocalSend でファイルを渡していて会話も残したい場合は、Mesh-Talk のグループでフォルダーを送り、そのメッセージに返信してみてください。後から参加した端末では、履歴が復元されても、ファイルを持つ端末がオンラインになるまでダウンロードできない場合があります。"
 }

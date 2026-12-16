@@ -37,8 +37,15 @@ test("help discovery preserves canonical version scope and escapes metadata", as
     assert.ok(markdown.includes(`${base}${prefix}connect.md`));
     assert.ok(markdown.includes("0.4.0"));
     const article = await readFile(join(out, prefix, "connect.md"), "utf8");
-    assert.match(article, /^# Connect devices\n\nDocumentation source version: 0\.4\.0\./);
-    assert.ok(article.includes(`[Canonical HTML article](${base}${prefix}connect.html)`));
+    assert.match(
+      article,
+      /^# Connect devices\n\nDocumentation source version: 0\.4\.0\./,
+    );
+    assert.ok(
+      article.includes(
+        `[Canonical HTML article](${base}${prefix}connect.html)`,
+      ),
+    );
     assert.match(
       article,
       /\[Latest Stable release\]\(https:\/\/github\.com\/OctopusGarage\/mesh-talk\/releases\/latest\)/,
@@ -145,12 +152,59 @@ test("public site builds share the manual and honor a custom project subpath", a
   const locationSet = new Set(locations);
   assert.equal(locationSet.size, locations.length);
   assert.ok(locationSet.has(url));
+  const locales = [
+    "en",
+    "es",
+    "pt-BR",
+    "ja",
+    "ko",
+    "zh-Hans",
+    "zh-Hant",
+    "yue",
+  ];
+  const route = (code) => (code === "en" ? "" : code.toLowerCase() + "/");
+  for (const code of locales) {
+    const path = route(code);
+    const content = await readFile(join(out, path, "index.html"), "utf8");
+    const messages = JSON.parse(
+      await readFile(join(out, "locales", code + ".json"), "utf8"),
+    );
+    assert.ok(locationSet.has(url + path));
+    assert.ok(content.includes(`<html lang="${code}"`));
+    assert.ok(content.includes(`<link rel="canonical" href="${url + path}"`));
+    assert.ok(content.includes(`<h1>${messages["Serverless LAN chat"]}`));
+    for (const other of [...locales, "x-default"]) {
+      const target = other === "x-default" ? url : url + route(other);
+      assert.ok(content.includes(`hreflang="${other}" href="${target}"`));
+    }
+    if (path) {
+      assert.ok(content.includes('src="../i18n.js"'));
+      assert.ok(content.includes('href="../help/index.html"'));
+      assert.ok(content.includes('src="../screenshots/'));
+      assert.ok(content.includes('href="../index.md"'));
+      const app = JSON.parse(
+        content.match(
+          /<script type="application\/ld\+json">([\s\S]*?)<\/script>/,
+        )[1],
+      );
+      assert.equal(app.url, url + path);
+      assert.ok(
+        content.includes(
+          `property="og:description" content="${app.description}"`,
+        ),
+      );
+    }
+  }
   assert.ok(locationSet.has(`${url}help/offline-office.html`));
   assert.ok(llms.includes(`${url}help/offline-office.md`));
   assert.ok(locationSet.has(`${url}architecture/index.html`));
   assert.match(html, /href="architecture\/index\.html"/);
   const gallery = await readFile(join(out, "architecture/index.html"), "utf8");
-  assert.ok(gallery.includes(`<link rel="canonical" href="${url}architecture/index.html"`));
+  assert.ok(
+    gallery.includes(
+      `<link rel="canonical" href="${url}architecture/index.html"`,
+    ),
+  );
   const diagrams = [
     ...gallery.matchAll(/href="([a-z]+(?:-[a-z]+)+)\.html"/g),
   ].map(([, slug]) => slug);

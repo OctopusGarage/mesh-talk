@@ -1,6 +1,6 @@
-# Mesh Talk project context
+# Mesh-Talk project context
 
-Mesh Talk is a local-first, end-to-end encrypted desktop messenger with a UI-free
+Mesh-Talk is a local-first, end-to-end encrypted desktop messenger with a UI-free
 Rust core, a Tauri host and a React frontend. Direct LAN/routed communication is
 independent of optional peer-operated post offices. Equal trusted relays add
 bounded encrypted custody and opt-in cross-site introductions; no global hub or

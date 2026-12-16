@@ -3,6 +3,13 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Publish translated landing pages at stable URLs
+
+Generate each language from the existing selector and dictionaries at build time.
+This keeps shared links readable without script execution and avoids maintaining
+parallel product introductions. Keep the English manual separate from its
+translated navigation. See [public discovery](help-system.md#public-discovery-and-factual-accuracy).
+
 ## Resolve the local AI evaluator once per run
 
 Different installed Codex versions can expose different catalogs for the same

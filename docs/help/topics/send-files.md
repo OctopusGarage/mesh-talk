@@ -1,6 +1,6 @@
 # Send and receive files
 
-Attach a file in a conversation and control whether incoming transfers require approval.
+Use P2P file transfer in a direct chat or a group. To test a handoff on a LAN, send a small document, ask the recipient to open it and reply in the conversation. A file card can arrive before the bytes do.
 
 ## Send a file
 

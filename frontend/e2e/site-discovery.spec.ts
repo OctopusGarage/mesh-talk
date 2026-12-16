@@ -128,3 +128,18 @@ test("published HTML exposes working AI discovery without JavaScript", async ({
     `https://octopusgarage.github.io/mesh-talk/help/v/${version.version}/about-mesh-talk.html`,
   );
 });
+
+test("language links open translated HTML without scripts", async ({
+  page,
+}) => {
+  await page.goto(hosted.url);
+  await page.locator('a[hreflang="zh-Hans"]').click();
+  await expect(page).toHaveURL(/\/zh-hans\/$/);
+  await expect(page).toHaveTitle(/局域网聊天/);
+  await expect(page.locator(".hero__sub")).toContainText("无需互联网");
+  await expect(page.locator(".hero h1")).toContainText("局域网");
+  await expect(page.locator("html")).toHaveAttribute("lang", "zh-Hans");
+  await page.locator('a[hreflang="ja"]').click();
+  await expect(page).toHaveURL(/\/ja\/$/);
+  await expect(page.locator(".hero__sub")).toContainText("インターネット");
+});

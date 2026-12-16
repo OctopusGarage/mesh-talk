@@ -98,7 +98,13 @@ declares no release version, ratings or fabricated publication dates. The
 networks, optional post offices, privacy limits and external assistants. Detailed
 protocol and release rules remain in their existing owning guides.
 
-Use the canonical homepage and public manual for discovery across languages.
+The [landing publisher](../tools/help/landing.mjs) renders each selector language
+from the same HTML and locale dictionaries. English owns the root. Other pages
+use lowercase language directories, self-canonicals, reciprocal language links
+and a shared application identity. The sitemap includes all landing pages.
+Keep their media, scripts and help links relative to the deployment prefix.
+Explicit language queries override the localized path, which overrides saved
+and browser preferences. The Markdown overview and manual remain English.
 The organization host owns `/robots.txt` for all GitHub Pages project paths.
 
 Each help page has an escaped topic description and a self-canonical absolute
