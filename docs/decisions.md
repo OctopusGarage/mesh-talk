@@ -172,7 +172,10 @@ old observations on network changes. Discovery and routing remain independent.
 
 Keep the existing socket limits. Share outbound admission fairly between
 [short encrypted pulls and mailbox drains](attachment-transfer.md) and other
-work. Local contention cannot penalize a relay. A pending group projection
+work. Give direct recipient delivery its own FIFO head on the same permits.
+A dial waiting for socket capacity suppresses speculative route fanout. Once
+that budget expires, only already-started attempts may still win. Local
+contention cannot penalize a relay. A pending group projection
 blocks its own authority and prevents a partial watch from declaring quiet.
 
 ## Acquire Mac chat media only on demand

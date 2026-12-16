@@ -1240,6 +1240,7 @@
             "failed_private_probe_is_paced_but_replaced_route_is_immediately_eligible",
             "private_probe_rounds_do_not_starve_a_live_peer_after_eight_stalled_routes",
             "node::session_pool::",
+            "node::privacy_runtime::tests::tcp_pressure_",
             "transport::diagnostics::tests::",
             "completed_receipt_scope_keeps_the_authenticated_connection_for_the_next_message",
             "successful_sync_rounds_reuse_one_authenticated_tcp_connection",

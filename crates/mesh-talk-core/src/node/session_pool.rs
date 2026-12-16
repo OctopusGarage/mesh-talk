@@ -178,6 +178,7 @@ impl Drop for ExpiryTask {
 #[derive(Clone, Copy)]
 enum TcpQueue {
     Inbound,
+    Recipient,
     Ordinary,
     PhoneSubmit,
     Receive,
@@ -188,11 +189,15 @@ struct CapacityDiagnostics {
     next_report: Option<Instant>,
     timeouts: u64,
     receive_timeouts: u64,
+    recipient_timeouts: u64,
 }
 
 impl CapacityDiagnostics {
-    fn timed_out(&mut self, now: Instant, receive: bool) -> Option<(u64, u64)> {
-        if receive {
+    fn timed_out(&mut self, now: Instant, queue: TcpQueue) -> Option<(u64, u64, u64)> {
+        if matches!(queue, TcpQueue::Recipient) {
+            self.recipient_timeouts = self.recipient_timeouts.saturating_add(1);
+        }
+        if matches!(queue, TcpQueue::Receive) {
             self.receive_timeouts = self.receive_timeouts.saturating_add(1);
         }
         self.timeouts = self.timeouts.saturating_add(1);
@@ -203,6 +208,7 @@ impl CapacityDiagnostics {
         Some((
             std::mem::take(&mut self.timeouts),
             std::mem::take(&mut self.receive_timeouts),
+            std::mem::take(&mut self.recipient_timeouts),
         ))
     }
 }
@@ -340,14 +346,14 @@ async fn wait_registered_inbound(
 
 /// Snapshot only. Counters never grant admission or retain sockets.
 #[derive(Default)]
-struct DialGauge(std::sync::atomic::AtomicUsize);
+pub(in crate::node) struct DialGauge(std::sync::atomic::AtomicUsize);
 
 impl DialGauge {
-    fn active(&self) -> usize {
+    pub(in crate::node) fn active(&self) -> usize {
         self.0.load(std::sync::atomic::Ordering::Relaxed)
     }
 
-    fn enter(&self) -> DialActivity<'_> {
+    pub(in crate::node) fn enter(&self) -> DialActivity<'_> {
         self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         DialActivity(self)
     }
@@ -370,6 +376,7 @@ pub(in crate::node) struct SessionPool {
     total: Arc<Semaphore>,
     outbound: Arc<Semaphore>,
     ordinary_turn: tokio::sync::Mutex<()>,
+    recipient_turn: tokio::sync::Mutex<()>,
     phone_turn: tokio::sync::Mutex<()>,
     receive_turn: tokio::sync::Mutex<()>,
     watches: Arc<Semaphore>,
@@ -402,6 +409,7 @@ impl Default for SessionPool {
             total: Arc::new(Semaphore::new(MAX_TCP_CONNECTIONS)),
             outbound: Arc::new(Semaphore::new(MAX_DIRECTION_CONNECTIONS)),
             ordinary_turn: Default::default(),
+            recipient_turn: Default::default(),
             phone_turn: Default::default(),
             receive_turn: Default::default(),
             watches: Arc::new(Semaphore::new(MAX_WATCH_CONNECTIONS)),
@@ -791,18 +799,18 @@ impl SessionPool {
         self.authenticating.enter()
     }
 
-    fn report_outbound_capacity_timeout(&self, waiting_since: Instant, receive: bool) {
+    fn report_outbound_capacity_timeout(&self, waiting_since: Instant, queue: TcpQueue) {
         let count = self
             .capacity_diagnostics
             .lock()
             .unwrap()
-            .timed_out(Instant::now(), receive);
-        if let Some((count, receive_count)) = count {
+            .timed_out(Instant::now(), queue);
+        if let Some((count, receive_count, recipient_count)) = count {
             let idle = self.idle.try_lock().ok().map(|idle| idle.len());
             log::warn!(target: "mesh_talk::delivery",
-                "outbound TCP capacity wait exhausted wait_ms={} shared_available={} outbound_available={} timeouts_since_report={} receive_timeouts_since_report={} inbound_available={} connecting={} authenticating={} outbound_idle={:?}",
+                "outbound TCP capacity wait exhausted wait_ms={} shared_available={} outbound_available={} timeouts_since_report={} receive_timeouts_since_report={} recipient_timeouts_since_report={} inbound_available={} connecting={} authenticating={} outbound_idle={:?}",
                 waiting_since.elapsed().as_millis(), self.total.available_permits(),
-                self.outbound.available_permits(), count, receive_count,
+                self.outbound.available_permits(), count, receive_count, recipient_count,
                 self.inbound.available_permits(), self.connecting.active(), self.authenticating.active(),
                 idle);
         }
@@ -823,6 +831,7 @@ impl SessionPool {
             let (direction, _turn) = match queue {
                 TcpQueue::PhoneSubmit => (&self.outbound, Some(self.phone_turn.lock().await)),
                 TcpQueue::Receive => (&self.outbound, Some(self.receive_turn.lock().await)),
+                TcpQueue::Recipient => (&self.outbound, Some(self.recipient_turn.lock().await)),
                 TcpQueue::Ordinary => (&self.outbound, Some(self.ordinary_turn.lock().await)),
                 TcpQueue::Inbound => (&self.inbound, None),
             };
@@ -858,10 +867,7 @@ impl SessionPool {
         .await
         .map_err(|_| {
             if !matches!(queue, TcpQueue::Inbound) {
-                self.report_outbound_capacity_timeout(
-                    waiting_since,
-                    matches!(queue, TcpQueue::Receive),
-                );
+                self.report_outbound_capacity_timeout(waiting_since, queue);
             }
             DialFailure::Tcp.transport()
         })?
@@ -871,6 +877,12 @@ impl SessionPool {
         &self,
     ) -> Result<Vec<OwnedSemaphorePermit>, TransportError> {
         self.acquire(TcpQueue::Ordinary).await
+    }
+
+    pub(in crate::node) async fn recipient_outbound(
+        &self,
+    ) -> Result<Vec<OwnedSemaphorePermit>, TransportError> {
+        self.acquire(TcpQueue::Recipient).await
     }
 
     pub(in crate::node) async fn phone_outbound(
@@ -1092,6 +1104,12 @@ impl DialFailure {
 
     pub(in crate::node) fn transport(self) -> TransportError {
         TransportError::Noise(self.label().into())
+    }
+
+    /// All candidates of a single dial use the same physical socket budget.
+    /// Endpoint-specific admission failures still allow another route.
+    pub(in crate::node) fn shared_budget_exhausted(error: &TransportError) -> bool {
+        matches!(Self::classify(error), Some(Self::Tcp | Self::Watch))
     }
 
     fn classify(error: &TransportError) -> Option<Self> {
@@ -2057,27 +2075,33 @@ mod tests {
     fn capacity_diagnostic_throttle_counts_timeouts_without_sliding_its_deadline() {
         let now = Instant::now();
         let mut diagnostics = CapacityDiagnostics::default();
-        assert_eq!(diagnostics.timed_out(now, false), Some((1, 0)));
+        assert_eq!(
+            diagnostics.timed_out(now, TcpQueue::Ordinary),
+            Some((1, 0, 0))
+        );
         for seconds in [0, 1, 15, 29] {
             assert_eq!(
-                diagnostics.timed_out(now + Duration::from_secs(seconds), true),
+                diagnostics.timed_out(now + Duration::from_secs(seconds), TcpQueue::Receive),
                 None
             );
         }
         assert_eq!(
-            diagnostics.timed_out(now + CAPACITY_REPORT_INTERVAL, false),
-            Some((5, 4))
+            diagnostics.timed_out(now + CAPACITY_REPORT_INTERVAL, TcpQueue::Ordinary),
+            Some((5, 4, 0))
         );
         assert_eq!(
-            diagnostics.timed_out(now + Duration::from_secs(59), false),
+            diagnostics.timed_out(now + Duration::from_secs(59), TcpQueue::Recipient),
             None
         );
         assert_eq!(
-            diagnostics.timed_out(now + CAPACITY_REPORT_INTERVAL * 2, false),
-            Some((2, 0))
+            diagnostics.timed_out(now + CAPACITY_REPORT_INTERVAL * 2, TcpQueue::Ordinary),
+            Some((2, 0, 1))
         );
         let mut independent_pool = CapacityDiagnostics::default();
-        assert_eq!(independent_pool.timed_out(now, false), Some((1, 0)));
+        assert_eq!(
+            independent_pool.timed_out(now, TcpQueue::Ordinary),
+            Some((1, 0, 0))
+        );
     }
 
     #[tokio::test(start_paused = true)]
@@ -2116,6 +2140,40 @@ mod tests {
         ));
         drop(active);
         drop(pool.phone_outbound().await.unwrap());
+        assert_eq!(pool.total.available_permits(), MAX_TCP_CONNECTIONS);
+        assert_eq!(pool.outbound.available_permits(), MAX_DIRECTION_CONNECTIONS);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn recipient_turn_cancellation_and_timeout_leave_capacity_available_to_all_classes() {
+        let pool = SessionPool::default();
+        let mut active = (0..MAX_DIRECTION_CONNECTIONS)
+            .map(|_| pool.try_outbound().unwrap())
+            .collect::<Vec<_>>();
+        let mut cancelled = Box::pin(pool.recipient_outbound());
+        let mut next = Box::pin(pool.recipient_outbound());
+        assert!(futures_util::poll!(&mut cancelled).is_pending());
+        assert!(futures_util::poll!(&mut next).is_pending());
+        drop(cancelled);
+        assert!(futures_util::poll!(&mut next).is_pending());
+        drop(active.pop());
+        active.push(next.await.unwrap());
+        assert!(DialFailure::shared_budget_exhausted(
+            &pool.recipient_outbound().await.unwrap_err()
+        ));
+        assert!(pool.recipient_outbound().await.is_err());
+        assert_eq!(
+            pool.capacity_diagnostics.lock().unwrap().recipient_timeouts,
+            1
+        );
+        drop(active);
+        let all = [
+            pool.outbound().await.unwrap(),
+            pool.recipient_outbound().await.unwrap(),
+            pool.receive_outbound().await.unwrap(),
+            pool.phone_outbound().await.unwrap(),
+        ];
+        drop(all);
         assert_eq!(pool.total.available_permits(), MAX_TCP_CONNECTIONS);
         assert_eq!(pool.outbound.available_permits(), MAX_DIRECTION_CONNECTIONS);
     }

@@ -5059,3 +5059,81 @@ async fn remember_peer_rechecks_stricter_policy_and_fresh_group_fallback() {
         assert!(local.roster.lock().unwrap().peers().is_empty());
     }
 }
+
+#[tokio::test]
+async fn tcp_pressure_recipient_authenticates_before_the_ordinary_backlog() {
+    use crate::identity::account::Account;
+    use crate::node::{
+        session_pool::{AuthenticationAdmission, MAX_DIRECTION_CONNECTIONS},
+        test_support::node_with_files,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let alice = DeviceIdentity::generate();
+    let bob = DeviceIdentity::generate();
+    let alice_account = Account::generate();
+    let bob_account = Account::generate();
+    let ap = Announce::new_with_account(&alice, &alice_account, "Alice", 9);
+    let bp = Announce::new_with_account(&bob, &bob_account, "Bob", addr.port());
+    let (a, _, _) = node_with_files(&dir.path().join("a"), alice, alice_account, &bp);
+    let (b, _, _) = node_with_files(&dir.path().join("b"), bob, bob_account, &ap);
+    let server = tokio::spawn(b.run_accept_loop(listener));
+    let mut held = (0..MAX_DIRECTION_CONNECTIONS)
+        .map(|_| a.sessions.try_outbound().unwrap())
+        .collect::<Vec<_>>();
+    let mut head = Box::pin(a.sessions.outbound());
+    let mut tail = Box::pin(a.sessions.outbound());
+    assert!(futures_util::poll!(&mut head).is_pending());
+    assert!(futures_util::poll!(&mut tail).is_pending());
+    // Keep the ordinary head unpolled once it owns the first available slot.
+    drop(held.pop());
+    drop(held.pop());
+    let result = a
+        .privacy_dial_with_admission(
+            addr,
+            &bp.public(),
+            AuthenticationAdmission::RecipientDelivery,
+        )
+        .await;
+    server.abort();
+    let _ = server.await;
+    let channel = result.unwrap();
+    assert_eq!(*channel.peer_identity(), bp.public());
+    drop(head.await.unwrap());
+    drop(tail.await.unwrap());
+}
+
+#[tokio::test(start_paused = true)]
+async fn tcp_pressure_does_not_restart_the_queue_for_every_candidate() {
+    use crate::node::session_pool::{MAX_DIRECTION_CONNECTIONS, local_capacity_busy};
+    let dir = tempfile::tempdir().unwrap();
+    let (a, _) = node(dir.path());
+    let peer = DeviceIdentity::generate();
+    let proof = Announce::new(&peer, "Peer", 9123);
+    a.roster
+        .lock()
+        .unwrap()
+        .update(&proof, Ipv4Addr::LOCALHOST.into(), &a.user_id());
+    a.preferred_routes
+        .lock()
+        .unwrap()
+        .insert(peer.user_id(), "127.0.0.2:9123".parse().unwrap());
+    let addr = "127.0.0.3:9123".parse().unwrap();
+    assert_eq!(
+        a.privacy_route_candidates(addr, &peer.public(), Some(&proof))
+            .len(),
+        3
+    );
+    let _held = (0..MAX_DIRECTION_CONNECTIONS)
+        .map(|_| a.sessions.try_outbound().unwrap())
+        .collect::<Vec<_>>();
+    let start = tokio::time::Instant::now();
+    let result = a.privacy_dial_interactive(addr, &peer.public()).await;
+    assert!(local_capacity_busy(&result.err().expect("saturated")));
+    assert!(
+        start.elapsed() < Duration::from_secs(3),
+        "requeued for {:?}",
+        start.elapsed()
+    );
+}

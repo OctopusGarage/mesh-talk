@@ -1767,7 +1767,9 @@ impl Node {
         // Futures are owned here: returning/cancellation drops every loser.
         use futures_util::{StreamExt, stream::FuturesUnordered};
         let peer_account = announce.as_ref().and_then(Announce::account_id);
+        let waiting_for_socket = super::session_pool::DialGauge::default();
         let attempt = |candidate| {
+            let waiting_for_socket = &waiting_for_socket;
             let peer_account = &peer_account;
             let own = own.as_ref();
             let transitions = transitions.as_slice();
@@ -1820,10 +1822,13 @@ impl Node {
                     self.trace_account_client(expected, || {
                         "dial_authentication_admission_acquired_outbound_wait".into()
                     });
+                    let waiting = waiting_for_socket.enter();
                     let permits = if watch {
                         self.sessions.watch_outbound().await?
                     } else if matches!(admission, super::session_pool::AuthenticationAdmission::Receive) {
                         self.sessions.receive_outbound().await?
+                    } else if recipient_delivery {
+                        self.sessions.recipient_outbound().await?
                     } else if matches!(admission, super::session_pool::AuthenticationAdmission::PhoneSubmit) {
                         self.sessions.phone_outbound().await?
                     } else {
@@ -1831,6 +1836,7 @@ impl Node {
                     };
                     #[cfg(test)]
                     self.trace_account_client(expected, || "dial_outbound_acquired".into());
+                    drop(waiting);
                     let started = std::time::Instant::now();
                     let result = tokio::time::timeout(
                         self.sessions.authentication_timeout(expected, candidate),
@@ -1920,6 +1926,7 @@ impl Node {
         stagger.tick().await;
         let mut last_error = TransportError::Noise("no peer route available".into());
         let mut successful = None;
+        let mut shared_pressure = None;
         while !attempts.is_empty() {
             tokio::select! {
                 result = attempts.next() => {
@@ -1930,21 +1937,33 @@ impl Node {
                             break;
                         }
                         Err(error) => {
+                            // Changing routes cannot bypass the same exhausted pool.
+                            // Let the other in-flight attempt finish, without starting
+                            // a new wave or losing local backpressure on a later error.
+                            if super::session_pool::DialFailure::shared_budget_exhausted(&error) {
+                                shared_pressure = Some(error);
+                                continue;
+                            }
                             last_error = error;
-                            if let Some(candidate) = candidates.next() {
+                            if shared_pressure.is_none() && waiting_for_socket.active() == 0 && let Some(candidate) = candidates.next() {
                                 attempts.push(attempt(candidate));
                             }
                         }
                     }
                 }
-                _ = stagger.tick(), if attempts.len() < 2 && candidates.peek().is_some() => {
-                    attempts.push(attempt(candidates.next().expect("candidate available")));
+                _ = stagger.tick(), if shared_pressure.is_none() && attempts.len() < 2 && candidates.peek().is_some() => {
+                    // A route race helps with a slow endpoint, not a local FIFO.
+                    // Keep ticking so a newly admitted slow socket can still race.
+                    if waiting_for_socket.active() == 0 {
+                        attempts.push(attempt(candidates.next().expect("candidate available")));
+                    }
                 }
             }
         }
         drop(attempts);
         let requested_addr = addr;
-        let (addr, mut channel, permits, elapsed) = successful.ok_or(last_error)?;
+        let (addr, mut channel, permits, elapsed) =
+            successful.ok_or(shared_pressure.unwrap_or(last_error))?;
         channel.retain_connection_permits(permits);
         #[cfg(test)]
         timing.phase("dial-proof-validation");

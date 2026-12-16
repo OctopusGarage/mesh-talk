@@ -3978,13 +3978,24 @@ deadlines remain authoritative for liveness.
 
 Outbound TCP admission queues incoming mailbox drains and encrypted downloads
 that fit one storage batch separately from other dials. Authenticated phone
-submissions have a third FIFO. Background phone polls stay in the ordinary
-queue. Only each head waits on shared socket permits. Capacity deadlines
+submissions have a third FIFO. Direct recipient DM and receipt exchanges
+using RecipientDelivery have a fourth FIFO. Background phone polls, relay
+progress and channel recovery stay in the ordinary queue. Only each head waits on shared socket permits. Capacity deadlines
 include queueing and allow two seconds normally or six seconds for phone
 submission within its existing twelve-second gateway deadline. The turn
 ends on admission, cancellation or timeout, while the socket retains both
 permits for its full lifetime. No queue reserves
-capacity while idle. The throttled timeout total includes a receive subtotal.
+capacity while idle. The throttled timeout total includes separate short
+receive and direct recipient subtotals. These count admission attempts and
+cannot establish message loss.
+
+The staggered dialer skips speculative launches while a sibling waits for
+physical capacity. It can still race a slow connection or a route-specific
+authentication gate. A shared TCP or watch capacity timeout closes the
+candidate list for that dial. An already started sibling can still succeed
+within the original deadline. Otherwise local pressure remains the result.
+A new address may still bypass an endpoint-specific failure. All waiter
+state belongs to the dial and retires with its futures.
 Capacity reports sample inbound permits, idle outbound entries (if available),
 and non-watch outbound TCP connect and authentication activity. These gauges
 are advisory, exclude separate watch dials and cannot reconstruct a historical

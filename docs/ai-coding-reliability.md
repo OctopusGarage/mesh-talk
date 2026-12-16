@@ -930,7 +930,11 @@ checkpoint owner and verifies continuation before the deadline expires.
 Carry fairness through the last shared admission queue. The session pool's
 `short_receive_keeps_one_ordinary_turn_ahead_under_tcp_pressure` fills every
 outbound slot, queues competing callers and releases one slot at a time.
-Check cancellation and timeout before reusing the full budget. For independent
+Check cancellation and timeout before reusing the full budget. Exercise the
+caller too. The privacy runtime's `tcp_pressure_` tests require a real
+recipient handshake past queued ordinary work and bound a three-address
+dial under saturation. A different endpoint may bypass a route gate but
+cannot replenish the same exhausted socket pool. For independent
 mailbox scopes, keep verified results when another projection is stale and
 withhold quietness until the scan is complete. The group file test
 `mailbox_discovery_keeps_current_groups_when_another_projection_is_stale`
