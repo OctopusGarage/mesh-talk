@@ -4,6 +4,8 @@
 #include <assert.h>
 #include <stdio.h>
 #include <stdint.h>
+#include <stdbool.h>
+#include <wchar.h>
 
 #undef assert
 #define assert(expr) do { if (!(expr)) { fprintf(stderr, "failed at %d: %s\n", __LINE__, #expr); exit(1); } } while (0)
@@ -19,12 +21,21 @@ static UINT recordInput(UINT count, INPUT *events, int size) {
     return count;
 }
 static int monitors = 1, locked = 0, modifiers = 0;
+static bool otherConsole, secureDesktop, nameUnavailable, modeUnavailable;
+static BOOL desktopName(WCHAR *name, DWORD size, DWORD *length) {
+    const WCHAR *value = secureDesktop ? L"Winlogon" : L"Default";
+    *length = (DWORD)((wcslen(value) + 1) * sizeof(WCHAR));
+    if (nameUnavailable || size < *length) return FALSE;
+    memcpy(name, value, *length);
+    return TRUE;
+}
 static DWORD sessionId(void) {
     DWORD id;
     assert(ProcessIdToSessionId(GetCurrentProcessId(), &id));
-    return id;
+    return otherConsole ? id + 1 : id;
 }
 static BOOL modeForTest(DEVMODEW *mode) {
+    if (modeUnavailable) return FALSE;
     mode->dmPelsWidth = 1920;
     mode->dmPelsHeight = 1080;
     return TRUE;
@@ -34,7 +45,7 @@ static BOOL modeForTest(DEVMODEW *mode) {
 #define WTSGetActiveConsoleSessionId sessionId
 #define GetSystemMetrics(index) (monitors)
 #define OpenInputDesktop(a,b,c) ((HDESK)(uintptr_t)!locked)
-#define GetUserObjectInformationW(a,b,c,d,e) (*(e) = sizeof(L"Default"), memcpy(c,L"Default",sizeof(L"Default")), TRUE)
+#define GetUserObjectInformationW(a,b,c,d,e) desktopName(c,d,e)
 #define CloseDesktop(desk) ((void)(desk))
 #define EnumDisplaySettingsW(a,b,c) modeForTest(c)
 #include "LinkedInput.c"
@@ -92,6 +103,17 @@ static void checkDisplayPower(void) {
 
 int main(void) {
     assert(mesh_input_display() == ((1920u << 16) | 1080u));
+    // Reject both event paths even before a session notification arrives.
+    bool *interruptions[] = {&otherConsole, &secureDesktop, &nameUnavailable, &modeUnavailable};
+    for (size_t i = 0; i < ARRAYSIZE(interruptions); ++i) {
+        *interruptions[i] = true;
+        assert(!mesh_input_display());
+        assert(!mesh_input_pointer(1, 10, 10, 0));
+        assert(!mesh_input_key('C', true, NULL, 0));
+        assert(!recordedCount);
+        *interruptions[i] = false;
+        assert(mesh_input_display() == ((1920u << 16) | 1080u));
+    }
     monitors = 2;
     assert(!mesh_input_pointer(1, 0, 0, 0));
     monitors = 1;

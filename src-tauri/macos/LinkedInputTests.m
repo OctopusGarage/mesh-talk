@@ -26,6 +26,36 @@ static CGEventRef mouseEvent(CGEventSourceRef source, CGEventType type, CGPoint 
     if (failRightUp && type == kCGEventRightMouseUp) return NULL;
     return CGEventCreateMouseEvent(source, type, p, button);
 }
+// Exercise the production display gate before any observer callback arrives.
+typedef enum {
+    Ready, PermissionLost, MissingSession, OffConsole, LoginIncomplete, Locked,
+    SecureInput, DisplayQueryFailed, NoDisplay, MultipleDisplays, WrongDisplay,
+    DisplayAsleep, EmptyBounds, OversizedBounds
+} DisplayState;
+static DisplayState displayState;
+static CFDictionaryRef copySession(void) {
+    if (displayState == MissingSession) return NULL;
+    return CFBridgingRetain(@{
+        (__bridge NSString *)kCGSessionOnConsoleKey: @(displayState != OffConsole),
+        (__bridge NSString *)kCGSessionLoginDoneKey: @(displayState != LoginIncomplete),
+        @"CGSSessionScreenIsLocked": @(displayState == Locked)
+    });
+}
+static CGError activeDisplays(uint32_t capacity, CGDirectDisplayID *screens, uint32_t *active) {
+    if (displayState == DisplayQueryFailed) return kCGErrorFailure;
+    assert(capacity >= 2);
+    screens[0] = 42;
+    screens[1] = 43;
+    *active = displayState == NoDisplay ? 0 : displayState == MultipleDisplays ? 2 : 1;
+    return kCGErrorSuccess;
+}
+#define CGPreflightPostEventAccess() (displayState != PermissionLost)
+#define CGSessionCopyCurrentDictionary copySession
+#define IsSecureEventInputEnabled() (displayState == SecureInput)
+#define CGGetActiveDisplayList activeDisplays
+#define CGMainDisplayID() (displayState == WrongDisplay ? 43u : 42u)
+#define CGDisplayIsAsleep(id) (displayState == DisplayAsleep)
+#define CGDisplayBounds(id) CGRectMake(0, 0, displayState == EmptyBounds ? 0 : 1440, displayState == OversizedBounds ? 65536 : 900)
 #define CGEventCreateMouseEvent mouseEvent
 #define CGEventCreate(source) CGEventCreateMouseEvent(source, kCGEventMouseMoved, CGPointMake(41, 73), kCGMouseButtonLeft)
 #define CGEventPost recordEvent
@@ -35,6 +65,25 @@ static CGEventRef mouseEvent(CGEventSourceRef source, CGEventType type, CGPoint 
 #undef CGEventPost
 #undef CGEventCreate
 #undef CGEventCreateMouseEvent
+#undef CGDisplayBounds
+#undef CGDisplayIsAsleep
+#undef CGMainDisplayID
+#undef CGGetActiveDisplayList
+#undef IsSecureEventInputEnabled
+#undef CGSessionCopyCurrentDictionary
+#undef CGPreflightPostEventAccess
+
+static void checkDisplayAdmission(void) {
+    const uint64_t expected = ((uint64_t)42 << 32) | (1440u << 16) | 900u;
+    assert(mesh_input_display() == expected);
+    for (DisplayState state = PermissionLost; state <= OversizedBounds; ++state) {
+        displayState = state;
+        assert(mesh_input_display() == 0);
+        displayState = Ready;
+        assert(mesh_input_display() == expected);
+    }
+    assert(!count);
+}
 
 static uint32_t retired;
 static void retire(uint32_t generation) {
@@ -58,6 +107,7 @@ static void checkInterruption(NSNotificationCenter *center, NSNotificationName n
 
 int main(void) {
     @autoreleasepool {
+        checkDisplayAdmission();
         mesh_watch_display(11, retire);
         mesh_unwatch_display(11);
         assert(!retired && !activeWatch && !observers);

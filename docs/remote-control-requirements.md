@@ -232,7 +232,10 @@ desktop are outside the supported scope.
 
 From a Windows developer shell, run the background-only observer and event
 fixture. It substitutes a recorder for every input post and simulates the
-desktop queries. The hidden window and its notification registrations are
+desktop queries. Before sending any session notification, simulate a console
+switch, a secure desktop, an unreadable desktop name and an unavailable
+display mode. Each case must reject both pointer and keyboard input without
+recording an event. The hidden window and its notification registrations are
 real. Send synthetic lock, logoff, suspend, resume, display and power
 messages only to the fixture window. Each interruption must retire the
 matching generation once and permit the next registration.
@@ -518,7 +521,11 @@ input. Verify the actual button release on the host separately. Neither
 topology establishes public NAT traversal.
 
 The Mac event fixture intercepts posting at compile time and inspects real
-CoreGraphics events. It posts sleep, screen sleep, session deactivation
+CoreGraphics events. It also runs the native display check against simulated
+permission, session, secure input and display states before notifications
+arrive. Each ineligible state must return zero. Restoring the simulated state
+must return the original display ID and bounds. This checks eligibility only
+and cannot restore a retired grant. The fixture posts sleep, screen sleep, session deactivation
 and display changes in process. The simulated lock uses a private notification
 center so other applications never receive a synthetic lock. Verify cleanup
 after each interruption and rejection of stale teardown. Run it from the
