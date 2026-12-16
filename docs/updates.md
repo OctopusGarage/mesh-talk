@@ -213,7 +213,13 @@ The macOS ARM64 collector converts the manual DMG to ULMO (LZMA) before
 checksumming and signing the ZIP. It verifies the converted image and keeps
 it only when smaller. The ARM64 installer requires Apple silicon, which
 supports this disk-image format. Intel macOS uses UDBZ (bzip2) for older macOS installations, with the same
-verification and smaller-image selection. The updater payload is collected separately;
+verification and smaller-image selection. The Intel Mac desktop release uses
+Cargo's size optimization (`opt-level = "s"`) for the application and its dependencies
+to keep the UDBZ image within budget. Before signing, the Intel desktop linker
+hides the Rust v0 generic and nested symbol names (`__RI*` and `__RN*`) so
+their export tables do not inflate the installed binary. It preserves the
+native entry points and C exports. Other desktop targets and the separate
+headless build retain speed optimization. The updater payload is collected separately;
 the release verifier checks that its executable, launcher artwork and complete
 signed default-icon kit match the manual DMG. The standard Tauri pre-bundle hook
 includes the macOS kit before either role is created; native collection rejects
