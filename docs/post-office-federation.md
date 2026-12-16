@@ -536,6 +536,10 @@ preserves the recipient account, text, logical ID and clock, encrypting to
 the paired device on its own ratchet. A single submission writer checkpoints
 one unconfirmed encrypted envelope per phone/computer pair before upload.
 The next submission to that office reuses it if the reply was lost.
+After a verified contact receipt commits, the foreground phone can retry
+that same encrypted upload once if it is still pending at the selected
+office. This never re-deposits the contact message. A batch of up to eight
+receipts triggers at most one upload and adds no background timer.
 A missing grant or unavailable bridge leaves direct history repair in place.
 No additional idle phone polling is required. The native office and computer
 use normal incremental mailbox retrieval, history policy and deduplication.

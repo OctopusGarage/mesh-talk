@@ -58,6 +58,19 @@ export async function prepareOffice(tls, listen) {
         const body = Buffer.concat(chunks);
         if (req.method === "POST" && req.url === "/v1/deposit")
           endpoint.depositIds.push(JSON.parse(body).event.slice(0, 64));
+        // Simulate losing the history upload before custody, including the
+        // manual replay after restart. The recipient mailbox stays reachable.
+        if (
+          endpoint.dropHistoryUploads &&
+          req.method === "POST" &&
+          req.url === "/v1/deposit" &&
+          JSON.parse(body).mailbox === endpoint.historyMailbox
+        ) {
+          endpoint.historyWires.push(JSON.parse(body).event);
+          res.writeHead(503);
+          res.end();
+          return;
+        }
         const response = await endpoint.worker.dispatchFetch(
           "https://office.test" + req.url,
           {
@@ -331,6 +344,8 @@ export async function verifyOffice(page, origin, tls, listen, native) {
       assert.equal(approved.status, 200);
       native.endpoint.historyMailbox = historyGrant.mailbox;
       native.endpoint.historyWires = [];
+      native.endpoint.dropHistoryUploads =
+        process.env.PWA_TEST_GATEWAY_OUTAGE === "http-only";
     }
     await suggestion.click();
     await page.locator("#details").waitFor({ state: "hidden" });
@@ -379,7 +394,11 @@ export async function verifyOffice(page, origin, tls, listen, native) {
       .getByText("Post office confirmed custody of 1 message(s).")
       .waitFor();
     if (native.endpoint.historyWires) {
-      assert.equal(native.endpoint.historyWires.length, 2);
+      if (native.endpoint.dropHistoryUploads) {
+        native.endpoint.dropHistoryUploads = false;
+        native.endpoint.beforeReceipt = native.endpoint.historyWires.length;
+        assert.ok(native.endpoint.beforeReceipt >= 2);
+      } else assert.equal(native.endpoint.historyWires.length, 2);
       assert.ok(
         native.endpoint.historyWires[0] === native.endpoint.historyWires[1],
         "Lost history response must retry identical ciphertext after reload",

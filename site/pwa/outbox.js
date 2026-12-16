@@ -538,10 +538,13 @@ async function depositHistory(
   binding,
   owner,
   peer,
-  text,
-  row,
+  { text, row, retryIds },
 ) {
-  if (!binding.source?.x25519_pub || !row.clock || row.historyCustody) return;
+  if (
+    !binding.source?.x25519_pub ||
+    (!retryIds && (!row.clock || row.historyCustody))
+  )
+    return;
   const account = hex(binding.certificate.account_ed25519_pub);
   const sibling = { public: binding.source, account: peer.account };
   const box = await federatedMailbox(device, sibling);
@@ -554,6 +557,9 @@ async function depositHistory(
   // A receipt can be lost after custody. Never create a new sequence until
   // its predecessor is confirmed. A different office needs its own grant.
   const pending = current?.inbox?.pending;
+  // Receipt recovery can only replay a matching encrypted checkpoint.
+  // Never create a copy, probe a grant or advance the chain on this path.
+  if (retryIds && (!pending || !retryIds.has(pending.id))) return;
   if (pending && pending.office !== office.key) return;
   if (!pending && current?.inbox?.office !== office.key)
     await mailRequest(
@@ -575,11 +581,11 @@ async function depositHistory(
     const wire = unhex(entry.wire, entry.wire.length / 2);
     await mailRequest(office, device, account, mailbox, "deposit", wire);
     await save(state, next, { last: entry.id, office: entry.office });
-    if (entry.id === row.logicalId) row.historyCustody = true;
+    if (row && entry.id === row.logicalId) row.historyCustody = true;
   };
   if (pending) {
     await submit(current.state, current.next, pending);
-    if (pending.id === row.logicalId) return;
+    if (retryIds || pending.id === row.logicalId) return;
   } else if (current?.inbox?.last === row.logicalId) {
     row.historyCustody = true;
     return;
@@ -700,17 +706,10 @@ export async function deliverPending(office, target, recoveryOnly = false) {
           );
         }
         if (receipt)
-          await depositHistory(
-            db,
-            key,
-            office,
-            device,
-            binding,
-            owner,
-            peer,
+          await depositHistory(db, key, office, device, binding, owner, peer, {
             text,
             row,
-          ).catch(() => {
+          }).catch(() => {
             // An unavailable account mailbox never invalidates recipient custody.
             // The direct sent-history checkpoint remains eligible for repair.
           });
@@ -915,7 +914,8 @@ export async function replies(
   );
   const scope = account + "/" + peer.device;
   const lock = "mesh-talk-pwa/dm/" + scope;
-  let copies, hasBacklog;
+  let copies, hasBacklog, retryDevice;
+  const retryIds = new Set();
   const history = await navigator.locks.request(lock, async () => {
     const db = await openDatabase();
     try {
@@ -1146,6 +1146,13 @@ export async function replies(
                     );
                     if (visible) visible.historyQueued = true;
                     inbox.lastDelivery = proof.logicalId;
+                    if (
+                      !row.historyCustody &&
+                      row.custody?.office === office.key
+                    ) {
+                      retryDevice = device;
+                      retryIds.add(proof.logicalId);
+                    }
                   }
                 }
               }
@@ -1281,6 +1288,31 @@ export async function replies(
       db.close();
     }
   });
+  // After receipt commit and DM lock release, use the single submission
+  // writer. A batch of up to eight receipts can wake at most one upload.
+  if (retryIds.size && navigator.onLine && !document.hidden) {
+    void navigator.locks
+      .request("mesh-talk-pwa/submission", async () => {
+        const db = await openDatabase();
+        try {
+          await depositHistory(
+            db,
+            await storageKey(db),
+            office,
+            retryDevice,
+            binding,
+            account,
+            peer,
+            { retryIds },
+          );
+        } finally {
+          db.close();
+        }
+      })
+      .catch(() => {
+        // Keep the pending ciphertext and the independent direct repair queue.
+      });
+  }
   if (hasBacklog || copies?.length)
     void mirrorSent(peer, binding, scope, lock, copies).catch(() => {
       // A failed or lost acknowledgement leaves the encrypted checkpoint eligible.

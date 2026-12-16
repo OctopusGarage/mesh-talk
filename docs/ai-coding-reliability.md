@@ -1900,6 +1900,10 @@ commits the verified receipt. Retire each copy only after its destination
 confirms import. Exercise eviction, restart and a lost acknowledgement in
 the [phone](../scripts/validation/pwa-phone-pair.mjs) and
 [office](../scripts/validation/pwa-native-office-fixture.mjs) fixtures.
+Exercise failures both before and after custody. A verified contact receipt
+can wake the computer mailbox writer after commit. Replay only the matching
+checkpoint, without resending to the contact or acquiring the submission
+lock while holding the conversation lock.
 
 When one stream carries independently encrypted event kinds, verify the
 envelope before dispatch. Advance the shared cursor for authenticated controls

@@ -343,6 +343,20 @@ export async function verifyNativeOffice({
       "Passed bidirectional browser / public office / native post office / native recipient relay.",
     );
 
+    if (endpoint.beforeReceipt) {
+      await page.evaluate(() =>
+        navigator.locks.request("mesh-talk-pwa/submission", () => {}),
+      );
+      assert.equal(
+        endpoint.historyWires.length,
+        endpoint.beforeReceipt + 1,
+        "A verified receipt should recover the missed computer deposit",
+      );
+      assert.equal(new Set(endpoint.historyWires).size, 1);
+      console.log(
+        "Passed receipt-triggered recovery of a lost computer upload.",
+      );
+    }
     // Select the native office directly. No bridge rounds or desktop HTTP
     // requests are needed for custody, replies, or recipient confirmation.
     await page.locator("#manual-office summary").click();

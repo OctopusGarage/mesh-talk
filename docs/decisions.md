@@ -589,7 +589,9 @@ for native account fanout. Keep the contact account in the message but
 encrypt and sign a separate event for the paired computer. Reuse its logical
 ID and clock across native import and direct repair. Checkpoint the pending
 envelope and advanced ratchet together before upload. Replay the same bytes
-after a lost response. Never treat this deposit as contact delivery.
+after a lost response. A verified recipient receipt can also wake one retry
+of the matching pending computer envelope at the same office after the
+receipt commits. Never treat this deposit as contact delivery.
 Keep a crossed phone sent-copy receive chain separate when the desktop
 already owns the sending direction. On participant startup, retry one indexed
 pending page per certified sibling with history enabled, since the office
