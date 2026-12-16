@@ -1,5 +1,5 @@
 import { linkedInput } from "@/lib/api/calls";
-import { monitorSize } from "./linkedControl";
+import { linkedDeadline, monitorSize } from "./linkedControl";
 import { create } from "zustand";
 import type { CallSignalEvent } from "@/lib/types";
 import {
@@ -33,7 +33,7 @@ export const usePreparedView = create<{ status: Status | null }>(() => ({
 
 // The selected capture is the grant. No device permission survives WebView loss.
 class Preparation {
-  readonly until = Date.now() + WINDOW_MS;
+  private readonly deadline = linkedDeadline(WINDOW_MS);
   private abort = new AbortController();
   private token?: string;
   private source?: MediaStreamTrack;
@@ -62,14 +62,16 @@ class Preparation {
           peer: this.peer,
           peerName: this.peerName,
           disconnect: visit && (() => visit.close()),
-          until: this.until,
+          until: this.deadline.until,
           phase,
         },
       });
   }
   private available() {
     return (
-      current === this && Date.now() < this.until && liveDisplay(this.source)
+      current === this &&
+      this.deadline.remaining() > 0 &&
+      liveDisplay(this.source)
     );
   }
   private canPrepare() {
@@ -133,11 +135,11 @@ class Preparation {
     return this.checking;
   }
   private async readMembership() {
-    const startedAt = performance.now();
+    const deadline = linkedDeadline(10_000);
     try {
       do {
         this.dirty = false;
-        const linked = await isLinkedDevice(this.owner, this.peer, startedAt);
+        const linked = await isLinkedDevice(this.owner, this.peer, deadline);
         if (current !== this) return false;
         if (!linked || !this.available()) {
           this.end();

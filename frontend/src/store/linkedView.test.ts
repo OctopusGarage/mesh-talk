@@ -107,6 +107,21 @@ it.each([
     expect(stop).toHaveBeenCalledOnce();
   },
 );
+it("rejects approval after elapsed setup time before the timer fires", async () => {
+  const view = host();
+  view.start();
+  frame();
+  picker.mockResolvedValue(capture);
+  vi.spyOn(performance, "now").mockReturnValue(performance.now() + 60_000);
+  await view.approve();
+  expect(picker).not.toHaveBeenCalled();
+  expect(update).toHaveBeenLastCalledWith({
+    phase: "failed",
+    endReason: "setupExpired",
+  });
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 it("expires waiting and rejects late approval", async () => {
   const view = host();
   view.start();
@@ -623,6 +638,24 @@ it.each(["initial", "answer"])(
   },
 );
 
+it.each(["elapsed", "rollback"])(
+  "retires the capture before admitting a late visit (%s)",
+  async (clock) => {
+    mockConnection();
+    prepareCapture();
+    expect(await prepareView("owner", "viewer")).toBe(true);
+    if (clock === "elapsed")
+      vi.spyOn(performance, "now").mockReturnValue(
+        performance.now() + 8 * 3600000,
+      );
+    else vi.setSystemTime(Date.now() - 1);
+    incoming("viewer");
+    expect(usePreparedView.getState().status).toBeNull();
+    expect(stop).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  },
+);
+
 it("does not renew the original grant when an offer arrives before expiry", async () => {
   mockConnection();
   const { cloneStop } = prepareCapture();
@@ -744,13 +777,17 @@ it.each(["disconnected", "failed"])(
   },
 );
 
-it.each([false, true])(
+it.each(["timer", "wall", "elapsed"])(
   "reports visit expiry even when the deadline timer is delayed (%s)",
   async (delayed) => {
     const { view, play, pc } = await startViewer();
     play();
-    if (delayed) {
-      vi.setSystemTime(Date.now() + 600000);
+    if (delayed !== "timer") {
+      if (delayed === "wall") vi.setSystemTime(Date.now() + 600000);
+      else
+        vi.spyOn(performance, "now").mockReturnValue(
+          performance.now() + 600000,
+        );
       view.receive("{}");
     } else vi.advanceTimersByTime(600000);
     expect(update).toHaveBeenLastCalledWith({
@@ -1262,23 +1299,27 @@ it("keeps the original roster deadline across a coalesced follow-up", async () =
   expect(vi.getTimerCount()).toBe(0);
 });
 
-it("rejects an overdue native reply delivered before the WebView timer", async () => {
-  mockConnection();
-  prepareCapture();
-  expect(await prepareView("owner", "viewer")).toBe(true);
-  const read = vi.mocked(chat.getDeviceSyncStatus);
-  const roster = await read("owner");
-  const overdue = performance.now() + 10_001;
-  read.mockImplementationOnce(async () => {
-    vi.spyOn(performance, "now").mockReturnValue(overdue);
-    return roster;
-  });
-  rosterChanged();
-  await vi.advanceTimersByTimeAsync(0);
-  expect(usePreparedView.getState().status).toBeNull();
-  expect(stop).toHaveBeenCalledOnce();
-  expect(vi.getTimerCount()).toBe(0);
-});
+it.each(["elapsed", "wall"])(
+  "rejects an overdue native reply delivered before the WebView timer (%s)",
+  async (clock) => {
+    mockConnection();
+    prepareCapture();
+    expect(await prepareView("owner", "viewer")).toBe(true);
+    const read = vi.mocked(chat.getDeviceSyncStatus);
+    const roster = await read("owner");
+    const overdue = performance.now() + 10_001;
+    read.mockImplementationOnce(async () => {
+      if (clock === "wall") vi.setSystemTime(Date.now() + 10001);
+      else vi.spyOn(performance, "now").mockReturnValue(overdue);
+      return roster;
+    });
+    rosterChanged();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(usePreparedView.getState().status).toBeNull();
+    expect(stop).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  },
+);
 
 it("binds Windows input approval to the original observer and revokes on lock", async () => {
   vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });

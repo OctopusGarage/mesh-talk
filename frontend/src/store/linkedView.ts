@@ -1,7 +1,12 @@
 import { readWithDeadline } from "@/lib/readDeadline";
 import { isLinuxDesktop, supportsLinkedInputHost } from "@/lib/platform";
 import type { CallSignalEvent } from "@/lib/types";
-import { LinkedControl, controlLabel, monitorSize } from "./linkedControl";
+import {
+  LinkedControl,
+  controlLabel,
+  linkedDeadline,
+  monitorSize,
+} from "./linkedControl";
 import { calls, linkedInput, type LinkedAction } from "@/lib/api/calls";
 import { chat } from "@/lib/api/chat";
 import { gatherComplete, hasSiteRelay } from "./calls";
@@ -129,19 +134,16 @@ export function linkedViewBusy() {
 export async function isLinkedDevice(
   owner: string,
   peer: string,
-  startedAt = performance.now(),
+  deadline = linkedDeadline(10_000),
 ) {
-  const deadline = startedAt + 10_000;
-  const remaining = deadline - performance.now();
+  const remaining = deadline.remaining();
   if (remaining <= 0) return false;
   const devices = await readWithDeadline(
     () => chat.getDeviceSyncStatus(owner),
     remaining,
   );
   // A suspended WebView may deliver the native reply before its overdue timer.
-  return (
-    performance.now() < deadline && devices.some((d) => d.device_id === peer)
-  );
+  return deadline.remaining() > 0 && devices.some((d) => d.device_id === peer);
 }
 
 export class LinkedView {
@@ -155,7 +157,7 @@ export class LinkedView {
   private presented = false;
   private videoFailure?: ViewState["videoFailure"];
   private timer?: ReturnType<typeof setTimeout>;
-  private deadline = 0;
+  private deadline?: ReturnType<typeof linkedDeadline>;
   private id = "";
   private offer = "";
   private awaitingAnswer = false;
@@ -288,7 +290,7 @@ export class LinkedView {
 
   private limit(ms: number) {
     clearTimeout(this.timer);
-    this.deadline = Date.now() + ms;
+    this.deadline = linkedDeadline(ms);
     this.timer = setTimeout(() => this.expire(), ms);
   }
 
@@ -317,7 +319,7 @@ export class LinkedView {
       this.playbackFailed();
       return false;
     }
-    if (Date.now() >= this.deadline) {
+    if (!this.deadline?.remaining()) {
       this.expire();
       return false;
     }

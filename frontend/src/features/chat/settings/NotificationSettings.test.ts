@@ -497,6 +497,7 @@ it.each([
   "pending",
   "timeout",
   "overdue",
+  "suspend",
 ])(
   "discards stale remote access choices after a change to %s",
   async (cause) => {
@@ -532,9 +533,11 @@ it.each([
     const load = async () =>
       act(async () => host.querySelector("button")!.click());
     try {
-      const waiting = ["pending", "timeout", "overdue"].includes(cause);
+      const waiting = ["pending", "timeout", "overdue", "suspend"].includes(
+        cause,
+      );
       if (waiting) devices.mockReturnValueOnce(pending.promise);
-      if (cause === "timeout" || cause === "overdue") vi.useFakeTimers();
+      if (waiting) vi.useFakeTimers();
       useSettings.setState({ owner: "alice", callsEnabled: true });
       useChat.setState({ myId: "here", myAccountId: "account", ready: true });
       await act(async () =>
@@ -575,7 +578,10 @@ it.each([
         else if (cause === "calls")
           useSettings.setState({ callsEnabled: false });
         else if (cause === "timeout") await vi.advanceTimersByTimeAsync(10001);
-        else if (cause === "overdue") {
+        else if (cause === "suspend") {
+          vi.setSystemTime(Date.now() + 10001);
+          pending.resolve(rows);
+        } else if (cause === "overdue") {
           vi.spyOn(performance, "now").mockReturnValue(10001);
           pending.resolve(rows);
         } else {

@@ -13,6 +13,7 @@ import {
   supportsLinkedInputHost,
   lacksSystemWindowPicker,
 } from "@/lib/platform";
+import { linkedDeadline } from "@/store/linkedControl";
 import { useSettings } from "@/store/settings";
 import { useChat } from "@/store/chat";
 import {
@@ -184,14 +185,14 @@ function AccessSetup({
         discard();
     });
     subscription.current = unsubscribe;
-    const deadline = performance.now() + 10_000;
+    const deadline = linkedDeadline(10_000);
     try {
       const [rows, names] = await Promise.all([
         readWithDeadline(() => chat.getDeviceSyncStatus(owner)),
         readWithDeadline(() => chat.getDeviceHostnames(owner, account)),
       ]);
       if (subscription.current !== unsubscribe) return;
-      if (!current() || performance.now() >= deadline) {
+      if (!current() || deadline.remaining() === 0) {
         discard();
         setFailed(true);
         return;

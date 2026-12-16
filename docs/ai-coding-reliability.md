@@ -647,6 +647,12 @@ synchronously so a click before React commits cannot reuse it. The
 [remote access settings tests](../frontend/src/features/chat/settings/NotificationSettings.test.ts)
 exercise that click, a delayed read and explicit recovery.
 
+For time-limited permissions, check wall time and monotonic elapsed time
+at the point of use. A suspended clock or a system time correction can make
+either measure alone undercount elapsed time. The
+[linked view tests](../frontend/src/store/linkedView.test.ts) advance each
+clock independently before a delayed timer and check rollback at admission.
+
 For a renewable heartbeat, test silence **before** a message refreshes the
 deadline. Recheck queued actions at dispatch. The [linked control tests](../frontend/src/store/linkedControl.test.ts)
 deliver a recent challenge reply after silence but before the next tick,

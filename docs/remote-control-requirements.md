@@ -120,6 +120,13 @@ A missing device or failed read retires the entire grant, including its
 selected capture and native token. Restoring membership cannot revive it.
 A late result from a retired grant cannot cancel a replacement.
 
+Measure setup, visits, the eight-hour grant and device reads against both
+wall time and monotonic elapsed time. At each admission check, use the larger
+elapsed interval. If either clock precedes its starting value, treat the
+deadline as expired. This covers a paused elapsed clock during suspend and
+a wall clock adjustment while a timer is delayed. Keep the original displayed
+expiry and existing timers. No additional polling is required.
+
 Stop on failed membership refresh, system capture
 end, calls disabled, app lock, runtime replacement, page exit or expiry.
 A delayed picker or ICE result cannot restore access. No grant is synchronized

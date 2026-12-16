@@ -31,6 +31,16 @@ function age(start: Stamp, now: Stamp) {
   return wall >= 0 && elapsed >= 0 ? Math.max(wall, elapsed) : Infinity;
 }
 
+// A queued callback may run before its overdue timer after resume.
+// Keep the original wall expiry for display and check both clocks at admission.
+export function linkedDeadline(durationMs: number) {
+  const start = sample();
+  return {
+    until: start.wall + durationMs,
+    remaining: () => Math.max(0, durationMs - age(start, sample())),
+  };
+}
+
 // A host-generated challenge bounds the age of in-flight input without
 // comparing clocks across computers. Only one native write can be outstanding.
 export class LinkedControl {
