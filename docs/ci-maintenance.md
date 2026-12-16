@@ -625,7 +625,9 @@ Cargo metadata and release automation. The source job runs updater signature
 tests after installing the frontend's pinned Tauri CLI. Source checks retain
 security scans, standards and hygiene and exercise the update panel, update
 state and restart. CodeQL, dependency review and Gitleaks remain independent.
-Use the same unforced Codecov empty upload as for prose. Unrelated product
+Publish real LCOV from the Node version tests because Codecov rejects empty
+uploads for the manifest and lockfile changes. Require a version owner record
+and executed lines before upload. Unrelated product
 matrices produce no execution receipts. The subsequent main push and release
 gates retain full verification.
 
