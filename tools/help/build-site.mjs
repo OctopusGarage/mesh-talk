@@ -1,3 +1,5 @@
+import { publishBlog } from "./blog.mjs";
+import { publishLanding } from "./landing.mjs";
 import { cp, readFile, writeFile } from "node:fs/promises";
 import { basename, resolve, join, sep } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -90,12 +92,8 @@ export async function buildPublicSite({
   const marker = "<!-- PUBLIC_SITE_METADATA -->";
   if (!html.includes(marker))
     throw Error("Missing public site metadata marker");
-  html = html.replace(
-    marker,
-    () =>
-      `<script type="application/ld+json">${JSON.stringify(schema).replaceAll("<", "\\u003c")}</script>`,
-  );
-  await writeFile(join(destination, "index.html"), html);
+  const blog = await publishBlog(destination, base);
+  const landing = await publishLanding(html, base, destination, schema);
   const helpBase = new URL("help/", base);
   await writeFile(
     join(destination, "index.md"),
@@ -105,7 +103,7 @@ export async function buildPublicSite({
   const helpIndex = await readFile(join(destination, "help/llms.txt"), "utf8");
   await writeFile(
     join(destination, "llms.txt"),
-    `# Mesh-Talk\n\n> ${overview.summary}\n\n${documentationScope(data.version)}\n\n## Project\n\n- [Overview](${new URL("index.md", base)})\n- [Website](${base})\n- [Source repository](https://github.com/OctopusGarage/mesh-talk)\n- [Published releases](https://github.com/OctopusGarage/mesh-talk/releases)\n- [Read-only documentation MCP setup](https://github.com/OctopusGarage/mesh-talk/blob/main/tools/help/README.md)\n\n## Public manual\n\n${helpIndex.slice(helpIndex.indexOf("- [Markdown index]"))}`,
+    `# Mesh-Talk\n\n> ${overview.summary}\n\n${documentationScope(data.version)}\n\n## Project\n\n- [Overview](${new URL("index.md", base)})\n- [Website](${base})\n- [Source repository](https://github.com/OctopusGarage/mesh-talk)\n- [Published releases](https://github.com/OctopusGarage/mesh-talk/releases)\n- [Read-only documentation MCP setup](https://github.com/OctopusGarage/mesh-talk/blob/main/tools/help/README.md)\n\n## Blog\n\n${blog.index}\n\n## Common tasks\n\n- [Chat without internet](${helpBase}offline-office.md)\n- [Connect across existing networks](${helpBase}routed-networks.md)\n- [Recover group messages](${helpBase}channels.md)\n- [Store encrypted messages for later](${helpBase}post-offices.md)\n- [Resume a file transfer](${helpBase}send-files.md)\n- [Architecture diagrams](${base}architecture/index.html)\n\n## Public manual\n\n${helpIndex.slice(helpIndex.indexOf("- [Markdown index]"))}`,
   );
   await cp(
     join(destination, "help/llms-full.txt"),
@@ -114,7 +112,8 @@ export async function buildPublicSite({
   await writeFile(
     join(destination, "sitemap.xml"),
     sitemap([
-      base,
+      ...landing,
+      ...blog.urls,
       new URL("help/index.html", base),
       new URL("architecture/index.html", base),
       ...data.topics.map((topic) => new URL(`help/${topic.id}.html`, base)),

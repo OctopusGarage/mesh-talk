@@ -448,3 +448,48 @@ it("reports a recall request without claiming remote removal or exposing the ori
   expect(html).toContain(`>${notice}</span>`);
   expect(html).not.toContain("private original");
 });
+
+it.each([true, false])(
+  "renders a silent voice bubble without file controls (mine=%s)",
+  (fromMe) => {
+    const file = {
+      fileConv: "voice",
+      name: "voice-note-12s.webm",
+      mime: "audio/webm",
+      media: true,
+      size: 1024,
+    };
+    try {
+      for (const ready of [false, true]) {
+        attachmentStatus.value = {
+          file_conv: "voice",
+          consent: "accepted",
+          ready,
+          done: ready ? 1 : 0,
+          total: 1,
+        };
+        const html = renderReactions([], false, undefined, "", {
+          fromMe,
+          file,
+        });
+        expect(html).toContain('data-testid="voice-message"');
+        expect(html).toContain("12″");
+        expect(html).not.toContain(file.name);
+        expect(html).not.toMatch(/<audio|<video|role="progressbar"/);
+      }
+      attachmentStatus.value = {
+        file_conv: "voice",
+        consent: "accepted",
+        ready: false,
+        done: 0,
+        total: 1,
+        receive_space_shortfall: 200,
+      };
+      expect(
+        renderReactions([], false, undefined, "", { fromMe, file }),
+      ).toContain("Download paused");
+    } finally {
+      attachmentStatus.value = undefined;
+    }
+  },
+);

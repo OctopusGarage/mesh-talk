@@ -1,9 +1,11 @@
+import { PersonalStatus } from "./PersonalStatus";
 import { DriveDialog } from "./drive/DriveDialog";
 import { useAppDisplayName } from "@/lib/appIconTheme";
 import { DeleteChatDialog } from "./DeleteChatDialog";
 import { GroupControlStatus } from "./GroupControlStatus";
 import { useGroupControlOperation } from "./useGroupControlOperation";
 import { canManageChannel } from "./channelPermissions";
+import { MomentsDialog } from "./nearby/MomentsDialog";
 import { NearbyDialog } from "./nearby/NearbyDialog";
 import { FavoritesDialog } from "./favorites/FavoritesDialog";
 import {
@@ -448,7 +450,7 @@ export function Sidebar() {
         <SearchDialog />
         <div
           data-testid="sidebar-shortcuts"
-          className="mt-1 grid auto-cols-fr grid-flow-col gap-0.5"
+          className="mt-1 grid grid-flow-col gap-0.5"
         >
           <FavoritesDialog key={sessionScope} />
           {owner && (
@@ -459,6 +461,10 @@ export function Sidebar() {
               channels={channels}
             />
           )}
+          <MomentsDialog
+            key={`moments:${sessionScope}`}
+            ready={ready && !!owner}
+          />
           <NearbyDialog
             key={`nearby:${sessionScope}`}
             ready={ready && !!owner}
@@ -773,6 +779,14 @@ export function Sidebar() {
               </span>
             </span>
           </button>
+          {ready && myAccountId && (
+            <PersonalStatus
+              key={sessionScope}
+              accountId={myAccountId}
+              own
+              mode="shortcut"
+            />
+          )}
           <SidebarUtilities />
         </div>
         <div className="mt-0.5 flex items-center gap-1.5 px-1">

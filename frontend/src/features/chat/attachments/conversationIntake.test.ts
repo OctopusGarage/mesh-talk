@@ -1824,7 +1824,7 @@ it("sends oversized-pixel images without creating an optimistic original decode"
   );
 });
 
-it("sends a voice clip as an attachment and closes capture only after handoff", async () => {
+it("sends a voice clip as encrypted media and closes capture only after handoff", async () => {
   let intake!: ReturnType<typeof useAttachmentIntake>;
   function Probe() {
     intake = useAttachmentIntake(i18n.t);
@@ -1841,7 +1841,7 @@ it("sends a voice clip as an attachment and closes capture only after handoff", 
   expect(accepted).toBe(true);
   expect(useChat.getState().sendFile).toHaveBeenCalledWith(
     "/tmp/voice.m4a",
-    false,
+    true,
   );
   expect(intake.voiceOpen).toBe(false);
 });
@@ -2095,5 +2095,106 @@ it("never opens a local picker for a retired Mac selection", async () => {
     await choosing;
   });
   expect(native.open).not.toHaveBeenCalled();
+  expect(useChat.getState().sendFile).not.toHaveBeenCalled();
+});
+
+async function voiceIntake() {
+  let intake!: ReturnType<typeof useAttachmentIntake>;
+  function Probe() {
+    intake = useAttachmentIntake(i18n.t);
+    return null;
+  }
+  await act(async () => root.render(createElement(Probe)));
+  return () => intake;
+}
+const visitVoiceChat = async (id: string) =>
+  act(async () =>
+    useChat.setState({ active: { kind: "account", id, name: id } }),
+  );
+it("restores finished voice drafts only to their original chat, preserving the prior take on failure", async () => {
+  const current = await voiceIntake();
+  const clip = file("voice-note-2s.m4a", "audio/mp4"),
+    other = file("voice-note-3s.m4a", "audio/mp4");
+  expect(current().reserveVoiceDraft()).toBeUndefined();
+  await act(async () => current().openVoice());
+  const complete = current().reserveVoiceDraft()!;
+  expect(current().reserveVoiceDraft()).toBeUndefined();
+  expect(await current().sendVoice(clip)).toBe(false);
+  await switchConversation();
+  await visitVoiceChat("alice");
+  expect(current().voiceOpen).toBe(false);
+  await act(async () => complete(clip));
+  expect(current().voiceTake?.clip).toBe(clip);
+  const failed = current().reserveVoiceDraft()!;
+  await act(async () => failed(null));
+  await act(async () => complete(other));
+  await switchConversation();
+  expect(current().voiceOpen).toBe(false);
+  await visitVoiceChat("alice");
+  expect(current().voiceTake?.clip).toBe(clip);
+  const replace = current().reserveVoiceDraft()!;
+  await act(async () => replace(other));
+  await switchConversation();
+  await visitVoiceChat("alice");
+  expect(current().voiceTake).toEqual({ clip: other, previous: clip });
+  expect(await current().sendVoice(other)).toBe(false);
+  current().retainVoice(other, null);
+  expect(await current().sendVoice(clip)).toBe(false);
+  native.invoke.mockResolvedValue("/tmp/voice-note-3s.m4a");
+  await act(async () => {
+    expect(await current().sendVoice(other)).toBe(true);
+  });
+  await switchConversation();
+  await visitVoiceChat("alice");
+  expect(current().voiceOpen).toBe(false);
+  expect(useChat.getState().sendFile).toHaveBeenCalledOnce();
+});
+
+it("bounds voice drafts and reclaims a slot after cancellation", async () => {
+  const current = await voiceIntake();
+  for (const id of ["a", "b", "c", "d"]) {
+    await visitVoiceChat(id);
+    await act(async () => current().openVoice());
+    expect(current().voiceOpen).toBe(true);
+    current().retainVoice(file("voice-note-1s.m4a", "audio/mp4"), null);
+  }
+  await visitVoiceChat("e");
+  await act(async () => current().openVoice());
+  expect(current().voiceOpen).toBe(false);
+  expect(useChat.getState().error).toBe(i18n.t("voiceCapture.limit"));
+  await visitVoiceChat("a");
+  await act(async () => current().cancelVoice());
+  await visitVoiceChat("e");
+  await act(async () => current().openVoice());
+  expect(current().voiceOpen).toBe(true);
+  current().reserveVoiceDraft()!(null);
+  await visitVoiceChat("a");
+  await visitVoiceChat("e");
+  expect(current().voiceOpen).toBe(false);
+});
+
+it("keeps one in-flight submission and restores an unsent take after returning to its chat", async () => {
+  const current = await voiceIntake();
+  await act(async () => current().openVoice());
+  const clip = file("voice-note-1s.m4a", "audio/mp4");
+  let reject!: () => void;
+  Object.defineProperty(clip, "arrayBuffer", {
+    value: () =>
+      new Promise((_, fail) => {
+        reject = () => fail(new Error("read failed"));
+      }),
+  });
+  current().retainVoice(clip, null);
+  const sending = current().sendVoice(clip);
+  expect(await current().sendVoice(clip)).toBe(false);
+  await switchConversation();
+  await visitVoiceChat("alice");
+  expect(current().voiceOpen).toBe(false);
+  await act(async () => {
+    reject();
+    expect(await sending).toBe(false);
+  });
+  expect(current().voiceTake?.clip).toBe(clip);
+  expect(useChat.getState().error).toBe(i18n.t("voiceCapture.sendFailed"));
   expect(useChat.getState().sendFile).not.toHaveBeenCalled();
 });

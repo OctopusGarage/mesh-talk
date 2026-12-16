@@ -1,116 +1,115 @@
-import { useEffect, useState } from "react";
+import { memo, useLayoutEffect, useRef, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
-import { chat } from "@/lib/api";
-import { captureChatOwnership } from "@/store/chat";
+import { selectedImageText, transcript } from "./useImageText";
+import type { ReadingRegion } from "./useImageText";
 import { copySensitiveText } from "@/lib/sensitiveClipboard";
-import { Button } from "@/components/ui/button";
 
-/** Plaintext exists only while this source-scoped preview is mounted. */
-export function ImageTextResult({
-  png,
-  onClose,
+type ImageRef = RefObject<HTMLImageElement | null>;
+
+export const ImageTextResult = memo(function ImageTextResult({
+  imageRef,
+  regions,
+  highlight,
+  onError,
+  onCopied,
+  onCopyStart,
+  current,
 }: {
-  png: string;
-  onClose: () => void;
+  imageRef: ImageRef;
+  regions: ReadingRegion[];
+  highlight: boolean;
+  onError: () => void;
+  onCopied: (all: boolean) => void;
+  onCopyStart: () => () => boolean;
+  current: () => boolean;
 }) {
   const { t } = useTranslation();
-  const [lease] = useState(captureChatOwnership);
-  const [text, setText] = useState<string>();
-  const [failed, setFailed] = useState(false);
-  const [copyFailed, setCopyFailed] = useState(false);
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    let active = true;
-    setText(undefined);
-    setFailed(false);
-    if (!lease.owner || !lease.current()) return;
-    void chat
-      .recognizeImageText(lease.owner, png)
-      .then((value) => {
-        if (active && lease.current()) setText(value);
-      })
-      .catch(() => {
-        if (active && lease.current()) setFailed(true);
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const layer = ref.current;
+    const image = imageRef.current;
+    if (!layer || !image) return;
+    // Measure once at a fixed font size. Zoom and pan transform the entire stage.
+    const spans = Array.from(layer.querySelectorAll("span"));
+    const widths = spans.map((span) => span.offsetWidth || 1);
+    const fit = () => {
+      const { offsetWidth: w, offsetHeight: h } = image;
+      layer.style.width = w + "px";
+      layer.style.height = h + "px";
+      spans.forEach((span, i) => {
+        const [, , width, height] = regions[i].bounds;
+        span.style.transform =
+          "scale(" + (width * w) / widths[i] + "," + (height * h) / 32 + ")";
       });
-    return () => {
-      active = false;
     };
-  }, [png, attempt, lease]);
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(image);
+    return () => {
+      observer.disconnect();
+      const selection = window.getSelection();
+      if (layer.contains(selection?.anchorNode ?? null))
+        selection?.removeAllRanges();
+    };
+  }, [imageRef, regions]);
+  useLayoutEffect(() => {
+    const layer = ref.current;
+    const copy = (event: ClipboardEvent) => {
+      const selection = window.getSelection();
+      if (
+        !layer?.contains(selection?.anchorNode ?? null) &&
+        !layer?.contains(selection?.focusNode ?? null)
+      )
+        return;
+      event.preventDefault();
+      event.stopPropagation();
+      const range = selection?.rangeCount ? selection.getRangeAt(0) : undefined;
+      const all =
+        !!layer &&
+        range?.startContainer === layer &&
+        range.startOffset === 0 &&
+        range.endContainer === layer &&
+        range.endOffset === layer.childNodes.length;
+      const text = all ? transcript(regions) : selectedImageText();
+      if (!text || !current()) return;
+      const latest = onCopyStart();
+      void copySensitiveText(text, t("settings.confirmCopyPrompt"), (value) => {
+        if (!event.clipboardData) throw new Error("Clipboard unavailable");
+        event.clipboardData.setData("text/plain", value);
+      })
+        .then((copied) => {
+          if (copied && current() && latest()) onCopied(all);
+        })
+        .catch(() => {
+          if (current() && latest()) onError();
+        });
+    };
+    document.addEventListener("copy", copy, true);
+    return () => document.removeEventListener("copy", copy, true);
+  }, [t, onError, onCopied, onCopyStart, current, regions]);
   return (
-    <section
-      aria-label={t("files.extractText")}
-      onClick={(event) => event.stopPropagation()}
-      className="absolute inset-x-6 bottom-24 top-16 z-10 flex flex-col rounded-xl border border-border bg-background p-4 text-foreground shadow-sm sm:left-auto sm:w-96"
+    <div
+      ref={ref}
+      data-image-text=""
+      className="pointer-events-none absolute selectable"
+      onDragStart={(event) => event.preventDefault()}
     >
-      <div className="mb-3 flex items-center justify-between gap-3">
-        <h2 className="font-medium">{t("files.extractText")}</h2>
-        <Button size="sm" variant="ghost" onClick={onClose}>
-          {t("common.close")}
-        </Button>
-      </div>
-      <div role="status" className="text-sm text-muted-foreground">
-        {failed
-          ? t("files.textRecognitionFailed")
-          : text === undefined
-            ? t("files.recognizingText")
-            : !text
-              ? t("files.noTextFound")
-              : null}
-      </div>
-      {text && (
-        <div
-          tabIndex={0}
-          className="selectable min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-words text-sm leading-relaxed"
-          onCopy={(event) => {
-            const selected = window.getSelection()?.toString();
-            if (!selected) return;
-            event.preventDefault();
-            event.stopPropagation();
-            if (lease.current())
-              void copySensitiveText(
-                selected,
-                t("settings.confirmCopyPrompt"),
-                (value) => event.clipboardData.setData("text/plain", value),
-              ).catch(() => {
-                if (lease.current()) setCopyFailed(true);
-              });
+      {regions.map(({ text, cell, bounds: [left, top] }, i) => (
+        <span
+          key={i}
+          data-cell={cell || undefined}
+          className="pointer-events-auto absolute origin-top-left cursor-text whitespace-pre text-transparent selection:bg-sky-400/50 selection:text-transparent"
+          style={{
+            left: left * 100 + "%",
+            top: top * 100 + "%",
+            fontSize: 32,
+            lineHeight: "32px",
+            backgroundColor: highlight ? "rgb(245 181 43 / 0.17)" : undefined,
           }}
         >
           {text}
-        </div>
-      )}
-      {copyFailed && (
-        <p role="alert" className="mt-2 text-sm text-destructive">
-          {t("common.copyFailed")}
-        </p>
-      )}
-      <div className="mt-auto flex justify-end gap-2 pt-4">
-        {failed && (
-          <Button
-            variant="outline"
-            onClick={() => setAttempt((value) => value + 1)}
-          >
-            {t("common.retry")}
-          </Button>
-        )}
-        {text && (
-          <Button
-            data-copy-text
-            onClick={() => {
-              if (!lease.current()) return;
-              setCopyFailed(false);
-              void copySensitiveText(
-                text,
-                t("settings.confirmCopyPrompt"),
-              ).catch(() => {
-                if (lease.current()) setCopyFailed(true);
-              });
-            }}
-          >
-            {t("files.copyAllText")}
-          </Button>
-        )}
-      </div>
-    </section>
+        </span>
+      ))}
+    </div>
   );
-}
+});

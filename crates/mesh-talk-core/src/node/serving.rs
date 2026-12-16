@@ -1055,6 +1055,10 @@ impl Node {
             self.receive_forum_catalog_hint(&channel);
             return;
         }
+        if first == mesh_talk_protocol::forum::MOMENTS_PROBE {
+            self.serve_moments(&mut channel).await;
+            return;
+        }
         if first == mesh_talk_protocol::forum::PROBE || first == mesh_talk_protocol::forum::PROBE_V2
         {
             self.serve_forum(&mut channel, first == mesh_talk_protocol::forum::PROBE_V2)

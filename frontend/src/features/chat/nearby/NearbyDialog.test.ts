@@ -769,3 +769,389 @@ it.each(["My name", ""])(
     }
   },
 );
+
+it("keeps Moments separate, read-only for visitors and scoped to the open view", async () => {
+  const { MomentsDialog } = await import("./MomentsDialog");
+  await act(async () =>
+    root.render(createElement(MomentsDialog, { ready: true })),
+  );
+  expect(invoke).not.toHaveBeenCalled();
+  expect(button("Moments").getAttribute("aria-description")).toBe(
+    "Experimental",
+  );
+  vi.mocked(invoke).mockImplementation(async (cmd) => {
+    if (cmd === "moment_feed")
+      return {
+        readers: 1,
+        more: false,
+        peers: ["peer"],
+        posts: [{ ...post, stamp: 1, text: "Private photo", images: [] }],
+      };
+    if (cmd === "moment_refresh") throw new Error("offline");
+  });
+  await act(async () => {
+    button("Moments").click();
+    await import("./MomentsContents");
+  });
+  expect(document.body.textContent).toContain("Private photo");
+  expect(
+    document.querySelector('button[aria-label="Delete moment"]'),
+  ).toBeNull();
+  await click("My moments");
+  expect(invoke).toHaveBeenCalledWith(
+    "moment_feed",
+    expect.objectContaining({ author: "me" }),
+  );
+  await click("New moment");
+  expect(document.body.textContent).toContain(
+    "Verified readers on this device · 1",
+  );
+  await setText(document.querySelector("textarea")!, "hello");
+  await click("Publish");
+  expect(invoke).toHaveBeenCalledWith(
+    "moment_write",
+    expect.objectContaining({
+      owner: "owner",
+      view: expect.any(String),
+      body: { text: "hello", images: [] },
+    }),
+  );
+  expect(invoke).not.toHaveBeenCalledWith("nearby_write", expect.anything());
+});
+
+it("reports local read, partial refresh and recovery separately and scopes a kept draft to the runtime", async () => {
+  const { MomentsDialog } = await import("./MomentsDialog");
+  const render = async (key: string, ready = true) =>
+    act(async () => root.render(createElement(MomentsDialog, { key, ready })));
+  await render("first");
+  let failRead = true,
+    partial = true;
+  vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+    if (cmd === "moment_feed") {
+      if (failRead) throw new Error("unavailable");
+      return { readers: 0, more: false, peers: ["a", "b"], posts: [] };
+    }
+    if (
+      cmd === "moment_refresh" &&
+      partial &&
+      (args as { device: string }).device === "b"
+    )
+      throw new Error("unreachable");
+  });
+  await act(async () => {
+    button("Moments").click();
+    await import("./MomentsContents");
+  });
+  expect(document.body.textContent).toContain(i18n.t("common.loadFailed"));
+  failRead = false;
+  await click("Retry");
+  expect(document.body.textContent).toContain(i18n.t("moments.partial"));
+  partial = false;
+  await click("Refresh");
+  expect(document.body.textContent).toContain(i18n.t("moments.updated"));
+  let finish!: (value: unknown) => void;
+  vi.mocked(invoke).mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  await click("Refresh");
+  expect(button("Refresh").disabled).toBe(true);
+  expect(document.body.textContent).toContain(i18n.t("moments.refreshing"));
+  expect(document.body.textContent).not.toContain(i18n.t("moments.updated"));
+  await act(async () =>
+    finish({ readers: 0, more: false, peers: [], posts: [] }),
+  );
+  expect(button("Refresh").disabled).toBe(false);
+  expect(document.body.textContent).toContain(i18n.t("moments.noPeers"));
+  await click("New moment");
+  expect(document.body.textContent).toContain(i18n.t("moments.private"));
+  await setText(document.querySelector("textarea")!, "Private draft");
+  await click("Keep draft");
+  await render("first", false);
+  await render("first");
+  await click("Moments");
+  await click("Resume draft");
+  expect(document.querySelector("textarea")?.value).toBe("Private draft");
+  await render("second");
+  await click("Moments");
+  await click("New moment");
+  expect(document.querySelector("textarea")?.value).toBe("");
+});
+
+async function openMomentsPage(posts: object[]) {
+  const { MomentsDialog } = await import("./MomentsDialog");
+  vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+    if (cmd !== "moment_feed") return;
+    const { offset } = args as { offset: number };
+    return {
+      readers: 1,
+      peers: [],
+      posts: offset ? [] : posts,
+      more: offset === 0 && posts.length === 8,
+    };
+  });
+  await act(async () =>
+    root.render(createElement(MomentsDialog, { ready: true })),
+  );
+  await act(async () => {
+    button("Moments").click();
+    await import("./MomentsContents");
+  });
+}
+
+it("keeps only the chosen photo after an invalid image, removal and Escape", async () => {
+  await openMomentsPage([]);
+  await click("New moment");
+  const media = await import("./forumContent");
+  const prepare = vi
+    .spyOn(media, "prepareForumImage")
+    .mockRejectedValueOnce(new Error("invalid"))
+    .mockResolvedValueOnce({ data: "YQ==", bytes: 1, digest: "a" })
+    .mockResolvedValueOnce({ data: "Yg==", bytes: 1, digest: "b" });
+  try {
+    const input =
+      document.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const choose = async () => {
+      await click(i18n.t("nearby.addImage"));
+      Object.defineProperty(input, "files", {
+        configurable: true,
+        value: [new File(["x"], "test.jpg")],
+      });
+      await act(async () => {
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    };
+    await act(async () => {
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(prepare).not.toHaveBeenCalled();
+    await choose();
+    expect(document.body.textContent).toContain(i18n.t("nearby.imageError"));
+    await choose();
+    await choose();
+    expect(button(i18n.t("nearby.addImage")).disabled).toBe(true);
+    await click(
+      i18n.t("common.remove") + " · " + i18n.t("moments.photo", { number: 1 }),
+    );
+    await act(async () => {
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    expect(invoke).not.toHaveBeenCalledWith("moment_write", expect.anything());
+    await click("Resume draft");
+    await click("Publish");
+    expect(invoke).toHaveBeenCalledWith(
+      "moment_write",
+      expect.objectContaining({ body: { text: "", images: ["Yg=="] } }),
+    );
+  } finally {
+    prepare.mockRestore();
+  }
+});
+
+it("pages through Moments, previews a photo and retries a confirmed deletion", async () => {
+  await openMomentsPage(
+    Array.from({ length: 8 }, (_, i) => ({
+      ...post,
+      id: String(i),
+      owned: true,
+      stamp: 1,
+      text: "Photo " + i,
+      images: ["YQ=="],
+    })),
+  );
+  await click(i18n.t("nearby.next"));
+  expect(invoke).toHaveBeenCalledWith(
+    "moment_feed",
+    expect.objectContaining({ offset: 8 }),
+  );
+  await click(i18n.t("nearby.previous"));
+  expect(document.body.textContent).toContain("Photo 0");
+  const image = document.querySelector<HTMLImageElement>("article img[alt]")!;
+  await act(async () => image.closest("button")!.click());
+  const preview = document.querySelectorAll('[role="dialog"]');
+  expect(preview).toHaveLength(2);
+  expect(preview[1].querySelector("img")?.src).toBe(image.src);
+  await act(async () => {
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  await click("Delete moment");
+  await click("Cancel");
+  expect(invoke).not.toHaveBeenCalledWith("moment_write", expect.anything());
+  await click("Delete moment");
+  vi.mocked(invoke).mockRejectedValueOnce(new Error("offline"));
+  const confirm = async () =>
+    act(async () => {
+      const buttons = [
+        ...document.querySelectorAll<HTMLButtonElement>("button"),
+      ];
+      buttons.find((b) => b.textContent === "Delete moment")!.click();
+    });
+  await confirm();
+  expect(document.body.textContent).toContain(i18n.t("moments.deleteFailed"));
+  await confirm();
+  expect(invoke).toHaveBeenCalledWith(
+    "moment_write",
+    expect.objectContaining({ owner: "owner", body: null, remove: "0" }),
+  );
+  expect(document.body.textContent).toContain(i18n.t("moments.deleted"));
+});
+
+it("does not read or publish Moments without an active owner", async () => {
+  const ownership = await import("@/store/ownership");
+  const lease = ownership.captureRuntimeOwner();
+  const capture = vi
+    .spyOn(ownership, "captureRuntimeOwner")
+    .mockReturnValue({ ...lease, owner: null });
+  try {
+    await openMomentsPage([]);
+    expect(invoke).not.toHaveBeenCalled();
+    await click("New moment");
+    expect(button("New moment").disabled).toBe(true);
+  } finally {
+    capture.mockRestore();
+  }
+});
+
+it.each(["initial", "failed", "refresh", "reread", "write"])(
+  "retires an outstanding Moments %s when the view closes",
+  async (stage) => {
+    const { MomentsDialog } = await import("./MomentsDialog");
+    let finish!: () => void;
+    const feed = { posts: [], peers: ["peer"], readers: 1, more: false };
+    const pending = new Promise((resolve, reject) => {
+      finish = () =>
+        stage === "failed" ? reject(new Error("retired")) : resolve(feed);
+    });
+    let reads = 0;
+    vi.mocked(invoke).mockImplementation(async (cmd) => {
+      if (cmd === "moment_feed") {
+        reads++;
+        if (
+          stage === "initial" ||
+          stage === "failed" ||
+          (stage === "reread" && reads === 2)
+        )
+          return pending;
+        return feed;
+      }
+      if (
+        (stage === "refresh" && cmd === "moment_refresh") ||
+        (stage === "write" && cmd === "moment_write")
+      )
+        return pending;
+    });
+    await act(async () =>
+      root.render(createElement(MomentsDialog, { ready: true })),
+    );
+    await act(async () => {
+      button("Moments").click();
+      await import("./MomentsContents");
+    });
+    if (stage === "write") {
+      await click("New moment");
+      await setText(document.querySelector("textarea")!, "Still pending");
+      await click("Publish");
+      expect(invoke).toHaveBeenCalledWith("moment_write", expect.anything());
+    }
+    expect(reads).toBe(stage === "reread" || stage === "write" ? 2 : 1);
+    await act(async () =>
+      root.render(createElement(MomentsDialog, { ready: false })),
+    );
+    expect(invoke).toHaveBeenCalledWith(
+      "nearby_close",
+      expect.objectContaining({ owner: "owner" }),
+    );
+    const before = vi.mocked(invoke).mock.calls.length;
+    await act(async () => finish());
+    expect(invoke).toHaveBeenCalledTimes(before);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  },
+);
+
+it("expands a long Moment and switches between the author and own feeds", async () => {
+  const { useAuth } = await import("@/store/auth");
+  const previous = useAuth.getState().user;
+  try {
+    useAuth.setState({
+      user: { id: "owner", username: "writer", display_name: "" },
+    });
+    const entry = {
+      ...post,
+      stamp: 1,
+      images: [],
+      text: "🌱".repeat(320) + "tail",
+    };
+    await openMomentsPage([
+      entry,
+      { ...entry, id: "own", owned: true, text: "My story" },
+    ]);
+    expect(document.body.textContent).toContain("writer");
+    expect(document.body.textContent).not.toContain("tail");
+    await click(i18n.t("moments.more"));
+    expect(document.body.textContent).toContain("tail");
+    await click(i18n.t("moments.less"));
+    expect(document.body.textContent).not.toContain("tail");
+    for (const [i, author] of ["Author", "me"].entries()) {
+      const authors = document.querySelectorAll<HTMLButtonElement>(
+        "article button[title]",
+      );
+      await act(async () => authors[i].click());
+      expect(invoke).toHaveBeenCalledWith(
+        "moment_feed",
+        expect.objectContaining({ author }),
+      );
+      await click(i18n.t("common.back"));
+      const calls = vi.mocked(invoke).mock.calls;
+      expect(calls[calls.length - 1][1]).toMatchObject({
+        author: null,
+      });
+    }
+  } finally {
+    useAuth.setState({ user: previous });
+  }
+});
+
+it("prevents duplicate submission and preserves a failed publication for retry", async () => {
+  await openMomentsPage([]);
+  await click("New moment");
+  await setText(document.querySelector("textarea")!, "Retry me");
+  let fail!: () => void;
+  vi.mocked(invoke).mockReturnValueOnce(
+    new Promise((_, reject) => {
+      fail = () => reject(new Error("write failed"));
+    }),
+  );
+  await click("Publish");
+  await act(async () => {
+    document.querySelector("form")!.requestSubmit();
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  expect(
+    vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "moment_write"),
+  ).toHaveLength(1);
+  await act(async () => fail());
+  expect(document.body.textContent).toContain(i18n.t("moments.publishFailed"));
+  expect(document.querySelector("textarea")?.value).toBe("Retry me");
+  await click("Publish");
+  expect(document.body.textContent).toContain(i18n.t("moments.published"));
+  expect(document.querySelector("textarea")).toBeNull();
+});

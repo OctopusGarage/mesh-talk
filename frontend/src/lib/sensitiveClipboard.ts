@@ -1,4 +1,9 @@
+import { invoke } from "@tauri-apps/api/core";
+import { isMacOverlay } from "./platform";
 import { useSettings } from "@/store/settings";
+
+let clearTimer: number | undefined;
+let generation = 0;
 
 /** Only clear text that this app copied and that the user has not replaced. */
 export async function copySensitiveText(
@@ -13,18 +18,32 @@ export async function copySensitiveText(
   if (policy.confirm_sensitive_copy && !window.confirm(confirmMessage)) {
     return false;
   }
+  // A content comparison cannot distinguish an identical external copy.
+  // macOS owns the timed write and expiry together, including for ⌘C.
+  if (policy.clipboard_clear_seconds > 0 && isMacOverlay()) {
+    await invoke<void>("copy_expiring_text", {
+      text: value,
+      seconds: policy.clipboard_clear_seconds,
+    });
+    return true;
+  }
   await writeText(value);
+  const write = ++generation;
+  window.clearTimeout(clearTimer);
   if (policy.clipboard_clear_seconds > 0) {
-    window.setTimeout(() => {
-      void clearIfUnchanged(value);
+    clearTimer = window.setTimeout(() => {
+      void clearIfUnchanged(value, write);
     }, policy.clipboard_clear_seconds * 1000);
   }
   return true;
 }
 
-async function clearIfUnchanged(value: string): Promise<void> {
+async function clearIfUnchanged(value: string, write: number): Promise<void> {
   try {
-    if ((await navigator.clipboard.readText()) === value) {
+    if (
+      (await navigator.clipboard.readText()) === value &&
+      write === generation
+    ) {
       await navigator.clipboard.writeText("");
     }
   } catch {

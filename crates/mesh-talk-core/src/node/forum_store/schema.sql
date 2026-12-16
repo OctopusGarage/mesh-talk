@@ -148,3 +148,12 @@ CREATE TRIGGER IF NOT EXISTS nearby_forum_export_added AFTER INSERT ON nearby_fo
     UPDATE nearby_forum_op_budget SET metadata=metadata+192
     WHERE account=NEW.account AND device=NEW.device;
 END;
+
+-- Private Moments never enter the public author catalog or replica stream.
+CREATE TABLE IF NOT EXISTS personal_moment(
+ owner TEXT NOT NULL, local TEXT NOT NULL, author TEXT NOT NULL, device TEXT NOT NULL,
+ id TEXT NOT NULL, stamp INTEGER NOT NULL, content BLOB NOT NULL,
+ PRIMARY KEY(owner,local,author,device,id));
+CREATE TABLE IF NOT EXISTS moment_reader(
+ owner TEXT NOT NULL, local TEXT NOT NULL, id TEXT NOT NULL, grant_id TEXT NOT NULL,
+ PRIMARY KEY(owner,local,grant_id,id)) WITHOUT ROWID;

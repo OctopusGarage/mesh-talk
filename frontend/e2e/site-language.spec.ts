@@ -498,3 +498,23 @@ test("explicit English survives internal navigation when preference storage is b
   await home.click();
   await expectLanguage(page, "en");
 });
+
+test("localized paths override storage and preserve links when switching", async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    localStorage.setItem("mesh-talk-site-language", "es"),
+  );
+  await page.goto(new URL("zh-hans/?from=test#tour", hosted.url).href);
+  await expectLanguage(page, "zh-Hans");
+  await expect(page.locator('a[hreflang="ja"]')).toHaveAttribute(
+    "href",
+    "../ja/",
+  );
+  await page.locator("#site-language").selectOption("ja");
+  await expect(page).toHaveURL(/\/ja\/\?from=test&lang=ja#tour$/);
+  await expectLanguage(page, "ja");
+  await page.locator("#site-language").selectOption("en");
+  await expect(page).toHaveURL(/\/mesh-talk\/\?from=test&lang=en#tour$/);
+  await expectLanguage(page, "en");
+});

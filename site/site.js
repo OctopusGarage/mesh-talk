@@ -129,6 +129,11 @@
     return select;
   }
 
+  const assetPrefix =
+    document.documentElement.dataset.landing &&
+    document.documentElement.dataset.landing !== "en"
+      ? "../"
+      : "";
   const preview = document.querySelector(".customization-link");
   const previewImage = document.querySelector("#customization-image");
   const imagePanel = document.querySelector("#customization-panel");
@@ -141,7 +146,7 @@
   const previewStatus = document.querySelector(".preview-status");
   document.querySelectorAll("[data-theme]").forEach((item) => {
     const preload = () => {
-      const src = `screenshots/hero-${item.dataset.theme}.webp`;
+      const src = `${assetPrefix}screenshots/hero-${item.dataset.theme}.webp`;
       return loadBitmap(src, {
         srcset: candidates(src),
         sizes: previewImage.sizes,
@@ -153,7 +158,7 @@
   tabs(document.querySelector(".preview-tabs"), async (item) => {
     const request = ++themeRequest;
     const name = item.dataset.theme;
-    const src = `screenshots/hero-${name}.webp`;
+    const src = `${assetPrefix}screenshots/hero-${name}.webp`;
     imagePanel.setAttribute("aria-busy", "true");
     try {
       const responsive = { srcset: candidates(src), sizes: previewImage.sizes };

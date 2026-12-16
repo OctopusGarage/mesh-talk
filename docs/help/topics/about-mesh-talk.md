@@ -2,6 +2,10 @@
 
 Mesh-Talk is an open-source, decentralized LAN messenger for macOS, Windows and Linux. Local accounts can use end-to-end encrypted group chat, direct messages and file sharing on a reachable LAN without internet access or a central messaging server. Connect across subnets or offices through existing routes or trusted post-office bridges over reachable paths. An optional peer-operated post office can hold encrypted messages for offline recipients.
 
+## Do I need a LAN messenger or a file transfer tool?
+
+For an occasional handoff, try sending one file between two computers. If you also need to discuss revisions, send the file in a group channel and reply to it there. Ask a teammate to reconnect later and check whether they can recover both the discussion and the attachment. These have [different availability requirements](send-files.md).
+
 ## Can our office keep group chat working when the internet goes down?
 
 Yes. Coworkers using Windows, macOS or Linux can keep exchanging end-to-end encrypted messages and files in private group channels while their computers can still reach each other on the office LAN. Each coworker uses the desktop app and a local account. No central messaging server or cloud login is required.
@@ -24,7 +28,7 @@ Read [Start using Mesh-Talk](first-run.md), [Find people on your network](find-p
 
 ## Can two offices chat over an existing network and leave messages for offline colleagues?
 
-Yes, with an existing reachable IP route or a configured trusted post-office bridge over reachable paths. If multicast stops at the subnet boundary, use routed discovery with a supported Tailscale or EasyTier inventory, or enter a reachable device address manually. Discovery depends on reachable paths and has no vendor-operated global directory. Follow [cross-site setup](routed-networks.md) to check discovery and the connection separately.
+Yes, with an existing reachable IP route or a configured trusted post-office bridge over reachable paths. If multicast stops at the subnet boundary, use routed discovery with a supported local device inventory, or enter a reachable device address manually. Discovery depends on reachable paths and has no vendor-operated global directory. Follow [cross-site setup](routed-networks.md) to check discovery and the connection separately.
 
 If colleagues work different shifts, an eligible post office can accept an encrypted message while the sender is online and hold it for later pickup. The recipient needs a reachable office that still holds the message. Seeing someone in the roster does not prove that a message was delivered. Read [Set up offline delivery](post-offices.md) and [Understand message delivery](delivery.md).
 
@@ -36,9 +40,13 @@ Offline delivery depends on eligible post offices, connectivity, capacity and re
 
 ## What does encryption protect?
 
-Messages and files are end-to-end encrypted. Direct messages use a Double Ratchet and channels use per-sender keys. Post offices cannot read message plaintext, but may observe routing metadata. Encryption does not hide all connection information or prevent a recipient from retaining content.
+Messages and standard file transfers use end-to-end encryption by default. If you explicitly choose an unencrypted transfer, network observers and relays may see file contents and names. Direct messages use a Double Ratchet and channels use per-sender keys. Post offices cannot read message plaintext, but may observe routing metadata. Encryption does not hide all connection information or prevent a recipient from retaining content.
 
 Compare contact safety numbers through a separate trusted channel. You can also enable account two-factor authentication with an authenticator app, lock the local screen, and control network visibility. Read [Verify a contact](verify-contact.md), [Privacy controls](privacy.md) and [File availability](send-files.md).
+
+## Is Mesh-Talk anonymous?
+
+No. Direct peers and relays can see connecting network addresses. A relay can observe traffic timing and volume. Review [discovery visibility](privacy.md) before joining a shared LAN.
 
 ## Which platforms and features are supported?
 

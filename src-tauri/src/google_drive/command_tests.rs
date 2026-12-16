@@ -38,6 +38,7 @@ impl Fixture {
             .manage(state.app_lock().clone())
             .manage(node.clone())
             .manage(crate::reception_host::ReceptionHostState::default())
+            .manage(crate::trust::TrustState::default())
             .manage(DriveState::default())
             .manage(crate::settings::SettingsState::isolated(
                 root.path().join("settings.json"),

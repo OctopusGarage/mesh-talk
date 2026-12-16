@@ -24,6 +24,8 @@ pub struct TrustRecord {
     #[serde(default)]
     pub verified_fingerprint: Option<String>,
     #[serde(default)]
+    moment_epoch: Option<String>,
+    #[serde(default)]
     pub last_observed_fingerprint: Option<String>,
     #[serde(default)]
     pub device_changes: Vec<DeviceChange>,
@@ -154,6 +156,7 @@ fn evaluate_at(
             first_seen_fingerprint: current_fingerprint.clone(),
             first_seen_at_ms: Some(observed_at_ms),
             verified_fingerprint: None,
+            moment_epoch: None,
             last_observed_fingerprint: Some(current_fingerprint.clone()),
             device_changes: Vec::new(),
             verified: false,
@@ -232,6 +235,15 @@ fn set_verified(file: &mut TrustFile, account_id: String, fingerprint: String) {
         .contacts
         .get_mut(&account_id)
         .expect("observation inserted");
+    if !record.verified
+        || record
+            .verified_fingerprint
+            .as_ref()
+            .unwrap_or(&record.first_seen_fingerprint)
+            != &fingerprint
+    {
+        record.moment_epoch = Some(hex::encode(rand::random::<[u8; 16]>()));
+    }
     record.verified = true;
     record.verified_fingerprint = Some(fingerprint);
 }
@@ -250,10 +262,35 @@ fn verified_fingerprints(file: &TrustFile) -> Vec<String> {
         .collect()
 }
 
-pub(crate) fn verified_fingerprints_at(path: &Path) -> Result<Vec<String>, CommandError> {
-    Ok(verified_fingerprints(&config_store::read_account::<
-        TrustFile,
-    >(path)?))
+fn install_grants(node: &mesh_talk_core::node::Node, file: &TrustFile) {
+    let grants = file
+        .contacts
+        .iter()
+        .filter(|(_, r)| r.verified)
+        .map(|(account, r)| {
+            let pin = r
+                .verified_fingerprint
+                .as_ref()
+                .unwrap_or(&r.first_seen_fingerprint);
+            let epoch = r.moment_epoch.as_deref().unwrap_or("legacy");
+            (
+                (account.clone(), pin.clone()),
+                format!("{account}/{pin}/{epoch}"),
+            )
+        })
+        .collect();
+    node.replace_moment_grants(grants);
+    node.replace_verified_dm_pull_peers(verified_fingerprints(file));
+}
+
+pub(crate) fn install_grants_at(
+    state: &TrustState,
+    node: &mesh_talk_core::node::Node,
+    path: &Path,
+) -> Result<(), CommandError> {
+    let _guard = state.0.lock().unwrap();
+    install_grants(node, &config_store::read_account::<TrustFile>(path)?);
+    Ok(())
 }
 
 /// Observe a certified device/account binding, or read local history when the
@@ -329,9 +366,7 @@ pub async fn mark_verified(
             let mut file = config_store::read_account::<TrustFile>(&path)?;
             set_verified(&mut file, account_id, fingerprint);
             config_store::write_account(&path, &file)?;
-            runtime
-                .handle()
-                .replace_verified_dm_pull_peers(verified_fingerprints(&file));
+            install_grants(&runtime.handle(), &file);
             Ok(())
         })
         .await
@@ -340,6 +375,20 @@ pub async fn mark_verified(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn moments_keep_same_pin_but_never_restore_an_old_grant() {
+        let mut file = TrustFile::default();
+        set_verified(&mut file, "alice".into(), "a".into());
+        let first = file.contacts["alice"].moment_epoch.clone().unwrap();
+        let mut file: TrustFile =
+            serde_json::from_slice(&serde_json::to_vec(&file).unwrap()).unwrap();
+        set_verified(&mut file, "alice".into(), "a".into());
+        assert_eq!(file.contacts["alice"].moment_epoch.as_ref(), Some(&first));
+        set_verified(&mut file, "alice".into(), "b".into());
+        set_verified(&mut file, "alice".into(), "a".into());
+        assert_ne!(file.contacts["alice"].moment_epoch.as_ref(), Some(&first));
+    }
 
     #[test]
     fn first_sight_pins_fingerprint_and_is_unknown() {

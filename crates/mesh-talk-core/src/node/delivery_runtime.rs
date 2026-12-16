@@ -465,7 +465,7 @@ enum FilePhase {
     },
     InitialCustody,
     Chunks,
-    /// 新增：chunk-addressed v2 传输协议（Raw 或 Encrypted 均可用此路径）
+    /// Chunk-addressed v2 transfers support both raw and encrypted payloads.
     RawChunks,
     FinalCustody,
     RelayManifestLegacy,
@@ -4983,7 +4983,7 @@ impl Node {
                     Ok(reply) => {
                         let status = reply.status;
                         if status == crate::eventlog::sync::FileConsentStatus::Accepted {
-                            // 如果 FileCard 携带 Raw mode，直接跳到 RawChunks 跳过旧 custody 路径
+                            // Raw transfers skip initial custody and proceed directly to chunks.
                             transfer.phase = if transfer.file.transfer_mode.is_encrypted() {
                                 FilePhase::InitialCustody
                             } else {

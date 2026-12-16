@@ -72,6 +72,8 @@ test("legacy media availability recovery preserves the stable fileConv and full-
       args: Record<string, unknown>,
     ) => {
       const d = w.__mediaDiagnostic;
+      if (cmd === "owner_recognize_image_text" && args.layout)
+        return [{ text: "项目托管报价升级", bounds: [0.1, 0.1, 0.24, 0.12] }];
       if (
         [
           "plugin:dialog|save",
@@ -215,7 +217,25 @@ test("legacy media availability recovery preserves the stable fileConv and full-
     await expect(lightbox).toBeVisible();
     const enlargedImage = lightbox.locator("img");
     await expect(enlargedImage).toBeVisible();
-    await expect(enlargedImage).toHaveCSS("user-select", "text");
+    const words = lightbox.locator("[data-image-text] span");
+    await expect(words).toHaveCSS("user-select", "text");
+    const selectPrice = async () => {
+      const box = (await words.boundingBox())!;
+      await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5);
+      await page.mouse.down();
+      await page.mouse.move(
+        box.x + box.width * 0.75,
+        box.y + box.height * 0.5,
+        { steps: 8 },
+      );
+      await page.mouse.up();
+      expect(await page.evaluate(() => getSelection()?.toString())).toBe(
+        "报价",
+      );
+      await page.keyboard.press("Escape");
+      await expect(lightbox).toBeVisible();
+    };
+    await selectPrice();
     await expect(page.getByTestId("file-image")).toHaveCSS(
       "user-select",
       "none",
@@ -223,6 +243,7 @@ test("legacy media availability recovery preserves the stable fileConv and full-
     await lightbox
       .getByRole("button", { name: "Zoom in", exact: true })
       .click();
+    await selectPrice();
     await enlargedImage.click({ button: "right" });
     const menu = page.getByRole("menu");
     await expect(menu).toBeVisible();

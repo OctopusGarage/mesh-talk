@@ -92,6 +92,31 @@ and source judgments do not prove native OS menu interaction or focus behavior.
 node scripts/ai-eval.mjs --suite docs/evals/tray-menu-ai-eval-suite.json --report target/ai-eval/tray-menu-report.json
 ```
 
+## English blog review
+
+The [blog evaluator](../../tools/help/blog-eval.mjs) creates one case per
+[article](../help-system.md#publishing-blog-articles) automatically. A new
+article needs only its Markdown file. Run a fresh model session for the new
+slug before publication. Omit the slug to review the entire archive.
+
+```bash
+node --test tools/help/discovery.test.mjs
+node tools/help/blog-eval.mjs a-local-network
+```
+
+For implementation claims, the runner reads the article’s evidence paths from
+its pinned Git commit. A missing historical object requires a checkout containing
+that commit. Never substitute today’s source. Essays, proposals and research can
+stand on their arguments, methodology and clearly identified assumptions.
+
+The [editor rubric](prompts/blog-review.md) requires factual support, reasoning,
+usefulness and clarity to each reach 9/10. Inspect the evidence and counterexamples
+in `tmp/blog-review-<slug>.json` or `tmp/blog-review-collection.json`. Provider
+failure leaves the review incomplete. Revise unpublished drafts and rerun
+the review. Record later discoveries in a new article. The deterministic test
+checks publication behavior only. A model verdict cannot establish runtime
+behavior or replace editorial approval.
+
 ## Release notes
 
 Use the [editor prompt](prompts/release-notes.md) for new changelog entries.

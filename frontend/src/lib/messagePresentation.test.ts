@@ -6,6 +6,7 @@ import type { CustomizationPack } from "./pack";
 const t = (key: string) =>
   ({
     "message.sticker": "[表情]",
+    "voiceCapture.summary": "【语音】",
     "message.video": "视频",
     "message.image": "图片",
     "message.recalledSummary": "[消息已撤回]",
@@ -118,5 +119,32 @@ it("summarizes calls even when they have no text", () => {
   );
   expect(messageSummary({ text: "", call: { video: false } }, t)).toBe(
     "call.voice",
+  );
+});
+
+it("summarizes recorder formats and old voice notes without changing ordinary audio", () => {
+  const voice = {
+    name: "voice-note-60s.m4a",
+    media: true,
+    mime: "audio/mp4",
+    size: 2300,
+  };
+  for (const f of [
+    voice,
+    { ...voice, name: "voice-note-3s.webm", mime: "audio/webm" },
+    { ...voice, name: "voice-note-1s.ogg", mime: "audio/ogg" },
+    { ...voice, name: "voice-note.m4a", media: false },
+  ]) {
+    expect(messageSummary({ file: f }, t)).toBe("【语音】");
+  }
+  for (const f of [
+    { ...voice, media: false },
+    { ...voice, name: "music.m4a" },
+    { ...voice, name: "voice-note-61s.m4a" },
+    { ...voice, size: 2097153 },
+  ])
+    expect(messageSummary({ file: f }, t)).toBe(f.name);
+  expect(messageSummary({ file: voice, protection: {} }, t)).toBe(
+    "Protected message",
   );
 });

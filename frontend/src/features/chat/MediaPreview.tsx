@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useLayoutEffect,
+  useId,
   useRef,
   useState,
   type CSSProperties,
@@ -19,10 +20,15 @@ import {
   ZoomOut,
   Maximize,
   Copy,
+  ClipboardCopy,
+  FileText,
   Share2,
   Image as ImageIcon,
   ImageOff,
-  ScanLine,
+  QrCode,
+  Ellipsis,
+  LoaderCircle,
+  ScanText,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { OutgoingMediaPreview } from "@/store/outgoingMediaPreviews";
@@ -38,6 +44,7 @@ import {
   ContextMenuTrigger,
   ContextMenuContent,
   ContextMenuItem,
+  ContextMenuSeparator,
 } from "@/components/ui/context-menu";
 import { canCopyImage, copyImage } from "@/lib/imageClipboard";
 import { ImageWaitSurface, ReceiveProgress } from "./ReceiveProgress";
@@ -45,6 +52,7 @@ import { isVideo } from "@/lib/mediaTypes";
 import { isMacOverlay } from "@/lib/platform";
 import { copySensitiveText } from "@/lib/sensitiveClipboard";
 import { ImageTextResult } from "./ImageTextResult";
+import { useImageText, selectedImageText, transcript } from "./useImageText";
 import { ImageQrResult } from "./ImageQrResult";
 import { captureVideoPoster, useVideoPoster } from "./mediaFile";
 import { ProgressiveMedia } from "./ProgressiveMedia";
@@ -304,6 +312,11 @@ export function MediaPreview({
   const setError = useChat((s) => s.setError);
   const video = isVideo(name);
   const [earlyFile, setEarlyFile] = useState<string>();
+  const surfaceRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLButtonElement>(null);
+  const qrRef = useRef<HTMLButtonElement>(null);
+  const menuFocus = useRef<HTMLElement | null>(null);
+  const [review, setReview] = useState(false);
   const [qrImage, setQrImage] = useState<string | null>(null);
   const {
     cachedPoster,
@@ -403,39 +416,6 @@ export function MediaPreview({
   const [copying, setCopying] = useState(false);
   const [saving, setSaving] = useState(false);
   const nativeImageText = isMacOverlay();
-  const [textPng, setTextPng] = useState<string | null>(null);
-  useEffect(() => {
-    setTextPng(null);
-  }, [fullUrl, lightbox]);
-  const extractText = () => {
-    const image = imageRef.current;
-    if (
-      !image?.naturalWidth ||
-      !image.naturalHeight ||
-      !captureChatOwnership().current()
-    )
-      return;
-    try {
-      const ratio = Math.min(
-        1,
-        Math.sqrt(4_000_000 / (image.naturalWidth * image.naturalHeight)),
-        2560 / Math.max(image.naturalWidth, image.naturalHeight),
-      );
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.max(1, Math.floor(image.naturalWidth * ratio));
-      canvas.height = Math.max(1, Math.floor(image.naturalHeight * ratio));
-      const context = canvas.getContext("2d");
-      if (!context) throw new Error("Image export unavailable");
-      context.drawImage(image, 0, 0, canvas.width, canvas.height);
-      const png = canvas.toDataURL("image/png").split(",")[1];
-      if (!png || png.length > 11_184_812)
-        throw new Error("Image export exceeds limit");
-      setQrImage(null);
-      setTextPng(png);
-    } catch {
-      setError(t("files.textRecognitionFailed"));
-    }
-  };
   const [failedSource, setFailedSource] = useState<string | null>(null);
   const playbackFailed = !!url && failedSource === url;
   const [attempt, setAttempt] = useState(0);
@@ -459,24 +439,233 @@ export function MediaPreview({
     };
   }, [lightbox, video, url, attempt, playbackFailed]);
   const [original, setOriginal] = useState<{ url: string; failed: boolean }>();
+  const textSource =
+    nativeImageText &&
+    lightbox &&
+    !video &&
+    !readOnly &&
+    fullUrl &&
+    original?.url === fullUrl &&
+    !original.failed &&
+    !originalUnavailable
+      ? fullUrl
+      : null;
+  const {
+    regions,
+    highlight,
+    toggle,
+    retrying,
+    current: textCurrent,
+  } = useImageText(textSource, imageRef);
+  const reviewSession = useChat((s) =>
+    lightbox && !video && nativeImageText
+      ? `${s.runEpoch}:${s.identityEpoch}`
+      : null,
+  );
+  const recognitionStatus = useId();
+  const [copyFailed, setCopyFailed] = useState(false);
+  const unsaved = useRef(false);
+  const acknowledged = useRef<string | undefined>(undefined);
+  const [canCopyDraft, setCanCopyDraft] = useState(false);
+  const [receipt, setReceipt] = useState<{ action: string }>();
+  useEffect(() => {
+    if (!receipt) return;
+    const timer = window.setTimeout(() => setReceipt(undefined), 1600);
+    return () => window.clearTimeout(timer);
+  }, [receipt]);
+  const copiedSelection = useCallback((all: boolean) => {
+    setCopyFailed(false);
+    setReceipt({ action: all ? "files.copyAllText" : "files.copySelected" });
+  }, []);
+  const copyError = useCallback(() => {
+    setReceipt(undefined);
+    setCopyFailed(true);
+    setError(t("common.copyFailed"));
+  }, [setError, t]);
+  const copySequence = useRef(0);
+  const beginCopy = useCallback(() => {
+    const request = ++copySequence.current;
+    setReceipt(undefined);
+    setCopyFailed(false);
+    return () => request === copySequence.current;
+  }, []);
+  const [reviewLease, setReviewLease] =
+    useState<ReturnType<typeof captureChatOwnership>>();
+  const reviewCurrent = reviewLease?.current;
+  const copyRecognized = (
+    text: string,
+    reviewed = false,
+    write?: (value: string) => void,
+    all = false,
+  ) => {
+    const current = reviewed || write ? reviewCurrent : textCurrent;
+    if (!text || !current?.()) return;
+    const latest = beginCopy();
+    void copySensitiveText(text, t("settings.confirmCopyPrompt"), write)
+      .then((copied) => {
+        if (!copied || !current() || !latest()) return;
+        setCopyFailed(false);
+        setReceipt({
+          action: reviewed
+            ? "files.copyReview"
+            : all
+              ? "files.copyAllText"
+              : "files.copySelected",
+        });
+        if (reviewed && draft.current === text) {
+          acknowledged.current = text;
+          unsaved.current = false;
+        }
+      })
+      .catch(() => {
+        if (current() && latest()) copyError();
+      });
+  };
+  const showMenu = useCallback((trigger: HTMLElement) => {
+    const surface = surfaceRef.current;
+    if (!surface) return;
+    menuFocus.current = trigger;
+    const box = trigger.getBoundingClientRect();
+    surface.dispatchEvent(
+      new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        clientX: box.left,
+        clientY: box.bottom,
+      }),
+    );
+  }, []);
+  const reviewRef = useRef<HTMLButtonElement>(null);
+  const restorePanelFocus = useRef<"qr" | "review" | "menu" | null>(null);
+  const panelFromMenu = useRef(false);
+  const panelTrigger = useRef<HTMLElement | null>(null);
+  const draft = useRef<string | undefined>(undefined);
+  const [reviewValue, setReviewValue] = useState("");
+
+  const openReview = (fromMenu: boolean) => {
+    if (!reviewLease) setReviewLease(captureChatOwnership());
+    else if (!reviewLease.current()) return;
+    window.getSelection()?.removeAllRanges();
+    panelFromMenu.current = fromMenu;
+    panelTrigger.current = fromMenu ? menuFocus.current : null;
+    const value = draft.current ?? transcript(regions ?? []);
+    acknowledged.current ??= value;
+    setReviewValue(value);
+    setQrImage(null);
+    setReview(true);
+  };
+  useLayoutEffect(() => {
+    const target = restorePanelFocus.current;
+    if (!target || review || qrImage) return;
+    restorePanelFocus.current = null;
+    if (lightbox && target === "menu" && panelTrigger.current?.isConnected)
+      panelTrigger.current.focus();
+    else if (lightbox)
+      (target === "qr"
+        ? qrRef
+        : target === "review"
+          ? reviewRef
+          : menuRef
+      ).current?.focus();
+  }, [lightbox, review, qrImage]);
+  const dismissPanel = useCallback(() => {
+    restorePanelFocus.current = panelFromMenu.current
+      ? "menu"
+      : qrImage
+        ? "qr"
+        : "review";
+    setReview(false);
+    setQrImage(null);
+  }, [qrImage]);
+  useLayoutEffect(() => {
+    // Corrections belong to this preview and chat session. Blob URLs can
+    // disappear temporarily or rotate while the same attachment is open.
+    draft.current = undefined;
+    acknowledged.current = undefined;
+    copySequence.current++;
+    setReviewLease(undefined);
+    setReceipt(undefined);
+    unsaved.current = false;
+    setCanCopyDraft(false);
+    setCopyFailed(false);
+    setReviewValue("");
+    setReview(false);
+  }, [lightbox, fileConv, readOnly, video, reviewSession]);
+  const extractText = () => {
+    setReview(false);
+    setQrImage(null);
+    toggle();
+  };
   const closeLightbox = useCallback(() => {
+    if (unsaved.current && !window.confirm(t("files.discardReview")))
+      return false;
     setOriginal(undefined);
     playerRef.current?.pause();
     setFailedSource(null);
     setQrImage(null);
-    setTextPng(null);
+    setSelectedText("");
     close();
     triggerRef.current?.focus();
-  }, [close]);
-  const recognizeQr = () => {
+    return true;
+  }, [close, t]);
+  const recognizeQr = (fromMenu: boolean) => {
+    panelFromMenu.current = fromMenu;
+    panelTrigger.current = fromMenu ? menuFocus.current : null;
     if (!captureChatOwnership().current()) return;
+    setReview(false);
     setQrImage(fileConv);
     open();
   };
   useLayoutEffect(() => {
     if (!lightbox) return;
-    closeRef.current?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
+      if (document.querySelector('[data-image-actions][data-state="open"]'))
+        return;
+      if (!video && event.key === "Escape" && (qrImage || review)) {
+        event.preventDefault();
+        event.stopPropagation();
+        dismissPanel();
+        return;
+      }
+      if (!video && event.key === "Tab") {
+        const dialog = closeRef.current?.closest('[role="dialog"]');
+        const controls = Array.from(
+          dialog?.querySelectorAll<HTMLElement>(
+            'button:not(:disabled):not([tabindex="-1"]),textarea:not(:disabled),a[href],input:not(:disabled),select:not(:disabled),[tabindex="0"]:not(:disabled)',
+          ) ?? [],
+        );
+        if (controls.length) {
+          event.preventDefault();
+          event.stopPropagation();
+          const index = controls.indexOf(document.activeElement as HTMLElement);
+          controls[
+            (index === -1 && event.shiftKey
+              ? controls.length - 1
+              : index + (event.shiftKey ? -1 : 1) + controls.length) %
+              controls.length
+          ].focus();
+        }
+        return;
+      }
+      if (
+        event.target instanceof Element &&
+        event.target.closest("[data-preview-panel]")
+      )
+        return;
+      if (
+        !video &&
+        (event.key === "ContextMenu" ||
+          (event.shiftKey && event.key === "F10")) &&
+        menuRef.current
+      ) {
+        event.preventDefault();
+        showMenu(
+          document.activeElement instanceof HTMLElement
+            ? document.activeElement
+            : menuRef.current,
+        );
+        return;
+      }
       if (video && event.key === "Tab") {
         const dialog = closeRef.current?.closest('[role="dialog"]');
         if (dialog)
@@ -487,35 +676,90 @@ export function MediaPreview({
             ),
           );
       }
-      if (event.key !== "Escape") return;
-      if (document.querySelector('[data-image-actions][data-state="open"]'))
+      if (
+        !video &&
+        !qrImage &&
+        !review &&
+        event.metaKey &&
+        event.shiftKey &&
+        event.key.toLowerCase() === "e" &&
+        reviewRef.current?.getAttribute("aria-keyshortcuts")
+      ) {
+        event.preventDefault();
+        reviewRef.current.click();
         return;
+      }
+      if (
+        !video &&
+        !qrImage &&
+        !review &&
+        event.metaKey &&
+        event.key.toLowerCase() === "a"
+      ) {
+        const layer = closeRef.current
+          ?.closest('[role="dialog"]')
+          ?.querySelector("[data-image-text]");
+        if (layer) {
+          event.preventDefault();
+          window.getSelection()?.selectAllChildren(layer);
+          return;
+        }
+      }
+      if (event.key !== "Escape") return;
+
       event.preventDefault();
       event.stopPropagation();
-      closeLightbox();
+      if (selectedImageText()) window.getSelection()?.removeAllRanges();
+      else closeLightbox();
     };
     document.addEventListener("keydown", onKeyDown, true);
     return () => {
       document.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [lightbox, closeLightbox, video, qrImage, review, dismissPanel, showMenu]);
+  useLayoutEffect(() => {
+    if (!lightbox) return;
+    if (
+      !closeRef.current
+        ?.closest('[role="dialog"]')
+        ?.contains(document.activeElement)
+    )
+      closeRef.current?.focus();
+    return () => {
       // WebKit's recognized text belongs to this preview, including during exit.
       window.getSelection()?.removeAllRanges();
     };
-  }, [lightbox, closeLightbox, video]);
-  const { stageRef, view, dragging, reset, zoomBy, stageInput, backdropInput } =
-    useImageViewport(lightbox && !video, imageRef, closeRef, closeLightbox);
+  }, [lightbox]);
+  const {
+    stageRef,
+    view,
+    dragging,
+    reset,
+    zoomBy,
+    pan,
+    stageInput,
+    backdropInput,
+  } = useImageViewport(lightbox && !video, imageRef, closeLightbox);
 
   const copyFullImage = async () => {
     const lease = captureChatOwnership();
     if (!imageRef.current || copying || !lease.current()) return;
     setCopying(true);
+    const latest = beginCopy();
+    const image = imageRef.current;
     try {
-      await copyImage(
+      const copied = await copyImage(
         imageRef.current,
         t("settings.confirmCopyPrompt"),
         lease.current,
       );
+      if (copied && latest() && lease.current() && imageRef.current === image) {
+        setCopyFailed(false);
+        setReceipt({ action: "files.copyImage" });
+      }
     } catch {
-      if (lease.current()) setError(t("common.copyFailed"));
+      if (latest() && lease.current() && imageRef.current === image)
+        copyError();
     } finally {
       setCopying(false);
     }
@@ -568,7 +812,7 @@ export function MediaPreview({
   const detailBar = (
     <div
       onClick={(e) => e.stopPropagation()}
-      className="absolute inset-x-0 bottom-0 flex items-center gap-3 bg-gradient-to-t from-black/70 to-transparent px-5 pb-5 pt-12 text-white"
+      className="absolute inset-x-0 bottom-0 flex overflow-x-auto items-center gap-3 bg-gradient-to-t from-black/70 to-transparent px-5 pb-5 pt-12 text-white"
     >
       <span className="min-w-0 flex-1 truncate text-sm" title={displayName}>
         {displayName}
@@ -587,10 +831,14 @@ export function MediaPreview({
       <button
         type="button"
         data-testid="media-detail-save"
-        disabled={saving}
+        disabled={saving || (!savedPath && !available)}
         onClick={() => void (savedPath ? reveal() : saveAs())}
         title={
-          savedPath ? t("files.savedTo", { path: savedPath }) : t("common.save")
+          savedPath
+            ? t("files.savedTo", { path: savedPath })
+            : available
+              ? t("common.save")
+              : t("files.originalUnavailable")
         }
         className="flex shrink-0 items-center gap-1.5 rounded-md bg-white/15 px-2.5 py-1 text-xs font-medium hover:bg-white/25"
       >
@@ -635,7 +883,7 @@ export function MediaPreview({
         {t(msgKey)}
       </p>
       {!readOnly && boundedPreview && (
-        <button type="button" onClick={openOriginal}>
+        <button ref={triggerRef} type="button" onClick={openOriginal}>
           {t("files.viewFullSize")}
         </button>
       )}
@@ -643,12 +891,14 @@ export function MediaPreview({
         <button
           type="button"
           data-testid="media-fallback-save"
-          disabled={saving}
+          disabled={saving || (!savedPath && !available)}
           onClick={() => void (savedPath ? reveal() : saveAs())}
           title={
             savedPath
               ? t("files.savedTo", { path: savedPath })
-              : t("common.save")
+              : available
+                ? t("common.save")
+                : t("files.originalUnavailable")
           }
           aria-label={savedPath ? t("files.reveal") : t("common.save")}
           className="flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-medium hover:bg-accent"
@@ -708,37 +958,35 @@ export function MediaPreview({
     return (
       <div>
         {unpreviewable("files.videoReadFailed")}
-        <button type="button" onClick={retryPreview}>
-          {t("contactVisibility.retry")}
-        </button>
+        {!readOnly && (
+          <button type="button" onClick={retryPreview}>
+            {t("contactVisibility.retry")}
+          </button>
+        )}
       </div>
     );
   // An image the webview couldn't decode (e.g. HEIC outside Safari).
-  if (!video && (imgFailed || (previewFailed && !url && !lightbox))) {
-    if (selectedArtwork)
-      return (
-        <div className={frameClass} {...frameProps}>
-          {selectedArtwork}
-          <div className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-2 bg-card px-2 py-1 text-xs text-card-foreground">
-            <span role="status">
-              {t(imgFailed ? "files.imageUnsupported" : "files.unavailable")}
-            </span>
-            <button
-              type="button"
-              className="rounded px-1 underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              onClick={() => {
-                clearFailedImage();
-                retryPreview();
-              }}
-            >
-              {t("common.retry")}
-            </button>
-          </div>
+  const unsupported = !video && (imgFailed || (previewFailed && !url));
+  if (unsupported && selectedArtwork && !lightbox) {
+    return (
+      <div className={frameClass} {...frameProps}>
+        {selectedArtwork}
+        <div className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-2 bg-card px-2 py-1 text-xs text-card-foreground">
+          <span role="status">
+            {t(imgFailed ? "files.imageUnsupported" : "files.unavailable")}
+          </span>
+          <button
+            type="button"
+            className="rounded px-1 underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            onClick={() => {
+              clearFailedImage();
+              retryPreview();
+            }}
+          >
+            {t("common.retry")}
+          </button>
         </div>
-      );
-    return unpreviewable(
-      imgFailed ? "files.imageUnsupported" : "files.unavailable",
-      "file-image-unsupported",
+      </div>
     );
   }
   if (video && (!available || (!url && !cachedPoster))) {
@@ -847,7 +1095,7 @@ export function MediaPreview({
                 <X className="h-4 w-4" />
               </button>
               {/* Stop clicks on the player from closing the lightbox (so controls work). */}
-              <motion.div className="pointer-events-none flex h-full w-full items-center justify-center">
+              <motion.div className="pointer-events-none flex h-full w-full items-center justify-center pb-20">
                 {playbackFailed || (previewFailed && !url) ? (
                   <div
                     className="pointer-events-auto max-w-md space-y-4 text-center text-white"
@@ -874,7 +1122,7 @@ export function MediaPreview({
                     </button>
                     <button
                       type="button"
-                      disabled={saving}
+                      disabled={saving || !available}
                       className="ml-2 rounded-md border px-3 py-2"
                       onClick={() => void saveAs(true)}
                     >
@@ -905,7 +1153,7 @@ export function MediaPreview({
                       videoWidth && videoHeight
                         ? {
                             aspectRatio: `${videoWidth} / ${videoHeight}`,
-                            maxWidth: `min(100%, calc((100dvh - 3rem) * ${videoWidth / videoHeight}))`,
+                            maxWidth: `min(100%, calc((100dvh - 8rem) * ${videoWidth / videoHeight}))`,
                           }
                         : undefined
                     }
@@ -1010,32 +1258,39 @@ export function MediaPreview({
 
   return (
     <>
-      <div
-        title={!url && !outgoing ? displayName : undefined}
-        data-inline-image={url ? "" : undefined}
-        data-media-placeholder={
-          outgoing && !url && !selectedArtwork ? "" : undefined
-        }
-        className={frameClass}
-        {...frameProps}
-      >
-        {readOnly
-          ? inlineImage
-          : url && (
-              <button
-                type="button"
-                ref={triggerRef}
-                onClick={open}
-                title={t("files.viewFullSize")}
-                aria-label={t("files.viewFullSize")}
-                disabled={!imageReady}
-                className="block h-full w-full rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-              >
-                {inlineImage}
-              </button>
-            )}
-        {preparingImage}
-      </div>
+      {unsupported ? (
+        unpreviewable(
+          imgFailed ? "files.imageUnsupported" : "files.unavailable",
+          "file-image-unsupported",
+        )
+      ) : (
+        <div
+          title={!url && !outgoing ? displayName : undefined}
+          data-inline-image={url ? "" : undefined}
+          data-media-placeholder={
+            outgoing && !url && !selectedArtwork ? "" : undefined
+          }
+          className={frameClass}
+          {...frameProps}
+        >
+          {readOnly
+            ? inlineImage
+            : url && (
+                <button
+                  type="button"
+                  ref={triggerRef}
+                  onClick={open}
+                  title={t("files.viewFullSize")}
+                  aria-label={t("files.viewFullSize")}
+                  disabled={!imageReady}
+                  className="block h-full w-full rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                >
+                  {inlineImage}
+                </button>
+              )}
+          {preparingImage}
+        </div>
+      )}
       <AnimatePresence>
         {lightbox && (
           <motion.div
@@ -1049,18 +1304,35 @@ export function MediaPreview({
             exit={{ opacity: 0, pointerEvents: "none" }}
             transition={backdropTransition}
             onKeyDown={(event) => {
-              if (!textPng && ["+", "=", "-", "0"].includes(event.key)) {
+              if (
+                (event.target instanceof Element &&
+                  event.target.closest("[data-preview-panel]")) ||
+                !event.currentTarget.contains(event.target as Node)
+              )
+                return;
+              if (["+", "=", "-", "0"].includes(event.key)) {
                 event.preventDefault();
                 if (event.key === "0") reset();
                 else zoomBy(event.key === "-" ? 0.8 : 1.25);
               }
-              if (event.key === "Tab")
-                wrapPreviewTab(
-                  event,
-                  event.currentTarget.querySelectorAll<HTMLElement>(
-                    "button:not(:disabled), [tabindex='0']",
-                  ),
-                );
+              if (
+                view.scale > 1 &&
+                !event.shiftKey &&
+                !event.altKey &&
+                !event.metaKey &&
+                !event.ctrlKey
+              ) {
+                const delta: Record<string, [number, number]> = {
+                  ArrowLeft: [64, 0],
+                  ArrowRight: [-64, 0],
+                  ArrowUp: [0, 64],
+                  ArrowDown: [0, -64],
+                };
+                if (delta[event.key]) {
+                  event.preventDefault();
+                  pan(...delta[event.key]);
+                }
+              }
             }}
             className="fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-black/80 p-6"
           >
@@ -1073,39 +1345,19 @@ export function MediaPreview({
             >
               <X className="h-4 w-4" />
             </button>
-            {textPng && (
-              <ImageTextResult
-                key={fullUrl}
-                png={textPng}
-                onClose={() => {
-                  setTextPng(null);
-                  closeRef.current?.focus();
-                }}
-              />
-            )}
-            {nativeImageText && (
-              <button
-                type="button"
-                onClick={extractText}
-                className="absolute left-6 top-4 rounded-md bg-background px-3 py-2 text-sm text-foreground hover:bg-accent"
-              >
-                {t("files.extractText")}
-              </button>
-            )}
             {qrImage === fileConv && (
               <ImageQrResult
                 key={qrUrl}
                 url={qrUrl}
-                onClose={() => {
-                  setQrImage(null);
-                  closeRef.current?.focus();
-                }}
+                unavailable={!qrUrl && originalUnavailable}
+                onClose={dismissPanel}
                 onOpenChat={closeLightbox}
               />
             )}
             <div
+              tabIndex={-1}
               ref={stageRef}
-              className="absolute inset-x-6 bottom-24 top-16 flex items-center justify-center overflow-hidden"
+              className="absolute outline-none inset-x-6 bottom-24 top-16 flex items-center justify-center overflow-hidden"
               style={{ touchAction: "none" }}
               {...stageInput}
             >
@@ -1134,8 +1386,7 @@ export function MediaPreview({
               )}
               <ContextMenu
                 onOpenChange={(open) => {
-                  if (open)
-                    setSelectedText(window.getSelection()?.toString() ?? "");
+                  setSelectedText(open ? selectedImageText() : "");
                 }}
               >
                 <ContextMenuTrigger
@@ -1143,6 +1394,7 @@ export function MediaPreview({
                   onContextMenu={(event) => event.stopPropagation()}
                 >
                   <div
+                    ref={surfaceRef}
                     data-testid="image-transform"
                     className="pointer-events-none flex h-full w-full items-center justify-center"
                     style={{
@@ -1184,31 +1436,18 @@ export function MediaPreview({
                         src={fullUrl}
                         alt={displayName}
                         onClick={(e) => e.stopPropagation()}
-                        onCopy={
-                          nativeImageText
-                            ? (event) => {
-                                const text = window.getSelection()?.toString();
-                                if (!text) return;
-                                event.preventDefault();
-                                event.stopPropagation();
-                                const lease = captureChatOwnership();
-                                if (!lease.current()) return;
-                                void copySensitiveText(
-                                  text,
-                                  t("settings.confirmCopyPrompt"),
-                                  (value) =>
-                                    event.clipboardData.setData(
-                                      "text/plain",
-                                      value,
-                                    ),
-                                ).catch(() => {
-                                  if (lease.current())
-                                    setError(t("common.copyFailed"));
-                                });
-                              }
-                            : undefined
-                        }
-                        className={`pointer-events-auto max-h-full max-w-full rounded-lg object-contain${nativeImageText ? " select-text" : ""}`}
+                        className="pointer-events-auto max-h-full max-w-full rounded-lg object-contain select-none"
+                      />
+                    )}
+                    {!!regions?.length && textCurrent && !qrImage && (
+                      <ImageTextResult
+                        imageRef={imageRef}
+                        regions={regions}
+                        current={textCurrent}
+                        highlight={highlight}
+                        onError={copyError}
+                        onCopied={copiedSelection}
+                        onCopyStart={beginCopy}
                       />
                     )}
                   </div>
@@ -1218,50 +1457,75 @@ export function MediaPreview({
                   className="z-[60]"
                   onCloseAutoFocus={(event) => {
                     event.preventDefault();
-                    closeRef.current?.focus();
+                    const target = menuFocus.current ?? closeRef.current;
+                    menuFocus.current = null;
+                    if (
+                      !closeRef.current
+                        ?.closest('[role="dialog"]')
+                        ?.querySelector("textarea,section")
+                    )
+                      target?.focus();
                   }}
                   onClick={(event) => event.stopPropagation()}
                 >
-                  {nativeImageText && (
-                    <ContextMenuItem onSelect={extractText}>
-                      <Copy className="h-4 w-4" />
-                      {t("files.extractText")}
-                    </ContextMenuItem>
+                  {nativeImageText && !!regions?.length && (
+                    <>
+                      {selectedText && (
+                        <ContextMenuItem
+                          onSelect={() => copyRecognized(selectedText)}
+                        >
+                          <Copy className="h-4 w-4" />
+                          {t("files.copySelected")}
+                          <span className="ml-auto pl-4 text-xs opacity-70">
+                            ⌘C
+                          </span>
+                        </ContextMenuItem>
+                      )}
+                      <ContextMenuItem onSelect={() => openReview(true)}>
+                        <FileText className="h-4 w-4" />
+                        {t("files.reviewText")}
+                      </ContextMenuItem>
+                      {canCopyDraft && (
+                        <ContextMenuItem
+                          onSelect={() =>
+                            copyRecognized(draft.current ?? "", true)
+                          }
+                        >
+                          <ClipboardCopy className="h-4 w-4" />
+                          {t("files.copyReview")}
+                        </ContextMenuItem>
+                      )}
+                      <ContextMenuItem
+                        onSelect={() =>
+                          copyRecognized(
+                            transcript(regions),
+                            false,
+                            undefined,
+                            true,
+                          )
+                        }
+                      >
+                        <ClipboardCopy className="h-4 w-4" />
+                        {t("files.copyAllText")}
+                      </ContextMenuItem>
+                      <ContextMenuSeparator />
+                    </>
                   )}
-                  <ContextMenuItem onSelect={recognizeQr}>
-                    <ScanLine className="h-4 w-4" />
+                  <ContextMenuItem onSelect={() => recognizeQr(true)}>
+                    <QrCode className="h-4 w-4" />
                     {t("files.recognizeQr")}
                   </ContextMenuItem>
                   {canCopyImage() && (
                     <ContextMenuItem
-                      disabled={copying}
+                      disabled={copying || !originalReady}
                       onSelect={() => void copyFullImage()}
                     >
                       <Copy className="h-4 w-4" />
                       {t("files.copyImage")}
                     </ContextMenuItem>
                   )}
-                  {nativeImageText && selectedText && (
-                    <ContextMenuItem
-                      onSelect={() => {
-                        const lease = captureChatOwnership();
-                        const text = selectedText;
-                        if (text && lease.current())
-                          void copySensitiveText(
-                            text,
-                            t("settings.confirmCopyPrompt"),
-                          ).catch(() => {
-                            if (lease.current())
-                              setError(t("common.copyFailed"));
-                          });
-                      }}
-                    >
-                      <Copy className="h-4 w-4" />
-                      {t("files.copyText")}
-                    </ContextMenuItem>
-                  )}
                   <ContextMenuItem
-                    disabled={saving}
+                    disabled={saving || !available}
                     onSelect={() => void saveAs()}
                   >
                     <Download className="h-4 w-4" />
@@ -1285,7 +1549,7 @@ export function MediaPreview({
             <div
               role="group"
               aria-label={t("files.imageZoom")}
-              className="pointer-events-none absolute inset-x-0 top-3 flex justify-center gap-1 text-white"
+              className="absolute top-3 left-1/2 max-w-[calc(100vw-5rem)] overflow-x-auto [&>button]:shrink-0 flex -translate-x-1/2 items-center rounded-xl bg-black/75 p-1 text-white shadow-lg ring-1 ring-white/15 backdrop-blur-md max-[480px]:left-2 max-[480px]:translate-x-0"
               onClick={(event) => event.stopPropagation()}
             >
               {(
@@ -1293,28 +1557,240 @@ export function MediaPreview({
                   ["zoomOut", ZoomOut, () => zoomBy(0.8), view.scale <= 1],
                   ["fitToWindow", Maximize, reset, false],
                   ["zoomIn", ZoomIn, () => zoomBy(1.25), view.scale >= 8],
-                  ["recognizeQr", ScanLine, recognizeQr, qrImage === fileConv],
+                  [
+                    "recognizeQr",
+                    QrCode,
+                    () => recognizeQr(false),
+                    qrImage === fileConv,
+                  ],
                 ] as const
               ).map(([label, Icon, action, disabled]) => (
                 <button
                   key={label}
+                  ref={label === "recognizeQr" ? qrRef : undefined}
                   type="button"
                   aria-label={t(`files.${label}`)}
                   title={t(`files.${label}`)}
                   disabled={disabled}
                   onClick={action}
-                  className="pointer-events-auto flex h-11 w-11 items-center justify-center rounded-md bg-black/60 hover:bg-white/20 disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-white"
+                  className="flex h-10 w-10 max-[400px]:w-8 items-center justify-center rounded-lg hover:bg-white/20 disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-white"
                 >
                   <Icon className="h-4 w-4" />
                 </button>
               ))}
+              {nativeImageText && (
+                <button
+                  type="button"
+                  aria-label={
+                    regions !== undefined && !regions?.length
+                      ? t("files.extractText") + " · " + t("common.retry")
+                      : regions?.length
+                        ? t("files.highlightText")
+                        : t("files.recognizingText")
+                  }
+                  aria-describedby={
+                    textSource && !review && !qrImage
+                      ? recognitionStatus
+                      : undefined
+                  }
+                  aria-pressed={regions?.length ? highlight : undefined}
+                  aria-disabled={!textSource || regions === undefined}
+                  disabled={!textSource || regions === undefined}
+                  title={
+                    regions === null
+                      ? t("files.textRecognitionFailed") +
+                        " · " +
+                        t("common.retry")
+                      : regions === undefined
+                        ? t("files.recognizingText")
+                        : regions.length
+                          ? t("files.highlightText")
+                          : t("files.noTextFound") + " · " + t("common.retry")
+                  }
+                  onClick={() => {
+                    if (regions !== undefined) {
+                      if (!regions?.length) reviewRef.current?.focus();
+                      extractText();
+                    }
+                  }}
+                  className="flex h-10 w-10 max-[400px]:w-8 items-center justify-center rounded-lg hover:bg-white/20 disabled:opacity-40 aria-pressed:bg-white/25 focus-visible:outline-2 focus-visible:outline-white"
+                >
+                  {textSource && regions === undefined ? (
+                    <LoaderCircle className="h-4 w-4 motion-safe:animate-spin" />
+                  ) : (
+                    <ScanText className="h-4 w-4" />
+                  )}
+                </button>
+              )}
+              <button
+                type="button"
+                ref={menuRef}
+                aria-haspopup="menu"
+                title={t("meshDrive.moreActions")}
+                aria-label={t("meshDrive.moreActions")}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={(e) => showMenu(e.currentTarget)}
+                className="flex h-10 w-10 max-[400px]:w-8 items-center justify-center rounded-lg hover:bg-white/20 focus-visible:outline-2"
+              >
+                <Ellipsis className="h-4 w-4" />
+              </button>
               <span
-                className="flex min-w-14 items-center justify-center rounded-md bg-black/60 text-xs tabular-nums"
+                className="flex min-w-12 items-center justify-center text-xs tabular-nums"
                 aria-live="polite"
               >
                 {Math.round(view.scale * 100)}%
               </span>
             </div>
+            {receipt && (
+              <div
+                role="status"
+                className="pointer-events-none absolute z-20 top-16 max-w-[90vw] rounded-lg bg-black/80 px-3 py-2 text-sm text-white"
+              >
+                {t(receipt.action)} · {t("common.copied")}
+              </div>
+            )}
+            {copyFailed && (
+              <div
+                role="alert"
+                className="absolute z-20 top-16 max-w-[90vw] rounded-lg bg-popover px-3 py-2 text-sm text-popover-foreground shadow-lg"
+              >
+                {t("common.copyFailed")}{" "}
+                <button
+                  type="button"
+                  className="underline"
+                  onClick={() => setCopyFailed(false)}
+                >
+                  {t("common.close")}
+                </button>
+              </div>
+            )}
+            {(textSource || reviewCurrent?.()) && !qrImage && (
+              <div className="absolute z-10 bottom-14 inset-x-2 flex justify-center">
+                {review && reviewCurrent?.() ? (
+                  <section
+                    data-preview-panel=""
+                    className="max-h-[calc(100dvh-8rem)] overflow-auto w-full max-w-lg rounded-xl border bg-popover p-3 text-popover-foreground shadow-lg"
+                  >
+                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-sm">
+                      <span className="flex-1 min-w-40">
+                        {t("files.reviewHint")}
+                      </span>
+                      {canCopyDraft && (
+                        <button
+                          type="button"
+                          className="font-medium underline"
+                          onClick={() =>
+                            copyRecognized(draft.current ?? "", true)
+                          }
+                        >
+                          {t("files.copyReview")}
+                        </button>
+                      )}
+                      <button type="button" onClick={dismissPanel}>
+                        {t("common.close")}
+                      </button>
+                    </div>
+                    <textarea
+                      autoFocus
+                      autoComplete="off"
+                      autoCorrect="off"
+                      autoCapitalize="off"
+                      maxLength={270336}
+                      onCut={(e) => e.preventDefault()}
+                      onDrop={(e) => e.preventDefault()}
+                      spellCheck={false}
+                      aria-label={t("files.reviewText")}
+                      className="selectable h-32 max-h-[34vh] w-full resize-none rounded border bg-background p-2 text-sm"
+                      value={reviewValue}
+                      onChange={(e) => {
+                        draft.current = e.currentTarget.value;
+                        setReviewValue(draft.current);
+                        unsaved.current =
+                          draft.current !== acknowledged.current;
+                        setCanCopyDraft(!!draft.current);
+                      }}
+                      onContextMenu={(e) => e.preventDefault()}
+                      onDragStart={(e) => e.preventDefault()}
+                      onCopy={(event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        const { value, selectionStart, selectionEnd } =
+                          event.currentTarget;
+                        if (!reviewCurrent() || selectionStart === selectionEnd)
+                          return;
+                        copyRecognized(
+                          value.slice(selectionStart, selectionEnd),
+                          selectionStart === 0 && selectionEnd === value.length,
+                          (text) =>
+                            event.clipboardData.setData("text/plain", text),
+                        );
+                      }}
+                    />
+                  </section>
+                ) : (
+                  <div
+                    role="status"
+                    className="flex flex-wrap justify-center max-h-[30vh] overflow-auto items-center gap-3 rounded-lg bg-black/75 px-3 py-1.5 text-xs text-white/90"
+                  >
+                    <span id={recognitionStatus}>
+                      {!textSource
+                        ? t("files.originalUnavailable")
+                        : regions === undefined
+                          ? t("files.recognizingText")
+                          : regions === null
+                            ? t("files.textRecognitionFailed")
+                            : !regions.length
+                              ? t("files.noTextFound")
+                              : t("files.imageTextHint")}
+                    </span>
+                    {!regions?.length && reviewCurrent?.() && (
+                      <button
+                        type="button"
+                        ref={reviewRef}
+                        aria-keyshortcuts="Meta+Shift+E"
+                        onClick={() => openReview(false)}
+                        className="underline"
+                      >
+                        {t("files.reviewText")}
+                      </button>
+                    )}
+                    {textSource && (regions !== undefined || retrying) && (
+                      <button
+                        aria-label={
+                          !regions?.length
+                            ? t("files.extractText") + " · " + t("common.retry")
+                            : undefined
+                        }
+                        aria-disabled={regions === undefined}
+                        type="button"
+                        ref={
+                          regions?.length || !reviewCurrent?.()
+                            ? reviewRef
+                            : undefined
+                        }
+                        aria-describedby={recognitionStatus}
+                        aria-keyshortcuts={
+                          regions?.length ? "Meta+Shift+E" : undefined
+                        }
+                        tabIndex={regions === undefined ? -1 : 0}
+                        className="shrink-0 font-medium text-white underline underline-offset-2 aria-disabled:opacity-60"
+                        onClick={() =>
+                          regions === undefined
+                            ? undefined
+                            : regions?.length
+                              ? openReview(false)
+                              : extractText()
+                        }
+                      >
+                        {regions?.length
+                          ? t("files.reviewText") + " ⌘⇧E"
+                          : t("common.retry")}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
             {detailBar}
           </motion.div>
         )}

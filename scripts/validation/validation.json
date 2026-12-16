@@ -732,15 +732,20 @@
     {
       "id": "public-help",
       "paths": [
+        "PROJECT.md",
+        "docs/evals/prompts/blog-review.md",
         "tools/help/",
         "docs/help/",
         "site/architecture/",
+        "site/blog-art/",
+        "site/blog.css",
         ".github/workflows/pages.yml"
       ],
       "node": [
         "tools/help/corpus.test.mjs",
         "tools/help/help.test.mjs",
         "tools/help/server.test.mjs",
+        "tools/help/public-language.test.mjs",
         "tools/help/discovery.test.mjs"
       ],
       "escalation": [

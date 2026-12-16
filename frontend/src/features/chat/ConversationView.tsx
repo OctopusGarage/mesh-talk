@@ -1384,6 +1384,7 @@ export function ConversationView() {
           onImage={attachments.pickMedia}
           onPhotoLibrary={attachments.pickPhotoLibrary}
           onCamera={attachments.openCamera}
+          voiceOpen={attachments.voiceOpen}
           onVoice={attachments.openVoice}
           onSend={(text, protection) => {
             const request = useChat.getState().activeRequest;
@@ -1446,6 +1447,10 @@ export function ConversationView() {
       )}
       {attachments.voiceOpen && (
         <VoiceCaptureDialog
+          key={`voice:${draftKey}`}
+          initial={attachments.voiceTake}
+          reserveDraft={attachments.reserveVoiceDraft}
+          retain={attachments.retainVoice}
           cancelLoad={attachments.cancelVoice}
           onCancel={attachments.cancelVoice}
           onSend={attachments.sendVoice}

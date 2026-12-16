@@ -16,6 +16,7 @@ use std::{
 };
 use tokio::net::TcpStream;
 
+mod moments;
 type Channel = SecureChannel<TcpStream>;
 const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(15);
 // One index page and conditional checks for 2048 cached IDs and 256 favorites.

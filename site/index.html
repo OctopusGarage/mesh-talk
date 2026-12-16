@@ -3,16 +3,16 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Mesh-Talk — open-source encrypted LAN messenger</title>
+    <title>Mesh-Talk — open-source P2P LAN messenger and file transfer</title>
     <meta
       name="description"
-      content="Decentralized, open-source LAN messenger with end-to-end encrypted chat and file sharing. Works without internet on a LAN. Connects across subnets over existing routes."
+      content="Decentralized, open-source LAN messenger with end-to-end encrypted group chat and P2P file transfer. Works without internet on a LAN and across subnets over existing routes."
     />
     <meta name="theme-color" content="#090f12" />
-    <meta property="og:title" content="Mesh-Talk — open-source encrypted LAN messenger" />
+    <meta property="og:title" content="Mesh-Talk — open-source P2P LAN messenger and file transfer" />
     <meta
       property="og:description"
-      content="Decentralized, open-source LAN messenger with end-to-end encrypted chat and file sharing. Works without internet on a LAN. Connects across subnets over existing routes."
+      content="Decentralized, open-source LAN messenger with end-to-end encrypted group chat and P2P file transfer. Works without internet on a LAN and across subnets over existing routes."
     />
     <meta property="og:type" content="website" />
     <meta
@@ -32,6 +32,7 @@
     <link rel="alternate" type="text/markdown" href="index.md" />
     <link rel="describedby" type="text/plain" href="llms.txt" />
     <link rel="sitemap" type="application/xml" href="sitemap.xml" />
+    <link rel="alternate" type="application/rss+xml" href="blog/feed.xml" />
     <!-- PUBLIC_SITE_METADATA -->
     <link
       rel="icon"
@@ -100,6 +101,7 @@
           <a href="#faq">FAQ</a>
           <a href="help/index.html">User guide</a>
           <a href="architecture/index.html">Architecture</a>
+          <a hreflang="en" href="blog/">Blog</a>
           <a
             class="nav__github"
             href="https://github.com/OctopusGarage/mesh-talk"
@@ -390,7 +392,7 @@
             <div class="step">
               <h3>Reach another LAN</h3>
               <p>
-                Use an existing route, such as your Tailscale network, to find
+                Use an existing route to find
                 reachable peers. Mesh-Talk verifies their identity separately.
               </p>
               <a class="cap-guide" href="help/routed-networks.html"
@@ -1033,7 +1035,7 @@ make tauri-dev</code></pre>
             <details id="faq-networks">
               <summary>Can Mesh-Talk work across different LANs?</summary>
               <p>
-                Yes. Use an existing route, such as Tailscale or EasyTier, or a trusted post-office bridge over a reachable path. If a colleague is offline, an eligible post office can hold encrypted messages for later pickup within its capacity and retention limits.
+                Yes. Use an existing route or a trusted post-office bridge over a reachable path. If a colleague is offline, an eligible post office can hold encrypted messages for later pickup within its capacity and retention limits.
                 <a href="#networks">Explore cross-site connections.</a>
               </p>
               <a class="faq-permalink" href="#faq-networks"
@@ -1296,6 +1298,7 @@ make tauri-dev</code></pre>
         <nav class="foot__links">
           <a href="help/index.html">User guide</a>
           <a href="architecture/index.html">Architecture</a>
+          <a hreflang="en" href="blog/">Blog</a>
           <a href="https://octopusgarage.github.io/marketplace/">Marketplace</a>
           <a href="https://github.com/OctopusGarage/mesh-talk">GitHub</a>
           <a href="https://github.com/OctopusGarage/mesh-talk/issues"
@@ -1310,6 +1313,7 @@ make tauri-dev</code></pre>
           >
         </nav>
       </div>
+    <div class="wrap landing-languages" translate="no"><!-- LANGUAGE_LINKS --></div>
     </footer>
     <p id="language-status" class="language-status" role="status"></p>
   </body>

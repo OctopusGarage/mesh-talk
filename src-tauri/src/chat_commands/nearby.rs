@@ -570,3 +570,100 @@ pub async fn nearby_watch(
         })
         .await
 }
+
+#[derive(Serialize)]
+pub struct MomentFeed {
+    posts: Vec<mesh_talk_core::node::Moment>,
+    peers: Vec<String>,
+    readers: usize,
+    more: bool,
+}
+
+#[tauri::command]
+pub async fn moment_feed(
+    app: tauri::State<'_, AppState>,
+    state: tauri::State<'_, NodeState>,
+    owner: String,
+    view: String,
+    open: bool,
+    offset: usize,
+    author: Option<String>,
+) -> Result<MomentFeed, CommandError> {
+    let admission = RuntimeAdmission::capture(&app, &state, &owner)?;
+    let lifetime = app
+        .session()
+        .matching(admission.lease(), |_| {
+            app.nearby_view.subscribe(admission.lease(), &view, open)
+        })
+        .map_err(CommandError::Authorization)??;
+    admission
+        .blocking(move |runtime, _| {
+            if lifetime.has_changed().unwrap_or(true) {
+                return Err(closed());
+            }
+            let node = runtime.handle();
+            let (posts, more) = node.moment_page(offset, author.as_deref())?;
+            Ok(MomentFeed {
+                posts,
+                more,
+                peers: if offset == 0 {
+                    node.forum_peers()
+                } else {
+                    vec![]
+                },
+                readers: node.moment_reader_count(),
+            })
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn moment_write(
+    app: tauri::State<'_, AppState>,
+    state: tauri::State<'_, NodeState>,
+    owner: String,
+    view: String,
+    body: Option<mesh_talk_core::node::MomentBody>,
+    remove: Option<String>,
+) -> Result<(), CommandError> {
+    let admission = RuntimeAdmission::capture(&app, &state, &owner)?;
+    let lifetime = ViewLifetime::capture(&app, &admission, &view)?;
+    admission
+        .blocking(move |runtime, _| {
+            if lifetime.view.has_changed().unwrap_or(true) {
+                return Err(closed());
+            }
+            let node = runtime.handle();
+            match (body, remove) {
+                (Some(body), None) => node.publish_moment(body)?,
+                (None, Some(id)) => node.delete_moment(&id)?,
+                _ => return Err(CommandError::InvalidInput("invalid moment action".into())),
+            }
+            Ok(())
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn moment_refresh(
+    app: tauri::State<'_, AppState>,
+    state: tauri::State<'_, NodeState>,
+    owner: String,
+    view: String,
+    device: String,
+) -> Result<(), CommandError> {
+    let admission = RuntimeAdmission::capture(&app, &state, &owner)?;
+    let mut lifetime = ViewLifetime::capture(&app, &admission, &view)?;
+    admission
+        .detached(move |runtime, admission| {
+            Box::pin(async move {
+                lifetime
+                    .during(async {
+                        runtime.handle().refresh_moments(&device).await?;
+                        admission.checked(runtime, || Ok(()))
+                    })
+                    .await
+            })
+        })
+        .await
+}
