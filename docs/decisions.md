@@ -61,7 +61,7 @@ independent of foreground sends and delivery receipts.
 A recovery peer can replace a closed reused stream only before its first
 probe reply, consuming an existing turn and deadline. Keep this allowance
 with the session owner and later retries with the scheduler.
-A local dial deferral pauses only the affected background member for one
+A local dial deferral or whole-attempt timeout pauses the affected member for one
 recovery interval. Keep the route's existing failure count and bypass the
 pause on network or endpoint change.
 

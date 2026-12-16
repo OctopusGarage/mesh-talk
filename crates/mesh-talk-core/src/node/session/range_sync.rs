@@ -1304,6 +1304,76 @@ mod production_tests {
     }
 
     #[tokio::test]
+    async fn production_pull_finish_requires_ack_and_recovers_after_responder_upgrade() {
+        let (_dirs, left, right, group) = group_pair().await;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let expected = left.identity.public();
+        let server = tokio::spawn(async move {
+            {
+                let (socket, _) = listener.accept().await.unwrap();
+                let mut channel = SecureChannel::accept(socket, &left.identity).await.unwrap();
+                let store = left.serve_sync_store(channel.peer_identity());
+                let mut state = Service::default();
+                loop {
+                    let frame = channel.recv().await.unwrap();
+                    if frame.starts_with(b"MRF1") {
+                        // Earlier listeners dispatched this to the file decoder and closed.
+                        assert_eq!(frame.len(), 37);
+                        assert_eq!(scope(&frame), Some(group));
+                        state.retire(&store);
+                        break;
+                    }
+                    assert!(
+                        serve(&mut channel, &store, &mut state, &frame)
+                            .await
+                            .unwrap()
+                            .is_some()
+                    );
+                }
+            }
+            let (socket, _) = listener.accept().await.unwrap();
+            let channel = SecureChannel::accept(socket, &left.identity).await.unwrap();
+            left.serve_connection(channel).await;
+        });
+        let connect = || async {
+            let socket = tokio::net::TcpStream::connect(addr).await.unwrap();
+            SecureChannel::connect(socket, &right.identity, Some(&expected))
+                .await
+                .unwrap()
+        };
+        let mut channel = connect().await;
+        let store = right.pull_sync_store(channel.peer_identity());
+        let mut phase = RequestPhase::Probe;
+        for _ in 0..32 {
+            match request_profile(&mut channel, &store, group, false, &mut phase).await {
+                Ok(Turn::More(_)) => continue,
+                Err(SessionError::Transport(crate::transport::TransportError::Io(error))) => {
+                    assert_eq!(error.kind(), std::io::ErrorKind::UnexpectedEof);
+                    assert_eq!(phase, RequestPhase::Finish);
+                    break;
+                }
+                _ => panic!("a missing finish acknowledgement cannot complete a turn"),
+            }
+        }
+        assert_eq!(phase, RequestPhase::Finish);
+        drop(channel);
+        let mut channel = connect().await;
+        for _ in 0..32 {
+            match request(&mut channel, &store, group).await.unwrap() {
+                Turn::More(_) => continue,
+                Turn::Complete(_) => {
+                    drop(channel);
+                    server.await.unwrap();
+                    return;
+                }
+                _ => panic!("expected a supported exchange after upgrade"),
+            }
+        }
+        panic!("recovery must converge after responder upgrade");
+    }
+
+    #[tokio::test]
     async fn production_pull_finish_is_acknowledged_and_stream_remains_reusable() {
         let (_dirs, left, right, group) = group_pair().await;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

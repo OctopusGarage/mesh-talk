@@ -3957,6 +3957,17 @@ delegating to the attachment decoder. A 37-byte finish belongs to the
 range responder. Only a bound view with matching scope and valid status
 can return `MRA1`. EOF cannot replace that acknowledgement. Older responders
 that close on this prefix require an update on the receiving side.
+Preserve the unfinished operation until a subsequent exchange receives its
+own acknowledgement. Channel recovery records each unexpected finish EOF as
+a transport failure. The first one emits a warning. Later EOFs trigger at most
+one warning per minute per node, including all such EOFs since the last report,
+the reused subset, those with a prior failure for the same group, device and
+route generation, and those with dispatched reception work in that turn.
+Subsets can overlap. The last origin and turn describe only the triggering
+failure. The counters have no timer and unreported counts expire on shutdown.
+A whole-attempt timeout also covers local work. Pause that member for three
+seconds without adding negative route evidence. A changed route or generation
+can proceed immediately.
 
 The Node's `SyncExchange` owns one fresh replacement allowance per direct
 reconciliation, channel control fanout peer or channel recovery peer. The

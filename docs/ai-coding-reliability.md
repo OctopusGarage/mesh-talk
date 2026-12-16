@@ -934,7 +934,10 @@ Check cancellation and timeout before reusing the full budget. Exercise the
 caller too. The privacy runtime's `tcp_pressure_` tests require a real
 recipient handshake past queued ordinary work and bound a three-address
 dial under saturation. A different endpoint may bypass a route gate but
-cannot replenish the same exhausted socket pool. For independent
+cannot replenish the same exhausted socket pool. Include the outer deadline
+in wake pacing. The group recovery whole-attempt timeout regression stalls a
+real encrypted probe, checks socket retirement and an immediate duplicate
+wake, then restores eligibility through a network change. For independent
 mailbox scopes, keep verified results when another projection is stale and
 withhold quietness until the scan is complete. The group file test
 `mailbox_discovery_keeps_current_groups_when_another_projection_is_stale`

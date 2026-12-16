@@ -38,18 +38,71 @@ const CHANNEL_RECOVERY_GROUP_CONCURRENCY: usize = 2;
 
 // Targeted notifications and periodic repair share these bounded hints.
 // Heartbeats do not change the route, but relocation and reconnect do.
-pub(super) type RecoveryRetries = super::delivery_retry::RetrySchedule<
+type MemberRetries = super::delivery_retry::RetrySchedule<
     (ConversationId, [u8; 32], [u8; 32]),
     (crate::discovery::roster::SchedulingEndpoints, u64, u64),
 >;
 
+pub(super) struct RecoveryRetries {
+    members: MemberRetries,
+    finish: FinishDiagnostics,
+}
+
 pub(super) fn recovery_retries() -> RecoveryRetries {
-    RecoveryRetries::with_failure_bounds(CHANNEL_RECOVERY_INTERVAL, CHANNEL_RECOVERY_MAX_INTERVAL)
+    RecoveryRetries {
+        members: MemberRetries::with_failure_bounds(
+            CHANNEL_RECOVERY_INTERVAL,
+            CHANNEL_RECOVERY_MAX_INTERVAL,
+        ),
+        finish: FinishDiagnostics::default(),
+    }
+}
+
+#[derive(Default)]
+struct FinishDiagnostics {
+    next: Option<Instant>,
+    pending: FinishCounts,
+}
+
+#[derive(Default, Debug, PartialEq, Eq)]
+struct FinishCounts {
+    eof: u64,
+    reused: u64,
+    after_failure: u64,
+    with_reception: u64,
+}
+
+impl FinishDiagnostics {
+    fn observe(
+        &mut self,
+        now: Instant,
+        reused: bool,
+        after_failure: bool,
+        received: bool,
+    ) -> Option<FinishCounts> {
+        let counts = &mut self.pending;
+        counts.eof = counts.eof.saturating_add(1);
+        counts.reused = counts.reused.saturating_add(u64::from(reused));
+        counts.after_failure = counts
+            .after_failure
+            .saturating_add(u64::from(after_failure));
+        counts.with_reception = counts.with_reception.saturating_add(u64::from(received));
+        if self.next.is_some_and(|next| now < next) {
+            return None;
+        }
+        self.next = Some(now + Duration::from_secs(60));
+        Some(std::mem::take(counts))
+    }
 }
 
 /// Only transport failures contribute negative route evidence.
 enum RecoveryFailure {
     Transport,
+    FinishEof {
+        origin: super::session_pool::SyncOrigin,
+        turn: usize,
+        received: bool,
+    },
     LocalPressure,
     Deferred,
 }
@@ -5034,6 +5087,17 @@ impl Node {
                             first_turn = turn + 1;
                             continue 'connect;
                         }
+                        if phase == super::session::range_sync::RequestPhase::Finish
+                            && matches!(&error, super::session::SessionError::Transport(
+                                crate::transport::TransportError::Io(io)
+                            ) if io.kind() == std::io::ErrorKind::UnexpectedEof)
+                        {
+                            return Err(RecoveryFailure::FinishEof {
+                                origin,
+                                turn,
+                                received,
+                            });
+                        }
                         let failure = match &error {
                             super::session::SessionError::Transport(cause)
                                 if !super::session_pool::local_capacity_busy(cause) =>
@@ -5171,7 +5235,7 @@ impl Node {
                 .filter_map(|peer| {
                     let key = (channel, peer.public.ed25519_pub, peer.public.x25519_pub);
                     let route = (peer.scheduling_endpoints(), network, privacy);
-                    if !retries.ready(&key, &route, now) {
+                    if !retries.members.ready(&key, &route, now) {
                         // Keep repair eligible without spending a slot or renewing the deadline.
                         if pending.len() <= CHANNEL_RECOVERY_PEERS_PER_TICK {
                             pending.push(peer.public.clone());
@@ -5204,22 +5268,34 @@ impl Node {
                         node.pull_channel_peer(channel, &peer),
                     )
                     .await;
-                    if matches!(result, Ok(Err(RecoveryFailure::Transport))) {
-                        node.channel_recovery_retries.lock().unwrap().finished(
-                            key,
-                            route,
-                            false,
-                            Instant::now(),
-                        );
-                    } else if matches!(result, Ok(Err(RecoveryFailure::LocalPressure))) {
-                        node.channel_recovery_retries.lock().unwrap().pause_ready(
-                            key,
-                            route,
-                            CHANNEL_RECOVERY_INTERVAL,
-                            Instant::now(),
-                        );
-                    } else if matches!(result, Ok(Ok(_))) {
-                        node.channel_recovery_retries.lock().unwrap().forget(&key);
+                    let now = Instant::now();
+                    match &result {
+                        Ok(Err(RecoveryFailure::FinishEof { origin, turn, received })) => {
+                            // Use the same route-qualified evidence as the retry owner.
+                            // Never hold the scheduler lock across the synchronous log sink.
+                            let summary = {
+                                let mut retries = node.channel_recovery_retries.lock().unwrap();
+                                let prior = retries.members.previously_failed(&key, &route);
+                                retries.members.finished(key, route, false, now);
+                                retries.finish.observe(now, *origin == super::session_pool::SyncOrigin::Reused, prior, *received)
+                            };
+                            if let Some(counts) = summary {
+                                log::warn!("channel recovery exchange deferred: phase=Finish last_origin={origin:?} last_turn={turn} finish_eof_since_report={} reused={} after_route_failure={} with_reception={}",
+                                    counts.eof, counts.reused, counts.after_failure, counts.with_reception);
+                            }
+                        }
+                        Ok(Err(RecoveryFailure::Transport)) => {
+                            node.channel_recovery_retries.lock().unwrap().members.finished(key, route, false, now);
+                        }
+                        // The outer deadline includes local work. Pace duplicate
+                        // wakes without assigning a new failure to the peer.
+                        Err(_) | Ok(Err(RecoveryFailure::LocalPressure)) => {
+                            node.channel_recovery_retries.lock().unwrap().members.pause_ready(
+                                key, route, CHANNEL_RECOVERY_INTERVAL, now,
+                            );
+                        }
+                        Ok(Ok(_)) => node.channel_recovery_retries.lock().unwrap().members.forget(&key),
+                        Ok(Err(RecoveryFailure::Deferred)) => {}
                     }
                     if result.is_err() {
                         node.observe_mailbox_work(
@@ -9543,6 +9619,61 @@ mod fanout_tests {
 
     #[tokio::test]
     async fn group_recovery_local_pressure_defers_repeat_wakes_without_losing_route_change() {
+        group_recovery_deferral(false).await;
+    }
+
+    #[test]
+    fn group_recovery_finish_diagnostics_keep_counts_across_bursts_without_sliding() {
+        let mut retries = recovery_retries();
+        let now = Instant::now();
+        let key = (ConversationId::new([1; 32]), [2; 32], [3; 32]);
+        let route = ((vec![], None), 1, 2);
+        assert!(!retries.members.previously_failed(&key, &route));
+        retries.members.finished(key, route.clone(), false, now);
+        assert!(retries.members.previously_failed(&key, &route));
+        assert!(
+            !retries
+                .members
+                .previously_failed(&key, &((vec![], None), 2, 2))
+        );
+        assert_eq!(
+            retries
+                .finish
+                .observe(now, false, false, false)
+                .unwrap()
+                .eof,
+            1
+        );
+        for sec in 1..60 {
+            assert!(
+                retries
+                    .finish
+                    .observe(now + Duration::from_secs(sec), sec == 1, true, sec == 2)
+                    .is_none()
+            );
+        }
+        assert_eq!(
+            retries
+                .finish
+                .observe(now + Duration::from_secs(60), false, false, false),
+            Some(FinishCounts {
+                eof: 60,
+                reused: 1,
+                after_failure: 59,
+                with_reception: 1
+            })
+        );
+        assert_eq!(retries.finish.pending, FinishCounts::default());
+        retries.members.forget(&key);
+        assert!(!retries.members.previously_failed(&key, &route));
+    }
+
+    #[tokio::test]
+    async fn group_recovery_whole_attempt_timeout_defers_repeat_wakes_until_route_change() {
+        group_recovery_deferral(true).await;
+    }
+
+    async fn group_recovery_deferral(stall_probe: bool) {
         let dir = tempfile::tempdir().unwrap();
         let remote_dir = tempfile::tempdir().unwrap();
         let node = control_retry_node(dir.path());
@@ -9561,18 +9692,41 @@ mod fanout_tests {
             Ipv4Addr::LOCALHOST.into(),
             &node.user_id(),
         );
-        let mut held = Vec::new();
-        while let Some(permits) = node.sessions.try_outbound() {
-            held.push(permits);
+        if stall_probe {
+            // Start the real encrypted exchange before moving the runtime clock.
+            // Keep the responder alive until the requester retires the socket.
+            let stalled = async {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut channel = remote.privacy_accept(stream).await.unwrap();
+                channel.recv().await.unwrap();
+                tokio::time::pause();
+                tokio::time::advance(CHANNEL_RECOVERY_PEER_TIMEOUT + Duration::from_secs(1)).await;
+                tokio::time::resume();
+                assert!(channel.recv().await.is_err());
+            };
+            let (retry, ()) = tokio::time::timeout(Duration::from_secs(30), async {
+                tokio::join!(
+                    node.pull_channel_from_members(group, 0, false, None),
+                    stalled
+                )
+            })
+            .await
+            .expect("a timed-out peer must release its connection");
+            assert!(matches!(retry, Some(ChannelRetry::Members(_))));
+        } else {
+            let mut held = Vec::new();
+            while let Some(permits) = node.sessions.try_outbound() {
+                held.push(permits);
+            }
+            assert!(matches!(
+                node.pull_channel_from_members(group, 0, false, None).await,
+                Some(ChannelRetry::Members(_))
+            ));
+            drop(held);
         }
-        assert!(matches!(
-            node.pull_channel_from_members(group, 0, false, None).await,
-            Some(ChannelRetry::Members(_))
-        ));
-        drop(held);
         tokio::select! {
             biased;
-            accepted = listener.accept() => panic!("duplicate dial after local contention: {accepted:?}"),
+            accepted = listener.accept() => panic!("duplicate dial after deferral: {accepted:?}"),
             result = node.pull_channel_from_members(group, 1, true, None) => assert!(matches!(result, Some(ChannelRetry::Members(_)))),
         }
         node.network_changes

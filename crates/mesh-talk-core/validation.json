@@ -400,6 +400,8 @@
             "group_recovery_reused_close_",
             "group_recovery_local_pressure_defers_repeat_wakes_without_losing_route_change",
             "group_recovery_closed_exchange_paces_repeat_wakes_and_allows_reconnect",
+            "group_recovery_whole_attempt_timeout_defers_repeat_wakes_until_route_change",
+            "group_recovery_finish_diagnostics_keep_counts_across_bursts_without_sliding",
             "early_retry_only_contacts_the_failed_member_of_a_mixed_group",
             "replica_event_upgrades_before_transfer_and_legacy_peer_closes_safely"
           ]
@@ -2001,6 +2003,7 @@
             "node::session::range_sync::tests::",
             "sql_range_matches_canonical_tree_and_rolls_back_failed_pages",
             "production_pull_finish_is_acknowledged_and_stream_remains_reusable",
+            "production_pull_finish_requires_ack_and_recovers_after_responder_upgrade",
             "node::session::raw_file::tests::frame_offer_round_trips",
             "range_production_group_turns_converge_both_directions_and_refresh_pooled_view",
             "adding_a_channel_member_lets_them_receive_new_messages",

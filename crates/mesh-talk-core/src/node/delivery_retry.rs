@@ -56,6 +56,13 @@ impl<K: Eq + Hash + Clone, R: Eq + Clone> RetrySchedule<K, R> {
             .get(key)
             .is_none_or(|e| e.routes != *routes || now >= e.next)
     }
+    /// Advisory only. A route change or eviction starts a new observation.
+    pub(super) fn previously_failed(&self, key: &K, routes: &R) -> bool {
+        self.entries
+            .get(key)
+            .is_some_and(|entry| entry.routes == *routes && entry.failures > 0)
+    }
+
     /// Remaining lifetime of a route-qualified hint; reading never renews it.
     pub(super) fn remaining(&self, key: &K, routes: &R, now: Instant) -> Option<Duration> {
         self.entries
