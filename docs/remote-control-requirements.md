@@ -235,8 +235,14 @@ browsers and substitutes capture and the native input sink. With the Rust
 host it exercises real office signaling, credentials, video, input and
 downgrade. Same-machine runs check direct media without ICE servers, forced
 TURN and blocked TURN. The Docker variant puts the browsers on separate
-internal networks with a third transit network shared by the relays. Confirm
-the selected candidate pair on the initial view and after each reconnect.
+internal networks with a third transit network shared by the relays. Leave
+the browser's default ICE policy in place there. First request control with
+no ICE servers. The sites must fail to connect. Repeat with UDP TURN and
+with TCP TURN listeners that reject UDP client traffic. Confirm both relay
+addresses and the local TURN transport on the initial view and after each
+reconnect. The TCP case still uses UDP between relays. Neither a missing
+route nor denied relay transit may deliver a frame or begin native input.
+These isolated networks do not measure public WAN latency or NAT behavior.
 In the direct case, loop one two-tone source frame. Check both halves of the
 received picture, advancing decode counts and active input over at least
 four seconds before dragging. This exercises repeated fresh frames with

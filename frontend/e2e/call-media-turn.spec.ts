@@ -18,10 +18,21 @@ const docker = (...args: string[]) =>
 const linked = process.env.MESH_TEST_LINKED_VIEW === "1";
 const loopback = linked && process.env.MESH_TEST_TURN_LOOPBACK === "1";
 const sdkBinary = process.env.MESH_TALK_TURN_SDK_HOST;
-for (const path of [...(loopback ? ["direct"] : []), "reachable", "blocked"]) {
+// With separate client networks, keep the browser's default ICE policy.
+// Prove that the same topology cannot connect without relay credentials.
+const paths =
+  linked && !loopback
+    ? ["isolated", "reachable", "tcp", "blocked"]
+    : [...(loopback ? ["direct"] : []), "reachable", "blocked"];
+for (const path of paths) {
   const direct = path === "direct";
-  const blocked = path === "blocked";
-  test(`${loopback ? "Loopback " : ""}${sdkBinary ? "SDK-signaled" : "fixture-signaled"} ${linked ? "linked view" : "call"} ${direct ? "direct without ICE servers" : `dual TURN sites with ${path} relay peers`}`, async ({
+  const noRelay = direct || path === "isolated";
+  const blocked = path === "blocked" || path === "isolated";
+  const transport = path === "tcp" ? "tcp" : "udp";
+  const scenario = noRelay
+    ? `${path} without ICE servers`
+    : `dual TURN sites with ${path} relay peers`;
+  test(`${loopback ? "Loopback " : ""}${sdkBinary ? "SDK-signaled" : "fixture-signaled"} ${linked ? "linked view" : "call"} ${scenario}`, async ({
     baseURL,
   }, testInfo) => {
     test.setTimeout(240_000);
@@ -104,7 +115,7 @@ for (const path of [...(loopback ? ["direct"] : []), "reachable", "blocked"]) {
           client,
           credential: randomUUID(),
           listener,
-          url: `turn:${listener}:3478?transport=udp`,
+          url: `turn:${listener}:3478?transport=${transport}`,
           peer: address(relay, networks[0]),
         });
       }
@@ -120,6 +131,7 @@ for (const path of [...(loopback ? ["direct"] : []), "reachable", "blocked"]) {
           "--no-cli",
           "--no-tls",
           ...(loopback ? [] : ["--no-dtls"]),
+          ...(transport === "tcp" ? ["--no-udp"] : []),
           "--no-multicast-peers",
           "--fingerprint",
           "--realm=media.test",
@@ -152,7 +164,7 @@ for (const path of [...(loopback ? ["direct"] : []), "reachable", "blocked"]) {
             relay.once("error", reject);
             relay.once("spawn", resolve);
           });
-        } else if (!direct)
+        } else if (!noRelay)
           docker("exec", "-d", site.relay, "turnserver", ...args);
         // Chromium loops this single YUV420 frame. Require the same dark
         // and light halves to survive several control heartbeats.
@@ -204,7 +216,7 @@ for (const path of [...(loopback ? ["direct"] : []), "reachable", "blocked"]) {
         if (host) {
           const sdk = host;
           await page.exposeFunction("__getCallIceServers", async () => {
-            if (direct) return [];
+            if (noRelay) return [];
             const servers = await sdk.ice(index);
             expect(servers).toHaveLength(1);
             const [expiry, device] = servers[0].username!.split(":");
@@ -235,7 +247,7 @@ for (const path of [...(loopback ? ["direct"] : []), "reachable", "blocked"]) {
                     line.includes(" typ relay"),
                 )
                 .map((line) => line.split(" ")[4]);
-              if (direct) expect(relayAddresses).toHaveLength(0);
+              if (noRelay) expect(relayAddresses).toHaveLength(0);
               else expect(relayAddresses).toContain(sites[index].peer);
               negotiated.add(kind);
             }
@@ -256,7 +268,7 @@ for (const path of [...(loopback ? ["direct"] : []), "reachable", "blocked"]) {
           false,
           false,
           undefined,
-          host || direct
+          host || noRelay
             ? []
             : [
                 {
@@ -282,8 +294,13 @@ for (const path of [...(loopback ? ["direct"] : []), "reachable", "blocked"]) {
         for (const index of [1, 0]) {
           expect(
             await pages[index].evaluate(
-              ({ peer, host }) => window.__callMediaHarness.linked(peer, host),
-              { peer: sites[1 - index].id, host: index === 1 },
+              ({ peer, host, control }) =>
+                window.__callMediaHarness.linked(peer, host, control),
+              {
+                peer: sites[1 - index].id,
+                host: index === 1,
+                control: blocked && index === 0,
+              },
             ),
           ).toBe(true);
         }
@@ -300,7 +317,7 @@ for (const path of [...(loopback ? ["direct"] : []), "reachable", "blocked"]) {
             { timeout: 30000 },
           )
           .toBe(true);
-        if (host) expect(issued.size).toBe(direct ? 0 : 2);
+        if (host) expect(issued.size).toBe(noRelay ? 0 : 2);
         const phase = () =>
           pages[0].evaluate(() => window.__callMediaHarness.phase());
         const sample = () =>
@@ -314,6 +331,9 @@ for (const path of [...(loopback ? ["direct"] : []), "reachable", "blocked"]) {
               window.__callMediaHarness.everConnected(),
             ),
           ).toBe(false);
+          expect(
+            await pages[1].evaluate(() => window.__callMediaHarness.inputLog()),
+          ).toEqual([]);
           expect(await sample()).toMatchObject({
             videoReceived: 0,
             videoFrames: 0,
@@ -324,6 +344,7 @@ for (const path of [...(loopback ? ["direct"] : []), "reachable", "blocked"]) {
           const route = direct
             ? { localType: "host", remoteType: "host" }
             : {
+                relayProtocol: transport,
                 localType: "relay",
                 remoteType: "relay",
                 localAddress: sites[0].peer,

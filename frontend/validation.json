@@ -4,7 +4,7 @@
     {
       "id": "frontend-linked-view",
       "escalation": [
-        "Run MESH_TEST_LINKED_VIEW=1 MESH_TALK_TURN_MEDIA=1 npx playwright test e2e/call-media-turn.spec.ts --workers=1 in frontend with Docker and MESH_TALK_TURN_SDK_HOST set to the core libtest executable. Check relay-only video, simulated input, interruption during a drag, fresh control after recovery, downgrade across another request, blocked transit and host revocation. Set MESH_TEST_TURN_LOOPBACK=1 with local coturn for an additional direct media case without ICE servers and forced TURN on the same machine. Check that identical live frames keep control active and that pausing playback ends input. Verify the picker separately on native desktops."
+        "Run MESH_TEST_LINKED_VIEW=1 MESH_TALK_TURN_MEDIA=1 npx playwright test e2e/call-media-turn.spec.ts --workers=1 in frontend with Docker and MESH_TALK_TURN_SDK_HOST set to the core libtest executable. Check that isolated clients fail without ICE servers, use both relay addresses with UDP and TCP listeners under default ICE policy, and fail without video or input on blocked transit. Check simulated input, interruption during a drag, fresh control after recovery, downgrade across another request and host revocation. Set MESH_TEST_TURN_LOOPBACK=1 with local coturn for an additional direct media case without ICE servers and forced TURN on the same machine. Check that identical live frames keep control active and that pausing playback ends input. Verify the picker separately on native desktops."
       ],
       "paths": [
         "frontend/e2e/call-media-turn.spec.ts",
