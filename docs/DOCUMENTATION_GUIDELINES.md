@@ -197,7 +197,7 @@ summary used by the generated SoftwareApplication metadata and root AI index.
 The shared [language owner](../site/i18n.js) provides English, Simplified Chinese,
 Traditional Chinese, Japanese, Spanish, Cantonese, Portuguese and Korean
 via complete local JSON
-resources in `site/locales/`. English HTML remains the no-JavaScript fallback.
+resources in `site/locales/`. The root ships English HTML. Localized landing paths ship translated HTML even without JavaScript.
 Use English source strings as keys, preserve template placeholders, and bind
 runtime messages through the same owner rather than reconstructing translated
 DOM. Locale values are text, never executable markup. Explicit URL `lang` wins

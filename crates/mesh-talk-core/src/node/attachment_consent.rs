@@ -323,6 +323,7 @@ impl Node {
             {
                 selected = Some((
                     if super::media_store::automatic_inline_image(&manifest)
+                        || super::media_store::inline_voice(&manifest)
                         || account == self.account_id()
                     {
                         ReceiveClass::Automatic

@@ -1,6 +1,10 @@
 # Use post offices for offline delivery
 
-A peer-operated post office can temporarily hold encrypted events while a recipient is offline.
+## How does encrypted store-and-forward messaging work?
+
+A sender can leave an encrypted message with an eligible peer-operated post office and disconnect. The recipient can collect it later if they reach that office before the copy expires or is evicted. Check [delivery status](delivery.md) separately. A relay receipt only confirms custody.
+
+If a group member already received the message, [shared group history](channels.md) may also let another member catch up without operating a relay.
 
 ## Run a relay without the desktop app
 

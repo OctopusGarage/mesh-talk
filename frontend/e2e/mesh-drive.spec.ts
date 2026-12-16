@@ -96,6 +96,7 @@ test("Drive isolates library listings and resumes a local object from its receip
   const shortcuts = [
     page.getByTestId("open-message-favorites"),
     drive,
+    page.getByRole("button", { name: "Moments", exact: true }),
     page.getByRole("button", { name: "Nearby posts", exact: true }),
   ];
   let previousRight = 0;
@@ -117,12 +118,15 @@ test("Drive isolates library listings and resumes a local object from its receip
   ).toBeVisible();
   await page.setViewportSize({ width: 420, height: 640 });
   const search = dialog.getByRole("button", { name: "Search", exact: true });
-  const searchBox = (await search.boundingBox())!;
-  const dialogBox = (await dialog.boundingBox())!;
-  expect(searchBox.x + searchBox.width).toBeLessThanOrEqual(
-    dialogBox.x + dialogBox.width,
-  );
   await search.click({ trial: true });
+  // Measure both edges in the same layout after the compact controls settle.
+  const overflow = await search.evaluate((button) => {
+    const frame = button.closest('[role="dialog"]')!;
+    return (
+      button.getBoundingClientRect().right - frame.getBoundingClientRect().right
+    );
+  });
+  expect(overflow).toBeLessThanOrEqual(0);
   const stores = dialog.getByText("Storage nodes", { exact: true });
   await stores.click();
   await expect(

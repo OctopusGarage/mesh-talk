@@ -114,7 +114,7 @@ it.each([
   expect(host.textContent).not.toContain("files.qrOpenLink");
 });
 it("opens validated links and surfaces an opener failure", async () => {
-  fixture.openUrl.mockRejectedValue(new Error("denied"));
+  fixture.openUrl.mockRejectedValueOnce(new Error("denied"));
   await render();
   await result("https://example.com");
   await act(async () =>
@@ -126,6 +126,12 @@ it("opens validated links and surfaces an opener failure", async () => {
   expect(host.querySelector("[role=alert]")?.textContent).toBe(
     "files.qrOpenFailed",
   );
+  await act(async () =>
+    [...host.querySelectorAll("button")]
+      .find((b) => b.textContent === "files.qrOpenLink")!
+      .click(),
+  );
+  expect(host.querySelector("[role=alert]")).toBeNull();
 });
 it("reports no QR and worker failure without keeping a worker alive", async () => {
   await render();
@@ -239,3 +245,95 @@ it("does not open links or publish late opener errors for a retired owner", asyn
   await act(async () => reject(new Error("late")));
   expect(host.querySelector("[role=alert]")).toBeNull();
 });
+
+it("respects a preview veto when navigating to a scanned account", async () => {
+  const onOpenChat = vi.fn(() => false);
+  await act(async () =>
+    root.render(
+      createElement(ImageQrResult, {
+        url: "blob:fixture",
+        onClose: vi.fn(),
+        onOpenChat,
+      }),
+    ),
+  );
+  await result(fixture.myAccountId);
+  await act(async () =>
+    [...host.querySelectorAll("button")]
+      .find((b) => b.textContent === "files.qrOpenChat")!
+      .click(),
+  );
+  expect(onOpenChat).toHaveBeenCalledOnce();
+  expect(fixture.open).not.toHaveBeenCalled();
+});
+it("retries a missing code and recovers from a denied clipboard write", async () => {
+  const clipboard = await import("@/lib/sensitiveClipboard");
+  const copy = vi
+    .spyOn(clipboard, "copySensitiveText")
+    .mockRejectedValueOnce(new Error("denied"))
+    .mockResolvedValueOnce(false)
+    .mockResolvedValueOnce(true);
+  const click = async (label: string) =>
+    act(async () =>
+      [...host.querySelectorAll("button")]
+        .find((b) => b.textContent === label)!
+        .click(),
+    );
+  await render();
+  const first = ScanWorker.latest;
+  await result(null);
+  await click("common.retry");
+  expect(first.terminate).toHaveBeenCalled();
+  expect(ScanWorker.latest).not.toBe(first);
+  await result("raw contents");
+  await click("common.copy");
+  expect(host.textContent).toContain("common.copyFailed");
+  await click("common.copy");
+  expect(host.textContent).not.toContain("common.copied");
+  await click("common.copy");
+  expect(host.textContent).toContain("common.copied");
+  expect(copy).toHaveBeenCalledWith(
+    "raw contents",
+    "settings.confirmCopyPrompt",
+  );
+  fixture.current = false;
+  await click("common.copied");
+  expect(copy).toHaveBeenCalledTimes(3);
+});
+it("immediately reports an unavailable original", async () => {
+  await act(async () =>
+    root.render(
+      createElement(ImageQrResult, {
+        url: null,
+        unavailable: true,
+        onClose: vi.fn(),
+        onOpenChat: vi.fn(),
+      }),
+    ),
+  );
+  expect(host.textContent).toContain("files.qrUnreadable");
+});
+it.each(["success", "failure"])(
+  "ignores late clipboard %s after leaving the account",
+  async (outcome) => {
+    const clipboard = await import("@/lib/sensitiveClipboard");
+    let settle!: () => void;
+    vi.spyOn(clipboard, "copySensitiveText").mockReturnValueOnce(
+      new Promise((resolve, reject) => {
+        settle = () =>
+          outcome === "success" ? resolve(true) : reject(new Error("retired"));
+      }),
+    );
+    await render();
+    await result("notes");
+    await act(async () =>
+      [...host.querySelectorAll("button")]
+        .find((b) => b.textContent === "common.copy")!
+        .click(),
+    );
+    fixture.current = false;
+    await act(async () => settle());
+    expect(host.textContent).not.toContain("common.copied");
+    expect(host.textContent).not.toContain("common.copyFailed");
+  },
+);

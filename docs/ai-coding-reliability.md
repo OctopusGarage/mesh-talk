@@ -1533,6 +1533,12 @@ the label to one line when wrapping would move those controls. Keep the full
 accessible name and expose truncated text on hover. The
 [sidebar layout test](../frontend/e2e/sidebar-row-layout.spec.ts) checks the
 minimum width with both normal and widened text to cover font differences.
+After a viewport change, check actionability and measure both edges in one
+browser evaluation so the comparison cannot mix frames during reflow. See the
+[Drive dialog regression](../frontend/e2e/mesh-drive.spec.ts). When changing the
+shortcut row, verify Tab order and focus restoration in
+[message favorites](../frontend/e2e/message-favorites.spec.ts) and all supported
+languages at minimum width in the [shell audit](../frontend/e2e/ui-audit-shell.spec.ts).
 
 <a id="stable-dialog-frames"></a>
 **Stable dialog frames.** Choose a shared `DialogContent` frame for asynchronous
@@ -2706,6 +2712,13 @@ startup from ordinary ambient startup. This does not prove the cause of a past
 send timeout or qualify production behavior under network pressure.
 
 ### Test selection and browser observations
+
+When startup reads a new Tauri managed state, register it in mock hosts that
+start or restart the runtime through IPC. A successful command response can
+precede a background startup failure. Exercise a subsequent authenticated
+operation, as in the [backup status regression](../src-tauri/src/google_drive/command_tests.rs),
+and keep [restart coverage](../scripts/diagnostics/capability-contracts.test.mjs)
+selected for changes to startup and trust installation.
 
 For preloaded views, distinguish speculative failure from a failed user action.
 A single aborted request may already have recovered before the click. In the

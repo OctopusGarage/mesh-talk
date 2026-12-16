@@ -12,6 +12,32 @@ pub struct AccountProfileView {
     display_name: String,
     bio: String,
     created_at_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    status: Option<StatusView>,
+}
+
+#[derive(Serialize)]
+struct StatusView {
+    #[serde(flatten)]
+    text: mesh_talk_core::node::StatusText,
+    expires_at_ms: u64,
+}
+
+#[tauri::command]
+pub async fn set_personal_status(
+    app: tauri::State<'_, AppState>,
+    state: tauri::State<'_, NodeState>,
+    owner: String,
+    status: Option<mesh_talk_core::node::StatusText>,
+) -> Result<(), CommandError> {
+    RuntimeAdmission::capture(&app, &state, &owner)?
+        .blocking(move |runtime, _| {
+            runtime
+                .handle()
+                .set_personal_status(runtime.display_name(), status)?;
+            Ok(())
+        })
+        .await
 }
 
 #[tauri::command]
@@ -30,6 +56,12 @@ pub async fn get_account_profile(
             let node = runtime.handle();
             if let Some(profile) = node.account_profile(&account_id)? {
                 return Ok(Some(AccountProfileView {
+                    status: node
+                        .personal_status(&account_id)?
+                        .map(|(text, expires_at_ms)| StatusView {
+                            text,
+                            expires_at_ms,
+                        }),
                     account_id: profile.account_id(),
                     display_name: profile.display_name,
                     bio: profile.bio,
@@ -93,6 +125,7 @@ fn legacy_profile_view(card: mesh_talk_core::node::TrustCard) -> AccountProfileV
         display_name: card.display_name,
         bio: card.bio,
         created_at_ms: None,
+        status: None,
     }
 }
 #[cfg(test)]

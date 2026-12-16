@@ -1,6 +1,6 @@
 # Send and receive files
 
-Attach a file in a conversation and control whether incoming transfers require approval.
+Use P2P file transfer in a direct chat or a group. To test a handoff on a LAN, send a small document, ask the recipient to open it and reply in the conversation. A file card can arrive before the bytes do.
 
 ## Send a file
 
@@ -169,16 +169,21 @@ check that the destination is writable, then use the file's retry action.
 
 ## Copy text from an image
 
-In the macOS desktop app, click an ordinary image in the conversation to enlarge
-it, then choose **Extract text** from the top-left button or the image menu.
-Recognition uses the Mac's system Vision framework. Select the words you need in
-the result panel and copy them, or choose **Copy all text**. Clipboard privacy
-settings still apply. If recognition fails, choose **Retry**; a blank image shows
-**No text found**. Closing the panel or preview releases its result.
+On macOS, open an ordinary chat image and drag across the words you want.
+Press **Command-C** or right-click the selection to copy. **Highlight recognized text** in
+the toolbar highlights recognized areas. Right-click the image and choose
+**Copy all text** to copy every recognized line. Press **Escape** to clear a
+selection. When zoomed in, drag outside text or hold **Space** to pan.
 
-Recognition requires macOS 10.15 or later and varies by image quality and supported
-language. Large images are reduced before recognition. This action extracts text;
-it does not reproduce the original document layout.
+Apple Vision analyzes the open image locally. Use **Review text** (⌘⇧E) to
+correct recognition errors or select with Shift and the arrow keys, then press
+**⌘C**. **Copy reviewed text** includes corrections. **Copy all text** keeps the
+original transcript. Corrections stay in memory until you close the image.
+Selecting directly on the image still copies the recognized words. Press **Escape** to
+return to the image. **More actions** or **Shift+F10** opens the image menu.
+If recognition fails or finds no text, choose **Retry**. Large images are reduced for recognition. Accuracy and reading
+order vary with image quality, language and layout. Clipboard privacy settings
+apply. Closing the preview discards the result. Protected images are excluded.
 
 ## Image actions
 
@@ -268,6 +273,6 @@ video as a file. Protected image messages only offer photo capture.
 
 ## Send a voice message
 
-Select the microphone beside **Send** to open **Voice message**. Select **Record** to request the microphone and begin a recording of up to 30 seconds. Stop to listen, record again if needed, or choose **Send voice message** to send it as an ordinary encrypted attachment. Cancelling discards the recording.
+Select the microphone beside **Send** to start recording in the composer. Your text draft stays in place. Choose **Stop recording**. Listen or record again if needed, then select **Send**. Recording stops at 60 seconds without sending. After recording again, listen to either take and choose which to keep. Escape stops playback without choosing. If a replacement recording fails, the previous take remains available. Use **Discard** to remove a reviewed take. Switching chats stops recording and keeps the take for review without sending it. Completed takes stay in their original chats for up to four conversations while the chat session remains open. They are not saved across restarts or sign-out.
 
-Receive and save the voice file the same way as any other attachment. Use **Reveal** to open its folder and play the file with a player that supports its format, including while offline.
+Voice messages arrive automatically and stay silent until you select the bubble. Its width and seconds indicate the length. Select it again to pause or resume. Starting another message stops the first. During playback of messages at least 10 seconds long, select the speed to cycle between 1×, 1.5× and 2×. A dot indicates incoming audio not yet played in this session. The indicator can reset after restarting or clearing recent playback history. The conversation list shows a voice label. Older voice attachments may still require file approval, as do ordinary audio files under your file settings.

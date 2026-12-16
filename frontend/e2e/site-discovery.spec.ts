@@ -128,3 +128,57 @@ test("published HTML exposes working AI discovery without JavaScript", async ({
     `https://octopusgarage.github.io/mesh-talk/help/v/${version.version}/about-mesh-talk.html`,
   );
 });
+
+test("language links open translated HTML without scripts", async ({
+  page,
+}) => {
+  await page.goto(hosted.url);
+  await page.locator('a[hreflang="zh-Hans"]').click();
+  await expect(page).toHaveURL(/\/zh-hans\/$/);
+  await expect(page).toHaveTitle(/局域网聊天/);
+  await expect(page.locator(".hero__sub")).toContainText("无需互联网");
+  await expect(page.locator(".hero h1")).toContainText("局域网");
+  await expect(page.locator("html")).toHaveAttribute("lang", "zh-Hans");
+  await page.locator('a[hreflang="ja"]').click();
+  await expect(page).toHaveURL(/\/ja\/$/);
+  await expect(page.locator(".hero__sub")).toContainText("インターネット");
+});
+
+test("English blog works from translated landing pages without JavaScript", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.goto(new URL("es/", hosted.url).href);
+  await page.locator('footer a[href="../blog/"]').click();
+  await expect(page).toHaveURL(/\/blog\/$/);
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  const total = await page.locator(".story").count();
+  expect(total).toBeGreaterThan(0);
+  await expect(page.locator(".lead")).toHaveCount(1);
+  await page.getByRole("link", { name: "Archive", exact: true }).click();
+  await expect(page.locator(".archive-entry")).toHaveCount(total);
+  await page.getByRole("link", { name: "Overview", exact: true }).click();
+  await expect(page.locator("nav [aria-current]")).toHaveText("Overview");
+  await page.locator('.story[href="../one-person/"]').click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    "One person, two computers and a conversation that follows them",
+  );
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(320);
+  await page.locator(".contents summary").click();
+  await page.locator(".contents a").first().click();
+  await expect(page).toHaveURL(/#first-decide-whose-computer-this-is$/);
+  await expect(page.getByRole("table")).toContainText(
+    "The same public nickname and photo",
+  );
+  await expect(page.locator(".paths figcaption")).toContainText(
+    "Three exchanges involving the same account",
+  );
+  const next = page.locator("aside a");
+  const nextURL = new URL((await next.getAttribute("href"))!, page.url());
+  await next.click();
+  await expect(page).toHaveURL(nextURL.href);
+  await page.getByRole("link", { name: "All articles" }).click();
+  await expect(page).toHaveURL(/\/blog\/$/);
+});

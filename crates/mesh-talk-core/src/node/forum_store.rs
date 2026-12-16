@@ -18,6 +18,7 @@ use std::sync::{
 mod author;
 pub(super) mod favorites;
 mod media;
+pub(in crate::node) mod moments;
 mod reader;
 mod replica;
 pub use replica::NearbyConflict;

@@ -1,3 +1,4 @@
+import { voiceMessage } from "@/lib/voiceMessage";
 import { useAuth } from "@/store/auth";
 import {
   concealmentKey,
@@ -70,6 +71,7 @@ export function FilesTray({
       incoming.filter(
         (f) =>
           (!f.media || !f.mime.startsWith("image/")) &&
+          !voiceMessage(f) &&
           !concealed(concealmentKey(localUser, f.conversationKey, f.messageId)),
       ),
     [incoming, localUser, concealed],

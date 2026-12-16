@@ -294,7 +294,7 @@ const PEER_TTL: Duration = Duration::from_secs(30);
 /// timeout on a silent network. Busy traffic never triggers a full roster scan
 /// for every individual datagram.
 ///
-/// Announce/response (LocalSend's mechanism): on FIRST sight of a peer
+/// On first sight of a peer
 /// ([`UpdateOutcome::New`]) we unicast our own announce straight back to the
 /// datagram's source IP at the discovery port (`discovery_port`, NOT the peer's
 /// TCP port). This makes discovery converge in <1s and survive one-directional
@@ -514,9 +514,8 @@ async fn run_listen_with_routed(
     }
 }
 
-/// A staggered startup burst of announces (offsets from start), the way LocalSend
-/// fires several quick multicast announces at launch to beat UDP packet loss and
-/// converge first-contact fast. Each is idempotent — peers self-filter dupes by
+/// Stagger announcements at startup to tolerate packet loss and speed up
+/// first contact. Each is idempotent — peers self-filter dupes by
 /// `user_id` — so an extra few packets are harmless. Sent before the steady loop.
 const BROADCAST_STARTUP_BURST_MS: [u64; 3] = [100, 500, 2000];
 
@@ -616,8 +615,7 @@ const SCAN_QUIET_INTERVAL: Duration = Duration::from_secs(300);
 const KNOWN_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(5);
 const KNOWN_READY_BATCH: usize = 64;
 
-/// Unicast-UDP /24 scan fallback (the analog of LocalSend's HTTP /24 scan, adapted
-/// to our fixed UDP discovery port). For each local non-loopback IPv4 interface,
+/// Unicast UDP fallback. For each local non-loopback IPv4 interface,
 /// derive its /24 and send our `announce` to `x.y.z.1..=254` at `discovery_port`,
 /// deduplicating shared subnets and skipping all of our addresses. The receiver's
 /// normal listen loop records us directly (and, on first sight, replies), so two

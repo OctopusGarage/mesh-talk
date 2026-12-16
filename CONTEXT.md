@@ -185,7 +185,7 @@ _Avoid_: synchronization complete, all messages received.
 **Message Yourself**:
 The current account's personal conversation. Its existence does not require a
 second device to be discoverable.
-UI label: **Message Yourself** (Simplified Chinese: **给自己发消息**).
+UI label: **Message Yourself**.
 _Avoid_: second account, temporary local scratch chat.
 
 **Forwarded message**:
@@ -200,8 +200,8 @@ See [Message forwarding](docs/message-forwarding.md).
 An account-owned saved item containing one or more ordered message snapshots and
 optional personal title, description and per-message notes. It is independent of
 ordinary chat retention; explicit message expiry still applies to saved content.
-Collection UI label: **Favorites** (Simplified Chinese: **收藏夹**). An item without
-a title is an **Untitled favorite** (**未命名收藏**). Do not use “Saved Messages”
+Collection UI label: **Favorites**. An item without
+a title is an **Untitled favorite**. Do not use “Saved Messages”
 as either feature's UI label.
 _Avoid_: Message Yourself, self-chat, pinned contact or pinned conversation.
 See [Favorites](docs/favorites.md).
@@ -255,6 +255,10 @@ _Avoid_: device, peer as a hardware synonym.
 Learning identity and route candidates from supported observations. Discovery
 alone establishes neither conversation permission nor successful transport.
 _Avoid_: authorization, delivery, presence as an interchangeable operation.
+
+**Personal status**:
+A short account-authored description visible to the public profile audience for
+24 hours after setting or renewing it. It has no effect on presence or routing.
 
 **Presence**:
 This client's eligible public evidence of a participant's availability.

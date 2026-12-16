@@ -59,10 +59,8 @@ export function useMediaPreviewSource(
       },
     },
   );
-  const url =
-    boundedPreview && explicitOriginal === fileConv && lightbox
-      ? originalUrl
-      : previewUrl;
+  // Keep the fallback trigger mounted while its separate original loads.
+  const url = previewUrl;
   const fullUrl = boundedPreview ? originalUrl : url;
   useEffect(() => {
     if (!boundedPreview || previewFailure !== fileConv || previewUrl) return;

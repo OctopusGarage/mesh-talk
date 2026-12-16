@@ -248,7 +248,7 @@ impl PeerRecord {
 
 /// The outcome of feeding an announce to the roster. Distinguishing `New` from
 /// `Refreshed` lets the listener unicast a reply only on first sight of a peer
-/// (LocalSend's announce/response), avoiding a reply storm on every re-announce.
+/// and avoid a reply storm on every re-announcement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UpdateOutcome {
     /// The announce was invalid or our own — nothing recorded.

@@ -3,6 +3,36 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Publish a single English blog
+
+All landing languages share the same [English blog](help-system.md#publishing-blog-articles).
+Each Markdown file is a dated record. Publish follow-ups when thinking changes.
+Discover categories and the archive directly from article metadata. Label
+speculative work and keep current product instructions in the manual.
+[Independent review](evals/README.md#english-blog-review) checks historical
+claims against cited revisions and evaluates proposals on their own terms.
+
+## Publish translated landing pages at stable URLs
+
+Generate each language from the existing selector and dictionaries at build time.
+This keeps shared links readable without script execution and avoids maintaining
+parallel product introductions. Keep the English manual separate from its
+translated navigation. See [public discovery](help-system.md#public-discovery-and-factual-accuracy).
+
+## Keep personal status independent of About and presence
+
+Use a separately signed, expiring [personal status](peer-trust.md#personal-status)
+with the public profile audience. Preserve the long-lived biography and the
+existing wire formats. A reader can enforce expiry while offline.
+
+## Bind personal Moments to the author's verified device grants
+
+Use one-way, publication-time grants with a live check on every disclosure.
+Keep originals on the publishing device because verification is installation
+local. Only a verified reader's current grant can retrieve a post. A grant
+change cannot recall previously downloaded copies. Keep the content out of
+the public forum and its replication paths. See [Personal Moments](communication-channels.md#personal-moments).
+
 ## Keep conversations usable during history refresh
 
 Preserve visible rows and the composer during refresh. Retry a changing group
@@ -190,6 +220,8 @@ Replay full per-case timings before changing the partitioner. Use per-binary
 round robin on Linux and keep the shorter measured Windows tail with hashing.
 Offer longer Windows shards first without a new dependency. Keep ASan outliers
 in two exact cohorts and include the receiving hash shards in the comparison.
+Serialize Cargo work on the ASan producer to limit peak memory pressure during
+instrumented compilation. Keep all eight test partitions independent.
 See [CI maintenance](ci-maintenance.md).
 
 ## Keep saved stickers independent of pack membership
@@ -608,8 +640,9 @@ after transaction and checkpoint costs have been measured. See the
 
 ## Reserve sidebar space for conversations
 
-Keep Favorites, Drive and Nearby in one row with localized short labels and
-full accessible names. Keep creation controls above the scroll region. At
+Keep Favorites, Drive, Moments and Nearby in one row with localized short labels
+and full accessible names. Follow that order for Tab navigation and return focus
+to the trigger when each dialog closes. Keep creation controls above the scroll region. At
 normal scale in a connected session without warnings, reserve at least the
 window height minus 320 CSS pixels for conversations. Direct-message folding
 is session-local and does not change contact policy, pinning or offline
@@ -804,12 +837,13 @@ for privacy, language, resource and verification boundaries.
 
 ## Image text extraction uses system Vision
 
-Ordinary macOS image previews use explicit on-demand Vision OCR and a selectable
-text panel, without an external OCR engine or model. WebKit image selection is an
-opportunistic convenience, not the extraction contract. VisionKit interactive
-overlays remain deferred until their asynchronous native path has real completion
-and selection evidence. Bounds and lifecycle belong to
-[inline media presentation](module-boundaries.md#inline-media-presentation).
+Ordinary macOS previews use system Vision region coordinates with WebKit text
+selection inside the image transform. This keeps panning, zoom and clipboard
+policy with the existing preview. A temporary transcript opens on demand for
+keyboard selection and leaves the image unobstructed by default. VisionKit overlay adoption remains deferred
+until native analysis completes reliably and all copy routes honor privacy
+settings. Device support alone did not establish completion in background probes.
+See [inline media presentation](module-boundaries.md#inline-media-presentation).
 
 ## Group notification muting preserves unread history
 
@@ -1285,3 +1319,10 @@ receipt reports attachment retention separately. Use the transfer size limit for
 streaming, the inline limit for preview and the archive limit for backup. Keep
 the logical capacity budget optional and never evict live files automatically.
 See [Favorite lifetime and storage](favorites.md#lifetime-and-files).
+
+## Voice messages in chat
+
+Use the [bounded encrypted media path](attachment-transfer.md#chat-images-and-video)
+for recordings sent by explicit action after capture stops. Keep both takes until the user chooses one. Attachment intake holds up to four session-only drafts of two 2 MiB takes each. Switching chats stops the microphone, finishes encoding and restores takes only under their original conversation key. Session or identity changes clear them. Playback indicators are local hints for up to 512 recently played messages per renderer, never delivery or read receipts. A recipient can listen in place without accepting
+or exporting a file. Only a playback gesture starts a reader. Keep the duration
+in the existing signed basename so list rendering never needs to open audio.

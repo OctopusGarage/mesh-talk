@@ -22,6 +22,7 @@ interface ClipOptions {
   duration: number;
   audioBitsPerSecond: number;
   camera?: MediaStreamTrack;
+  onStopping?: () => void;
 }
 
 // Resolve at Record time, after camera permission. Never silently record a
@@ -68,7 +69,7 @@ export function recordCameraClip(
 // recorder, and bounded in-memory chunks until review or cancellation.
 export async function recordClip(
   signal: AbortSignal,
-  onRecording: (stop: () => void) => void,
+  onRecording: (stop: () => void, microphone: MediaStream) => void,
   options: ClipOptions,
 ): Promise<File | null> {
   if (signal.aborted) return null;
@@ -83,7 +84,12 @@ export async function recordClip(
     audio: audio ?? true,
   });
   const tracks = microphone.getTracks();
-  const release = () => tracks.forEach((track) => track.stop());
+  let released = false;
+  function release() {
+    if (released) return;
+    released = true;
+    tracks.forEach((track) => track.stop());
+  }
   if (signal.aborted) {
     release();
     return null;
@@ -158,7 +164,9 @@ export async function recordClip(
       clearTimeout(deadline);
       deadline = setTimeout(failed, 5000);
       try {
+        options.onStopping?.();
         recorder.stop();
+        if (!options.camera) release();
       } catch (error) {
         finish(error);
       }
@@ -181,7 +189,7 @@ export async function recordClip(
       recorder.start(250);
       if (closed) return;
       deadline = setTimeout(stop, options.duration);
-      onRecording(stop);
+      onRecording(stop, microphone);
     } catch (error) {
       finish(error);
     }
