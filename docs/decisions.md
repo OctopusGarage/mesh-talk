@@ -804,12 +804,13 @@ for privacy, language, resource and verification boundaries.
 
 ## Image text extraction uses system Vision
 
-Ordinary macOS image previews use explicit on-demand Vision OCR and a selectable
-text panel, without an external OCR engine or model. WebKit image selection is an
-opportunistic convenience, not the extraction contract. VisionKit interactive
-overlays remain deferred until their asynchronous native path has real completion
-and selection evidence. Bounds and lifecycle belong to
-[inline media presentation](module-boundaries.md#inline-media-presentation).
+Ordinary macOS previews use system Vision region coordinates with WebKit text
+selection inside the image transform. This keeps panning, zoom and clipboard
+policy with the existing preview. A temporary transcript opens on demand for
+keyboard selection and leaves the image unobstructed by default. VisionKit overlay adoption remains deferred
+until native analysis completes reliably and all copy routes honor privacy
+settings. Device support alone did not establish completion in background probes.
+See [inline media presentation](module-boundaries.md#inline-media-presentation).
 
 ## Group notification muting preserves unread history
 

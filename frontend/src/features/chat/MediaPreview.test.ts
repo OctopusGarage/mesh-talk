@@ -91,7 +91,10 @@ vi.mock("@/store/chat", () => {
     ),
     captureChatOwnership: () => {
       const session = state.session;
-      return { current: () => state.current && session === state.session };
+      return {
+        owner: "owner",
+        current: () => state.current && session === state.session,
+      };
     },
   };
 });
@@ -248,6 +251,7 @@ async function openImage() {
 
 it.each([
   ["https://example.com/path", "files.qrOpenLink"],
+  ["https://EXAMPLE.com", "files.qrOpenLink"],
   ["a".repeat(32), "files.qrOpenChat"],
   ["b".repeat(32), null],
   ["javascript:alert(1)", null],
@@ -308,11 +312,20 @@ it.each([
     expect(state.openChat).not.toHaveBeenCalled();
     const actions = Array.from(result.querySelectorAll("button"));
     expect(actions.map((button) => button.textContent)).toEqual(
-      action ? ["common.close", action] : ["common.close"],
+      action
+        ? ["common.close", action, "common.copy"]
+        : payload === null
+          ? ["common.close", "common.retry"]
+          : ["common.close", "common.copy"],
     );
+    if (payload) {
+      await act(async () => actions[actions.length - 1].click());
+      expect(state.writeText).toHaveBeenCalledWith(payload);
+      expect(state.openUrl).not.toHaveBeenCalled();
+    }
     if (action) await act(async () => actions[1].click());
     if (action === "files.qrOpenLink")
-      expect(state.openUrl).toHaveBeenCalledWith(payload);
+      expect(state.openUrl).toHaveBeenCalledWith(new URL(payload!).href);
     if (action === "files.qrOpenChat")
       expect(state.openChat).toHaveBeenCalledWith(
         expect.objectContaining({ id: payload }),
@@ -363,7 +376,8 @@ it("keeps a thumbnail through original read and decode failures and recovery", a
   await loadImage(original);
   expect(original.style.visibility).toBe("visible");
   expect(preview()).toBeNull();
-  expect(dialog.querySelector('[role="status"]')).toBeNull();
+  expect(dialog.textContent).not.toContain("transfer.imagePreparing");
+  expect(dialog.textContent).toContain("files.recognizingText");
 });
 
 it("shows preparation for a saved photo without waiting for network bytes", async () => {
@@ -487,13 +501,43 @@ it("keeps history images noninteractive through preparation and display", async 
   expect(image.style.opacity).toBe("1");
   expect(host.querySelector("button")).toBeNull();
 });
-async function copySelection(image: HTMLImageElement, text = "图片里的文字") {
-  // WebKit's UA image overlay exposes its selected text through this public API.
-  // The native probe separately exercises real recognition and drag selection.
-  vi.spyOn(window, "getSelection").mockReturnValue({
-    toString: () => text,
-    removeAllRanges: vi.fn(),
-  } as unknown as Selection);
+async function openSelectableImage() {
+  const { chat } = await import("@/lib/api");
+  vi.spyOn(chat, "imageTextRegions").mockResolvedValue([
+    { text: "图片里的文字", bounds: [0, 0, 0.5, 0.1] },
+  ]);
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+    drawImage: vi.fn(),
+  } as unknown as CanvasRenderingContext2D);
+  vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((cb) =>
+    cb(new Blob(["png"])),
+  );
+  vi.stubGlobal(
+    "FileReader",
+    class {
+      result = "data:image/png;base64,cG5n";
+      onload = () => {};
+      readAsDataURL() {
+        this.onload();
+      }
+    },
+  );
+  const image = await openImage();
+  vi.useFakeTimers();
+  try {
+    await loadImage(image);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(200);
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+  const span = host.querySelector("[data-image-text] span")!;
+  expect(span).toBeTruthy();
+  window.getSelection()!.selectAllChildren(span);
+  return image;
+}
+async function copySelection(image: HTMLElement) {
   const event = new Event("copy", { bubbles: true, cancelable: true });
   Object.defineProperty(event, "clipboardData", {
     value: { setData: state.writeSelection },
@@ -505,8 +549,10 @@ async function copySelection(image: HTMLImageElement, text = "图片里的文字
 }
 
 it("keeps native text selection while replacing the browser image menu", async () => {
-  const image = await openImage();
-  expect(image.classList.contains("select-text")).toBe(true);
+  const image = await openSelectableImage();
+  expect(
+    host.querySelector("[data-image-text]")?.classList.contains("selectable"),
+  ).toBe(true);
   expect(
     host
       .querySelector('[data-testid="file-image"]')!
@@ -521,8 +567,34 @@ it("keeps native text selection while replacing the browser image menu", async (
   expect(ancestorMenu).not.toHaveBeenCalled();
 });
 
+it("selects only recognized lines and dismisses the selection before the preview", async () => {
+  const image = await openSelectableImage();
+  window.getSelection()?.removeAllRanges();
+  const key = (key: string) =>
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key,
+        metaKey: key === "a",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  await act(async () => key("a"));
+  await copySelection(image);
+  expect(host.textContent).toContain("files.copyAllText");
+  expect(state.writeSelection).toHaveBeenCalledWith(
+    "text/plain",
+    "图片里的文字",
+  );
+  await act(async () => key("Escape"));
+  expect(window.getSelection()?.toString()).toBe("");
+  expect(image.isConnected).toBe(true);
+  await act(async () => key("Escape"));
+  expect(image.isConnected).toBe(false);
+});
+
 it("routes native image text copy through the existing clipboard policy", async () => {
-  const image = await openImage();
+  const image = await openSelectableImage();
   const event = await copySelection(image);
   expect(event.defaultPrevented).toBe(true);
   expect(state.writeSelection).toHaveBeenCalledWith(
@@ -539,7 +611,7 @@ it("routes native image text copy through the existing clipboard policy", async 
 });
 
 it("blocks stale session copies and reports current clipboard failures", async () => {
-  const image = await openImage();
+  const image = await openSelectableImage();
   state.current = false;
   expect((await copySelection(image)).defaultPrevented).toBe(true);
   expect(state.writeSelection).not.toHaveBeenCalled();
@@ -621,7 +693,7 @@ it.each(["image", "video"])(
     expect(document.activeElement).toBe(last);
     expect(press(last, false)).toBe(false);
     expect(document.activeElement).toBe(first);
-    expect(press(first, false)).toBe(true);
+    expect(press(first, false)).toBe(kind === "video");
   },
 );
 
@@ -1668,4 +1740,53 @@ it("plays a selected local clip only for the outgoing owner before availability"
     root.render(createElement(MediaPreview, { ...props, readOnly: true })),
   );
   expect(host.querySelector("video")).toBeNull();
+});
+
+it("copies only the reviewed range, retains corrections in the preview and restores focus on Escape", async () => {
+  const image = await openSelectableImage();
+  const review = () =>
+    [...host.querySelectorAll("button")].find((b) =>
+      b.textContent?.startsWith("files.reviewText"),
+    )!;
+  await act(async () => review().click());
+  const area = host.querySelector("textarea")!;
+  expect(document.activeElement).toBe(area);
+  expect(window.getSelection()?.toString()).toBe("");
+  Object.getOwnPropertyDescriptor(
+    HTMLTextAreaElement.prototype,
+    "value",
+  )!.set!.call(area, "校对后的文字");
+  await act(async () => {
+    area.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  area.setSelectionRange(0, 2);
+  expect((await copySelection(area)).defaultPrevented).toBe(true);
+  expect(state.writeSelection).toHaveBeenCalledWith("text/plain", "校对");
+  await act(async () => {
+    area.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    );
+  });
+  expect(document.activeElement).toBe(review());
+  expect(image.isConnected).toBe(true);
+  await act(async () => review().click());
+  expect(host.querySelector("textarea")!.value).toBe("校对后的文字");
+  const edited = host.querySelector("textarea")!;
+  Object.getOwnPropertyDescriptor(
+    HTMLTextAreaElement.prototype,
+    "value",
+  )!.set!.call(edited, "");
+  await act(async () => {
+    edited.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  const close = host.querySelector<HTMLButtonElement>(
+    'button[aria-label="common.close"]',
+  )!;
+  await act(async () => close.click());
+  expect(confirm).toHaveBeenCalledWith("files.discardReview");
+  expect(image.isConnected).toBe(true);
+  confirm.mockReturnValue(true);
+  await act(async () => close.click());
+  expect(image.isConnected).toBe(false);
 });

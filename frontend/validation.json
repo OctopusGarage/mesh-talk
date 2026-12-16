@@ -3162,6 +3162,9 @@
     {
       "id": "frontend-image-live-text",
       "paths": [
+        "frontend/src/features/chat/useImageText.ts",
+        "frontend/src/features/chat/ImageTextResult.tsx",
+        "frontend/src/features/chat/ImageTextResult.test.ts",
         "frontend/src/lib/imageClipboard.ts",
         "frontend/src/lib/imageClipboard.test.ts",
         "frontend/src/features/chat/MediaPreview.tsx",
@@ -3175,6 +3178,7 @@
         "docs/help/topics/send-files.md"
       ],
       "frontend": [
+        "src/features/chat/ImageTextResult.test.ts",
         "src/lib/imageClipboard.test.ts",
         "src/features/chat/MediaPreview.test.ts",
         "src/lib/sensitiveClipboard.test.ts",
@@ -3182,7 +3186,7 @@
         "src/features/chat/protectedImage.test.ts"
       ],
       "capability": {
-        "summary": "Select and copy text directly in ordinary enlarged macOS chat images through WebKit Live Text and the existing clipboard policy.",
+        "summary": "Select and copy text directly in ordinary enlarged macOS chat images with system Vision regions, WebKit text selection, row-aware keyboard review and the existing clipboard policy.",
         "guide": "docs/help/topics/send-files.md#copy-text-from-an-image",
         "invariants": [
           {
@@ -3194,7 +3198,7 @@
             "reference": "docs/help/topics/send-files.md#copy-text-from-an-image"
           },
           {
-            "name": "Only the ordinary enlarged Mac image opts into native selection and context menus; recognized text copy uses current-session admission and the existing confirmation/clear policy. Protected images remain excluded.",
+            "name": "Only the decoded ordinary Mac original triggers bounded recognition. Closing or replacing the source retires its timer, queued work and selection. Zoom and pan reuse normalized regions; recognized text copy uses current-session admission and the existing confirmation/clear policy. Protected images remain excluded.",
             "reference": "docs/help/topics/send-files.md#copy-text-from-an-image"
           }
         ]
@@ -4512,6 +4516,9 @@
     {
       "id": "frontend-image-live-text-acceptance",
       "paths": [
+        "frontend/src/features/chat/useImageText.ts",
+        "frontend/src/features/chat/ImageTextResult.tsx",
+        "frontend/src/features/chat/ImageTextResult.test.ts",
         "frontend/src/features/chat/MediaPreview.tsx",
         "frontend/src/features/chat/inlineMediaScrolling.ts",
         "frontend/src/features/chat/useImageViewport.ts",

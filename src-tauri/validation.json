@@ -1898,7 +1898,8 @@
         "src-tauri/tauri.conf.json",
         "src-tauri/src/chat_commands/files.rs",
         "src-tauri/src/lib.rs",
-        "src-tauri/src/image_text.rs"
+        "src-tauri/src/image_text.rs",
+        "src-tauri/src/sensitive_clipboard.rs"
       ],
       "rust": [
         {
@@ -1920,7 +1921,8 @@
             "owner_commands::tests::registered_plaintext_and_trust_commands_reject_replaced_entry_authority",
             "chat_commands::files::tests::preview_deadline_bounds_runtime_writer_wait_without_starting_work",
             "chat_commands::files::tests::preview_timeout_keeps_actual_worker_owned_without_holding_session_lock",
-            "image_text::tests::"
+            "image_text::tests::",
+            "sensitive_clipboard::tests::"
           ]
         }
       ],
@@ -1928,6 +1930,10 @@
         "summary": "Expose bounded media previews and pre-send local image geometry under current runtime authority and bounded worker admission.",
         "guide": "docs/module-boundaries.md#inline-media-presentation",
         "invariants": [
+          {
+            "name": "Vision returns clipped top-left image regions only for layout requests. Plain sticker recognition shares worker admission, input limits and authorization checks.",
+            "reference": "docs/module-boundaries.md#inline-media-presentation"
+          },
           {
             "name": "Ordinary static previews are bounded derived images with current consent, expiry and immutable-source rechecks; originals and protected reveals retain independent access paths.",
             "reference": "docs/module-boundaries.md#inline-media-presentation"
