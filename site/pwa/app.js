@@ -308,6 +308,8 @@ function selectRoot(index, reset = false) {
     $("text-switch").setAttribute("aria-checked", String(largeText.checked));
   } else {
     $("choose").classList.toggle("directory", index === 1);
+    orderContacts();
+    previewTime($("recent"), recipient);
     search.placeholder =
       index === 1
         ? t("Search contacts", "搜索联系人")
@@ -1035,6 +1037,26 @@ let contactView = 0;
 const contactPeers = new WeakMap();
 const contactList = $("contacts"),
   reloadContacts = $("reload-contacts");
+// Keep the last opened chat as a shortcut. Only reorder the other rows
+// when the local view changes, never on every search keystroke.
+function orderContacts() {
+  if (contactList.childElementCount < 2) return;
+  const directory = $("choose").classList.contains("directory");
+  const names = directory
+    ? new Intl.Collator(locale, { numeric: true, sensitivity: "base" })
+    : null;
+  const rows = Array.from(contactList.children);
+  rows.sort((left, right) => {
+    const a = contactPeers.get(left),
+      b = contactPeers.get(right);
+    return names
+      ? names.compare(a.name.trim(), b.name.trim())
+      : (recents.get(chatKey(b))?.clock ?? 0) -
+          (recents.get(chatKey(a))?.clock ?? 0);
+  });
+  if (rows.some((row, i) => contactList.children[i] !== row))
+    contactList.replaceChildren(...rows);
+}
 reloadContacts.onclick = loadContacts;
 async function loadContacts() {
   const view = ++contactView;
@@ -1062,12 +1084,8 @@ async function loadContacts() {
       cached = true;
     }
     await loadRecents();
+    previewTime($("recent"), recipient);
     const peers = contacts.filter((peer) => peer.device !== recipient?.device);
-    peers.sort(
-      (a, b) =>
-        (recents.get(chatKey(b))?.clock ?? 0) -
-        (recents.get(chatKey(a))?.clock ?? 0),
-    );
     if (view !== contactView) return;
     hint.dataset.cached = String(cached);
     hint.dataset.state = contacts.length ? "ready" : "empty";
@@ -1117,11 +1135,13 @@ async function loadContacts() {
         suffix.textContent = peer.account.slice(-6);
         row.append(suffix);
       }
+      previewTime(row, peer);
       contactPeers.set(row, peer);
       row.onclick = () =>
         cached ? openChat(peer) : selectRecipient(peer.device, peer);
       contactList.append(row);
     }
+    orderContacts();
   } catch (error) {
     if (view !== contactView) return;
     hint.dataset.state = "failed";
@@ -1433,6 +1453,32 @@ function remember(map, peer, value) {
   if (value) map.set(chatKey(peer), value);
   if (map.size > 32) map.delete(map.keys().next().value);
 }
+// Read the existing bounded projection only. No per-chat history reads or clock timer.
+function previewTime(row, peer) {
+  const last = peer && recents.get(chatKey(peer));
+  const clock = last?.clock;
+  const count = last?.unread?.length ?? 0;
+  let badge = row.querySelector(".unread-count");
+  if (!count) badge?.remove();
+  else {
+    if (!badge) {
+      badge = document.createElement("span");
+      badge.className = "unread-count";
+      row.append(badge);
+    }
+    badge.textContent = t(count + " new", count + " 条新消息");
+  }
+  const stamp = row.querySelector("time") ?? document.createElement("time");
+  stamp.hidden = !(clock > 0 && clock <= 8640000000000000);
+  if (stamp.hidden) return;
+  const date = new Date(clock);
+  stamp.dateTime = date.toISOString();
+  stamp.textContent =
+    date.toDateString() === new Date().toDateString()
+      ? timeFormat.format(date)
+      : dayFormat.format(date);
+  if (!stamp.parentNode) row.append(stamp);
+}
 function previewFor(peer) {
   const draft = drafts.get(chatKey(peer)),
     last = recents.get(chatKey(peer));
@@ -1563,6 +1609,7 @@ function paint(rows, bottom = false, opening = false) {
       }
     }
     if (own) row.className = "own";
+    if (own && state === "delivered") row.classList.add("delivered");
     const delivery = !own
       ? ""
       : state === "delivered"
@@ -1581,10 +1628,13 @@ function paint(rows, bottom = false, opening = false) {
     }
     const prior = items.at(-1);
     if (
-      own &&
-      state === "delivered" &&
-      prior?.classList.contains("own") &&
-      prior.lastElementChild.textContent === row.lastElementChild.textContent
+      time &&
+      prior?.matches("li:not(.day)") &&
+      (own
+        ? state === "delivered" && prior.classList.contains("delivered")
+        : !prior.classList.contains("own")) &&
+      prior.querySelector("small")?.textContent ===
+        row.querySelector("small")?.textContent
     )
       prior.classList.add("grouped");
     items.push(row);
@@ -1635,7 +1685,7 @@ function setupPrompt() {
 }
 $("setup-offices").onclick = () => {
   if (sending) return;
-  openDetails($("setup-offices"));
+
   $("office-settings").open = true;
   $("suggested-offices").scrollIntoView({ block: "start" });
 };
@@ -2897,6 +2947,7 @@ function changeLanguage() {
     $("title").textContent = destinations[rootIndex].textContent.trim();
     if (recipient) $("preview").textContent = previewFor(recipient);
     for (const row of contactList.children) {
+      previewTime(row, contactPeers.get(row));
       const preview = row.querySelector("div small");
       if (preview) preview.textContent = previewFor(contactPeers.get(row));
     }

@@ -394,7 +394,7 @@ main[data-view="choose"] #brand {
   background:
     radial-gradient(circle at 32px 50%, white 11px, transparent 12px), #07836d;
 }
-#choose.directory :is(#recent-heading, #recent small, #contacts div small) {
+#choose.directory :is(#recent small, #contacts div small) {
   display: none;
 }
 #choose.directory #recent {
@@ -587,13 +587,215 @@ html.private body {
   color: inherit;
 }
 
-#setup-offices {
-  flex: none;
-  padding: 10px 16px;
-  background: var(--paper);
-  color: var(--accent);
-  font-size: 0.9rem;
-}
 #setup-result {
   overflow-wrap: anywhere;
+}
+
+/* Inbox and directory share the same verified contacts, with distinct density. */
+@media (prefers-color-scheme: light) and (prefers-contrast: no-preference) {
+  :root {
+    color: #142636;
+    --bg: #f2f6f8;
+    --muted: #506574;
+    --line: #dce5ea;
+    --soft: #dcf5ef;
+    --accent: #00685e;
+  }
+}
+main[data-view="choose"] header {
+  padding-inline: max(18px, 5%) 12px;
+}
+main[data-view="choose"] #title {
+  font-size: clamp(1.65rem, 7.8vw, 2.1rem);
+  font-weight: 780;
+  line-height: 1.18;
+}
+#dev-badge {
+  font-size: 0.68rem;
+  padding: 2px 5px;
+  border-radius: 7px;
+}
+#choose .search-box {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
+#choose #chat-search {
+  min-width: 0;
+  flex: 1;
+  border-radius: 16px;
+}
+#choose #chat-search::-webkit-search-cancel-button {
+  display: none;
+}
+#choose #clear-search {
+  padding: 0 5px;
+  background: none;
+  font-size: 0.86rem;
+  margin: 0;
+  max-width: 38%;
+}
+#choose:not(.directory) #recent {
+  background: none;
+  padding: 12px 2px;
+  margin: 0;
+}
+#choose :is(#recent, #contacts button):active {
+  background: var(--soft);
+}
+#choose:not(.directory) :is(#recent, #contacts button) .avatar {
+  width: 54px;
+  height: 54px;
+  font-size: 1.3rem;
+}
+#choose:not(.directory) :is(#recent, #contacts button) strong {
+  font-size: 1.08rem;
+  letter-spacing: -0.015em;
+}
+#choose:not(.directory) #contacts button.has-preview::after,
+#choose.directory time {
+  display: none;
+}
+#choose time {
+  flex-shrink: 0;
+  margin-inline-start: auto;
+  align-self: flex-start;
+  font-weight: 450;
+  font-size: 0.76rem;
+  color: var(--muted);
+  padding-block: 3px;
+  max-width: 34%;
+  font-variant-numeric: tabular-nums;
+}
+#choose :is(#preview, #contacts div small) {
+  font-size: 0.91rem;
+  line-height: 1.5;
+}
+#choose.directory #contacts button {
+  padding-block: 9px;
+}
+#choose.directory .avatar {
+  width: 42px;
+  height: 42px;
+}
+#choose.directory #recent::after {
+  content: "›";
+  margin-inline-end: 6px;
+  color: var(--muted);
+  font-size: 1.35rem;
+}
+#choose :is(#recent-heading, #contact-hint),
+#preferences h2 {
+  font-weight: 650;
+  letter-spacing: 0.015em;
+}
+#choose .avatar,
+#empty .avatar,
+#avatar {
+  background-image: linear-gradient(155deg, #ffffff38, transparent 70%);
+  box-shadow: inset 0 0 0 1px #08292009;
+}
+#dock #new-chat {
+  background: var(--accent);
+  color: var(--paper);
+  border-color: transparent;
+  box-shadow: 0 5px 14px #00685e30;
+}
+#destinations [aria-current] svg {
+  fill: color-mix(in srgb, var(--accent) 13%, transparent);
+}
+#preferences,
+main:has(#preferences:not([hidden])) header {
+  background: var(--bg);
+}
+#preferences .pref-group {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+}
+#preferences h2 {
+  margin-top: 14px;
+}
+#preferences .pref-group svg {
+  box-sizing: content-box;
+  width: 19px;
+  height: 19px;
+  background: var(--soft);
+  padding: 6px;
+  border-radius: 10px;
+}
+#preferences .pref-group button {
+  padding-block: 11px;
+}
+#preferences .pref-group [data-detail="device-settings"] svg {
+  padding: 10px;
+  width: 23px;
+  height: 23px;
+  border-radius: 14px;
+  background: var(--accent);
+  color: var(--paper);
+}
+#preferences .language-row {
+  margin: 0;
+  min-height: 54px;
+}
+#preferences #language-status:empty {
+  display: none;
+}
+
+#preferences .language-row span {
+  flex: none;
+  overflow-wrap: normal;
+}
+#preferences .language-row select {
+  min-width: 0;
+  width: auto;
+  flex: 1;
+  padding-inline: 0;
+}
+#preferences .language-row::after {
+  flex: none;
+}
+@media (max-width: 360px) {
+  #preferences .language-row svg {
+    display: none;
+  }
+}
+[data-large-text] #preferences .language-row svg {
+  display: none;
+}
+#choose .unread-count {
+  flex: none;
+  margin-left: auto;
+  background: var(--accent);
+  color: var(--paper);
+  border-radius: 20px;
+  padding: 3px 8px;
+  font-size: 0.76rem;
+}
+#choose.directory .unread-count,
+#choose .unread-count ~ time,
+#choose time:has(~ .unread-count) {
+  display: none;
+}
+#details #setup-offices {
+  width: 100%;
+  border-radius: 20px;
+  color: var(--accent);
+  margin-bottom: 8px;
+  padding: 9px 14px;
+  font-size: 0.86rem;
+  background: var(--soft);
+}
+
+#choose.directory #directory-heading {
+  display: block;
+  margin: 12px 0 4px;
+  font-size: 0.86rem;
+  color: var(--muted);
+}
+#directory-heading,
+#choose.directory
+  #directory-heading:not(:has(+ #contacts button:not([hidden]))) {
+  display: none;
 }

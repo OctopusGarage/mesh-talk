@@ -300,7 +300,7 @@ chat to edit it before sending. In a conversation, tap the
 magnifying glass to search up to 32 recent messages. Use the arrows to move
 between matches. Close search and tap **Latest** to return to the bottom.
 
-Tap a message to copy it or choose **Quote reply**. The excerpt travels as
+Swipe left on a message to quote it, or tap it to copy it or choose **Quote reply**. The excerpt travels as
 plain text inside the encrypted message, so older clients can display it.
 Tap × to remove it before sending. Wait for the draft to save before closing. Sending a reply clears only the matching saved revision.
 
@@ -341,7 +341,7 @@ While using an office, opening this section checks your paired computer for
 new suggestions without changing the route. If an office is missing, open
 Mesh Talk on that computer, join its Wi-Fi and tap **Refresh offices from my PC**.
 An unavailable computer leaves the last verified list in place.
-Tap **Set up automatic routing** in chat. Review the addresses suggested by
+Tap the route under the contact name, then **Set up automatic routing** if offered. Review the addresses suggested by
 your paired computer. Verify all listed offices at once or tap **Use backup**
 beside one address. This checks access for this chat and can submit a LAN
 mailbox request. An unavailable office does not remove working backups.

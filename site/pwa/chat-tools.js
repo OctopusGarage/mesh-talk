@@ -151,18 +151,87 @@ export function chatTools($, t, field, rememberSheet, onSearchClosed) {
     field.oninput();
     field.focus();
   };
-  $("quote-message").onclick = () => {
-    const chars = Array.from(selected.replace(/\s+/gu, " ").trim());
+  function quoteText(text) {
+    const chars = Array.from(text.replace(/\s+/gu, " ").trim());
     setQuote(
       key,
       chars.slice(0, 120).join("") + (chars.length > 120 ? "…" : ""),
     );
 
-    actions.close();
+    if (actions.open) actions.close();
     if (!lookup.hidden) toggle(false);
     field.oninput();
     field.focus();
-  };
+  }
+  $("quote-message").onclick = () => quoteText(selected);
+
+  // Only commit a single horizontal gesture on the same live bubble.
+  // Leave vertical scrolling, system edges and multi-touch to the browser.
+  let swipe;
+  function resetSwipe() {
+    swipe?.bubble.style.removeProperty("--drag");
+    swipe?.bubble.classList.remove("quote-ready");
+    swipe = undefined;
+  }
+  list.addEventListener(
+    "touchstart",
+    (event) => {
+      resetSwipe();
+      const bubble = event.target.closest("button");
+      if (!bubble || event.touches.length !== 1 || !key || !lookup.hidden)
+        return;
+      const { clientX: x, clientY: y } = event.touches[0];
+      if (x > 40 && x < innerWidth - 24) swipe = { bubble, x, y };
+    },
+    { passive: true },
+  );
+  list.addEventListener(
+    "touchmove",
+    (event) => {
+      if (!swipe) return;
+      const { bubble, x, y } = swipe;
+      const point = event.touches[0];
+      if (
+        event.touches.length !== 1 ||
+        Math.abs(point.clientY - y) > 18 ||
+        point.clientX > x + 8
+      )
+        return resetSwipe();
+      const distance = x - point.clientX;
+      bubble.style.setProperty(
+        "--drag",
+        Math.max(-42, Math.min(0, -distance / 2)) + "px",
+      );
+      bubble.classList.toggle("quote-ready", distance >= 60);
+    },
+    { passive: true },
+  );
+  list.addEventListener("touchcancel", resetSwipe);
+  list.addEventListener(
+    "touchend",
+    (event) => {
+      if (!swipe) return;
+      const { bubble, x, y } = swipe;
+      const point = event.changedTouches[0];
+      const ready = bubble.classList.contains("quote-ready");
+      resetSwipe();
+      if (
+        !ready ||
+        !point ||
+        event.touches.length ||
+        x - point.clientX < 60 ||
+        Math.abs(point.clientY - y) > 18 ||
+        !list.contains(bubble) ||
+        field.disabled ||
+        !lookup.hidden ||
+        document.querySelector("dialog[open]")
+      )
+        return;
+      event.preventDefault();
+      quoteText(bubble.textContent);
+    },
+    { passive: false },
+  );
   $("cancel-action").onclick = () => actions.close();
   $("copy-message").onclick = async () => {
     const text = selected;
@@ -211,6 +280,7 @@ export function chatTools($, t, field, rememberSheet, onSearchClosed) {
     localize,
     update,
     enter(nextKey) {
+      resetSwipe();
       if (!lookup.hidden) toggle(false);
       key = nextKey;
       search.value = "";

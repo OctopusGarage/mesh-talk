@@ -209,7 +209,7 @@ export async function privacy(t) {
             const action = config
               ? t("Turn off app lock", "关闭应用锁")
               : t("Turn on app lock", "启用应用锁");
-            button.textContent = action;
+            button.querySelector("span").textContent = action;
             if (maintenance) {
               hint.textContent = config
                 ? t(

@@ -1009,6 +1009,14 @@ try {
   await search.fill("rECipi");
   await page.locator("#prefs-tab").click();
   await page.locator("#preferences").waitFor();
+  await page
+    .locator("#settings-build")
+    .filter({ hasText: /Build .+/ })
+    .waitFor();
+  assert.equal(
+    await page.locator("#settings-build").textContent(),
+    await page.locator("#app-build").textContent(),
+  );
   await capture("settings-tab");
   const cycles = Number(process.env.PWA_TEST_TAB_CYCLES ?? 6);
   assert.ok(Number.isInteger(cycles) && cycles >= 6 && cycles <= 1000);
@@ -1771,6 +1779,42 @@ try {
   const incomingBubble = page
     .locator("#reply-list button")
     .filter({ hasText: "Got it, see you soon!" });
+  // Exercise the gesture state machine in both engines without OS touch synthesis.
+  const swipe = (dy, cancel = false) =>
+    incomingBubble.evaluate(
+      (node, { dy, cancel }) => {
+        function emit(type, x, y) {
+          const event = new Event(type, { bubbles: true, cancelable: true });
+          const points = [{ clientX: x, clientY: y }];
+          Object.assign(event, {
+            touches: type === "touchend" ? [] : points,
+            changedTouches: points,
+          });
+          node.dispatchEvent(event);
+        }
+        emit("touchstart", 140, 100);
+        emit("touchmove", 60, 100 + dy);
+        if (cancel) emit("touchcancel", 60, 100);
+        emit("touchend", 60, 100 + dy);
+      },
+      { dy, cancel },
+    );
+  await swipe(42);
+  assert.ok(await page.locator("#quote").isHidden());
+  await swipe(0, true);
+  assert.ok(await page.locator("#quote").isHidden());
+  await swipe(0);
+  await page
+    .locator("#excerpt")
+    .getByText("Got it, see you soon!", { exact: true })
+    .waitFor();
+  assert.ok(await page.locator("#message-actions").isHidden());
+  assert.ok(
+    await page
+      .locator("#message-text")
+      .evaluate((node) => node === document.activeElement),
+  );
+  await page.locator("#discard").click();
   await incomingBubble.tap();
   await capture("actions");
   await page.goBack();
@@ -2225,6 +2269,7 @@ try {
   );
   await page.locator("#return").click();
   await page.locator("#recent").getByText("Draft: Unsent draft").waitFor();
+  await page.locator("#recent time[datetime]").waitFor();
   await capture("draft");
   await page.locator("#people-tab").click();
   await page.locator("#recent").waitFor();
