@@ -827,6 +827,10 @@ reproduction; never describe a passing correctness test as performance acceptanc
    startup scan, background wake or durable write. Check zero additional relay
    body reads for already classified Profile and consent controls during cleanup.
    Measure process writes separately under load and after returning to idle.
+   Replaying completed incoming media must leave the retained chunk count
+   at zero after reclamation. Check both single and multi-chunk files, no
+   extra repair revision and no further GET on an unchanged follow-up. A
+   missing managed copy must still permit ordinary recovery after rewind.
    Checkpoint replayable cleanup scans once per bounded page, retaining fresh
    reference/revision checks and durability for each actual deletion. A failed
    page may repeat its bounded reads without losing accepted data or skipping

@@ -3292,3 +3292,124 @@ async fn incremental_receive_multi_child_keeps_original_local_repair_baseline() 
     );
     assert!(!node.log.lock().unwrap().has(&other_child.id).unwrap());
 }
+
+#[tokio::test]
+async fn incremental_receive_completed_media_replay_keeps_repair_epoch_and_restores_missing_bytes()
+{
+    for size in [1024, crate::file::CHUNK_SIZE + 1024] {
+        check_completed_media_replay(size).await;
+    }
+}
+
+async fn check_completed_media_replay(size: usize) {
+    use super::super::test_support::node_with_files;
+    use crate::discovery::Announce;
+    use crate::eventlog::sync::network::NetworkSyncStore;
+
+    let ad = tempfile::tempdir().unwrap();
+    let bd = tempfile::tempdir().unwrap();
+    let rd = tempfile::tempdir().unwrap();
+    let alice = DeviceIdentity::generate();
+    let bob = DeviceIdentity::generate();
+    let aa = Account::generate();
+    let ba = Account::generate();
+    let ap = Announce::new_with_account(&alice, &aa, "Alice", 47475);
+    let bp = Announce::new_with_account(&bob, &ba, "Bob", 47476);
+    let (a, _, _) = node_with_files(ad.path(), alice, aa, &bp);
+    let (b, _, _) = node_with_files(bd.path(), bob, ba, &ap);
+    a.cached_peer_snapshot_async().await.unwrap();
+    b.cached_peer_snapshot_async().await.unwrap();
+    b.set_post_office_permissions(false, true);
+    let relay = DeviceIdentity::generate();
+    let mut office = IndexedPostOffice::open_with_lease(
+        ProfileStorageLease::acquire(rd.path()).unwrap(),
+        &rd.path().join("relay.log"),
+        "pw",
+        DeviceIdentity::generate(),
+    )
+    .unwrap();
+    let peer = a.identity.public();
+    let mailbox = RelayMailbox::federated(&b.identity, &peer).unwrap();
+    let path = ad.path().join("preview.png");
+    let mut bytes = vec![6; size];
+    bytes[..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
+    std::fs::write(&path, &bytes).unwrap();
+    let (id, file) = a
+        .enqueue_file_to_account(&b.account_id(), &path, crate::file::FileKind::Media)
+        .await
+        .unwrap();
+    let manifest = a.delivery.lock().unwrap().message(id).unwrap().destinations[0]
+        .event
+        .clone();
+    b.log
+        .lock()
+        .unwrap()
+        .append_durable(manifest.clone())
+        .unwrap();
+    b.process_file_events(manifest.conversation_id);
+    let chunks = a.log.lock().unwrap().events(&file).unwrap();
+    assert_eq!(chunks.len(), size.div_ceil(crate::file::CHUNK_SIZE));
+    for chunk in &chunks {
+        office.ingest(mailbox.wrap(chunk).unwrap()).unwrap();
+    }
+    let epoch = || {
+        b.log
+            .lock()
+            .unwrap()
+            .repository()
+            .unwrap()
+            .receive_repair_revision()
+            .unwrap()
+    };
+    // The first admission may invalidate its own page when completion retires the chunks.
+    let first = exchange_receive_result(&b, office.clone(), &relay, &peer).await;
+    assert!(
+        matches!(
+            first,
+            Ok(_)
+                | Err(super::super::session::SessionError::Store(
+                    LogError::StaleCursor
+                ))
+        ),
+        "{first:?}"
+    );
+    assert_eq!(b.read_media(file).unwrap(), bytes);
+    assert!(b.has_verified_file_completion(file));
+    assert!(b.log.lock().unwrap().events(&file).unwrap().is_empty());
+    let completed = epoch();
+    let (mut channel, task) = connect(&b, &relay, office.clone()).await;
+    let replay = b
+        .opaque_mailbox_round(&mut channel, &peer, None, mailbox)
+        .await;
+    drop(channel);
+    join(task).await;
+    assert_eq!(
+        epoch(),
+        completed,
+        "replayed media must not be inserted and pruned again"
+    );
+    replay.unwrap();
+    let reads = office.state.body_read_counts();
+    exchange_receive_only(&b, office.clone(), &relay, &peer).await;
+    assert_eq!(office.state.body_read_counts(), reads);
+    assert!(b.log.lock().unwrap().events(&file).unwrap().is_empty());
+
+    b.media.remove(file).unwrap();
+    let other = ConversationId::new([172; 32]);
+    b.append_event(other, EventKind::Message, vec![0; 64])
+        .unwrap();
+    b.log.lock().unwrap().drop_conversation(&other).unwrap();
+    let restored = exchange_receive_result(&b, office.clone(), &relay, &peer).await;
+    assert!(
+        matches!(
+            restored,
+            Ok(_)
+                | Err(super::super::session::SessionError::Store(
+                    LogError::StaleCursor
+                ))
+        ),
+        "{restored:?}"
+    );
+    assert_eq!(b.read_media(file).unwrap(), bytes);
+    exchange_receive_only(&b, office, &relay, &peer).await;
+}

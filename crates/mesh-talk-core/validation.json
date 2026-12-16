@@ -3596,6 +3596,10 @@
             "reference": "docs/attachment-transfer.md#offline-custody-retention-and-recall"
           },
           {
+            "name": "Incremental receive of completed managed media rechecks the source, current offer, signed chunks and completion without restoring reclaimed ciphertext. Missing media after rewind uses ordinary admission. Dependency repair, pending reservations and custody remain independent.",
+            "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
+          },
+          {
             "name": "Signed group completions match the indexed retained count and clock/ID tail without loading chunk bodies. Group custody requires retained signed ciphertext and the self-authored final chunk header; managed plaintext may satisfy UI export/progress but never network dispatch. Missing ciphertext causes zero relay attempts and no false settlement, and restored original signed chunks can re-enter the owning queue.",
             "reference": "docs/network-design-reference.md#ordinary-file-custody"
           },

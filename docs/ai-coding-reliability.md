@@ -2113,6 +2113,12 @@ transaction owner and test a real deletion between two cleanups. The
 `incremental_receive_processed_profile_transport_mapping_survives_fresh_operation_and_reopen`
 tests check relay body reads and forced recovery across that boundary.
 
+After a completion owner reclaims temporary bytes, replay the original input
+through the transport boundary. Verify that completed output stays available
+without resurrecting the transient input. Then remove the output in the fixture
+and check recovery after rewind. See
+`incremental_receive_completed_media_replay_keeps_repair_epoch_and_restores_missing_bytes`.
+
 Keep presentation availability separate from transport availability. A local
 managed copy can satisfy UI progress/export after signed ciphertext is reclaimed,
 while network custody still requires retained signed chunks and the original final

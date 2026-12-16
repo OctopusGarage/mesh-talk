@@ -1199,6 +1199,7 @@ impl Node {
         let mut processed = Vec::new();
         let mut retained = Vec::new();
         let mut semantic = Vec::new();
+        let mut local_media = Vec::new();
         let mut attachment_progress = false;
         for outer in wrappers {
             self.observe_mailbox_work(
@@ -1373,6 +1374,17 @@ impl Node {
                     retained.push((outer_id, event.id));
                     continue;
                 }
+                // Re-inserting reclaimed chunks can leave redundant ciphertext
+                // or invalidate this page again when the chunks are retired.
+                // Keep only operation-local progress so a rewind rechecks media.
+                if progress.required_parent.is_none()
+                    && matches!(progress.incremental, incremental::Mode::Active(_))
+                    && self.completed_media_replay(&event, &progress.recipient)?
+                {
+                    processed.push(outer_id);
+                    local_media.push(outer_id);
+                    continue;
+                }
                 let inner_id = event.id;
                 let conv = event.conversation_id;
                 let is_chunk_candidate = event.kind == EventKind::Message;
@@ -1439,13 +1451,18 @@ impl Node {
             for (outer, inner) in retained.iter().chain(&semantic) {
                 self.remember_wrapper_id(progress.mailbox.id(), *inner, *outer);
             }
-            let durable_by_outer: HashMap<_, _> = retained
+            let classified: HashMap<_, _> = retained
                 .iter()
                 .map(|(outer, inner)| (*outer, ProcessedWrapper::Retained(*inner)))
                 .chain(
                     semantic
                         .iter()
                         .map(|(outer, _)| (*outer, ProcessedWrapper::DurableSemantic)),
+                )
+                .chain(
+                    local_media
+                        .into_iter()
+                        .map(|outer| (outer, ProcessedWrapper::SessionOnly)),
                 )
                 .collect();
             for outer in &processed {
@@ -1456,7 +1473,7 @@ impl Node {
                 }
                 progress.processed_events.insert(
                     *outer,
-                    durable_by_outer
+                    classified
                         .get(outer)
                         .copied()
                         .unwrap_or(ProcessedWrapper::SessionOnly),
@@ -1470,7 +1487,7 @@ impl Node {
             }
             // Semantic facts authorize durable transport progress only. They
             // never enter retained pairs, HAVE, or custody inventories.
-            processed.retain(|outer| !durable_by_outer.contains_key(outer));
+            processed.retain(|outer| !classified.contains_key(outer));
             if !processed.is_empty() {
                 self.opaque_receive_cache
                     .lock()

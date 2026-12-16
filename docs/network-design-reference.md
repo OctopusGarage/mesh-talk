@@ -3684,6 +3684,17 @@ Reopen forgets it. No persisted revision changes meaning. Receipt cursors,
 pending work, dependency repair, selection views and custody retain their
 original checks. A failed authoritative revision read still fails the lookup.
 
+Replaying an incoming media chunk through incremental receive can re-create
+ciphertext that verified completion already reclaimed. Before ordinary admission,
+the file completion owner checks the current unexpired, unprotected encrypted
+media offer, local managed copy, source, permission and exact historical
+completion. The signed final event must match that completion. Earlier signed
+chunks must open at their manifest index. Active fanout, pending reservations,
+missing bytes or explicit dependency repair keep the ordinary path. A hit can
+advance only this runtime's receipt. It creates no retained pair, separate
+session hint, delivery evidence or custody. Rewinding therefore rechecks local
+availability, and a restart must requalify this progress.
+
 A page cursor is saved only after every ID is either admitted, supported by
 retained local evidence, exact account-scoped terminal Profile-processing or
 authorized superseded-source retirement evidence, the fully verified local-device

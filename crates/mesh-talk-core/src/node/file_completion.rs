@@ -783,6 +783,79 @@ impl Node {
         })
     }
 
+    /// An ordinary mailbox replay cannot improve an already saved incoming
+    /// media transfer. This local decision never proves retained chunk custody.
+    pub(in crate::node) fn completed_media_replay(
+        &self,
+        event: &crate::eventlog::Event,
+        peer: &PublicIdentity,
+    ) -> Result<bool, crate::eventlog::LogError> {
+        let file = event.conversation_id;
+        if event.kind != EventKind::Message
+            || event.author.ed25519_pub() != &peer.ed25519_pub
+            || !self.has_file_scope(file)?
+            || !self.media.contains(file)
+            || !self.attachment_chunk_author_allowed(file, &peer.ed25519_pub)?
+            || self.expired_received_file(file)?
+        {
+            return Ok(false);
+        }
+        let Some(manifest) = self.files.lock().expect("files lock").manifest(file)? else {
+            return Ok(false);
+        };
+        if !super::media_store::manifest_is_media(&manifest)
+            || manifest.protection().is_some()
+            || !manifest.transfer_mode().is_encrypted()
+            || event.seq == 0
+            || event.seq > u64::from(manifest.chunk_count())
+            || !event.is_canonical()
+            || !event.verify_integrity()
+            || !event.verify_signature()
+        {
+            return Ok(false);
+        }
+        // Never suppress a pending reservation, fanout or an unrelated sender.
+        // Release delivery before consulting the live offer and author proof.
+        let completed = {
+            let store = self.delivery.lock().expect("delivery lock");
+            let mut completed = None;
+            for card in store.cards_for_file(file) {
+                if card
+                    .destinations
+                    .iter()
+                    .any(|destination| destination.active)
+                {
+                    return Ok(false);
+                }
+                if let Some(binding) = &card.completion_binding
+                    && binding.owner_account == self.account_id()
+                    && !store.manifest_event_erased(card.id)
+                {
+                    let Some(last) = store.file_completion(card.id) else {
+                        return Ok(false);
+                    };
+                    if binding.source == *peer && card.chunk_count == manifest.chunk_count() {
+                        completed = Some(last);
+                    }
+                }
+            }
+            completed
+        };
+        let Some(last) = completed else {
+            return Ok(false);
+        };
+        if event.seq == u64::from(manifest.chunk_count()) {
+            if last != event.id {
+                return Ok(false);
+            }
+        } else if crate::file::open_chunk_for(&manifest, (event.seq - 1) as u32, &event.ciphertext)
+            .is_err()
+        {
+            return Ok(false);
+        }
+        self.historical_file_completion(file, last, peer)
+    }
+
     pub(in crate::node) fn historical_file_completion(
         &self,
         conversation: ConversationId,

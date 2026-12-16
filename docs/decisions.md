@@ -3,6 +3,14 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Keep reclaimed media out of incremental mailbox replay
+
+A saved media copy and its verified original-author completion can end local
+recovery without retaining another ciphertext copy. Recheck the current offer
+and managed copy on replay and preserve explicit dependency repair. Keep the
+receipt session-bound and the [custody rules](network-design-reference.md#incremental-opaque-mailbox-synchronization)
+unchanged.
+
 ## Reuse exact mailbox classifications across attachment cleanup
 
 Retiring transient chunks changes retained history and invalidates traversal.
