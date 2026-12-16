@@ -80,6 +80,7 @@ use crate::identity::account::Account;
 async fn listen(
     endpoint: IndexedRelayEndpoint,
     identity: Arc<DeviceIdentity>,
+    concurrent_delivery: bool,
 ) -> (SocketAddr, tokio::task::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -93,7 +94,13 @@ async fn listen(
                     let identity = identity.clone();
                     sessions.spawn(async move {
                         let channel = SecureChannel::accept(socket,&identity).await.unwrap();
-                        endpoint.serve_connection_checked(channel,Some(&identity)).await.unwrap();
+                        // Direct delivery can win and cancel the competing upload.
+                        // Keep the test office alive for subsequent authenticated calls.
+                        match endpoint.serve_tcp_connection_checked(channel,&identity).await {
+                            Err(IndexedRelayError::Transport(crate::transport::TransportError::Io(io)))
+                                if concurrent_delivery && io.kind() == std::io::ErrorKind::UnexpectedEof => {}
+                            result => result.unwrap(),
+                        }
                     });
                 }
                 Some(done) = sessions.join_next() => done.unwrap(),
@@ -173,7 +180,7 @@ async fn turn_issuer_discovered_during_call_setup_can_issue_the_first_credential
         root.path(),
         &device,
     );
-    let (addr, server) = listen(endpoint, issuer.clone()).await;
+    let (addr, server) = listen(endpoint, issuer.clone(), false).await;
     let client = tempfile::tempdir().unwrap();
     let (node, roster, _) = participant(client.path(), device, &DeviceIdentity::generate(), addr);
     let office_id = issuer.user_id();
@@ -262,11 +269,11 @@ async fn with_site_services(
         west_endpoint = a.install(west_endpoint, west_root.path(), &west_device);
         east_endpoint = b.install(east_endpoint, east_root.path(), &east_device);
     }
-    let (waddr, wserver) = listen(west_endpoint.clone(), west.clone()).await;
-    let (eaddr, eserver) = listen(east_endpoint.clone(), east.clone()).await;
+    let linked = browser && std::env::var("MESH_TEST_LINKED_VIEW").as_deref() == Ok("1");
+    let (waddr, wserver) = listen(west_endpoint.clone(), west.clone(), linked).await;
+    let (eaddr, eserver) = listen(east_endpoint.clone(), east.clone(), false).await;
     let client_a = tempfile::tempdir().unwrap();
     let client_b = tempfile::tempdir().unwrap();
-    let linked = browser && std::env::var("MESH_TEST_LINKED_VIEW").as_deref() == Ok("1");
     let (left, right) = if linked {
         let account = Account::generate();
         let other = Account::from_secret_bytes_with_created_at(
@@ -321,10 +328,20 @@ async fn with_site_services(
         }
         caller.refresh_bridge_directory().await;
         callee.refresh_bridge_directory().await;
+        // This fixture runs no daemon digest worker. A concurrent attachment
+        // can dirty either inventory, including during the first exchange.
+        let prepare_linked = || {
+            if linked {
+                prepare(&west_endpoint.office);
+                prepare(&east_endpoint.office);
+            }
+        };
+        prepare_linked();
         west_endpoint
             .sync_with_relay_checked(eaddr, &west, &east.public())
             .await
             .unwrap();
+        prepare_linked();
         east_endpoint
             .sync_with_relay_checked(waddr, &east, &west.public())
             .await
@@ -372,6 +389,7 @@ async fn with_site_services(
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Request {
+    CheckLinkedTraffic,
     CreateGroup,
     Member {
         site: usize,
@@ -420,6 +438,11 @@ async fn serve_browser(nodes: [Arc<Node>; 2], offices: [String; 2]) {
     let mut input = BufReader::new(tokio::io::stdin()).lines();
     while let Some(line) = input.next_line().await.unwrap() {
         match serde_json::from_str::<Request>(&line).unwrap() {
+            Request::CheckLinkedTraffic => {
+                assert_eq!(nodes[0].account_id(), nodes[1].account_id());
+                Box::pin(nodes[0].check_linked_view_traffic()).await;
+                reply(json!(true));
+            }
             Request::CreateGroup => {
                 let group = nodes[0].install_voice_group_for_test(&nodes[1], true);
                 reply(json!(hex::encode(group.as_bytes())));

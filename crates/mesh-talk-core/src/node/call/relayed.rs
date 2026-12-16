@@ -628,6 +628,67 @@ mod tests {
     use crate::identity::account::Account;
 
     impl Node {
+        // Exercise ordinary traffic on the requesting SDK while its media
+        // relay is full. The third account never becomes a linked device.
+        pub(crate) async fn check_linked_view_traffic(self: &std::sync::Arc<Self>) {
+            use crate::node::test_support::{IndependentPeerRuntime, node_with_files};
+            use tokio::net::TcpListener;
+            let dir = tempfile::tempdir().unwrap();
+            let outgoing = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let incoming = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = incoming.local_addr().unwrap();
+            let (recipient, mut messages, mut files) = node_with_files(
+                dir.path(),
+                DeviceIdentity::generate(),
+                Account::generate(),
+                &self.signed_announce("viewer", outgoing.local_addr().unwrap().port()),
+            );
+            recipient.set_attachment_global_auto(true).unwrap();
+            self.roster.lock().unwrap().update(
+                &recipient.signed_announce("recipient", addr.port()),
+                addr.ip(),
+                &self.user_id(),
+            );
+            let mut source =
+                IndependentPeerRuntime::start_multithreaded(self.clone(), outgoing).await;
+            let mut sink =
+                IndependentPeerRuntime::start_multithreaded(recipient.clone(), incoming).await;
+            source.launch();
+            sink.launch();
+            let target = recipient.account_id();
+            let bytes = vec![0x5a; 512 * 1024];
+            let path = dir.path().join("payload.bin");
+            std::fs::write(&path, &bytes).unwrap();
+            let received = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+                let (chat, transfer) = tokio::join!(
+                    self.send_to_account(&target, b"relay busy", None),
+                    self.send_file_to_account(&target, &path, crate::file::FileKind::File)
+                );
+                chat.unwrap();
+                let file = transfer.unwrap();
+                std::fs::remove_file(path).unwrap();
+                let message = messages.recv().await.unwrap();
+                assert_eq!(message.from, self.user_id());
+                assert_eq!(message.text, b"relay busy");
+                assert_eq!(files.recv().await.unwrap().file_conv, file);
+                while !recipient
+                    .file_progress(file)
+                    .unwrap()
+                    .is_some_and(|p| p.done == p.total)
+                {
+                    recipient.pull_pending_files().await;
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                }
+                let output = dir.path().join("received.bin");
+                recipient.save_file(file, &output).unwrap();
+                assert_eq!(std::fs::read(output).unwrap(), bytes);
+            })
+            .await;
+            sink.stop().await;
+            source.pause().await;
+            received.expect("chat and file should arrive while TURN is occupied");
+        }
+
         pub(crate) fn link_view_fixture_peer(&self, peer: &Self) {
             assert_eq!(self.account_id(), peer.account_id());
             let binding = peer

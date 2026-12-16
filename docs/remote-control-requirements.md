@@ -36,6 +36,13 @@ a resumed WebView processes an event before the overdue timer. These outcomes
 use the existing visit deadline and connection events. They add no idle work,
 retained session history or signaling fields.
 
+If the local browser reports TURN allocation quota exhaustion (486), keep
+trying the other candidates in the same negotiation. Show the quota error
+when gathering fails or the connection fails or expires during setup. Do not
+infer quota exhaustion from an unreachable server, store server addresses
+from error events, replace a peer stop or retry automatically. A successful
+visit must report later connection loss normally.
+
 Use the existing authenticated device signaling and configured call ICE
 servers. The `linked-view/1` prefix distinguishes this exchange from voice
 and video calls. It can travel on a direct channel or through the live, sealed
@@ -351,6 +358,26 @@ Together with selected relay pairs and input assertions, this exercises
 restrictive source NAT on the WebRTC path. The SDK signaling fixture
 runs outside those namespaces. Public WAN performance, independent ISP
 networks and native desktop behavior still require physical verification.
+
+For RC-08, install coturn and set `SDK_TEST_BINARY` as above. From
+`frontend/`, run the loopback fixture with the current SDK test executable.
+
+```sh
+MESH_TEST_LINKED_VIEW=1 MESH_TALK_TURN_MEDIA=1 MESH_TEST_TURN_LOOPBACK=1 \
+MESH_TALK_TURN_SDK_HOST="$SDK_TEST_BINARY" \
+npx playwright test e2e/call-media-turn.spec.ts --workers=1 -g quota
+```
+
+Reserve the viewer relay's only allocation in an independent browser context.
+Request control with relay-only ICE. While the quota is occupied the same
+SDK sends a message and a 512 KiB file over a direct loopback path to a
+third account. Check the recipient's authenticated message and exported
+bytes after deleting the original. Require a quota-specific failure without
+an offer, video or input. Restart the test listener with normal capacity
+at the same address. Only an explicit retry may request fresh credentials.
+Verify a selected relay pair, decoded frames and cleanup after revocation.
+This checks isolation of ordinary messaging from a media allocation limit.
+It does not measure public relay throughput or disk quotas for offline mail.
 
 In the direct case, loop one two-tone source frame. Check both halves of the
 received picture, advancing decode counts and active input over at least

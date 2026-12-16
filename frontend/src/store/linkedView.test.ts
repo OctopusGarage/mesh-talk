@@ -686,6 +686,8 @@ async function startViewer(
   const pc = {
     connectionState: "connecting",
     onconnectionstatechange: undefined as undefined | (() => void),
+    onicecandidateerror: null as
+      null | ((event: { errorCode: number }) => void),
     createDataChannel: (label: string) => Object.assign(channel, { label }),
     addTransceiver: vi.fn(),
     createOffer: vi.fn(),
@@ -741,6 +743,47 @@ async function startViewer(
     view.firstFrame(stream, player as unknown as HTMLVideoElement);
   return { view, video, pc, stream, channel, player, play, present };
 }
+
+it.each([486, 701])(
+  "reports TURN quota only on confirmed allocation rejection (%s)",
+  async (errorCode) => {
+    const { pc } = await startViewer();
+    pc.onicecandidateerror!({ errorCode });
+    pc.onicecandidateerror!({ errorCode: 701 });
+    expect(pc.close).not.toHaveBeenCalled();
+    pc.connectionState = "failed";
+    pc.onconnectionstatechange!();
+    expect(update).toHaveBeenLastCalledWith({
+      phase: "failed",
+      endReason: errorCode === 486 ? "relayQuota" : "connectionLost",
+    });
+    expect(pc.onicecandidateerror).toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
+  },
+);
+
+it("allows a working route after a TURN rejection without relabeling later connection loss", async () => {
+  const { pc, play } = await startViewer();
+  pc.onicecandidateerror!({ errorCode: 486 });
+  play();
+  expect(update.mock.lastCall![0].phase).toBe("viewing");
+  pc.connectionState = "disconnected";
+  pc.onconnectionstatechange!();
+  expect(update).toHaveBeenLastCalledWith({
+    phase: "failed",
+    endReason: "connectionLost",
+  });
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("preserves explicit cancellation even when a TURN allocation failed", async () => {
+  const { pc, view } = await startViewer();
+  pc.onicecandidateerror!({ errorCode: 486 });
+  view.close();
+  expect(update).toHaveBeenLastCalledWith({ phase: "ended" });
+  expect(pc.onicecandidateerror).toBeNull();
+  expect(vi.getTimerCount()).toBe(0);
+});
 
 it.each(["disconnected", "failed"])(
   "retires control on %s and ignores late events after a fresh attempt",

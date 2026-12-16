@@ -317,6 +317,10 @@
         "guide": "docs/post-office-federation.md#one-to-one-call-deployment",
         "invariants": [
           {
+            "name": "TURN allocation exhaustion must preserve direct messaging and complete file delivery on the same SDK while a linked view is requested.",
+            "reference": "docs/remote-control-requirements.md#input-admission-and-verification"
+          },
+          {
             "name": "Direct and relayed linked-view signaling requires a live certified sibling with matching signing and encryption keys and verified same-account presence on the direct channel or in the relay roster. Duplicate sealed deliveries surface once.",
             "reference": "docs/remote-control-requirements.md#attended-viewing-prototype"
           },

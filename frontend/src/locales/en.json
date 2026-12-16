@@ -1947,6 +1947,7 @@
     "ended": "Session ended",
     "peerEnded": "The other computer ended the session.",
     "connectionLost": "Connection lost. Check the network on both computers, then retry.",
+    "relayQuota": "Could not connect. A TURN relay reached its allocation limit. Try again later.",
     "setupExpired": "The one-minute request expired. Make sure both computers are ready, then retry.",
     "visitExpired": "The 10-minute session ended. Start a new session to continue.",
     "playbackStopped": "Screen updates stopped. Reconnect to see the latest picture.",

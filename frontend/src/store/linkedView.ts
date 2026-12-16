@@ -28,7 +28,12 @@ type Phase =
   | "failed";
 export type ViewState = {
   phase: Phase;
-  endReason?: "peerEnded" | "connectionLost" | "setupExpired" | "visitExpired";
+  endReason?:
+    | "peerEnded"
+    | "connectionLost"
+    | "setupExpired"
+    | "visitExpired"
+    | "relayQuota";
   videoFailure?: "playbackStopped" | "playerUnsupported";
   control?: boolean;
   requested?: boolean;
@@ -155,6 +160,7 @@ export class LinkedView {
   private frameHandle?: number;
   private presentationDeadline = 0;
   private presented = false;
+  private relayQuota = false;
   private videoFailure?: ViewState["videoFailure"];
   private timer?: ReturnType<typeof setTimeout>;
   private deadline?: ReturnType<typeof linkedDeadline>;
@@ -425,6 +431,11 @@ export class LinkedView {
     const iceServers = await calls.iceServers(this.owner);
     if (!this.current()) return;
     const pc = (this.pc = new RTCPeerConnection({ iceServers }));
+    // One TURN allocation can fail while another route still works.
+    // Remember only the quota signal, never the server URL or credentials.
+    pc.onicecandidateerror = ({ errorCode }) => {
+      if (errorCode === 486) this.relayQuota = true;
+    };
     pc.onconnectionstatechange = () => {
       if (!this.current()) return;
       if (
@@ -481,11 +492,18 @@ export class LinkedView {
       await pc.setLocalDescription(await pc.createOffer());
     }
     if (!this.current()) return;
-    const sdp = await gatherComplete(
-      pc,
-      this.abort.signal,
-      hasSiteRelay(iceServers),
-    );
+    let sdp: string;
+    try {
+      sdp = await gatherComplete(
+        pc,
+        this.abort.signal,
+        hasSiteRelay(iceServers),
+      );
+    } catch (error) {
+      if (!this.relayQuota) throw error;
+      this.close("failed", true, "relayQuota");
+      return;
+    }
     if (!this.current()) return;
     if (!(await refreshMembership())) throw new Error("Device unavailable");
     if (!this.current()) return;
@@ -595,6 +613,13 @@ export class LinkedView {
       this.receivedVideo.stop();
       this.receivedVideo = undefined;
     }
+    if (this.pc) this.pc.onicecandidateerror = null;
+    if (
+      this.relayQuota &&
+      this.phase === "connecting" &&
+      (endReason === "connectionLost" || endReason === "setupExpired")
+    )
+      endReason = "relayQuota";
     this.pc?.close();
     this.publish(phase, undefined, endReason);
     if (notify && this.id) void this.send("stop").catch(() => {});

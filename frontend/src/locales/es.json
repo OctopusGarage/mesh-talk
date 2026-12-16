@@ -1947,6 +1947,7 @@
     "ended": "Sesión finalizada",
     "peerEnded": "El otro equipo finalizó la sesión.",
     "connectionLost": "Se perdió la conexión. Comprueba la red de ambos equipos y vuelve a intentarlo.",
+    "relayQuota": "No se pudo conectar. Un servidor TURN alcanzó su límite de asignaciones. Vuelve a intentarlo más tarde.",
     "setupExpired": "La solicitud caducó al cabo de un minuto. Comprueba que ambos equipos estén listos y vuelve a intentarlo.",
     "visitExpired": "La sesión de 10 minutos ha terminado. Inicia otra para continuar.",
     "playbackStopped": "La pantalla ha dejado de actualizarse. Vuelve a conectarte para ver la imagen actual.",

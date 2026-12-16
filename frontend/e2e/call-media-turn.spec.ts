@@ -157,8 +157,15 @@ function installGateway(
 const paths =
   linked && !loopback
     ? ["isolated", "reachable", "tcp", "blocked"]
-    : [...(loopback ? ["direct", "capture-loss"] : []), "reachable", "blocked"];
+    : [
+        ...(loopback
+          ? ["direct", "capture-loss", ...(sdkBinary ? ["quota"] : [])]
+          : []),
+        "reachable",
+        "blocked",
+      ];
 for (const path of paths) {
+  const quota = path === "quota";
   const captureLoss = path === "capture-loss";
   const direct = path === "direct" || captureLoss;
   const noRelay = direct || path === "isolated";
@@ -175,6 +182,7 @@ for (const path of paths) {
     const networks: string[] = [];
     const containers: string[] = [];
     const relays: ChildProcess[] = [];
+    let restoreCapacity: (() => Promise<void>) | undefined;
     const browsers: Browser[] = [];
     let host: ReturnType<typeof openCallSignalingHost> | undefined;
     const gateways: ReturnType<typeof installGateway>[] = [];
@@ -287,24 +295,41 @@ for (const path of paths) {
           ...(blocked ? [] : [`--allowed-peer-ip=${peer}`]),
         ];
         if (loopback && !direct) {
-          const relay = spawn(
-            "turnserver",
-            [
-              ...args,
-              "--no-tcp",
-              "--allow-loopback-peers",
-              "--pidfile=",
-              "--log-file=stdout",
-              "--relay-threads=1",
-              `--listening-port=${34790 + index}`,
-            ],
-            { stdio: "ignore" },
-          );
-          relays.push(relay);
-          await new Promise<void>((resolve, reject) => {
-            relay.once("error", reject);
-            relay.once("spawn", resolve);
-          });
+          const startRelay = async (limited: boolean) => {
+            const relay = spawn(
+              "turnserver",
+              [
+                ...args,
+                ...(limited ? ["--total-quota=1"] : []),
+                "--no-tcp",
+                "--allow-loopback-peers",
+                "--pidfile=",
+                "--log-file=stdout",
+                "--relay-threads=1",
+                `--listening-port=${34790 + index}`,
+              ],
+              { stdio: "ignore" },
+            );
+            relays.push(relay);
+            await new Promise<void>((resolve, reject) => {
+              relay.once("error", reject);
+              relay.once("spawn", resolve);
+            });
+            return relay;
+          };
+          const limited = quota && index === 0;
+          const relay = await startRelay(limited);
+          if (limited)
+            restoreCapacity = async () => {
+              // Closing the holder need not free every interface allocation
+              // immediately. Restore normal capacity on the same listener.
+              const stopped = new Promise<void>((resolve) =>
+                relay.once("exit", () => resolve()),
+              );
+              expect(relay.kill()).toBe(true);
+              await stopped;
+              await startRelay(false);
+            };
         } else if (!noRelay)
           docker("exec", "-d", site.relay, "turnserver", ...args);
         // Chromium loops this single YUV420 frame. Require the same dark
@@ -347,6 +372,7 @@ for (const path of paths) {
       );
       const negotiated = new Set<string>();
       const issued = new Set<number>();
+      let viewerRequests = 0;
       for (const [index, page] of pages.entries()) {
         // Serve the host Vite modules over the debugging pipe. Only browser
         // HTTP requests matching this origin are forwarded. ICE stays isolated.
@@ -358,6 +384,7 @@ for (const path of paths) {
           const sdk = host;
           await page.exposeFunction("__getCallIceServers", async () => {
             if (noRelay) return [];
+            if (index === 0) viewerRequests++;
             const servers = await sdk.ice(index);
             expect(servers).toHaveLength(1);
             const [expiry, device] = servers[0].username!.split(":");
@@ -431,6 +458,110 @@ for (const path of paths) {
               }
             };
           });
+      if (quota && host) {
+        const [viewer, source] = pages;
+        const receiver = sites[0].id;
+        const peer = sites[1].id;
+        // Hold the site's only allocation from a different browser context.
+        const holder = await browsers[0].newPage();
+        await holder.evaluate(
+          async (iceServers) => {
+            const pc = new RTCPeerConnection({
+              iceServers,
+              iceTransportPolicy: "relay",
+            });
+            pc.createDataChannel("busy");
+            const allocated = new Promise<void>((resolve, reject) => {
+              pc.onicecandidate = ({ candidate }) => {
+                if (candidate?.type === "relay") resolve();
+                else if (!candidate) reject(new Error("No reservation"));
+              };
+            });
+            await pc.setLocalDescription(await pc.createOffer());
+            await allocated;
+            Object.assign(window, { reservation: pc });
+          },
+          await host.ice(0),
+        );
+        expect(
+          await source.evaluate(
+            (id) => window.__callMediaHarness.linked(id, true),
+            receiver,
+          ),
+        ).toBe(true);
+        const request = () =>
+          viewer.evaluate(
+            (id) => window.__callMediaHarness.linked(id, false, true),
+            peer,
+          );
+        const status = () =>
+          viewer.evaluate(() => window.__callMediaHarness.linkedStatus());
+        const sdk = host;
+        const [started, delivered] = await Promise.all([
+          request(),
+          (async () => {
+            await expect.poll(() => viewerRequests).toBe(1);
+            return sdk.native(0, "check_linked_traffic", {});
+          })(),
+        ]);
+        expect(started).toBe(true);
+        expect(delivered).toBe(true);
+        expect(await status()).toMatchObject({
+          phase: "failed",
+          endReason: "relayQuota",
+        });
+        expect(negotiated.size).toBe(0);
+        expect(
+          await source.evaluate(() => window.__callMediaHarness.inputLog()),
+        ).toEqual([]);
+        expect(
+          await viewer.evaluate(() =>
+            window.__callMediaHarness.everConnected(),
+          ),
+        ).toBe(false);
+        await holder.evaluate(() =>
+          (
+            window as unknown as { reservation: RTCPeerConnection }
+          ).reservation.close(),
+        );
+        await holder.close();
+        await restoreCapacity!();
+        // Verify the rejection is stable until an explicit new request.
+        expect(await status()).toMatchObject({
+          phase: "failed",
+          endReason: "relayQuota",
+        });
+        expect(viewerRequests).toBe(1);
+        expect(await request()).toBe(true);
+        await expect
+          .poll(status, { timeout: 30000 })
+          .toMatchObject({ phase: "viewing" });
+        expect(viewerRequests).toBe(2);
+        await expect
+          .poll(() => viewer.evaluate(() => window.__callMediaHarness.stats(1)))
+          .toMatchObject({
+            dtls: true,
+            localType: "relay",
+            remoteType: "relay",
+          });
+        await expect
+          .poll(() =>
+            viewer.evaluate(async () =>
+              Number((await window.__callMediaHarness.stats(1)).videoFrames),
+            ),
+          )
+          .toBeGreaterThan(0);
+        await source.evaluate(() => window.__callMediaHarness.revoke());
+        await expect
+          .poll(status, { timeout: 30000 })
+          .toMatchObject({ phase: "ended", endReason: "peerEnded" });
+        await expect
+          .poll(() =>
+            source.evaluate(() => window.__callMediaHarness.cleaned()),
+          )
+          .toBe(true);
+        return;
+      }
       if (linked) {
         for (const index of [1, 0]) {
           expect(
