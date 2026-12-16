@@ -448,12 +448,14 @@
       "name": "Pair, inspect and revoke devices",
       "subject_file": "frontend/src/features/chat/LinkDeviceDialog.tsx",
       "min_score": 0.85,
-      "scenario": "Review the desktop flow to pair, inspect and revoke devices.",
+      "scenario": "Review the desktop flow to pair, inspect and revoke devices. Prepare to share on one PC and request viewing from the selected linked PC.",
       "rubric": [
-        "Distinguish active, pending and expired pairing, and make device identity visible before removal."
+        "Distinguish active, pending and expired pairing, and make device identity visible before removal.",
+        "Check the peer ID and distinguish viewing from keyboard and mouse control. Verify that a canceled picker cannot resume sharing and that downgrading to viewing stops input across visits."
       ],
       "context_files": [
-        "frontend/src/features/chat/PersonalDevices.tsx"
+        "frontend/src/features/chat/PersonalDevices.tsx",
+        "frontend/src/features/chat/LinkedViewDialog.tsx"
       ]
     },
     {
@@ -717,10 +719,12 @@
       "min_score": 0.85,
       "scenario": "Review the desktop flow to configure notifications, calls and media tests.",
       "rubric": [
-        "Distinguish OS permission from app preference and allow stopping a test independently."
+        "Distinguish OS permission from app preference and allow stopping a test independently.",
+        "Check that experimental remote control is labeled before authorization. Require an explicit device, display and separate input grant. Verify the host can see the expiry and stop access after leaving settings."
       ],
       "context_files": [
         "frontend/src/features/chat/NotificationPermissionHelp.tsx",
+        "frontend/src/features/chat/settings/PreparedViewSettings.tsx",
         "frontend/src/features/chat/settings/MediaDeviceCheck.tsx"
       ]
     },
