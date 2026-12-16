@@ -237,6 +237,7 @@ test("shared Cargo configuration selects every workspace crate via owning contra
     "global_profile_recovery_retries_unknown_work_after_verified_proof_arrives",
     "known_profile_callback_progresses_behind_blocked_other_conversation",
     "node::account_profile::tests::",
+    "node::account_profile_data::indexed::status::tests::",
     "node::account_profile_data::indexed::tests::",
     "node::account_profile_data::tests::",
     "node::account_profile_io::tests::",
