@@ -689,6 +689,34 @@ for (const path of paths) {
               (await inputs()).filter((event) => event === "begin"),
             ).toHaveLength(2);
           }
+          if (direct) {
+            // Simulate a WebView refusing capture for a real pointerdown.
+            // No down may reach the host if we cannot track the release.
+            const downs = (await inputs()).filter((event) => event === "down");
+            await video.evaluate((element: HTMLVideoElement) => {
+              element.setPointerCapture = () => {
+                throw new DOMException("Pointer unavailable", "NotFoundError");
+              };
+            });
+            await mouse.move(x, y);
+            await mouse.down();
+            try {
+              await expect.poll(phase).toBe("ended");
+              await expect
+                .poll(async () => (await inputs()).slice(-1)[0])
+                .toBe("end");
+              expect(
+                (await inputs()).filter((event) => event === "down"),
+              ).toEqual(downs);
+            } finally {
+              await mouse.up();
+            }
+            await reconnectForControl();
+            await expect(video).toHaveAttribute("data-active", "true");
+            await video.click();
+            await keyboard.press("r");
+            await expect.poll(inputs).toContain("r");
+          }
           await pages[1].evaluate(() => window.__callMediaHarness.pauseInput());
           await expect(video).toHaveAttribute("data-active", "false");
           await keyboard.press("b");
@@ -704,7 +732,7 @@ for (const path of paths) {
           const downgradedVisit = () =>
             pages[0].evaluate(
               (index) => window.__callMediaHarness.stats(index),
-              3,
+              direct ? 4 : 3,
             );
           await expect
             .poll(downgradedVisit)

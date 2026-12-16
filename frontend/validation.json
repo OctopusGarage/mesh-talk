@@ -45,7 +45,7 @@
         "guide": "docs/remote-control-requirements.md#attended-viewing-prototype",
         "invariants": [
           {
-            "name": "Only the active received stream can establish viewing. Control requires recent frame presentation. A late message cannot renew expired control. Recheck challenge age and local queue delay before native dispatch using both local clocks. A muted, ended or stalled picture cannot keep input active, even during a drag. Losing the original capture or the current sending clone retires the whole grant before queued input, even before notification.",
+            "name": "A remote press requires confirmed local pointer capture. Capture failure ends the visit without pressing a host button. Only the active received stream can establish viewing. Control requires recent frame presentation. A late message cannot renew expired control. Recheck challenge age and local queue delay before native dispatch using both local clocks. A muted, ended or stalled picture cannot keep input active, even during a drag. Losing the original capture or the current sending clone retires the whole grant before queued input, even before notification.",
             "reference": "docs/remote-control-requirements.md#input-admission-and-verification"
           },
           {

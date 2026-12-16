@@ -30,7 +30,7 @@ export function captureInput(
   let lastMove = -Infinity;
   function point(
     event: MouseEvent,
-    action: "move" | "down" | "up" | "secondary" | "wheel",
+    action: "move" | "up" | "wheel",
     delta = 0,
   ) {
     const at = picturePoint(video, event.clientX, event.clientY);
@@ -49,18 +49,36 @@ export function captureInput(
         ![0, 2].includes(e.button)
       )
         return;
-      video.focus();
-      if (point(e, e.button === 0 ? "down" : "secondary") && e.button === 0) {
+      e.preventDefault();
+      const at = picturePoint(video, e.clientX, e.clientY);
+      if (!at) return;
+      video.focus({ preventScroll: true });
+      if (events.signal.aborted) return;
+      const action = e.button === 0 ? "down" : "secondary";
+      if (action === "down") {
+        // Never press a host button if its release could escape the viewer.
+        try {
+          video.setPointerCapture(e.pointerId);
+        } catch {
+          return stop();
+        }
+        if (!video.hasPointerCapture(e.pointerId)) return stop();
         drag = e.pointerId;
-        video.setPointerCapture(drag);
       }
+      send({ kind: "point", action, ...at, delta: 0 });
     },
     options,
   );
   video.addEventListener(
     "pointermove",
     (e) => {
-      if (!e.isTrusted || !e.isPrimary || e.timeStamp - lastMove < 16) return;
+      if (!e.isTrusted || !e.isPrimary) return;
+      if (drag !== undefined) {
+        if (e.pointerId !== drag) return;
+        // A chord can release the primary button without a pointerup.
+        if (!(e.buttons & 1)) return stop();
+      }
+      if (e.timeStamp - lastMove < 16) return;
       lastMove = e.timeStamp;
       point(e, "move");
     },
@@ -75,12 +93,18 @@ export function captureInput(
     },
     options,
   );
-  const cancel = () => {
-    if (drag !== undefined) stop();
+  const cancel = (e: PointerEvent) => {
+    if (e.pointerId === drag) stop();
   };
   video.addEventListener("lostpointercapture", cancel, options);
   video.addEventListener("pointercancel", cancel, options);
-  window.addEventListener("blur", cancel, options);
+  window.addEventListener(
+    "blur",
+    () => {
+      if (drag !== undefined) stop();
+    },
+    options,
+  );
   video.addEventListener("contextmenu", (e) => e.preventDefault(), options);
   video.addEventListener(
     "wheel",
@@ -120,5 +144,10 @@ export function captureInput(
     },
     options,
   );
-  return () => events.abort();
+  return () => {
+    events.abort();
+    if (drag !== undefined && video.hasPointerCapture(drag))
+      video.releasePointerCapture(drag);
+    drag = undefined;
+  };
 }

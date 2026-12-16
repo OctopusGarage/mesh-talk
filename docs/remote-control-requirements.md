@@ -249,6 +249,13 @@ at most 16 pending events and rejects local IPC delayed over 800 ms.
 The sender stops above 8 KiB of buffered data. Native visits expire after
 four seconds of silence or ten minutes, whichever comes first. On normal release,
 use the final pointer coordinates even if the controller skipped a move.
+Before sending a primary press, the controller must confirm that the
+viewer captured the pointer. Refusal ends the visit without sending the
+press. End the visit if capture is lost mid-drag, the window loses focus
+during a drag or the primary button disappears from the pressed buttons
+before release. Ignore other pointers during a drag. Release any local
+capture on downgrade or disconnect. The existing input listeners own this
+check and run only during active control.
 If native input fails, retire that visit immediately.
 On interruption, attempt only a button release at the current cursor position
 for a drag owned by the visit. Never replay the last remote coordinates.
@@ -336,7 +343,10 @@ on the direct path and verify its track remains live and unmuted. For
 the relayed path, pause one test relay during the drag.
 The host must retire the input visit without receiving a button-up. Restore
 transit, recheck the original grant and confirm a fresh request accepts
-new input without replaying keys typed during the outage. Downgrading
+new input without replaying keys typed during the outage. On the direct
+route, force pointer capture to throw on the next press. Verify that the
+host ends input without another button-down and that a fresh visit can
+click and type. Downgrading
 must keep the next visit read-only. In direct mode, remove the controller
 from the simulated host roster and deliver a device invalidation. Check
 that the player closes and the host releases capture. The SDK signaling

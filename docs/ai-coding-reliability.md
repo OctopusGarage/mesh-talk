@@ -445,6 +445,10 @@ only resources still owned by that operation without replaying stale state.
 For linked input, pair `normal_and_interrupted_drags_release_once` with both
 [non-posting native fixtures](remote-control-requirements.md#experimental-desktop-input).
 Check a different final position, a partial post and a local cursor move.
+Acquire and verify local pointer capture before committing a remote press.
+Exercise [capture refusal and cleanup](../frontend/src/features/chat/linkedInputEvents.test.ts)
+and check the host input log in the direct media fixture. A failed capture
+must leave no unmatched press even when the release happens elsewhere.
 
 Verify each native termination entry before global resource cleanup. The
 desktop exit owner must join storage users while the main loop can still
