@@ -112,7 +112,14 @@ test("documentation scope retains every required matrix identity and guards expe
 test("version-only gates verify release projections and update consumers before accepting scoped checks", () => {
   const linux = workflowJob(read("ci.yml"), "checks-linux");
   const version = step(linux, "Verify generated development version and release contracts");
-  const report = step(linux, "Report scoped non-product changes through Codecov");
+  const report = step(linux, "Publish development version coverage");
+  assert.doesNotMatch(step(linux, "Report scoped non-product changes through Codecov"), /version-only/u);
+  assert.ok(version.includes("--experimental-test-coverage"));
+  assert.ok(version.includes("--test-reporter=lcov --test-reporter-destination=version.lcov"));
+  assert.ok(version.includes("SF:scripts/release/version.mjs"));
+  assert.ok(report.includes("files: version.lcov"));
+  assert.ok(report.includes("disable_search: true"));
+  assert.doesNotMatch(report, /empty-upload|force:|dry_run:/u);
   const source = workflowJob(read("check-health.yml"), "source");
   const updates = step(source, "Test update display and restart for a development version change");
   const install = step(source, "Install documentation validator dependencies");
@@ -193,7 +200,7 @@ test("Codecov action and downloaded CLI versions are pinned independently", () =
       uploads++;
     }
   }
-  assert.equal(uploads, 9);
+  assert.equal(uploads, 10);
 });
 
 test("browser and native dependency installation use the same Linux-only preparation", async () => {
