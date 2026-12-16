@@ -58,7 +58,11 @@ PC for up to eight hours. A live post-office introduction can carry sealed
 signaling. Neither the viewing grant nor the route permits input.
 Authenticate each control request on the controller with the existing
 desktop identity check. Windows and Linux use the local password prompt.
-Only a Mac host issues a native input grant after separate system approval.
+Issue a native input grant only for a single monitor after host approval.
+Bind the approval to the original capture generation across the Mac system
+prompt or the Windows local password challenge. Retire the Windows observer
+on session, display or power interruption. Linux hosts remain view-only
+until input and capture can be bound to the same portal session.
 Keep input on the live channel. See the
 [remote control requirements](remote-control-requirements.md).
 

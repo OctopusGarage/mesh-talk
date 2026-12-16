@@ -7,10 +7,8 @@ repository.workspace = true
 description = "Mesh-Talk desktop app (Tauri) — a thin UI shell over mesh-talk-core."
 default-run = "mesh-talk"
 
-[target.'cfg(target_os = "macos")'.build-dependencies]
-cc = "1"
-
 [build-dependencies]
+cc = "1"
 tauri-build = { version = "2.7.2", features = [] }
 
 [features]

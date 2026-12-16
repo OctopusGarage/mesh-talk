@@ -160,6 +160,18 @@ function incoming(from: string, session = id) {
   dispatchLinkedView(event);
 }
 
+function mockInputHost() {
+  vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
+  vi.stubGlobal("navigator", {
+    userAgent: "Windows NT 10.0",
+    mediaDevices: { getDisplayMedia: picker },
+  });
+  vi.spyOn(linkedInput, "watch").mockResolvedValue({
+    generation: 42,
+    release: vi.fn(),
+  });
+}
+
 function prepareCapture() {
   const cloneStop = vi.fn();
   const source = {
@@ -334,6 +346,7 @@ it.each(["initial", "answer"])(
       width: 1920,
       height: 1080,
     });
+    mockInputHost();
     vi.spyOn(linkedInput, "authorize").mockResolvedValue("token");
     const end = vi.spyOn(linkedInput, "end").mockResolvedValue();
     expect(await prepareView("owner", "viewer", true)).toBe(true);
@@ -681,6 +694,7 @@ it.each(["local stop", "device removal", "missed notification"])(
       width: 1920,
       height: 1080,
     });
+    mockInputHost();
     let allow!: (value: string) => void;
     const authorize = vi.spyOn(linkedInput, "authorize").mockImplementationOnce(
       () =>
@@ -691,7 +705,7 @@ it.each(["local stop", "device removal", "missed notification"])(
     const end = vi.spyOn(linkedInput, "end").mockResolvedValue();
     const grant = prepareView("owner", "viewer", true);
     await vi.advanceTimersByTimeAsync(1);
-    expect(authorize).toHaveBeenCalledWith("owner", "viewer", true);
+    expect(authorize).toHaveBeenCalledWith("owner", "viewer", 42);
     incoming("viewer");
     expect(source.clone).not.toHaveBeenCalled();
     if (reason === "local stop") revokePreparedView();
@@ -712,23 +726,28 @@ it.each(["local stop", "device removal", "missed notification"])(
   },
 );
 
-it("retires the original capture and its Mac observer on a local interruption", async () => {
-  vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
-  vi.stubGlobal("navigator", {
-    userAgent: "Macintosh",
-    mediaDevices: { getDisplayMedia: picker },
-  });
-  const release = vi.fn();
-  const watch = vi.spyOn(linkedInput, "watch").mockResolvedValue(release);
-  mockConnection();
-  prepareCapture();
-  expect(await prepareView("owner", "viewer")).toBe(true);
-  watch.mock.calls[0][1]();
-  expect(usePreparedView.getState().status).toBeNull();
-  expect(release).toHaveBeenCalledOnce();
-  expect(stop).toHaveBeenCalledOnce();
-  expect(vi.getTimerCount()).toBe(0);
-});
+it.each(["Macintosh", "Windows NT 10.0"])(
+  "retires the original capture and its %s observer on a local interruption",
+  async (userAgent) => {
+    vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
+    vi.stubGlobal("navigator", {
+      userAgent,
+      mediaDevices: { getDisplayMedia: picker },
+    });
+    const release = vi.fn();
+    const watch = vi
+      .spyOn(linkedInput, "watch")
+      .mockResolvedValue({ generation: 42, release });
+    mockConnection();
+    prepareCapture();
+    expect(await prepareView("owner", "viewer")).toBe(true);
+    watch.mock.calls[0][1]();
+    expect(usePreparedView.getState().status).toBeNull();
+    expect(release).toHaveBeenCalledOnce();
+    expect(stop).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  },
+);
 it("stops immediately during Mac observer installation and disposes a late registration", async () => {
   vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
   vi.stubGlobal("navigator", {
@@ -740,7 +759,7 @@ it("stops immediately during Mac observer installation and disposes a late regis
   vi.spyOn(linkedInput, "watch").mockImplementation(
     () =>
       new Promise((resolve) => {
-        done = () => resolve(release);
+        done = () => resolve({ generation: 42, release });
       }),
   );
   mockConnection();
@@ -766,6 +785,7 @@ it.each(["ready", "connecting"])(
       width: 1920,
       height: 1080,
     });
+    mockInputHost();
     vi.spyOn(linkedInput, "authorize").mockResolvedValue("grant");
     const end = vi.spyOn(linkedInput, "end").mockResolvedValue();
     const deliver = vi.spyOn(linkedInput, "deliver").mockResolvedValue();
@@ -862,6 +882,7 @@ it("revokes control on a stalled roster refresh and ignores its late success", a
     width: 1920,
     height: 1080,
   });
+  mockInputHost();
   vi.spyOn(linkedInput, "authorize").mockResolvedValue("token");
   const end = vi.spyOn(linkedInput, "end").mockResolvedValue();
   expect(await prepareView("owner", "viewer", true)).toBe(true);
@@ -945,4 +966,49 @@ it("rejects an overdue native reply delivered before the WebView timer", async (
   expect(usePreparedView.getState().status).toBeNull();
   expect(stop).toHaveBeenCalledOnce();
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it("binds Windows input approval to the original observer and revokes on lock", async () => {
+  vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
+  vi.stubGlobal("navigator", {
+    userAgent: "Windows NT 10.0",
+    mediaDevices: { getDisplayMedia: picker },
+  });
+  const release = vi.fn();
+  const watch = vi
+    .spyOn(linkedInput, "watch")
+    .mockResolvedValue({ generation: 42, release });
+  const authorize = vi
+    .spyOn(linkedInput, "authorize")
+    .mockResolvedValue("approved");
+  const end = vi.spyOn(linkedInput, "end").mockResolvedValue();
+  mockConnection();
+  const { source } = prepareCapture();
+  source.getSettings = () => ({
+    displaySurface: "monitor",
+    width: 1920,
+    height: 1080,
+  });
+  expect(await prepareView("owner", "viewer", true)).toBe(true);
+  expect(authorize).toHaveBeenCalledExactlyOnceWith("owner", "viewer", 42);
+  watch.mock.calls[0][1]();
+  expect(end).toHaveBeenCalledExactlyOnceWith("approved");
+  expect(release).toHaveBeenCalledOnce();
+  expect(stop).toHaveBeenCalledOnce();
+  expect(usePreparedView.getState().status).toBeNull();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("rejects input without a registered native display even for a monitor", async () => {
+  mockConnection();
+  const { source } = prepareCapture();
+  source.getSettings = () => ({
+    displaySurface: "monitor",
+    width: 1920,
+    height: 1080,
+  });
+  const authorize = vi.spyOn(linkedInput, "authorize");
+  expect(await prepareView("owner", "viewer", true)).toBe(false);
+  expect(authorize).not.toHaveBeenCalled();
+  expect(stop).toHaveBeenCalledOnce();
 });

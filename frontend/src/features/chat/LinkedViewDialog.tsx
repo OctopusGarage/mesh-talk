@@ -1,4 +1,4 @@
-import { isMacOverlay } from "@/lib/platform";
+import { supportsLinkedInputHost } from "@/lib/platform";
 import { captureInput } from "./linkedInputEvents";
 import { RemoteViewStage } from "@/features/chat/FeatureStage";
 import { useLayoutEffect, useRef, useState } from "react";
@@ -123,11 +123,11 @@ export function LinkedViewDialog({
           {t(
             control
               ? "linkedView.controlActive"
-              : requested && isMacOverlay()
+              : requested && supportsLinkedInputHost()
                 ? "linkedView.request"
                 : phase === "viewing" && requestInput
                   ? "linkedView.readOnly"
-                  : phase === "waiting" && isMacOverlay()
+                  : phase === "waiting" && supportsLinkedInputHost()
                     ? "linkedView.waitingControl"
                     : phase === "connecting"
                       ? "call.connecting"
@@ -138,7 +138,7 @@ export function LinkedViewDialog({
           )}
           {phase === "viewing" && resolution && <> · {resolution}</>}
         </p>
-        {((requested && isMacOverlay()) ||
+        {((requested && supportsLinkedInputHost()) ||
           phase === "verify" ||
           (requestInput && phase === "failed" && !videoFailure)) && (
           <p>{t("linkedView.inputDetail")}</p>
@@ -210,7 +210,7 @@ export function LinkedViewDialog({
               {t("linkedView.pauseInput")}
             </Button>
           )}
-          {requested && isMacOverlay() && (
+          {requested && supportsLinkedInputHost() && (
             <Button onClick={() => void session.current?.approve(true)}>
               {t("linkedView.allowInput")}
             </Button>
@@ -218,7 +218,7 @@ export function LinkedViewDialog({
           {phase === "approve" && (
             <Button onClick={() => void session.current?.approve()}>
               {t(
-                requested && isMacOverlay()
+                requested && supportsLinkedInputHost()
                   ? "linkedView.onlyView"
                   : "linkedView.choose",
               )}

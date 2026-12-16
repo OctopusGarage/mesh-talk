@@ -1,6 +1,6 @@
 # Remote control across linked computers and the mobile PWA
 
-**Status** — Experimental desktop viewing and single-display Mac control. The [roadmap](roadmap.md#remote-computer-control)
+**Status** — Experimental desktop viewing and single-display Mac and Windows control. The [roadmap](roadmap.md#remote-computer-control)
 sets the sequence. Phase 1 is PC-to-PC. The mobile PWA becomes a controller
 later. No remote desktop capability or relay provider is implied by today's
 phone pairing, window sharing or post-office access.
@@ -95,13 +95,14 @@ A delayed picker or ICE result cannot restore access. No grant is synchronized
 or restored after restart. There is no new idle poll. Measure capture power,
 memory, expiry while backgrounded and return to idle on native hosts.
 
-## Experimental Mac input
+## Experimental desktop input
 
-Use a Mac host and a linked macOS, Windows or Linux desktop controller.
-Enable calls on both. On the host, grant Mesh Talk
-Accessibility and screen recording access in System Settings. Connect one
-display. Sharing a window remains view-only. The host must be signed in and
-awake. Only enable input for a PC trusted to interact with the entire desktop.
+Use a Mac or Windows host and a linked macOS, Windows or Linux desktop
+controller. Enable calls on both. On a Mac host, grant Mesh Talk
+Accessibility and screen recording access in System Settings. On Windows,
+use the local console and verify your Mesh Talk password on the host.
+Connect one display. Sharing a window remains view-only.
+The host must be signed in and awake. Only enable input for a PC trusted to interact with the entire desktop.
 
 - Before leaving, choose **Allow control for 8 hours** for the exact PC in
   the remote viewing settings. Select the entire monitor and authenticate
@@ -123,9 +124,31 @@ awake. Only enable input for a PC trusted to interact with the entire desktop.
   Late data channels and subsequent visits cannot restore input.
   **Stop access** releases the capture and input. Control requires a new
   explicit authorization after downgrade. A closed app never restores grants.
-  Windows and Linux can request control of a Mac. They currently support
-  only viewing when acting as hosts. Browser and mobile clients do not
+  Linux hosts support only viewing. Browser and mobile clients do not
   expose controller actions. Verify each desktop pairing before deployment.
+
+### Windows host checks
+
+The Windows host creates one hidden message window on the UI thread while
+the picker grant exists. Registration must succeed within five seconds.
+Session changes, display changes, sleep and screen power loss retire the
+grant. Closing a previous observer cannot close a replacement. The local
+password verification must refer to the original capture generation.
+Require a single active monitor on the local default desktop. Reject input
+while local modifiers are down. Use Ctrl for the supported shortcuts.
+Keep the app at normal privilege. Elevated applications and the secure
+desktop are outside the supported scope.
+
+From a Windows developer shell, run the background-only observer and event
+fixture. It substitutes a recorder for every input post and simulates the
+desktop queries. The hidden window and its notification registrations are
+real. Verify the system picker, lock, drag cancellation, display scaling and
+typing separately with a test account on an isolated interactive desktop.
+
+```powershell
+cl /nologo /W4 src-tauri/windows/LinkedInputTests.c user32.lib wtsapi32.lib /Fe:linked-input-tests.exe
+.\linked-input-tests.exe
+```
 
 ### Input admission and verification
 
@@ -309,7 +332,7 @@ purposes. None authorizes screen capture or input.
 The owner must be able to authorize a specific PC before leaving home.
 Default to off. Keep one-time approval and an explicit pre-authorized mode.
 The current picker-backed grant covers viewing and, with separate local
-approval on a Mac, input. Apply the following requirements before releasing
+approval on a Mac or Windows PC, input. Apply the following requirements before releasing
 persistent access or graduating interactive access from experimental status.
 
 1. The local desktop host owns the policy. Store it outside synced preferences

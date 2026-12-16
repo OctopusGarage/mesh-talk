@@ -38,11 +38,19 @@ const SILENCE: Duration = Duration::from_secs(4);
 static GRANT: Mutex<Option<Grant>> = Mutex::new(None);
 
 struct Capture {
+    #[cfg(windows)]
+    observer: usize,
     generation: u32,
     invalidated: tauri::ipc::Channel<()>,
     _retired: tokio::sync::oneshot::Sender<()>,
 }
 static CAPTURE: Mutex<Option<Capture>> = Mutex::new(None);
+#[cfg(windows)]
+unsafe extern "C" {
+    fn mesh_watch_display(generation: u32, retire: extern "C" fn(u32)) -> usize;
+    fn mesh_unwatch_display(observer: usize, generation: u32);
+}
+#[cfg(target_os = "macos")]
 unsafe extern "C" {
     fn mesh_watch_display(generation: u32, retire: extern "C" fn(u32));
     fn mesh_unwatch_display(generation: u32);
@@ -65,7 +73,12 @@ fn retire_capture(generation: u32, notify: bool) {
     };
     // SAFETY: the generation selects only this registration.
     unsafe {
+        #[cfg(target_os = "macos")]
         mesh_unwatch_display(generation);
+        #[cfg(windows)]
+        if let Some(c) = &retired {
+            mesh_unwatch_display(c.observer, generation);
+        }
     }
     if notify && let Some(c) = retired {
         let _ = c.invalidated.send(());
@@ -76,7 +89,8 @@ extern "C" fn interrupted(generation: u32) {
 }
 
 #[tauri::command]
-pub(crate) fn watch_linked_display(
+pub(crate) async fn watch_linked_display(
+    handle: tauri::AppHandle,
     app: tauri::State<'_, AppState>,
     state: tauri::State<'_, NodeState>,
     owner: String,
@@ -93,6 +107,8 @@ pub(crate) fn watch_linked_display(
             return Err(denied());
         }
         *slot = Some(Capture {
+            #[cfg(windows)]
+            observer: 0,
             generation,
             invalidated,
             _retired: retired,
@@ -100,7 +116,11 @@ pub(crate) fn watch_linked_display(
     }
     // SAFETY: registration has no borrowed data. Queued notifications carry
     // the original generation and cannot retire a replacement.
-    unsafe { mesh_watch_display(generation, interrupted) }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = handle;
+        unsafe { mesh_watch_display(generation, interrupted) }
+    }
     tauri::async_runtime::spawn(async move {
         tokio::select! {
             _=locked.changed()=>{},
@@ -110,7 +130,47 @@ pub(crate) fn watch_linked_display(
         }
         retire_capture(generation, true);
     });
+    #[cfg(windows)]
+    if !install_observer(handle, generation).await {
+        retire_capture(generation, false);
+        return Err(denied());
+    }
     Ok(generation)
+}
+
+#[cfg(windows)]
+async fn install_observer(handle: tauri::AppHandle, generation: u32) -> bool {
+    let (done, result) = tokio::sync::oneshot::channel();
+    if handle
+        .run_on_main_thread(move || {
+            // No registration or window destruction under the capture lock.
+            // SAFETY: only a numeric handle and a static callback cross the boundary.
+            let observer = unsafe { mesh_watch_display(generation, interrupted) };
+            if observer == 0 {
+                return;
+            }
+            let installed = CAPTURE.lock().is_ok_and(|mut slot| {
+                if let Some(c) = slot.as_mut().filter(|c| c.generation == generation) {
+                    c.observer = observer;
+                    return true;
+                }
+                false
+            });
+            if !installed {
+                // SAFETY: a retired generation can only close its own hidden window.
+                unsafe { mesh_unwatch_display(observer, generation) };
+            } else if done.send(()).is_err() {
+                retire_capture(generation, false);
+            }
+        })
+        .is_err()
+    {
+        return false;
+    }
+    matches!(
+        tokio::time::timeout(Duration::from_secs(5), result).await,
+        Ok(Ok(()))
+    )
 }
 #[tauri::command]
 pub(crate) fn unwatch_linked_display(generation: u32) {
@@ -183,33 +243,33 @@ pub(crate) enum Action {
 }
 
 fn keyboard(key: &str, command: bool) -> Option<(u16, Vec<u16>)> {
-    let code = if command {
+    let (mac, windows) = if command {
         match key {
-            "a" => 0,
-            "c" => 8,
-            "v" => 9,
-            "x" => 7,
-            "z" => 6,
-            "s" => 1,
+            "a" => (0, 65),
+            "c" => (8, 67),
+            "v" => (9, 86),
+            "x" => (7, 88),
+            "z" => (6, 90),
+            "s" => (1, 83),
             _ => return None,
         }
     } else {
         match key {
-            "Enter" => 36,
-            "Tab" => 48,
-            "Backspace" => 51,
-            "Delete" => 117,
-            "ArrowLeft" => 123,
-            "ArrowRight" => 124,
-            "ArrowDown" => 125,
-            "ArrowUp" => 126,
+            "Enter" => (36, 13),
+            "Tab" => (48, 9),
+            "Backspace" => (51, 8),
+            "Delete" => (117, 46),
+            "ArrowLeft" => (123, 37),
+            "ArrowRight" => (124, 39),
+            "ArrowDown" => (125, 40),
+            "ArrowUp" => (126, 38),
             _ if key.chars().count() == 1 && !key.chars().any(char::is_control) => {
                 return Some((0, key.encode_utf16().collect()));
             }
             _ => return None,
         }
     };
-    Some((code, Vec::new()))
+    Some((if cfg!(windows) { windows } else { mac }, Vec::new()))
 }
 fn dimensions(display: u64) -> (u32, u32) {
     ((display >> 16) as u16 as u32, display as u16 as u32)
@@ -292,6 +352,8 @@ pub(crate) async fn authorize_linked_input(
     owner: String,
     peer: String,
     host: bool,
+    generation: u32,
+    password: Option<String>,
 ) -> Result<String, CommandError> {
     let admission = RuntimeAdmission::capture(&app, &state, &owner)?;
     let revision = app.app_lock().authorization_revision()?;
@@ -304,12 +366,18 @@ pub(crate) async fn authorize_linked_input(
         .as_ref()
         .ok_or_else(denied)?
         .generation;
+    if capture != generation {
+        return Err(denied());
+    }
     let screen = display()?;
     let check = |runtime: &mesh_talk_core::node::NodeRuntime| {
         crate::linked_controller::linked_keys(runtime, &settings, &owner, &peer)
     };
     let keys = admission.with_runtime(check).await?;
-    crate::app_lock::authenticate_device_owner(
+    let proof = crate::app_lock::SensitiveAction::verify(
+        &app,
+        admission.lease(),
+        password,
         "allow the selected linked PC to use your mouse and keyboard",
     )
     .await?;
@@ -322,7 +390,7 @@ pub(crate) async fn authorize_linked_input(
             if check(runtime)? != keys {
                 return Err(denied());
             }
-            app.app_lock().with_unchanged_revision(revision, || {
+            proof.commit_at_revision(revision, || {
                 let active = CAPTURE.lock().map_err(|_| denied())?;
                 if active.as_ref().map(|c| c.generation) != Some(capture) {
                     return Err(denied());

@@ -28,6 +28,7 @@
       ],
       "frontend": [
         "src/store/linkedControl.test.ts",
+        "src/lib/platform.test.ts",
         "src/lib/api/sensitiveInvoke.test.ts",
         "src/features/auth/SensitiveVerificationDialog.test.ts",
         "src/features/chat/linkedInputEvents.test.ts",
@@ -38,7 +39,7 @@
         "src/store/calls.test.ts"
       ],
       "capability": {
-        "summary": "View a linked screen and separately authorize experimental Mac control.",
+        "summary": "View a linked screen and separately authorize experimental Mac and Windows control.",
         "guide": "docs/remote-control-requirements.md#attended-viewing-prototype",
         "invariants": [
           {
@@ -46,7 +47,7 @@
             "reference": "docs/remote-control-requirements.md#input-admission-and-verification"
           },
           {
-            "name": "An explicit attempt may use a known route after presence expires. A retry must revalidate the selected linked peer. A downgrade must survive reconnect. Observe membership before the first read and recheck it after approval. Removal, read failure or expiry of the shared ten-second membership deadline retires the whole grant without affecting a replacement. Follow-up reads cannot renew the deadline.",
+            "name": "An explicit attempt may use a known route after presence expires. A retry must revalidate the selected linked peer. A downgrade must survive reconnect. Bind local input verification to the original picker generation. Observe membership before the first read and recheck it after approval. Removal, read failure or expiry of the shared ten-second membership deadline retires the whole grant without affecting a replacement. Follow-up reads cannot renew the deadline.",
             "reference": "docs/remote-control-requirements.md#prepare-a-computer-before-leaving"
           }
         ]

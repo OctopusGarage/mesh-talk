@@ -97,9 +97,12 @@ export async function prepareCallMedia(
       let peerRemoved = false;
       let linkedPeer, viewPhase, prepared, views, viewer, inputSession;
       const callRows = new Map();
-      window.__TAURI_INTERNALS__ = { invoke: async (command, args) => {
+      let captureGeneration = 0;
+      window.__TAURI_INTERNALS__ = { transformCallback: () => 1, unregisterCallback: () => {}, invoke: async (command, args) => {
+        if(command==='watch_linked_display' && args.invalidated) return ++captureGeneration;
+        if(command==='unwatch_linked_display' && args.generation===captureGeneration) return;
         if(command==='verify_linked_controller' && args.peer===linkedPeer) return;
-        if(command==='authorize_linked_input' && args.host && args.peer===linkedPeer) return 'test-host';
+        if(command==='authorize_linked_input' && args.host && args.peer===linkedPeer && captureGeneration && args.generation===captureGeneration) return 'test-host';
         if(command==='linked_input' && args.packet.token==='test-host' && args.packet.peer===linkedPeer){
           const {input,session}=args.packet;
           if(input.kind==='begin' && !inputSession) inputSession=session;
@@ -166,6 +169,8 @@ export async function prepareCallMedia(
           views = await import('/src/store/linkedView.ts');
           const owner = useAuth.getState().user.id;
           if (host) {
+            // Exercise the Windows host path with a simulated native picker and observer.
+            Object.defineProperty(navigator,'userAgent',{configurable:true,value:'Windows NT 10.0'});
             // Docker Chromium supplies a moving fake camera in place of the OS picker.
             navigator.mediaDevices.getDisplayMedia = async () => {
               const stream = await navigator.mediaDevices.getUserMedia({video:true});

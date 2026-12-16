@@ -1,4 +1,12 @@
 fn main() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        println!("cargo:rerun-if-changed=windows/LinkedInput.c");
+        cc::Build::new()
+            .file("windows/LinkedInput.c")
+            .compile("mesh_linked_input");
+        println!("cargo:rustc-link-lib=wtsapi32");
+        println!("cargo:rustc-link-lib=user32");
+    }
     #[cfg(target_os = "macos")]
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         println!("cargo:rerun-if-changed=macos/MediaPicker.m");

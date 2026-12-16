@@ -3,7 +3,10 @@ import { useLayoutEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { chat } from "@/lib/api/chat";
-import { isMacOverlay, lacksSystemWindowPicker } from "@/lib/platform";
+import {
+  supportsLinkedInputHost,
+  lacksSystemWindowPicker,
+} from "@/lib/platform";
 import { useSettings } from "@/store/settings";
 import { useChat } from "@/store/chat";
 import {
@@ -173,7 +176,7 @@ export function PreparedViewSettings({ owner }: { owner: string }) {
               </Button>
             </>
           )}
-          {peer && isMacOverlay() && (
+          {peer && supportsLinkedInputHost() && (
             <>
               <p className="text-xs">{t("linkedView.inputDetail")}</p>
               <Button

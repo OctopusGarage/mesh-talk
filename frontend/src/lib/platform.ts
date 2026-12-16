@@ -70,6 +70,16 @@ export function applyPlatformClass(): void {
   }
 }
 
+/** Only native hosts with a display observer and an input adapter. */
+export function supportsLinkedInputHost(): boolean {
+  return (
+    isMacOverlay() ||
+    (isTauri() &&
+      typeof navigator !== "undefined" &&
+      /Windows NT/i.test(navigator.userAgent || ""))
+  );
+}
+
 /** Linux capture comes from a portal-chosen image, which carries no monitor identity. */
 export function isLinuxDesktop(): boolean {
   return (

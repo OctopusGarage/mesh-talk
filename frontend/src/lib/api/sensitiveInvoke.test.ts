@@ -125,3 +125,20 @@ it("binds controller verification to the selected desktop and sends credentials 
     ],
   ]);
 });
+
+it("preserves the host capture generation across local password verification", async () => {
+  const prompt = vi.fn(async () => ({
+    password: "local-only",
+    current: () => true,
+  }));
+  unregister = registerSensitiveVerification(prompt);
+  invoke.mockRejectedValueOnce(required).mockResolvedValueOnce("token");
+  await expect(linkedInput.authorize("owner", "viewer", 42)).resolves.toBe(
+    "token",
+  );
+  const args = { owner: "owner", peer: "viewer", host: true, generation: 42 };
+  expect(invoke.mock.calls).toEqual([
+    ["authorize_linked_input", args],
+    ["authorize_linked_input", { ...args, password: "local-only" }],
+  ]);
+});

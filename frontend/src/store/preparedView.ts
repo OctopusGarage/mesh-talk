@@ -10,6 +10,7 @@ import {
   LinkedView,
   LINKED_PREFIX,
   chooseDisplay,
+  authorizeDisplay,
   releaseDisplay,
   linkedViewBusy,
   isLinkedDevice,
@@ -92,7 +93,7 @@ class Preparation {
       }
       if (this.control) {
         monitorSize(track);
-        const token = await linkedInput.authorize(this.owner, this.peer, true);
+        const token = await authorizeDisplay(this.owner, this.peer, track);
         if (!this.canPrepare()) {
           void linkedInput.end(token);
           this.end();

@@ -31,12 +31,20 @@ export const linkedInput = {
       owner,
       invalidated,
     });
-    return () => {
-      void invoke("unwatch_linked_display", { generation }).catch(() => {});
+    return {
+      generation,
+      release: () => {
+        void invoke("unwatch_linked_display", { generation }).catch(() => {});
+      },
     };
   },
-  authorize: (owner: string, peer: string, host: true) =>
-    invoke<string>("authorize_linked_input", { owner, peer, host }),
+  authorize: (owner: string, peer: string, generation: number) =>
+    invokeSensitive<string>("authorize_linked_input", {
+      owner,
+      peer,
+      host: true,
+      generation,
+    }),
   deliver: (
     owner: string,
     packet: {

@@ -1,5 +1,5 @@
 import { readWithDeadline } from "@/lib/readDeadline";
-import { isMacOverlay } from "@/lib/platform";
+import { supportsLinkedInputHost } from "@/lib/platform";
 import type { CallSignalEvent } from "@/lib/types";
 import { LinkedControl, controlLabel, monitorSize } from "./linkedControl";
 import { calls, linkedInput, type LinkedAction } from "@/lib/api/calls";
@@ -42,10 +42,23 @@ export function stopLinkedView() {
   slot.active?.close("ended", false);
 }
 
-const registrations = new WeakMap<MediaStreamTrack, () => void>();
+const registrations = new WeakMap<
+  MediaStreamTrack,
+  Awaited<ReturnType<typeof linkedInput.watch>>
+>();
+
+export function authorizeDisplay(
+  owner: string,
+  peer: string,
+  track: MediaStreamTrack,
+) {
+  const registration = registrations.get(track);
+  if (!registration) throw new Error("Display observer unavailable");
+  return linkedInput.authorize(owner, peer, registration.generation);
+}
 export function releaseDisplay(track: MediaStreamTrack) {
   track.stop();
-  registrations.get(track)?.();
+  registrations.get(track)?.release();
   registrations.delete(track);
 }
 export async function chooseDisplay(
@@ -68,12 +81,12 @@ export async function chooseDisplay(
     throw new Error("Unsupported capture");
   }
   track.onended = track.onmute = stop;
-  if (isMacOverlay()) {
+  if (supportsLinkedInputHost()) {
     let retired = false;
     const cancel = () => track.stop();
     signal.addEventListener("abort", cancel, { once: true });
     try {
-      const release = await linkedInput.watch(owner, () => {
+      const registration = await linkedInput.watch(owner, () => {
         retired = true;
         stop();
       });
@@ -83,10 +96,10 @@ export async function chooseDisplay(
         track.readyState !== "live" ||
         track.muted
       ) {
-        release();
+        registration.release();
         throw new Error("Capture retired");
       }
-      registrations.set(track, release);
+      registrations.set(track, registration);
     } catch (error) {
       if (!signal.aborted) track.stop();
       throw error;
@@ -337,7 +350,7 @@ export class LinkedView {
       track.onended = () => this.close("ended");
       if (control && this.requested) {
         monitorSize(track);
-        const token = await linkedInput.authorize(this.owner, this.peer, true);
+        const token = await authorizeDisplay(this.owner, this.peer, track);
         if (!this.current()) {
           void linkedInput.end(token);
           return;
