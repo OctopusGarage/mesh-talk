@@ -3365,6 +3365,11 @@ and negotiate exact identities, routes and capabilities in both directions.
 Before that requester creates an operation, reverse whole-Control convergence is
 not an admission input; retain canonical authority and the actual request/result
 assertions instead of waiting on that unrelated digest.
+A prepared inventory can become dirty during an exchange. In the linked
+browser fixture without a digest worker, keep both listeners alive for
+`PreparationPending` and let the requester prepare both offices again.
+Limit each direction to three attempts. Propagate other exchange failures
+immediately. See `relay_call_fixture_retries_only_transient_inventory_misses`.
 Canonical channel presentation and selected metadata fields have separate bounded
 continuations. The two-full-parent control fixture in
 [channel tests](../crates/mesh-talk-core/src/node/channels.rs) completes field-query

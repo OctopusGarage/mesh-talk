@@ -77,10 +77,53 @@ impl TurnSite {
 use crate::discovery::Announce;
 use crate::identity::account::Account;
 
+async fn sync_fixture_inventory(
+    linked: bool,
+    mut exchange: impl AsyncFnMut() -> Result<usize, IndexedRelayError>,
+) -> Result<usize, IndexedRelayError> {
+    for _ in 0..2 {
+        match exchange().await {
+            Err(IndexedRelayError::PreparationPending) if linked => continue,
+            result => return result,
+        }
+    }
+    exchange().await
+}
+
+#[tokio::test]
+async fn relay_call_fixture_retries_only_transient_inventory_misses() {
+    let mut attempts = 0;
+    let result = sync_fixture_inventory(true, async || {
+        attempts += 1;
+        if attempts == 1 {
+            return Err(IndexedRelayError::PreparationPending);
+        }
+        Ok(7)
+    })
+    .await;
+    assert_eq!(result.unwrap(), 7);
+    assert_eq!(attempts, 2);
+    for (linked, pending, expected) in [(true, true, 3), (false, true, 1), (true, false, 1)] {
+        let mut attempts = 0;
+        let result = sync_fixture_inventory(linked, async || {
+            attempts += 1;
+            Err(if pending {
+                IndexedRelayError::PreparationPending
+            } else {
+                IndexedRelayError::UnsupportedVersion
+            })
+        })
+        .await;
+        assert!(result.is_err());
+        assert_eq!(attempts, expected);
+    }
+}
+
 async fn listen(
     endpoint: IndexedRelayEndpoint,
     identity: Arc<DeviceIdentity>,
     concurrent_delivery: bool,
+    linked: bool,
 ) -> (SocketAddr, tokio::task::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -99,6 +142,8 @@ async fn listen(
                         match endpoint.serve_tcp_connection_checked(channel,&identity).await {
                             Err(IndexedRelayError::Transport(crate::transport::TransportError::Io(io)))
                                 if concurrent_delivery && io.kind() == std::io::ErrorKind::UnexpectedEof => {}
+                            // The caller receives the same retry decision on the wire.
+                            Err(IndexedRelayError::PreparationPending) if linked => {}
                             result => result.unwrap(),
                         }
                     });
@@ -180,7 +225,7 @@ async fn turn_issuer_discovered_during_call_setup_can_issue_the_first_credential
         root.path(),
         &device,
     );
-    let (addr, server) = listen(endpoint, issuer.clone(), false).await;
+    let (addr, server) = listen(endpoint, issuer.clone(), false, false).await;
     let client = tempfile::tempdir().unwrap();
     let (node, roster, _) = participant(client.path(), device, &DeviceIdentity::generate(), addr);
     let office_id = issuer.user_id();
@@ -270,8 +315,8 @@ async fn with_site_services(
         east_endpoint = b.install(east_endpoint, east_root.path(), &east_device);
     }
     let linked = browser && std::env::var("MESH_TEST_LINKED_VIEW").as_deref() == Ok("1");
-    let (waddr, wserver) = listen(west_endpoint.clone(), west.clone(), linked).await;
-    let (eaddr, eserver) = listen(east_endpoint.clone(), east.clone(), false).await;
+    let (waddr, wserver) = listen(west_endpoint.clone(), west.clone(), linked, linked).await;
+    let (eaddr, eserver) = listen(east_endpoint.clone(), east.clone(), false, linked).await;
     let client_a = tempfile::tempdir().unwrap();
     let client_b = tempfile::tempdir().unwrap();
     let (left, right) = if linked {
@@ -330,22 +375,22 @@ async fn with_site_services(
         callee.refresh_bridge_directory().await;
         // This fixture runs no daemon digest worker. A concurrent attachment
         // can dirty either inventory, including during the first exchange.
-        let prepare_linked = || {
-            if linked {
-                prepare(&west_endpoint.office);
-                prepare(&east_endpoint.office);
-            }
-        };
-        prepare_linked();
-        west_endpoint
-            .sync_with_relay_checked(eaddr, &west, &east.public())
+        for (source, identity, addr, target, peer) in [
+            (&west_endpoint, &west, eaddr, &east_endpoint, &east),
+            (&east_endpoint, &east, waddr, &west_endpoint, &west),
+        ] {
+            sync_fixture_inventory(linked, async || {
+                if linked {
+                    prepare(&source.office);
+                    prepare(&target.office);
+                }
+                source
+                    .sync_with_relay_checked(addr, identity, &peer.public())
+                    .await
+            })
             .await
             .unwrap();
-        prepare_linked();
-        east_endpoint
-            .sync_with_relay_checked(waddr, &east, &west.public())
-            .await
-            .unwrap();
+        }
         caller.refresh_bridge_directory().await;
         callee.refresh_bridge_directory().await;
     };
