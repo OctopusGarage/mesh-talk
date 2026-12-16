@@ -643,7 +643,7 @@ alongside its existing serial relay lane. Both relay calls drain the same
 pairwise mailbox and retain their separate subsequent local projections; they
 are not duplicated concurrently. Each relay pull visits its existing
 at-most-four office candidates serially, not a new parallel fanout. Route racing still admits at most two candidates per dial, and all these
-owners share the unchanged eight total/seven outbound TCP slots and admission
+owners share the 32 total/30 outbound TCP slots and admission
 waits. No new producer, durable queue, timer or independent deadline is added;
 actual connections retain their permits until retirement. These are concurrency
 bounds, not guarantees of progress while unrelated owners exhaust capacity.
@@ -738,7 +738,7 @@ This uniformity applies to identity and protocol handling across permitted route
 - **Directory introduction** is not **the remote device's IP address**.
 - **Received through a member** is not **opaque custody through a relay**: the member is a legitimate reader.
 - **Recipient completion** is not **read status**, **file saved to an arbitrary destination**, or **all account devices synchronized**.
-- **Eight managed TCP slots** is not **one socket per visible user**, **exactly one per relay**, or **eight total OS/network sockets**.
+- The 32 managed TCP slots cover a Node, across users and relays. Other networking has separate budgets.
 - **Application-network participation** is not **physical LAN membership**.
 
 ## 4. Settings and deployment configuration
@@ -2312,7 +2312,7 @@ per-peer cursors preserve partial pages and retry deadlines; neither lane can
 occupy the other's slot. This prevents directory pagination or a held directory
 response from delaying an accepted account operation's request/result, while
 directory work retains a bounded opportunity to progress. Both lanes use the
-same authenticated session pool and eight-slot TCP budget. Aggregate status
+same authenticated session pool and 32-slot TCP budget. Aggregate status
 retains either lane's error/upgrade and reports up to date only after both settle.
 
 A negotiated operation exchange may omit role rows only when the request's
@@ -2430,7 +2430,7 @@ documents therefore do not wait for history/favorite responses. Each keeps its
 own continuation and retry state, and all optional category/read-entitlement
 checks remain in force. Document progress and archive progress are reported
 separately; the total remains four synchronization workers sharing the same
-eight TCP slots. Missing-attachment selection runs inside the existing history
+32 TCP slots. Missing-attachment selection runs inside the existing history
 worker and its tracked blocking work, so a stalled local scan cannot park the
 parent scheduler or delay otherwise ready document workers. On completion, the
 parent still checks the captured policy revision and certified sibling before
@@ -3140,9 +3140,9 @@ before advertising a count or matching a remote inventory.
 | Concern                                   | Current implementation                                                                                                                                                                                                                                                                                                           | Interpretation                                                                                                                                                                                                                                 |
 | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Default IPv4 discovery                    | Multicast `224.0.0.167`, UDP 47474; configurable discovery port.                                                                                                                                                                                                                                                                 | Custom deployments must make the actual UDP endpoint discoverable/probeable. TCP listen ports are separately advertised/configured.                                                                                                            |
-| Node-managed TCP capacity                 | Eight shared slots; at most seven per direction.                                                                                                                                                                                                                                                                                 | Counts managed dialing, handshakes, active sessions, retained idle sessions and accept reservations. OS backlog sockets, UDP, WebRTC and separate relay processes are outside this budget.                                                     |
+| Node-managed TCP capacity                 | 32 total, up to 30 outbound and 16 inbound.                                                                                                                                                                                                                                                                                      | Counts managed dialing, handshakes, active sessions, retained idle sessions and accept reservations. OS backlog sockets, UDP, WebRTC and separate relay processes are outside this budget.                                                     |
 | Sticker source and file identity metadata | Installed artwork cache: 128 images / 32 MiB per runtime. Signed identity registry: 20,000 logical messages / 100,000 indexed manifest aliases; at most 64 aliases per binding. Metadata exchanges carry at most eight exact identities; repair scans at most 256 raw file rows per pass.                                        | Cache misses use ordinary bytes; metadata never grants file access or merges messages by artwork/time. Existing consent and exact completion remain authoritative.                                                                             |
-| Capacity wait                             | Two seconds.                                                                                                                                                                                                                                                                                                                     | A bound on waiting for a managed slot, not a delivery deadline.                                                                                                                                                                                |
+| Capacity wait                             | 2 s normally, 6 s for phone submissions.                                                                                                                                                                                                                                                                                         | A bound on waiting for a managed slot, not a delivery deadline.                                                                                                                                                                                |
 | Idle sync reuse                           | Fifteen seconds; at most one idle session per exact identity/endpoint.                                                                                                                                                                                                                                                           | Concurrent busy sessions to the same relay remain possible. One-shot protocols dial fresh; no wire multiplexing is implemented.                                                                                                                |
 | Routed discovery requests                 | At most 256 pending IP/nonce pairs, expiring after five seconds; desktop inventories interleave both standard service ports within 256 endpoints.                                                                                                                                                                                | Colocated services cannot overwrite one another's nonce; inventory presence still requires signed discovery and pinned transport authentication.                                                                                               |
 | Durable delivery control scheduling       | At most two destination retries, one receipt retry and one peer reconciliation; adaptive 15–60 second exchange windows; concurrent direct/relay alternatives.                                                                                                                                                                    | Independent lanes retain retirement admission and existing TCP limits. Alternatives share a bounded wall-clock window rather than accumulating serial deadlines.                                                                               |
@@ -3329,7 +3329,7 @@ without penalizing relay health. Five seconds of inactivity still counts as a
 stall. Foreground pulls and sibling-only history retain their five-second limit.
 
 Notification sockets have a separate four-socket outgoing budget per participant,
-including raced routes, alongside the existing eight ordinary TCP slots. Relays
+including raced routes, alongside the 32 ordinary TCP slots. Relays
 admit at most 64 watch connections inside their existing 256-connection cap.
 Ordinary drains retain their two-operation bound. Additional relays or scope sets
 that exceed the watch bound use existing fair legacy receive scheduling. Legacy
@@ -4069,17 +4069,23 @@ consumed channel to the pool. Production inbound and
 outbound sockets use `TCP_NODELAY` and best-effort TCP keepalive; application
 deadlines remain authoritative for liveness.
 
-The eight ordinary TCP permits include four common permits, two reserved for
-immediate chat sends and authenticated phone submissions, one for mailbox
-receive and one for inbound acceptance. The seven-per-direction ceiling still
-applies. A reservation is unused capacity, never a preconnected socket.
+The 32 ordinary TCP permits include 24 common permits, four reserved for
+immediate chat sends and authenticated phone submissions, two for mailbox
+receive and two for inbound acceptance. Up to 30 may be outbound and 16 inbound. A reservation is unused capacity, never a preconnected socket.
 The listener parks on its inbound permit before accepting. Eligible outbound
 callers try common capacity first and may wait for either source.
 Ordinary traffic cannot borrow a reservation. Incoming identity and purpose
 are unknown before authentication, so the inbound reservation protects
 acceptance under outbound pressure only. Mailbox drains are outbound dials.
 Short attachment pulls share no mailbox reservation. File recovery schedules
-at most two socket-bearing transfers at once per scheduler.
+at most four socket-bearing transfers at once per scheduler.
+
+Within this budget each device signing key shares four sockets across directions
+and routes, or six for announced post offices. Charge outbound attempts before
+connect and inbound sockets after authentication. On contention reclaim one
+matching idle outbound channel before returning local pressure. In-flight
+owners retain their charges through cancellation and policy changes until
+the socket work ends. Dedicated outgoing watches bypass this budget.
 
 The immediate account attempt covers direct and post-office paths, including
 an accepted attempt claimed by the recovery worker. Initial channel distribution
@@ -4100,7 +4106,8 @@ candidate list for that dial. An already started sibling can still succeed
 within the original deadline. Otherwise local pressure remains the result.
 A new address may still bypass an endpoint-specific failure. All waiter
 state belongs to the dial and retires with its futures.
-Capacity reports sample inbound permits, idle outbound entries (if available),
+Capacity reports identify the last waiting queue, total and common availability,
+each reservation, both directions, oldest peer lease age and idle outbound entries (if available),
 and non-watch outbound TCP connect and authentication activity. These gauges
 are advisory, exclude separate watch dials and cannot reconstruct a historical
 permit inventory. Recovery warnings distinguish stream origin, zero-based turn
@@ -4183,7 +4190,7 @@ within fifteen seconds. The hint is scoped to full public identity, endpoint and
 privacy generation, bounded to 256 entries and cleared with session state; it
 grants neither presence nor admission. It does not change stored or wire formats.
 Explicit call and pairing actions bypass only this speculative limit, retaining
-all privacy, identity and shared eight/seven connection checks. Historical permits
+all privacy, identity and shared TCP admission checks. Historical permits
 belong to actual attempts and release on success, failure or cancellation; they
 never follow an authenticated session. Local pressure defers work without remote
 failure evidence. A round examines at most eight devices under its existing deadline.
@@ -4233,7 +4240,7 @@ A managed permit follows the connection lifetime. The accept loop reserves
 capacity before accepting and retains inbound handshake bounds. Opposite-direction
 progress must remain possible.
 
-**There is no “exactly one connection per relay” guarantee.** Seeing 100 people does not require 100 simultaneous TCP connections; the shared budget remains eight. Different conversations can reconcile sequentially through retained relay connections, but parallel operations can use multiple slots for the same relay. Introducing true multiplexing would require explicit stream IDs, fairness, cancellation, backpressure and compatibility design rather than silently reusing the current sequential wire.
+**There is no “exactly one connection per relay” guarantee.** Seeing 100 people does not require 100 simultaneous TCP connections; the shared budget remains 32. Different conversations can reconcile sequentially through retained relay connections, but parallel operations can use multiple slots for the same relay. Introducing true multiplexing would require explicit stream IDs, fairness, cancellation, backpressure and compatibility design rather than silently reusing the current sequential wire.
 
 Mailbox receiving remains one participant-owned producer. Its bounded relay
 exchanges have independent due times; it does not wait for every relay to finish
@@ -4289,7 +4296,7 @@ The table records existing observations from the optimization series, not fresh 
 | App joins remote relay's application network | Four-process `bridge_introduces_both_lans_and_delivers_both_directions` uses isolated discovery scopes, relay introductions and bidirectional opaque delivery through one reachable relay.                             | Logical scope isolation is not a fresh physical Tailscale measurement.                                                                                       |
 | Direction and startup controls               | Actual TCP permission matrix/ABA tests, file-control checks, startup migration, host settings and browser recovery tests.                                                                                              | Receive-off can still receive encrypted wire bytes; send-off withholds return controls.                                                                      |
 | Physical-only discovery                      | Shared IPv4/IPv6 scope and disclosure tests, plus real TCP with injected physical inventory preserving LAN roster presence and hiding overlay public consent.                                                          | Unknown adapter names fail closed; this is not a firewall or spoofing defense.                                                                               |
-| Session capacity and reuse                   | Tests cover reuse, identity/account/role changes, policy revocation, cancellation, idle expiry and saturation.                                                                                                         | No one-busy-session-per-relay or process-wide eight-socket claim.                                                                                            |
+| Session capacity and reuse                   | Tests cover reuse, identity/account/role changes, policy revocation, cancellation, idle expiry and saturation.                                                                                                         | No one-busy-session-per-relay or process-wide socket cap.                                                                                            |
 | Direct-first custody and recipient truth     | Durable delivery/receipt tests, stale-work guard and alternate-relay recipient confirmation checks.                                                                                                                    | One exact destination confirmation does not prove every sibling/group recipient completed.                                                                   |
 | Consented file without a direct client route | Two-relay loopback validates controls, sender restart, full bytes, completion, invalid/stale controls and failed durable consent write handling. Physical recovery test transfers 130,000 bytes with matching SHA-256. | Arbitrary large-folder workloads and physical capture/storage failures need their own acceptance.                                                            |
 | Equal federation and fallback                | Four-host text/group/file checks, three-relay logical propagation and the physical outage/partition case below.                                                                                                        | Four hosts at two physical sites do not establish three independent LANs.                                                                                    |
@@ -4337,7 +4344,7 @@ A client and relay on the mini are different application identities but share on
 | Direct Tailscale app-to-relay participation.              | Implemented, including preferred-relay UI selection and eligible participant introductions.                                                               |
 | Any reachable relay automatically federates everything.   | Not the baseline. Federation trust is explicit and presence is opt-in.                                                                                    |
 | One TCP connection carries every conversation to a relay. | Not implemented. Bounded exclusive sequential reuse is current; true multiplexing is a separate design.                                                   |
-| One eight-connection bound for the whole machine.         | Not implemented or claimed. Eight is the ordinary Node-managed TCP budget, plus four bounded outgoing mailbox watches and the other specified exclusions. |
+| One connection bound for the whole machine.               | Not implemented or claimed. The ordinary Node-managed TCP budget is 32, plus four bounded outgoing mailbox watches and the other specified exclusions.    |
 | Member chains can carry group messages across sites.      | Implemented for authorized connected sharing holders; physical three-site acceptance remains separate.                                                    |
 | Every feature works through opaque federation alone.      | Not implemented or claimed. Calls and full sibling replay require their own live authenticated routes.                                                    |
 

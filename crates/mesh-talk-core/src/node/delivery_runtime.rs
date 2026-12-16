@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 // Owned by the delivery loop: cancellation drops every retained channel. Keep
-// eight scheduling slots, cap file sockets at half of common capacity,
+// eight scheduling slots, cap file sockets independently of the TCP pool,
 // and discard idle or unauthorized state.
 #[cfg(test)]
 thread_local! {
@@ -23,7 +23,7 @@ thread_local! {
 }
 
 pub(in crate::node) const MAX_FILE_TRANSFERS: usize = 8;
-const MAX_FILE_SOCKETS: usize = super::session_pool::SHARED_TCP / 2;
+const MAX_FILE_SOCKETS: usize = 4;
 const MAX_RELAY_CUSTODY_HINTS: usize = 256;
 const FILE_TRANSFER_IDLE: std::time::Duration = std::time::Duration::from_secs(30);
 // Signed decisions wake delivery immediately. This fallback also serves peers

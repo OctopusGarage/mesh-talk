@@ -852,8 +852,8 @@ the message delivery WAL; portable recovery snapshots currently omit reactions.
   not wake it. Identity/channel rotation distributes the bounded three-peer
   recovery rounds. Sequential-sync operations use a Node-owned authenticated
   session pool. A shared
-  eight-slot TCP budget covers both directions, handshakes and idle sessions;
-  each direction has a seven-slot ceiling. The [network budget](network-design-reference.md#8-resource-budgets-compatibility-and-performance)
+  32-slot TCP budget covers both directions, handshakes and idle sessions.
+  Up to 30 slots can be outbound and 16 inbound. The [network budget](network-design-reference.md#8-resource-budgets-compatibility-and-performance)
   reserves immediate send, mailbox receive and inbound capacity within that ceiling.
   Four outgoing mailbox watches use their own budget. Idle sessions
   expire after 15 seconds. Full identity, endpoint, account/role and policy checks

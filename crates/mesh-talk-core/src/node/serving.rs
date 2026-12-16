@@ -104,7 +104,7 @@ const MAX_SERVE_ROUNDS: usize = 10_000;
 const SERVE_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 /// Leave one shared TCP slot available to outbound progress. Excess inbound
 /// streams wait in the OS queue; the Node's shared pool also counts handshakes.
-pub(super) const MAX_CONCURRENT_CONNS: usize = super::session_pool::MAX_DIRECTION_CONNECTIONS;
+pub(super) const MAX_CONCURRENT_CONNS: usize = super::session_pool::INBOUND_CAPACITY;
 
 /// Accepted payloads outlive a failed or cancelled connection future. The
 /// connection owns one admission through actual blocking cleanup; Drop never
@@ -5594,9 +5594,7 @@ mod file_recovery_tests {
 #[cfg(test)]
 mod inbound_idle_capacity_tests {
     use super::*;
-    use crate::node::session_pool::{
-        INBOUND_CAPACITY, MAX_DIRECTION_CONNECTIONS, MAX_TCP_CONNECTIONS,
-    };
+    use crate::node::session_pool::{INBOUND_CAPACITY, MAX_TCP_CONNECTIONS};
     use crate::{
         discovery::Announce,
         identity::{account::Account, device::DeviceIdentity},
@@ -5979,8 +5977,7 @@ mod inbound_idle_capacity_tests {
             "completed channels and the accept reservation retain shared accounting"
         );
         assert_eq!(
-            before.1,
-            MAX_DIRECTION_CONNECTIONS - INBOUND_CAPACITY,
+            before.1, 0,
             "every eligible inbound slot is occupied, including the pending accept"
         );
         assert_eq!(
@@ -6075,7 +6072,7 @@ mod inbound_idle_capacity_tests {
         .await
         .expect("all admitted responses must reach their terminal write gate");
         let before = source.sessions.test_capacity_snapshot();
-        assert_eq!(before.1, MAX_DIRECTION_CONNECTIONS - INBOUND_CAPACITY);
+        assert_eq!(before.1, 0);
         assert_eq!(before.0, MAX_TCP_CONNECTIONS - INBOUND_CAPACITY);
         let fresh = clients[INBOUND_CAPACITY].clone();
         let peer = fresh.routing_peer(&source.user_id()).unwrap();

@@ -36,7 +36,7 @@ not the number of turns required to prepare a large history.
 
 Exercise a restored profile with slow peers, busy file transfers, channel
 recovery and mailbox history. Saturate common capacity before sending. Require
-two simultaneous fresh sends, mailbox retrieval and inbound admission without
+four immediate sends, two mailbox retrievals and two inbound admissions without
 releasing background leases. Verify cancellation, stale route rejection,
 successful background resumption and return to idle. Count unresolved and
 timed-out requests alongside successful samples. Report actual pending work,

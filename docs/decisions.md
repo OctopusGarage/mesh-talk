@@ -26,8 +26,12 @@ and eligible mailbox publication concurrently. A stalled member can otherwise
 delay every relay-dependent member for the entire direct timeout. Keep retry
 admission separate from user-triggered work.
 
-Eight is a per-Node operating budget introduced in `b59c2952c`. Revisit it
-with matched workload measurements. Keep one accounting owner across traffic
+Use 32 ordinary slots per Node. The former four common slots could all be
+held by slow background work while reserved capacity remained free. Size
+the common pool for twelve stalled operations plus twelve fresh ones.
+Bound inbound work, individual devices and file scheduling independently.
+The admission comparison measures slot availability. Validate end-to-end
+latency and resource use separately. Keep one accounting owner across traffic
 classes. [libp2p](https://github.com/libp2p/go-libp2p/blob/master/p2p/host/resource-manager/README.md)
 separates resource scopes from scheduling, and [Syncthing](https://docs.syncthing.net/advanced/device-numconnections.html)
 isolates metadata when multiple connections are available. Mesh Talk uses

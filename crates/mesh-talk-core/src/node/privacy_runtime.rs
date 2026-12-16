@@ -1743,6 +1743,7 @@ impl Node {
             DialPurpose::Interactive | DialPurpose::DirectFile { .. }
         );
         let watch = purpose == DialPurpose::MailboxWatch;
+        let relay = announce.as_ref().is_some_and(|a| a.post_office);
         let mut candidates = if let DialPurpose::Forum { serving } = purpose {
             self.forum_dial_candidates(expected, serving)
         } else {
@@ -1833,7 +1834,7 @@ impl Node {
                         "dial_authentication_admission_acquired_outbound_wait".into()
                     });
                     let waiting = waiting_for_socket.enter();
-                    let permits = if watch {
+                    let mut permits = if watch {
                         self.sessions.watch_outbound().await?
                     } else if live {
                         self.sessions.live_outbound().await?
@@ -1854,6 +1855,9 @@ impl Node {
                     };
                     #[cfg(test)]
                     self.trace_account_client(expected, || "dial_outbound_acquired".into());
+                    if !watch {
+                        permits.push(self.sessions.peer_socket(expected, relay)?);
+                    }
                     drop(waiting);
                     let started = std::time::Instant::now();
                     let result = tokio::time::timeout(
@@ -2032,7 +2036,7 @@ impl Node {
     pub(in crate::node) async fn privacy_accept_with_permits(
         &self,
         stream: TcpStream,
-        permits: Vec<tokio::sync::OwnedSemaphorePermit>,
+        mut permits: Vec<tokio::sync::OwnedSemaphorePermit>,
     ) -> Result<SecureChannel<TcpStream>, TransportError> {
         #[cfg(test)]
         let mut timing = super::delivery_runtime::TestTiming::new("accept-tcp-ready");
@@ -2107,6 +2111,8 @@ impl Node {
         self.trace_account_client(&self.identity.public(), || {
             format!("responder_noise_end socket_ports={observer_socket_ports:?}")
         });
+        let relay = channel.peer_announcement().is_some_and(|a| a.post_office);
+        permits.push(self.sessions.peer_socket(channel.peer_identity(), relay)?);
         channel.retain_connection_permits(permits);
         if self.pairing_retry_allowed(channel.peer_identity(), channel.peer_announcement()) {
             channel.restrict_to_pairing();

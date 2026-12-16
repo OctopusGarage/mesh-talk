@@ -1319,6 +1319,7 @@
             "sync_pool_does_not_reuse_for_one_shot_or_wrong_identity_and_drops_cancelled_channels",
             "sync_pool_isolates_endpoint_and_privacy_generation",
             "sync_pool_reconnects_after_remote_session_close",
+            "peer_socket_limit_rejects_a_fifth_dial_then_recovers_on_drop",
             "shared_tcp_budget_limits_combined_inbound_and_outbound_and_accepts_after_release",
             "retained_sync_session_expires_without_further_network_work",
             "sync_pool_reauthenticates_after_verified_account_or_relay_role_change",
@@ -1373,7 +1374,7 @@
         "guide": "docs/network-design-reference.md#8-resource-budgets-compatibility-and-performance",
         "invariants": [
           {
-            "name": "Under common TCP saturation two live sends, one mailbox drain and one inbound accept retain independent admission. Reserved outbound channels cannot enter general idle reuse. Cancellation releases actual leases and ordinary work resumes.",
+            "name": "Under saturation of 24 common TCP slots, four live sends, two mailbox drains and two inbound accepts retain independent admission. Each device signing key shares four slots across routes and directions, or six for announced relays. Reserved outbound channels cannot enter general idle reuse. Cancellation releases actual leases and ordinary work resumes.",
             "reference": "docs/performance-requirements.md#preserve-interactive-send-and-receive-capacity"
           },
           {

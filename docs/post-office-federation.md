@@ -212,8 +212,8 @@ results are persisted/published as they complete rather than waiting for stalled
 relays. Receipt timestamps, policy generations and rollback prevent canceled,
 expired or obsolete results from being published. The ninth relay is no longer
 permanently skipped. Directory concurrency is a separate scheduling bound. A client Node also shares
-eight managed TCP slots across incoming/outgoing handshakes, active sessions and
-retained idle sessions (at most seven per direction). Sequential sync and negotiated
+32 managed TCP slots across incoming/outgoing handshakes, active sessions and
+retained idle sessions (at most 30 outbound and 16 inbound). Sequential sync and negotiated
 directory queries can reuse an authenticated session for the same identity, route
 and privacy generation. Each directory query renews consent under current policy.
 Older peers continue to use one-shot directory requests. This is not one busy socket per relay. OS backlog, WebRTC
