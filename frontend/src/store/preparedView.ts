@@ -22,6 +22,8 @@ type Status = {
   activeInput: boolean;
   control: boolean;
   peer: string;
+  peerName?: string;
+  disconnect?: () => void;
   until: number;
   phase: "choosing" | "ready" | "connecting" | "sharing";
 };
@@ -46,14 +48,20 @@ class Preparation {
     private owner: string,
     private peer: string,
     private control: boolean,
+    private readonly peerName?: string,
   ) {}
   private publish(phase: Status["phase"], activeInput = false) {
+    // A click queued for a previous visit must not close the next one.
+    // LinkedView.close checks the exact active instance before teardown.
+    const visit = this.session;
     if (current === this)
       usePreparedView.setState({
         status: {
           activeInput,
           control: this.control,
           peer: this.peer,
+          peerName: this.peerName,
+          disconnect: visit && (() => visit.close()),
           until: this.until,
           phase,
         },
@@ -223,10 +231,15 @@ class Preparation {
   }
 }
 let current: Preparation | undefined;
-export function prepareView(owner: string, peer: string, control = false) {
+export function prepareView(
+  owner: string,
+  peer: string,
+  control = false,
+  peerName?: string,
+) {
   if (!owner || !peer || current || linkedViewBusy())
     return Promise.resolve(false);
-  current = new Preparation(owner, peer, control);
+  current = new Preparation(owner, peer, control, peerName);
   return current.open();
 }
 export function pausePreparedInput() {

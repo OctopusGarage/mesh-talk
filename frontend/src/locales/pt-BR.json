@@ -1930,6 +1930,7 @@
     "detail": "Permita que um PC vinculado veja a tela ou janela escolhida por 8 horas sem nova confirmação. Sem áudio nem controle. A captura continua aberta entre sessões. Bloquear ou fechar o aplicativo encerra o acesso.",
     "enable": "Escolher tela e permitir por 8 horas",
     "ready": "Acesso até",
+    "disconnect": "Encerrar sessão",
     "revoke": "Revogar acesso",
     "unsupported": "Captura indisponível.",
     "prepareFailed": "Confira o vínculo e as permissões de captura.",

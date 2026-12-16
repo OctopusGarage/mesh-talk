@@ -377,10 +377,27 @@ for (const path of paths) {
           expect(
             await pages[1].evaluate(() => window.__callMediaHarness.inputLog()),
           ).toEqual([]);
-          const reconnectForControl = async () => {
-            await pages[0].evaluate(() =>
-              window.__callMediaHarness.disconnectViewer(),
-            );
+          const reconnectForControl = async (endOnHost = false) => {
+            if (endOnHost) {
+              expect(
+                await pages[1].evaluate(() =>
+                  window.__callMediaHarness.disconnectHost(),
+                ),
+              ).toBe(true);
+              await expect
+                .poll(
+                  () =>
+                    pages[0].evaluate(() =>
+                      window.__callMediaHarness.linkedStatus(),
+                    ),
+                  { timeout: 30000 },
+                )
+                .toMatchObject({ phase: "ended", endReason: "peerEnded" });
+            } else {
+              await pages[0].evaluate(() =>
+                window.__callMediaHarness.disconnectViewer(),
+              );
+            }
             await expect
               .poll(
                 () =>
@@ -397,7 +414,7 @@ for (const path of paths) {
             await expect.poll(phase, { timeout: 30000 }).toBe("viewing");
             await expect.poll(livePicture).toBe(true);
           };
-          await reconnectForControl();
+          await reconnectForControl(true);
           // Stats for connection 0 belong to the closed read-only visit.
           const reconnected = () =>
             pages[0].evaluate(() => window.__callMediaHarness.stats(1));

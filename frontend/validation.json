@@ -49,7 +49,7 @@
             "reference": "docs/remote-control-requirements.md#input-admission-and-verification"
           },
           {
-            "name": "An explicit attempt may use a known route after presence expires. Distinguish a matching peer stop from connection loss and setup or visit expiry. Only a manual retry may reconnect and must revalidate the selected linked peer. A downgrade must survive reconnect. Bind local input verification to the original picker generation. Observe membership before the first read and recheck it after approval. Removal, read failure or expiry of the shared ten-second membership deadline retires the whole grant without affecting a replacement. Follow-up reads cannot renew the deadline.",
+            "name": "An explicit attempt may use a known route after presence expires. Distinguish a matching peer stop from connection loss and setup or visit expiry. Only a manual retry may reconnect and must revalidate the selected linked peer. Ending a visit on the host must preserve the selected device and original expiry. A stale disconnect cannot close a replacement visit. A downgrade must survive reconnect. Bind local input verification to the original picker generation. Observe membership before the first read and recheck it after approval. Removal, read failure or expiry of the shared ten-second membership deadline retires the whole grant without affecting a replacement. Follow-up reads cannot renew the deadline.",
             "reference": "docs/remote-control-requirements.md#prepare-a-computer-before-leaving"
           }
         ]

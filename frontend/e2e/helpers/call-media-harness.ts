@@ -13,6 +13,7 @@ export type Harness = {
   pauseInput: () => void;
   linked: (peer: string, host: boolean, control?: boolean) => Promise<boolean>;
   disconnectViewer: () => void;
+  disconnectHost: () => boolean;
   revoke: () => void;
   removeLinkedPeer: () => Promise<void>;
   phase: () => string;
@@ -232,6 +233,15 @@ export async function prepareCallMedia(
           return started;
         },
         disconnectViewer: () => viewer.close(),
+        disconnectHost: () => {
+          const before = prepared.usePreparedView.getState().status;
+          if (!before?.disconnect) return false;
+          before.disconnect();
+          const after = prepared.usePreparedView.getState().status;
+          return after?.phase === "ready" && !after.disconnect &&
+            after.until === before.until && after.control === before.control &&
+            after.peer === before.peer;
+        },
         revoke: () => prepared.revokePreparedView(),
         removeLinkedPeer: async () => {
           const {notifySyncInvalidation} = await import('/src/lib/syncInvalidation.ts');

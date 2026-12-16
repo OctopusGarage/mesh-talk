@@ -21,42 +21,53 @@ function AccessStatus() {
   const { t } = useTranslation();
   const status = usePreparedView((s) => s.status);
   if (!status) return null;
+  const permission = t(
+    status.control ? "linkedView.readyControl" : "linkedView.ready",
+  );
+  const activity = status.activeInput
+    ? t("linkedView.controlActive")
+    : status.phase === "sharing"
+      ? t("linkedView.sharing")
+      : status.phase === "connecting"
+        ? t("call.connecting")
+        : undefined;
   return (
-    <div className="flex min-w-0 items-center justify-between gap-3">
-      <div role="status" className="min-w-0 text-sm">
-        <strong>
-          {t(
-            status.activeInput
-              ? "linkedView.controlActive"
-              : status.phase === "sharing"
-                ? "linkedView.sharing"
-                : status.phase === "connecting"
-                  ? "call.connecting"
-                  : status.phase === "ready"
-                    ? status.control
-                      ? "linkedView.readyControl"
-                      : "linkedView.ready"
-                    : "linkedView.choose",
+    <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+      <div role="status" className="min-w-0 flex-1 basis-52 text-sm">
+        <div className="flex flex-wrap items-baseline gap-x-2">
+          {status.peerName && (
+            <bdi className="truncate font-medium" title={status.peerName}>
+              {status.peerName}
+            </bdi>
           )}
-        </strong>
-        {status.control && status.phase === "connecting" && (
-          <span> · {t("linkedView.control")}</span>
-        )}
-        <span className="ml-2">
-          {new Date(status.until).toLocaleTimeString()}
-        </span>
-        <div className="truncate font-mono text-xs" title={status.peer}>
-          {status.peer}
+          <bdi className="truncate font-mono text-xs" title={status.peer}>
+            {status.peer}
+          </bdi>
         </div>
+        {activity && <strong className="mr-2">{activity}</strong>}
+        {status.phase === "choosing" ? (
+          <span>{t("linkedView.choose")}</span>
+        ) : (
+          <span>
+            {permission} {new Date(status.until).toLocaleTimeString()}
+          </span>
+        )}
       </div>
-      {status.control && status.phase !== "choosing" && (
-        <Button size="sm" variant="outline" onClick={pausePreparedInput}>
-          {t("linkedView.pauseInput")}
+      <div className="flex flex-wrap items-center gap-2">
+        {status.control && status.phase !== "choosing" && (
+          <Button size="sm" variant="outline" onClick={pausePreparedInput}>
+            {t("linkedView.pauseInput")}
+          </Button>
+        )}
+        {status.disconnect && (
+          <Button size="sm" variant="outline" onClick={status.disconnect}>
+            {t("linkedView.disconnect")}
+          </Button>
+        )}
+        <Button size="sm" variant="outline" onClick={revokePreparedView}>
+          {t("linkedView.revoke")}
         </Button>
-      )}
-      <Button size="sm" variant="outline" onClick={revokePreparedView}>
-        {t("linkedView.revoke")}
-      </Button>
+      </div>
     </div>
   );
 }
@@ -169,7 +180,9 @@ export function PreparedViewSettings({ owner }: { owner: string }) {
                 disabled={!peer}
                 onClick={() => {
                   setFailed(false);
-                  void prepareView(owner, peer).then((ok) => setFailed(!ok));
+                  void prepareView(owner, peer, false, devices[peer]).then(
+                    (ok) => setFailed(!ok),
+                  );
                 }}
               >
                 {t("linkedView.enable")}
@@ -184,8 +197,8 @@ export function PreparedViewSettings({ owner }: { owner: string }) {
                 size="sm"
                 onClick={() => {
                   setFailed(false);
-                  void prepareView(owner, peer, true).then((ok) =>
-                    setFailed(!ok),
+                  void prepareView(owner, peer, true, devices?.[peer]).then(
+                    (ok) => setFailed(!ok),
                   );
                 }}
               >

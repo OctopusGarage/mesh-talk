@@ -263,6 +263,76 @@ it("allows repeat viewing by the selected PC only, without reopening the picker"
   incoming("viewer", id.replace("1", "3"));
   expect(source.clone).toHaveBeenCalledTimes(2);
 });
+it.each(["connecting", "sharing"])(
+  "ends only the selected %s visit and preserves the original grant",
+  async (phase) => {
+    const { close } = mockConnection();
+    mockInputHost();
+    const pc = new RTCPeerConnection();
+    vi.stubGlobal("RTCPeerConnection", function () {
+      return pc;
+    });
+    const { source, cloneStop } = prepareCapture();
+    source.getSettings = () => ({
+      displaySurface: "monitor",
+      width: 1920,
+      height: 1080,
+    });
+    const authorize = vi
+      .spyOn(linkedInput, "authorize")
+      .mockResolvedValue("token");
+    const end = vi.spyOn(linkedInput, "end").mockResolvedValue();
+    expect(await prepareView("owner", "viewer", true, "Laptop")).toBe(true);
+    const status = () => usePreparedView.getState().status!;
+    const until = status().until;
+    expect(status().disconnect).toBeUndefined();
+    incoming("viewer");
+    if (phase === "sharing") {
+      await vi.advanceTimersByTimeAsync(1);
+      Object.defineProperty(pc, "connectionState", { value: "connected" });
+      pc.onconnectionstatechange!({} as Event);
+    }
+    expect(status().phase).toBe(phase);
+    const disconnect = status().disconnect!;
+    disconnect();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(status()).toMatchObject({
+      phase: "ready",
+      peer: "viewer",
+      peerName: "Laptop",
+      control: true,
+      until,
+    });
+    expect(status().disconnect).toBeUndefined();
+    expect(cloneStop).toHaveBeenCalledOnce();
+    expect(stop).not.toHaveBeenCalled();
+    expect(end).not.toHaveBeenCalled();
+    expect(calls.signal).toHaveBeenCalledWith(
+      "viewer",
+      expect.stringContaining('"type":"stop"'),
+    );
+    if (phase === "connecting") expect(calls.signal).toHaveBeenCalledOnce();
+    else expect(close).toHaveBeenCalledOnce();
+    incoming("viewer");
+    expect(status().phase).toBe("ready");
+    incoming("viewer", id.replace("1", "2"));
+    await vi.advanceTimersByTimeAsync(1);
+    disconnect();
+    expect(status()).toMatchObject({
+      phase: "connecting",
+      control: true,
+      until,
+    });
+    expect(authorize).toHaveBeenCalledOnce();
+    expect(source.clone).toHaveBeenCalledTimes(2);
+    expect(cloneStop).toHaveBeenCalledOnce();
+    revokePreparedView();
+    expect(end).toHaveBeenCalledExactlyOnceWith("token");
+    expect(stop).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  },
+);
+
 it.each(["picker", "idle", "negotiating"])(
   "retires a muted source before its event while %s",
   async (when) => {

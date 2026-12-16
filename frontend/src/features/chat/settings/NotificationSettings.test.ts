@@ -361,6 +361,10 @@ it("discards a tone import that finishes after the account changes", async () =>
 });
 
 it("keeps a selected screen available after leaving settings and explicitly revokes it", async () => {
+  const { prepareIncomingView } = await import("@/store/preparedView");
+  const { dispatchLinkedView } = await import("@/store/linkedView");
+  const { calls } = await import("@/lib/api/calls");
+  const signal = vi.spyOn(calls, "signal").mockResolvedValue();
   const { PreparedViewBanner, PreparedViewSettings } =
     await import("./PreparedViewSettings");
   const { useChat } = await import("@/store/chat");
@@ -380,7 +384,9 @@ it("keeps a selected screen available after leaving settings and explicitly revo
     .spyOn(chat, "getDeviceHostnames")
     .mockResolvedValue({ other: "Laptop" });
   const stop = vi.fn();
+  const stopVisit = vi.fn();
   const track = {
+    clone: () => ({ readyState: "live", stop: stopVisit }),
     readyState: "live",
     getSettings: () => ({ displaySurface: "window" }),
     stop,
@@ -425,13 +431,53 @@ it("keeps a selected screen available after leaving settings and explicitly revo
     await act(async () => host.querySelector("button")!.click());
     await act(async () => root.render([banner]));
     expect(host.textContent).toContain("Viewing allowed until");
+    expect(host.textContent).toContain("Laptop");
+    expect(host.textContent).toContain("other");
+    expect(host.textContent).not.toContain("End session");
     expect(picker).toHaveBeenCalledOnce();
     expect(stop).not.toHaveBeenCalled();
-    await act(async () => host.querySelector("button")!.click());
+    const pending =
+      defer<Awaited<ReturnType<typeof chat.getDeviceSyncStatus>>>();
+    devices.mockReturnValueOnce(pending.promise);
+    const event = {
+      from: "other",
+      payload:
+        'linked-view/1 {"id":"11111111-1111-4111-8111-111111111111","type":"offer","sdp":"offer"}',
+    };
+    await act(async () => {
+      prepareIncomingView(event);
+      dispatchLinkedView(event);
+    });
+    const button = (name: string) =>
+      [...host.querySelectorAll("button")].find((b) => b.textContent === name)!;
+    expect(host.textContent).toContain("Laptop");
+    expect(host.textContent).toContain("Viewing allowed until");
+    await act(async () => button("End session").click());
+    expect(stopVisit).toHaveBeenCalledOnce();
+    expect(stop).not.toHaveBeenCalled();
+    expect(host.textContent).not.toContain("End session");
+    expect(host.textContent).toContain("Viewing allowed until");
+    await act(async () =>
+      pending.resolve([
+        {
+          device_id: "other",
+          phase: "disabled",
+          pending_attachments: 0,
+          error: null,
+        },
+      ]),
+    );
+    expect(signal).toHaveBeenCalledExactlyOnceWith(
+      "other",
+      expect.stringContaining('"type":"stop"'),
+    );
+    expect(names).toHaveBeenCalledOnce();
+    await act(async () => button("Revoke access").click());
     expect(stop).toHaveBeenCalledOnce();
     expect(host.textContent).toBe("");
   } finally {
     await act(async () => root.render(null));
+    signal.mockRestore();
     devices.mockRestore();
     names.mockRestore();
     useSettings.setState(prev);

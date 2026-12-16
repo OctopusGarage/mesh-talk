@@ -69,15 +69,21 @@ In Settings → Notifications → Calls, enable calls and open **Remote viewing*
 Choose Devices, select the exact linked PC, check its full device ID, then
 choose the screen or window to share. A system picker is required once for
 this grant. Keep the host running, unlocked and awake. The host banner shows
-the peer and local expiry time. Check that it says viewing is allowed before
+the device name selected in Settings, its ID and the local expiry time.
+The name is a display hint. Authorization always uses the selected device identity.
+Check that it says viewing is allowed before
 leaving. On the other PC, use Message Yourself → Devices → View screen.
 
 The host accepts fresh requests from that PC for eight hours, including
 after closing Settings, changing conversations or ending a viewing session.
 Each viewing session still lasts at most ten minutes. The window never slides
-on reconnect. Closing the viewer releases its connection. **Stop access** on
-the host revokes the entire grant. Closing an attended dialog remains a
-separate one-session operation.
+on reconnect. The banner and Settings show the current activity separately
+from the rights allowed on future visits. During setup or sharing, **End session**
+disconnects only that visit, releases any held input and keeps the selected
+capture and original deadline. A late click cannot end a replacement visit.
+Closing the viewer also releases its connection. **Revoke access** on the
+host ends the grant and requires a new local selection. Closing an attended
+dialog remains a separate one-session operation.
 
 The grant lives only alongside its selected capture. The original video track
 is disabled between visits, but the OS may keep its capture indicator active
@@ -131,7 +137,7 @@ The host must be signed in and awake. Only enable input for a PC trusted to inte
 - **Switch to view only** retires the input grant between visits, during
   negotiation or during control. It preserves the original viewing deadline.
   Late data channels and subsequent visits cannot restore input.
-  **Stop access** releases the capture and input. Control requires a new
+  **Revoke access** releases the capture and input. Control requires a new
   explicit authorization after downgrade. A closed app never restores grants.
   Linux hosts support only viewing. Browser and mobile clients do not
   expose controller actions. Verify each desktop pairing before deployment.
