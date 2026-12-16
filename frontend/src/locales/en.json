@@ -1919,7 +1919,7 @@
     "readOnly": "View only · Keyboard and mouse off",
     "waitingControl": "On the other PC, request viewing or control within one minute.",
     "readyControl": "Control allowed until",
-    "verify": "Verify your identity on this Mac to request control.",
+    "verify": "Verify your identity on this computer to request control of the linked Mac.",
     "inputDetail": "Control lets this PC click and type anywhere on the Mac. Share the entire display with only one monitor connected. Enable Accessibility for Mesh Talk on the host. Esc disconnects.",
     "allowInput": "Allow keyboard and mouse",
     "prepareInput": "Allow control for 8 hours",

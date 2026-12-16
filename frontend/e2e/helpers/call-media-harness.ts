@@ -96,7 +96,8 @@ export async function prepareCallMedia(
       let linkedPeer, viewPhase, prepared, views, viewer;
       const callRows = new Map();
       window.__TAURI_INTERNALS__ = { invoke: async (command, args) => {
-        if(command==='authorize_linked_input' && args.peer===linkedPeer) return args.host?'test-host':'test-viewer';
+        if(command==='verify_linked_controller' && args.peer===linkedPeer) return;
+        if(command==='authorize_linked_input' && args.host && args.peer===linkedPeer) return 'test-host';
         if(command==='linked_input' && args.packet.token==='test-host' && args.packet.peer===linkedPeer){
           const {input}=args.packet;
           if(input.kind!=='pulse')inputLog.push(input.action??input.key??input.kind);

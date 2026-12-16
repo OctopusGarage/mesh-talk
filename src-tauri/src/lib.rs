@@ -46,6 +46,7 @@ mod integrations;
 mod lan_review;
 mod lan_review_http;
 mod linked_account;
+mod linked_controller;
 #[cfg(target_os = "macos")]
 mod linked_input;
 #[cfg(any(target_os = "linux", test))]
@@ -510,6 +511,7 @@ pub fn run_tauri_configured(
                 crate::chat_commands::send_dm,
                 crate::chat_commands::call_ice_servers,
                 crate::chat_commands::send_call_signal,
+                linked_controller::verify_linked_controller,
                 crate::chat_commands::owner_direct_file,
                 crate::chat_commands::group_voice_member,
                 crate::chat_commands::group_voice_envelope,

@@ -1919,7 +1919,7 @@
     "readOnly": "Somente visualização · Teclado e mouse desativados",
     "waitingControl": "Solicite visualização ou controle no outro PC em um minuto.",
     "readyControl": "Controle permitido até",
-    "verify": "Confirme sua identidade neste Mac para solicitar controle.",
+    "verify": "Confirme sua identidade neste computador para solicitar o controle do Mac vinculado.",
     "inputDetail": "O PC autorizado pode clicar e digitar em todo o Mac. Conecte apenas um monitor e compartilhe a tela inteira. Permita o Mesh Talk em Acessibilidade no Mac controlado. Esc desconecta.",
     "allowInput": "Permitir teclado e mouse",
     "prepareInput": "Permitir controle por 8 horas",

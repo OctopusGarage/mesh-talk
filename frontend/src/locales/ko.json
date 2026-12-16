@@ -1919,7 +1919,7 @@
     "readOnly": "보기 전용 · 키보드와 마우스 꺼짐",
     "waitingControl": "1분 이내에 다른 PC에서 보기 또는 제어를 요청하세요.",
     "readyControl": "제어 허용 만료 시간",
-    "verify": "이 Mac에서 본인 확인 후 제어를 요청하세요.",
+    "verify": "이 컴퓨터에서 본인 확인 후 연결된 Mac의 제어를 요청하세요.",
     "inputDetail": "승인된 PC는 Mac 전체에서 클릭하고 입력할 수 있습니다. 호스트에 모니터 하나만 연결하고 전체 화면을 공유하세요. 손쉬운 사용에서 Mesh Talk를 허용하세요. Esc로 연결을 끊습니다.",
     "allowInput": "키보드 및 마우스 허용",
     "prepareInput": "8시간 제어 허용",

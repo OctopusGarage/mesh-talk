@@ -1,7 +1,8 @@
 import { RemoteViewStage } from "@/features/chat/FeatureStage";
 import { LinkedViewDialog } from "./LinkedViewDialog";
 import { useSettings } from "@/store/settings";
-import { isMacOverlay, lacksSystemWindowPicker } from "@/lib/platform";
+import { isTauri } from "@tauri-apps/api/core";
+import { lacksSystemWindowPicker } from "@/lib/platform";
 import { DeviceName } from "./DeviceName";
 import { useEffect, useState } from "react";
 import { ChevronDown, Monitor } from "lucide-react";
@@ -254,7 +255,7 @@ function AccountDevices({
                       >
                         {t("linkedView.view")}
                       </Button>
-                      {isMacOverlay() && (
+                      {isTauri() && (
                         <Button
                           size="sm"
                           variant="outline"

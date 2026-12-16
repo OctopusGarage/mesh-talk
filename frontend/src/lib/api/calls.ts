@@ -1,3 +1,4 @@
+import { invokeSensitive } from "./sensitiveInvoke";
 import { Channel, invoke } from "@tauri-apps/api/core";
 
 /** Real-time call signaling: send an opaque WebRTC payload (SDP / "bye") to a specific
@@ -21,6 +22,8 @@ export type LinkedAction =
   | { kind: "key"; key: string; command: boolean };
 
 export const linkedInput = {
+  verifyController: (owner: string, peer: string) =>
+    invokeSensitive<void>("verify_linked_controller", { owner, peer }),
   watch: async (owner: string, stop: () => void) => {
     const invalidated = new Channel<void>();
     invalidated.onmessage = stop;
@@ -32,7 +35,7 @@ export const linkedInput = {
       void invoke("unwatch_linked_display", { generation }).catch(() => {});
     };
   },
-  authorize: (owner: string, peer: string, host: boolean) =>
+  authorize: (owner: string, peer: string, host: true) =>
     invoke<string>("authorize_linked_input", { owner, peer, host }),
   deliver: (
     owner: string,

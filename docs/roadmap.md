@@ -415,6 +415,8 @@ sender, and a recipient with no local copy.
 [pre-authorized viewing](remote-control-requirements.md#prepare-a-computer-before-leaving)
 between linked desktops. [Experimental Mac control](remote-control-requirements.md#experimental-mac-input)
 adds explicit keyboard and pointer permission for a single display.
+A macOS, Windows or Linux desktop can request control of the linked Mac.
+Windows and Linux hosts remain view-only.
 Physical LAN and cross-network acceptance remain open. Require explicit host authorization,
 visible session state and immediate local stop. Let the owner approve a
 specific PC before leaving home and reconnect without local confirmation.

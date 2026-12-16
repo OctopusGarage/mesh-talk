@@ -13,6 +13,7 @@ vi.mock("@/store/auth", () => ({ useAuth: { getState: () => mocks.auth } }));
 vi.mock("@/store/appLock", () => ({
   useAppLock: { getState: () => mocks.lock },
 }));
+import { linkedInput } from "@/lib/api/calls";
 import { invokeSensitive } from "@/lib/api/sensitiveInvoke";
 import { SensitiveVerificationDialog } from "./SensitiveVerificationDialog";
 
@@ -122,4 +123,31 @@ it("rejects a lock and unlock transition even if the prompt host has not rerende
   );
   expect(await pending).toMatchObject({ kind: "authentication-canceled" });
   expect(mocks.invoke).toHaveBeenCalledTimes(1);
+});
+
+it("identifies the remote control prompt and discards it if the account locks", async () => {
+  mocks.invoke.mockRejectedValueOnce({
+    kind: "authentication-required",
+    message: "Verify",
+  });
+  let result!: Promise<unknown>;
+  await act(async () => {
+    result = linkedInput
+      .verifyController("alice", "home-pc")
+      .catch((error) => error);
+  });
+  expect(document.body.textContent).toContain("Remote control");
+  expect(document.querySelector('input[type="password"]')).not.toBeNull();
+  mocks.lock.locked = true;
+  await act(async () =>
+    document
+      .querySelector("form")!
+      .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
+  );
+  expect(await result).toMatchObject({ kind: "authentication-canceled" });
+  expect(mocks.invoke).toHaveBeenCalledExactlyOnceWith(
+    "verify_linked_controller",
+    { owner: "alice", peer: "home-pc" },
+  );
+  expect(document.querySelector('input[type="password"]')).toBeNull();
 });

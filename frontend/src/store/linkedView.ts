@@ -144,7 +144,7 @@ export class LinkedView {
     if (!this.current() || this.phase !== "verify") return;
     this.publish("connecting");
     try {
-      await linkedInput.authorize(this.owner, this.peer, false);
+      await linkedInput.verifyController(this.owner, this.peer);
       if (!this.current()) return;
       this.id = crypto.randomUUID();
       await this.negotiate();

@@ -1919,7 +1919,7 @@
     "readOnly": "仅供查看 · 键鼠未启用",
     "waitingControl": "请在一分钟内到另一台电脑请求查看或控制。",
     "readyControl": "允许控制至",
-    "verify": "请在本机验证身份后请求控制。",
+    "verify": "请在本机验证身份，申请控制已关联的 Mac。",
     "inputDetail": "获授权的电脑可以在 Mac 上点击和输入。主机只能连接一台显示器，请共享整个屏幕，并在系统辅助功能中允许 Mesh Talk。按 Esc 断开。",
     "allowInput": "允许键鼠控制",
     "prepareInput": "授权键鼠控制 8 小时",

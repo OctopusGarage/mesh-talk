@@ -76,7 +76,8 @@ memory, expiry while backgrounded and return to idle on native hosts.
 
 ## Experimental Mac input
 
-Use two linked Macs. Enable calls on both. On the host, grant Mesh Talk
+Use a Mac host and a linked macOS, Windows or Linux desktop controller.
+Enable calls on both. On the host, grant Mesh Talk
 Accessibility and screen recording access in System Settings. Connect one
 display. Sharing a window remains view-only. The host must be signed in and
 awake. Only enable input for a PC trusted to interact with the entire desktop.
@@ -101,9 +102,20 @@ awake. Only enable input for a PC trusted to interact with the entire desktop.
   Late data channels and subsequent visits cannot restore input.
   **Stop access** releases the capture and input. Control requires a new
   explicit authorization after downgrade. A closed app never restores grants.
-  Other desktop platforms currently expose viewing only.
+  Windows and Linux can request control of a Mac. They currently support
+  only viewing when acting as hosts. Browser and mobile clients do not
+  expose controller actions. Verify each desktop pairing before deployment.
 
 ### Input admission and verification
+
+The controller verifies one local desktop user for each fresh control
+request. macOS uses system authentication. Windows and Linux use the local
+Mesh Talk password prompt. Only the local verification command takes the
+credential. No credential or reusable host token enters signaling. The
+command checks the selected certified sibling, both identity keys, call
+settings and desktop session across verification. Cancellation, app lock,
+a replaced session or failed verification must prevent the offer. Check
+this with a rejected prompt and a repeated request on each platform.
 
 The controller explicitly requests an ordered WebRTC data channel on its
 authenticated video connection. The channel label includes the visit ID.

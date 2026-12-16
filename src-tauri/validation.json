@@ -3,17 +3,17 @@
   "contracts": [
     {
       "id": "desktop-linked-input",
-      "paths": ["src-tauri/src/linked_input.rs", "src-tauri/macos/LinkedInput.m", "src-tauri/macos/LinkedInputTests.m", "src-tauri/build.rs"],
-      "rust": [{"package": "mesh-talk", "filters": ["linked_input::tests::"]}],
+      "paths": ["src-tauri/src/linked_controller.rs", "src-tauri/src/linked_input.rs", "src-tauri/macos/LinkedInput.m", "src-tauri/macos/LinkedInputTests.m", "src-tauri/build.rs"],
+      "rust": [{"package": "mesh-talk", "filters": ["linked_input::tests::", "linked_controller::tests::", "app_lock::tests::sensitive_"]}],
       "consumers": ["frontend-linked-view"],
       "capability": {
-        "summary": "Authorize one linked Mac for keyboard and pointer input on one monitor.",
+        "summary": "Verify a linked desktop controller and separately authorize input on a single-display Mac.",
         "guide": "docs/remote-control-requirements.md#experimental-mac-input",
         "invariants": [
           {"name": "Local verification and matching session, display, peer keys, visit, sequence and freshness are required for input. Teardown releases an owned drag.", "reference": "docs/remote-control-requirements.md#input-admission-and-verification"}
         ]
       },
-      "escalation": ["Run the non-posting Mac event fixture. Verify local approval, capture, keyboard and pointer effects, local stop, permission loss, disconnect, lock, sleep and display changes on isolated Macs."]
+      "escalation": ["Verify fresh controller authentication and cancellation on macOS, Windows and Linux. Run the non-posting Mac event fixture. Verify local approval, capture, keyboard and pointer effects, local stop, permission loss, disconnect, lock, sleep and display changes on isolated Macs."]
     },
     {
       "id": "desktop-direct-file",

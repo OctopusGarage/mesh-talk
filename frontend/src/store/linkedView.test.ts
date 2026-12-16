@@ -279,10 +279,10 @@ it.each(["host", "relay", "late"])(
 it.each(["cancel", "deny"])(
   "never signals a controller request after %s during verification",
   async (mode) => {
-    const authorize = vi.spyOn(linkedInput, "authorize");
+    const authorize = vi.spyOn(linkedInput, "verifyController");
     if (mode === "deny")
       authorize.mockRejectedValueOnce(new Error("cancelled"));
-    else authorize.mockResolvedValueOnce("approved");
+    else authorize.mockResolvedValueOnce();
     const controller = new LinkedView(
       "viewer",
       "owner",
@@ -452,3 +452,28 @@ it.each(["ready", "connecting"])(
     expect(end).toHaveBeenCalledTimes(1);
   },
 );
+
+it("reclaims each prepared visit and refuses to evict replay history to make room for a 129th", async () => {
+  const { close } = mockConnection();
+  const { source, cloneStop } = prepareCapture();
+  expect(await prepareView("owner", "viewer")).toBe(true);
+  const visit = (n: number) =>
+    "11111111-1111-4111-8111-" + n.toString(16).padStart(12, "0");
+  for (let n = 1; n <= 128; n++) {
+    incoming("viewer", visit(n));
+    await vi.advanceTimersByTimeAsync(1);
+    frame("stop", "viewer", visit(n));
+    expect(usePreparedView.getState().status?.phase).toBe("ready");
+    expect(vi.getTimerCount()).toBe(1);
+  }
+  expect(close).toHaveBeenCalledTimes(128);
+  expect(cloneStop).toHaveBeenCalledTimes(128);
+  incoming("viewer", visit(1));
+  expect(stop).not.toHaveBeenCalled();
+  incoming("viewer", visit(129));
+  expect(source.clone).toHaveBeenCalledTimes(128);
+  expect(stop).toHaveBeenCalledOnce();
+  expect(usePreparedView.getState().status).toBeNull();
+  expect(vi.getTimerCount()).toBe(0);
+  expect(picker).toHaveBeenCalledOnce();
+});

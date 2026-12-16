@@ -1919,7 +1919,7 @@
     "readOnly": "僅供檢視 · 鍵盤和滑鼠未啟用",
     "waitingControl": "請在一分鐘內到另一部電腦要求檢視或控制。",
     "readyControl": "允許控制至",
-    "verify": "請在本機驗證身分後要求控制。",
+    "verify": "請在本機驗證身分，以要求控制已連結的 Mac。",
     "inputDetail": "獲授權的電腦可以在 Mac 上點擊和輸入。主機只能連接一部顯示器，請分享整個螢幕，並在系統輔助使用中允許 Mesh Talk。按 Esc 中斷連線。",
     "allowInput": "允許鍵盤和滑鼠控制",
     "prepareInput": "授權控制 8 小時",

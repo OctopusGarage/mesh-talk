@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { calls } from "@/lib/api/calls";
+import { calls, linkedInput } from "@/lib/api/calls";
 import { useSettings } from "@/store/settings";
 import { dispatchLinkedView } from "@/store/linkedView";
 import { act, createElement } from "react";
@@ -449,3 +449,50 @@ it("allows a routed sibling without fresh presence and revalidates membership on
     await act(async () => useSettings.setState(original));
   }
 });
+
+it.each(["Windows NT 10.0", "X11; Linux x86_64"])(
+  "offers controller verification without enabling host input on %s",
+  async (userAgent) => {
+    const original = useSettings.getState();
+    vi.stubGlobal("isTauri", true);
+    vi.stubGlobal("RTCPeerConnection", class {});
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue(userAgent);
+    vi.mocked(chat.getDeviceSyncStatus).mockResolvedValue([status("host")]);
+    useChat.setState({
+      peers: [
+        {
+          user_id: "host",
+          account_id: "our-account",
+          post_office: false,
+          addr: "",
+          name: "Home Mac",
+          directly_reachable: true,
+        },
+      ],
+    });
+    useSettings.setState({ owner: "owner", callsEnabled: true });
+    const verify = vi
+      .spyOn(linkedInput, "verifyController")
+      .mockRejectedValue(new Error("canceled"));
+    const grant = vi.spyOn(linkedInput, "authorize");
+    const signal = vi.spyOn(calls, "signal").mockResolvedValue();
+    try {
+      await render();
+      const panel = await open();
+      const control = (container: ParentNode) =>
+        [...container.querySelectorAll("button")].find(
+          (b) => b.textContent === "Remote control",
+        )!;
+      await act(async () => control(panel).click());
+      expect(document.body.textContent).toContain("Home Mac");
+      expect(verify).not.toHaveBeenCalled();
+      await act(async () => control(document).click());
+      expect(verify).toHaveBeenCalledExactlyOnceWith("owner", "host");
+      expect(grant).not.toHaveBeenCalled();
+      expect(signal).not.toHaveBeenCalled();
+      expect(document.body.textContent).toContain("Retry");
+    } finally {
+      await act(async () => useSettings.setState(original));
+    }
+  },
+);

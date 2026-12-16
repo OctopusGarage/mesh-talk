@@ -18,6 +18,8 @@ import { useAppLock } from "@/store/appLock";
 
 const actionKey = (command: string) => {
   switch (command) {
+    case "verify_linked_controller":
+      return "linkedView.control";
     case "create_backup":
     case "google_drive_create_backup":
       return "securityVerification.backup";

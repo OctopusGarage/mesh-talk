@@ -295,39 +295,25 @@ pub(crate) async fn authorize_linked_input(
 ) -> Result<String, CommandError> {
     let admission = RuntimeAdmission::capture(&app, &state, &owner)?;
     let revision = app.app_lock().authorization_revision()?;
-    let capture = if host {
-        Some(
-            CAPTURE
-                .lock()
-                .map_err(|_| denied())?
-                .as_ref()
-                .ok_or_else(denied)?
-                .generation,
-        )
-    } else {
-        None
-    };
-    let screen = if host { display()? } else { 0 };
+    if !host {
+        return Err(denied());
+    }
+    let capture = CAPTURE
+        .lock()
+        .map_err(|_| denied())?
+        .as_ref()
+        .ok_or_else(denied)?
+        .generation;
+    let screen = display()?;
     let check = |runtime: &mesh_talk_core::node::NodeRuntime| {
-        if peer == runtime.user_id() || !settings.get_for_owner(&owner)?.calls_enabled {
-            return Err(denied());
-        }
-        runtime
-            .handle()
-            .linked_devices()
-            .into_iter()
-            .find(|d| d.public.user_id() == peer)
-            .map(|d| (d.public.ed25519_pub, d.public.x25519_pub))
-            .ok_or_else(denied)
+        crate::linked_controller::linked_keys(runtime, &settings, &owner, &peer)
     };
     let keys = admission.with_runtime(check).await?;
-    crate::app_lock::authenticate_device_owner(if host {
-        "allow the selected linked PC to use your mouse and keyboard"
-    } else {
-        "control the selected linked PC"
-    })
+    crate::app_lock::authenticate_device_owner(
+        "allow the selected linked PC to use your mouse and keyboard",
+    )
     .await?;
-    if host && display()? != screen {
+    if display()? != screen {
         return Err(denied());
     }
     let token = hex::encode(rand::random::<[u8; 32]>());
@@ -337,28 +323,26 @@ pub(crate) async fn authorize_linked_input(
                 return Err(denied());
             }
             app.app_lock().with_unchanged_revision(revision, || {
-                if host {
-                    let active = CAPTURE.lock().map_err(|_| denied())?;
-                    if active.as_ref().map(|c| c.generation) != capture {
-                        return Err(denied());
-                    }
-                    let mut slot = GRANT.lock().map_err(|_| denied())?;
-                    if slot.is_some() {
-                        return Err(denied());
-                    }
-                    *slot = Some(Grant {
-                        token: token.clone(),
-                        peer: peer.clone(),
-                        keys,
-                        owner: owner.clone(),
-                        revision,
-                        admission: admission.clone(),
-                        display: screen,
-                        expires: Instant::now() + WINDOW,
-                        seen: Vec::new(),
-                        active: None,
-                    });
+                let active = CAPTURE.lock().map_err(|_| denied())?;
+                if active.as_ref().map(|c| c.generation) != Some(capture) {
+                    return Err(denied());
                 }
+                let mut slot = GRANT.lock().map_err(|_| denied())?;
+                if slot.is_some() {
+                    return Err(denied());
+                }
+                *slot = Some(Grant {
+                    token: token.clone(),
+                    peer: peer.clone(),
+                    keys,
+                    owner: owner.clone(),
+                    revision,
+                    admission: admission.clone(),
+                    display: screen,
+                    expires: Instant::now() + WINDOW,
+                    seen: Vec::new(),
+                    active: None,
+                });
                 Ok(())
             })
         })

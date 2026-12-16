@@ -7,6 +7,8 @@ import {
   registerSensitiveVerification,
 } from "./sensitiveInvoke";
 
+import { linkedInput } from "./calls";
+
 const required = {
   kind: "authentication-required",
   message: "Verify identity",
@@ -104,4 +106,22 @@ it("does not transfer an old challenge to a replacement prompt host", async () =
     kind: "authentication-canceled",
   });
   expect(replacement).not.toHaveBeenCalled();
+});
+
+it("binds controller verification to the selected desktop and sends credentials only to local verification", async () => {
+  const prompt = vi.fn(async () => ({
+    password: "local-only",
+    current: () => true,
+  }));
+  unregister = registerSensitiveVerification(prompt);
+  invoke.mockRejectedValueOnce(required).mockResolvedValueOnce(undefined);
+  await linkedInput.verifyController("owner", "home-pc");
+  expect(prompt).toHaveBeenCalledExactlyOnceWith("verify_linked_controller");
+  expect(invoke.mock.calls).toEqual([
+    ["verify_linked_controller", { owner: "owner", peer: "home-pc" }],
+    [
+      "verify_linked_controller",
+      { owner: "owner", peer: "home-pc", password: "local-only" },
+    ],
+  ]);
 });

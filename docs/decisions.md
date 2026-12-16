@@ -39,8 +39,10 @@ choice open and host authorization independent of messaging grants.
 The experimental viewer can reuse one host-selected capture for one certified
 PC for up to eight hours. A live post-office introduction can carry sealed
 signaling. Neither the viewing grant nor the route permits input.
-Require separate local authentication on both Macs for experimental
-control. Keep native authority on the host and input on the live channel. See the
+Authenticate each control request on the controller with the existing
+desktop identity check. Windows and Linux use the local password prompt.
+Only a Mac host issues a native input grant after separate system approval.
+Keep input on the live channel. See the
 [remote control requirements](remote-control-requirements.md).
 
 ## Keep range completion distinct from direct attachment negotiation
