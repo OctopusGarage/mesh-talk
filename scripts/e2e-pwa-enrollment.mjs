@@ -612,6 +612,7 @@ try {
       "Relaunch online",
       "Offline custody via public office",
       "Upgraded pending message",
+      "Return via paired computer",
       "Direct native office delivery",
     ])
       if (line.includes(text))
@@ -1648,6 +1649,70 @@ try {
     });
     if (process.env.PWA_TEST_NATIVE_OFFICE !== "1") await restoreGateway();
     else {
+      // The office fixture has switched back to the paired computer and
+      // stopped both relays. Exercise the same conversation without a retry.
+      await page.locator("#close").click();
+      await page.waitForFunction(() => history.state?.view === "chat");
+      child.stdin.write("/probe 127.0.0.1:" + port + "\n");
+      await queue("Return via paired computer");
+      await readMatch(peerLines, /(Return via paired computer)/);
+      const returned = page
+        .locator("#reply-list li.own")
+        .filter({ hasText: "Return via paired computer" });
+      await returned.getByText(/Delivered$/).waitFor();
+      peer.stdin.write(
+        "/account-msg " + account + " Reply after route change\n",
+      );
+      assert.equal(
+        await readMatch(
+          peerLines,
+          /(account message sent|account send failed:.*)/,
+        ),
+        "account message sent",
+      );
+      const reply = page.getByText("Reply after route change", { exact: true });
+      await reply.waitFor();
+      const rounds = Number(process.env.PWA_TEST_RECONNECT_ROUNDS ?? 1);
+      assert.ok(Number.isSafeInteger(rounds) && rounds >= 1 && rounds <= 60);
+      const desktopRead = () =>
+        page.waitForResponse(
+          (response) =>
+            response.url().endsWith("/v1/account-chat") && response.ok(),
+          { timeout: 45000 },
+        );
+      for (let round = 0; round < rounds; round++) {
+        await context.setOffline(true);
+        await page.reload();
+        await page.locator("#compose:visible").waitFor();
+        await reply.waitFor();
+        await Promise.all([desktopRead(), context.setOffline(false)]);
+        // Opt-in soak runs must also see the next automatic foreground read.
+        if (rounds > 1) await desktopRead();
+        await returned.getByText(/Delivered$/).waitFor();
+        const messages = await page.locator("#reply-list li").allTextContents();
+        let previous = -1;
+        for (const text of [
+          "Offline custody via public office",
+          "Direct native office delivery",
+          "Direct native office reply",
+          "Return via paired computer",
+          "Reply after route change",
+        ]) {
+          const matches = messages
+            .map((message, index) => (message.includes(text) ? index : -1))
+            .filter((index) => index >= 0);
+          assert.equal(matches.length, 1, text);
+          assert.ok(matches[0] > previous, text);
+          previous = matches[0];
+        }
+        assert.deepEqual(await pending(), []);
+      }
+      assert.equal(observed.get("Return via paired computer"), 1);
+      console.log(
+        "Passed two-way chat on return to PC and ordered, duplicate-free history across",
+        rounds,
+        "offline reloads.",
+      );
       assert.equal(observed.get("Offline custody via public office"), 1);
       if (httpOnly) assert.equal(observed.get("Upgraded pending message"), 1);
       assert.equal(
