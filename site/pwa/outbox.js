@@ -899,6 +899,11 @@ async function mirrorSent(peer, binding, scope, lock, legacy, wait = false) {
   );
 }
 
+// One volatile hint. A fresh AES-GCM IV identifies the exact authenticated
+// local checkpoint, including writes by another tab or an office receipt.
+// Never reuse a version after eviction, relinking or a failed local commit.
+let desktopRead;
+
 export async function replies(
   peer,
   refresh,
@@ -940,45 +945,84 @@ export async function replies(
       let presence, offices;
       let wake = opening || foreground;
       if (refresh && !office) {
-        const answer = await accountChat(peer);
+        const owner = profileKey(binding) + "/" + scope + "/" + peer.account;
+        let iv = last && hex(last.iv);
+        const base =
+          iv && desktopRead?.owner === owner && desktopRead.iv === iv
+            ? desktopRead
+            : undefined;
+        const known = base?.version;
+        // Keep only IDs in memory. The previous authenticated IDB record
+        // supplies the texts. Local trimming or deduplication can leave holes.
+        const prior =
+          known &&
+          base.ids.map((id) => {
+            const row = inbox.messages.find((item) => item.native === id);
+            return (
+              row && {
+                id,
+                clock: row.clock,
+                text: row.text,
+                own: row.own,
+                delivered: row.delivered,
+              }
+            );
+          });
+        const answer = await accountChat(
+          peer,
+          undefined,
+          undefined,
+          binding,
+          known,
+          prior?.every(Boolean) ? prior : undefined,
+        );
         await rememberProfile(binding, answer.displayName).catch(() => {});
         wake = answer.historySync === true;
         presence = answer.online;
         offices = answer.offices;
-        // Reconcile only the desktop projection. Never discard pending drafts or
-        // independently verified office messages when a desktop page changes.
-        const local = inbox.messages.filter((m) => !m.native);
-        const ids = new Set(local.map((m) => m.id));
-        const merged = [
-          ...local,
-          ...answer.messages
-            .filter((m) => !ids.has(m.id))
-            .map((m) => ({
-              native: m.id,
-              clock: m.clock,
-              text: m.text,
-              own: m.own,
-              delivered: m.delivered,
-            })),
-        ];
-        const messages = recentMessages(merged);
-        if (
-          !last ||
-          JSON.stringify(inbox.messages) !== JSON.stringify(messages)
-        ) {
-          inbox.messages = messages;
-          const saved = await checkpoint(
-            key,
-            scope,
-            current.state,
-            current.next,
-            inbox,
-          );
-          const tx = db.transaction("sessions", "readwrite"),
-            done = committed(tx);
-          tx.objectStore("sessions").put(saved, scope);
-          await done;
+        if (!answer.unchanged) {
+          // Reconcile only the desktop projection. Never discard pending drafts or
+          // independently verified office messages when a desktop page changes.
+          const local = inbox.messages.filter((m) => !m.native);
+          const ids = new Set(local.map((m) => m.id));
+          const merged = [
+            ...local,
+            ...answer.messages
+              .filter((m) => !ids.has(m.id))
+              .map((m) => ({
+                native: m.id,
+                clock: m.clock,
+                text: m.text,
+                own: m.own,
+                delivered: m.delivered,
+              })),
+          ];
+          const messages = recentMessages(merged);
+          if (
+            !last ||
+            JSON.stringify(inbox.messages) !== JSON.stringify(messages)
+          ) {
+            inbox.messages = messages;
+            const saved = await checkpoint(
+              key,
+              scope,
+              current.state,
+              current.next,
+              inbox,
+            );
+            const tx = db.transaction("sessions", "readwrite"),
+              done = committed(tx);
+            tx.objectStore("sessions").put(saved, scope);
+            await done;
+            iv = hex(saved.iv);
+          }
         }
+        desktopRead = answer.historyVersion && {
+          owner,
+          iv,
+          version: answer.historyVersion,
+          ids: answer.unchanged ? base.ids : answer.messages.map((m) => m.id),
+        };
       }
       if (refresh && office) {
         const device = {

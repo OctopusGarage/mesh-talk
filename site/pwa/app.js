@@ -403,6 +403,7 @@ function bind(binding) {
     t("Paired computer · ", "已配对电脑 · ") + binding.gateway;
   show("choose");
 }
+const readWindowMs = 5000;
 let deliveredCopy,
   historyCheck,
   detailsSession = 0;
@@ -431,12 +432,30 @@ async function checkSentCopy() {
       !historyCheck ||
       historyCheck.peer !== peer ||
       historyCheck.id !== copy.id ||
-      historyCheck.binding !== binding
+      historyCheck.binding !== binding ||
+      historyCheck.epoch !== routeEpoch ||
+      historyCheck.until <= performance.now()
     ) {
-      const request = verifySentHistory(peer, binding, copy.id).finally(() => {
-        if (historyCheck?.request === request) historyCheck = undefined;
-      });
-      historyCheck = { peer, binding, id: copy.id, request };
+      // Share an in-flight check. Only a confirmed copy earns a short reuse
+      // window. Missing, denied and offline results remain immediately retryable.
+      const entry = {
+        peer,
+        binding,
+        id: copy.id,
+        epoch: routeEpoch,
+        until: Infinity,
+      };
+      entry.request = verifySentHistory(peer, binding, copy.id)
+        .then((value) => {
+          if (value === "confirmed")
+            entry.until = performance.now() + readWindowMs;
+          return value;
+        })
+        .finally(() => {
+          if (historyCheck === entry && entry.until === Infinity)
+            historyCheck = undefined;
+        });
+      historyCheck = entry;
     }
     const result = await historyCheck.request;
     if (!current()) return;
@@ -542,7 +561,7 @@ $("return").onclick = () => {
 };
 $("recent").onclick = () => {
   show("chat");
-  if (retry.hidden) check();
+  checkOnOpen();
 };
 let scanned, displayedRoot, releaseRoot;
 const manual = $("manual"),
@@ -897,6 +916,10 @@ function previewFor(peer) {
     ? t("Draft: ", "草稿：") + draft.slice(0, 120)
     : (previews.get(chatKey(peer)) ?? t("Resume chat", "继续上次对话"));
 }
+// Reopening the same chat must not keep resetting its next network read.
+// Keep only the latest successful route. Explicit refresh, network recovery,
+// a changed route and queued sends bypass this short UI-only window.
+let lastRead;
 async function openChat(peer, restore = false) {
   const rows = await openHistory(peer);
   if (!restore) await localPreference("last-recipient", peer);
@@ -924,7 +947,18 @@ async function openChat(peer, restore = false) {
   delay = 5000;
   show("chat");
   paint(rows, true);
-  if (retry.hidden) check();
+  checkOnOpen();
+}
+function checkOnOpen() {
+  if (retry.hidden && recipient) {
+    const remaining =
+      lastRead?.key === chatKey(recipient) && lastRead.epoch === routeEpoch
+        ? lastRead.at + readWindowMs - performance.now()
+        : 0;
+    if (remaining > 0 && active()) {
+      schedule(remaining);
+    } else check();
+  }
 }
 function paint(rows, bottom = false) {
   const changed =
@@ -1287,7 +1321,7 @@ function active() {
     screen === "chat" && !dialog.open && !document.hidden && navigator.onLine
   );
 }
-function schedule() {
+function schedule(readAfter = delay) {
   clearTimeout(timer);
   if (
     !recipient ||
@@ -1321,7 +1355,7 @@ function schedule() {
   } else if (active())
     timer = setTimeout(
       () => check(),
-      officeRoute?.presence ? Math.min(6000, delay) : delay,
+      officeRoute?.presence ? Math.min(6000, readAfter) : readAfter,
     );
 }
 async function restoreDesktop(target, via, epoch, now) {
@@ -1386,6 +1420,8 @@ async function check(now = false) {
       await renderReplies(target, true, officeRoute);
     }
     if (recipient === target) {
+      if (epoch === routeEpoch && via === officeRoute)
+        lastRead = { key: chatKey(target), epoch, at: performance.now() };
       delay =
         last === $("reply-list").lastElementChild
           ? Math.min(30000, delay * 2)
@@ -1411,8 +1447,12 @@ function resumeChat(now = false) {
     send(undefined, true);
   }
 }
-refresh.onclick = () => check(true);
+refresh.onclick = () => {
+  historyCheck = undefined;
+  check(true);
+};
 document.addEventListener("visibilitychange", () => {
+  historyCheck = undefined;
   connection();
   if (!document.hidden) {
     resumeLink();
@@ -1422,6 +1462,8 @@ document.addEventListener("visibilitychange", () => {
   resumeChat(true);
 });
 window.addEventListener("offline", () => {
+  historyCheck = undefined;
+  lastRead = undefined;
   panel.reset();
   connection();
   clearTimeout(timer);

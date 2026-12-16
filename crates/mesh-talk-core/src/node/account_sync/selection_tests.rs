@@ -2150,6 +2150,66 @@ fn growing_archive_continuation_keeps_progress_without_claiming_up_to_date() {
 }
 
 #[tokio::test]
+async fn phone_history_unchanged_digest_skips_page_selection_but_not_continuations() {
+    let (_dir, source, receiver) = sibling_nodes();
+    let peer = receiver.identity.public();
+    for n in 0..=RECORDS_PER_PAGE {
+        source
+            .enqueue_to_account(&source.account_id(), format!("text-{n}").as_bytes(), None)
+            .await
+            .unwrap();
+    }
+    let select = |cursor, preferences: &[AccountPreference], known| {
+        source
+            .prepare_account_page(
+                &peer,
+                cursor,
+                true,
+                false,
+                AccountSyncVersion::V2,
+                Some((preferences, known)),
+            )
+            .unwrap()
+    };
+    let (records, next, known, _) = select(None, &[], [0; 32]);
+    assert_eq!(records.len(), RECORDS_PER_PAGE);
+    assert!(next.is_some());
+    let selections = || source.account_archive_cache.lock().unwrap().page_selections;
+    let before = selections();
+    for _ in 0..100 {
+        let (rows, cursor, digest, _) = select(None, &[], known);
+        assert!(rows.is_empty() && cursor.is_none());
+        assert_eq!(digest, known);
+    }
+    assert_eq!(selections(), before);
+    assert_eq!(select(next, &[], known).0.len(), 1);
+    let preference = AccountPreference {
+        category: SyncCategory::Appearance,
+        key: "theme".into(),
+        value: Some("dark".into()),
+        revision: 1,
+        device_id: source.user_id(),
+    };
+    let (rows, _, changed, _) = select(None, &[preference], known);
+    assert_ne!(changed, known);
+    assert_eq!(rows.len(), RECORDS_PER_PAGE);
+    source
+        .enqueue_to_account(&source.account_id(), b"more", None)
+        .await
+        .unwrap();
+    assert_ne!(select(None, &[], known).2, known);
+    source
+        .sentlog
+        .lock()
+        .unwrap()
+        .remove_where(|_| true)
+        .unwrap();
+    let (rows, _, empty, _) = select(None, &[], known);
+    assert_ne!(empty, known);
+    assert!(rows.is_empty());
+}
+
+#[tokio::test]
 async fn archive_selectors_reuse_pages_and_scan_only_appends_but_invalidate_erasure() {
     let (_dir, source, receiver) = sibling_nodes();
     for index in 0..40 {

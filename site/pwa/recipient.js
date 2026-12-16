@@ -141,7 +141,11 @@ export async function gatewayChallenge(binding) {
   ) {
     throw new Error("Gateway identity changed");
   }
-  return { nonce, gatewayKey };
+  return {
+    nonce,
+    gatewayKey,
+    conditionalHistory: challenge.conditionalHistory === true,
+  };
 }
 
 async function authorized(domain, payload) {
@@ -208,7 +212,14 @@ async function lookup(target) {
 
 import { sealCommand, openCommand } from "./receipt.js";
 const accountDomain = utf8("mesh-talk-phone-account-v1");
-export async function accountChat(peer, send, copies, expectedBinding) {
+export async function accountChat(
+  peer,
+  send,
+  copies,
+  expectedBinding,
+  version,
+  previous,
+) {
   const binding = await savedBinding();
   if (!binding) throw Error("Link this phone first");
   if (
@@ -220,7 +231,12 @@ export async function accountChat(peer, send, copies, expectedBinding) {
   )
     throw Error("Paired account changed");
   const device = await loadDevice();
-  const { nonce, gatewayKey } = await gatewayChallenge(binding);
+  const { nonce, gatewayKey, conditionalHistory } =
+    await gatewayChallenge(binding);
+  // Old gateways deny unknown command fields. Only a sealed response can
+  // confirm a match. The capability hint alone never authorizes cache reuse.
+  const knownHistory =
+    conditionalHistory && !send && !copies ? version : undefined;
   const sealed = await sealCommand(
     device,
     binding.source,
@@ -232,6 +248,8 @@ export async function accountChat(peer, send, copies, expectedBinding) {
           account: peer.account,
           send,
           copies,
+          knownHistory,
+          reuseRows: knownHistory && previous ? true : undefined,
         }),
       ),
     ),
@@ -272,11 +290,35 @@ export async function accountChat(peer, send, copies, expectedBinding) {
       typeof result.online !== "boolean" ||
       typeof result.delivered !== "boolean" ||
       !Array.isArray(result.messages) ||
-      result.messages.length > 32
+      result.messages.length > 32 ||
+      (result.historyVersion != null &&
+        (typeof result.historyVersion !== "string" ||
+          !/^[0-9a-f]{64}$/.test(result.historyVersion))) ||
+      (result.unchanged !== undefined &&
+        typeof result.unchanged !== "boolean") ||
+      (result.unchanged &&
+        (!knownHistory ||
+          result.historyVersion !== knownHistory ||
+          result.messages.length !== 0))
     )
       throw Error();
     if (send) unhex(result.accepted, 32);
-    for (const m of result.messages) {
+    const used = new Set();
+    result.messages = result.messages.map((m) => {
+      if (typeof m === "number") {
+        if (
+          !knownHistory ||
+          !result.historyVersion ||
+          !Number.isInteger(m) ||
+          m < 0 ||
+          m >= 32 ||
+          !previous?.[m] ||
+          used.has(m)
+        )
+          throw Error();
+        used.add(m);
+        m = previous[m];
+      }
       unhex(m.id, 32);
       if (
         typeof m.text !== "string" ||
@@ -285,7 +327,8 @@ export async function accountChat(peer, send, copies, expectedBinding) {
         !Number.isSafeInteger(m.clock)
       )
         throw Error();
-    }
+      return m;
+    });
     return result;
   } catch {
     throw Error("Invalid desktop response");

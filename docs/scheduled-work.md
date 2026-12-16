@@ -200,6 +200,21 @@ retry, offline, hidden, in settings or outside the conversation. No worker
 polls in the background. Verify foreground receipt without a refresh in
 `scripts/e2e-pwa-enrollment.mjs`.
 
+Reopening the last successful conversation on the same route within five
+seconds preserves the next read deadline. A route change, manual refresh,
+network recovery or queued send does not wait for that window. Exercise
+rapid reopening and encrypted full/conditional reads in the enrollment test.
+The details sheet shares a pending check of the latest delivered office ID.
+Reuse only a positive result for five seconds on the same binding, chat and
+route. Refresh, backgrounding or disconnection invalidates it. A failure or
+missing copy can be retried immediately.
+
+The first unpublished sibling revision opens a fixed 500 ms window. Release
+the newest revision at its deadline even during continuous changes. Roster
+and completion events must not publish a newer revision early. Keep existing
+retry and repair budgets. An idle batch owns no deadline. Test this with
+`phone_history_burst_has_one_fixed_deadline_and_no_idle_timer`.
+
 Sent-history recovery has no timer. Startup, foreground return and connectivity
 recovery seek the first pending encrypted copy per peer. Receipts and trusted
 desktop reads can retry the current conversation. Acknowledged IDs retire in

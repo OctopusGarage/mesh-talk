@@ -73,6 +73,27 @@ use page::{ChannelRecord, FileCardRecord, HistoryPageAssembler, HistoryRecord};
 #[cfg(test)]
 use page::{PageBuilder, PendingRecord};
 
+fn account_history_digest(history_digest: [u8; 32], preferences: &[AccountPreference]) -> [u8; 32] {
+    let mut digest_hasher = Sha256::new();
+    digest_hasher.update(b"mesh-talk-account-sync-v2");
+    digest_hasher.update(history_digest);
+    for record in preferences {
+        digest_hasher.update([matches!(record.category, SyncCategory::Contacts) as u8]);
+        digest_hasher.update((record.key.len() as u32).to_be_bytes());
+        digest_hasher.update(record.key.as_bytes());
+        digest_hasher.update(record.revision.to_be_bytes());
+        digest_hasher.update(record.device_id.as_bytes());
+        if let Some(value) = &record.value {
+            digest_hasher.update([1]);
+            digest_hasher.update((value.len() as u32).to_be_bytes());
+            digest_hasher.update(value.as_bytes());
+        } else {
+            digest_hasher.update([0]);
+        }
+    }
+    digest_hasher.finalize().into()
+}
+
 const RECORDS_PER_PAGE: usize = 16;
 const READ_TIMEOUT: Duration = Duration::from_secs(15);
 const RETRY_INTERVAL: Duration = Duration::from_secs(10);
@@ -932,11 +953,11 @@ impl Node {
             (matches!(a.category, SyncCategory::Contacts), a.key.as_str())
                 .cmp(&(matches!(b.category, SyncCategory::Contacts), b.key.as_str()))
         });
-        let (records, next_cursor, history_digest, controls) =
+        let ((records, next_cursor, digest, controls), preferences) =
             if (offered.history && wanted.history) || (offered.attachments && wanted.attachments) {
                 let result = self
                     .account_blocking(move |node| {
-                        node.prepare_account_export(
+                        let page = node.prepare_account_page(
                             &peer,
                             cursor,
                             offered.history && wanted.history,
@@ -945,7 +966,9 @@ impl Node {
                                 offered.attachments && wanted.attachments,
                             ),
                             version,
-                        )
+                            Some((&preferences, known_digest)),
+                        )?;
+                        Ok((page, preferences))
                     })
                     .await;
                 let Ok(page) = result else {
@@ -965,30 +988,15 @@ impl Node {
                 page
             } else {
                 (
-                    Vec::new(),
-                    None,
-                    archive::empty_history_digest(),
-                    self.private_dm_control_revision(),
+                    (
+                        Vec::new(),
+                        None,
+                        account_history_digest(archive::empty_history_digest(), &preferences),
+                        self.private_dm_control_revision(),
+                    ),
+                    preferences,
                 )
             };
-        let mut digest_hasher = Sha256::new();
-        digest_hasher.update(b"mesh-talk-account-sync-v2");
-        digest_hasher.update(history_digest);
-        for record in &preferences {
-            digest_hasher.update([matches!(record.category, SyncCategory::Contacts) as u8]);
-            digest_hasher.update((record.key.len() as u32).to_be_bytes());
-            digest_hasher.update(record.key.as_bytes());
-            digest_hasher.update(record.revision.to_be_bytes());
-            digest_hasher.update(record.device_id.as_bytes());
-            if let Some(value) = &record.value {
-                digest_hasher.update([1]);
-                digest_hasher.update((value.len() as u32).to_be_bytes());
-                digest_hasher.update(value.as_bytes());
-            } else {
-                digest_hasher.update([0]);
-            }
-        }
-        let digest: [u8; 32] = digest_hasher.finalize().into();
         if cursor.is_none() && known_digest == digest {
             return self
                 .send_account_history_frame(
