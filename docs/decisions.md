@@ -1616,3 +1616,12 @@ receipt reports attachment retention separately. Use the transfer size limit for
 streaming, the inline limit for preview and the archive limit for backup. Keep
 the logical capacity budget optional and never evict live files automatically.
 See [Favorite lifetime and storage](favorites.md#lifetime-and-files).
+
+## Separate local unlock from office access
+
+Keep desktop pairing authoritative. Scope WebAuthn verification to the configured
+PWA origin and an authorized device. Persist the local PRF gate separately from
+the office credential. Rotate encrypted records on an exclusive maintenance
+launch before admitting writers. Trigger private mailbox alerts only from new
+bridge deposits. Treat notification delivery as advisory. See
+[mobile alerts and verification](post-office-federation.md#mobile-alerts-and-verification).

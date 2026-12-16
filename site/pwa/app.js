@@ -1,3 +1,5 @@
+import { privacy } from "./privacy.js";
+import { alerts } from "./alerts.js";
 import { prepareOfflineLaunch } from "./offline.js";
 import { installControls } from "./install.js";
 import { chatTools } from "./chat-tools.js";
@@ -41,6 +43,12 @@ if (history.state?.view === "details") history.replaceState(null, "");
 if (history.state?.sheet)
   history.replaceState({ view: history.state.view }, "");
 let scan = location.hash;
+const notification = /^#alert=([a-f0-9]{32})$/.exec(scan)?.[1];
+if (notification) {
+  scan = "";
+  history.replaceState(null, "", location.pathname);
+}
+
 if (scan) history.replaceState(null, "", location.pathname + location.search);
 async function scannedInvitation(fragment) {
   if (fragment.length > 2048) throw Error("Invalid desktop invitation");
@@ -565,6 +573,8 @@ try {
       missing.join(" and ") +
       ". Allow site storage and open this page over HTTPS in a recent version of Safari or Chrome. Then reload.";
   } else {
+    await privacy(t);
+    alerts(t, () => ({ peer: recipient, office: officeRoute }));
     identity.textContent = await deviceId(await loadDevice());
     deviceReady = true;
   }
@@ -1451,6 +1461,7 @@ async function openChat(peer, restore = false) {
   await restoreRetry(peer);
   delay = 5000;
   show("chat");
+  if (!document.hidden) void navigator.clearAppBadge?.().catch(() => {});
   paint(rows, true, true);
   if (!history.state?.preferences) checkOnOpen();
 }
@@ -2655,7 +2666,9 @@ async function restore() {
         scanned = next;
         displayScan();
       } else {
-        const peer = await localPreference("last-recipient");
+        const peer = notification
+          ? await localPreference("push-target/" + notification)
+          : await localPreference("last-recipient");
         if (peer) await openChat(peer, true);
         else await loadContacts();
       }

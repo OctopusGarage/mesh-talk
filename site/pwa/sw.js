@@ -154,3 +154,31 @@ self.addEventListener("message", (event) => {
     ),
   );
 });
+self.addEventListener("push", (event) => {
+  let token;
+  try {
+    token = event.data.json().token;
+  } catch {
+    return;
+  }
+  if (!/^[a-f0-9]{32}$/.test(token)) return;
+  event.waitUntil(
+    Promise.all([
+      self.navigator.setAppBadge?.().catch(() => {}),
+      self.registration.showNotification("Mesh Talk", {
+        body: /^zh/i.test(navigator.language)
+          ? "邮箱有新动态"
+          : "New mailbox activity",
+        icon: new URL("icon-192.png", scope).href,
+        tag: token,
+        data: { token },
+      }),
+    ]),
+  );
+});
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const token = event.notification.data?.token;
+  if (/^[a-f0-9]{32}$/.test(token))
+    event.waitUntil(self.clients.openWindow(home + "#alert=" + token));
+});

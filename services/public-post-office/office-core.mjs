@@ -1,0 +1,644 @@
+import { setup, clear, mobile, arm, enqueue, drain } from "./mobile.mjs";
+
+import {
+  bytes,
+  digest,
+  hex,
+  join,
+  text,
+  verify,
+  verifyEnvelope,
+} from "../../site/pwa/envelope.js";
+
+const retention = 7 * 86400000;
+const limit = 128 * 1024;
+const maximumRows = 256;
+const response = (body, status = 200, headers = {}) =>
+  Response.json(body, {
+    status,
+    headers: { ...headers, "Cache-Control": "no-store" },
+  });
+async function readBody(request) {
+  if (Number(request.headers.get("Content-Length")) > limit)
+    throw Error("Body too large");
+  const reader = request.body?.getReader();
+  if (!reader) throw Error("Missing body");
+  const chunks = [];
+  let size = 0;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > limit) {
+      await reader.cancel();
+      throw Error("Body too large");
+    }
+    chunks.push(value);
+  }
+  return JSON.parse(new TextDecoder().decode(join(...chunks)));
+}
+const validId = (value) =>
+  typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+const mailboxId = (value) => validId(value) && value.startsWith("4d544633");
+async function nodeSignature(env, message) {
+  const secret = env.NODE_SIGNING_PKCS8;
+  if (!secret) throw Error("Post-office identity unavailable");
+  const key = await crypto.subtle.importKey(
+    "pkcs8",
+    bytes(secret, secret.length / 2),
+    "Ed25519",
+    false,
+    ["sign"],
+  );
+  return hex(
+    new Uint8Array(await crypto.subtle.sign("Ed25519", key, text(message))),
+  );
+}
+const actions = [
+  "mobile",
+  "identity",
+  "grant",
+  "revoke",
+  "disable",
+  "challenge",
+  "presence",
+  "presence-bridge",
+  "deposit",
+  "read",
+];
+// Transport a single-use proof in the upgrade header, never in the URL.
+// The socket carries invalidations only. Every read still needs a fresh proof.
+function subscription(request) {
+  const header = request.headers.get("Sec-WebSocket-Protocol") ?? "";
+  if (header.length > 1536 || !/^mt-wake-v1, *[a-zA-Z0-9_-]+$/.test(header))
+    return;
+  try {
+    const proof = JSON.parse(
+      atob(
+        header.split(",")[1].trim().replaceAll("-", "+").replaceAll("_", "/"),
+      ),
+    );
+    if (validId(proof?.account) && proof.packet === '{"subscribe":true}')
+      return proof;
+  } catch {
+    return;
+  }
+}
+export default {
+  async fetch(request, env) {
+    if (new URL(request.url).pathname === "/v1/wake") {
+      const proof = subscription(request);
+      if (
+        request.method !== "GET" ||
+        request.headers.get("Upgrade")?.toLowerCase() !== "websocket" ||
+        request.headers.has("Origin") ||
+        !proof ||
+        !(env.ACCOUNT_KEYS ?? "").split(",").includes(proof.account)
+      )
+        return response({}, 403);
+      return env.MAIL.getByName(proof.account).fetch(request);
+    }
+    const action = new URL(request.url).pathname.slice(4);
+    if (
+      new URL(request.url).pathname !== "/v1/" + action ||
+      !actions.includes(action)
+    )
+      return response({}, 404);
+    const origin = request.headers.get("Origin");
+    if (origin && origin !== env.PWA_ORIGIN) return response({}, 403);
+    const cors = {
+      "Access-Control-Allow-Origin": env.PWA_ORIGIN,
+      "Access-Control-Allow-Methods": "POST",
+      "Access-Control-Allow-Headers": "Content-Type",
+      Vary: "Origin",
+    };
+    if (request.method === "OPTIONS")
+      return new Response(null, { status: 204, headers: cors });
+    if (request.method !== "POST") return response({}, 405, cors);
+    const admin = ["grant", "revoke", "disable"].includes(action);
+    if (
+      admin &&
+      (origin ||
+        !/^Bearer [^ ]{32,}$/.test(
+          request.headers.get("Authorization") ?? "",
+        ) ||
+        !env.ADMIN_TOKEN_HASH ||
+        hex(await digest(text(request.headers.get("Authorization") ?? ""))) !==
+          env.ADMIN_TOKEN_HASH)
+    )
+      return response({}, 403, cors);
+    let body;
+    try {
+      body = await readBody(request);
+    } catch {
+      return response({}, 400, cors);
+    }
+    if (action === "identity") {
+      if (!validId(body?.client)) return response({}, 400, cors);
+      const signature = await nodeSignature(
+        env,
+        ["mesh-talk-public-office-identity-v1", body.client].join("\n"),
+      );
+      return Response.json(
+        { signature },
+        { headers: { ...cors, "Cache-Control": "no-store" } },
+      );
+    }
+    // Cap object creation at provisioned accounts. The account is its root public key.
+    if (
+      !validId(body?.account) ||
+      !(env.ACCOUNT_KEYS ?? "").split(",").includes(body.account)
+    )
+      return response({}, 403, cors);
+    const box = env.MAIL.getByName(body.account);
+    const [status, value] = await box.handle(action, body);
+    if (action === "deposit" && (status === 200 || status === 201)) {
+      value.signature = await nodeSignature(
+        env,
+        [
+          "mesh-talk-public-office-custody-v1",
+          body.account,
+          body.mailbox,
+          value.id,
+          value.cursor,
+          value.expires,
+        ].join("\n"),
+      );
+    }
+    return Response.json(value, {
+      status,
+      headers: { ...cors, "Cache-Control": "no-store" },
+    });
+  },
+};
+
+async function certified(b) {
+  return (
+    typeof b.certificate === "string" &&
+    /^[a-f0-9]{128}$/.test(b.certificate) &&
+    verify(
+      bytes(b.account, 32),
+      bytes(b.certificate, 64),
+      join(
+        text("mesh-talk-device-cert-v1"),
+        bytes(b.account, 32),
+        bytes(b.device, 32),
+      ),
+    )
+  );
+}
+
+export function accountClass(Base) {
+  return class extends Base {
+    constructor(ctx, env) {
+      super(ctx, env);
+      // Keep idle proxy paths alive without waking a hibernating mailbox.
+      ctx.setWebSocketAutoResponse?.(
+        new WebSocketRequestResponsePair("ping", "pong"),
+      );
+      this.sql = ctx.storage.sql;
+      setup(this.sql);
+      this.config = env;
+      // Presence is ephemeral. Reopening an object requires a fresh signed lease.
+      this.leases = new Map();
+      this.sql.exec(
+        "CREATE TABLE IF NOT EXISTS paired_access(bridge TEXT,mailbox TEXT,PRIMARY KEY(bridge,mailbox));CREATE TABLE IF NOT EXISTS revoked(device TEXT PRIMARY KEY)",
+      );
+      this.sql.exec(
+        "CREATE TABLE IF NOT EXISTS bridges(device TEXT, mailbox TEXT, PRIMARY KEY(device,mailbox))",
+      );
+      this.sql.exec(
+        "CREATE TABLE IF NOT EXISTS grants(device TEXT, mailbox TEXT, PRIMARY KEY(device,mailbox)); CREATE TABLE IF NOT EXISTS challenge(nonce TEXT PRIMARY KEY, device TEXT NOT NULL, expires INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS mail(cursor INTEGER PRIMARY KEY AUTOINCREMENT, mailbox TEXT NOT NULL, id TEXT UNIQUE NOT NULL, wire BLOB NOT NULL, expires INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS mail_page ON mail(mailbox,cursor); CREATE TABLE IF NOT EXISTS rate(device TEXT PRIMARY KEY, window INTEGER, attempts INTEGER); CREATE TABLE IF NOT EXISTS settings(disabled INTEGER NOT NULL);",
+      );
+    }
+    async fetch(request) {
+      const b = subscription(request);
+      if (
+        !b ||
+        (await this.handle("presence-bridge", b))[0] !== 200 ||
+        !this.sql
+          .exec(
+            "SELECT 1 FROM bridges WHERE device=? AND mailbox=?",
+            b.device,
+            b.mailbox,
+          )
+          .toArray().length
+      )
+        return response({}, 403);
+      const tag = b.device + "/" + b.mailbox;
+      for (const socket of this.ctx.getWebSockets(tag))
+        socket.close(1000, "Replaced");
+      if (this.ctx.upgrade)
+        return this.ctx.upgrade([
+          tag,
+          "mail/" + b.mailbox,
+          "device/" + b.device,
+        ]);
+      const [client, server] = Object.values(new WebSocketPair());
+      this.ctx.acceptWebSocket(server, [
+        tag,
+        "mail/" + b.mailbox,
+        "device/" + b.device,
+      ]);
+      server.send("heartbeat-v1");
+      return new Response(null, {
+        status: 101,
+        webSocket: client,
+        headers: { "Sec-WebSocket-Protocol": "mt-wake-v1" },
+      });
+    }
+    webSocketMessage(socket) {
+      socket.close(1008, "Receive only");
+    }
+    webSocketClose(socket) {
+      socket.close(1000);
+    }
+    async handle(action, b) {
+      const sql = this.sql;
+      if (action === "disable") {
+        this.ctx.storage.transactionSync(() => {
+          this.leases.clear();
+          clear(sql);
+          sql.exec("DELETE FROM paired_access");
+          sql.exec("DELETE FROM revoked");
+          sql.exec("DELETE FROM bridges");
+          sql.exec("DELETE FROM grants");
+          sql.exec("DELETE FROM challenge");
+          sql.exec("DELETE FROM rate");
+          sql.exec("DELETE FROM settings");
+          sql.exec("INSERT INTO settings VALUES(1)");
+        });
+        for (const socket of this.ctx.getWebSockets())
+          socket.close(1008, "Disabled");
+        return [200, {}];
+      }
+      if (sql.exec("SELECT 1 FROM settings LIMIT 1").toArray().length)
+        return [403, {}];
+      if (!validId(b.device)) return [400, {}];
+      if (action === "revoke") {
+        this.ctx.storage.transactionSync(() => {
+          // A revoked certificate must never restore access, even after restart.
+          // On exhausting the bounded deny list, suspend delegated admission.
+          if (
+            sql.exec("SELECT COUNT(*) AS n FROM revoked").one().n >= maximumRows
+          ) {
+            sql.exec("DELETE FROM paired_access");
+          } else sql.exec("INSERT OR IGNORE INTO revoked VALUES(?)", b.device);
+          clear(sql, b.device);
+          sql.exec("DELETE FROM paired_access WHERE bridge=?", b.device);
+          sql.exec(
+            "DELETE FROM alerts WHERE NOT EXISTS (SELECT 1 FROM grants g WHERE g.device=alerts.device AND g.mailbox=alerts.mailbox) AND NOT EXISTS (SELECT 1 FROM paired_access p WHERE p.mailbox=alerts.mailbox)",
+          );
+          this.leases.clear();
+          sql.exec("DELETE FROM bridges WHERE device=?", b.device);
+          sql.exec("DELETE FROM grants WHERE device=?", b.device);
+          sql.exec("DELETE FROM challenge WHERE device=?", b.device);
+          sql.exec("DELETE FROM rate WHERE device=?", b.device);
+        });
+        for (const socket of this.ctx.getWebSockets("device/" + b.device))
+          socket.close(1008, "Revoked");
+        return [200, {}];
+      }
+      if (!mailboxId(b.mailbox)) return [400, {}];
+      if (action === "grant") {
+        if (b.role !== "bridge") {
+          if (b.role !== "device" || !(await certified(b))) return [403, {}];
+          if (sql.exec("SELECT 1 FROM settings LIMIT 1").toArray().length)
+            return [403, {}];
+        }
+
+        if (sql.exec("SELECT COUNT(*) AS n FROM grants").one().n >= maximumRows)
+          return [429, {}];
+        if (b.role === "bridge") {
+          if (b.acceptPaired === true) {
+            if (
+              sql.exec("SELECT COUNT(*) AS n FROM revoked").one().n >=
+              maximumRows
+            )
+              return [507, {}];
+            sql.exec(
+              "INSERT OR IGNORE INTO paired_access VALUES(?,?)",
+              b.device,
+              b.mailbox,
+            );
+          } else
+            sql.exec(
+              "DELETE FROM paired_access WHERE bridge=? AND mailbox=?",
+              b.device,
+              b.mailbox,
+            );
+          sql.exec(
+            "DELETE FROM alerts WHERE NOT EXISTS (SELECT 1 FROM grants g WHERE g.device=alerts.device AND g.mailbox=alerts.mailbox) AND NOT EXISTS (SELECT 1 FROM paired_access p WHERE p.mailbox=alerts.mailbox)",
+          );
+          sql.exec(
+            "INSERT OR IGNORE INTO bridges VALUES(?,?)",
+            b.device,
+            b.mailbox,
+          );
+        }
+        sql.exec(
+          "INSERT OR IGNORE INTO grants VALUES(?,?)",
+          b.device,
+          b.mailbox,
+        );
+        return [200, {}];
+      }
+      const explicit = () =>
+        sql
+          .exec(
+            "SELECT 1 FROM grants WHERE device=? AND mailbox=?",
+            b.device,
+            b.mailbox,
+          )
+          .toArray().length === 1;
+      const delegated = () =>
+        sql
+          .exec(
+            "SELECT 1 FROM paired_access WHERE mailbox=? AND NOT EXISTS (SELECT 1 FROM revoked WHERE device=?) LIMIT 1",
+            b.mailbox,
+            b.device,
+          )
+          .toArray().length === 1;
+      const permitted = !explicit() && delegated() && (await certified(b));
+      // Check authority after crypto and again in the storage transaction.
+      const allowed = () => explicit() || (permitted && delegated());
+      if (!allowed()) return [403, {}];
+      const now = Date.now();
+      if (action === "challenge") {
+        const window = Math.floor(now / 60000);
+        sql.exec("DELETE FROM rate WHERE window<>?", window);
+        if (
+          !sql.exec("SELECT 1 FROM rate WHERE device=?", b.device).toArray()
+            .length &&
+          sql.exec("SELECT COUNT(*) AS n FROM rate").one().n >= maximumRows
+        )
+          return [429, {}];
+        const count = sql
+          .exec(
+            "INSERT INTO rate(device,window,attempts) VALUES(?,?,1) ON CONFLICT(device) DO UPDATE SET attempts=CASE WHEN window=excluded.window THEN MIN(attempts+1,61) ELSE 1 END,window=excluded.window RETURNING attempts",
+            b.device,
+            window,
+          )
+          .one().attempts;
+        if (count > 60) return [429, {}];
+        sql.exec("DELETE FROM challenge WHERE expires<=?", now);
+        if (sql.exec("SELECT COUNT(*) AS n FROM challenge").one().n >= 128)
+          return [429, {}];
+        const nonce = hex(crypto.getRandomValues(new Uint8Array(32)));
+        sql.exec(
+          "INSERT INTO challenge VALUES(?,?,?)",
+          nonce,
+          b.device,
+          now + 30000,
+        );
+        return [200, { nonce, readPage: 1 }];
+      }
+      let payload, wire, packet;
+      if (action === "mobile") {
+        if (typeof b.packet !== "string" || b.packet.length > 16384)
+          return [400, {}];
+        payload = hex(await digest(text(b.packet)));
+      } else if (action === "presence" || action === "presence-bridge") {
+        if (typeof b.packet !== "string" || b.packet.length > 8192)
+          return [400, {}];
+        try {
+          packet = JSON.parse(b.packet);
+          if (!packet || typeof packet !== "object") return [400, {}];
+          if (action === "presence") {
+            const lease = JSON.parse(packet.lease);
+            if (
+              lease.account !== b.account ||
+              lease.device !== b.device ||
+              lease.mailbox !== b.mailbox ||
+              !Number.isSafeInteger(lease.expires) ||
+              lease.expires * 1000 <= now ||
+              lease.expires * 1000 > now + 15000 ||
+              !(await verify(
+                bytes(b.device, 32),
+                bytes(packet.signature, 64),
+                text("mesh-talk-office-presence-v1\n" + packet.lease),
+              ))
+            )
+              return [403, {}];
+            packet = {
+              packet: b.packet,
+              expires: lease.expires,
+              device: b.device,
+            };
+          }
+          payload = hex(await digest(text(b.packet)));
+        } catch {
+          return [400, {}];
+        }
+      } else if (action === "deposit") {
+        if (typeof b.event !== "string" || b.event.length > limit - 1024)
+          return [400, {}];
+        try {
+          wire = bytes(b.event, b.event.length / 2);
+        } catch {
+          return [400, {}];
+        }
+        payload = hex(await digest(wire));
+      } else {
+        if (!Number.isSafeInteger(b.after) || b.after < 0) return [400, {}];
+        if (b.batch !== undefined && b.batch !== true) return [400, {}];
+        payload = b.batch ? "page-v1:" + b.after : String(b.after);
+      }
+      if (
+        !validId(b.nonce) ||
+        typeof b.signature !== "string" ||
+        !/^[a-f0-9]{128}$/.test(b.signature)
+      )
+        return [403, {}];
+      const canonical = [
+        "mesh-talk-public-office-v1",
+        action,
+        b.account,
+        b.device,
+        b.mailbox,
+        b.nonce,
+        payload,
+      ].join("\n");
+      if (
+        !(await verify(
+          bytes(b.device, 32),
+          bytes(b.signature, 64),
+          text(canonical),
+        ))
+      )
+        return [403, {}];
+      if (wire && !(await verifyEnvelope(wire, b.mailbox))) return [400, {}];
+      // Arm reclamation before admitting new mail, including process replacement
+      // immediately after the SQLite commit.
+      if (wire)
+        await arm(
+          this.ctx,
+          sql
+            .exec("SELECT 1 FROM alerts WHERE mailbox=? LIMIT 1", b.mailbox)
+            .toArray().length
+            ? now + 1600
+            : now + retention,
+        );
+      // All checks below and the mutation run in one synchronous storage turn.
+      const answer = this.ctx.storage.transactionSync(() => {
+        if (
+          !allowed() ||
+          !sql
+            .exec(
+              "DELETE FROM challenge WHERE nonce=? AND device=? AND expires>? RETURNING nonce",
+              b.nonce,
+              b.device,
+              Date.now(),
+            )
+            .toArray().length
+        )
+          return [403, {}];
+        if (action === "mobile") {
+          if (
+            sql
+              .exec(
+                "SELECT 1 FROM bridges WHERE device=? AND mailbox=?",
+                b.device,
+                b.mailbox,
+              )
+              .toArray().length
+          )
+            return [403, {}];
+          return [202, {}];
+        }
+        if (packet) {
+          const bridge =
+            sql
+              .exec(
+                "SELECT 1 FROM bridges WHERE device=? AND mailbox=?",
+                b.device,
+                b.mailbox,
+              )
+              .toArray().length > 0;
+          if (bridge !== (action === "presence-bridge")) return [403, {}];
+          for (const [id, v] of this.leases)
+            if (v.expires * 1000 <= Date.now()) this.leases.delete(id);
+          const current = this.leases.get(b.mailbox);
+          if (bridge) {
+            if (!current) return [200, {}];
+            if (
+              packet.lease === current.packet &&
+              packet.result?.expires === current.expires
+            )
+              current.result = packet.result;
+            return [200, { packet: current.packet }];
+          }
+          if (packet.expires * 1000 <= Date.now()) return [403, {}];
+          if (
+            current?.device === packet.device &&
+            current.result?.expires * 1000 > Date.now()
+          )
+            packet.result = current.result;
+          if (!current || current.expires <= packet.expires)
+            this.leases.set(b.mailbox, packet);
+          return [200, packet.result ?? {}];
+        }
+        sql.exec("DELETE FROM mail WHERE expires<=?", Date.now());
+        if (!wire) {
+          // Cancel a pending alert only when the authenticated reader already
+          // advanced through the last committed event.
+          sql.exec(
+            "UPDATE alerts SET due=NULL,revision=? WHERE mailbox=? AND device=? AND due IS NOT NULL AND attempts>=0 AND NOT EXISTS (SELECT 1 FROM mail WHERE mailbox=? AND cursor>?)",
+            crypto.randomUUID(),
+            b.mailbox,
+            b.device,
+            b.mailbox,
+            b.after,
+          );
+
+          // Keep the legacy one-envelope response for bridges and older phones.
+          // Read one extra row at most to avoid another empty authenticated poll.
+          const rows = sql.exec(
+            "SELECT cursor,id,wire FROM mail WHERE mailbox=? AND cursor>? ORDER BY cursor LIMIT ?",
+            b.mailbox,
+            b.after,
+            b.batch ? 9 : 1,
+          );
+          const items = [];
+          let size = 0;
+          for (const row of rows) {
+            size += row.wire.byteLength;
+            if (items.length === 8 || size > 64 * 1024)
+              return [200, { items, more: true }];
+            items.push({
+              cursor: row.cursor,
+              id: row.id,
+              event: hex(new Uint8Array(row.wire)),
+            });
+          }
+          return [200, b.batch ? { items, more: false } : { items }];
+        }
+        const id = hex(wire.subarray(0, 32));
+        const existing = sql
+          .exec("SELECT cursor,expires FROM mail WHERE id=?", id)
+          .toArray()[0];
+        if (existing) return [200, { id, ...existing }];
+        const usage = sql
+          .exec(
+            "SELECT COUNT(*) AS n, COALESCE(SUM(length(wire)),0) AS bytes FROM mail",
+          )
+          .one();
+        if (
+          usage.n >= maximumRows ||
+          usage.bytes + wire.length > 4 * 1024 * 1024
+        )
+          return [507, {}];
+        const receipt = sql
+          .exec(
+            "INSERT INTO mail(mailbox,id,wire,expires) VALUES(?,?,?,?) RETURNING cursor,expires",
+            b.mailbox,
+            id,
+            wire,
+            Date.now() + retention,
+          )
+          .one();
+        enqueue(sql, b);
+        return [201, { id, ...receipt }];
+      });
+      if (answer[0] === 202) {
+        let data;
+        try {
+          data = JSON.parse(b.packet);
+        } catch {
+          return [400, {}];
+        }
+        if (!data || typeof data !== "object") return [400, {}];
+        return mobile(this.ctx, this.config, b, data, allowed);
+      }
+      if (answer[0] === 201 || (action === "presence" && answer[0] === 200)) {
+        for (const socket of this.ctx.getWebSockets("mail/" + b.mailbox)) {
+          if (
+            socket.readyState !== 1 ||
+            this.ctx.getTags(socket).includes("device/" + b.device)
+          )
+            continue;
+          try {
+            socket.send("changed");
+          } catch {
+            /* Reconnect drains committed mail. */
+          }
+        }
+      }
+      if (wire && answer[0] === 201) {
+        const due = sql.exec("SELECT MIN(due) AS due FROM alerts").one().due;
+        await arm(this.ctx, Math.min(answer[1].expires, due ?? Infinity));
+      }
+      return answer;
+    }
+    async alarm() {
+      this.sql.exec("DELETE FROM mail WHERE expires<=?", Date.now());
+      await drain(this.ctx, this.config);
+      const next = this.sql
+        .exec(
+          "SELECT MIN(expires) AS due FROM (SELECT MIN(expires) AS expires FROM mail UNION ALL SELECT MIN(due) FROM alerts)",
+        )
+        .one().due;
+      if (next !== null) await arm(this.ctx, Math.max(Date.now() + 200, next));
+    }
+  };
+}

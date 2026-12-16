@@ -28,6 +28,7 @@
         "crates/mesh-talk-core/src/node/opaque_relay/incremental_receive_tests.rs",
         "docs/evals/mobile-pwa-ai-eval-suite.json",
         "scripts/e2e-pwa-enrollment.mjs",
+        "scripts/validation/pwa-mobile.mjs",
         "scripts/validation/pwa-capture.mjs",
         "scripts/validation/pwa-shell.mjs",
         "crates/mesh-talk-core/tests/browser_ratchet.rs",

@@ -547,3 +547,18 @@ html:lang(zh) #launch [lang="en"],
 html:lang(en) #launch [lang="zh-Hans"] {
   display: none;
 }
+html.private body {
+  visibility: hidden;
+}
+#privacy-gate {
+  max-width: min(90vw, 25rem);
+  border: none;
+  border-radius: 1.5rem;
+  padding: 1.5rem;
+}
+#privacy-gate::backdrop {
+  background: Canvas;
+}
+#alerts button {
+  margin-block: 0.25rem;
+}

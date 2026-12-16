@@ -1,3 +1,4 @@
+import { unlockKey } from "./privacy.js";
 import { restoreExchangePair } from "./wire.js";
 // The ciphertext queued for retry and the advanced ratchet checkpoint commit together.
 import { loadDevice, openDatabase, savedBinding } from "./device.js";
@@ -39,7 +40,7 @@ async function storageKey(db) {
   const saved = await result(
     db.transaction("identity").objectStore("identity").get(name),
   );
-  if (saved) return saved;
+  if (saved) return unlockKey(saved);
   const candidate = await crypto.subtle.generateKey(
     { name: "AES-GCM", length: 256 },
     false,

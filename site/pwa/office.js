@@ -72,7 +72,10 @@ export async function mailProof(
   const batch = action === "read" && readPage && supported === 1;
   unhex(nonce, 32);
   const deposit = action === "deposit";
-  const presence = action === "presence" || action === "presence-bridge";
+  const presence =
+    action === "mobile" ||
+    action === "presence" ||
+    action === "presence-bridge";
   const payload = presence
     ? hex(new Uint8Array(await crypto.subtle.digest("SHA-256", utf8(value))))
     : deposit

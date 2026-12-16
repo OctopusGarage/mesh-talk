@@ -25,15 +25,16 @@ const { Miniflare } = require("miniflare");
 // Miniflare resolves the same source imports as the deployed worker.
 export async function officeModules() {
   const modulesRoot = fileURLToPath(new URL("../../", import.meta.url));
-  const modules = await Promise.all(
-    ["services/public-post-office/worker.mjs", "site/pwa/envelope.js"].map(
-      async (name) => ({
-        type: "ESModule",
-        path: join(modulesRoot, name),
-        contents: await readFile(join(modulesRoot, name), "utf8"),
-      }),
-    ),
-  );
+  const path = join(modulesRoot, "services/public-post-office/worker.mjs");
+  const { outputFiles } = await require("esbuild").build({
+    entryPoints: [path],
+    bundle: true,
+    write: false,
+    platform: "browser",
+    format: "esm",
+    external: ["cloudflare:workers", "node:crypto"],
+  });
+  const modules = [{ type: "ESModule", path, contents: outputFiles[0].text }];
   return { modules, modulesRoot };
 }
 

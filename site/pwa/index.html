@@ -26,6 +26,12 @@
     <script type="module" src="./app.js"></script>
   </head>
   <body>
+    <dialog id="privacy-gate">
+      <h2>Mesh Talk</h2>
+      <p id="privacy-status" role="status"></p>
+      <button id="privacy-action" data-zh="重新打开">Reopen</button
+      ><button id="privacy-cancel" hidden data-zh="取消">Cancel</button>
+    </dialog>
     <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
       <symbol id="back" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7" /></symbol>
       <symbol id="lock" viewBox="0 0 24 24">
@@ -330,6 +336,16 @@
         </div>
         <h2 data-zh="应用">App</h2>
         <div class="pref-group">
+          <button id="app-lock" data-zh="应用锁">App lock</button>
+          <label hidden class="language-row"
+            ><span data-zh="离开后锁定">Lock after leaving</span
+            ><select id="lock-delay">
+              <option value="0" data-zh="立即">Immediately</option>
+              <option value="60" data-zh="1 分钟">1 min</option>
+              <option value="300" data-zh="5 分钟">5 min</option>
+              <option value="900" data-zh="15 分钟">15 min</option>
+            </select></label
+          >
           <button id="text-switch" role="switch" aria-checked="false">
             <svg aria-hidden="true" viewBox="0 0 24 24">
               <path d="M2 18 8 5l6 13M4 14h8m3 4 3.5-8 3.5 8m-6-2h5" />
@@ -533,6 +549,31 @@
       </section>
       <details id="office-settings" hidden>
         <summary data-zh="邮局设置">Post-office access</summary>
+        <details id="alerts">
+          <summary data-zh="公网邮局提醒与通行密钥">
+            Public office alerts and passkeys
+          </summary>
+          <p
+            data-zh="仅提醒本次聊天的邮箱活动，可能包含回执。通知隐藏内容。通行密钥保护此设备在该邮局的通知设置。"
+          >
+            Private alerts for this chat’s mailbox activity, including receipts.
+            A passkey protects notification setup on this device at this office.
+          </p>
+          <button data-op="status" data-zh="查看状态">Check status</button>
+          <button data-op="subscribe" data-zh="开启提醒">Enable alerts</button>
+          <button data-op="unsubscribe" data-zh="关闭提醒">Mute alerts</button>
+          <button data-op="test" data-zh="发送测试通知">Send test</button>
+          <button data-op="switch" data-zh="停用原邮局推送">
+            Stop previous push subscription
+          </button>
+          <button data-op="register" data-zh="添加邮局通行密钥">
+            Add office passkey
+          </button>
+          <button data-op="remove" data-zh="移除邮局通行密钥">
+            Remove office passkey
+          </button>
+          <p id="alert-status" role="status"></p>
+        </details>
         <p id="route-status" role="status"></p>
         <button
           type="button"
