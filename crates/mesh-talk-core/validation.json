@@ -2018,12 +2018,15 @@
         "crates/mesh-talk-core/src/node/session/range_sync.rs",
         "crates/mesh-talk-core/src/node/channel.rs",
         "crates/mesh-talk-core/src/node/channels.rs",
+        "crates/mesh-talk-core/src/node/group_chain_tests.rs",
+        "crates/mesh-talk-core/src/node/delivery_retry.rs",
         "crates/mesh-talk-core/src/node/serving.rs"
       ],
       "rust": [
         {
           "package": "mesh-talk-core",
           "filters": [
+            "node::group_chain_tests::group_chain_waits_for_sharing_and_recovers_after_bridge_partition",
             "node::session::range_sync::tests::",
             "sql_range_matches_canonical_tree_and_rolls_back_failed_pages",
             "production_pull_finish_is_acknowledged_and_stream_remains_reusable",

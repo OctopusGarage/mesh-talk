@@ -4989,6 +4989,28 @@ impl Node {
         }
     }
 
+    #[cfg(test)]
+    pub(in crate::node) fn member_retry_remaining(
+        &self,
+        channel: ConversationId,
+        member: &str,
+    ) -> Option<Duration> {
+        let peer = self.routing_peer(member)?;
+        let key = (channel, peer.public.ed25519_pub, peer.public.x25519_pub);
+        let route = (
+            peer.scheduling_endpoints(),
+            *self.network_changes.borrow(),
+            self.privacy
+                .generation
+                .load(std::sync::atomic::Ordering::Acquire),
+        );
+        self.channel_recovery_retries
+            .lock()
+            .unwrap()
+            .members
+            .remaining(&key, &route, Instant::now())
+    }
+
     /// Reconcile one joined channel with an online member. A rotating cursor gives
     /// every channel and member a turn without making the background loop dial the
     /// full group. Any member holding an event can serve it, even if its author is

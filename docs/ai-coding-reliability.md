@@ -740,6 +740,14 @@ in [chat tests](../frontend/src/store/chat.test.ts).
 
 ### Admission and retry deadlines
 
+When a fixture drives recovery without its scheduler, count eligible
+attempts and include any wait in the original deadline. In
+`group_chain_waits_for_sharing_and_recovers_after_bridge_partition`, a
+restored listener at the same address can retain its retry deadline.
+Observe the upstream member's remaining delay for the current route
+before driving another pull. Preserve the partition and require both
+original messages downstream after recovery.
+
 A rate limit per retry can still cause repeated network reads for an unchanged
 rejection. Check actual body reads through the backoff ceiling and interrupt the
 longest wait with changed policy. The mailbox regression

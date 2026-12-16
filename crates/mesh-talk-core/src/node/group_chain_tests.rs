@@ -389,6 +389,19 @@ impl Chain {
             let node = &self.nodes[index];
             for turn in 0..128 {
                 iteration.set(turn + 1);
+                // This fixture drives recovery without the periodic worker.
+                // The restored upstream listener can have the same address,
+                // so the failed dial's cooldown remains valid. Wait inside
+                // the original deadline before spending another pull turn.
+                if messages.is_some()
+                    && let Some(upstream) = index.checked_sub(1)
+                    && let Some(delay) = node.member_retry_remaining(
+                        channel, &self.nodes[upstream].user_id(),
+                    )
+                {
+                    phase.set("upstream retry deadline");
+                    tokio::time::sleep(delay).await;
+                }
                 node.channel_recovery_pending
                     .lock()
                     .unwrap()
@@ -428,7 +441,7 @@ impl Chain {
                 }
                 tokio::task::yield_now().await;
             }
-            panic!("the admitted adjacent recovery must settle its bounded continuations");
+            panic!("adjacent recovery did not settle in 128 turns: node_index={index} phase={} expected_messages={}", phase.get(), messages.is_some());
         })
         .await
         .unwrap_or_else(|_| {
