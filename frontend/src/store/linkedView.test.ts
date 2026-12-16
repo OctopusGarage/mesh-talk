@@ -237,30 +237,118 @@ it("does not renew the original grant when an offer arrives before expiry", asyn
   expect(vi.getTimerCount()).toBe(0);
 });
 
+async function startViewer(
+  stats = new Map<string, unknown>(),
+  control = false,
+) {
+  mockConnection();
+  const channel = {
+    label: "",
+    ordered: true,
+    readyState: "open",
+    bufferedAmount: 0,
+    send: vi.fn(),
+    close: vi.fn(),
+    onmessage: null as null | ((event: { data: string }) => void),
+  };
+  const pc = {
+    createDataChannel: (label: string) => Object.assign(channel, { label }),
+    addTransceiver: vi.fn(),
+    createOffer: vi.fn(),
+    setLocalDescription: vi.fn(),
+    getStats: async () => stats,
+    close: vi.fn(),
+    ontrack: undefined as
+      undefined | ((event: { track: MediaStreamTrack }) => void),
+  };
+  vi.stubGlobal("RTCPeerConnection", function () {
+    return pc;
+  });
+  vi.stubGlobal("MediaStream", class {});
+  const view = new LinkedView(
+    "viewer",
+    "owner",
+    false,
+    update,
+    undefined,
+    control,
+  );
+  expect(view.start()).toBe(true);
+  if (control) {
+    vi.spyOn(linkedInput, "verifyController").mockResolvedValue();
+    await view.verify();
+    channel.onmessage!({ data: JSON.stringify({ epoch: id }) });
+  }
+  await vi.advanceTimersByTimeAsync(1);
+  const video = {
+    kind: "video",
+    readyState: "live",
+    muted: false,
+    stop: vi.fn(),
+    onmute: null as null | (() => void),
+  };
+  pc.ontrack!({ track: video as unknown as MediaStreamTrack });
+  const stream = update.mock.lastCall![0].stream as MediaStream;
+  return { view, video, pc, stream, channel };
+}
+
+it("ignores a stale frame and ends a visit if the receiving video becomes muted", async () => {
+  const { view, video, stream, pc } = await startViewer();
+  view.firstFrame({} as MediaStream);
+  expect(update).toHaveBeenLastCalledWith({ phase: "connecting", stream });
+  view.firstFrame(stream);
+  expect(update).toHaveBeenLastCalledWith({ phase: "viewing", stream });
+  video.muted = true;
+  video.onmute!();
+  video.muted = false;
+  view.firstFrame(stream);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(update).toHaveBeenLastCalledWith({ phase: "failed" });
+  expect(pc.close).toHaveBeenCalledOnce();
+  expect(video.stop).toHaveBeenCalledOnce();
+  expect(video.onmute).toBeNull();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it.each(["muted", "ended"])(
+  "stops sending input before a delayed %s notification",
+  async (reason) => {
+    const { channel, view, video, stream } = await startViewer(undefined, true);
+    const key = { kind: "key", key: "k", command: false } as const;
+    channel.send.mockClear();
+    view.input(key);
+    expect(channel.send).not.toHaveBeenCalled();
+    view.firstFrame(stream);
+    view.input(key);
+    expect(channel.send).toHaveBeenCalledOnce();
+    if (reason === "muted") video.muted = true;
+    else video.readyState = "ended";
+    view.input(key);
+    expect(channel.send).toHaveBeenCalledOnce();
+    expect(channel.close).toHaveBeenCalledOnce();
+    expect(update).toHaveBeenLastCalledWith({ phase: "failed" });
+    expect(vi.getTimerCount()).toBe(0);
+  },
+);
+
+it("rejects a first frame if the track is no longer delivering video", async () => {
+  const { view, video, stream } = await startViewer();
+  video.muted = true;
+  view.firstFrame(stream);
+  expect(update).toHaveBeenLastCalledWith({ phase: "failed" });
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 it.each(["host", "relay", "late"])(
   "reports a selected %s route only during playback",
   async (candidate) => {
-    mockConnection();
     const stats = new Map<string, unknown>([
       ["transport", { type: "transport", selectedCandidatePairId: "pair" }],
       ["pair", { localCandidateId: "local", remoteCandidateId: "remote" }],
       ["local", { candidateType: "host" }],
       ["remote", { candidateType: candidate }],
     ]);
-    vi.stubGlobal(
-      "RTCPeerConnection",
-      class {
-        addTransceiver = vi.fn();
-        createOffer = vi.fn();
-        setLocalDescription = vi.fn();
-        getStats = async () => stats;
-        close = vi.fn();
-      },
-    );
-    const view = new LinkedView("viewer", "owner", false, update);
-    expect(view.start()).toBe(true);
-    await vi.advanceTimersByTimeAsync(1);
-    const stream = {} as MediaStream;
+    const { view, stream } = await startViewer(stats);
     view.firstFrame(stream);
     if (candidate === "late") view.close();
     await vi.advanceTimersByTimeAsync(1);

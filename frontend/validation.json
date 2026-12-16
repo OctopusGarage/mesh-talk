@@ -4,9 +4,11 @@
     {
       "id": "frontend-linked-view",
       "escalation": [
-        "Run MESH_TEST_LINKED_VIEW=1 MESH_TALK_TURN_MEDIA=1 npx playwright test e2e/call-media-turn.spec.ts --workers=1 in frontend with Docker and MESH_TALK_TURN_SDK_HOST set to the core libtest executable. Check relay-only video, keyboard and pointer delivery to the simulated sink, downgrade across another control request, blocked transit and host revocation. Set MESH_TEST_TURN_LOOPBACK=1 with local coturn for an additional direct media case without ICE servers and forced TURN on the same machine. Verify the picker separately on native desktops."
+        "Run MESH_TEST_LINKED_VIEW=1 MESH_TALK_TURN_MEDIA=1 npx playwright test e2e/call-media-turn.spec.ts --workers=1 in frontend with Docker and MESH_TALK_TURN_SDK_HOST set to the core libtest executable. Check relay-only video, simulated input, interruption during a drag, fresh control after recovery, downgrade across another request, blocked transit and host revocation. Set MESH_TEST_TURN_LOOPBACK=1 with local coturn for an additional direct media case without ICE servers and forced TURN on the same machine. Verify the picker separately on native desktops."
       ],
       "paths": [
+        "frontend/e2e/call-media-turn.spec.ts",
+        "frontend/e2e/helpers/call-media-harness.ts",
         "frontend/src/features/chat/ChatApp.tsx",
         "frontend/src/features/chat/settings/PreparedViewSettings.tsx",
         "frontend/src/features/chat/settings/NotificationSettings.tsx",
@@ -39,6 +41,10 @@
         "summary": "View a linked screen and separately authorize experimental Mac control.",
         "guide": "docs/remote-control-requirements.md#attended-viewing-prototype",
         "invariants": [
+          {
+            "name": "Only the active received stream can establish viewing. Mute or loss of the track ends control even before the next input event is sent.",
+            "reference": "docs/remote-control-requirements.md#input-admission-and-verification"
+          },
           {
             "name": "An explicit attempt may use a known route after presence expires. A retry must revalidate the selected linked peer. A downgrade must survive reconnect. Local approval may cover a bounded window for one device. Revocation stops pending and active capture without automatic renewal.",
             "reference": "docs/remote-control-requirements.md#attended-viewing-prototype"

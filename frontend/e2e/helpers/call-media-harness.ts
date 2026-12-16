@@ -93,17 +93,25 @@ export async function prepareCallMedia(
         }
       };
       const inputLog=[];
-      let linkedPeer, viewPhase, prepared, views, viewer;
+      let linkedPeer, viewPhase, prepared, views, viewer, inputSession;
       const callRows = new Map();
       window.__TAURI_INTERNALS__ = { invoke: async (command, args) => {
         if(command==='verify_linked_controller' && args.peer===linkedPeer) return;
         if(command==='authorize_linked_input' && args.host && args.peer===linkedPeer) return 'test-host';
         if(command==='linked_input' && args.packet.token==='test-host' && args.packet.peer===linkedPeer){
-          const {input}=args.packet;
+          const {input,session}=args.packet;
+          if(input.kind==='begin' && !inputSession) inputSession=session;
+          if(!session || session!==inputSession) throw new Error('Unexpected input visit');
           if(input.kind!=='pulse')inputLog.push(input.action??input.key??input.kind);
           return;
         }
-        if(command==='end_linked_input')return;
+        if(command==='end_linked_input' && args.token==='test-host'){
+          if(inputSession && (!args.session || inputSession===args.session)){
+            inputSession=undefined;
+            inputLog.push('end');
+          }
+          return;
+        }
         if (command === 'get_device_sync_status' && linkedPeer) return [{device_id: linkedPeer}];
         if (command === 'call_ice_servers') return window.__getCallIceServers ? window.__getCallIceServers() : ${JSON.stringify(iceServers)};
         if (command === 'put_account_document' && args.key.kind === 'call_history') {

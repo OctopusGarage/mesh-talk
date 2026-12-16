@@ -102,6 +102,7 @@ export class LinkedView {
   private readonly abort = new AbortController();
   private pc?: RTCPeerConnection;
   private capture?: MediaStreamTrack;
+  private receivedVideo?: MediaStreamTrack;
   private timer?: ReturnType<typeof setTimeout>;
   private deadline = 0;
   private id = "";
@@ -153,8 +154,15 @@ export class LinkedView {
     }
   }
   input(action: LinkedAction) {
-    if (this.enabled && this.phase === "viewing" && this.current())
-      this.control?.send(action);
+    if (!this.enabled || this.phase !== "viewing" || !this.current()) return;
+    // A mute can precede delivery of its event. Never operate a stale picture.
+    if (!this.hasVideo()) return this.close("failed");
+    this.control?.send(action);
+  }
+  private hasVideo() {
+    return (
+      this.receivedVideo?.readyState === "live" && !this.receivedVideo.muted
+    );
   }
   private bind(
     channel: RTCDataChannel,
@@ -359,7 +367,12 @@ export class LinkedView {
     } else {
       pc.ontrack = ({ track }) => {
         if (!this.current() || track.kind !== "video") return;
+        if (this.receivedVideo) return this.close("failed");
+        this.receivedVideo = track;
         track.onended = () => this.close("ended");
+        track.onmute = () => {
+          if (this.phase === "viewing") this.close("failed");
+        };
         this.publish("connecting", new MediaStream([track]));
       };
       pc.addTransceiver("video", { direction: "recvonly" });
@@ -386,7 +399,13 @@ export class LinkedView {
   }
 
   firstFrame(stream: MediaStream) {
-    if (this.current() && !this.host && this.phase === "connecting") {
+    if (
+      this.current() &&
+      !this.host &&
+      this.phase === "connecting" &&
+      this.stream === stream
+    ) {
+      if (!this.hasVideo()) return this.close("failed");
       this.limit(LIMIT_MS);
       this.publish("viewing", stream);
       void this.initialRoute(stream);
@@ -421,6 +440,11 @@ export class LinkedView {
     this.control?.close();
     if (this.localToken) void linkedInput.end(this.localToken);
     if (this.capture) releaseDisplay(this.capture);
+    if (this.receivedVideo) {
+      this.receivedVideo.onended = this.receivedVideo.onmute = null;
+      this.receivedVideo.stop();
+      this.receivedVideo = undefined;
+    }
     this.pc?.close();
     this.publish(phase);
     if (notify && this.id) void this.send("stop").catch(() => {});

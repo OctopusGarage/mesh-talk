@@ -384,6 +384,51 @@ for (const path of [...(loopback ? ["direct"] : []), "reachable", "blocked"]) {
             .toEqual(
               expect.arrayContaining(["begin", "down", "up", "wheel", "k"]),
             );
+          // Interrupt media only. The separate office signaling path stays live.
+          if (!direct) {
+            await mouse.down();
+            await mouse.move(x + 70, y);
+            await expect
+              .poll(
+                async () =>
+                  (await inputs()).filter((event) => event === "down").length,
+              )
+              .toBe(2);
+            if (loopback) expect(relays[0].kill("SIGSTOP")).toBe(true);
+            else docker("pause", sites[0].relay);
+            try {
+              await keyboard.press("q");
+              await expect
+                .poll(async () => (await inputs()).slice(-1)[0], {
+                  timeout: 10000,
+                })
+                .toBe("end");
+              await expect
+                .poll(phase, { timeout: 30000 })
+                .toMatch(/^(ended|failed)$/);
+              expect(
+                (await inputs()).filter((event) => event === "up"),
+              ).toHaveLength(1);
+            } finally {
+              if (loopback) relays[0].kill("SIGCONT");
+              else docker("unpause", sites[0].relay);
+              await mouse.up();
+            }
+            await reconnectForControl();
+            await expect(video).toHaveAttribute("data-active", "true");
+            await expect
+              .poll(() =>
+                pages[0].evaluate(() => window.__callMediaHarness.stats(2)),
+              )
+              .toMatchObject({ dtls: true, ...route });
+            await video.click();
+            await keyboard.press("j");
+            await expect.poll(inputs).toContain("j");
+            expect(await inputs()).not.toContain("q");
+            expect(
+              (await inputs()).filter((event) => event === "begin"),
+            ).toHaveLength(2);
+          }
           await pages[1].evaluate(() => window.__callMediaHarness.pauseInput());
           await expect(video).toHaveAttribute("data-active", "false");
           await keyboard.press("b");
@@ -396,11 +441,16 @@ for (const path of [...(loopback ? ["direct"] : []), "reachable", "blocked"]) {
           await expect(video).toHaveAttribute("data-active", "false");
           await video.click();
           await keyboard.press("x");
-          const thirdVisit = () =>
-            pages[0].evaluate(() => window.__callMediaHarness.stats(2));
-          await expect.poll(thirdVisit).toMatchObject({ dtls: true, ...route });
+          const downgradedVisit = () =>
+            pages[0].evaluate(
+              (index) => window.__callMediaHarness.stats(index),
+              direct ? 2 : 3,
+            );
           await expect
-            .poll(async () => Number((await thirdVisit()).videoFrames))
+            .poll(downgradedVisit)
+            .toMatchObject({ dtls: true, ...route });
+          await expect
+            .poll(async () => Number((await downgradedVisit()).videoFrames))
             .toBeGreaterThan(1);
           expect(await inputs()).toEqual(afterDowngrade);
           expect(await phase()).toBe("viewing");

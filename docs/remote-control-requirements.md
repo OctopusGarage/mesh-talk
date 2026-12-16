@@ -124,7 +124,13 @@ nor the call signal carries input. The host keeps its random native token
 out of the channel. The native authorization records the desktop session,
 app lock revision, controller keys, selected display geometry and expiry.
 Only one visit can consume it at a time. The controller becomes interactive
-after a decoded frame and a challenge from the admitted host.
+after a decoded frame from the current live video track and a challenge
+from the admitted host. Ignore late frame callbacks from previous streams.
+If the receiver reports a mute during viewing, end the visit. Recheck
+the track immediately before sending each action, since the track can be
+muted or ended before the browser dispatches its event. This adds no
+timer. A frozen decoder whose track still reports live and unmuted needs
+separate detection.
 
 A challenge every second bounds accepted input age to under two seconds.
 The host checks order, limits incoming JSON to 512 characters, serializes
@@ -143,9 +149,17 @@ The opt-in TURN test in the frontend validation contract uses two headless
 browsers and substitutes capture and the native input sink. With the Rust
 host it exercises real office signaling, credentials, video, input and
 downgrade. Same-machine runs check direct media without ICE servers, forced
-TURN and blocked TURN. Confirm the selected candidate pair on the initial
-view and again after reconnecting for control. These runs cannot prove NAT
-traversal.
+TURN and blocked TURN. The Docker variant puts the browsers on separate
+internal networks with a third transit network shared by the relays. Confirm
+the selected candidate pair on the initial view and after each reconnect.
+During control, pause one test relay with the primary mouse button held.
+The host must retire the input visit without receiving a button-up. Restore
+transit, recheck the original grant and confirm a fresh request accepts
+new input without replaying keys typed during the outage. Downgrading
+must keep the next visit read-only. These tests check the command to end
+input. Verify the actual button release on the host separately. Neither
+topology establishes public NAT traversal.
+
 The Mac event fixture intercepts posting at compile time and inspects real
 CoreGraphics events. Run it from the repository root on a Mac.
 
