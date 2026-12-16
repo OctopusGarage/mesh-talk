@@ -69,5 +69,3 @@ I would give the desk a one-page seating plan with three extra marks. Circle the
 Then ask three people to act out the change to Hall B. Have the booth reply while the desk is online. Bring an existing group member back after the desk closes. Finally, have the office across town acknowledge the change through the route it actually depends on. Record each outcome separately. If the office has no route during the outage, decide in advance who will call it by another means.
 
 For the first screening, the shortest useful exchange may be a single line from the booth. “Hall B is on the projector.” That sentence says something a green dot beside a name never could.
-
-[Offline office guide at publication](https://github.com/OctopusGarage/mesh-talk/blob/bdbf0f2040c550041afeb8ff06d6d3220ebd6c05/docs/help/topics/offline-office.md) · [Post-office setup and limits](https://github.com/OctopusGarage/mesh-talk/blob/bdbf0f2040c550041afeb8ff06d6d3220ebd6c05/docs/help/topics/post-offices.md)

@@ -157,20 +157,24 @@ test("English blog works from translated landing pages without JavaScript", asyn
   await expect(page.locator(".lead")).toHaveCount(1);
   await page.getByRole("link", { name: "Archive", exact: true }).click();
   await expect(page.locator(".archive-entry")).toHaveCount(total);
-  await page.getByRole("link", { name: "Engineering", exact: true }).click();
-  await expect(page.locator("nav [aria-current]")).toHaveText("Engineering");
-  await page.locator('.story[href="../recovery/"]').click();
+  await page.getByRole("link", { name: "Overview", exact: true }).click();
+  await expect(page.locator("nav [aria-current]")).toHaveText("Overview");
+  await page.locator('.story[href="../one-person/"]').click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(
-    "When the sender closes their laptop",
+    "One person, two computers and a conversation that follows them",
   );
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(320);
   await page.locator(".contents summary").click();
   await page.locator(".contents a").first().click();
-  await expect(page).toHaveURL(/#the-test-that-would-have-fooled-us$/);
-  await expect(page.getByRole("table")).toContainText("Cold restart boundary");
-  await expect(page.locator("pre")).toContainText("entry.id == event_id");
+  await expect(page).toHaveURL(/#first-decide-whose-computer-this-is$/);
+  await expect(page.getByRole("table")).toContainText(
+    "The same public nickname and photo",
+  );
+  await expect(page.locator(".paths figcaption")).toContainText(
+    "Three exchanges involving the same account",
+  );
   const next = page.locator("aside a");
   const nextURL = new URL((await next.getAttribute("href"))!, page.url());
   await next.click();

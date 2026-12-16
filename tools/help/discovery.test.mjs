@@ -325,6 +325,9 @@ One paragraph without headings.
   const read = (name) => readFile(join(root, "blog", name), "utf8");
   await publish();
   const before = await read("prior/index.md");
+  for (const output of [before, await read("prior/index.html")]) {
+    assert.doesNotMatch(output, /at publication|retired\/path|a{40}/i);
+  }
   assert.doesNotMatch(
     await read("prior/index.html"),
     /Read next|In this article/,
@@ -347,7 +350,7 @@ One paragraph without headings.
   assert.match(await read("feed.xml"), /idea\/.*prior\//s);
   assert.match(
     await read("idea/index.html"),
-    /proposal for discussion.*&lt;x&gt;\n\na\(\)/s,
+    /Design · Proposal.*&lt;x&gt;\n\na\(\)/s,
   );
   const illustrated = await read("idea/index.html");
   assert.match(illustrated, /<figcaption>A &amp; B<\/figcaption>/);

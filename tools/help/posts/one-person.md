@@ -79,5 +79,3 @@ At the end of the festival, Mira can give the two computers names that make sens
 There is a larger consequence to linking. A linked computer holds account authority. Removing a name from a list cannot make a copied secret disappear. A borrowed machine that needs one copy of the programme should receive the programme. Giving it a place inside a personal account would solve a much larger problem than anyone asked for.
 
 The question that opened this story has a pleasingly short answer. Call Mira. Let her choose which computer to answer on. When the question changes to “Will Mira have the clip when the van leaves?”, ask her to open it.
-
-[Linking and synchronization choices](https://github.com/OctopusGarage/mesh-talk/blob/bdbf0f2040c550041afeb8ff06d6d3220ebd6c05/docs/help/topics/link-devices.md) · [Call behavior](https://github.com/OctopusGarage/mesh-talk/blob/bdbf0f2040c550041afeb8ff06d6d3220ebd6c05/docs/help/topics/calls.md) · [Account authority and its limits](https://github.com/OctopusGarage/mesh-talk/blob/bdbf0f2040c550041afeb8ff06d6d3220ebd6c05/docs/multi-device-sync-design.md)

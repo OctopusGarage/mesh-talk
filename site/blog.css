@@ -93,15 +93,6 @@ nav [aria-current] {
   font-size: clamp(2rem, 4vw, 3.35rem);
   margin: 1rem 0;
 }
-.handoff {
-  display: block;
-  width: 100%;
-  height: auto;
-}
-.lead .handoff {
-  width: 48%;
-  flex-shrink: 0;
-}
 .stamp {
   font: 0.84rem var(--mono);
   color: var(--signal);
@@ -147,10 +138,6 @@ footer {
 @media (max-width: 720px) {
   .lead {
     display: block;
-  }
-  .lead .handoff {
-    width: 100%;
-    margin-top: 1.5rem;
   }
   .arrow {
     display: none;
@@ -241,16 +228,6 @@ td {
 }
 .stamp {
   row-gap: 0.5rem;
-}
-.reference {
-  margin-top: 2rem;
-}
-article .context {
-  font-size: 0.95rem;
-  color: var(--muted);
-  border-left: 2px solid var(--line);
-  padding-left: 1rem;
-  margin-block: 1.6rem;
 }
 .archive-entry {
   display: flex;

@@ -101,7 +101,7 @@ slug before publication. Omit the slug to review the entire archive.
 
 ```bash
 node --test tools/help/discovery.test.mjs
-node tools/help/blog-eval.mjs a-quiet-handoff
+node tools/help/blog-eval.mjs a-local-network
 ```
 
 For implementation claims, the runner reads the article’s evidence paths from

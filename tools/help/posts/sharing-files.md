@@ -79,5 +79,3 @@ There are three useful questions for the evening crew. Each has a different pers
 For a group attachment, expand **Member device receipts** to see reported outcomes from compatible devices. Reports can lag when a computer disconnects. If a download has stalled, check approval, free space and the availability of a permitted source before sending another copy. An interrupted standard download can resume when the missing data becomes available.
 
 At 6:55, sending one file to one waiting computer solved the problem. At 7:15, the most important decision was who would still have a copy at breakfast.
-
-[File sharing and recovery at publication](https://github.com/OctopusGarage/mesh-talk/blob/bdbf0f2040c550041afeb8ff06d6d3220ebd6c05/docs/help/topics/send-files.md) · [Group sharing choices](https://github.com/OctopusGarage/mesh-talk/blob/bdbf0f2040c550041afeb8ff06d6d3220ebd6c05/docs/help/topics/channels.md)

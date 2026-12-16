@@ -4,29 +4,8 @@ import { escapeHtml as escape, renderMarkdown } from "./render.mjs";
 
 import { categoryPath, readPosts } from "./blog-posts.mjs";
 
-const note = (p) => {
-  if (p.kind === "Proposal")
-    return "A proposal for discussion. No release or timeline is implied.";
-  if (p.kind === "Research")
-    return "Exploratory research. Conclusions reflect the evidence available at publication.";
-  if (p.revision)
-    return "This article describes the project at publication. See the user guide for current behavior.";
-  return "";
-};
 const stamp = (p) =>
   `<span class="stamp">${p.category} · ${p.kind} <time datetime="${p.date}">${new Date(p.date).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })}</time><span>${p.minutes} min read</span></span>`;
-
-// Original diagram for the three-peer recovery story.
-const figure = `<svg class="handoff" viewBox="0 0 480 300" role="img" aria-label="Alice goes offline after Bob gets her message. Bob passes the saved copy to Carol.">
-<defs><pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse"><circle cx="8" cy="8" r="1" fill="#396057"/></pattern></defs>
-<rect width="480" height="300" fill="#102922"/><rect width="480" height="300" fill="url(#dots)"/>
-<g fill="none" stroke-width="2"><path d="M74 190Q140 70 240 85" stroke="#9badac" stroke-dasharray="6 7"/>
-<path d="M240 85Q340 70 406 190m-19-5 19 5 4-19" stroke="#acf4d5"/>
-<circle cx="240" cy="85" r="50" stroke="#426c60"/><circle cx="240" cy="85" r="37" stroke="#75b8a2"/></g>
-<g fill="#acf4d5"><circle cx="240" cy="85" r="23"/><circle cx="406" cy="207" r="12"/><circle cx="74" cy="207" r="11" fill="#102922" stroke="#aebfbd" stroke-width="2"/>
-<path d="M325 92h34v24h-34z"/><path d="m325 93 17 13 17-13" stroke="#102922" stroke-width="2" fill="none"/></g>
-<g fill="#dcf4eb" text-anchor="middle" font-size="18"><text x="74" y="246">Alice</text><text x="240" y="164">Bob</text><text x="406" y="246">Carol</text></g>
-<text x="74" y="266" fill="#aec6be" text-anchor="middle" font-size="13">offline</text></svg>`;
 
 // Keep the text version readable in the Markdown archive and on narrow screens.
 function renderPaths(block) {
@@ -168,7 +147,7 @@ export async function publishBlog(destination, base, directory) {
     if (post)
       await writeFile(
         join(dir, "index.md"),
-        `# ${post.title}\n\n${post.date} · ${post.category} · ${post.kind}\n\n${note(post)}\n\n${post.source.slice(post.source.indexOf("\n")).trim()}\n\n[Original article](${url})\n`,
+        `# ${post.title}\n\n${post.date} · ${post.category} · ${post.kind}\n\n${post.source.slice(post.source.indexOf("\n")).trim()}\n\n[Original article](${url})\n`,
       );
     await writeFile(
       join(dir, "index.html"),
@@ -208,7 +187,7 @@ ${post ? '<link rel="alternate" type="text/markdown" href="index.md">' : ""}
           return `${heading}<a class="archive-entry" href="../${p.slug}/"><time datetime="${p.date}">${p.date}</time><strong>${escape(p.title)}</strong><span>${p.category} · ${p.kind}</span></a>`;
         }
         const lead = all && i === 0;
-        return `<a class="story ${lead ? "lead" : ""}" href="${prefix}${p.slug}/"><div>${stamp(p)}<h2>${escape(p.title)}</h2><p>${escape(p.summary)}</p></div>${lead && p.illustration === "handoff" ? figure : '<span class="arrow" aria-hidden="true">↗</span>'}</a>`;
+        return `<a class="story ${lead ? "lead" : ""}" href="${prefix}${p.slug}/"><div>${stamp(p)}<h2>${escape(p.title)}</h2><p>${escape(p.summary)}</p></div><span class="arrow" aria-hidden="true">↗</span></a>`;
       })
       .join("");
     await page(
@@ -228,7 +207,7 @@ ${post ? '<link rel="alternate" type="text/markdown" href="index.md">' : ""}
       p.slug + "/",
       p.title,
       p.summary,
-      `<article>${stamp(p)}<h1>${escape(p.title)}</h1><p class="intro">${escape(p.summary)}</p>${note(p) ? `<p class="context">${note(p)}${p.revision ? ` <a href="https://github.com/OctopusGarage/mesh-talk/tree/${p.revision}">Source at publication ↗</a>` : ""}</p>` : ""}${p.illustration === "handoff" ? `<figure>${figure}<figcaption>Bob supplies a copy. Alice remains the author.</figcaption></figure>` : ""}${p.body}${next ? `<aside>Read next <a href="../${next.slug}/">${escape(next.title)}</a></aside>` : ""}</article>`,
+      `<article>${stamp(p)}<h1>${escape(p.title)}</h1><p class="intro">${escape(p.summary)}</p>${p.body}${next ? `<aside>Read next <a href="../${next.slug}/">${escape(next.title)}</a></aside>` : ""}</article>`,
       p,
     );
   }

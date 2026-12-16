@@ -184,9 +184,10 @@ Live | Sender > Recipient
 Later | Sender > Post office > Recipient
 ```
 
-For implementation claims, use permanent links and optionally add `revision`
+For implementation claims, keep evaluation evidence in front matter. Use `revision`
 with a full commit SHA and `evidence` with comma-separated paths in that
-commit. Only the [independent review](evals/README.md#english-blog-review)
+commit. Keep revision notices and source inventories out of the published article.
+Only the [independent review](evals/README.md#english-blog-review)
 reads those historical files. The public build needs neither Git history nor
 the current implementation. Ideas need no code reference.
 
