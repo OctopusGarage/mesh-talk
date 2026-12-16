@@ -1440,6 +1440,13 @@ read failure recovery, replica opt-out, membership removal and source rotation.
 
 ### Repeated preparation and finite recovery
 
+Force simultaneous eviction of the heavy owner and optional disk hint when
+testing repeated work. The mailbox regression
+`completed_publication_survives_view_and_checkpoint_eviction` opens a fresh
+authenticated connection after both losses. It checks that a still-qualified
+publication skips history and a changed source resumes selection. A scheduling
+hint must never advance a receive cursor or substitute for custody evidence.
+
 Compare repeated exact queries with their first preparation too. A metadata-only
 probe cache does not eliminate selection reconstruction in a different request
 path. Reuse an exclusively owned, bounded prepared view only under its complete

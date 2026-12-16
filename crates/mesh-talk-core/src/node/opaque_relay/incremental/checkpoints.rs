@@ -1176,6 +1176,61 @@ mod tests {
         DisplacedHistoryWithNewSource,
     }
 
+    fn publication_fixture(
+        root: &std::path::Path,
+        relay_root: &std::path::Path,
+    ) -> (
+        Arc<Node>,
+        crate::identity::device::PublicIdentity,
+        DeviceIdentity,
+        IndexedPostOffice,
+        ConversationId,
+        Vec<EventId>,
+    ) {
+        use crate::eventlog::{Event, EventKind};
+        let remote = DeviceIdentity::generate();
+        let peer = remote.public();
+        let proof = crate::discovery::Announce::new_with_account(
+            &remote,
+            &Account::generate(),
+            "Peer",
+            47475,
+        );
+        let (node, _, _) = crate::node::test_support::node_with_files(
+            root,
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &proof,
+        );
+        node.set_bridge_discovery_enabled(true);
+        let conversation =
+            crate::node::conversation::dm_conversation_id(&node.identity.public(), &peer);
+        let relay = DeviceIdentity::generate();
+        let office = IndexedPostOffice::open_with_lease(
+            ProfileStorageLease::acquire(relay_root).unwrap(),
+            &relay_root.join("relay.log"),
+            "pw",
+            DeviceIdentity::generate(),
+        )
+        .unwrap();
+        let mut expected = Vec::new();
+        for seq in 1..=9 {
+            let event = Event::new(
+                &node.identity,
+                conversation,
+                seq,
+                expected.last().copied().into_iter().collect(),
+                seq,
+                0,
+                EventKind::Message,
+                vec![7; 32],
+            );
+            expected.push(event.id);
+            node.log.lock().unwrap().append_durable(event).unwrap();
+        }
+        (node, peer, relay, office, conversation, expected)
+    }
+
     async fn interrupted_upload(scenario: Interruption) {
         let file_dispatch = matches!(
             scenario,
@@ -1201,46 +1256,8 @@ mod tests {
         use crate::eventlog::{Event, EventKind};
         let root = tempfile::tempdir().unwrap();
         let relay_root = tempfile::tempdir().unwrap();
-        let remote = DeviceIdentity::generate();
-        let peer = remote.public();
-        let proof = crate::discovery::Announce::new_with_account(
-            &remote,
-            &Account::generate(),
-            "Peer",
-            47475,
-        );
-        let (node, _, _) = crate::node::test_support::node_with_files(
-            root.path(),
-            DeviceIdentity::generate(),
-            Account::generate(),
-            &proof,
-        );
-        node.set_bridge_discovery_enabled(true);
-        let conversation =
-            crate::node::conversation::dm_conversation_id(&node.identity.public(), &peer);
-        let relay = DeviceIdentity::generate();
-        let mut office = IndexedPostOffice::open_with_lease(
-            ProfileStorageLease::acquire(relay_root.path()).unwrap(),
-            &relay_root.path().join("relay.log"),
-            "pw",
-            DeviceIdentity::generate(),
-        )
-        .unwrap();
-        let mut expected = Vec::new();
-        for seq in 1..=9 {
-            let event = Event::new(
-                &node.identity,
-                conversation,
-                seq,
-                expected.last().copied().into_iter().collect(),
-                seq,
-                0,
-                EventKind::Message,
-                vec![7; 32],
-            );
-            expected.push(event.id);
-            node.log.lock().unwrap().append_durable(event).unwrap();
-        }
+        let (node, peer, relay, mut office, conversation, mut expected) =
+            publication_fixture(root.path(), relay_root.path());
         let replacement = tempfile::tempdir().unwrap();
         let mut accepted = Vec::new();
         for turn in 0..3 {
@@ -1372,6 +1389,99 @@ mod tests {
         drop(progress);
         drop(channel);
         (receipt, key, task.await.unwrap())
+    }
+
+    #[tokio::test]
+    async fn completed_publication_survives_view_and_checkpoint_eviction() {
+        use crate::eventlog::{Event, EventKind};
+        let root = tempfile::tempdir().unwrap();
+        let relay_root = tempfile::tempdir().unwrap();
+        let (node, peer, relay, office, conversation, mut expected) =
+            publication_fixture(root.path(), relay_root.path());
+
+        for file in [false, true] {
+            for turn in 0..3 {
+                let mailbox = RelayMailbox::new(&node.identity, &peer, &relay.public()).unwrap();
+                let mut progress = if file {
+                    OpaqueMailboxProgress::new_file_dispatch(
+                        &relay.public(),
+                        &peer,
+                        conversation,
+                        mailbox,
+                        None,
+                    )
+                } else {
+                    OpaqueMailboxProgress::new_history_publication(
+                        &relay.public(),
+                        &peer,
+                        conversation,
+                        mailbox,
+                    )
+                };
+                if turn == 2 {
+                    let seq = expected.len() as u64 + 1;
+                    let event = Event::new(
+                        &node.identity,
+                        conversation,
+                        seq,
+                        vec![*expected.last().unwrap()],
+                        seq,
+                        0,
+                        EventKind::Message,
+                        vec![7; 32],
+                    );
+                    expected.push(event.id);
+                    node.log.lock().unwrap().append_durable(event).unwrap();
+                }
+                let (mut channel, server) = connection(&node, office.clone(), &relay).await;
+                HISTORY_METADATA_ROWS.with(|rows| rows.set(0));
+                while !node
+                    .advance_opaque_mailbox(&mut channel, &mut progress)
+                    .await
+                    .unwrap()
+                {}
+                assert!(state(&progress).receipt.completed.is_some());
+                let rows = HISTORY_METADATA_ROWS.with(|rows| rows.get());
+                assert_eq!(
+                    rows == 0,
+                    turn == 1,
+                    "file={file}, turn={turn}, rows={rows}"
+                );
+                let key = state(&progress).key.clone();
+                drop(progress);
+                drop(channel);
+                server.await.unwrap();
+                node.opaque_receive_cache
+                    .lock()
+                    .unwrap()
+                    .remove_checkpoint(&key)
+                    .unwrap();
+                let mut competing = Vec::new();
+                for index in 0..MAX_VIEWS {
+                    let (lease, retired) = node
+                        .opaque_upload_cache
+                        .lock()
+                        .unwrap()
+                        .acquire(
+                            &[index as u8],
+                            UploadScope::History,
+                            node.privacy.generation.load(Ordering::Acquire),
+                            std::time::Instant::now(),
+                        )
+                        .unwrap();
+                    node.retire_mailbox_upload_entry(retired);
+                    competing.push(lease);
+                }
+                assert!(
+                    !node
+                        .opaque_upload_cache
+                        .lock()
+                        .unwrap()
+                        .entries
+                        .contains_key(&key)
+                );
+            }
+        }
     }
 
     #[tokio::test]

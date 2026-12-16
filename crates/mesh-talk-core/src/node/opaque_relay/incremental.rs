@@ -305,6 +305,9 @@ pub(in crate::node) struct UploadCache {
     rejected: VecDeque<(RejectedRetry, tokio::time::Instant)>,
     // A displaced publisher retains only scalar progress, without holding its selection.
     publication_prefixes: VecDeque<(Vec<u8>, PublicationPrefix)>,
+    // Send-only receipts can lose their optional SQL slot to receive progress.
+    // Retain no view, cursor, pending work or payload with these bounded hints.
+    completed_publications: VecDeque<(Vec<u8>, Receipt)>,
 }
 
 // A short scheduling hint only. The checkpoint remains pending and no
@@ -579,6 +582,7 @@ impl UploadCache {
         self.receive_entries.clear();
         self.unselected.clear();
         self.publication_prefixes.clear();
+        self.completed_publications.clear();
         self.quiet_consents = Default::default();
         self.rejected.clear();
         self.settled_repairs.clear();
@@ -698,32 +702,56 @@ impl UploadCache {
                 if let Some(owner) = &retired
                     && let Ok(entry) = owner.try_lock()
                     && (entry.history_publication || entry.file_dispatch_remote.is_some())
-                    && !entry.complete
-                    && let (Some(stamp), Some(last), Some(selection)) = (
-                        entry.stamp.clone(),
-                        entry.last,
-                        entry
-                            .view
-                            .as_ref()
-                            .and_then(HistoryUpload::ready_selection_id),
-                    )
                 {
-                    const MAX_PUBLICATION_PREFIXES: usize = 64;
-                    if self.publication_prefixes.len() == MAX_PUBLICATION_PREFIXES {
-                        self.publication_prefixes.pop_front();
+                    if !entry.complete
+                        && let (Some(stamp), Some(last), Some(selection)) = (
+                            entry.stamp.clone(),
+                            entry.last,
+                            entry
+                                .view
+                                .as_ref()
+                                .and_then(HistoryUpload::ready_selection_id),
+                        )
+                    {
+                        const MAX_PUBLICATION_PREFIXES: usize = 64;
+                        if self.publication_prefixes.len() == MAX_PUBLICATION_PREFIXES {
+                            self.publication_prefixes.pop_front();
+                        }
+                        self.publication_prefixes.push_back((
+                            oldest,
+                            PublicationPrefix {
+                                file_dispatch_remote: entry.file_dispatch_remote.clone(),
+                                selection,
+                                stamp,
+                                rank: entry.rank,
+                                last,
+                            },
+                        ));
+                    } else if oldest.len() <= MAX_UNSELECTED_SCOPE_BYTES
+                        && let Some(receipt) = &entry.receipt
+                        && receipt.completed.is_some()
+                        && receipt.cursor.is_none()
+                        && receipt.pending.is_empty()
+                        && receipt.repair.is_none()
+                        && !receipt.session_only
+                    {
+                        const MAX_COMPLETED_PUBLICATIONS: usize = 128;
+                        if self.completed_publications.len() == MAX_COMPLETED_PUBLICATIONS {
+                            self.completed_publications.pop_front();
+                        }
+                        self.completed_publications
+                            .push_back((oldest, receipt.clone()));
                     }
-                    self.publication_prefixes.push_back((
-                        oldest,
-                        PublicationPrefix {
-                            file_dispatch_remote: entry.file_dispatch_remote.clone(),
-                            selection,
-                            stamp,
-                            rank: entry.rank,
-                            last,
-                        },
-                    ));
                 }
             }
+            // Move the hint to its sole owner. Normal hot receipt validation,
+            // source stamps, remote floors and exact target checks still apply.
+            let receipt = self
+                .completed_publications
+                .iter()
+                .position(|(scope, _)| scope.as_slice() == key)
+                .and_then(|at| self.completed_publications.remove(at))
+                .map(|(_, receipt)| receipt);
             let displaced_prefix = self
                 .publication_prefixes
                 .iter()
@@ -749,7 +777,7 @@ impl UploadCache {
                     complete: false,
                     stamp: None,
                     last: None,
-                    receipt: None,
+                    receipt,
                     repair_hints: BTreeMap::new(),
                     repair_declarations: HashSet::new(),
                     repair_lease: None,

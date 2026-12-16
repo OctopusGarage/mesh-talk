@@ -3580,6 +3580,15 @@ retains its ordinary dispatch and separate custody check. Transport and storage 
 remain failures, while unknown or changed local source/authority stamps retain
 normal preparation. Duplex incoming cursor reset and dependency repair are
 unchanged.
+A displaced send-only owner can leave one completed receipt in a 128-entry
+FIFO per node, keyed by the exact publication scope (at most 256 bytes).
+Each hint has at most 64 selected ID pairs and no body, pending work, receive
+cursor, repair or selection. Checkout transfers the hint back to the sole
+active owner and applies ordinary runtime, local epoch and source checks.
+File dispatch still requires a matching authenticated relay and nonregressing
+floors. A new node or eviction falls back to the optional signed checkpoint
+and then normal selection. Neither path changes exact custody checks.
+
 Queued private and group files use a distinct send-only file-dispatch purpose:
 it must recover all signed chunks for its current retained receiver demand, not
 reuse an archival dispatch watermark. Its local key remains in the bounded

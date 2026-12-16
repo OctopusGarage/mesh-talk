@@ -593,6 +593,11 @@ reproduction; never describe a passing correctness test as performance acceptanc
    Reconfirming an already-held relay copy is not new progress. Park unchanged
    successful reconciliation until sparse repair; keep authenticated recipient
    delivery and actual custody-loss recovery separate from that scheduling hint.
+   Exercise send-only history and file dispatch after both view eviction
+   and loss of the optional checkpoint. A qualifying runtime completion must
+   traverse zero history rows on reconnect. Repeat after a source append and
+   verify renewed traversal. Preserve the receive storage budget and exact
+   target checks. Count foreground waits separately from this recovery cost.
    A file dispatch with a known manifest resolves its guarded identity once at
    send admission. Queued controls recheck their bindings when selected.
    Legacy file identity repair advances over at most 16 archive headers per turn.

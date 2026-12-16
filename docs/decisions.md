@@ -26,6 +26,14 @@ on its busy socket. Compare common-capacity variants with fixed reservations,
 identical peers, relay delays and file sizes. Require both timely chat receipts
 and background completion before raising the ceiling.
 
+## Keep completed send work independent of receive checkpoint capacity
+
+When receive checkpoints occupy the optional store, a publication may lose
+its saved progress as soon as a competing upload displaces its view. Keep
+bounded, node-local completion hints for send-only work under the existing
+[mailbox qualification rules](network-design-reference.md). A hint never
+proves current custody. Receive checkpoints keep their storage priority.
+
 ## Join desktop retirement before releasing native exit
 
 Native macOS termination can reach final cleanup without a vetoable Tauri
