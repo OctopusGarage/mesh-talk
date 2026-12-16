@@ -3437,6 +3437,7 @@
         "frontend/src/features/chat/attachments/voiceRecording.test.ts",
         "frontend/e2e/voice-message.spec.ts"
       ],
+      "node": ["scripts/test-ai-eval.mjs"],
       "frontend": [
         "src/features/chat/attachments/voiceRecording.test.ts",
         "src/features/chat/VoiceMessage.test.ts",

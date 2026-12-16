@@ -323,6 +323,7 @@ test("acceptance harness changes select their focused integrity checks without c
   const registered = (await Promise.all(roots.map(async root => JSON.parse(await readFile(new URL(`../../${root}/validation.json`, import.meta.url), "utf8")).contracts))).flat();
   const cases = [
     ["frontend/e2e/packs.spec.ts", "frontend", "src/lib/pack.test.ts"],
+    ["frontend/src/features/chat/VoiceMessage.tsx", "node", "scripts/test-ai-eval.mjs"],
     ["frontend/e2e/ui-audit-composer.spec.ts", "frontend", "src/features/chat/ComposerScreenshot.test.ts"],
     ["docs/evals/group-reception-ai-eval-suite.json", "node", "scripts/test-ai-eval.mjs"],
     ["docs/evals/linked-device-sync-ai-eval-suite.json", "node", "scripts/test-ai-eval.mjs"],

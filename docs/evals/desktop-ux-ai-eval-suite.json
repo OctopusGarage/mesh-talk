@@ -214,12 +214,14 @@
       "name": "Read, select, copy, reply and open a message menu",
       "subject_file": "frontend/src/features/chat/MessageBubble.tsx",
       "min_score": 0.85,
-      "scenario": "Review the desktop flow to read, select, copy, reply and open a message menu.",
+      "scenario": "Read a conversation, play a received voice message, then select, copy or reply to a message using its menu.",
       "rubric": [
-        "Keep selectable content and contextual commands distinct. Long menus must keep all actions reachable."
+        "Keep selectable content and contextual commands distinct. Long menus must keep all actions reachable.",
+        "Distinguish a pending download from unavailable audio. Check pause, resume, playback speed and retry after a playback failure."
       ],
       "context_files": [
         "frontend/src/features/chat/ReplyPreview.tsx",
+        "frontend/src/features/chat/VoiceMessage.tsx",
         "frontend/src/features/chat/CodeBlockView.tsx",
         "frontend/src/components/ui/context-menu.tsx"
       ]
@@ -298,9 +300,14 @@
       "name": "Record, review or discard a voice message",
       "subject_file": "frontend/src/features/chat/VoiceCaptureDialog.tsx",
       "min_score": 0.85,
-      "scenario": "Review the desktop flow to record, review or discard a voice message.",
+      "scenario": "Record a voice message, listen to the preview, record a second take and choose which take to send or discard.",
       "rubric": [
-        "Make recording, playback, confirmation and discard distinct. Never request media on mere hover."
+        "Make recording, playback, confirmation and discard distinct. Never request media on mere hover.",
+        "Keep the first take available if a retake fails. Previewing or choosing a take must never send it."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/VoiceMessage.tsx",
+        "frontend/src/features/chat/voicePlayback.ts"
       ]
     },
     {
