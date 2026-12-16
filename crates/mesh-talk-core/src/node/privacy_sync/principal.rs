@@ -1009,14 +1009,13 @@ impl GuardedSyncStore<'_> {
             })
         })
     }
-    fn principal_owner_allowed(&self, author: Author) -> bool {
-        let guard = self.node.privacy.state.read().expect("privacy lock");
-        guard.as_ref().is_none_or(|s| {
-            s.proofs.announcements().iter().any(|p| {
-                p.ed25519_pub == *author.ed25519_pub()
-                    && p.account_id()
-                        .is_some_and(|id| id == self.node.account_id() || s.policy.allows(&id))
-            })
+    fn principal_owner_allowed(&self, private: Option<&PrivacyState>, author: Author) -> bool {
+        private.is_none_or(|state| {
+            state
+                .proofs
+                .by_author(author.ed25519_pub())
+                .and_then(|proof| proof.account_id())
+                .is_some_and(|id| id == self.node.account_id() || state.policy.allows(&id))
         })
     }
 }
@@ -1397,12 +1396,10 @@ impl Preparation {
                         legacy.future_step(&header, active.body.as_ref(), meta),
                     )
                 } else {
-                    legacy.step(
-                        &header,
-                        active.body.as_ref(),
-                        meta,
-                        store.principal_owner_allowed(header.author),
-                    )
+                    legacy.step(&header, active.body.as_ref(), meta, || {
+                        let guard = store.node.privacy.state.read().expect("privacy lock");
+                        store.principal_owner_allowed(guard.as_ref(), header.author)
+                    })
                 };
                 if let Some(member) = departure {
                     store

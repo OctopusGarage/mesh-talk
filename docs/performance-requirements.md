@@ -1350,6 +1350,12 @@ newly observed storage. A real route or authorization change still fences the hi
 Accepted account-group devices retain signed-control retry eligibility separately
 from legacy post-invitation message cutoffs; retry must not invent such a cutoff.
 
+History replay must not copy the peer directory for each event. In legacy
+channels, look up the exact signing author only when a valid candidate for
+unpinned genesis needs a current owner policy decision. Check ordinary rows,
+pinned genesis, denial and later acceptance in
+`legacy_owner_proof_is_requested_only_for_unpinned_genesis`.
+
 Preparing an already committed Ready selection is read-only. Parking may release
 its in-memory reducers, but a subsequent no-op preparation must not serialize that
 compact shell over the persisted classified/legacy resume capsule. Restoring a

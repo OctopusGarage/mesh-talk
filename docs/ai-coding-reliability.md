@@ -1569,6 +1569,11 @@ payloads alone as unchanged permission. The eight-offer reopen, legacy-marker
 and publication-rollback controls in the
 [consent owner](../crates/mesh-talk-core/src/node/file_consent_store/indexed.rs)
 exercise this boundary.
+Keep costly permission lookups inside the branch that consumes them.
+The [legacy membership reducer](../crates/mesh-talk-core/src/node/privacy_sync/principal/legacy.rs)
+uses a deferred decision and tests that ordinary rows never request a genesis
+owner proof. Preserve current authorization where required.
+
 Check for overlapping queries in fallback paths. Once durable hints have
 been checked, restrict the fallback to session progress. Verify repeated
 positive and negative lookups, replacement, and retirement with the
