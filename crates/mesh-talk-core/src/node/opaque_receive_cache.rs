@@ -53,6 +53,7 @@ pub(super) struct OpaqueReceiveCache {
     record_bytes: u64,
     session_cleaned: bool,
     checkpoints_ready: bool,
+    wrapper_reads: std::cell::RefCell<checkpoints::WrapperReads>,
 }
 
 impl OpaqueReceiveCache {
@@ -79,6 +80,7 @@ impl OpaqueReceiveCache {
             record_bytes: 0,
             session_cleaned: false,
             checkpoints_ready: false,
+            wrapper_reads: Default::default(),
         };
         if let Err(error) = Self::initialize(&profile) {
             log::debug!("opaque receive hints unavailable: {error}");

@@ -1649,7 +1649,7 @@ impl Node {
                 let cache = self.opaque_receive_cache.lock().expect("opaque cache");
                 let log = self.log.lock().expect("log lock");
                 cache
-                    .seen_selected(p.mailbox.id(), &[id], &log)
+                    .session_seen_selected(p.mailbox.id(), &[id], &log)
                     .unwrap_or_default()
                     .contains(&id)
             };

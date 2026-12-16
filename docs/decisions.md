@@ -3,6 +3,16 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Coalesce unchanged mailbox work at its owner
+
+Use [keyed work coalescing](https://pkg.go.dev/k8s.io/client-go/util/workqueue)
+for duplicate wakes. Preserve changes received during an active turn for the
+next pass. Like [Syncthing delta indexes](https://docs.syncthing.net/specs/bep-v1.html#delta-index-exchange),
+pair a revision with its owner lifetime. Resume from an authenticated cursor
+only after processing the corresponding page. Mesh Talk retains the existing
+mailbox scheduler for retries and sparse recovery. Local cache hits cannot
+establish the current state of a remote mailbox.
+
 ## Reserve chat capacity in both directions
 
 Keep immediate chat, outbound mailbox retrieval and inbound acceptance

@@ -4,6 +4,54 @@ use super::*;
 use crate::node::opaque_relay::incremental::HISTORY_PUBLICATION_KEY_SUFFIX;
 use rusqlite::OptionalExtension;
 
+// Runtime-only sealed hints, scoped to one profile connection. No authority
+// or decoded payload is cached. Both absent and present rows expire on writes.
+const WRAPPER_READ_LIMIT: usize = 512;
+#[derive(Default)]
+pub(super) struct WrapperReads {
+    revision: Option<(u32, u64)>,
+    entries: std::collections::HashMap<Vec<u8>, Option<Vec<u8>>>,
+    #[cfg(test)]
+    queries: usize,
+}
+
+impl WrapperReads {
+    fn select(&mut self, c: &Connection, keys: &[&[u8]]) -> Result<Vec<Option<Vec<u8>>>, LogError> {
+        let revision = crate::storage::database::EncryptedDatabase::main_data_version_on(c)?
+            .map(|version| (version, c.total_changes()));
+        if revision != self.revision {
+            self.entries.clear();
+            self.revision = revision;
+        }
+        let mut statement = None;
+        keys.iter()
+            .map(|&key| {
+                if let Some(value) = self.entries.get(key) {
+                    return Ok(value.clone());
+                }
+                let query = match &mut statement {
+                    Some(query) => query,
+                    None => statement.insert(
+                        c.prepare_cached("SELECT value FROM opaque_wrapper_ids WHERE key=?1")?,
+                    ),
+                };
+                #[cfg(test)]
+                {
+                    self.queries += 1;
+                }
+                let value = WRAPPERS.read_value(query, key)?;
+                if revision.is_some() {
+                    if self.entries.len() == WRAPPER_READ_LIMIT {
+                        self.entries.clear();
+                    }
+                    self.entries.insert(key.to_vec(), value.clone());
+                }
+                Ok(value)
+            })
+            .collect()
+    }
+}
+
 const MAX_KEY: usize = 256;
 const CHECKPOINTS: Bucket = Bucket {
     table: "opaque_checkpoints",
@@ -269,7 +317,15 @@ impl OpaqueReceiveCache {
         &self,
         key: &[u8],
     ) -> Result<Option<Vec<u8>>, LogError> {
-        WRAPPERS.get(self, key)
+        WRAPPERS.key(key)?;
+        self.checkpoint_profile()?.database().read(|c| {
+            Ok(self
+                .wrapper_reads
+                .borrow_mut()
+                .select(c, &[key])?
+                .pop()
+                .flatten())
+        })
     }
     /// One selected history page shares a publication barrier and SQL read.
     /// The caller must still authenticate each optional mapping under its key.
@@ -284,11 +340,8 @@ impl OpaqueReceiveCache {
             WRAPPERS.key(key)?;
         }
         self.checkpoint_profile()?.database().read(|c| {
-            let mut statement =
-                c.prepare_cached("SELECT value FROM opaque_wrapper_ids WHERE key=?1")?;
-            keys.iter()
-                .map(|key| WRAPPERS.read_value(&mut statement, key))
-                .collect()
+            let keys: Vec<_> = keys.iter().map(Vec::as_slice).collect();
+            self.wrapper_reads.borrow_mut().select(c, &keys)
         })
     }
     pub(in crate::node) fn put_wrapper_hint(
@@ -303,7 +356,19 @@ impl OpaqueReceiveCache {
     }
     /// Resolve only this page's IDs; release the SQL guard before retained-log
     /// checks, since the event log can share the same profile connection.
+    #[cfg(test)]
     pub(in crate::node) fn seen_selected(
+        &self,
+        mailbox: ConversationId,
+        ids: &[EventId],
+        log: &PersistentEventLog,
+    ) -> Result<HashSet<EventId>, LogError> {
+        let mut seen = self.session_seen_selected(mailbox, ids, log)?;
+        seen.extend(self.retained_seen_selected(mailbox, ids, log)?);
+        Ok(seen)
+    }
+
+    pub(in crate::node) fn session_seen_selected(
         &self,
         mailbox: ConversationId,
         ids: &[EventId],
@@ -359,7 +424,7 @@ impl OpaqueReceiveCache {
         mailbox: ConversationId,
         ids: &[EventId],
         log: &PersistentEventLog,
-        include_session: bool,
+        session_only: bool,
     ) -> Result<HashSet<EventId>, LogError> {
         if ids.len() > 1500 {
             return Err(invalid("opaque selected hint page limit"));
@@ -367,48 +432,44 @@ impl OpaqueReceiveCache {
         let Some(profile) = &self.profile else {
             return Ok(HashSet::new());
         };
+        if !session_only && self.source.is_none() {
+            return Ok(HashSet::new());
+        }
         let candidates = profile.database().read(|c| {
-            let mut session = if include_session {
-                Some(c.prepare_cached("SELECT inner_id FROM temp.opaque_runtime_session_hints WHERE mailbox=?1 AND outer_id=?2 AND session=?3")?)
-            } else { None };
-            let mut retained = if self.source.is_some() {
-                Some(c.prepare_cached("SELECT inner_id FROM opaque_retained_hints WHERE mailbox=?1 AND outer_id=?2")?)
-            } else { None };
+            let sql = if session_only {
+                "SELECT inner_id FROM temp.opaque_runtime_session_hints WHERE mailbox=?1 AND outer_id=?2 AND session=?3"
+            } else {
+                "SELECT inner_id FROM opaque_retained_hints WHERE mailbox=?1 AND outer_id=?2"
+            };
+            let mut statement = c.prepare_cached(sql)?;
             let mut result = Vec::with_capacity(ids.len());
             for outer in ids {
-                let session_inner = if let Some(statement) = &mut session {
-                    let mut rows = statement.query(params![mailbox.as_bytes().as_slice(),outer.as_bytes().as_slice(),self.session.as_slice()])?;
-                    match rows.next()? {
-                        Some(row) if matches!(row.get_ref(0)?, rusqlite::types::ValueRef::Null) => Some(None),
-                        Some(row) => Some(Some(id(row,0)?)),
-                        None => None,
-                    }
-                } else { None };
-                let retained_inner = if let Some(statement) = &mut retained {
-                    let mut rows = statement.query(params![mailbox.as_bytes().as_slice(),outer.as_bytes().as_slice()])?;
-                    rows.next()?.map(|row|id(row,0)).transpose()?
-                } else { None };
-                if session_inner.is_some() || retained_inner.is_some() {
-                    result.push((*outer, session_inner, retained_inner));
+                let mailbox = mailbox.as_bytes().as_slice();
+                let id_bytes = outer.as_bytes().as_slice();
+                let mut rows = if session_only {
+                    statement.query(params![mailbox, id_bytes, self.session.as_slice()])?
+                } else {
+                    statement.query(params![mailbox, id_bytes])?
+                };
+                if let Some(row) = rows.next()? {
+                    let inner = if session_only && matches!(row.get_ref(0)?, rusqlite::types::ValueRef::Null) {
+                        None
+                    } else {
+                        Some(id(row,0)?)
+                    };
+                    result.push((*outer,inner));
                 }
             }
             Ok(result)
         })?;
         let mut seen = HashSet::with_capacity(candidates.len());
-        for (outer, session_inner, retained_inner) in candidates {
-            let session_seen = match session_inner {
-                Some(None) => true,
-                Some(Some(inner)) => log.has(&inner)?,
-                None => false,
-            };
-            if session_seen
-                || match retained_inner {
-                    Some(inner) => log.has(&inner)?,
-                    None => false,
-                }
+        for (outer, inner) in candidates {
+            if let Some(inner) = inner
+                && !log.has(&inner)?
             {
-                seen.insert(outer);
+                continue;
             }
+            seen.insert(outer);
         }
         Ok(seen)
     }
@@ -521,6 +582,29 @@ mod tests {
             0,
             "unchanged optional cache operations must not synchronize the parent directory"
         );
+    }
+
+    #[test]
+    fn wrapper_reads_reuse_exact_hits_and_misses_until_a_write() {
+        let (_root, _profile, _device, _account, cache) = fixture();
+        let keys = [b"a".to_vec(), b"b".to_vec()];
+        cache.put_wrapper_hint(b"a", b"first").unwrap();
+        let expected = vec![Some(b"first".to_vec()), None];
+        assert_eq!(cache.get_wrapper_hint_page(&keys).unwrap(), expected);
+        assert_eq!(cache.get_wrapper_hint(b"a").unwrap(), expected[0]);
+        assert_eq!(cache.get_wrapper_hint(b"b").unwrap(), None);
+        assert_eq!(cache.wrapper_reads.borrow().queries, 2);
+        cache.put_wrapper_hint(b"a", b"next").unwrap();
+        cache.put_wrapper_hint(b"b", b"new").unwrap();
+        assert_eq!(
+            cache.get_wrapper_hint_page(&keys).unwrap(),
+            vec![Some(b"next".to_vec()), Some(b"new".to_vec())]
+        );
+        assert_eq!(cache.wrapper_reads.borrow().queries, 4);
+        for n in 0..=WRAPPER_READ_LIMIT {
+            cache.get_wrapper_hint(&n.to_le_bytes()).unwrap();
+        }
+        assert!(cache.wrapper_reads.borrow().entries.len() <= WRAPPER_READ_LIMIT);
     }
 
     #[test]
@@ -932,6 +1016,12 @@ mod tests {
         log.append_durable(event).unwrap();
         cache.remember(mailbox, &[(first, inner), (missing, EventId::new([5; 32]))]);
         cache.remember_session(mailbox, &[control]);
+        assert_eq!(
+            cache
+                .session_seen_selected(mailbox, &[first, control], &log)
+                .unwrap(),
+            HashSet::from([control])
+        );
         let selected = [first, control, missing];
         assert_eq!(
             cache

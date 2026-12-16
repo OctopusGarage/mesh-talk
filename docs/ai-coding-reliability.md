@@ -1569,6 +1569,12 @@ payloads alone as unchanged permission. The eight-offer reopen, legacy-marker
 and publication-rollback controls in the
 [consent owner](../crates/mesh-talk-core/src/node/file_consent_store/indexed.rs)
 exercise this boundary.
+Check for overlapping queries in fallback paths. Once durable hints have
+been checked, restrict the fallback to session progress. Verify repeated
+positive and negative lookups, replacement, and retirement with the
+[mailbox cache tests](../crates/mesh-talk-core/src/node/opaque_receive_cache/checkpoints.rs).
+Always validate the current storage barrier before reusing a sealed mapping.
+
 Match cache persistence to its actual lifetime. Runtime-only hints should not
 pay durable WAL commits when restart deliberately invalidates their evidence.
 Keep volatile metadata bounded, preserve current-owner checks and prevent cache

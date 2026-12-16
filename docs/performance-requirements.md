@@ -584,6 +584,13 @@ reproduction; never describe a passing correctness test as performance acceptanc
    Native reception alerts follow the core UI-generation watch and reserve a
    one-shot delay only when a pending change arrives before the next allowed
    observation. Durable reception remains independent.
+   Count actual SQL lookups across repeated single and page reads. Within one
+   open profile, cache at most 512 exact sealed wrapper mappings or misses
+   (256 bytes each for key and value). Check the publication barrier first.
+   Reuse only under unchanged MAIN version and connection change count. Clear
+   on revision change or capacity pressure and bypass unsupported versions.
+   A session fallback queries only TEMP after the durable check. Neither a
+   cached mapping nor a session hit proves current retention or delivery.
    With a pending mailbox admission rejection, count relay body reads across
    repeated drains. The initial fetch and first pending retry stay prompt.
    Further identical rejections wait 30, 60, 120, 240 and then 300 seconds.
