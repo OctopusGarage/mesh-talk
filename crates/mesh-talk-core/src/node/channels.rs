@@ -4991,7 +4991,8 @@ impl Node {
         peer: &PeerRecord,
     ) -> Result<RecoveryProgress, RecoveryFailure> {
         let mut exchange = super::session_pool::SyncExchange::default();
-        let mut first_turn = 0;
+        // A fresh connection consumes the remaining turns of the same peer budget.
+        let mut turns = 0..CHANNEL_FANOUT_PEER_TURNS;
         'connect: loop {
             let (mut conn, origin) = match exchange.dial(self, peer).await {
                 Ok(conn) => conn,
@@ -5044,7 +5045,7 @@ impl Node {
                     super::reception_effects::ArrivalKind::CatchUp,
                 )
                 .ok_or(RecoveryFailure::Deferred)?;
-            for turn in first_turn..CHANNEL_FANOUT_PEER_TURNS {
+            for turn in turns.by_ref() {
                 let mut phase = super::session::range_sync::RequestPhase::Probe;
                 let round = super::session::request_sync_turn_paged_observed(
                     &mut conn, &store, channel, &mut false, &mut phase,
@@ -5084,7 +5085,6 @@ impl Node {
                             && !received
                             && exchange.retry_closed(origin, &error)
                         {
-                            first_turn = turn + 1;
                             continue 'connect;
                         }
                         if phase == super::session::range_sync::RequestPhase::Finish
