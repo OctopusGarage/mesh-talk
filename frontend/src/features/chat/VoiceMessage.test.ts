@@ -156,3 +156,67 @@ it("keeps paused replacements silent and returns focus from speed to the bubble"
   await act(async () => root.unmount());
   host.remove();
 });
+
+it("cancels loading, releases blocked playback and retries initial and resume errors", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div"),
+    root = createRoot(host);
+  const play = vi
+    .spyOn(HTMLMediaElement.prototype, "play")
+    .mockImplementation(() => new Promise<void>(() => {}));
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  const render = async (waiting = false, unavailable = false) =>
+    act(async () =>
+      root.render(
+        createElement(VoiceMessage, {
+          fileConv: "waiting",
+          seconds: 4,
+          mime: "audio/mp4",
+          onRight: false,
+          waiting,
+          unavailable,
+        }),
+      ),
+    );
+  const click = async () =>
+    act(async () => host.querySelector("button")!.click());
+  try {
+    await render();
+    await click();
+    expect(host.querySelector("audio")).toBeTruthy();
+    await click();
+    expect(host.querySelector("audio")).toBeNull();
+    play.mockRejectedValueOnce(new Error("blocked"));
+    await click();
+    expect(host.textContent + host.innerHTML).toContain(
+      "voiceCapture.playFailed",
+    );
+    await click();
+    await render(true);
+    await click();
+    expect(host.querySelector("audio")).toBeNull();
+    expect(host.querySelector("audio")).toBeNull();
+    await render(false, true);
+    expect(host.innerHTML).toContain("recovery.mediaUnavailable");
+    await render();
+    expect(host.querySelector("audio")).toBeNull();
+    await click();
+    await act(async () => {
+      host.querySelector("audio")!.dispatchEvent(new Event("playing"));
+    });
+    await click();
+    const paused = host.querySelector("audio")!;
+    await act(async () => {
+      paused.dispatchEvent(new Event("waiting"));
+      paused.dispatchEvent(new Event("playing"));
+    });
+    expect(host.querySelector("button")?.getAttribute("aria-label")).toContain(
+      "voiceCapture.play",
+    );
+    play.mockRejectedValueOnce(new Error("resume"));
+    await click();
+    expect(host.innerHTML).toContain("voiceCapture.playFailed");
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
