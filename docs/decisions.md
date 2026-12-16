@@ -19,6 +19,20 @@ This keeps shared links readable without script execution and avoids maintaining
 parallel product introductions. Keep the English manual separate from its
 translated navigation. See [public discovery](help-system.md#public-discovery-and-factual-accuracy).
 
+## Keep personal status independent of About and presence
+
+Use a separately signed, expiring [personal status](peer-trust.md#personal-status)
+with the public profile audience. Preserve the long-lived biography and the
+existing wire formats. A reader can enforce expiry while offline.
+
+## Bind personal Moments to the author's verified device grants
+
+Use one-way, publication-time grants with a live check on every disclosure.
+Keep originals on the publishing device because verification is installation
+local. Only a verified reader's current grant can retrieve a post. A grant
+change cannot recall previously downloaded copies. Keep the content out of
+the public forum and its replication paths. See [Personal Moments](communication-channels.md#personal-moments).
+
 ## Resolve the local AI evaluator once per run
 
 Different installed Codex versions can expose different catalogs for the same

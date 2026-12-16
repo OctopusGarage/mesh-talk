@@ -35,6 +35,7 @@
         {
           "package": "mesh-talk",
           "filters": [
+            "registered_moments_are_private_and_owner_scoped",
             "registered_nearby_posts_keep_local_edits_owner_scoped",
             "replacing_or_closing_a_board_cancels_only_its_readers"
           ]
@@ -44,6 +45,10 @@
         "summary": "Publish account-owned posts and preserve verified offline revisions across permitted networks.",
         "guide": "docs/communication-channels.md#nearby-posts",
         "invariants": [
+          {
+            "name": "Personal Moments use an isolated direct exchange. Only the publishing device can disclose posts to readers verified both at publication and at request time.",
+            "reference": "docs/communication-channels.md#personal-moments"
+          },
           {
             "name": "Only a currently eligible direct author session serves originals; stale revisions and reader copies cannot become new publications.",
             "reference": "docs/communication-channels.md#nearby-posts"

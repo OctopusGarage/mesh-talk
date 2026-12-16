@@ -455,3 +455,78 @@ async fn authenticated_lan_reads_recheck_authority_and_conditional_status() {
     reader_server.abort();
     let _ = reader_server.await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn moments_private_snapshot_and_withdrawal() {
+    let author_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let reader_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let author_dir = tempfile::tempdir().unwrap();
+    let reader_dir = tempfile::tempdir().unwrap();
+    let (author_key, reader_key) = (DeviceIdentity::generate(), DeviceIdentity::generate());
+    let (author_account, reader_account) = (Account::generate(), Account::generate());
+    let author_proof = Announce::new_with_account(
+        &author_key,
+        &author_account,
+        "a",
+        author_listener.local_addr().unwrap().port(),
+    );
+    let reader_proof = Announce::new_with_account(
+        &reader_key,
+        &reader_account,
+        "b",
+        reader_listener.local_addr().unwrap().port(),
+    );
+    let (author, _) = participant(
+        author_dir.path(),
+        author_key,
+        author_account,
+        &author_proof,
+        &reader_proof,
+    );
+    let (reader, _reader_unlocked) = participant(
+        reader_dir.path(),
+        reader_key,
+        reader_account,
+        &reader_proof,
+        &author_proof,
+    );
+
+    let server = tokio::spawn(
+        author
+            .clone()
+            .run_inbound_connections_for_test(author_listener),
+    );
+    let post = |text: &str| {
+        author
+            .publish_moment(crate::node::MomentBody {
+                text: text.into(),
+                images: vec![],
+            })
+            .unwrap()
+    };
+    post("before");
+    let device = author.user_id();
+    assert!(reader.refresh_moments(&device).await.is_err());
+    let key = (reader.account_id(), reader.user_id());
+    author.replace_moment_grants([(key.clone(), "first".into())].into());
+    post("after");
+    assert!(author.nearby_page(0).unwrap().0.is_empty());
+    reader.refresh_moments(&device).await.unwrap();
+    let rows = reader.moment_page(0, None).unwrap().0;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].payload.body.text, "after");
+    assert!(!rows[0].owned);
+    author.replace_moment_grants(Default::default());
+    assert!(reader.refresh_moments(&device).await.is_err());
+    assert_eq!(reader.moment_page(0, None).unwrap().0.len(), 1);
+    author.replace_moment_grants([(key, "second".into())].into());
+    post("new");
+    reader.refresh_moments(&device).await.unwrap();
+    let rows = reader.moment_page(0, None).unwrap().0;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].payload.body.text, "new");
+    author.delete_moment(&rows[0].id).unwrap();
+    reader.refresh_moments(&device).await.unwrap();
+    assert!(reader.moment_page(0, None).unwrap().0.is_empty());
+    server.abort();
+}

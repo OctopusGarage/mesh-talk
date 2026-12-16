@@ -6,7 +6,11 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AccountProfilePanel } from "./AccountProfilePanel";
 import { useAuth } from "@/store/auth";
 import type { AccountProfileView } from "@/lib/api/accountProfile";
-const mocks = vi.hoisted(() => ({ get: vi.fn(), saveBio: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  get: vi.fn(),
+  saveBio: vi.fn(),
+  setStatus: vi.fn(),
+}));
 vi.mock("@/lib/api/accountProfile", () => ({ accountProfile: mocks }));
 let root: Root;
 let host: HTMLDivElement;
@@ -23,6 +27,7 @@ beforeEach(() => {
   (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
   mocks.get.mockReset();
   mocks.saveBio.mockReset();
+  mocks.setStatus.mockReset();
   useAuth.setState({
     user: {
       id: "owner",
@@ -157,7 +162,7 @@ it("does not apply a save response to a replacement contact", async () => {
   );
   await act(async () => finish());
   expect(host.querySelector("textarea")!.value).toBe("bob");
-  expect(host.textContent).not.toContain("Profile saved");
+  expect(host.textContent).not.toContain("About saved");
 });
 it("keeps a failed save draft editable for correction and retry", async () => {
   mocks.get.mockResolvedValue(card("self"));
@@ -256,7 +261,33 @@ it("keeps an unsaved own About draft when a live profile arrives", async () => {
     area.dispatchEvent(new Event("input", { bubbles: true }));
   });
   await act(async () => useAccountProfiles.getState().invalidate("self"));
-  expect(area.value).toBe("Unsaved draft");
+  mocks.get.mockResolvedValueOnce({ ...card("self"), bio: "Sibling edit" });
+  await act(async () => useAccountProfiles.getState().clear());
+  expect(host.querySelector("textarea")?.value).toBe("Unsaved draft");
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+    "Sibling edit",
+  );
+  let reject!: () => void;
+  mocks.saveBio.mockImplementationOnce(
+    () =>
+      new Promise<void>((_, fail) => {
+        reject = () => fail(new Error("retry"));
+      }),
+  );
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('[aria-label="Save About"]')!.click(),
+  );
+  expect(
+    host.querySelector<HTMLButtonElement>('[role="alert"] button')!.disabled,
+  ).toBe(true);
+  await act(async () => reject());
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('[role="alert"] button')!.click(),
+  );
+  expect(host.querySelector("textarea")?.value).toBe("Sibling edit");
+  mocks.get.mockResolvedValueOnce({ ...card("self"), bio: "Fresh" });
+  await act(async () => useAccountProfiles.getState().invalidate("self"));
+  expect(host.querySelector("textarea")?.value).toBe("Fresh");
 });
 it("does not replace a successful live profile with an obsolete request failure", async () => {
   const { useAccountProfiles } = await import("@/store/accountProfiles");
@@ -304,4 +335,181 @@ it("restarts a pending profile load after recovered identity invalidates the cac
   expect(
     host.querySelector('[data-testid="account-profile-details"]'),
   ).not.toBeNull();
+});
+
+const activeStatus = () => ({
+  emoji: "😊",
+  preset: "happy",
+  name: "",
+  message: "Hiking",
+  expires_at_ms: Date.now() + 60000,
+});
+async function clickStatusButton(text: string) {
+  const button = Array.from(
+    document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'),
+  ).find((b) => b.textContent?.includes(text));
+  expect(button).toBeDefined();
+  await act(async () => button!.click());
+}
+it("keeps a failed status draft and allows retry, renewal and ending without changing About", async () => {
+  mocks.get.mockResolvedValue(card("self"));
+  mocks.setStatus
+    .mockRejectedValueOnce(new Error("failed"))
+    .mockResolvedValue(undefined);
+  await act(async () =>
+    root.render(
+      createElement(AccountProfilePanel, { accountId: "self", own: true }),
+    ),
+  );
+  const open = () =>
+    act(async () =>
+      host
+        .querySelector<HTMLButtonElement>(
+          '[data-testid="personal-status-profile"]',
+        )!
+        .click(),
+    );
+  await open();
+  await clickStatusButton("Happy");
+  await clickStatusButton("Set status");
+  expect(document.querySelector('[role="alert"]')).toBeTruthy();
+  expect(
+    document.querySelector('[aria-pressed="true"]')?.textContent,
+  ).toContain("Happy");
+  mocks.get.mockResolvedValue({ ...card("self"), status: activeStatus() });
+  await clickStatusButton("Set status");
+  expect(mocks.setStatus).toHaveBeenCalledWith("owner", {
+    emoji: "😊",
+    preset: "happy",
+    name: "",
+    message: "",
+  });
+  await open();
+  await clickStatusButton("Renew for 24 hours");
+  expect(mocks.setStatus).toHaveBeenLastCalledWith("owner", {
+    emoji: "😊",
+    preset: "happy",
+    name: "",
+    message: "Hiking",
+  });
+  await open();
+  mocks.get.mockResolvedValue(card("self"));
+  await clickStatusButton("End status");
+  expect(mocks.setStatus).toHaveBeenLastCalledWith("owner", null);
+  expect(host.textContent).toContain("Set status");
+  expect(mocks.saveBio).not.toHaveBeenCalled();
+});
+it("expires a read-only contact status on resume without refetching", async () => {
+  const status = activeStatus();
+  mocks.get.mockResolvedValue({ ...card("bob"), status });
+  await act(async () =>
+    root.render(createElement(AccountProfilePanel, { accountId: "bob" })),
+  );
+  expect(host.textContent).toContain("Hiking");
+  const reads = mocks.get.mock.calls.length;
+  const clock = vi.spyOn(Date, "now").mockReturnValue(status.expires_at_ms);
+  try {
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(host.textContent).not.toContain("Hiking");
+    expect(host.textContent).toContain("bob");
+    expect(mocks.get).toHaveBeenCalledTimes(reads);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it("accepts a single compound emoji and limits custom text by Unicode code point", async () => {
+  mocks.get.mockResolvedValue(card("self"));
+  await act(async () =>
+    root.render(
+      createElement(AccountProfilePanel, { accountId: "self", own: true }),
+    ),
+  );
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>(
+        '[data-testid="personal-status-profile"]',
+      )!
+      .click(),
+  );
+  await clickStatusButton("Custom status");
+  const [emoji, name, message] = document.querySelectorAll<HTMLInputElement>(
+    '[role="dialog"] input',
+  );
+  const type = async (input: HTMLInputElement, value: string) =>
+    act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  await type(name, "🌱".repeat(14));
+  await type(message, "好".repeat(41));
+  await type(emoji, "xy");
+  expect(
+    document.querySelector<HTMLButtonElement>('form button[type="submit"]')
+      ?.disabled,
+  ).toBe(true);
+  await type(emoji, "👩‍💻");
+  const { useAccountProfiles } = await import("@/store/accountProfiles");
+  await act(async () => useAccountProfiles.getState().clear());
+  expect(document.body.contains(name)).toBe(true);
+  expect(name.value).toBe("🌱".repeat(12));
+  expect(emoji.value).toBe("👩‍💻");
+  expect(message.value).toBe("好".repeat(40));
+  await act(async () => {
+    name.dispatchEvent(
+      new CompositionEvent("compositionstart", { bubbles: true }),
+    );
+    name.form!.requestSubmit();
+    name.dispatchEvent(
+      new CompositionEvent("compositionend", { bubbles: true }),
+    );
+  });
+  expect(mocks.setStatus).not.toHaveBeenCalled();
+  await clickStatusButton("Happy");
+  await clickStatusButton("Custom status");
+  expect(mocks.setStatus).not.toHaveBeenCalled();
+  await clickStatusButton("Set status");
+  expect(mocks.setStatus).toHaveBeenCalledWith("owner", {
+    emoji: "👩‍💻",
+    preset: null,
+    name: "🌱".repeat(12),
+    message: "好".repeat(40),
+  });
+});
+
+it("retains profile retry after copying the account ID", async () => {
+  mocks.get
+    .mockRejectedValueOnce(new Error("Unavailable"))
+    .mockResolvedValueOnce(card("self"));
+  const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText: vi.fn().mockResolvedValue(undefined) },
+  });
+  try {
+    await act(async () =>
+      root.render(
+        createElement(AccountProfilePanel, { accountId: "self", own: true }),
+      ),
+    );
+    const click = async (text: string) =>
+      act(async () =>
+        Array.from(host.querySelectorAll("button"))
+          .find((b) => b.textContent === text)!
+          .click(),
+      );
+    await click("Copy account ID");
+    expect(host.textContent).toContain("Account ID copied");
+    expect(host.textContent).toContain("Unavailable");
+    await click("Retry");
+    expect(host.querySelector("textarea")?.disabled).toBe(false);
+  } finally {
+    if (original) Object.defineProperty(navigator, "clipboard", original);
+    else Reflect.deleteProperty(navigator, "clipboard");
+  }
 });

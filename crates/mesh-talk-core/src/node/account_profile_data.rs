@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 #[cfg(test)]
 use std::{collections::HashMap, path::Path};
 
-mod indexed;
+pub(crate) mod indexed;
 #[cfg(test)]
 pub(crate) fn reset_indexed_body_reads() {
     indexed::reset_body_reads();

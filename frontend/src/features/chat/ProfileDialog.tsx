@@ -1,6 +1,7 @@
+import { DiscardProfileChanges } from "./PersonalStatus";
 import { DeviceName } from "./DeviceName";
 import { AccountProfilePanel } from "./AccountProfilePanel";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { Check, Loader2, Pencil, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
@@ -43,18 +44,30 @@ export function ProfileDialog({
   // Same seed the sidebar uses, so the photo/glyph matches everywhere.
   const seed = myAccountId || myId || username;
 
+  const [bioState, setBioState] = useState<"busy" | "dirty" | "clean">("clean");
+  const [discard, setDiscard] = useState(false);
+  const nameEditor = useRef<HTMLDivElement>(null);
+  const nameButton = useRef<HTMLButtonElement>(null);
+  const wasEditing = useRef(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(displayName);
   const [busy, setBusy] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
 
-  // Seed the draft when (re)opening, and drop back to read-only when the stored name changes.
   useEffect(() => {
-    if (open) {
-      setDraft(displayName);
-      setEditing(false);
-    }
-  }, [open, displayName]);
+    if (open && wasEditing.current && !editing) nameButton.current?.focus();
+    wasEditing.current = editing;
+  }, [open, editing]);
+  useEffect(() => {
+    setDiscard(false);
+    setBioState("clean");
+  }, [open, myAccountId]);
+  const [originalName, setOriginalName] = useState(displayName);
+  const nameChanged = editing && draft !== originalName;
+  useEffect(() => {
+    setEditing(false);
+    setSaveFailed(false);
+  }, [open, user?.id, myAccountId]);
 
   const save = async () => {
     if (busy) return;
@@ -73,10 +86,17 @@ export function ProfileDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next && (busy || bioState === "busy")) return;
+        if (!next && (bioState === "dirty" || nameChanged)) setDiscard(true);
+        else onOpenChange(next);
+      }}
+    >
       <DialogContent
         onEscapeKeyDown={(event) => {
-          if (editing) {
+          if (editing && nameEditor.current?.contains(document.activeElement)) {
             event.preventDefault();
             if (!busy) setEditing(false);
           }
@@ -101,7 +121,10 @@ export function ProfileDialog({
 
           {/* Editable display name (nickname). */}
           {editing ? (
-            <div className="flex w-full max-w-[18rem] items-center gap-1.5">
+            <div
+              ref={nameEditor}
+              className="flex w-full max-w-[18rem] items-center gap-1.5"
+            >
               <Input
                 autoFocus
                 data-testid="profile-name-input"
@@ -134,7 +157,9 @@ export function ProfileDialog({
                 aria-busy={busy}
                 onClick={() => void save()}
                 data-testid="profile-name-save"
-                aria-label={t("common.save")}
+                aria-label={[t("common.save"), t("profile.displayName")].join(
+                  " ",
+                )}
               >
                 {busy ? (
                   <Loader2 className="size-4 animate-spin" />
@@ -155,9 +180,11 @@ export function ProfileDialog({
           ) : (
             <button
               type="button"
+              ref={nameButton}
               data-testid="profile-name"
               onClick={() => {
                 setSaveFailed(false);
+                setOriginalName(displayName);
                 setDraft(displayName);
                 setEditing(true);
               }}
@@ -178,6 +205,21 @@ export function ProfileDialog({
             </button>
           )}
 
+          {nameChanged && !busy && (
+            <p className="text-xs text-muted-foreground">
+              {t("profile.pendingName")}
+            </p>
+          )}
+          {busy && (
+            <p role="status" className="text-xs text-muted-foreground">
+              {t("accountProfile.saving")}
+            </p>
+          )}
+          {editing && !busy && originalName !== displayName && (
+            <p role="alert" className="text-sm [overflow-wrap:anywhere]">
+              {t("profile.changedElsewhere", { name: displayName })}
+            </p>
+          )}
           {editing && saveFailed && (
             <p
               id="profile-name-error"
@@ -226,10 +268,16 @@ export function ProfileDialog({
         {open && myAccountId && (
           <AccountProfilePanel
             key={`${user?.id}:${myAccountId}`}
+            onBioState={setBioState}
             accountId={myAccountId}
             own
           />
         )}
+        <DiscardProfileChanges
+          discard={discard}
+          setDiscard={setDiscard}
+          onDiscard={() => onOpenChange(false)}
+        />
       </DialogContent>
     </Dialog>
   );
