@@ -11,6 +11,7 @@ const CAPACITY: usize = 256;
 struct Entry<R> {
     routes: R,
     failures: u32,
+    local_pause: Duration,
     next: Instant,
     touched: Instant,
     reservation: Option<u64>,
@@ -123,6 +124,7 @@ impl<K: Eq + Hash + Clone, R: Eq + Clone> RetrySchedule<K, R> {
             Entry {
                 routes,
                 failures,
+                local_pause: Duration::ZERO,
                 next: now + delay,
                 touched: now,
                 reservation: None,
@@ -160,6 +162,7 @@ impl<K: Eq + Hash + Clone, R: Eq + Clone> RetrySchedule<K, R> {
             Entry {
                 routes,
                 failures,
+                local_pause: Duration::ZERO,
                 next: now
                     + Self::failure_delay(
                         &key,
@@ -196,9 +199,21 @@ impl<K: Eq + Hash + Clone, R: Eq + Clone> RetrySchedule<K, R> {
         }
         // Use the bounded reservation admission so a full table cannot displace
         // live work. This entire transition holds the caller's exclusive borrow.
+        // A busy route can wake every few seconds without observing a
+        // remote outcome. Pace only consecutive local deferrals. A completed
+        // round, replacement route or new schedule starts at the base delay.
+        let pause = self
+            .entries
+            .get(&key)
+            .filter(|entry| entry.routes == routes)
+            .map_or(delay, |entry| {
+                entry.local_pause.saturating_mul(2).max(delay)
+            })
+            .min(self.failure_ceiling.max(delay));
         if self.reserve(key.clone(), routes, now).is_some() {
             let entry = self.entries.get_mut(&key).expect("just reserved");
-            entry.next = now + delay;
+            entry.local_pause = pause;
+            entry.next = now + pause;
             entry.reservation = None;
         }
     }
@@ -321,6 +336,28 @@ mod tests {
         );
         assert!(hints.ready(&"event", &1, now + Duration::from_secs(300)));
         assert_eq!(hints.entries["event"].next, now + Duration::from_secs(300));
+    }
+
+    #[test]
+    fn repeated_local_pressure_backs_off_until_progress_or_route_change() {
+        let mut retries = RetrySchedule::with_failure_ceiling(Duration::from_secs(60));
+        let mut now = Instant::now();
+        let base = Duration::from_secs(3);
+        for seconds in [3, 6, 12, 24, 48, 60, 60] {
+            retries.pause_ready("peer", 1, base, now);
+            assert_eq!(
+                retries.remaining(&"peer", &1, now),
+                Some(Duration::from_secs(seconds))
+            );
+            assert!(!retries.previously_failed(&"peer", &1));
+            now += Duration::from_secs(seconds);
+        }
+        retries.pause_ready("peer", 2, base, now);
+        assert_eq!(retries.remaining(&"peer", &2, now), Some(base));
+        retries.finished("peer", 2, true, now);
+        now += base;
+        retries.pause_ready("peer", 2, base, now);
+        assert_eq!(retries.remaining(&"peer", &2, now), Some(base));
     }
 
     #[test]

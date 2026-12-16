@@ -107,6 +107,7 @@ async function drain(get: Get, lane: Lane) {
       const items: ReactionInfo[] = [];
       const remainder = new Set<string>();
       let bytes = 0;
+      let pendingDelayMs = 8;
       for (let offset = 0; offset < request.targets.length; offset += 64) {
         if (!request.current() || lane.queued) break;
         const targets = request.targets.slice(offset, offset + 64);
@@ -129,7 +130,13 @@ async function drain(get: Get, lane: Lane) {
             reactionPageBytes(page);
             if (page.pending) {
               cursor = page.next;
-              await new Promise<void>((resolve) => setTimeout(resolve, 0));
+              // A pending page advances native preparation, even when the
+              // cursor stays identical. Pace the whole automatic request while
+              // leaving the physical read slot free for the user's inspector.
+              await new Promise<void>((resolve) =>
+                setTimeout(resolve, pendingDelayMs),
+              );
+              pendingDelayMs = Math.min(160, pendingDelayMs * 2);
               continue;
             }
             if (page.next) targets.forEach((target) => remainder.add(target));

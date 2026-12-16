@@ -789,7 +789,7 @@ impl Node {
             self.group_operations
                 .lock()
                 .expect("group operation journal mutex")
-                .put(journal::Entry {
+                .put_local_request(journal::Entry {
                     file_copy: None,
                     reference,
                     body: Some(operation.clone()),

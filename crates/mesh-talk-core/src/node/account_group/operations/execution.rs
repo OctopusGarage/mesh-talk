@@ -122,10 +122,21 @@ impl Node {
                         && self.channel_identity_is_current_in(state, &projection)
                 });
             if eligible {
-                return self
-                    .distribute_channel_confirming(group, members, Some(event))
-                    .await;
+                let deadline = self
+                    .group_operations
+                    .lock()
+                    .expect("group operation journal mutex")
+                    .take_live_fanout(group, event);
+                let turn = self.distribute_channel_confirming(group, members, Some(event));
+                return match deadline {
+                    Some(until) => crate::node::session_pool::live_chat_until(until, turn).await,
+                    None if self.sessions.group_repair_busy() => FanoutProgress::Deferred,
+                    None => turn.await,
+                };
             }
+        }
+        if self.sessions.group_repair_busy() {
+            return FanoutProgress::Deferred;
         }
         // Controls still reach every member, including departure/dissolution
         // effects and coalesced controls in groups larger than message fanout.

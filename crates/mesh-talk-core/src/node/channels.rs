@@ -1635,6 +1635,11 @@ impl Node {
                 .expect("channels mutex")
                 .pending_control_members(channel, &self.user_id());
             if let Some(members) = members {
+                if self.sessions.group_repair_busy() {
+                    replay.pending.insert(*channel.as_bytes());
+                    replay.pending_progress = FanoutProgress::Deferred;
+                    break;
+                }
                 self.observe_distribution_origin(std::panic::Location::caller(), false);
                 let outcome = self
                     .distribute_channel_targets_outcome(channel, &members, None, true, None)
@@ -5008,6 +5013,9 @@ impl Node {
         channel: ConversationId,
         peer: &PeerRecord,
     ) -> Result<RecoveryProgress, RecoveryFailure> {
+        if self.sessions.group_repair_busy() {
+            return Err(RecoveryFailure::LocalPressure);
+        }
         let mut exchange = super::session_pool::SyncExchange::default();
         // A fresh connection consumes the remaining turns of the same peer budget.
         let mut turns = 0..CHANNEL_FANOUT_PEER_TURNS;

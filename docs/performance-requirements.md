@@ -21,6 +21,19 @@ copy credit. Independently check the receiving node's direct content event
 and durable mailbox import. Measure decryption and UI visibility separately
 from relay acceptance. A passing timeout guard alone gives no latency percentile.
 
+Exercise new account-group operations through their journal executor as
+well as the ordinary channel send entry. A retry or reopened journal must
+not regain a spent live admission. Test repeated local contention through
+the ceiling, a route change and progress. Include waits that defer before
+socket allocation when evaluating useful progress.
+
+Automatic reaction summaries pace pending preparation across all batches
+of one demand. Start at 8 ms and double to 160 ms, leave native admission
+free between pages and recheck ownership before continuing. Under immediate
+pending responses allow at most 12 reads in the first second. Inspecting
+one message remains independently actionable. This bounds request rate,
+not the number of turns required to prepare a large history.
+
 Exercise a restored profile with slow peers, busy file transfers, channel
 recovery and mailbox history. Saturate common capacity before sending. Require
 two simultaneous fresh sends, mailbox retrieval and inbound admission without

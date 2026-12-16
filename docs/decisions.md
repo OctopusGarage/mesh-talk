@@ -128,9 +128,12 @@ independent of foreground sends and delivery receipts.
 A recovery peer can replace a closed reused stream only before its first
 probe reply, consuming an existing turn and deadline. Keep this allowance
 with the session owner and later retries with the scheduler.
-A local dial deferral or whole-attempt timeout pauses the affected member for one
-recovery interval. Keep the route's existing failure count and bypass the
-pause on network or endpoint change.
+Consecutive local deferrals and whole-attempt timeouts back off independently
+of remote failures. Preserve the route's failure count and bypass the pause
+on network or endpoint change. Use the [group recovery limits](network-design-reference.md)
+for member repair. Newly admitted local account-group text and stickers can
+claim live priority once for the exact committed effect. Keep this hint out
+of durable state so replay cannot consume the interactive reservation.
 
 ## Keep phone pairing scannable at minimum desktop size
 

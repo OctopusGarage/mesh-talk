@@ -1033,7 +1033,12 @@ on unchanged endpoints, network and privacy generations. Selection skips
 cooling members before allocating the three peer slots. Successful exchange
 clears the hint. Local capacity pressure and child cancellation leave no peer
 failure evidence. The existing failed-group sweep owns retry opportunities.
-Local dial pressure may insert a three-second pause in the same table.
+Local dial pressure and whole-attempt timeouts use a separate delay in the
+same table. Start at three seconds and double after consecutive deferrals
+up to 60 seconds. An observed exchange outcome resets the local streak.
+Retained group pulls and replay can defer before dialing when an ordinary
+caller already waits or the shared pool has no reclaimable capacity.
+A favorable check never replaces socket admission.
 It does not renew an existing deadline, displace unexpired entries or change
 a matching route's failure count. If all entries are protected, omit the hint.
 Selection still rotates through other ready members. The session pool maps
@@ -1260,8 +1265,13 @@ alongside the bounded direct batch. Give the publisher its first poll before
 direct attempts can occupy both reserved send slots. This ordering grants no
 dedicated socket. Keep both futures under the same owner and wait for both
 outcomes without delaying publication of either proof. Apply the same overlap
-to all-member distribution with an exact message to confirm. Retained recovery
-uses ordinary capacity. Preserve control-only and attachment ordering.
+to all-member distribution with an exact message to confirm. For local
+account-group text and stickers the operation journal keeps at most 128
+in-memory hints. A newly accepted local executor request qualifies only its
+own committed primary event. Consume the hint once and stop admitting new
+priority dials 15 seconds after acceptance. The hint cannot authorize a send.
+Replay, duplicate requests and subsequent attempts use ordinary capacity.
+Preserve control-only and attachment ordering.
 
 Channel send acceptance returns the exact locally committed event ID before
 network fanout completes. “Sending” describes local acceptance only. Authenticated

@@ -1008,6 +1008,9 @@
     {
       "id": "core-shared-channel-custody",
       "paths": [
+        "crates/mesh-talk-core/src/node/account_group/operations.rs",
+        "crates/mesh-talk-core/src/node/account_group/operations/execution.rs",
+        "crates/mesh-talk-core/src/node/account_group/operations/journal.rs",
         "crates/mesh-talk-core/src/node/channel_custody.rs",
         "crates/mesh-talk-core/src/node/channel_custody/**",
         "crates/mesh-talk-core/src/node/channels.rs",
@@ -1035,6 +1038,9 @@
             "node::node::tests::channel_custody_inherited_holder_requires_signed_account_authority",
             "node::node::tests::channel_custody_batch_",
             "node::channels::fanout_tests::channel_custody_batch_",
+            "source_message_fanout_rebuilds_latest_exact_effect_after_control_and_reopen",
+            "group_repair_yields_to_ordinary_waiters_and_live_priority_expires",
+            "repeated_local_pressure_backs_off_until_progress_or_route_change",
             "node::node::tests::group_relay_progresses_",
             "node::node::tests::two_nodes_exchange_a_channel_message_over_loopback_tcp",
             "node::node::tests::offline_dm_delivered_via_post_office_over_loopback",
@@ -1064,7 +1070,7 @@
         "guide": "docs/help/topics/channels.md#understand-message-copy-status",
         "invariants": [
           {
-            "name": "An authenticated stalled member cannot gate exact group relay custody in immediate or all-member message fanout. Direct reception and mailbox import retain capacity under ordinary saturation.",
+            "name": "Local account-group priority follows one exact committed message and expires without promoting retries. Retained pulls back off under repeated local pressure. An authenticated stalled member cannot gate exact group relay custody in immediate or all-member message fanout. Direct reception and mailbox import retain capacity under ordinary saturation.",
             "reference": "docs/performance-requirements.md#preserve-interactive-send-and-receive-capacity"
           },
           {

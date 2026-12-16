@@ -25,15 +25,24 @@ pub(super) const SHARED_TCP: usize = MAX_TCP_CONNECTIONS - CHAT_SEND - MAIL_RECE
 // Scope only the initiating future. Spawned maintenance and retained retries
 // do not inherit a user's priority. Route selection remains independent.
 tokio::task_local! {
-    static LIVE_CHAT: ();
+    static LIVE_CHAT: Option<Instant>;
 }
 
 pub(super) async fn live_chat<T>(work: impl std::future::Future<Output = T>) -> T {
-    LIVE_CHAT.scope((), Box::pin(work)).await
+    LIVE_CHAT.scope(None, Box::pin(work)).await
+}
+
+pub(super) async fn live_chat_until<T>(
+    until: Instant,
+    work: impl std::future::Future<Output = T>,
+) -> T {
+    LIVE_CHAT.scope(Some(until), Box::pin(work)).await
 }
 
 pub(super) fn is_live_chat() -> bool {
-    LIVE_CHAT.try_with(|_| ()).is_ok()
+    LIVE_CHAT
+        .try_with(|deadline| deadline.is_none_or(|until| Instant::now() < until))
+        .unwrap_or(false)
 }
 
 const MAX_CONFERENCE_CONTROLS: usize = 16;
@@ -945,6 +954,20 @@ impl SessionPool {
         result
     }
 
+    /// Advisory only for retained group repair. An ordinary caller already
+    /// waiting for capacity gets the next chance. Preserve warm reuse and the
+    /// normal idle retirement path even when all shared leases are occupied.
+    pub(in crate::node) fn group_repair_busy(&self) -> bool {
+        if self.ordinary_turn.try_lock().is_err() {
+            return true;
+        }
+        if self.common.available_permits() > 0 || !self.idle.lock().unwrap().is_empty() {
+            return false;
+        }
+        let inbound = self.inbound_idle.state.lock().unwrap();
+        inbound.entries.is_empty() && inbound.retiring.is_none()
+    }
+
     pub(in crate::node) async fn outbound(
         &self,
     ) -> Result<Vec<OwnedSemaphorePermit>, TransportError> {
@@ -1724,6 +1747,32 @@ mod tests {
         for _ in 0..4 {
             restored.push(pool.watch_outbound().await.unwrap());
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn group_repair_yields_to_ordinary_waiters_and_live_priority_expires() {
+        let pool = SessionPool::default();
+        let mut held = Vec::new();
+        for _ in 0..SHARED_TCP {
+            held.push(pool.outbound().await.unwrap());
+        }
+        assert!(pool.group_repair_busy());
+        let mut pending = Box::pin(pool.outbound());
+        assert!(futures_util::poll!(&mut pending).is_pending());
+        held.pop();
+        assert!(pool.group_repair_busy());
+        drop(pending.await.unwrap());
+        assert!(!pool.group_repair_busy());
+        live_chat_until(Instant::now() + Duration::from_secs(15), async {
+            assert!(is_live_chat());
+            assert!(!tokio::spawn(async { is_live_chat() }).await.unwrap());
+        })
+        .await;
+        live_chat_until(Instant::now(), async {
+            assert!(!is_live_chat());
+        })
+        .await;
+        assert!(!is_live_chat());
     }
 
     #[tokio::test(start_paused = true)]
