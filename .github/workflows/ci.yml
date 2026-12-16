@@ -591,12 +591,22 @@ jobs:
       - name: Verify scanner wrapper for scoped scanner changes
         if: steps.scope.outputs.full == 'false' && steps.scope.outputs.profile == 'gitleaks'
         run: node --test scripts/diagnostics/ci-gitleaks.test.mjs
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        if: steps.scope.outputs.full == 'false' && steps.scope.outputs.profile == 'version-only'
+        with:
+          node-version: '22'
+          package-manager-cache: false
       - name: Verify generated development version and release contracts
         if: steps.scope.outputs.full == 'false' && steps.scope.outputs.profile == 'version-only'
         run: |
           node scripts/release/version.mjs check
           cargo metadata --locked --no-deps --format-version 1 > /dev/null
-          node --test scripts/diagnostics/version-contract.test.mjs scripts/diagnostics/version-automation.test.mjs scripts/diagnostics/release-updater.test.mjs
+          node --experimental-test-coverage --test-coverage-include='scripts/release/*.mjs' \
+            --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=lcov --test-reporter-destination=version.lcov \
+            --test scripts/diagnostics/version-contract.test.mjs scripts/diagnostics/version-automation.test.mjs
+          grep -Fxq 'SF:scripts/release/version.mjs' version.lcov
+          grep -Eq '^DA:[0-9]+,[1-9]' version.lcov
       - name: Require selected dependency acceptance
         if: steps.scope.outputs.full == 'false'
         env:
@@ -608,8 +618,18 @@ jobs:
           else
             test "$DEPENDENCIES" = success
           fi
+      - name: Publish development version coverage
+        if: steps.scope.outputs.full == 'false' && steps.scope.outputs.profile == 'version-only'
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          version: v11.3.2
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: version.lcov
+          disable_search: true
+          name: version-contracts-${{ github.run_attempt }}
+          fail_ci_if_error: true
       - name: Report scoped non-product changes through Codecov
-        if: steps.scope.outputs.full == 'false' && (steps.scope.outputs.profile == 'docs' || steps.scope.outputs.profile == 'gitleaks' || steps.scope.outputs.profile == 'version-only')
+        if: steps.scope.outputs.full == 'false' && (steps.scope.outputs.profile == 'docs' || steps.scope.outputs.profile == 'gitleaks')
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           version: v11.3.2

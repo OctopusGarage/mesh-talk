@@ -112,15 +112,29 @@ test("documentation scope retains every required matrix identity and guards expe
 test("version-only gates verify release projections and update consumers before accepting scoped checks", () => {
   const linux = workflowJob(read("ci.yml"), "checks-linux");
   const version = step(linux, "Verify generated development version and release contracts");
-  const report = step(linux, "Report scoped non-product changes through Codecov");
+  const report = step(linux, "Publish development version coverage");
+  assert.doesNotMatch(step(linux, "Report scoped non-product changes through Codecov"), /version-only/u);
+  assert.ok(version.includes("--experimental-test-coverage"));
+  assert.ok(version.includes("--test-reporter=lcov --test-reporter-destination=version.lcov"));
+  assert.ok(version.includes("SF:scripts/release/version.mjs"));
+  assert.ok(report.includes("files: version.lcov"));
+  assert.ok(report.includes("disable_search: true"));
+  assert.doesNotMatch(report, /empty-upload|force:|dry_run:/u);
   const source = workflowJob(read("check-health.yml"), "source");
   const updates = step(source, "Test update display and restart for a development version change");
-  for (const block of [version, report, updates, step(source, "Source and supply-chain policy")]) {
+  const install = step(source, "Install documentation validator dependencies");
+  const signer = step(source, "Verify updater signatures with the installed Tauri CLI");
+  assert.match(install, /npm ci --prefix frontend/u);
+  assert.ok(install.includes("if: steps.scope.outputs.full == 'false'\n"));
+  assert.ok(source.indexOf(install) < source.indexOf(signer));
+  assert.ok(signer.includes("node --test scripts/diagnostics/release-updater.test.mjs"));
+  assert.doesNotMatch(linux, /release-updater/u);
+  for (const block of [version, report, signer, updates, step(source, "Source and supply-chain policy")]) {
     assert.ok(block.includes("steps.scope.outputs.profile == 'version-only'"));
     assert.doesNotMatch(block, /continue-on-error/u);
   }
   assert.ok(linux.indexOf(version) < linux.indexOf(report));
-  for (const name of ["version.mjs check", "cargo metadata --locked", "version-contract", "version-automation", "release-updater"]) {
+  for (const name of ["version.mjs check", "cargo metadata --locked", "version-contract", "version-automation"]) {
     assert.ok(version.includes(name));
   }
   for (const name of ["UpdatePanel.test.ts", "updates.test.ts", "updateRestart.test.ts"]) assert.ok(updates.includes(name));
@@ -186,7 +200,7 @@ test("Codecov action and downloaded CLI versions are pinned independently", () =
       uploads++;
     }
   }
-  assert.equal(uploads, 9);
+  assert.equal(uploads, 10);
 });
 
 test("browser and native dependency installation use the same Linux-only preparation", async () => {
