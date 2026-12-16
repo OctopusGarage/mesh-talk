@@ -160,6 +160,7 @@
       "name": "Narrow screen and accessibility",
       "subject_file": "site/pwa/chat.css",
       "context_files": [
+        "site/pwa/routes.js",
         "site/pwa/index.html",
         "site/pwa/app.js",
         "site/pwa/chat-tools.js",
@@ -599,6 +600,118 @@
         "repair",
         "repaired",
         "recovery-entry"
+      ]
+    },
+    {
+      "id": "MT-PWA-028",
+      "name": "Filter the inbox without losing context",
+      "subject_file": "site/pwa/chat-tools.js",
+      "context_files": [
+        "site/pwa/app.js",
+        "site/pwa/index.html",
+        "site/pwa/shell.css"
+      ],
+      "min_score": 0.85,
+      "scenario": "Filter the inbox without losing context. Review supplied source only. Separate runtime and hardware checks.",
+      "rubric": [
+        "The local All, Unread and Drafts scopes include the recent row and work without history fetches.",
+        "Search temporarily spans all scopes and clearing restores the previous scope. Contacts searches names independently.",
+        "Selection has a programmatic state. Empty filtered results explain what happened."
+      ],
+      "captures": [
+        "draft",
+        "empty-filter",
+        "contacts-tab"
+      ]
+    },
+    {
+      "id": "MT-PWA-029",
+      "name": "Compact chat navigation and sheets",
+      "subject_file": "site/pwa/index.html",
+      "context_files": [
+        "site/pwa/chat-tools.js",
+        "site/pwa/chat.css",
+        "site/pwa/shell.css",
+        "site/pwa/routes.js",
+        "site/pwa/app.js"
+      ],
+      "min_score": 0.85,
+      "scenario": "Compact chat navigation and sheets. Review supplied source only. Separate runtime and hardware checks.",
+      "rubric": [
+        "The header provides a back path, find, refresh and connection details. Narrow styles keep actionable targets.",
+        "The contact identity and route state remain distinct. The settings page provides a path to paired devices and updates."
+      ],
+      "captures": [
+        "chat",
+        "chat-zh",
+        "routes",
+        "settings-large"
+      ]
+    },
+    {
+      "id": "MT-PWA-030",
+      "name": "Office alerts and access controls",
+      "subject_file": "site/pwa/alerts.js",
+      "context_files": [
+        "site/pwa/office.js",
+        "services/public-post-office/mobile.mjs",
+        "site/pwa/index.html",
+        "site/pwa/sw.js",
+        "site/pwa/app.js"
+      ],
+      "min_score": 0.85,
+      "scenario": "Office alerts and access controls. Review supplied source only. Separate runtime and hardware checks.",
+      "rubric": [
+        "Alert consent is explicit, notifications omit message content, and the user can mute alerts.",
+        "Office passkeys are described separately from the local app lock. Failure does not report a successful subscription."
+      ],
+      "captures": [
+        "office-picker"
+      ]
+    },
+    {
+      "id": "MT-PWA-031",
+      "name": "App lock and settings",
+      "subject_file": "site/pwa/privacy.js",
+      "context_files": [
+        "site/pwa/sw.js",
+        "site/pwa/outbox.js",
+        "site/pwa/offline.js",
+        "site/pwa/index.html",
+        "site/pwa/app.js",
+        "site/pwa/shell.css"
+      ],
+      "min_score": 0.85,
+      "scenario": "App lock and settings. Review supplied source only. Separate runtime and hardware checks.",
+      "rubric": [
+        "Check lock, unlock, cancellation and removal in the supplied source. Changing lock access requires explicit action.",
+        "Settings expose language, larger text, paired devices and build information without requiring a message send."
+      ],
+      "captures": [
+        "settings-tab",
+        "settings-tab-zh"
+      ]
+    },
+    {
+      "id": "MT-PWA-032",
+      "name": "Gesture safety",
+      "subject_file": "site/pwa/chat-tools.js",
+      "context_files": [
+        "site/pwa/index.html",
+        "site/pwa/outbox.js",
+        "site/pwa/app.js",
+        "site/pwa/chat.css",
+        "site/pwa/shell.css"
+      ],
+      "min_score": 0.85,
+      "scenario": "Gesture safety. Review supplied source only. Separate runtime and hardware checks.",
+      "rubric": [
+        "A cancelled or vertical gesture cannot commit a quote. A left swipe has an accessible button alternative.",
+        "Opening a quote never queues a send. Leaving the chat resets a pending gesture."
+      ],
+      "captures": [
+        "quote",
+        "actions"
       ]
     }
   ]

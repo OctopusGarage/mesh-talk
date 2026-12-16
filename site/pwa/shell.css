@@ -635,11 +635,6 @@ main[data-view="choose"] #title {
   margin: 0;
   max-width: 38%;
 }
-#choose:not(.directory) #recent {
-  background: none;
-  padding: 12px 2px;
-  margin: 0;
-}
 #choose :is(#recent, #contacts button):active {
   background: var(--soft);
 }
@@ -798,4 +793,372 @@ main:has(#preferences:not([hidden])) header {
 #choose.directory
   #directory-heading:not(:has(+ #contacts button:not([hidden]))) {
   display: none;
+}
+
+/* Shared surfaces for the inbox, conversation and sheets. */
+@media (prefers-contrast: no-preference) {
+  :root {
+    color: #191932;
+    --accent: #483bbb;
+    --soft: #e9e8ff;
+    --bg: #f4f4fc;
+    --paper: #fff;
+    --muted: #575b75;
+    --line: #dedfec;
+    background: var(--bg);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color: #f4f3ff;
+      --accent: #c3bfff;
+      --soft: #33315c;
+      --bg: #131326;
+      --paper: #202039;
+      --muted: #c1c3dc;
+      --line: #424260;
+    }
+    #history #reply-list li:not(.own) button {
+      background: var(--paper);
+    }
+  }
+}
+main[data-view="choose"],
+main[data-view="link"] {
+  background:
+    radial-gradient(ellipse at 5% 0%, var(--soft), transparent 52%), var(--bg);
+}
+main[data-view="choose"] header,
+main[data-view="link"] header,
+main[data-view="choose"] #preferences {
+  background: transparent;
+  border: 0;
+}
+main[data-view="choose"] header {
+  padding-top: 16px;
+  padding-bottom: 12px;
+}
+main[data-view="choose"] #title {
+  font-size: clamp(1.75rem, 8.75vw, 2.25rem);
+  letter-spacing: -0.055em;
+}
+main[data-view="choose"] header .icon,
+main[data-view="link"] #settings {
+  background: var(--paper);
+  box-shadow: 0 3px 10px #24205609;
+}
+#choose {
+  padding-inline: 14px;
+}
+#choose .search-box {
+  background: var(--bg);
+  padding: 0;
+  border-radius: 18px;
+  margin: 4px 0 12px;
+  box-shadow: 0 3px 16px #23205408;
+}
+#choose .search-box svg {
+  top: 13px;
+}
+#choose #chat-search {
+  background: var(--paper);
+  border-radius: 18px;
+  min-height: 48px;
+}
+#choose #clear-search {
+  padding-right: 12px;
+}
+#scopes {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+#scopes button {
+  min-width: 44px;
+  color: var(--muted);
+  padding: 6px 16px;
+  font-weight: 600;
+  font-size: 0.875rem;
+  border-radius: 24px;
+}
+#scopes [aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--paper);
+}
+#choose.directory #scopes,
+#choose:not(.directory) #recent-heading {
+  display: none;
+}
+#scope-empty:not([hidden]),
+#no-results:not([hidden]) {
+  text-align: center;
+  margin: 12vh auto 0;
+  color: var(--muted);
+  font-weight: 600;
+}
+#scope-empty:before,
+#no-results:before {
+  display: grid;
+  place-items: center;
+  content: "✓";
+  color: var(--accent);
+  background: var(--soft);
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  margin: 0 auto 14px;
+  font-size: 26px;
+}
+#no-results:before {
+  content: "?";
+}
+#choose #recent,
+#choose.directory #recent {
+  padding: 14px 12px;
+  background: var(--paper);
+  border-radius: 22px;
+  margin: 0 0 10px;
+}
+#choose #contacts {
+  border-radius: 22px;
+  border: 0;
+}
+#choose #contacts button {
+  padding-inline: 12px;
+}
+#choose #contacts button + button {
+  border: 0;
+  position: relative;
+}
+#choose #contacts button + button:before {
+  content: "";
+  position: absolute;
+  inset: 0 14px auto 76px;
+  height: 1px;
+  background: var(--line);
+}
+#choose .avatar,
+#empty .avatar,
+main header #avatar {
+  border-radius: 38%;
+  background-image:
+    linear-gradient(150deg, #ffffff60, transparent 65%),
+    linear-gradient(0deg, #605aff17, transparent);
+}
+#choose:not(.directory) :is(#contacts button, #recent) .avatar {
+  width: 49px;
+  height: 49px;
+}
+#choose.directory #contacts button {
+  padding-block: 11px;
+}
+#choose #contact-hint,
+#choose #directory-heading,
+#choose #recent-heading {
+  margin: 18px 10px 8px;
+}
+#choose #contacts strong,
+#recent strong {
+  line-height: 1.4;
+}
+#choose .unread-count {
+  max-width: 35%;
+  margin-left: auto;
+}
+#choose time {
+  font-size: 0.715rem;
+}
+#choose #contacts .draft small,
+#choose #recent.draft #preview {
+  color: var(--accent);
+  font-weight: 650;
+}
+#dock #new-chat {
+  box-shadow: 0 6px 18px #4430c24a;
+}
+#dock #destinations:before {
+  background: var(--accent);
+}
+#dock #destinations [aria-current] {
+  color: var(--paper);
+}
+#dock #destinations [aria-current] svg {
+  fill: none;
+}
+#preferences h2 {
+  margin: 14px 6px 8px;
+}
+#preferences .pref-group {
+  border: 0;
+  box-shadow: 0 4px 20px #26215006;
+  overflow: hidden;
+  border-radius: 23px;
+}
+#preferences [data-detail="device-settings"] {
+  background: linear-gradient(125deg, #29216f, #5646cc);
+  color: white;
+  min-height: 110px;
+  padding: 18px;
+  gap: 14px;
+}
+#preferences [data-detail="device-settings"] small {
+  color: #eeedff;
+}
+#preferences [data-detail="device-settings"]::after {
+  border-color: white;
+}
+#preferences .pref-group [data-detail="device-settings"] svg {
+  background: #ffffff24;
+  color: white;
+  width: 32px;
+  height: 32px;
+}
+#preferences #computer-name {
+  font-size: 1.22rem;
+  line-height: 1.25;
+  margin-bottom: 4px;
+}
+#preferences .pref-group button:not([data-detail="device-settings"]) {
+  padding-block: 14px;
+}
+#preferences #text-switch[aria-checked="true"]::after {
+  background:
+    radial-gradient(circle at 32px 50%, white 11px, transparent 12px), #5144cd;
+}
+#chat,
+#history {
+  background-color: var(--bg);
+}
+#history {
+  background:
+    radial-gradient(ellipse at 100% 0%, var(--soft), transparent 80%),
+    radial-gradient(
+      ellipse at 0 90%,
+      color-mix(in srgb, var(--soft) 70%, var(--paper)),
+      transparent 65%
+    ),
+    var(--bg);
+}
+#history #empty {
+  background: var(--paper);
+  border-radius: 30px;
+  padding: 24px 18px;
+  box-shadow: 0 10px 32px #2722530c;
+}
+#history #empty-avatar {
+  width: 68px;
+  height: 68px;
+  font-size: 1.8rem;
+}
+#history #greet {
+  background: var(--accent);
+  color: var(--paper);
+  padding-inline: 26px;
+}
+#history #reply-list li.day {
+  background: color-mix(in srgb, var(--paper) 75%, transparent);
+}
+#history #reply-list li button {
+  box-shadow:
+    0 2px 6px #18164e09,
+    0 1px 1px #3026630a;
+}
+#history #reply-list li.own button:active {
+  background: #373196;
+}
+#chat #compose {
+  box-shadow: 0 5px 20px #2e226312;
+  border-color: transparent;
+}
+#chat #compose:focus-within {
+  border-color: var(--accent);
+}
+#chat #send {
+  box-shadow: none;
+}
+#chat #quote {
+  background: var(--paper);
+  border-radius: 18px;
+  margin-inline: 12px;
+  padding: 10px;
+}
+#link:not(.confirming) #pair-intro {
+  background: none;
+  padding: 0;
+}
+#link .art {
+  width: 100%;
+  max-height: 22vh;
+}
+#link:not(.confirming) #scan-guide ol {
+  background: var(--paper);
+  padding: 18px;
+  border-radius: 24px;
+}
+#link #scan {
+  border-radius: 28px;
+  min-height: 54px;
+  box-shadow: 0 7px 20px #483bbb26;
+}
+#link .connection-guide {
+  background: var(--paper);
+  border-radius: 22px;
+  padding: 16px;
+}
+#details {
+  background: var(--bg);
+}
+#details .bar {
+  background: var(--bg);
+  border: 0;
+}
+#details #nodes li {
+  background: var(--paper);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 10px;
+  padding: 14px 16px;
+}
+#details #nodes li.current {
+  border: 1px solid var(--accent);
+}
+#details #nodes li > span {
+  grid-column: 1;
+}
+#details #nodes li > div {
+  grid-column: 1;
+}
+#details #nodes li > button {
+  grid-area: 1/2/3/3;
+  background: var(--soft);
+}
+#details > details,
+#details > #app-updates,
+#details > #reading {
+  background: var(--paper);
+  border-radius: 18px;
+  padding: 6px 14px;
+  border: 0;
+  margin-block: 10px;
+}
+#details #office-settings {
+  border: 0;
+}
+#message-actions #selection {
+  background: var(--bg);
+  border-radius: 18px;
+}
+#message-actions button {
+  border-radius: 24px;
+}
+@media (max-width: 360px) {
+  #choose {
+    padding-inline: 10px;
+  }
+  #scopes button {
+    padding-inline: 11px;
+  }
+  #choose #contacts button,
+  #choose #recent {
+    gap: 8px;
+  }
 }

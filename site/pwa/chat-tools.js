@@ -89,10 +89,31 @@ export function chatTools($, t, field, rememberSheet, onSearchClosed) {
     if (target === key) renderQuote();
   }
   let key, selected;
+  const scopes = $("scopes");
+  const buttons = [...scopes.children];
+  let scope = "all";
+  for (const button of buttons)
+    button.onclick = () => {
+      scope = button.dataset.scope;
+      $("choose").scrollTop = 0;
+      filter();
+    };
   function filter() {
     const term = search.value.trim().toLocaleLowerCase();
     const contacts = [...$("contacts").children];
     const directory = $("choose").classList.contains("directory");
+    scopes.hidden = directory || !!term;
+    const active = scopes.hidden ? "all" : scope;
+    for (const button of buttons)
+      button.setAttribute(
+        "aria-pressed",
+        String(button.dataset.scope === active),
+      );
+    const included = (row) =>
+      active === "all" ||
+      (active === "draft"
+        ? row.classList.contains("draft")
+        : !!row.querySelector(".unread-count"));
     const matches = (row) =>
       !term ||
       [...row.querySelectorAll(directory ? "strong" : "strong, small")].some(
@@ -101,16 +122,26 @@ export function chatTools($, t, field, rememberSheet, onSearchClosed) {
     // A fresh pairing offers the whole directory until the first chat opens.
     for (const row of contacts)
       row.hidden =
+        !included(row) ||
         !matches(row) ||
         (!directory && key && !term && !row.classList.contains("has-preview"));
-    $("recent").hidden = !key || !matches($("recent"));
+    $("recent").hidden =
+      !key || !included($("recent")) || !matches($("recent"));
     const missing = contacts.every((row) => row.hidden);
     const ready = $("contact-hint").dataset.state === "ready";
+    const empty = $("scope-empty");
+    empty.hidden =
+      active === "all" || !ready || !missing || !$("recent").hidden;
+    if (!empty.hidden)
+      empty.textContent =
+        active === "draft"
+          ? t("No drafts", "没有草稿")
+          : t("You’re all caught up", "暂无未读消息");
     $("contact-hint").hidden =
       ready &&
       ((!!term && missing) ||
         ($("contact-hint").classList.contains("directory-label") &&
-          (directory || !!key || !!term)));
+          (directory || active !== "all" || !!key || !!term)));
     $("clear-search").hidden = !term;
     $("no-results").hidden =
       !ready ||
@@ -282,9 +313,11 @@ export function chatTools($, t, field, rememberSheet, onSearchClosed) {
     enter(nextKey) {
       resetSwipe();
       if (!lookup.hidden) toggle(false);
+      if (key !== nextKey) scope = "all";
       key = nextKey;
       search.value = "";
       $("clear-search").hidden = $("no-results").hidden = true;
+      $("scope-empty").hidden = true;
       $("contact-hint").hidden = false;
       renderQuote();
     },

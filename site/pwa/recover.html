@@ -14,17 +14,17 @@
         font:
           100%/1.5 system-ui,
           sans-serif;
-        --accent: #076857;
-        --muted: #526663;
-        background: #f6f9f8;
-        color: #172b28;
+        --accent: #483bbb;
+        --muted: #575b75;
+        background: #f4f4fc;
+        color: #191932;
       }
       @media (prefers-color-scheme: dark) {
         :root {
-          --accent: #81ead2;
-          --muted: #bed1cb;
-          background: #142a28;
-          color: #f6f9f8;
+          --accent: #c3bfff;
+          --muted: #c1c3dc;
+          background: #131326;
+          color: #f4f4fc;
         }
       }
       main {
@@ -60,10 +60,10 @@
         padding: 0.8rem;
         min-height: 48px;
         box-sizing: border-box;
-        border-radius: 1rem;
+        border-radius: 2rem;
       }
       button {
-        background: #076857;
+        background: #483bbb;
         color: white;
         width: 100%;
         margin-top: 1.6rem;
@@ -85,7 +85,7 @@
       }
       button:focus-visible,
       a:focus-visible {
-        outline: 3px solid currentColor;
+        outline: 3px solid var(--accent);
         outline-offset: 3px;
       }
       button:active {
