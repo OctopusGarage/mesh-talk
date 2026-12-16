@@ -10,7 +10,10 @@ import { accessSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { prepareCallMedia } from "./helpers/call-media-harness";
+import {
+  expectLinkedResources,
+  prepareCallMedia,
+} from "./helpers/call-media-harness";
 
 // Explicit opt-in: requires two prepared test SDK binaries, SSH access to
 // windows10, and a direct LAN or Tailscale route. Never runs in the normal UI suite.
@@ -160,6 +163,7 @@ async function linkedVisits(
   viewerIp: string,
   hostIp: string,
 ) {
+  await expectLinkedResources(viewer, host, "idle");
   const input = () => host.evaluate(() => window.__callMediaHarness.inputLog());
   const phase = (page: Page) =>
     page.evaluate(() => window.__callMediaHarness.phase());
@@ -214,12 +218,14 @@ async function linkedVisits(
     const before = await input();
     await video.click();
     await viewer.keyboard.press(["k", "j", "x"][visit]);
+    let controlling;
     if (visit === 2) {
       await host.evaluate(() => window.__callMediaHarness.revoke());
       await expect.poll(() => phase(viewer), { timeout: 20000 }).toBe("ended");
       expect(await input()).toEqual(before);
     } else {
       await expect.poll(input).toContain(visit === 0 ? "k" : "j");
+      controlling = await expectLinkedResources(viewer, host, "controlling");
       if (visit === 0) {
         const r = await video.boundingBox();
         await viewer.mouse.move(r!.x + r!.width / 2, r!.y + r!.height / 2);
@@ -256,7 +262,12 @@ async function linkedVisits(
         await expect.poll(() => phase(host), { timeout: 20000 }).toBe("ready");
       }
     }
-    evidence.push({ visit, received, sent });
+    const released = await expectLinkedResources(
+      viewer,
+      host,
+      visit === 2 ? "idle" : "prepared",
+    );
+    evidence.push({ visit, received, sent, controlling, released });
   }
   expect((await input()).filter((e) => e === "begin")).toHaveLength(2);
   await expect

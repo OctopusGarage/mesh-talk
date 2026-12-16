@@ -4,7 +4,10 @@ import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { openCallSignalingHost } from "./helpers/call-signaling-host";
-import { prepareCallMedia } from "./helpers/call-media-harness";
+import {
+  expectLinkedResources,
+  prepareCallMedia,
+} from "./helpers/call-media-harness";
 
 test.skip(
   process.env.MESH_TALK_TURN_MEDIA !== "1",
@@ -511,6 +514,7 @@ for (const path of paths) {
           endReason: "relayQuota",
         });
         expect(negotiated.size).toBe(0);
+        await expectLinkedResources(pages[0], pages[1], "prepared");
         expect(
           await source.evaluate(() => window.__callMediaHarness.inputLog()),
         ).toEqual([]);
@@ -560,9 +564,11 @@ for (const path of paths) {
             source.evaluate(() => window.__callMediaHarness.cleaned()),
           )
           .toBe(true);
+        await expectLinkedResources(pages[0], pages[1], "idle");
         return;
       }
       if (linked) {
+        await expectLinkedResources(pages[0], pages[1], "idle");
         for (const index of [1, 0]) {
           expect(
             await pages[index].evaluate(
@@ -676,6 +682,7 @@ for (const path of paths) {
                 { timeout: 30000 },
               )
               .toBe("ready");
+            await expectLinkedResources(pages[0], pages[1], "prepared");
             expect(
               await pages[0].evaluate(
                 (peer) => window.__callMediaHarness.linked(peer, false, true),
@@ -738,6 +745,7 @@ for (const path of paths) {
             .toEqual(
               expect.arrayContaining(["begin", "down", "up", "wheel", "k"]),
             );
+          await expectLinkedResources(pages[0], pages[1], "controlling");
           // Pause just the player on the direct route. The receiver track
           // and data channel remain live. On TURN, interrupt the relay.
           {
@@ -803,6 +811,7 @@ for (const path of paths) {
                   window.__callMediaHarness.phase(),
                 ),
               ).toBe("idle");
+              await expectLinkedResources(pages[0], pages[1], "idle");
               return;
             }
             await reconnectForControl();
@@ -911,6 +920,7 @@ for (const path of paths) {
             pages[1].evaluate(() => window.__callMediaHarness.cleaned()),
           )
           .toBe(true);
+        await expectLinkedResources(pages[0], pages[1], "idle");
         return;
       }
       await pages[0].evaluate(

@@ -2,6 +2,16 @@ import { expect, type Page } from "@playwright/test";
 
 export type Harness = {
   inputLog: () => string[];
+  linkedResources: () => {
+    sources: number;
+    enabledSources: number;
+    observers: number;
+    visits: number;
+    connections: number;
+    channels: number;
+    players: number;
+    input: boolean;
+  };
   linkedStatus: () => {
     phase?: string;
     videoFailure?: string;
@@ -45,6 +55,54 @@ declare global {
   }
 }
 
+// Inspect both ends before opening the next visit. Reusing an old visit
+// or hiding a still-live track by detaching its player must fail the test.
+export async function expectLinkedResources(
+  viewer: Page,
+  host: Page,
+  state: "idle" | "prepared" | "controlling",
+) {
+  const idle = {
+    sources: 0,
+    enabledSources: 0,
+    observers: 0,
+    visits: 0,
+    connections: 0,
+    channels: 0,
+    players: 0,
+    input: false,
+  };
+  const prepared = { ...idle, sources: 1, observers: 1 };
+  const active = { visits: 1, connections: 1, channels: 1 };
+  const sample = (page: Page) =>
+    page.evaluate(() => window.__callMediaHarness.linkedResources());
+  const read = async () => {
+    const [controller, source] = await Promise.all([
+      sample(viewer),
+      sample(host),
+    ]);
+    return { controller, source };
+  };
+  let last: Awaited<ReturnType<typeof read>> | undefined;
+  await expect
+    .poll(
+      async () => {
+        last = await read();
+        return last;
+      },
+      { message: "Linked resources while " + state },
+    )
+    .toEqual(
+      state === "controlling"
+        ? {
+            controller: { ...idle, ...active, players: 1 },
+            source: { ...prepared, ...active, input: true },
+          }
+        : { controller: idle, source: state === "prepared" ? prepared : idle },
+    );
+  return last;
+}
+
 export async function prepareCallMedia(
   page: Page,
   url: string,
@@ -72,6 +130,10 @@ export async function prepareCallMedia(
       import { useAuth } from '/src/store/auth.ts';
       import { useSettings } from '/src/store/settings.ts';
       const connections = [], tracks = [];
+      // Retain the original handles for assertions even after the player is
+      // removed or getSenders() can no longer expose a detached track.
+      const visits = [], channels = [], observers = new Set();
+      const live = track => track.readyState === 'live';
       if (${JSON.stringify(cameraUnavailable)}) {
         const capture = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
         navigator.mediaDevices.getUserMedia = constraints => constraints.video
@@ -84,12 +146,19 @@ export async function prepareCallMedia(
         constructor(options) {
           super(options);
           connections.push(this);
+          this.addEventListener("track", ({track}) => visits.push(track));
+          this.addEventListener("datachannel", ({channel}) => channels.push(channel));
           this.addEventListener("iceconnectionstatechange", () => {
             if (this.iceConnectionState === "failed") iceFailed = true;
           });
           this.addEventListener("connectionstatechange", () => {
             if (this.connectionState === "failed") iceFailed = true;
           });
+        }
+        createDataChannel(...args) {
+          const channel = super.createDataChannel(...args);
+          channels.push(channel);
+          return channel;
         }
         get localDescription() {
           const description = super.localDescription;
@@ -111,8 +180,11 @@ export async function prepareCallMedia(
       const callRows = new Map();
       let captureGeneration = 0;
       window.__TAURI_INTERNALS__ = { transformCallback: () => 1, unregisterCallback: () => {}, invoke: async (command, args) => {
-        if(command==='watch_linked_display' && args.invalidated) return ++captureGeneration;
-        if(command==='unwatch_linked_display' && args.generation===captureGeneration) return;
+        if(command==='watch_linked_display' && args.invalidated) {
+          observers.add(++captureGeneration);
+          return captureGeneration;
+        }
+        if(command==='unwatch_linked_display' && observers.delete(args.generation)) return;
         if(command==='verify_linked_controller' && args.peer===linkedPeer) return;
         if(command==='authorize_linked_input' && args.host && args.peer===linkedPeer && captureGeneration && args.generation===captureGeneration) return 'test-host';
         if(command==='linked_input' && args.packet.token==='test-host' && args.packet.peer===linkedPeer){
@@ -174,6 +246,16 @@ export async function prepareCallMedia(
         }),
         connectionWaiters: () => connectionWaiters,
         inputLog:()=>inputLog,
+        linkedResources:()=>({
+          sources: tracks.filter(live).length,
+          enabledSources: tracks.filter(t => live(t) && t.enabled).length,
+          observers: observers.size,
+          visits: visits.filter(live).length,
+          connections: connections.filter(pc => pc.connectionState !== 'closed').length,
+          channels: channels.filter(channel => channel.readyState !== 'closed').length,
+          players: document.querySelectorAll('video').length,
+          input: !!inputSession,
+        }),
         linkedStatus:()=>({phase:viewPhase,endReason,videoFailure,captureGeneration,iceFailed}),
         endVisitTrack: () => {
           const source = tracks[0];
@@ -200,7 +282,11 @@ export async function prepareCallMedia(
               const settings = track.getSettings();
               const clone = track.clone.bind(track);
               track.getSettings = () => ({...settings,displaySurface:'monitor'});
-              track.clone=()=>Object.assign(clone(),{getSettings:track.getSettings});
+              track.clone=()=>{
+                const visit = Object.assign(clone(),{getSettings:track.getSettings});
+                visits.push(visit);
+                return visit;
+              };
               return stream;
             };
             return prepared.prepareView(owner, peer,true);

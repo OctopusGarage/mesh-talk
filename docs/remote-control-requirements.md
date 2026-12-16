@@ -379,6 +379,24 @@ Verify a selected relay pair, decoded frames and cleanup after revocation.
 This checks isolation of ordinary messaging from a media allocation limit.
 It does not measure public relay throughput or disk quotas for offline mail.
 
+For RC-09, check both endpoints before granting access, during control,
+between visits and after revocation. The physical fixture records the
+observed counts in each visit's `controlling` and `released` samples.
+The third visit is view-only and has no controlling sample. The loopback
+fixture also checks cleanup after quota rejection, capture loss and
+interrupted input. Inspect the original track and channel handles even if
+the player has been removed.
+
+| Checkpoint | Controller | Host |
+| --- | --- | --- |
+| Before preparation and after revocation | No live resources | No live resources |
+| Between visits | No live resources | One disabled source and one display observer |
+| Active control | One receiving track, player, connection and data channel | One disabled source, observer, sending clone, connection, data channel and input session |
+
+A closed connection alone does not demonstrate track cleanup. These
+counts cover browser objects and simulated native registrations. Measure
+native hooks, memory and power separately on isolated desktops.
+
 In the direct case, loop one two-tone source frame. Check both halves of the
 received picture, advancing decode counts and active input over at least
 four seconds before dragging. This exercises repeated fresh frames with
