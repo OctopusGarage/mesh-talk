@@ -370,6 +370,7 @@
         "site/pwa/connection.js",
         "site/pwa/recipient.js",
         "site/pwa/office.js",
+        "site/pwa/message.js",
         "site/pwa/receipt.js"
       ],
       "min_score": 0.85,

@@ -1165,10 +1165,13 @@ function flushDraft() {
   clearTimeout(draftTimer);
   const owner = editor;
   if (!owner?.dirty) return writes;
-  const { text, quote } = owner;
+  const { text, quote, generation } = owner;
   owner.dirty = false;
   writes = writes
     .then(async () => {
+      // A lifecycle flush can queue behind the transaction that sends this edit.
+      // Drop that snapshot only after the transaction has committed.
+      if (generation !== owner.generation) return;
       if (owner.saved === text && owner.savedQuote === quote) {
         if (owner === editor) draftWarning.textContent = "";
         return;
@@ -1207,7 +1210,7 @@ async function restoreEditor(peer) {
     "/" +
     chatKey(peer);
   const saved = await localPreference(name);
-  editor = { name, peer };
+  editor = { name, peer, generation: 0 };
   applyDraft(editor, saved);
   watchDraft();
 }
@@ -1839,19 +1842,40 @@ async function refreshSuggestions() {
   }
 }
 refreshOffices.onclick = refreshSuggestions;
-async function renderReplies(peer, remote, office, foreground = false) {
+// A lock wait, signing operation or earlier page can outlive its chat.
+function inboxGuard(peer, via, epoch) {
+  return () => {
+    if (
+      !active() ||
+      sending ||
+      recipient !== peer ||
+      officeRoute !== via ||
+      routeEpoch !== epoch
+    )
+      throw new DOMException("Conversation suspended", "AbortError");
+  };
+}
+async function renderReplies(peer, remote, office, foreground = false, guard) {
   const epoch = routeEpoch;
   const rows = remote
     ? await panel.watch(office, () =>
-        replies(peer, true, office, false, foreground, (committed) => {
-          if (
-            recipient === peer &&
-            epoch === routeEpoch &&
-            officeRoute === office &&
-            screen === "chat"
-          )
-            paint(committed);
-        }),
+        replies(
+          peer,
+          true,
+          office,
+          false,
+          foreground,
+          (committed) => {
+            if (
+              recipient === peer &&
+              epoch === routeEpoch &&
+              officeRoute === office &&
+              screen === "chat"
+            )
+              paint(committed);
+          },
+          guard,
+        ),
       )
     : await replies(peer, false);
   if (
@@ -1940,7 +1964,17 @@ async function restoreDesktop(target, via, epoch, now) {
   // A TLS response or an identity challenge alone is insufficient.
   let rows;
   try {
-    rows = await panel.watch(undefined, () => replies(target, true));
+    rows = await panel.watch(undefined, () =>
+      replies(
+        target,
+        true,
+        undefined,
+        false,
+        false,
+        undefined,
+        inboxGuard(target, via, epoch),
+      ),
+    );
   } catch {
     return;
   }
@@ -1962,7 +1996,13 @@ async function check(now = false) {
   const last = $("reply-list").lastElementChild;
   try {
     try {
-      await renderReplies(target, true, via, now);
+      await renderReplies(
+        target,
+        true,
+        via,
+        now,
+        inboxGuard(target, via, epoch),
+      );
       await restoreDesktop(target, via, epoch, now);
     } catch (error) {
       if (
@@ -1983,8 +2023,24 @@ async function check(now = false) {
         !active()
       )
         return;
+      const backup = backupOffice;
       if (!(await failover(error))) throw error;
-      await renderReplies(target, true, officeRoute);
+      // Saving the route yields to navigation, sends and connectivity changes.
+      if (
+        !active() ||
+        sending ||
+        recipient !== target ||
+        routeEpoch !== epoch + 1 ||
+        officeRoute !== backup
+      )
+        return;
+      await renderReplies(
+        target,
+        true,
+        backup,
+        false,
+        inboxGuard(target, backup, routeEpoch),
+      );
     }
     if (recipient === target) {
       if (epoch === routeEpoch && via === officeRoute)
@@ -1996,6 +2052,7 @@ async function check(now = false) {
       if (retry.hidden && !sending) status.textContent = "";
     }
   } catch (error) {
+    if (error.name === "AbortError") return;
     if (recipient === target && retry.hidden && !sending && active()) {
       connection();
       if (error.retryRequired) {
@@ -2133,6 +2190,7 @@ async function send(text, automatic = false) {
           backupOffice?.key,
         );
         if (clear) {
+          owner.generation++;
           if (owner.dirty) owner.pendingRefresh = true;
           owner.revision = undefined;
           owner.saved = owner.savedQuote = "";

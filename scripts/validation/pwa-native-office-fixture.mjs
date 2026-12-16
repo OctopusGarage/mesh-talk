@@ -841,6 +841,54 @@ export async function verifyNativeOffice({
       "Computer · Backup available",
     );
     await capturePhone(page, "backup");
+    // Drop connectivity between selecting the backup and committing its route.
+    await page.locator("#close").click();
+    await page.waitForFunction(
+      () =>
+        history.state?.view === "chat" &&
+        !document.querySelector("#refresh").disabled,
+    );
+    await page.evaluate(() => {
+      const put = IDBObjectStore.prototype.put;
+      const fetch = window.fetch;
+      window.lateReads = [];
+      IDBObjectStore.prototype.put = function (value, key) {
+        const request = put.apply(this, arguments);
+        if (typeof key === "string" && key.startsWith("route/")) {
+          IDBObjectStore.prototype.put = put;
+          Object.defineProperty(navigator, "onLine", {
+            value: false,
+            configurable: true,
+          });
+          window.savedOffline = true;
+          window.dispatchEvent(new Event("offline"));
+        }
+        return request;
+      };
+      window.fetch = (...args) => {
+        if (window.savedOffline)
+          window.lateReads.push(new URL(args[0], location.href).pathname);
+        if (String(args[0]).endsWith("/v1/account-chat"))
+          return Promise.reject(new TypeError("PC offline"));
+        return fetch(...args);
+      };
+      window.restoreRead = () => {
+        window.fetch = fetch;
+        delete navigator.onLine;
+        return window.lateReads;
+      };
+      document.querySelector("#refresh").click();
+    });
+    await page.waitForFunction(
+      () => window.savedOffline && !document.querySelector("#refresh").disabled,
+    );
+    assert.deepEqual(await page.evaluate(() => window.restoreRead()), []);
+    console.log(
+      "Passed offline transition during backup persistence without a late request.",
+    );
+    await page.locator("#settings").click();
+    if (!(await page.locator("#use-office").isVisible()))
+      await page.locator("#office-settings > summary").click();
     for (const [action, expected] of [
       ["use-office", "Post office · Loopback"],
       ["use-desktop", "Same-account PC · Loopback"],

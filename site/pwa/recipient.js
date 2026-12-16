@@ -219,7 +219,15 @@ export async function accountChat(
   expectedBinding,
   version,
   previous,
+  guard,
 ) {
+  // Profile and history reads also cross the asynchronous signing boundary.
+  // Sending and copying use their own durable submission policy.
+  function beforeRequest() {
+    if (!send && !copies && (document.hidden || !navigator.onLine))
+      throw new DOMException("Conversation suspended", "AbortError");
+    guard?.();
+  }
   const binding = await savedBinding();
   if (!binding) throw Error("Link this phone first");
   if (
@@ -231,6 +239,7 @@ export async function accountChat(
   )
     throw Error("Paired account changed");
   const device = await loadDevice();
+  beforeRequest();
   const { nonce, gatewayKey, conditionalHistory } =
     await gatewayChallenge(binding);
   // Old gateways deny unknown command fields. Only a sealed response can
@@ -262,7 +271,7 @@ export async function accountChat(
   const raw = async (pair) => [
     ...new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey)),
   ];
-  const response = await post(binding.gateway, "/v1/account-chat", {
+  const body = {
     device: {
       ed25519_pub: await raw(device.signing),
       x25519_pub: await raw(device.exchange),
@@ -270,7 +279,9 @@ export async function accountChat(
     nonce: [...nonce],
     sealed: hex(sealed),
     signature: hex(new Uint8Array(signature)),
-  });
+  };
+  beforeRequest();
+  const response = await post(binding.gateway, "/v1/account-chat", body);
   try {
     if (typeof response !== "string" || response.length > 4 * 1024 * 1024)
       throw Error();

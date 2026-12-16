@@ -215,7 +215,8 @@ A failed read waits 30 seconds. During bounded automatic send recovery the
 same timer drives the next attempt. Once attempts are exhausted or an
 explicit retry is required, resume normal inbox checks without resubmitting
 paused messages. Pause while sending, offline, hidden, in settings or
-outside the conversation. No worker
+outside the conversation. Recheck visibility, connectivity, conversation and
+route ownership after saving a fallback route and before reading it. No worker
 polls in the background. Verify foreground receipt without a refresh in
 `scripts/e2e-pwa-enrollment.mjs`.
 

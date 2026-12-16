@@ -1800,6 +1800,8 @@ try {
     await page.getByText("Shorten your message or remove the quote.").count(),
     0,
   );
+  // Wait for the quote deletion to commit before a second window restores it.
+  await page.locator("#message-text:not([data-saving])").waitFor();
   const translated = await context.newPage();
   try {
     await translated.addInitScript(() =>
@@ -1918,6 +1920,18 @@ try {
   await page.locator("#message-text:not([data-saving])").waitFor();
   await page.evaluate(() => {
     const put = IDBObjectStore.prototype.put;
+    const add = IDBObjectStore.prototype.add;
+    IDBObjectStore.prototype.add = function (...args) {
+      if (this.name === "outbox") {
+        IDBObjectStore.prototype.add = add;
+        IDBObjectStore.prototype.put = put;
+        document
+          .querySelector("#message-text")
+          .dispatchEvent(new Event("blur"));
+        window.flushedDuringSend = true;
+      }
+      return add.apply(this, args);
+    };
     IDBObjectStore.prototype.put = function (value, key) {
       if (typeof key === "string" && key.startsWith("draft/")) {
         throw new DOMException("No space", "QuotaExceededError");
@@ -1935,6 +1949,7 @@ try {
     .filter({ hasText: "Low storage" })
     .getByText(/Delivered$/)
     .waitFor();
+  assert.equal(await page.evaluate(() => window.flushedDuringSend), true);
   await page.reload();
   await page.locator("#message-text").waitFor();
   assert.equal(
@@ -2282,6 +2297,55 @@ try {
       if (failure === "denied") {
         const saved = await pending();
         assert.equal(saved.length, 1);
+        // Stop a read behind the actual conversation lock, then lose the
+        // network before it can issue a challenge. Recovery must still read.
+        await page.evaluate(() => {
+          const locks = navigator.locks;
+          const request = locks.request.bind(locks);
+          const original = window.fetch;
+          window.afterSuspend = [];
+          window.fetch = (...args) => {
+            if (!navigator.onLine)
+              window.afterSuspend.push(
+                new URL(args[0], location.href).pathname,
+              );
+            return original(...args);
+          };
+          window.restoreNetwork = () => {
+            window.fetch = original;
+            delete navigator.onLine;
+            window.dispatchEvent(new Event("online"));
+            return window.afterSuspend;
+          };
+
+          locks.request = (name, ...args) => {
+            if (!name.startsWith("mesh-talk-pwa/dm/"))
+              return request(name, ...args);
+            delete locks.request;
+            void request(name, () => {
+              Object.defineProperty(navigator, "onLine", {
+                value: false,
+                configurable: true,
+              });
+              window.dispatchEvent(new Event("offline"));
+              window.lockSuspended = true;
+            });
+            return request(name, ...args);
+          };
+          document.getElementById("refresh").click();
+        });
+        await page.waitForFunction(
+          () =>
+            window.lockSuspended &&
+            !document.getElementById("refresh").disabled,
+        );
+        assert.deepEqual(
+          await page.evaluate(() => window.restoreNetwork()),
+          [],
+        );
+        console.log(
+          "Passed offline transition while waiting for conversation lock.",
+        );
         peer.stdin.write("/account-msg " + account + " InboxDuringPause\n");
         await nextMatch(/from .*: (InboxDuringPause)$/);
         await page

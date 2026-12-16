@@ -141,19 +141,32 @@ async function rememberProfile(binding, name) {
 // once per launch from the paired PC, without blocking delivery or submitting
 // any text. A later foreground lease picks up the authenticated name.
 let profileLookup;
-async function officeName(binding, peer) {
+async function officeName(binding, peer, guard) {
   const key = profileKey(binding);
   const name = await localPreference(key).catch(() => undefined);
   if (
     !name &&
     profileLookup !== key &&
+    navigator.onLine &&
     binding.source.x25519_pub &&
     document.visibilityState === "visible"
   ) {
+    guard?.();
     profileLookup = key;
-    void accountChat(peer)
+    void accountChat(
+      peer,
+      undefined,
+      undefined,
+      binding,
+      undefined,
+      undefined,
+      guard,
+    )
       .then((answer) => rememberProfile(binding, answer.displayName))
-      .catch(() => {});
+      .catch((error) => {
+        if (error.name === "AbortError" && profileLookup === key)
+          profileLookup = undefined;
+      });
   }
   return name;
 }
@@ -168,7 +181,7 @@ async function announceAtOffice(office, device, binding, peer, box) {
     device,
     binding.certificate,
     Number(new URL(office.url).port || 443),
-    await officeName(binding, peer),
+    await officeName(binding, peer, office.beforeRequest),
   );
   const lease = JSON.stringify({
     account,
@@ -1153,6 +1166,7 @@ export async function replies(
   opening = false,
   foreground = false,
   onFirstReply,
+  guard,
 ) {
   const binding = await savedBinding();
   if (!binding) throw Error("Link this phone first");
@@ -1165,6 +1179,7 @@ export async function replies(
   let copies, hasBacklog, retryDevice;
   const retryIds = new Set();
   const history = await navigator.locks.request(lock, async () => {
+    guard?.();
     const db = await openDatabase();
     try {
       const last = await result(
@@ -1218,6 +1233,7 @@ export async function replies(
           binding,
           known,
           prior?.every(Boolean) ? prior : undefined,
+          guard,
         );
         await rememberProfile(binding, answer.displayName).catch(() => {});
         wake = answer.historySync === true;
@@ -1268,13 +1284,15 @@ export async function replies(
         };
       }
       if (refresh && office) {
+        // Attach the guard to this read only. Never persist it on the route.
+        const readOffice = guard ? { ...office, beforeRequest: guard } : office;
         const device = {
           ...(await loadDevice()),
           certificate: binding.certificate,
         };
         const box = await federatedMailbox(device, peer);
         presence = await announceAtOffice(
-          office,
+          readOffice,
           device,
           binding,
           peer,
@@ -1314,7 +1332,7 @@ export async function replies(
             inbox.pendingReceipt.length / 2,
           );
           await mailRequest(
-            office,
+            readOffice,
             device,
             hex(binding.certificate.account_ed25519_pub),
             hex(box.id),
@@ -1345,7 +1363,7 @@ export async function replies(
             if (!page?.items.length) {
               if (page && !page.more) break;
               page = await mailRequest(
-                office,
+                readOffice,
                 device,
                 hex(binding.certificate.account_ed25519_pub),
                 hex(box.id),

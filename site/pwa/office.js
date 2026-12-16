@@ -6,6 +6,7 @@ async function request(office, action, body) {
   const url = new URL(office.url);
   if (url.protocol !== "https:" || url.href !== url.origin + "/")
     throw Error("Enter an HTTPS origin for the post office");
+  office.beforeRequest?.();
   const response = await contact(new URL("/v1/" + action, url), {
     method: "POST",
     cache: "no-store",
