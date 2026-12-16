@@ -68,12 +68,15 @@ export async function capturePhone(page, name) {
   const selection = await page.evaluate(() => {
     const bad = [];
     for (const el of document.querySelectorAll(
-      "button,summary,h1,h2,h3,textarea,input:not([type=checkbox]),a,code",
+      "button,summary,h1,h2,h3,textarea,input:not([type=checkbox]),a,code,[role=status],label,p,small,li,span,bdi",
     )) {
       if (!el.getClientRects().length) continue;
       const style = getComputedStyle(el);
       const blocked = (style.userSelect || style.webkitUserSelect) === "none";
-      if (blocked !== el.matches("button,summary,h1,h2,h3"))
+      if (
+        blocked ===
+        el.matches("input,textarea,code,#linked,#peer-details,#nodes bdi")
+      )
         bad.push(el.id || el.tagName);
     }
     return bad;

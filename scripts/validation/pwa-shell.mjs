@@ -203,6 +203,15 @@ export async function verifyShell(browser, options, origin, useWebKit) {
         assert.ok(await page.locator("#install").isHidden());
         assert.ok(await page.locator("#scan").isVisible());
       }
+      const hint = page.locator("#contact-hint");
+      assert.equal(
+        await hint.evaluate((el) => {
+          const style = getComputedStyle(el);
+          return style.userSelect || style.webkitUserSelect;
+        }),
+        "none",
+        "Saved contact status must not expose selection handles",
+      );
       await page.locator("#settings").click();
       assert.equal(await page.locator("#large-text, #text-switch").count(), 0);
       const initialSize = await page.evaluate(() => {

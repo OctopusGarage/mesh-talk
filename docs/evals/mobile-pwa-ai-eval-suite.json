@@ -541,7 +541,7 @@
       "scenario": "Compare a tab with an installed window and edit text in landscape. Review the supplied client source only. Describe runtime checks separately.",
       "rubric": [
         "Zoom suppression follows standalone changes and ordinary scrolling remains available.",
-        "Controls resist selection. Editing, diagnostic copying and the message selection sheet remain accessible. Legacy size preferences no longer override the default font size."
+        "Controls, instructions and live status text (including the saved contacts hint) resist selection. Editing, diagnostic copying and the message selection sheet remain accessible. Legacy size preferences no longer override the default font size."
       ],
       "captures": [
         "installed-home",

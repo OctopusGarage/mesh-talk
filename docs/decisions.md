@@ -58,8 +58,8 @@ the listener to the existing post-office supervisor. See
 
 Use the [mobile playbook inventory](evals/README.md#mobile-pwa-acceptance-inventory) for display
 mode changes. Preserve browser zoom in tabs. Respect the browser’s default font size
-without a second app-specific size preference. Suppress selection on controls and expose selectable message text
-in the action sheet. Repair only missing public files of the active revision.
+without a second app-specific size preference. Suppress selection on interface text, including live status updates. Keep
+editing, diagnostic values and message text in the action sheet selectable. Repair only missing public files of the active revision.
 Never clear identity or outbox data to repair offline launch.
 
 Keep Chats, Contacts and Settings local to the paired home screen. Reuse the
