@@ -425,7 +425,11 @@
               </p>
               <button id="greet" data-zh="你好 👋">Hi 👋</button>
             </div>
-            <ul id="reply-list" aria-label="Recent messages" role="log"></ul>
+            <ul
+              id="reply-list"
+              aria-label="Recent messages"
+              aria-live="polite"
+            ></ul>
           </div>
           <button id="latest" hidden>
             <svg aria-hidden="true"><use href="#arrow" /></svg

@@ -505,6 +505,17 @@ pwa-shell.mjs probes use emulated display modes, synthetic installation and
 sharing events, and Chromium touch input. Its pwa-capture.mjs checks control
 sizes, horizontal overflow and selection on every captured screen.
 
+For a full accessibility run, set both office flags, a fresh
+`PWA_EVAL_DIR` and a distinct `PWA_A11Y_REPORT` JSONL path per engine.
+The run requires every named suite capture and checks WCAG A/AA rules
+through 2.2 after short transitions finish. Reports contain rule counts,
+not DOM content. Review incomplete rules manually. The standalone-only
+fixed viewport warning remains in the report per the installed scale decision.
+For sustained checks, set `PWA_TEST_TAB_CYCLES=200` (three changes per
+cycle), `PWA_TEST_RECONNECT_ROUNDS=10` and `PWA_TEST_DENIAL_ROUNDS=20`.
+Each denial requires an actual challenge 403 and a fresh visible warning.
+Use the local Worker for repetition. Keep live grants separate.
+
 - In standalone mode try double tap, pinch, trackpad zoom, Ctrl/Cmd plus,
   minus and reset. Expect scale 1 where the browser allows cancellation.
   Confirm a regular tab still zooms. Test Larger text across reload and rotate.

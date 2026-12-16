@@ -305,25 +305,35 @@ export async function verifyOffice(page, origin, tls, listen, native) {
       await suggestion.innerText(),
       "Use backup · " + new URL(office).host,
     );
-    // Distinguish a missing or unexpected mailbox response from a UI failure.
-    const [denial] = await Promise.all([
-      page.waitForResponse(
-        (response) =>
-          response.url() === office + "/v1/challenge" &&
-          response.request().method() === "POST",
-      ),
-      suggestion.click(),
-    ]);
-    assert.equal(
-      denial.status(),
-      403,
-      "Unapproved mailbox must deny the challenge",
-    );
-    await page
-      .locator("#office-status")
-      .filter({ hasText: /mailbox access.*403/ })
-      .waitFor();
-    assert.ok(await page.locator("#office-guide").isHidden());
+    const attempts = Number(process.env.PWA_TEST_DENIAL_ROUNDS ?? 1);
+    assert.ok(Number.isInteger(attempts) && attempts >= 1 && attempts <= 50);
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+      // Distinguish a missing or unexpected mailbox response from a UI failure.
+      const [denial] = await Promise.all([
+        page.waitForResponse(
+          (response) =>
+            response.url() === office + "/v1/challenge" &&
+            response.request().method() === "POST",
+        ),
+        suggestion.click(),
+      ]);
+      assert.equal(
+        denial.status(),
+        403,
+        "Unapproved mailbox must deny the challenge",
+      );
+      // The click clears the previous result synchronously and disables the
+      // control until its own request has finished updating the UI.
+      await page
+        .locator("#office-options > button:first-of-type:enabled")
+        .waitFor();
+      await page
+        .locator("#office-status")
+        .filter({ hasText: /mailbox access.*403/ })
+        .waitFor();
+      assert.ok(await page.locator("#office-guide").isHidden());
+    }
+    console.log("Verified HTTP and visible mailbox denials", attempts);
     await capturePhone(page, "office-denied");
     const { stdout } = await promisify(execFile)(process.execPath, [
       join(root, "office-cli.mjs"),

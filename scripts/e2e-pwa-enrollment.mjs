@@ -15,7 +15,7 @@ import {
   chromium,
   webkit,
 } from "../frontend/node_modules/playwright/index.mjs";
-import { capturePhone } from "./validation/pwa-capture.mjs";
+import { capturePhone, verifyPhoneAudit } from "./validation/pwa-capture.mjs";
 import { buildPublicSite } from "../tools/help/build-site.mjs";
 
 // Render the desktop QR at its actual CSS size and decode its pixels in
@@ -1008,10 +1008,12 @@ try {
   await page.locator("#prefs-tab").click();
   await page.locator("#preferences").waitFor();
   await capture("settings-tab");
-  const navigation = await page.evaluate(async () => {
+  const cycles = Number(process.env.PWA_TEST_TAB_CYCLES ?? 6);
+  assert.ok(Number.isInteger(cycles) && cycles >= 6 && cycles <= 1000);
+  const navigation = await page.evaluate(async (cycles) => {
     const initial = document.getElementsByTagName("*").length;
     const delays = [];
-    for (let turn = 0; turn < 18; turn++) {
+    for (let turn = 0; turn < cycles * 3; turn++) {
       const start = performance.now();
       document.querySelectorAll("#destinations button")[turn % 3].click();
       await new Promise((resolve) =>
@@ -1023,8 +1025,8 @@ try {
       extraNodes: document.getElementsByTagName("*").length - initial,
       worstMs: Math.round(Math.max(...delays)),
     };
-  });
-  console.log("Repeated tab changes", JSON.stringify(navigation));
+  }, cycles);
+  console.log("Repeated tab changes", cycles * 3, JSON.stringify(navigation));
   assert.equal(navigation.extraNodes, 0);
   assert.ok(navigation.worstMs < 300);
   const priorDevice = await page.locator("#device-id").textContent();
@@ -2609,6 +2611,7 @@ try {
   else await page.locator("#reload-contacts").click();
   await page.getByText(/contact permissions.*403/).waitFor();
   assert.deepEqual(errors, []);
+  await verifyPhoneAudit();
   console.log(
     "Passed durable message queue, cross-origin HTTPS enrollment, denied proof, lost response recovery, single use, signed native recipient discovery, two-way native DM delivery, retry after a tampered desktop response, and offline reload.",
   );
