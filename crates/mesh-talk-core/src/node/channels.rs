@@ -554,6 +554,17 @@ fn canonical_members(mut members: Vec<PublicIdentity>) -> Vec<PublicIdentity> {
     members
 }
 
+// Poll the single relay publisher before the bounded direct batch can claim
+// both live send slots. Keep both futures in the initiating scope so cancellation
+// retires their sockets together and neither path inherits a detached retry.
+async fn join_message_routes<T, R>(
+    direct: impl std::future::Future<Output = T>,
+    relay: impl std::future::Future<Output = R>,
+) -> T {
+    let (_, result) = tokio::join!(biased; Box::pin(relay), Box::pin(direct));
+    result
+}
+
 fn select_channel_targets(
     mut peers: Vec<PeerRecord>,
     member_count: usize,
@@ -3668,30 +3679,29 @@ impl Node {
         // There are at most four targets (a small channel's other members) or
         // two (a large channel's seed replicas). Start them together so a
         // stalled handshake cannot block delivery to another reachable member.
-        let (sent_frame_bytes, legacy_replies) = join_all(targets.iter().map(|peer| async {
+        let direct = join_all(targets.iter().map(|peer| async {
             tokio::time::timeout(
                 CHANNEL_RECOVERY_PEER_TIMEOUT,
                 self.sync_and_confirm_custody(channel, event_id, peer),
             )
             .await
             .unwrap_or_default()
-        }))
-        .await
-        .into_iter()
-        .fold((0u64, 0usize), |(bytes, replies), (sent, replied)| {
-            (bytes.saturating_add(sent), replies + usize::from(replied))
-        });
-        let _ = self
-            .replicate_to_post_office_targets_confirming(
-                channel,
-                members
-                    .iter()
-                    .filter(|member| member.user_id() != me)
-                    .cloned()
-                    .collect(),
-                Some(event_id),
-            )
-            .await;
+        }));
+        let relay = self.replicate_to_post_office_targets_confirming(
+            channel,
+            members
+                .iter()
+                .filter(|member| member.user_id() != me)
+                .cloned()
+                .collect(),
+            Some(event_id),
+        );
+        let (sent_frame_bytes, legacy_replies) = join_message_routes(direct, relay)
+            .await
+            .into_iter()
+            .fold((0u64, 0usize), |(bytes, replies), (sent, replied)| {
+                (bytes.saturating_add(sent), replies + usize::from(replied))
+            });
         #[cfg(test)]
         {
             *self
@@ -4746,7 +4756,7 @@ impl Node {
                 // Controls still reach every routed member, but a stalled route must
                 // neither block healthy members nor create an unbounded dial burst.
                 let deferred = std::sync::atomic::AtomicBool::new(false);
-                stream::iter(targets)
+                let direct = async { stream::iter(targets)
                 .for_each_concurrent(CHANNEL_CONTROL_FANOUT_CONCURRENCY, |peer| {
                     let deferred = &deferred;
                     let failed = &failed;
@@ -4921,9 +4931,11 @@ impl Node {
                             deferred.store(true, std::sync::atomic::Ordering::Relaxed);
                         }
                     }
-                })
-                .await;
-                if replicate_to_post_office {
+                }).await };
+                let relay = async {
+                    if !replicate_to_post_office {
+                        return;
+                    }
                     let result = self
                         .replicate_to_post_office_targets_observing(
                             channel,
@@ -4944,6 +4956,12 @@ impl Node {
                     {
                         deferred.store(true, std::sync::atomic::Ordering::Relaxed);
                     }
+                };
+                if confirming.is_some() && replicate_to_post_office {
+                    join_message_routes(direct, relay).await;
+                } else {
+                    direct.await;
+                    relay.await;
                 }
                 Ok(deferred.load(std::sync::atomic::Ordering::Relaxed))
             }

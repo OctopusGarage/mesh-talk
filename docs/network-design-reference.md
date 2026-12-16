@@ -1255,6 +1255,14 @@ new logical message. This evidence establishes custody, not delivery or reading.
 
 Small groups retain direct fanout. Text/sticker distribution in larger groups seeds a bounded subset and relies on authorized member recovery; membership/key controls retain their broader bounded fanout. File manifests have their own fanout behavior and must not inherit a text-only optimization without an explicit retention/recovery design.
 
+For an accepted group message, poll one eligible relay publication path
+alongside the bounded direct batch. Give the publisher its first poll before
+direct attempts can occupy both reserved send slots. This ordering grants no
+dedicated socket. Keep both futures under the same owner and wait for both
+outcomes without delaying publication of either proof. Apply the same overlap
+to all-member distribution with an exact message to confirm. Retained recovery
+uses ordinary capacity. Preserve control-only and attachment ordering.
+
 Channel send acceptance returns the exact locally committed event ID before
 network fanout completes. “Sending” describes local acceptance only. Authenticated
 member custody and post-office custody update independently, so a stalled peer or

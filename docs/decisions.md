@@ -11,6 +11,11 @@ the total ceiling and release reservations with their actual socket owners.
 See the [network budget](network-design-reference.md#8-resource-budgets-compatibility-and-performance)
 and [performance checks](performance-requirements.md#preserve-interactive-send-and-receive-capacity).
 
+Run [group message distribution](network-design-reference.md#d-group-creation-distribution-and-member-recovery)
+and eligible mailbox publication concurrently. A stalled member can otherwise
+delay every relay-dependent member for the entire direct timeout. Keep retry
+admission separate from user-triggered work.
+
 Eight is a per-Node operating budget introduced in `b59c2952c`. Revisit it
 with matched workload measurements. Keep one accounting owner across traffic
 classes. [libp2p](https://github.com/libp2p/go-libp2p/blob/master/p2p/host/resource-manager/README.md)

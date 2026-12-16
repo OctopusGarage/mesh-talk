@@ -1031,6 +1031,9 @@
             "node::node::tests::channel_custody_inherited_holder_requires_signed_account_authority",
             "node::node::tests::channel_custody_batch_",
             "node::channels::fanout_tests::channel_custody_batch_",
+            "node::node::tests::group_relay_progresses_",
+            "node::node::tests::two_nodes_exchange_a_channel_message_over_loopback_tcp",
+            "node::node::tests::offline_dm_delivered_via_post_office_over_loopback",
             "node::node::tests::channel_custody_post_office_observation_survives_sibling_sync_without_relay",
             "node::node::tests::channel_member_recovers_missed_message_from_peer",
             "channel_custody_retry_skips_own_siblings_and_already_confirmed_account",
@@ -1056,6 +1059,10 @@
         "summary": "Share exact-event group-copy observations between certified sender-account devices without inventing external-member delivery.",
         "guide": "docs/help/topics/channels.md#understand-message-copy-status",
         "invariants": [
+          {
+            "name": "An authenticated stalled member cannot gate exact group relay custody in immediate or all-member message fanout. Direct reception and mailbox import retain capacity under ordinary saturation.",
+            "reference": "docs/performance-requirements.md#preserve-interactive-send-and-receive-capacity"
+          },
           {
             "name": "One bounded status request or 128-row custody repair turn reuses only intrinsic verification under complete fixed-size certificate keys; document readability, holder binding, tombstones, membership and replica policy remain live per row. Status requests combine member and post-office counts. Count and route selection share each row's signed holder witnesses. Historical migration ignores read receipts and display-only changes. An identical local publication verifies the durable bytes and repairs missing payloads without advancing the signed head. Unknown counts stay distinct from zero and turn/request-local reuse expires on return or error. When the kind index is ready, small known group sets scope message and manifest scheduling revisions to those groups. A cold index or larger set retains conservative invalidation. Member repair reads member witnesses only. Display also checks positive relay witnesses when determining readability.",
             "reference": "docs/network-design-reference.md#d-group-creation-distribution-and-member-recovery"

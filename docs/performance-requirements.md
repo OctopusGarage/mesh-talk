@@ -14,6 +14,13 @@ cannot borrow them while the window is hidden. Classify each operation at its
 trigger. Carry immediate priority through direct and relay alternatives without
 promoting later repair, attachment traffic or unrelated work on the same peer.
 
+Test both direct and relayed group messages with common capacity occupied.
+Hold an authenticated member after its first sync frame. Require exact relay
+custody before releasing that member, and verify the stalled member has no
+copy credit. Independently check the receiving node's direct content event
+and durable mailbox import. Measure decryption and UI visibility separately
+from relay acceptance. A passing timeout guard alone gives no latency percentile.
+
 Exercise a restored profile with slow peers, busy file transfers, channel
 recovery and mailbox history. Saturate common capacity before sending. Require
 two simultaneous fresh sends, mailbox retrieval and inbound admission without

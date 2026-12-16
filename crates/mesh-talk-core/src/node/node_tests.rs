@@ -3153,6 +3153,111 @@ async fn two_nodes_exchange_a_call_signal_and_bind_from_to_the_authenticated_pee
     );
 }
 
+async fn occupy_shared_tcp(node: &Node) -> Vec<Vec<tokio::sync::OwnedSemaphorePermit>> {
+    node.sessions.clear();
+    let mut busy = Vec::new();
+    for _ in 0..crate::node::session_pool::SHARED_TCP {
+        busy.push(node.sessions.outbound().await.unwrap());
+    }
+    busy
+}
+
+#[tokio::test]
+async fn group_relay_progresses_while_a_direct_member_stalls_under_background_load() {
+    stalled_group_member_fixture(true).await;
+}
+
+#[tokio::test]
+async fn group_relay_progresses_during_all_member_confirmation() {
+    stalled_group_member_fixture(false).await;
+}
+
+async fn stalled_group_member_fixture(live: bool) {
+    use crate::identity::account::Account;
+    let dir = tempfile::tempdir().unwrap();
+    let source = personal_message_node(dir.path(), DeviceIdentity::generate(), Account::generate());
+    let member = DeviceIdentity::generate();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let proof = Announce::new_with_account(&member, &Account::generate(), "member", addr.port());
+    let group = source
+        .create_channel("group", vec![member.public()])
+        .await
+        .unwrap();
+    source
+        .roster
+        .lock()
+        .unwrap()
+        .update(&proof, addr.ip(), &source.user_id());
+    let (ready, authenticated) = tokio::sync::oneshot::channel();
+    let (release, stalled) = tokio::sync::oneshot::channel();
+    let target = proof.public();
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut connection = crate::transport::SecureChannel::accept_with_presence(
+            stream,
+            &member,
+            Some(&proof),
+            |_| true,
+        )
+        .await
+        .unwrap();
+        connection.recv().await.unwrap();
+        ready.send(()).unwrap();
+        stalled.await.unwrap();
+        drop(connection);
+    });
+    let relay = DeviceIdentity::generate();
+    let (ed, x) = relay.secret_bytes();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    source.roster.lock().unwrap().update(
+        &Announce::new_post_office(&relay, "relay", addr.port()),
+        addr.ip(),
+        &source.user_id(),
+    );
+    let office = PostOffice::open(&dir.path().join("office.log"), "pw", relay).unwrap();
+    let relay_task = tokio::spawn(run_relay_accept_loop(
+        DeviceIdentity::from_secret_bytes(ed, x),
+        listener,
+        Arc::new(Mutex::new(office)),
+    ));
+    // The retained all-member owner must stay on ordinary capacity.
+    let _busy = if live {
+        occupy_shared_tcp(&source).await
+    } else {
+        Vec::new()
+    };
+    let id = source
+        .enqueue_channel_message_reply_expiring_if(group, b"live", None, None, |commit| commit())
+        .unwrap();
+    let sender = source.clone();
+    let flush = tokio::spawn(async move {
+        if live {
+            sender.flush_accepted_channel_message(group, id).await;
+        } else {
+            sender
+                .distribute_channel_confirming(group, &[target], Some(id))
+                .await;
+        }
+    });
+    tokio::time::timeout(Duration::from_secs(5), async {
+        authenticated.await.unwrap();
+        while source.channel_post_office_custody_count(group, id).unwrap() != Some(1) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("relay custody must not wait for the direct peer timeout");
+    assert!(!flush.is_finished());
+    assert_eq!(source.channel_custody_count(group, id).unwrap(), Some(0));
+    release.send(()).unwrap();
+    server.await.unwrap();
+    flush.await.unwrap();
+    relay_task.abort();
+    let _ = relay_task.await;
+}
+
 #[tokio::test]
 async fn offline_dm_delivered_via_post_office_over_loopback() {
     // Alice sends Bob a DM while Bob is offline; a post office holds it; Bob
@@ -3364,7 +3469,9 @@ async fn offline_dm_delivered_via_post_office_over_loopback() {
             .unwrap(),
         Some(1)
     );
+    let _busy = occupy_shared_tcp(&bob_node).await;
     bob_node.drain_from_post_office().await;
+    assert!(bob_node.log.lock().unwrap().get(&id).unwrap().is_some());
     assert!(
         bob_node
             .log
@@ -4884,6 +4991,7 @@ async fn two_nodes_exchange_a_channel_message_over_loopback_tcp() {
     )
     .unwrap();
 
+    let receiver_busy = occupy_shared_tcp(&bob_node).await;
     tokio::spawn(Arc::clone(&bob_node).run_accept_loop(listener));
     // Ordinary wire acceptance requires the same retained outgoing owner as
     // the app. This fixture does not assert delivery from one bounded turn.
@@ -4893,6 +5001,7 @@ async fn two_nodes_exchange_a_channel_message_over_loopback_tcp() {
         .create_channel("general", vec![bob_pub])
         .await
         .unwrap();
+    let sender_busy = occupy_shared_tcp(&alice_node).await;
     alice_node
         .send_channel_message(channel, b"hello channel")
         .await
@@ -4905,6 +5014,7 @@ async fn two_nodes_exchange_a_channel_message_over_loopback_tcp() {
     .await
     .expect("bob received a channel message within 5s")
     .expect("channel stream open");
+    drop((sender_busy, receiver_busy));
     assert_eq!(got.text, b"hello channel");
     assert_eq!(got.from, alice_node.user_id());
     assert_eq!(got.channel_name, "general");
