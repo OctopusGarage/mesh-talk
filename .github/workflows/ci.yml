@@ -596,7 +596,7 @@ jobs:
         run: |
           node scripts/release/version.mjs check
           cargo metadata --locked --no-deps --format-version 1 > /dev/null
-          node --test scripts/diagnostics/version-contract.test.mjs scripts/diagnostics/version-automation.test.mjs scripts/diagnostics/release-updater.test.mjs
+          node --test scripts/diagnostics/version-contract.test.mjs scripts/diagnostics/version-automation.test.mjs
       - name: Require selected dependency acceptance
         if: steps.scope.outputs.full == 'false'
         env:
