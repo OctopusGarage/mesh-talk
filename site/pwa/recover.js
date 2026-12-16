@@ -1,13 +1,53 @@
 // Network-only entry. Do not depend on the cached shell or open private stores.
+if (navigator.standalone || matchMedia("(display-mode: standalone)").matches) {
+  document.documentElement.dataset.installed = "";
+  document.querySelector('meta[name="viewport"]').content +=
+    ",minimum-scale=1,maximum-scale=1,user-scalable=no";
+  for (const kind of [
+    "gesturestart",
+    "gesturechange",
+    "gestureend",
+    "wheel",
+    "keydown",
+    "touchmove",
+  ]) {
+    document.addEventListener(
+      kind,
+      (event) => {
+        if (kind === "touchmove" && event.touches.length < 2) return;
+        if (
+          kind === "keydown" &&
+          (event.isComposing ||
+            event.altKey ||
+            !["+", "=", "-", "0"].includes(event.key))
+        )
+          return;
+        if (
+          (kind === "wheel" || kind === "keydown") &&
+          !event.ctrlKey &&
+          !event.metaKey
+        )
+          return;
+        if (event.cancelable) event.preventDefault();
+      },
+      { passive: false },
+    );
+  }
+}
 const home = new URL("./", location.href).href;
-let lang = navigator.language;
+let lang =
+  navigator.languages?.find((code) => /^(zh|en)(-|$)/i.test(code)) ??
+  navigator.language;
 try {
+  if (localStorage.getItem("mesh-talk.large-text") === "1")
+    document.documentElement.style.fontSize = "120%";
   const choice = localStorage.getItem("mesh-talk.language");
   if (["zh-Hans", "en"].includes(choice)) lang = choice;
 } catch {}
 const zh = /^zh/i.test(lang);
 if (zh) {
   document.documentElement.lang = "zh-Hans";
+  document.title = "Mesh Talk · 修复应用启动";
   for (const node of document.querySelectorAll("[data-zh]"))
     node.textContent = node.dataset.zh;
 }

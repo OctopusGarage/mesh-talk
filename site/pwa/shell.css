@@ -77,11 +77,9 @@ html[data-standalone] {
   #reply-list small,
   #excerpt,
   #quote strong,
-  #scan-guide li,
-  #scan-guide small,
   #nodes li > span,
   #nodes strong,
-  #nodes small
+  #nodes .avatar
 ),
 :is(header, button, summary, .art) *,
 #reply-list li button {
@@ -498,4 +496,49 @@ main:has(#chat-search:focus) #dock {
 }
 #language-status:empty {
   display: none;
+}
+[data-standalone]
+  :is(#details, #history, .setup, dialog, #selection, #contacts, #grant-data) {
+  overscroll-behavior: none;
+  scrollbar-width: none;
+}
+#install-qr {
+  margin: 12px auto;
+  text-align: center;
+}
+#install-qr img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 12px;
+}
+#install-qr figcaption {
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+[role="status"],
+#scan-host,
+#nodes bdi,
+.connection-guide p,
+.connection-guide li,
+#linked,
+#peer-details,
+code {
+  -webkit-touch-callout: default;
+  -webkit-user-select: text;
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+@media (forced-colors: active) {
+  [aria-current="page"],
+  [role="switch"][aria-checked="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -3px;
+  }
+  :disabled {
+    color: GrayText;
+  }
+  :focus-visible {
+    outline: 3px solid Highlight;
+    outline-offset: -3px;
+  }
 }

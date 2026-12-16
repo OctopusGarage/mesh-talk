@@ -58,6 +58,36 @@ export async function verifyShell(browser, options, origin, useWebKit) {
       }, standalone);
       const page = await context.newPage();
       page.setDefaultTimeout(8000);
+      await page.addInitScript(() => {
+        window.measurements = {};
+        for (const type of [
+          "largest-contentful-paint",
+          "event",
+          "layout-shift",
+          "longtask",
+        ]) {
+          if (!PerformanceObserver.supportedEntryTypes.includes(type)) continue;
+          window.measurements[type] = 0;
+          new PerformanceObserver((list) => {
+            for (const entry of list.getEntries()) {
+              const data = window.measurements;
+              if (type === "layout-shift") {
+                if (!entry.hadRecentInput) data[type] += entry.value;
+              } else if (type !== "event" || entry.interactionId)
+                data[type] = Math.max(
+                  data[type],
+                  type === "largest-contentful-paint"
+                    ? entry.startTime
+                    : entry.duration,
+                );
+            }
+          }).observe({
+            type,
+            buffered: true,
+            ...(type === "event" ? { durationThreshold: 16 } : {}),
+          });
+        }
+      });
       await page.goto(home);
       await page.locator("#scan").waitFor();
       assert.equal(await page.locator("#install-tip").isHidden(), standalone);
@@ -140,6 +170,37 @@ export async function verifyShell(browser, options, origin, useWebKit) {
         });
         await page.locator("#install").click();
         assert.ok(await page.locator("#install").isHidden());
+        for (const outcome of ["failed", "accepted"]) {
+          await page.evaluate((result) => {
+            const event = new Event("beforeinstallprompt", {
+              cancelable: true,
+            });
+            Object.assign(event, {
+              prompt: async () => {
+                if (result === "failed") throw Error("unavailable");
+              },
+              userChoice: Promise.resolve({ outcome: result }),
+            });
+            window.dispatchEvent(event);
+          }, outcome);
+          await page.locator("#install").click();
+          await page
+            .getByText(
+              outcome === "failed"
+                ? "Use the browser menu to install."
+                : "Open the installed app to link.",
+              { exact: true },
+            )
+            .waitFor();
+          assert.ok(await page.locator("#install").isHidden());
+        }
+        await page.evaluate(() => {
+          window.dispatchEvent(new Event("appinstalled"));
+          window.dispatchEvent(
+            new Event("beforeinstallprompt", { cancelable: true }),
+          );
+        });
+        assert.ok(await page.locator("#install").isHidden());
         assert.ok(await page.locator("#scan").isVisible());
       }
       await page.locator("#settings").click();
@@ -156,8 +217,73 @@ export async function verifyShell(browser, options, origin, useWebKit) {
         home,
       );
       if (standalone) await capturePhone(page, "public-sharing");
+      assert.ok(
+        await page.locator("#install-qr").isHidden(),
+        "Never show a different deployment's code",
+      );
+      if (!standalone) {
+        await page.addScriptTag({ url: home + "jsqr.js" });
+        for (const [asset, url] of [
+          [
+            "install-dev.svg",
+            "https://mesh-talk-pwa-uat-ebf2db82.kingson4wu.workers.dev/mesh-talk/pwa/",
+          ],
+          ["install.svg", "https://octopusgarage.github.io/mesh-talk/pwa/"],
+        ]) {
+          const decoded = await page.evaluate(async (file) => {
+            const image = new Image();
+            image.src = "./" + file;
+            await image.decode();
+            const canvas = document.createElement("canvas");
+            canvas.width = canvas.height = 270;
+            const ctx = canvas.getContext("2d");
+            ctx.drawImage(image, 0, 0);
+            const pixels = ctx.getImageData(0, 0, 270, 270);
+            const qr = window.jsQR(pixels.data, 270, 270);
+            const modules = 17 + 4 * qr.version;
+            const border = Math.floor((270 * 4) / (modules + 8));
+            for (let i = 0; i < 270; i++)
+              for (let j = 0; j < 270; j++) {
+                if (Math.min(i, j, 269 - i, 269 - j) >= border) continue;
+                const off = 4 * (i * 270 + j);
+                if (pixels.data[off] !== 255 || pixels.data[off + 3] !== 255)
+                  throw Error("Installation QR margin");
+              }
+            return qr.data;
+          }, asset);
+          assert.equal(decoded, url);
+        }
+        console.log("Passed both public install codes and margins.");
+      }
       await page.locator("#close").click();
       await page.waitForFunction(() => !history.state?.view);
+      const metrics = await page.evaluate(() => window.measurements);
+      console.log(
+        "Lab launch and controls",
+        standalone ? "installed simulation" : "browser",
+        JSON.stringify(metrics),
+      );
+      if ("layout-shift" in metrics) assert.ok(metrics["layout-shift"] <= 0.1);
+      if ("event" in metrics) assert.ok(metrics.event <= 200);
+      if (!useWebKit && standalone) {
+        await page.emulateMedia({
+          forcedColors: "active",
+          reducedMotion: "reduce",
+        });
+        await page.locator("#scan").focus();
+        await page.keyboard.press("Tab");
+        await page.keyboard.press("Shift+Tab");
+        assert.ok(
+          await page
+            .locator("#scan")
+            .evaluate((node) => document.activeElement === node),
+        );
+        await capturePhone(page, "high-contrast");
+        await page.emulateMedia({
+          forcedColors: "none",
+          reducedMotion: "no-preference",
+        });
+      }
       await page.reload();
       await page.locator("#scan").waitFor();
       assert.ok(

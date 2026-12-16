@@ -85,13 +85,20 @@ self.addEventListener("fetch", (event) => {
 
 // Only ever inspect this worker's public shell. A repair fetch must match
 // the active build, even if a replacement is already being served.
+// Verify the bounded public shell on explicit checks and startup only. Share
+// simultaneous checks, never cache a verdict across changes to Cache Storage.
+let checking;
+function checkShell() {
+  return (checking ??= coverage(false).finally(() => {
+    checking = undefined;
+  }));
+}
 async function coverage(repair) {
   const cache = await caches.open(cacheName);
   const present = new Set((await cache.keys()).map((request) => request.url));
   for (const [file, expected] of Object.entries(files)) {
     const url = new URL(file, scope).href;
     if (present.has(url)) {
-      if (!repair) continue;
       const cached = await cache.match(url);
       if (cached?.ok && (await digest(cached)) === expected) continue;
     }
@@ -141,7 +148,7 @@ self.addEventListener("message", (event) => {
   )
     return;
   event.waitUntil(
-    coverage(event.data !== "check-shell").then(
+    (event.data === "check-shell" ? checkShell() : coverage(true)).then(
       (ok) => port.postMessage(ok),
       () => port.postMessage(false),
     ),

@@ -172,6 +172,13 @@ export async function prepareOfflineLaunch($, t, deviceReady, canReload) {
     const build = await ask(registration.active, "build");
     if (typeof build === "string")
       $("app-build").textContent = t("Build ", "版本 ") + build;
+    $("details").addEventListener("language-changed", () => {
+      if (typeof build === "string")
+        $("app-build").textContent = t("Build ", "版本 ") + build;
+      if (registration.waiting) ready();
+      else if (!registration.installing) update.textContent = "";
+      if (!busy) void check();
+    });
     await check();
   } catch {
     fail();

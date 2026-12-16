@@ -368,10 +368,32 @@ export async function verifyOffice(page, origin, tls, listen, native) {
       await page.reload();
       await page.locator("#compose:visible").waitFor();
     } else {
+      // Lose the page while the desktop route is being selected. A committed
+      // intent must survive without ever submitting to two delivery owners.
+      await page.evaluate(() => {
+        const send = window.fetch;
+        window.fetch = (url, ...args) => {
+          if (
+            String(url).endsWith("/v1/challenge") &&
+            document.querySelector("#send").disabled &&
+            !document.querySelector("#message-text").value
+          ) {
+            window.selectingRoute = true;
+            return new Promise(() => {});
+          }
+          return send.call(window, url, ...args);
+        };
+      });
       await page
         .locator("#message-text")
         .fill("Offline custody via public office");
       await page.getByRole("button", { name: "Send", exact: true }).click();
+      await page.waitForFunction(() => window.selectingRoute);
+      await page
+        .getByText("Offline custody via public office", { exact: true })
+        .waitFor();
+      await page.reload();
+      console.log("Restarted after durable send before gateway selection.");
     }
 
     await page

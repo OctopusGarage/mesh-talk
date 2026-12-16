@@ -385,23 +385,25 @@ async function rebaseDrafts(db, key, device, peer, account, current, office) {
 
 // Draft content uses the same non-exportable key as pending messages.
 // A compare-and-swap prevents an older window clearing another writer's text.
-export async function saveDraft(name, previous, text) {
+export async function saveDraft(name, previous, text, quote = "") {
+  const keep = !!(text || quote);
   const db = await openDatabase();
   try {
-    const revision = text
+    const revision = keep
       ? hex(crypto.getRandomValues(new Uint8Array(16)))
       : undefined;
     const sealed =
-      text && (await protect(await storageKey(db), name, { text, revision }));
+      keep &&
+      (await protect(await storageKey(db), name, { text, quote, revision }));
     const tx = db.transaction("identity", "readwrite"),
       done = committed(tx);
     const store = tx.objectStore("identity");
     const old = await result(store.get(name));
     if (old?.revision !== previous) {
       await done;
-      throw Error("Draft changed in another window");
+      throw new DOMException("Draft changed in another window", "VersionError");
     }
-    if (text) {
+    if (keep) {
       if (
         !old &&
         (await result(
@@ -409,7 +411,7 @@ export async function saveDraft(name, previous, text) {
         )) >= 32
       ) {
         await done;
-        throw Error("Draft limit reached");
+        throw new DOMException("Draft limit reached", "ConstraintError");
       }
       store.put({ ...sealed, revision }, name);
     } else store.delete(name);
@@ -420,7 +422,14 @@ export async function saveDraft(name, previous, text) {
   }
 }
 
-export async function queueText(peer, text, office, editor) {
+export async function queueText(
+  peer,
+  text,
+  office,
+  editor,
+  fallbackKey,
+  intent,
+) {
   if (!text.length || utf8(text).length > 8192)
     throw Error("Message must contain 1–8192 UTF-8 bytes");
   const binding = await savedBinding();
@@ -430,6 +439,11 @@ export async function queueText(peer, text, office, editor) {
     Uint8Array.from(binding.certificate.account_ed25519_pub),
   );
   const scope = account + "/" + peer.device;
+  if (
+    intent &&
+    (intent.account !== account || intent.fallbackKey !== office?.key)
+  )
+    throw Error("Send route changed");
   const device = await loadDevice();
   return navigator.locks.request("mesh-talk-pwa/dm/" + scope, async () => {
     const db = await openDatabase();
@@ -470,13 +484,20 @@ export async function queueText(peer, text, office, editor) {
             account,
             text,
             current.next,
+            intent && { logicalId: intent.logicalId, clock: intent.created },
           );
-      current.inbox.messages.push({
-        id: prepared.logicalId,
-        outgoing: prepared.eventId,
-        clock: prepared.clock ?? Date.now(),
-        text,
-      });
+      if (intent) {
+        const msg = current.inbox.messages.find(
+          (m) => m.outgoing === intent.eventId,
+        );
+        if (msg) msg.outgoing = prepared.eventId;
+      } else
+        current.inbox.messages.push({
+          id: prepared.logicalId,
+          outgoing: prepared.eventId,
+          clock: prepared.clock ?? Date.now(),
+          text,
+        });
       current.inbox.messages = recentMessages(current.inbox.messages);
       const saved = await checkpoint(
         key,
@@ -492,7 +513,20 @@ export async function queueText(peer, text, office, editor) {
         ),
         done = committed(tx);
       const outbox = tx.objectStore("outbox");
-      const pending = await result(outbox.count());
+      if (intent) {
+        const previous = await result(outbox.get(intent.eventId));
+        if (
+          !previous ||
+          previous.fallbackKey !== office.key ||
+          previous.route !== "desktop" ||
+          previous.account !== account ||
+          previous.recipient !== peer.device
+        ) {
+          await done;
+          throw Error("Message already assigned");
+        }
+      }
+      const pending = (await result(outbox.count())) - (intent ? 1 : 0);
       // Reserve the history slot before accepting an office send. Receipts
       // atomically move drafts out of the outbox, even after UI eviction.
       if (
@@ -518,7 +552,10 @@ export async function queueText(peer, text, office, editor) {
         if (record?.revision === editor.revision) store.delete(editor.name);
       }
       tx.objectStore("sessions").put(saved, scope);
-      outbox.add({
+      if (intent) outbox.delete(intent.eventId);
+      const row = {
+        ...(fallbackKey && !office ? { fallbackKey } : {}),
+        ...(office?.key ? { officeKey: office.key } : {}),
         eventId: prepared.eventId,
         logicalId: prepared.logicalId,
         recipient: peer.device,
@@ -526,12 +563,13 @@ export async function queueText(peer, text, office, editor) {
         event: prepared.event,
         clock: prepared.clock,
         draft,
-        created: Date.now(),
+        created: intent?.created ?? Date.now(),
         sequence: office ? prepared.next.seq - 1 : Date.now(),
         route: office ? "office" : "desktop",
-      });
+      };
+      outbox.add(row);
       await done;
-      return prepared.eventId;
+      return intent ? row : prepared.eventId;
     } finally {
       db.close();
     }
@@ -665,10 +703,42 @@ export function temporaryDeliveryFailure(error) {
     (error instanceof GatewayError && [502, 503, 504].includes(error.status))
   );
 }
-function canSubmit(row, office) {
-  return office
-    ? row.route !== "desktop"
-    : row.route !== "office" && !row.custody;
+function canSubmit(row, office, transfer = false) {
+  if (!office) return row.route !== "office" && !row.custody && !row.officeKey;
+  if (row.route === "desktop")
+    return !!row.fallbackKey && row.fallbackKey === office.key;
+  // Previous builds retained the office only after custody or chain repair.
+  const owner = row.officeKey ?? row.custody?.office ?? row.recoveryOffice;
+  // A verified custody receipt authorizes a deliberate copy of the signed
+  // event. An ambiguous attempt must first be resolved at the original office.
+  return (
+    !owner ||
+    owner === office.key ||
+    (transfer && row.custody?.office === owner)
+  );
+}
+// Pin before I/O, including manual transfers and legacy unassigned rows.
+// Re-read in the write transaction so a receipt cannot be resurrected.
+async function pinRoute(db, row, office, transfer) {
+  const tx = db.transaction("outbox", "readwrite"),
+    done = committed(tx),
+    store = tx.objectStore("outbox");
+  const current = await result(store.get(row.eventId));
+  if (
+    !current ||
+    current.account !== row.account ||
+    current.recipient !== row.recipient ||
+    !canSubmit(current, office, transfer)
+  ) {
+    await done;
+    return;
+  }
+  delete current.fallbackKey;
+  if (office) current.officeKey = office.key;
+  else current.route = "desktop";
+  store.put(current);
+  await done;
+  return current;
 }
 // Only on chat open, route changes or submission. The window of 32 rendered
 // messages cannot prove that the bounded, durable queue is empty.
@@ -700,7 +770,7 @@ export async function pendingWork(target, office) {
 export async function deliverPending(
   office,
   target,
-  { recoveryOnly = false, explicitRetry = false, transfer = false } = {},
+  { recoveryOnly = false, explicitRetry = false, transfer = false, probe } = {},
 ) {
   const binding = await savedBinding();
   const device = { ...(await loadDevice()), certificate: binding.certificate };
@@ -722,23 +792,45 @@ export async function deliverPending(
       );
       let delivered = 0;
       const key = await storageKey(db);
-      for (const row of rows) {
+      for (let row of rows) {
         if (recoveryOnly && (row.recoveryOffice !== office.key || row.custody))
           continue;
         if (row.account !== owner || row.recipient !== target.device) continue;
-        if (!canSubmit(row, office)) continue;
+        if (!canSubmit(row, office, transfer)) continue;
         if (!transfer && row.custody?.receipt.expires > Date.now()) continue;
         if (row.requiresRetry && !explicitRetry)
           throw Object.assign(Error("Retry the saved message first"), {
             retryRequired: true,
           });
         attempted = row.eventId;
+        // Run preflight under the same retry policy and lock as submission.
+        // A transport outage can select the backup only before pinning.
+        if (!office && probe) {
+          if (!(await probe())) return delivered;
+          probe = undefined;
+        }
         const { peer, text } = await unprotect(key, row.eventId, row.draft);
         if (
           peer.account !== target.account ||
           hex(peer.public.x25519_pub) !== hex(target.public.x25519_pub)
         )
           throw Error("Recipient account or exchange key changed");
+        // Only an unattempted desktop send can be sealed for its configured
+        // backup. The submission lock covers conversion and first transmission.
+        if (row.fallbackKey && office) {
+          row = await queueText(peer, text, office, undefined, undefined, row);
+          attempted = row.eventId;
+        } else if (
+          office
+            ? row.officeKey !== office.key
+            : row.route !== "desktop" || row.fallbackKey
+        ) {
+          row = await pinRoute(db, row, office, transfer);
+          if (!row) {
+            attempted = undefined;
+            continue;
+          }
+        }
         // A lost response may mean the first route has already committed.
         // Never resubmit such a row through an independent delivery owner.
         if (!office) {

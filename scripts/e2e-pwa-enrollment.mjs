@@ -203,6 +203,7 @@ try {
       document.querySelector("#offline-status").textContent.includes("Ready"),
     );
     assert.equal((await page.evaluate(() => caches.keys())).length, 1);
+    await page.locator("#scan").waitFor();
     const launch = () =>
       page.evaluate(async () => {
         const nav = performance.getEntriesByType("navigation")[0];
@@ -213,6 +214,10 @@ try {
             .byteLength;
         return {
           shellBytes: bytes,
+          usableMs: Math.round(
+            performance.getEntriesByName("chat-ready")[0]?.startTime ??
+              performance.now(),
+          ),
           loadMs: Math.round(nav.loadEventEnd),
           transferBytes:
             nav.transferSize +
@@ -225,12 +230,33 @@ try {
     await page.reload();
     await page.locator("#scan").waitFor();
     const warm = await launch();
+    assert.ok(cold.shellBytes <= 1024 * 1024, "Offline shell exceeded 1 MiB");
+    assert.ok(
+      cold.usableMs < 2000 && warm.usableMs < 500,
+      JSON.stringify({ cold, warm }),
+    );
     assert.ok(cold.shellBytes > 0 && cold.shellBytes === warm.shellBytes);
     console.log(
       "Uncontrolled / controlled launch",
       JSON.stringify({ cold, warm }),
     );
     const before = await page.locator("#device-id").textContent();
+    await page.evaluate(async () => {
+      const cache = await caches.open((await caches.keys())[0]);
+      await cache.put("./icon-192.png", new Response("corrupt"));
+    });
+    await page.locator("#settings").click();
+    await page.locator("#repair").click();
+    await page.getByText("Ready to open offline.", { exact: true }).waitFor();
+    assert.ok(
+      await page.evaluate(
+        async () =>
+          (await (await caches.match("./icon-192.png")).blob()).size > 100,
+      ),
+    );
+    await page.locator("#close").click();
+    await page.waitForFunction(() => !history.state?.view);
+    console.log("Passed corrupt-present offline asset detection and repair.");
     await page.evaluate(async () => {
       const [name] = await caches.keys();
       const cache = await caches.open(name);
@@ -980,6 +1006,25 @@ try {
   await page.locator("#prefs-tab").click();
   await page.locator("#preferences").waitFor();
   await capture("settings-tab");
+  const navigation = await page.evaluate(async () => {
+    const initial = document.getElementsByTagName("*").length;
+    const delays = [];
+    for (let turn = 0; turn < 18; turn++) {
+      const start = performance.now();
+      document.querySelectorAll("#destinations button")[turn % 3].click();
+      await new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      );
+      delays.push(performance.now() - start);
+    }
+    return {
+      extraNodes: document.getElementsByTagName("*").length - initial,
+      worstMs: Math.round(Math.max(...delays)),
+    };
+  });
+  console.log("Repeated tab changes", JSON.stringify(navigation));
+  assert.equal(navigation.extraNodes, 0);
+  assert.ok(navigation.worstMs < 300);
   const priorDevice = await page.locator("#device-id").textContent();
   await page.evaluate(async () => {
     const cache = await caches.open((await caches.keys())[0]);
@@ -1725,6 +1770,18 @@ try {
   await capture("quote");
   await page.locator("#message-text").fill("First line\nSecond line");
   await capture("compose");
+  await page.locator("#message-text:not([data-saving])").waitFor();
+  await page.reload();
+  await page.locator("#excerpt").waitFor();
+  assert.equal(
+    await page.locator("#excerpt").textContent(),
+    "Got it, see you soon!",
+  );
+  assert.equal(
+    await page.locator("#message-text").inputValue(),
+    "First line\nSecond line",
+  );
+  console.log("Passed encrypted quote and text restart.");
   const oversized = "字".repeat(2730);
   await page.locator("#message-text").fill(oversized);
   await page.locator("#send").click();
@@ -1738,10 +1795,14 @@ try {
   await page.locator("#message-text").fill("");
   await page.locator("#discard").click();
   assert.ok(await page.locator("#quote").isHidden());
+  assert.equal(
+    await page.getByText("Shorten your message or remove the quote.").count(),
+    0,
+  );
   const translated = await context.newPage();
   try {
     await translated.addInitScript(() =>
-      Object.defineProperty(navigator, "language", { value: "zh-CN" }),
+      Object.defineProperty(navigator, "languages", { value: ["zh-TW", "en"] }),
     );
     await translated.emulateMedia({ colorScheme: "dark" });
     await translated.setViewportSize({ width: 320, height: 568 });
@@ -1779,7 +1840,29 @@ try {
     );
     await translated.locator("#close").click();
     await translated.waitForFunction(() => history.state?.view === "chat");
-    await translated.locator("#return").click();
+    await translated.evaluate(() => {
+      document.documentElement.dataset.standalone = "";
+      const swipe = (node, dy) => {
+        for (const [type, x, y] of [
+          ["touchstart", 22, 280],
+          ["touchmove", 98, 280 + dy],
+          ["touchend", 128, 280 + dy],
+        ]) {
+          const event = new Event(type, { bubbles: true });
+          const touch = { clientX: x, clientY: y };
+          Object.assign(event, {
+            touches: type === "touchend" ? [] : [touch],
+            changedTouches: [touch],
+          });
+          node.dispatchEvent(event);
+        }
+      };
+      swipe(document.querySelector("#message-text"), 0);
+      swipe(document.querySelector("#history"), 108);
+      if (history.state.view !== "chat")
+        throw Error("Swipe consumed editing or scroll");
+      swipe(document.querySelector("#history"), 0);
+    });
     await translated.locator("#prefs-tab").click();
     await translated.locator("#preferences").waitFor();
     assert.equal(
@@ -1793,17 +1876,81 @@ try {
       0,
     );
     await capturePhone(translated, "settings-tab-zh");
+    await translated.evaluate(() => {
+      window.languageSession = true;
+    });
     await translated.locator("#language").selectOption("en");
     await translated.locator('html[lang="en"] #preferences').waitFor();
     assert.equal(await translated.locator("#language").inputValue(), "en");
     await translated.locator("#language").selectOption("system");
     await translated.locator('html[lang="zh-Hans"] #preferences').waitFor();
+    assert.ok(
+      await translated.evaluate(
+        () =>
+          window.languageSession && document.documentElement.lang === "zh-Hans",
+      ),
+    );
+    assert.equal(await translated.locator("#title").textContent(), "设置");
     console.log(
       "Passed language selection, system fallback and settings restoration.",
     );
   } finally {
     await translated.close();
   }
+  const other = await context.newPage();
+  try {
+    await other.goto(origin + "/mesh-talk/pwa/");
+    await other.locator("#message-text").waitFor();
+    await other.locator("#message-text").fill("From another window");
+    await page.waitForFunction(
+      () =>
+        document.querySelector("#message-text").value === "From another window",
+    );
+    await other.locator("#message-text").fill("");
+    await page.waitForFunction(
+      () => !document.querySelector("#message-text").value,
+    );
+  } finally {
+    await other.close();
+  }
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (value, key) {
+      if (typeof key === "string" && key.startsWith("draft/")) {
+        IDBObjectStore.prototype.put = put;
+        throw new DOMException("No space", "QuotaExceededError");
+      }
+      return put.apply(this, arguments);
+    };
+  });
+  await page.locator("#message-text").fill("Low storage");
+  await page.getByText(/Storage full/).waitFor();
+  await capture("quota");
+  assert.equal(await page.locator("#message-text").inputValue(), "Low storage");
+  console.log("Passed active draft notifications and quota interruption.");
+  await page.evaluate(async () => {
+    const { chatTools } = await import("./chat-tools.js");
+    const copy = document.querySelector("main").cloneNode(true);
+    const lookup = (id) =>
+      copy.querySelector("#" + id) ||
+      document.getElementById(id).cloneNode(true);
+    const tools = chatTools(
+      lookup,
+      (en) => en,
+      lookup("message-text"),
+      () => {},
+      () => {},
+    );
+    for (let i = 0; i < 36; i++) {
+      tools.restoreQuote(i, "quote " + i);
+      tools.enter(i);
+      if (tools.submission("text").text !== "> quote " + i + "\ntext")
+        throw Error("Quote restore");
+    }
+    tools.enter(34);
+    if (tools.submission("text").text !== "text")
+      throw Error("Retained inactive quote");
+  });
   await page.locator("#message-text").fill("Unsent draft");
   await page.locator("#message-text:not([data-saving])").waitFor();
   assert.equal(
@@ -1911,6 +2058,21 @@ try {
     if (!blocked || (await localPreference(name)).text !== "two")
       throw Error("Stale writer cleared draft");
     await saveDraft(name, next, "");
+    const entries = [];
+    try {
+      for (let i = 0; i < 32; i++) {
+        const key = "draft/test-limit-" + i;
+        try {
+          entries.push([key, await saveDraft(key, undefined, "test")]);
+        } catch (error) {
+          if (error.name !== "ConstraintError" || i !== 31) throw error;
+          break;
+        }
+      }
+      if (entries.length !== 31) throw Error("Draft cap missing");
+    } finally {
+      for (const [n, rev] of entries) await saveDraft(n, rev, "");
+    }
   });
   console.log(
     "Passed encrypted unsent draft recovery on reload and stale writer rejection.",
@@ -2014,6 +2176,56 @@ try {
     "Passed cold online relaunch, stable message identity and refusal handling.",
   );
   if (process.env.PWA_TEST_OFFICE === "1") {
+    // Exercise preflight failures before the desktop is stopped. Neither a
+    // reload nor a second automatic submission may bypass the pause.
+    for (const failure of ["denied", "proof"]) {
+      const marker = "Paused preflight " + failure;
+      assert.equal(
+        await page.evaluate(
+          async ({ failure, marker }) => {
+            const { queueText, deliverPending, localPreference, pendingWork } =
+              await import("./outbox.js");
+            const { GatewayError } = await import("./recipient.js");
+            const target = await localPreference("last-recipient");
+            await queueText(
+              target,
+              marker,
+              undefined,
+              undefined,
+              "test-backup",
+            );
+            const reason =
+              failure === "denied"
+                ? new GatewayError("/v1/challenge", 403)
+                : Error("Gateway identity changed");
+            try {
+              await deliverPending(undefined, target, {
+                probe: async () => {
+                  throw reason;
+                },
+              });
+            } catch (error) {
+              if (error !== reason) throw error;
+            }
+            return pendingWork(target);
+          },
+          { failure, marker },
+        ),
+        "manual",
+      );
+      await page.reload();
+      await page
+        .getByText("Sending paused. Check access and tap Retry.")
+        .waitFor();
+      await page.locator("#deliver").click();
+      await page
+        .locator("li.own")
+        .filter({ hasText: marker })
+        .getByText(/Delivered$/)
+        .waitFor();
+      assert.deepEqual(await pending(), []);
+    }
+    console.log("Passed durable denial and invalid preflight proof pauses.");
     const { verifyOffice } =
       await import("./validation/pwa-office-fixture.mjs");
     const httpOnly = process.env.PWA_TEST_GATEWAY_OUTAGE === "http-only";

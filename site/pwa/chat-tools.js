@@ -6,19 +6,23 @@ export function chatTools($, t, field, rememberSheet, onSearchClosed) {
     actions = $("message-actions"),
     quote = $("quote"),
     excerpt = $("excerpt");
-  $("discard").setAttribute("aria-label", t("Remove quote", "取消引用"));
+
   const lookup = $("lookup"),
     query = $("query"),
     list = $("reply-list");
-  for (const [id, label] of Object.entries({
-    find: t("Find in chat", "查找聊天消息"),
-    older: t("Previous match", "上一个结果"),
-    newer: t("Next match", "下一个结果"),
-    "end-find": t("Close search", "关闭查找"),
-    query: t("Search recent messages", "搜索近期消息"),
-  }))
-    $(id).setAttribute("aria-label", label);
-  query.placeholder = t("Recent messages", "近期消息");
+  function localize() {
+    $("discard").setAttribute("aria-label", t("Remove quote", "取消引用"));
+    for (const [id, label] of Object.entries({
+      find: t("Find in chat", "查找聊天消息"),
+      older: t("Previous match", "上一个结果"),
+      newer: t("Next match", "下一个结果"),
+      "end-find": t("Close search", "关闭查找"),
+      query: t("Search recent messages", "搜索近期消息"),
+    }))
+      $(id).setAttribute("aria-label", label);
+    query.placeholder = t("Recent messages", "近期消息");
+  }
+  localize();
   let offset = 0;
   function match(rows, scroll = false) {
     const term = query.value.trim().toLocaleLowerCase();
@@ -76,7 +80,14 @@ export function chatTools($, t, field, rememberSheet, onSearchClosed) {
     if (event.key === "Escape") toggle(false);
     if (event.key === "Enter") step(event.shiftKey ? -1 : 1);
   };
-  const quotes = new Map();
+  // Only the active editor owns a quote. Encrypted drafts own inactive chats.
+  let quoted;
+  const quoteFor = (target) =>
+    quoted?.target === target ? quoted?.value : undefined;
+  function setQuote(target, value) {
+    quoted = value ? { target, value } : undefined;
+    if (target === key) renderQuote();
+  }
   let key, selected;
   function filter() {
     const term = search.value.trim().toLocaleLowerCase();
@@ -126,31 +137,30 @@ export function chatTools($, t, field, rememberSheet, onSearchClosed) {
   };
   function renderQuote() {
     const pinned = nearEnd();
-    const text = quotes.get(key);
+    const text = quoteFor(key);
     quote.hidden = !text;
     excerpt.textContent = text ?? "";
     if (pinned) scroller.scrollTop = scroller.scrollHeight;
     update();
   }
   function removeQuote() {
-    quotes.delete(key);
-    renderQuote();
+    setQuote(key, "");
   }
   $("discard").onclick = () => {
     removeQuote();
+    field.oninput();
     field.focus();
   };
   $("quote-message").onclick = () => {
     const chars = Array.from(selected.replace(/\s+/gu, " ").trim());
-    quotes.delete(key);
-    quotes.set(
+    setQuote(
       key,
       chars.slice(0, 120).join("") + (chars.length > 120 ? "…" : ""),
     );
-    if (quotes.size > 32) quotes.delete(quotes.keys().next().value);
+
     actions.close();
     if (!lookup.hidden) toggle(false);
-    renderQuote();
+    field.oninput();
     field.focus();
   };
   $("cancel-action").onclick = () => actions.close();
@@ -197,6 +207,7 @@ export function chatTools($, t, field, rememberSheet, onSearchClosed) {
     filter,
     match,
     nearEnd,
+    localize,
     update,
     enter(nextKey) {
       if (!lookup.hidden) toggle(false);
@@ -206,13 +217,14 @@ export function chatTools($, t, field, rememberSheet, onSearchClosed) {
       $("contact-hint").hidden = false;
       renderQuote();
     },
+    restoreQuote: setQuote,
     submission(text) {
-      const original = quotes.get(key),
+      const original = quoteFor(key),
         owner = key;
       return {
         text: original ? "> " + original + "\n" + text : text,
         committed() {
-          if (owner === key && original === quotes.get(owner)) removeQuote();
+          if (owner === key && original === quoteFor(owner)) removeQuote();
         },
       };
     },

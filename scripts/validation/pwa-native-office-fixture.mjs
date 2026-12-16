@@ -440,6 +440,48 @@ export async function verifyNativeOffice({
       (key) => document.querySelector("#office-key").value === key,
       key,
     );
+    // Losing the LAN response must not silently post the same envelope
+    // through the newly selected public office, even on a manual attempt.
+    assert.deepEqual(
+      await page.evaluate(
+        async ({ url, key }) => {
+          const { localPreference, pendingWork, deliverPending } =
+            await import("./outbox.js");
+          const peer = await localPreference("last-recipient");
+          return [
+            await pendingWork(peer, { url, key }),
+            await deliverPending({ url, key }, peer),
+          ];
+        },
+        { url: office, key },
+      ),
+      ["route", 0],
+    );
+    assert.deepEqual(
+      envelopes.map(([url]) => url),
+      [local],
+    );
+    await page.locator("#deposit").click();
+    await page
+      .locator("#office-status")
+      .filter({ hasText: "Retry pending messages using their original route." })
+      .waitFor();
+    assert.equal(envelopes.length, 1);
+    await page.locator("#offices").selectOption(identity.publicKey);
+    await page.waitForFunction(
+      (key) => document.querySelector("#office-key").value === key,
+      identity.publicKey,
+    );
+    await page.locator("#deposit").click();
+    await page
+      .getByText("Post office confirmed custody of 1 message(s).")
+      .waitFor();
+    await page.locator("#offices").selectOption(key);
+    await page.waitForFunction(
+      (key) => document.querySelector("#office-key").value === key,
+      key,
+    );
+    console.log("Passed original office pin after lost custody response.");
     await page.locator("#deposit").click();
     await page
       .getByText("Post office confirmed custody of 1 message(s).")
@@ -447,12 +489,13 @@ export async function verifyNativeOffice({
     page.off("request", track);
     assert.deepEqual(
       envelopes.map(([url]) => url),
-      [local, office],
+      [local, local, office],
     );
     assert.ok(
       // Event ID and all signed fields must match. Both offices validate
       // signatures independently, so exclude the signature bytes themselves.
-      envelopes[0][1].slice(0, -128) === envelopes[1][1].slice(0, -128),
+      envelopes[0][1].slice(0, -128) === envelopes[1][1].slice(0, -128) &&
+        envelopes[0][1].slice(0, -128) === envelopes[2][1].slice(0, -128),
       "unchanged encrypted envelope after switching offices",
     );
     // Require actual native delivery before any bridge can replay the copy.

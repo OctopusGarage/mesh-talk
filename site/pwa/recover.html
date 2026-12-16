@@ -71,6 +71,31 @@
       button:disabled {
         opacity: 0.65;
       }
+      html[data-installed] {
+        touch-action: pan-x pan-y;
+        overscroll-behavior: none;
+        scrollbar-width: none;
+      }
+      html[data-installed]::-webkit-scrollbar {
+        display: none;
+      }
+      main {
+        padding-inline: max(1rem, env(safe-area-inset-left))
+          max(1rem, env(safe-area-inset-right));
+      }
+      button:focus-visible,
+      a:focus-visible {
+        outline: 3px solid currentColor;
+        outline-offset: 3px;
+      }
+      button:active {
+        filter: brightness(0.88);
+      }
+      @media (forced-colors: active) {
+        button {
+          border: 1px solid ButtonText;
+        }
+      }
       [hidden] {
         display: none;
       }

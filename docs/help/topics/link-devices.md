@@ -177,14 +177,14 @@ and verify the root fingerprint again.
 
 Turn on **Larger text** in **Settings** or **Connection details**. The installed app keeps
 a steady page scale. Tap a message to select or copy its text. **Share app link**
-shares the public starting page and leaves out your private invitation.
+shares the public starting page and leaves out your private invitation. The installation QR on supported public sites opens the same address. Only a private code from your computer can authorize the phone.
 
 Choose **Settings → Language** to follow the system or use English or
-Simplified Chinese. The app reopens Settings after a change.
+Simplified Chinese. The language changes in place. The System default option uses the first supported browser language. Chinese variants use Simplified Chinese and unsupported lists use English.
 
-Unsent text is saved locally for up to 32 conversations. Leave the app
+Unsent text and its quoted excerpt are saved together in encrypted local storage for up to 32 conversations. Leave the app
 open if it reports an unsaved draft. Check other windows and available
-storage first. A quote selection lasts only in this window. Scrolling up
+storage first. Other open windows on the same installation can refresh the saved draft. An unsaved edit stays in its own window. Scrolling up
 keeps your place when possible. Tap **Latest** or the new-message count
 to jump to the bottom. The count covers arrivals in the open chat.
 
@@ -300,8 +300,7 @@ between matches. Close search and tap **Latest** to return to the bottom.
 
 Tap a message to copy it or choose **Quote reply**. The excerpt travels as
 plain text inside the encrypted message, so older clients can display it.
-Tap × to remove it before sending. Drafts and quotes stay in this tab until
-reload, with up to 32 conversations retained for each.
+Tap × to remove it before sending. Wait for the draft to save before closing. Sending a reply clears only the matching saved revision.
 
 Tap the strip under the contact name to see **Forwarding nodes**.
 **Current** shows the route selected for this chat. A saved office is not
@@ -348,7 +347,7 @@ when done. Closing the sheet also clears the displayed grant.
 
 Selecting a saved office identifies the target for manual transfers. Check
 the host under **Manual transfer** before depositing messages or checking
-replies. Use the route buttons to change how the chat normally sends.
+replies. Automatic retries stay with the original office. After a lost response, retry at the original office first. After confirmed custody, **Deposit pending messages** can copy the same signed envelope to another office. Use the route buttons to change how the chat normally sends.
 
 The phone remembers your choice for this chat. When the computer becomes
 unreachable, the phone uses the backup. Keep the chat open to switch back

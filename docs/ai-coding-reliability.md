@@ -1883,10 +1883,14 @@ delete a newer edit. For reload tests, wait for the exact committed value
 or anchor and offset. A prior record may already exist. Check the restored
 UI and a second writer in `scripts/e2e-pwa-enrollment.mjs`. Reconstruct
 retry eligibility from the durable queue including any explicit pause.
+Save the send intent before any route probe. Only an unattempted intent
+can switch to its authorized backup. Freeze the desktop route before sending,
+or atomically replace the pending entry with its office envelope and ratchet
+checkpoint. Exercise page loss during route selection as well as response loss.
 A recent-message display window can evict pending rows. Test a hidden
 queued item, a denied submission and a forged response across reloads.
 
-For an offline app shell, HTTP success does not establish a consistent
+For an offline app shell, a matching cache key or HTTP success does not establish a consistent
 release. The site builder records each asset digest before publication.
 The service worker validates the complete candidate cache before activation
 and preserves the active cache on failure. Exercise a stale asset served

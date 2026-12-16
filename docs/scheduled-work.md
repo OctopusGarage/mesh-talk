@@ -199,7 +199,7 @@ or invalid proof stops them sooner. Ordinary submissions skip unexpired
 custody. Manual deposit can explicitly transfer the message to an office.
 
 The PWA editor and history view each coalesce local changes with one
-200 ms timeout. Input saves encrypted text. Scrolling or closing search
+200 ms timeout. Input saves encrypted text and its quoted excerpt. The active editor broadcasts only a committed revision to same-installation windows. A matching revision requires no read. Coalesce overlapping changes into a trailing read, keep unsaved edits, and check again on foreground return. Close the subscription on page hide or conversation replacement. Scrolling or closing search
 saves the visible message and its offset. Skip identical projections.
 Leaving the chat or hiding the page flushes pending work where possible.
 Neither timeout repeats or initiates a network request. The enrollment

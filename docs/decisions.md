@@ -677,9 +677,19 @@ messages read. A missing anchor falls back to the latest message.
 The verified directory remains authoritative for contact selection.
 Keep the online recovery entry independent from the offline shell. Verify
 an evicted asset against the active version before serving its replacement.
-Only an explicit repair rechecks every cached digest. Idle clients do no work.
+Verify every cached digest before reporting offline readiness. Concurrent checks
+share the same work. Idle clients do no work.
 Version changes require explicit activation or the normal worker lifecycle.
 Do not replace an active editor or force a different window to reload.
+
+## Commit phone work before choosing a network route
+
+The PWA stores text and quotes together under the installation key. Other windows
+observe revision changes without sharing draft bodies. A send with a configured
+backup starts as a durable desktop intent. Only before the first submission may it
+be sealed for that backup with the same logical ID. Once a route can have received
+the message, retries stay with that owner. Only verified custody permits a manual
+copy of the signed event to another office. See the [phone recovery rules](ai-coding-reliability.md).
 
 ## Test the mobile PWA on Cloudflare before opening its integration PR
 

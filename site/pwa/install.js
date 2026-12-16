@@ -7,6 +7,23 @@ export function installControls($, t) {
     feedback = $("install-feedback");
   const address = $("public-address");
   address.value = home;
+  // Codes are public artwork. Never encode the current URL or a private fragment.
+  const code = new Map([
+    [
+      "https://mesh-talk-pwa-uat-ebf2db82.kingson4wu.workers.dev/mesh-talk/pwa/",
+      "./install-dev.svg",
+    ],
+    ["https://octopusgarage.github.io/mesh-talk/pwa/", "./install.svg"],
+  ]).get(home);
+  if (code) {
+    const image = $("install-qr").querySelector("img");
+    image.onload = () => {
+      $("install-qr").hidden = false;
+    };
+    $("public-link").addEventListener("toggle", () => {
+      if ($("public-link").open && !image.hasAttribute("src")) image.src = code;
+    });
+  }
   // Only choose help copy here. Browser capability still owns installation.
   const platform = /Android/i.test(navigator.userAgent)
     ? "android"
@@ -46,6 +63,7 @@ export function installControls($, t) {
     render();
   });
   prompt.onclick = async () => {
+    feedback.textContent = "";
     const event = pending;
     if (!event) return;
     pending = undefined;
