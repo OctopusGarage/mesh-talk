@@ -124,10 +124,11 @@ class Preparation {
     return this.checking;
   }
   private async readMembership() {
+    const startedAt = performance.now();
     try {
       do {
         this.dirty = false;
-        const linked = await isLinkedDevice(this.owner, this.peer);
+        const linked = await isLinkedDevice(this.owner, this.peer, startedAt);
         if (current !== this) return false;
         if (
           !linked ||

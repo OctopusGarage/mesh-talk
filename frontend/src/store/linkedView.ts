@@ -1,3 +1,4 @@
+import { readWithDeadline } from "@/lib/readDeadline";
 import { isMacOverlay } from "@/lib/platform";
 import type { CallSignalEvent } from "@/lib/types";
 import { LinkedControl, controlLabel, monitorSize } from "./linkedControl";
@@ -100,9 +101,21 @@ export function linkedViewBusy() {
   return !!slot.active;
 }
 
-export async function isLinkedDevice(owner: string, peer: string) {
-  return (await chat.getDeviceSyncStatus(owner)).some(
-    (d) => d.device_id === peer,
+export async function isLinkedDevice(
+  owner: string,
+  peer: string,
+  startedAt = performance.now(),
+) {
+  const deadline = startedAt + 10_000;
+  const remaining = deadline - performance.now();
+  if (remaining <= 0) return false;
+  const devices = await readWithDeadline(
+    () => chat.getDeviceSyncStatus(owner),
+    remaining,
+  );
+  // A suspended WebView may deliver the native reply before its overdue timer.
+  return (
+    performance.now() < deadline && devices.some((d) => d.device_id === peer)
   );
 }
 

@@ -607,6 +607,13 @@ The [linked-adoption admission regression](../src-tauri/src/runtime_admission.rs
 holds the initial node lock through the deadline and checks that releasing it
 cannot launch the expired request.
 
+For a permission that depends on a refreshed snapshot, keep one deadline
+across coalesced reads. Reject late results even if a suspended renderer
+processes the reply before the timer. Release the dependent permission on
+timeout while keeping the native read counted until it settles. The
+[linked view tests](../frontend/src/store/linkedView.test.ts) cover a stalled
+refresh during sharing and an invalidation that requires a second read.
+
 Immediate best-effort sends must reuse the bounded delivery exchange owner;
 wrapping only the background retry leaves the public send waiting indefinitely
 after a peer authenticates but stops replying. Direct and relay alternatives

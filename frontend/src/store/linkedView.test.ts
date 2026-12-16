@@ -849,3 +849,100 @@ it("reclaims each prepared visit and refuses to evict replay history to make roo
   expect(vi.getTimerCount()).toBe(0);
   expect(picker).toHaveBeenCalledOnce();
 });
+
+it("revokes control on a stalled roster refresh and ignores its late success", async () => {
+  const { close } = mockConnection();
+  const pc = new RTCPeerConnection();
+  vi.stubGlobal("RTCPeerConnection", function () {
+    return pc;
+  });
+  const { source, cloneStop } = prepareCapture();
+  source.getSettings = () => ({
+    displaySurface: "monitor",
+    width: 1920,
+    height: 1080,
+  });
+  vi.spyOn(linkedInput, "authorize").mockResolvedValue("token");
+  const end = vi.spyOn(linkedInput, "end").mockResolvedValue();
+  expect(await prepareView("owner", "viewer", true)).toBe(true);
+  incoming("viewer");
+  await vi.advanceTimersByTimeAsync(1);
+  Object.defineProperty(pc, "connectionState", { value: "connected" });
+  pc.onconnectionstatechange!({} as Event);
+  const read = vi.mocked(chat.getDeviceSyncStatus);
+  const roster = await read("owner");
+  let resolve!: (value: typeof roster) => void;
+  read.mockClear().mockReturnValueOnce(
+    new Promise((done) => {
+      resolve = done;
+    }),
+  );
+  rosterChanged();
+  rosterChanged();
+  await vi.advanceTimersByTimeAsync(9999);
+  expect(usePreparedView.getState().status?.phase).toBe("sharing");
+  await vi.advanceTimersByTimeAsync(1);
+  expect(usePreparedView.getState().status).toBeNull();
+  expect(close).toHaveBeenCalledOnce();
+  expect(stop).toHaveBeenCalledOnce();
+  expect(cloneStop).toHaveBeenCalledOnce();
+  expect(end).toHaveBeenCalledExactlyOnceWith("token");
+  resolve(roster);
+  await vi.advanceTimersByTimeAsync(1);
+  incoming("viewer", id.replace("1", "2"));
+  expect(read).toHaveBeenCalledOnce();
+  expect(source.clone).toHaveBeenCalledOnce();
+  expect(usePreparedView.getState().status).toBeNull();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("keeps the original roster deadline across a coalesced follow-up", async () => {
+  mockConnection();
+  prepareCapture();
+  expect(await prepareView("owner", "viewer")).toBe(true);
+  const read = vi.mocked(chat.getDeviceSyncStatus);
+  const roster = await read("owner");
+  let finish!: (value: typeof roster) => void;
+  read
+    .mockClear()
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          setTimeout(() => resolve(roster), 9000);
+        }),
+    )
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+  rosterChanged();
+  rosterChanged();
+  await vi.advanceTimersByTimeAsync(9000);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(usePreparedView.getState().status?.phase).toBe("ready");
+  await vi.advanceTimersByTimeAsync(1000);
+  finish(roster);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(usePreparedView.getState().status).toBeNull();
+  expect(stop).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("rejects an overdue native reply delivered before the WebView timer", async () => {
+  mockConnection();
+  prepareCapture();
+  expect(await prepareView("owner", "viewer")).toBe(true);
+  const read = vi.mocked(chat.getDeviceSyncStatus);
+  const roster = await read("owner");
+  const overdue = performance.now() + 10_001;
+  read.mockImplementationOnce(async () => {
+    vi.spyOn(performance, "now").mockReturnValue(overdue);
+    return roster;
+  });
+  rosterChanged();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(usePreparedView.getState().status).toBeNull();
+  expect(stop).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+});

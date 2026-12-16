@@ -80,7 +80,11 @@ Subscribe to device changes before the first membership read. Keep the
 grant unavailable to incoming requests through local approval and a fresh
 membership check after the native prompt. Device changes and negotiation
 share one in-flight roster read per grant. Coalesce changes during the read
-into one follow-up before using its result. Check again before answering.
+into one follow-up before using its result. The first read and any follow-ups
+share one ten-second deadline. An overdue reply cannot extend the grant,
+even if the WebView delivers it before the timeout callback. A timed-out
+native read retains its shared capacity slot until it finishes.
+Check again before answering.
 A missing device or failed read retires the entire grant, including its
 selected capture and native token. Restoring membership cannot revive it.
 A late result from a retired grant cannot cancel a replacement.
