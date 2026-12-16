@@ -352,7 +352,8 @@
       "rubric": [
         "Draft and quote keys include account and device, the maps have bounded lifetimes and issuing a new search never persists query text.",
         "A multiline composer can grow and retain input on failed queue insertion. Sending without content is blocked.",
-        "Bound drafts and distinguish quota, revision conflicts and the entry cap. A second window can refresh a clean editor without overwriting dirty input."
+        "Bound drafts and distinguish quota, revision conflicts and the entry cap. A second window can refresh a clean editor without overwriting dirty input.",
+        "If saving an edit fails but enqueue succeeds, retire only the previous matching draft revision. Do not resurrect sent text or erase a competing writer."
       ],
       "captures": [
         "draft",
@@ -377,7 +378,8 @@
         "Connectivity feedback preserves the distinction between saved, accepted, held and delivered.",
         "A reopened chat can drain its outbox without an online event. Temporary network failure has bounded recovery. Denied authorization and invalid proofs stop automatic retries.",
         "Retry uses saved work and does not consume a new draft. Back or route changes cannot redirect an in-flight send.",
-        "Persist before probing a backup. When the first submission might have succeeded, retries must retain that route."
+        "Persist before probing a backup. When the first submission might have succeeded, retries must retain that route.",
+        "When a send needs manual retry, foreground inbox checks continue without resubmitting the paused event. Hidden and offline chats never poll the inbox."
       ],
       "captures": [
         "offline"
@@ -568,6 +570,8 @@
       "name": "Offline repair",
       "subject_file": "site/pwa/offline.js",
       "context_files": [
+        "site/pwa/shell.js",
+        "site/pwa/shell.css",
         "site/pwa/recover.html",
         "site/pwa/recover.js",
         "tools/help/build-site.mjs",
@@ -581,7 +585,7 @@
       "rubric": [
         "Readiness depends on the active cache. An unsuccessful update cannot force a running client to reload.",
         "An open second window or unfinished edit blocks manual activation. An update preserves local device identity.",
-        "A damaged app module cannot block the independent recovery entry. Missing assets from a different release must not execute.",
+        "A damaged app module cannot block the independent recovery entry or prevent the startup status from using the selected language. Missing assets from a different release must not execute.",
         "Repair checks revision integrity and never deletes private storage. A failed repair has an actionable retry.",
         "A present cache entry with corrupt bytes must fail readiness before explicit repair."
       ],

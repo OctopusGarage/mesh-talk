@@ -375,8 +375,9 @@ export async function verifyOffice(page, origin, tls, listen, native) {
         window.fetch = (url, ...args) => {
           if (
             String(url).endsWith("/v1/challenge") &&
-            document.querySelector("#send").disabled &&
-            !document.querySelector("#message-text").value
+            document.querySelector("#settings").disabled &&
+            document.querySelector("#reply-list li.own:last-child button")
+              ?.textContent === "Offline custody via public office"
           ) {
             window.selectingRoute = true;
             return new Promise(() => {});

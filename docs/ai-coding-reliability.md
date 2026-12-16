@@ -1879,7 +1879,11 @@ renderer disappeared immediately after reporting success.
 The standalone phone PWA has no native profile IPC. Its local encrypted
 IndexedDB records belong to that installation. Compare a draft revision
 inside the same transaction that consumes it. A stale window must never
-delete a newer edit. For reload tests, wait for the exact committed value
+delete a newer edit. If a final draft write fails but enqueue succeeds,
+retire the superseded revision in the enqueue transaction. Verify a clean
+relaunch and a competing edit. Treat a paused submission separately from
+inbox eligibility. Test a new inbound message before tapping Retry and
+check the original outbox ID and recipient count. For reload tests, wait for the exact committed value
 or anchor and offset. A prior record may already exist. Check the restored
 UI and a second writer in `scripts/e2e-pwa-enrollment.mjs`. Reconstruct
 retry eligibility from the durable queue including any explicit pause.

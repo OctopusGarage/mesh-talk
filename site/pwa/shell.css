@@ -542,3 +542,8 @@ code {
     outline-offset: -3px;
   }
 }
+
+html:lang(zh) #launch [lang="en"],
+html:lang(en) #launch [lang="zh-Hans"] {
+  display: none;
+}

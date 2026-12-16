@@ -798,6 +798,7 @@ export async function deliverPending(
         if (row.account !== owner || row.recipient !== target.device) continue;
         if (!canSubmit(row, office, transfer)) continue;
         if (!transfer && row.custody?.receipt.expires > Date.now()) continue;
+        if (row.requiresRetry && recoveryOnly) break;
         if (row.requiresRetry && !explicitRetry)
           throw Object.assign(Error("Retry the saved message first"), {
             retryRequired: true,

@@ -655,12 +655,13 @@ Restore pending sends from the outbox even when the app missed the online
 event. Retry transport failures and temporary gateway failures after 1.5,
 3, 6 and 12 seconds. A hidden chat makes no new attempts. Preserve the
 original delivery path and message ID. Authorization and proof errors stop
-automatic retries in the current chat. Keep manual retry available.
+automatic submissions of the affected message. The same timer continues
+authorized foreground reads while manual retry is available.
 
 ## Keep phone message actions compatible with desktop text chat
 
 Search only the visible conversation previews and the loaded message window.
-Keep draft quotes in the tab, keyed by account and device. Submit an excerpt
+Store quotes with the encrypted draft, keyed by account and device. Submit an excerpt
 as ordinary message text through the existing encrypted queue. A quote is
 removable context before sending, never a verified attribution or a separate
 delivery event. Retry only the original queued message.

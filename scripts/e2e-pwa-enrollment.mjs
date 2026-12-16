@@ -729,6 +729,7 @@ try {
       "Offline custody via public office",
       "Upgraded pending message",
       "Return via paired computer",
+      "Paused preflight denied",
       "Direct native office delivery",
     ])
       if (line.includes(text))
@@ -1913,11 +1914,12 @@ try {
   } finally {
     await other.close();
   }
+  await page.locator("#message-text").fill("Previous saved version");
+  await page.locator("#message-text:not([data-saving])").waitFor();
   await page.evaluate(() => {
     const put = IDBObjectStore.prototype.put;
     IDBObjectStore.prototype.put = function (value, key) {
       if (typeof key === "string" && key.startsWith("draft/")) {
-        IDBObjectStore.prototype.put = put;
         throw new DOMException("No space", "QuotaExceededError");
       }
       return put.apply(this, arguments);
@@ -1927,7 +1929,61 @@ try {
   await page.getByText(/Storage full/).waitFor();
   await capture("quota");
   assert.equal(await page.locator("#message-text").inputValue(), "Low storage");
-  console.log("Passed active draft notifications and quota interruption.");
+  await page.locator("#send").click();
+  await page
+    .locator("li.own")
+    .filter({ hasText: "Low storage" })
+    .getByText(/Delivered$/)
+    .waitFor();
+  await page.reload();
+  await page.locator("#message-text").waitFor();
+  assert.equal(
+    await page.locator("#message-text").inputValue(),
+    "",
+    "A superseded draft returned after delivery",
+  );
+  console.log(
+    "Passed active draft notifications and delivery after draft quota failure.",
+  );
+  // A concurrent writer can commit before its broadcast reaches the editor.
+  // Advance its revision without a notification, then submit the stale edit.
+  await page.locator("#message-text").fill("Before concurrent edit");
+  await page.locator("#message-text:not([data-saving])").waitFor();
+  await page.evaluate(async () => {
+    const { localPreference, saveDraft } = await import("./outbox.js");
+    const { savedBinding } = await import("./device.js");
+    const { hex } = await import("./wire.js");
+    const peer = await localPreference("last-recipient");
+    const key =
+      "draft/" +
+      hex((await savedBinding()).certificate.account_ed25519_pub) +
+      "/" +
+      peer.account +
+      "/" +
+      peer.device;
+    const saved = await localPreference(key);
+    await saveDraft(key, saved.revision, "Keep competing revision");
+  });
+  await page.locator("#message-text").fill("Send stale edit");
+  await page.getByText(/Another window changed this draft/).waitFor();
+  await page.locator("#send").click();
+  await page
+    .locator("li.own")
+    .filter({ hasText: "Send stale edit" })
+    .getByText(/Delivered$/)
+    .waitFor();
+  await page.waitForFunction(
+    () =>
+      document.querySelector("#message-text").value ===
+      "Keep competing revision",
+  );
+  await page.reload();
+  await page.locator("#message-text").waitFor();
+  assert.equal(
+    await page.locator("#message-text").inputValue(),
+    "Keep competing revision",
+  );
+  console.log("Passed competing draft preservation through send and reload.");
   await page.evaluate(async () => {
     const { chatTools } = await import("./chat-tools.js");
     const copy = document.querySelector("main").cloneNode(true);
@@ -2014,9 +2070,15 @@ try {
     ).put("./unrelated", new Response("preserve"));
     return registration.scope;
   });
+  await page.evaluate(() =>
+    localStorage.setItem("mesh-talk.language", "zh-Hans"),
+  );
   await page.reload();
   await page.locator("#launch a").waitFor();
   assert.ok(await page.locator("#compose").isHidden());
+  assert.equal(await page.locator("html").getAttribute("lang"), "zh-Hans");
+  assert.match(await page.locator("#launch").innerText(), /正在打开聊天/);
+  await page.evaluate(() => localStorage.setItem("mesh-talk.language", "en"));
   await page.locator("#launch a").click();
   await page.locator("#restore:enabled").waitFor();
   await capture("recovery-entry");
@@ -2217,6 +2279,22 @@ try {
       await page
         .getByText("Sending paused. Check access and tap Retry.")
         .waitFor();
+      if (failure === "denied") {
+        const saved = await pending();
+        assert.equal(saved.length, 1);
+        peer.stdin.write("/account-msg " + account + " InboxDuringPause\n");
+        await nextMatch(/from .*: (InboxDuringPause)$/);
+        await page
+          .locator("#reply-list")
+          .getByText("InboxDuringPause", { exact: true })
+          .waitFor({ timeout: 35000 });
+        assert.deepEqual(await pending(), saved);
+        assert.ok(await page.locator("#deliver").isVisible());
+        assert.equal(observed.get(marker) ?? 0, 0);
+        console.log(
+          "Passed automatic inbox reads with the original send still paused.",
+        );
+      }
       await page.locator("#deliver").click();
       await page
         .locator("li.own")
@@ -2224,6 +2302,7 @@ try {
         .getByText(/Delivered$/)
         .waitFor();
       assert.deepEqual(await pending(), []);
+      if (failure === "denied") assert.equal(observed.get(marker), 1);
     }
     console.log("Passed durable denial and invalid preflight proof pauses.");
     const { verifyOffice } =

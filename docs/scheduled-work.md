@@ -211,8 +211,11 @@ when unchanged. With office presence enabled, cap the interval at six
 seconds during active renewal. Reuse that pass for an authorized desktop
 recovery read at most once every 30 seconds on backup, or on explicit refresh.
 Skip automatic return while any submission or receipt needs the office.
-A failure waits 30 seconds. Pause while sending, waiting for a
-retry, offline, hidden, in settings or outside the conversation. No worker
+A failed read waits 30 seconds. During bounded automatic send recovery the
+same timer drives the next attempt. Once attempts are exhausted or an
+explicit retry is required, resume normal inbox checks without resubmitting
+paused messages. Pause while sending, offline, hidden, in settings or
+outside the conversation. No worker
 polls in the background. Verify foreground receipt without a refresh in
 `scripts/e2e-pwa-enrollment.mjs`.
 

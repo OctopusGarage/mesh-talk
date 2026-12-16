@@ -53,10 +53,17 @@
   updateMode();
   mode.addEventListener("change", updateMode);
   window.addEventListener("pageshow", updateMode);
+  // Resolve the launch screen before the application module can fail.
+  let locale =
+    navigator.languages?.find((code) => /^(zh|en)(-|$)/i.test(code)) ??
+    navigator.language;
   try {
+    const saved = localStorage.getItem("mesh-talk.language");
+    if (saved === "zh-Hans" || saved === "en") locale = saved;
     if (localStorage.getItem("mesh-talk.large-text") === "1")
       root.setAttribute("data-large-text", "");
   } catch {
     /* Browser storage can be unavailable before pairing. */
   }
+  root.lang = /^zh/i.test(locale) ? "zh-Hans" : "en";
 })();

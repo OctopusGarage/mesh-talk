@@ -323,7 +323,8 @@ The phone keeps up to 256 pending messages. Open the original chat and keep
 it in the foreground after reconnecting. Mesh Talk retries saved messages
 automatically, including after a restart. If your gateway is still unreachable
 after several attempts, check its connection and tap **Retry** on the original
-message. You can leave a new draft in the composer. Each retry reuses the
+message. While you wait to retry, the open chat still checks for replies
+when the connection and your access allow it. You can leave a new draft in the composer. Each retry reuses the
 saved message identifier. A denial or invalid response pauses automatic
 sending even after restart. For 403, check phone and contact permissions.
 After verifying access, tap **Retry** in that chat on the original route.

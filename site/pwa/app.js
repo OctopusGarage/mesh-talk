@@ -1894,8 +1894,13 @@ function schedule(readAfter = delay) {
     document.hidden
   )
     return;
-  if (!retry.hidden) {
-    if (recoveryStep === null || recoveryStep >= recoveryDelays.length) return;
+  // A paused or exhausted send cannot monopolize the foreground inbox.
+  // Keep one deadline. Reads never grant permission to retry a paused row.
+  if (
+    !retry.hidden &&
+    recoveryStep !== null &&
+    recoveryStep < recoveryDelays.length
+  ) {
     const target = recipient,
       epoch = routeEpoch;
     timer = setTimeout(() => {
@@ -2007,8 +2012,8 @@ async function check(now = false) {
 }
 function resumeChat(now = false) {
   if (!active() || sending || reading || !recipient) return;
-  if (retry.hidden) check(now);
-  else if (recoveryStep !== null) {
+  if (retry.hidden || recoveryStep === null) check(now);
+  else {
     recoveryStep = 0;
     send(undefined, true);
   }
@@ -2117,7 +2122,9 @@ async function send(text, automatic = false) {
       await flushDraft();
       const owner = editor;
       const submit = writes.then(async () => {
-        const clear = owner?.saved === text && owner.savedQuote === owner.quote;
+        // A failed flush can leave an older revision of this same edit.
+        // queueText compares that revision inside its enqueue transaction.
+        const clear = owner?.text === text;
         await queueText(
           target,
           submission.text,
@@ -2126,6 +2133,7 @@ async function send(text, automatic = false) {
           backupOffice?.key,
         );
         if (clear) {
+          if (owner.dirty) owner.pendingRefresh = true;
           owner.revision = undefined;
           owner.saved = owner.savedQuote = "";
           announceDraft(owner);
