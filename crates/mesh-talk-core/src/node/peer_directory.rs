@@ -524,11 +524,16 @@ impl PeerDirectory {
         }
         self.record_bound(announce, false, true)
     }
-    pub(super) fn browser_devices(&self, account: &str) -> Vec<PublicIdentity> {
+    pub(super) fn mailbox_candidates(&self, account: &str) -> Vec<(PublicIdentity, bool)> {
         self.records
             .iter()
-            .filter(|proof| proof.tcp_port == 0 && proof.account_id().as_deref() == Some(account))
-            .map(Announce::public)
+            .filter(|proof| {
+                !proof.post_office
+                    && proof.account_id().as_deref() == Some(account)
+                    && self.accepts_binding(proof)
+                    && !self.ambiguous_accounts.contains(&proof.public())
+            })
+            .map(|proof| (proof.public(), proof.tcp_port == 0))
             .collect()
     }
     fn record_bound(
@@ -575,7 +580,16 @@ impl PeerDirectory {
                 {
                     return Err(RecordRejection::AccountRootChange.error());
                 }
-                if existing == announce {
+                // An office lease advertises its own port. Keep the signed
+                // mailbox identity when the same browser renews presence.
+                // Explicit rehomes and linked-device changes still win.
+                if existing == announce
+                    || (!accept_account_change
+                        && !browser
+                        && existing.tcp_port == 0
+                        && existing.account_cert == announce.account_cert
+                        && !announce.post_office)
+                {
                     return Ok(());
                 }
                 next[i] = announce.clone();
@@ -1197,6 +1211,32 @@ mod tests {
                 .is_err()
         );
         assert!(directory.announcements().is_empty());
+    }
+
+    #[test]
+    fn browser_mailbox_survives_office_presence_and_restart() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("peers");
+        let device = DeviceIdentity::generate();
+        let account = Account::generate();
+        let browser = Announce::new_with_account(&device, &account, "Alice", 0);
+        let mut directory = PeerDirectory::open(&path, "pw").unwrap();
+        directory.record_browser(&browser).unwrap();
+        let revision = directory.revision();
+        for port in [443, 8878] {
+            let presence = Announce::new_with_account(&device, &account, "Alice", port);
+            directory.record(&presence).unwrap();
+        }
+        let reopened = PeerDirectory::open(&path, "pw").unwrap();
+        assert_eq!(
+            reopened.mailbox_candidates(&account.account_id()),
+            vec![(device.public(), true)]
+        );
+        assert_eq!(directory.revision(), revision);
+        let other = Account::generate();
+        let changed = Announce::new_with_account(&device, &other, "Alice", 443);
+        assert!(directory.record(&changed).is_err());
+        assert!(directory.mailbox_candidates(&other.account_id()).is_empty());
     }
 
     #[test]

@@ -630,13 +630,31 @@ impl Node {
             })
             .collect::<Result<_, NodeError>>()?;
         if let Some(account) = target.as_deref().filter(|a| *a != self.account_id()) {
-            let privacy = self.privacy.state.read().expect("privacy");
-            if let Some(state) = privacy.as_ref() {
-                for device in state.proofs.browser_devices(account) {
-                    if !bindings.iter().any(|(known, _)| known == &device) {
-                        bindings.push((device, Some(account.to_owned())));
-                    }
+            // Post-office routes expire without leaving a dialable IP. A
+            // previous DM session can still receive a mailbox copy, even
+            // when the desktop confirms before the next phone lease.
+            let candidates = self
+                .privacy
+                .state
+                .read()
+                .expect("privacy")
+                .as_ref()
+                .map(|state| state.proofs.mailbox_candidates(account))
+                .unwrap_or_default();
+            for (device, browser) in candidates {
+                if bindings.iter().any(|(known, _)| known == &device)
+                    || !self.known_account_allowed(&device)
+                    || !self.personal_peer_allowed(&device, None)
+                    || (!browser
+                        && !self
+                            .dm_ratchet
+                            .lock()
+                            .expect("ratchet")
+                            .has_session(&device))
+                {
+                    continue;
                 }
+                bindings.push((device, Some(account.to_owned())));
             }
         }
         store.check_capacity(bindings.len(), plaintext.len() as u64)?;

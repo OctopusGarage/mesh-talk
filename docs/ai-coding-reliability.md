@@ -392,6 +392,14 @@ and retain current policy/revocation fences. The
 actual verifier calls through `Node::certified_sibling` while rejecting forged
 admission/reopen records and substituted exchange keys.
 
+Test lease expiry before account fanout separately from retry after sibling
+confirmation. A durable mailbox destination must survive the loss of a live
+route without authorizing a new device from discovery alone. The
+[account reply test](../crates/mesh-talk-core/src/node/delivery_runtime_tests.rs)
+checks the offline device can decrypt each copy and excludes a sessionless
+introduction. The [directory tests](../crates/mesh-talk-core/src/node/peer_directory.rs)
+cover presence renewal, restart and conflicting account roots.
+
 Async discovery observers must use the existing owned asynchronous peer-cache
 snapshot and preserve persistence errors. The synchronous desktop convenience
 snapshot writes storage and converts errors to an empty roster; polling it can

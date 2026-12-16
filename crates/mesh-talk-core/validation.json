@@ -1189,6 +1189,8 @@
     {
       "id": "core-private-route-probe-capacity",
       "paths": [
+        "crates/mesh-talk-core/src/node/dm.rs",
+        "crates/mesh-talk-core/src/node/peer_directory.rs",
         "crates/mesh-talk-core/src/node/privacy_routing.rs",
         "crates/mesh-talk-core/src/node/account_sync.rs",
         "crates/mesh-talk-core/src/node/privacy_runtime_tests.rs",
@@ -1221,6 +1223,8 @@
             "account_dm_recovers_when_only_the_mailbox_returns",
             "segmented_account_dm_recovers_when_only_the_mailbox_returns",
             "account_dm_mailbox_retry_",
+            "account_reply_keeps_established_mailbox_after_office_presence_expires",
+            "browser_mailbox_survives_office_presence_and_restart",
             "unchanged_unreachable_destination_paces_repair_but_new_demand_is_immediate",
             "historical_route_probes_leave_capacity_for_healthy_foreground_sync",
             "dm_flush_skips_cached_recipient_after_relay_only_discovery",

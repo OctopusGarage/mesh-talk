@@ -1269,6 +1269,15 @@ short-lived signed device presence through the approved directory while the
 conversation is active. Directory visibility, custody and delivery are
 independent. See [office setup](post-office-federation.md#browser-access-and-public-post-office).
 
+An expired office introduction removes the route. It must not erase an
+authenticated browser mailbox binding. When an account DM is accepted, include
+a route-less recipient with an exact, unambiguous current account binding and
+an established DM session or a signed browser identity. Apply current privacy
+policy and deduplicate by device before committing the existing outbox. Never
+turn this evidence into a dial address, live presence or a delivery receipt.
+This also covers prior office-only contacts whose last proof carries the
+office port. Do not replay completed account messages to newly learned devices.
+
 ## Keep nearby publishing in Mesh Talk
 
 Nearby Posts uses Mesh Talk accounts and Foundation-backed secure sessions.
