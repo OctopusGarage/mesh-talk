@@ -119,19 +119,44 @@ pub(super) fn inline_video(m: &crate::file::AnyManifest) -> bool {
         && super::files::mime_from_name(m.name()) == m.mime()
 }
 
+// A recorder label is a presentation hint, never sufficient for consent by itself.
+pub(super) fn voice_mime(name: &str) -> Option<&'static str> {
+    let (seconds, extension) = name.strip_prefix("voice-note-")?.split_once("s.")?;
+    if seconds.starts_with('0')
+        || !seconds.bytes().all(|b| b.is_ascii_digit())
+        || !(1..=60).contains(&seconds.parse::<u8>().ok()?)
+    {
+        return None;
+    }
+    match extension {
+        "m4a" => Some("audio/mp4"),
+        "webm" => Some("audio/webm"),
+        "ogg" => Some("audio/ogg"),
+        _ => None,
+    }
+}
+
+pub(super) fn inline_voice(m: &crate::file::AnyManifest) -> bool {
+    m.kind() == Some(crate::file::FileKind::Media)
+        && m.transfer_mode().is_encrypted()
+        && m.protection().is_none()
+        && (1..=2 * 1024 * 1024).contains(&m.size())
+        && voice_mime(m.name()) == Some(m.mime())
+}
+
 pub(super) fn needs_media_prefix(m: &crate::file::AnyManifest) -> bool {
-    automatic_inline_image(m) || inline_video(m)
+    automatic_inline_image(m) || inline_video(m) || inline_voice(m)
 }
 
 pub(super) fn media_signature_matches(mime: &str, bytes: &[u8]) -> bool {
     match mime {
-        "video/mp4" | "video/x-m4v" => bytes.get(4..8) == Some(b"ftyp"),
+        "video/mp4" | "video/x-m4v" | "audio/mp4" => bytes.get(4..8) == Some(b"ftyp"),
         "video/quicktime" => matches!(
             bytes.get(4..8),
             Some(b"ftyp" | b"moov" | b"mdat" | b"wide" | b"free")
         ),
-        "video/webm" => bytes.starts_with(b"\x1a\x45\xdf\xa3"),
-        "video/ogg" => bytes.starts_with(b"OggS"),
+        "video/webm" | "audio/webm" => bytes.starts_with(b"\x1a\x45\xdf\xa3"),
+        "video/ogg" | "audio/ogg" => bytes.starts_with(b"OggS"),
         _ => raster_signature_matches(mime, bytes),
     }
 }
@@ -2015,6 +2040,50 @@ mod tests {
         assert!(!is_media_name("report.pdf"));
         assert!(!is_media_name("archive.zip"));
         assert!(!is_media_name("noext"));
+    }
+
+    #[test]
+    fn voice_offer_requires_matching_bounded_media() {
+        use crate::file::{AnyManifest, FileKind, FileManifestV2, FileManifestV3};
+        let offer = |name: &str, mime: &str, size| {
+            AnyManifest::V3(FileManifestV3 {
+                image_dimensions: None,
+                kind: FileKind::Media,
+                v2: FileManifestV2 {
+                    name: name.into(),
+                    mime: mime.into(),
+                    size,
+                    checksum: [0; 32],
+                    file_key: [1; 32],
+                    file_nonce: [2; 8],
+                    file_conv: conv(1),
+                    chunk_size: crate::file::CHUNK_SIZE as u32,
+                    chunk_count: 1,
+                    chunk_hashes: vec![[0; 32]],
+                },
+            })
+        };
+        for (name, mime, prefix) in [
+            ("voice-note-1s.m4a", "audio/mp4", b"0000ftyp".as_slice()),
+            ("voice-note-22s.ogg", "audio/ogg", b"OggS"),
+            ("voice-note-60s.webm", "audio/webm", b"\x1a\x45\xdf\xa3"),
+        ] {
+            assert!(inline_voice(&offer(name, mime, 2 << 20)));
+            assert!(!inline_voice(&offer(name, mime, (2 << 20) + 1)));
+            assert!(!inline_voice(&offer(name, mime, 0)));
+            assert!(!inline_voice(&offer(name, "audio/wav", 200)));
+            assert!(media_signature_matches(mime, prefix));
+            assert!(!media_signature_matches(mime, b"invalid"));
+        }
+        for name in [
+            "voice-note.m4a",
+            "voice-note-0s.m4a",
+            "voice-note-01s.m4a",
+            "voice-note-61s.m4a",
+            "song.m4a",
+        ] {
+            assert!(!inline_voice(&offer(name, "audio/mp4", 200)));
+        }
     }
 
     #[test]

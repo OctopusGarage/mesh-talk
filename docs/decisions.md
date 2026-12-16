@@ -1316,3 +1316,10 @@ receipt reports attachment retention separately. Use the transfer size limit for
 streaming, the inline limit for preview and the archive limit for backup. Keep
 the logical capacity budget optional and never evict live files automatically.
 See [Favorite lifetime and storage](favorites.md#lifetime-and-files).
+
+## Voice messages in chat
+
+Use the [bounded encrypted media path](attachment-transfer.md#chat-images-and-video)
+for recordings sent by explicit action after capture stops. Keep both takes until the user chooses one. Attachment intake holds up to four session-only drafts of two 2 MiB takes each. Switching chats stops the microphone, finishes encoding and restores takes only under their original conversation key. Session or identity changes clear them. Playback indicators are local hints for up to 512 recently played messages per renderer, never delivery or read receipts. A recipient can listen in place without accepting
+or exporting a file. Only a playback gesture starts a reader. Keep the duration
+in the existing signed basename so list rendering never needs to open audio.

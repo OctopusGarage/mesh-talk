@@ -1824,7 +1824,7 @@ it("sends oversized-pixel images without creating an optimistic original decode"
   );
 });
 
-it("sends a voice clip as an attachment and closes capture only after handoff", async () => {
+it("sends a voice clip as encrypted media and closes capture only after handoff", async () => {
   let intake!: ReturnType<typeof useAttachmentIntake>;
   function Probe() {
     intake = useAttachmentIntake(i18n.t);
@@ -1841,7 +1841,7 @@ it("sends a voice clip as an attachment and closes capture only after handoff", 
   expect(accepted).toBe(true);
   expect(useChat.getState().sendFile).toHaveBeenCalledWith(
     "/tmp/voice.m4a",
-    false,
+    true,
   );
   expect(intake.voiceOpen).toBe(false);
 });

@@ -3425,6 +3425,11 @@
     {
       "id": "frontend-voice-message",
       "paths": [
+        "frontend/src/features/chat/VoiceMessage.tsx",
+        "frontend/src/features/chat/voicePlayback.ts",
+        "frontend/src/features/chat/VoiceMessage.test.ts",
+        "frontend/src/lib/voiceMessage.ts",
+        "frontend/src/lib/messagePresentation.ts",
         "frontend/src/features/chat/VoiceCaptureDialog.tsx",
         "frontend/src/features/chat/VoiceCaptureDialog.test.ts",
         "frontend/src/features/chat/attachments/voiceRecording.ts",
@@ -3434,16 +3439,18 @@
       ],
       "frontend": [
         "src/features/chat/attachments/voiceRecording.test.ts",
+        "src/features/chat/VoiceMessage.test.ts",
+        "src/lib/messagePresentation.test.ts",
         "src/features/chat/VoiceCaptureDialog.test.ts",
         "src/features/chat/attachments/conversationIntake.test.ts",
         "src/lib/localeParity.test.ts"
       ],
       "capability": {
-        "summary": "Record a bounded voice clip and send it only after explicit review and confirmation.",
+        "summary": "Record in the composer, optionally review and send only by explicit action. Preserve the last successful take on failure.",
         "guide": "docs/help/topics/send-files.md#send-a-voice-message",
         "invariants": [
           {
-            "name": "Microphone ownership ends when recording stops or the owning dialog closes; sent clips use ordinary attachment admission.",
+            "name": "Microphone ownership ends when recording stops or the owning composer closes; confirmed clips up to 60 seconds use encrypted media, localized summaries and single-selection playback.",
             "reference": "docs/help/topics/send-files.md#send-a-voice-message"
           }
         ]
