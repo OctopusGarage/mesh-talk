@@ -3,6 +3,7 @@ import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { installDisplayTarget, displayColor } from "./helpers/linked-display";
 import { openCallSignalingHost } from "./helpers/call-signaling-host";
 import {
   expectLinkedResources,
@@ -21,6 +22,9 @@ const docker = (...args: string[]) =>
 const linked = process.env.MESH_TEST_LINKED_VIEW === "1";
 const loopback = linked && process.env.MESH_TEST_TURN_LOOPBACK === "1";
 const sdkBinary = process.env.MESH_TALK_TURN_SDK_HOST;
+const xvfb = process.env.MESH_TEST_XVFB_CHROMIUM;
+if (xvfb && (!loopback || !sdkBinary))
+  throw Error("The virtual display requires the linked loopback SDK fixture");
 const natImage = process.env.MESH_TALK_TEST_NAT_IMAGE;
 if (natImage && (loopback || !linked || !sdkBinary))
   throw Error("Dual NAT needs linked Docker mode and the SDK signaling host");
@@ -157,8 +161,9 @@ function installGateway(
 
 // With separate client networks, keep the browser's default ICE policy.
 // Prove that the same topology cannot connect without relay credentials.
-const paths =
-  linked && !loopback
+const paths = xvfb
+  ? ["display"]
+  : linked && !loopback
     ? ["isolated", "reachable", "tcp", "blocked"]
     : [
         ...(loopback
@@ -170,7 +175,7 @@ const paths =
 for (const path of paths) {
   const quota = path === "quota";
   const captureLoss = path === "capture-loss";
-  const direct = path === "direct" || captureLoss;
+  const direct = path === "direct" || captureLoss || path === "display";
   const noRelay = direct || path === "isolated";
   const blocked = path === "blocked" || path === "isolated";
   const transport = path === "tcp" ? "tcp" : "udp";
@@ -338,7 +343,9 @@ for (const path of paths) {
         // Chromium loops this single YUV420 frame. Require the same dark
         // and light halves to survive several control heartbeats.
         const still =
-          direct && index === 1 ? testInfo.outputPath("still.y4m") : undefined;
+          !xvfb && direct && index === 1
+            ? testInfo.outputPath("still.y4m")
+            : undefined;
         if (still) {
           const pixels = Buffer.alloc((640 * 360 * 3) / 2, 128);
           pixels.fill(64, 0, 640 * 180);
@@ -355,22 +362,35 @@ for (const path of paths) {
         }
         browsers.push(
           await chromium.launch({
+            headless: !xvfb || index === 0,
             executablePath: loopback
-              ? undefined
+              ? xvfb
               : resolve("e2e/helpers/docker-chromium.sh"),
             env: { ...process.env, MESH_TALK_TEST_BROWSER: site.client },
-            args: [
-              "--use-fake-device-for-media-stream",
-              ...(still ? [`--use-file-for-fake-video-capture=${still}`] : []),
-              "--use-fake-ui-for-media-stream",
-              "--autoplay-policy=no-user-gesture-required",
-            ],
+            args: xvfb
+              ? ["--autoplay-policy=no-user-gesture-required"]
+              : [
+                  "--use-fake-device-for-media-stream",
+                  ...(still
+                    ? [`--use-file-for-fake-video-capture=${still}`]
+                    : []),
+                  "--use-fake-ui-for-media-stream",
+                  "--autoplay-policy=no-user-gesture-required",
+                ],
           }),
         );
       }
       const pages = await Promise.all(
-        browsers.map((browser) =>
-          browser.newPage({ permissions: ["microphone", "camera"] }),
+        browsers.map((browser, index) =>
+          browser.newPage(
+            xvfb && index === 1
+              ? {
+                  viewport: null,
+                  deviceScaleFactor: undefined,
+                  isMobile: undefined,
+                }
+              : { permissions: ["microphone", "camera"] },
+          ),
         ),
       );
       const negotiated = new Set<string>();
@@ -448,8 +468,11 @@ for (const path of paths) {
                   credential: sites[index].credential,
                 },
               ],
+          !!xvfb,
+          !!xvfb && index === 1,
         );
       }
+      if (xvfb) await installDisplayTarget(pages[1]);
       // Force TURN for relay cases. Docker additionally isolates the hosts.
       if (loopback && !direct)
         for (const page of pages)
@@ -706,15 +729,22 @@ for (const path of paths) {
           await expect(video).toHaveAttribute("data-active", "true");
           if (direct) {
             const sampleStill = () =>
-              video.evaluate((element: HTMLVideoElement) => {
-                const ctx = document.createElement("canvas").getContext("2d")!;
-                ctx.drawImage(element, 0, 0, 2, 2);
-                const rgba = ctx.getImageData(0, 0, 2, 2).data;
-                return (
-                  rgba[0] > 30 && rgba[0] < 90 && rgba[8] > 165 && rgba[8] < 235
-                );
-              });
-            expect(await sampleStill()).toBe(true);
+              xvfb
+                ? displayColor(pages[0], "red")
+                : video.evaluate((element: HTMLVideoElement) => {
+                    const ctx = document
+                      .createElement("canvas")
+                      .getContext("2d")!;
+                    ctx.drawImage(element, 0, 0, 2, 2);
+                    const rgba = ctx.getImageData(0, 0, 2, 2).data;
+                    return (
+                      rgba[0] > 30 &&
+                      rgba[0] < 90 &&
+                      rgba[8] > 165 &&
+                      rgba[8] < 235
+                    );
+                  });
+            await expect.poll(sampleStill).toBe(true);
             const start = performance.now();
             const frames = Number((await reconnected()).videoFrames);
             await expect
@@ -728,6 +758,12 @@ for (const path of paths) {
             expect(await sampleStill()).toBe(true);
             await expect(video).toHaveAttribute("data-active", "true");
           }
+          // Half-size with letterboxing. A 50 px drag must move 100 display pixels.
+          if (xvfb)
+            await video.evaluate((element: HTMLVideoElement) => {
+              element.style.cssText =
+                "width:512px;height:400px;object-fit:contain";
+            });
           const rect = await video.boundingBox();
           const x = rect!.x + rect!.width / 2;
           const y = rect!.y + rect!.height / 2;
@@ -736,8 +772,14 @@ for (const path of paths) {
           await mouse.down();
           await mouse.move(x + 50, y);
           await mouse.up();
+          if (xvfb)
+            await expect.poll(() => displayColor(pages[0], "green")).toBe(true);
           await mouse.wheel(0, 20);
           await keyboard.press("k");
+          if (xvfb) {
+            await expect(pages[1].locator("textarea")).toHaveValue("k");
+            await expect.poll(() => displayColor(pages[0], "blue")).toBe(true);
+          }
           const inputs = () =>
             pages[1].evaluate(() => window.__callMediaHarness.inputLog());
           await expect
@@ -881,6 +923,8 @@ for (const path of paths) {
             .poll(async () => Number((await downgradedVisit()).videoFrames))
             .toBeGreaterThan(1);
           expect(await inputs()).toEqual(afterDowngrade);
+          if (xvfb)
+            await expect.poll(() => displayColor(pages[0], "blue")).toBe(true);
           expect(await phase()).toBe("viewing");
         }
         if (natImage) {

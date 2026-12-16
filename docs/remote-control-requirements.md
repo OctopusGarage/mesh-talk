@@ -328,6 +328,41 @@ sink. Pairing, authenticated signaling and the WebRTC connection cross the
 machines. A tailnet route can use the same underlying LAN. Neither run
 establishes separate public NATs or native OS input effects.
 
+To check returned pixels with a real display track, use the opt-in Xvfb
+case in an isolated Linux VM. Install Xvfb, xauth and the Chromium build
+matching Playwright. Use a private executable wrapper like the following
+with the absolute Chrome path. Keep automatic source selection inside
+the disposable display. Never pass these flags to a shared desktop.
+
+```sh
+#!/bin/sh
+set -eu
+exec xvfb-run -a -s '-screen 0 1024x640x24 -nolisten tcp' \
+  /path/to/chrome --auto-select-desktop-capture-source='Entire screen' \
+  --window-position=0,0 --window-size=1024,640 "$@"
+```
+
+From `frontend/`, set `SDK_TEST_BINARY` to the
+[core test executable](post-office-federation.md#one-to-one-call-deployment).
+The wrapper runs once per browser. Preserve Playwright's separate profiles
+and debugging pipes. This mode selects only the direct display scenario.
+
+```sh
+MESH_TEST_LINKED_VIEW=1 MESH_TALK_TURN_MEDIA=1 MESH_TEST_TURN_LOOPBACK=1 \
+MESH_TALK_TURN_SDK_HOST="$SDK_TEST_BINARY" \
+MESH_TEST_XVFB_CHROMIUM=/path/to/wrapper \
+npx playwright test e2e/call-media-turn.spec.ts --workers=1
+```
+
+Require a stationary red display across four seconds of control, then a
+green frame after dragging 50 CSS pixels on a half-size letterboxed view.
+The host checks a 100-pixel displacement from the monitor center. Typing
+`k` must change the host text field and return a blue frame. Verify blue
+again on a new read-only visit after downgrade. The fixture sends its
+first drag and test letter to the host page through Playwright. This
+covers display capture, scaling, WebRTC and browser interaction. Native
+input, OS permissions and mixed-DPI hardware still need platform checks.
+
 The opt-in TURN test in the frontend validation contract uses two headless
 browsers and substitutes capture and the native input sink. With the Rust
 host it exercises real office signaling, credentials, video, input and

@@ -4,6 +4,7 @@
     {
       "id": "frontend-linked-view",
       "escalation": [
+        "Run the opt-in Xvfb display check in docs/remote-control-requirements.md. Confirm a stationary monitor, scaled drag, typed text, returned pixels and view-only reconnect on an isolated display.",
         "Exercise RC-08 with the linked loopback quota fixture, coturn and the current SDK test host as described in docs/remote-control-requirements.md.",
         "Run MESH_TEST_LINKED_VIEW=1 MESH_TALK_TURN_MEDIA=1 npx playwright test e2e/call-media-turn.spec.ts --workers=1 in frontend with Docker and MESH_TALK_TURN_SDK_HOST set to the core libtest executable. Repeat with MESH_TALK_TEST_NAT_IMAGE set to a trusted local gateway image in a disposable Linux Docker environment. Inspect the nat-counters attachment for distinct translations and replies at both gateways, with zero flows without ICE servers. Check that isolated clients fail without ICE servers, use both relay addresses with UDP and TCP listeners under default ICE policy, and fail without video or input on blocked transit. Check simulated input, interruption during a drag, fresh control after recovery, downgrade across another request and host revocation. Set MESH_TEST_TURN_LOOPBACK=1 with local coturn for an additional direct media case without ICE servers and forced TURN on the same machine. Check that identical live frames keep control active and that pausing playback ends input. End the sending clone during a drag and verify the queued key is rejected and the original grant retires. Verify the picker separately on native desktops.",
         "With the prepared Mac and Windows network-acceptance hosts, set MESH_TEST_LINKED_VIEW=1 and MESH_TALK_PHYSICAL_MEDIA=1 for e2e/call-media-physical.spec.ts. Exercise real pairing, both directions and three visits per grant on LAN and Tailscale. Verify native capture and input separately on isolated desktops."
@@ -13,6 +14,7 @@
         "frontend/e2e/call-media-physical.spec.ts",
         "frontend/e2e/call-media-turn.spec.ts",
         "frontend/e2e/helpers/call-media-harness.ts",
+        "frontend/e2e/helpers/linked-display.ts",
         "frontend/src/features/chat/ChatApp.tsx",
         "frontend/src/features/chat/settings/PreparedViewSettings.tsx",
         "frontend/src/features/chat/settings/NotificationSettings.tsx",

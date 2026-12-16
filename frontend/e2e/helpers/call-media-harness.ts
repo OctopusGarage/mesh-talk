@@ -112,6 +112,7 @@ export async function prepareCallMedia(
   candidateAddresses?: readonly string[],
   iceServers: RTCIceServer[] = [],
   linkedOnly = false,
+  virtualDisplay = false,
 ) {
   await page.route("**/__call-media", (route) =>
     route.fulfill({
@@ -174,6 +175,7 @@ export async function prepareCallMedia(
           return new RTCSessionDescription({ type: description.type, sdp });
         }
       };
+      const virtualDisplay = ${JSON.stringify(virtualDisplay)};
       const inputLog=[];
       let peerRemoved = false;
       let linkedPeer, viewPhase, endReason, videoFailure, prepared, views, viewer, inputSession;
@@ -191,6 +193,7 @@ export async function prepareCallMedia(
           const {input,session}=args.packet;
           if(input.kind==='begin' && !inputSession) inputSession=session;
           if(!session || session!==inputSession) throw new Error('Unexpected input visit');
+          if(virtualDisplay && (input.kind==='point'||input.kind==='key')) await window.__testDisplayInput(input);
           if(input.kind!=='pulse')inputLog.push(input.action??input.key??input.kind);
           return;
         }
@@ -274,16 +277,17 @@ export async function prepareCallMedia(
           if (host) {
             // Exercise the Windows host path with a simulated native picker and observer.
             Object.defineProperty(navigator,'userAgent',{configurable:true,value:'Windows NT 10.0'});
-            // Docker Chromium supplies a moving fake camera in place of the OS picker.
-            navigator.mediaDevices.getDisplayMedia = async () => {
-              const stream = await navigator.mediaDevices.getUserMedia({video:true});
+            const display = navigator.mediaDevices.getDisplayMedia?.bind(navigator.mediaDevices);
+            navigator.mediaDevices.getDisplayMedia = async options => {
+              const stream = virtualDisplay ? await display(options) : await navigator.mediaDevices.getUserMedia({video:true});
               const [track] = stream.getVideoTracks();
               tracks.push(track);
               const settings = track.getSettings();
               const clone = track.clone.bind(track);
-              track.getSettings = () => ({...settings,displaySurface:'monitor'});
+              if(!virtualDisplay) track.getSettings = () => ({...settings,displaySurface:'monitor'});
               track.clone=()=>{
-                const visit = Object.assign(clone(),{getSettings:track.getSettings});
+                const visit = clone();
+                if(!virtualDisplay) visit.getSettings = track.getSettings;
                 visits.push(visit);
                 return visit;
               };
