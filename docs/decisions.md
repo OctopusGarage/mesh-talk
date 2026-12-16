@@ -3,6 +3,14 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Keep conversations usable during history refresh
+
+Preserve visible rows and the composer during refresh. Retry a changing group
+checkpoint after 150, 500 and 1500 ms within the original read deadline.
+Use the existing automatic reload queue for recovery signals. Show persistent
+refresh issues in the reception strip and reserve the full error for empty
+history. Only a successful, current snapshot can clear the history failure.
+
 ## Resolve the local AI evaluator once per run
 
 Different installed Codex versions can expose different catalogs for the same

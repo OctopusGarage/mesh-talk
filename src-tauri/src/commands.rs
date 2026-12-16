@@ -69,6 +69,8 @@ pub enum CommandError {
     NotStarted(String),
     #[serde(rename = "invalid-input")]
     InvalidInput(String),
+    #[serde(rename = "history-pending")]
+    HistoryPending(String),
     #[serde(rename = "internal")]
     Internal(String),
 }
@@ -121,6 +123,7 @@ impl std::fmt::Display for CommandError {
             | CommandError::Io(msg)
             | CommandError::NotStarted(msg)
             | CommandError::InvalidInput(msg)
+            | CommandError::HistoryPending(msg)
             | CommandError::Internal(msg) => write!(f, "{msg}"),
         }
     }
@@ -3225,6 +3228,10 @@ mod tests {
     #[test]
     fn command_error_serializes_as_tagged_kind_message() {
         let cases = [
+            (
+                CommandError::HistoryPending("pending".into()),
+                "history-pending",
+            ),
             (CommandError::PeerUnknown("p".into()), "peer-unknown"),
             (
                 CommandError::RelayUnreachable("r".into()),

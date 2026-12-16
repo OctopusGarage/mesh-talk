@@ -769,8 +769,7 @@ pub async fn send_channel_message(
     result
 }
 
-/// Map the UI's "sent via the media button?" flag to a manifest file kind, so the receiver
-/// categorizes media-vs-attachment by INTENT rather than the file extension.
+/// Read a group snapshot without blocking async runtime workers.
 #[tauri::command]
 pub async fn channel_history<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
@@ -781,16 +780,25 @@ pub async fn channel_history<R: tauri::Runtime>(
 ) -> Result<Vec<HistoryItem>, CommandError> {
     let limit = limit.min(500);
     let id = parse_channel_id(&channel_id)?;
-    let guard = state.0.read().await;
-    let rt = guard.as_ref().ok_or_else(CommandError::not_started)?;
-    let history = rt
-        .handle()
-        .channel_history_since(id, limit, since_ms)?
-        .into_iter()
-        .map(HistoryItem::from)
-        .collect();
-    crate::app_lock::reject_if_locked(&app)?;
-    Ok(history)
+    // Keep the runtime pinned through the final lock check. History projection
+    // uses synchronous storage locks and must not occupy a Tokio worker.
+    let guard = state.0.clone().read_owned().await;
+    tokio::task::spawn_blocking(move || {
+        use mesh_talk_core::{eventlog::LogError, node::NodeError};
+        let rt = guard.as_ref().ok_or_else(CommandError::not_started)?;
+        crate::app_lock::reject_if_locked(&app)?;
+        let result = match rt.handle().channel_history_since(id, limit, since_ms) {
+            Ok(rows) => Ok(rows.into_iter().map(HistoryItem::from).collect()),
+            Err(NodeError::Log(LogError::StaleCursor)) => Err(CommandError::HistoryPending(
+                "Channel history is being updated".into(),
+            )),
+            Err(error) => Err(error.into()),
+        };
+        crate::app_lock::reject_if_locked(&app)?;
+        result
+    })
+    .await
+    .map_err(|_| CommandError::Internal("Channel history read terminated".into()))?
 }
 
 #[tauri::command]

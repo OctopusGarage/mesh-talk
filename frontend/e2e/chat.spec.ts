@@ -742,6 +742,89 @@ test.describe("Mesh-Talk UI flow", () => {
     await expect(page.getByTestId("search-result")).toHaveCount(1);
   });
 
+  test("group history silently recovers from changing checkpoints", async ({
+    page,
+  }) => {
+    await enterChat(page);
+    await page.evaluate(() => {
+      const host = window as unknown as {
+        __TAURI_INTERNALS__: {
+          invoke: (cmd: string, args: unknown) => Promise<unknown>;
+        };
+      };
+      const ipc = host.__TAURI_INTERNALS__;
+      const invoke = ipc.invoke.bind(ipc);
+      let attempts = 0;
+      ipc.invoke = async (cmd, args) => {
+        if (cmd === "channel_history" && ++attempts <= 2)
+          throw { kind: "history-pending", message: "Updating" };
+        return invoke(cmd, args);
+      };
+      const observer = new MutationObserver(() => {
+        if (
+          document.querySelector(
+            '[role="alert"], [data-testid="history-refresh-issue"]',
+          )
+        )
+          document.body.dataset.historyFlash = "true";
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    });
+    await page.getByTestId(`conversation-row-${CHANNEL.id}`).click();
+    const box = page.getByTestId("composer-input");
+    await box.fill("draft during recovery");
+    await expect(
+      page.getByRole("log").getByText("channel kickoff"),
+    ).toBeVisible();
+    await expect(box).toHaveValue("draft during recovery");
+    await expect(box).toBeFocused();
+    await expect(page.locator("body")).not.toHaveAttribute(
+      "data-history-flash",
+      "true",
+    );
+  });
+
+  test("group history refresh keeps the message log and composer usable", async ({
+    page,
+  }) => {
+    await enterChat(page);
+    await page.getByTestId(`conversation-row-${CHANNEL.id}`).click();
+    const log = page.getByRole("log");
+    await expect(log.getByText("channel kickoff")).toBeVisible();
+    const box = page.getByTestId("composer-input");
+    await box.fill("still typing");
+    await page.evaluate((channel_id) => {
+      const host = window as unknown as {
+        __mockEmit: (name: string, event: unknown) => void;
+        __mockFailNext: (cmd: string) => void;
+      };
+      host.__mockFailNext("channel_history");
+      host.__mockEmit("channel-message", {
+        channel_id,
+        channel_name: "team",
+        from: "device_bob_2222",
+        text: "late",
+        reply_to: null,
+        event_id: "late",
+        arrival_kind: "catch_up",
+        received_at: Date.now(),
+        batch_complete: false,
+      });
+    }, CHANNEL.id);
+    const issue = page.getByTestId("history-refresh-issue");
+    await expect(issue).toBeVisible();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    await expect(log.getByText("channel kickoff")).toBeVisible();
+    await expect(box).toBeFocused();
+    const bounds = await issue.boundingBox();
+    expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(
+      (await log.boundingBox())!.y,
+    );
+    await issue.getByRole("button", { name: "Retry" }).click();
+    await expect(issue).toBeHidden();
+    await expect(box).toHaveValue("still typing");
+  });
+
   test("history failure keeps the conversation in a retryable state", async ({
     page,
   }) => {
