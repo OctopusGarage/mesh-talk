@@ -426,6 +426,23 @@ addresses and the local TURN transport on the initial view and after each
 reconnect. The TCP case still uses UDP between relays. Neither a missing
 route nor denied relay transit may deliver a frame or begin native input.
 
+For RC-02 across two physical sites, verify that the underlying route crosses
+the sites during the visits. A pair of tailnet addresses alone is insufficient.
+Repeat the three visits in both directions with relay-only ICE in the test
+browser. Check both selected candidate types, TURN server, client transport,
+DTLS, decoded frames, input scope and the local activity on each visit.
+Record whether the listener was reached through a private overlay or the
+public internet and whether the office issued the credentials. A TURN
+listener on a tailnet does not establish public TURN reachability.
+
+Test UDP and TCP separately with the normal browser proxy settings first.
+If a TCP port check succeeds but the browser gathers no relay candidate,
+compare browser ICE errors with allocations at the listener. Check the
+browser's proxy route to the listener. A successful TCP socket check alone
+cannot establish a WebRTC connection. If policy allows a comparison using a
+disposable direct browser profile, record it separately and keep the default
+profile failure visible. Leave system proxy settings unchanged.
+
 For the dual NAT variant, use a disposable Linux Docker environment and
 set `MESH_TALK_TEST_NAT_IMAGE` to a trusted, locally built image containing
 `sleep`, `ip` (iproute2) and `iptables` with conntrack and SNAT support.
