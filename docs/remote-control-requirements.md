@@ -226,6 +226,22 @@ cl /nologo /W4 src-tauri/windows/LinkedInputTests.c user32.lib wtsapi32.lib /Fe:
 
 ### Input admission and verification
 
+Report approval failures on the computer where they occur. A device read
+failure calls for reloading **Devices**. If the picker fails, check screen
+recording permissions. If the host selects a window for control, release
+it and explain how to select an entire monitor or explicitly start a
+view-only session. Never silently downgrade a rejected approval into sharing.
+For native input refusal, check the single-monitor requirement, Mac
+Accessibility and local verification. Controller verification failure
+must offer a fresh attempt without sending an offer.
+
+Preserve the first reason that ended preparation across late picker,
+membership and verification replies. Explicit revocation clears the
+pending attempt without a failure alert. Retrying starts with an empty
+device selection. Keep the reason local to the attempt. The peer receives
+only the ordinary stop for an existing request. Never transmit native
+error strings. No additional polls or persistent records are needed.
+
 The controller verifies one local desktop user for each fresh control
 request. macOS uses system authentication. Windows and Linux use the local
 Mesh Talk password prompt. Only the local verification command takes the

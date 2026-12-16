@@ -1,5 +1,5 @@
 import { linkedInput } from "@/lib/api/calls";
-import { linkedDeadline, monitorSize } from "./linkedControl";
+import { linkedDeadline } from "./linkedControl";
 import { create } from "zustand";
 import type { CallSignalEvent } from "@/lib/types";
 import {
@@ -7,6 +7,7 @@ import {
   isDeviceSyncInvalidation,
 } from "@/lib/syncInvalidation";
 import {
+  type HostApprovalFailure,
   LinkedView,
   LINKED_PREFIX,
   chooseDisplay,
@@ -18,6 +19,9 @@ import {
 } from "./linkedView";
 
 const WINDOW_MS = 8 * 60 * 60_000;
+export type PreparationFailure = HostApprovalFailure | "devicesFailed";
+type PreparationEnd = "cancelled" | PreparationFailure;
+type PreparationResult = "ready" | PreparationEnd;
 type Status = {
   activeInput: boolean;
   control: boolean;
@@ -42,6 +46,7 @@ class Preparation {
   private unsubscribe?: () => void;
   private timer?: ReturnType<typeof setTimeout>;
   private ready = false;
+  private ended?: PreparationEnd;
   private checking?: Promise<boolean>;
   private dirty = false;
   constructor(
@@ -77,7 +82,7 @@ class Preparation {
   private canPrepare() {
     return this.available() && !linkedViewBusy();
   }
-  async open() {
+  async open(): Promise<PreparationResult> {
     this.publish("choosing");
     this.timer = setTimeout(() => this.end(), WINDOW_MS);
     try {
@@ -88,7 +93,7 @@ class Preparation {
       );
       if (current !== this) {
         releaseDisplay(track);
-        return false;
+        return this.end();
       }
       this.source = track;
       track.enabled = false;
@@ -97,30 +102,28 @@ class Preparation {
       this.unsubscribe = subscribeSyncInvalidation((change) => {
         if (isDeviceSyncInvalidation(change, this.owner)) void this.refresh();
       });
-      if (!(await this.refresh()) || !this.canPrepare()) {
-        this.end();
-        return false;
-      }
+      if (!(await this.refresh())) return this.end("devicesFailed");
+      if (!this.canPrepare()) return this.end();
       if (this.control) {
-        monitorSize(track);
-        const token = await authorizeDisplay(this.owner, this.peer, track);
+        const { token, failure } = await authorizeDisplay(
+          this.owner,
+          this.peer,
+          track,
+        );
+        if (failure) return this.end(failure);
         if (!this.canPrepare()) {
           void linkedInput.end(token);
-          this.end();
-          return false;
+          return this.end();
         }
         this.token = token;
-        if (!(await this.refresh()) || !this.canPrepare()) {
-          this.end();
-          return false;
-        }
+        if (!(await this.refresh())) return this.end("devicesFailed");
+        if (!this.canPrepare()) return this.end();
       }
       this.ready = true;
       this.publish("ready");
-      return true;
+      return "ready";
     } catch {
-      this.end();
-      return false;
+      return this.end();
     }
   }
   // Offers, the picker and device events share a single roster read.
@@ -142,13 +145,13 @@ class Preparation {
         const linked = await isLinkedDevice(this.owner, this.peer, deadline);
         if (current !== this) return false;
         if (!linked || !this.available()) {
-          this.end();
+          this.end(linked ? "prepareFailed" : "devicesFailed");
           return false;
         }
       } while (this.dirty);
       return true;
     } catch {
-      this.end();
+      this.end("devicesFailed");
       return false;
     } finally {
       this.checking = undefined;
@@ -220,8 +223,10 @@ class Preparation {
     if (this.session) this.session.pauseInput();
     else this.publish("ready");
   }
-  end() {
-    if (current !== this) return;
+  end(reason: PreparationEnd = "prepareFailed"): PreparationEnd {
+    // Preserve the first local cause across late picker, roster and password replies.
+    if (current !== this) return this.ended ?? reason;
+    this.ended = reason;
     current = undefined;
     this.abort.abort();
     this.unsubscribe?.();
@@ -230,6 +235,7 @@ class Preparation {
     if (this.token) void linkedInput.end(this.token);
     if (this.source) releaseDisplay(this.source);
     usePreparedView.setState({ status: null });
+    return reason;
   }
 }
 let current: Preparation | undefined;
@@ -238,9 +244,9 @@ export function prepareView(
   peer: string,
   control = false,
   peerName?: string,
-) {
+): Promise<PreparationResult> {
   if (!owner || !peer || current || linkedViewBusy())
-    return Promise.resolve(false);
+    return Promise.resolve("prepareFailed");
   current = new Preparation(owner, peer, control, peerName);
   return current.open();
 }
@@ -248,7 +254,7 @@ export function pausePreparedInput() {
   current?.pauseInput();
 }
 export function revokePreparedView() {
-  current?.end();
+  current?.end("cancelled");
 }
 export function prepareIncomingView(event: CallSignalEvent) {
   current?.offer(event);

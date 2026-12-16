@@ -17,6 +17,7 @@ import { linkedDeadline } from "@/store/linkedControl";
 import { useSettings } from "@/store/settings";
 import { useChat } from "@/store/chat";
 import {
+  type PreparationFailure,
   pausePreparedInput,
   prepareView,
   revokePreparedView,
@@ -135,12 +136,12 @@ function AccessSetup({
   const active = usePreparedView((s) => s.status !== null);
   const [devices, setDevices] = useState<Record<string, string> | null>(null);
   const [peer, setPeer] = useState("");
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState<PreparationFailure>();
   const [busy, setBusy] = useState(false);
   // A rendered button may still receive a click before React commits an
   // invalidation. Check the exact snapshot again in the picker gesture.
   const snapshot = useRef<Record<string, string> | null>(null);
-  const approval = useRef<Promise<boolean> | null>(null);
+  const approval = useRef<ReturnType<typeof prepareView> | null>(null);
   const subscription = useRef<(() => void) | null>(null);
   useLayoutEffect(
     () => () => {
@@ -175,7 +176,7 @@ function AccessSetup({
     if (subscription.current || !current()) return;
     approval.current = null;
     setBusy(true);
-    setFailed(false);
+    setFailure(undefined);
     const unsubscribe = subscribeSyncInvalidation((change) => {
       if (change.origin === "favorites-store") return;
       if (
@@ -194,7 +195,7 @@ function AccessSetup({
       if (subscription.current !== unsubscribe) return;
       if (!current() || deadline.remaining() === 0) {
         discard();
-        setFailed(true);
+        setFailure("devicesFailed");
         return;
       }
       const choices = Object.fromEntries(
@@ -215,19 +216,19 @@ function AccessSetup({
     } catch {
       if (subscription.current !== unsubscribe) return;
       discard();
-      setFailed(true);
+      setFailure("devicesFailed");
     }
   };
   const prepare = (control: boolean) => {
     if (!peer || !devices || devices !== snapshot.current || !current()) return;
     discard();
-    setFailed(false);
+    setFailure(undefined);
     const attempt = prepareView(owner, peer, control, devices[peer]);
     approval.current = attempt;
-    void attempt.then((ok) => {
+    void attempt.then((result) => {
       if (approval.current !== attempt) return;
       approval.current = null;
-      if (!ok) setFailed(true);
+      if (result !== "ready" && result !== "cancelled") setFailure(result);
     });
   };
   return (
@@ -270,7 +271,7 @@ function AccessSetup({
                 aria-label={t("personal.devices")}
                 onChange={(e) => {
                   setPeer(e.target.value);
-                  setFailed(false);
+                  setFailure(undefined);
                 }}
               >
                 <option value="">—</option>
@@ -294,7 +295,7 @@ function AccessSetup({
               </Button>
             </>
           )}
-          {failed && <p role="alert">{t("linkedView.prepareFailed")}</p>}
+          {failure && <p role="alert">{t(`linkedView.${failure}`)}</p>}
         </>
       )}
     </section>

@@ -360,6 +360,82 @@ it("discards a tone import that finishes after the account changes", async () =>
   expect(mocks.update).not.toHaveBeenCalled();
 });
 
+it("explains a window-only selection and clears the alert on explicit retry", async () => {
+  const { PreparedViewSettings } = await import("./PreparedViewSettings");
+  const { useChat } = await import("@/store/chat");
+  const { useSettings } = await import("@/store/settings");
+  const { chat } = await import("@/lib/api/chat");
+  const { linkedInput } = await import("@/lib/api/calls");
+  const previous = useSettings.getState(),
+    before = useChat.getState();
+  const devices = vi.spyOn(chat, "getDeviceSyncStatus").mockResolvedValue([
+    {
+      device_id: "other",
+      phase: "offline",
+      pending_attachments: 0,
+      error: null,
+    },
+  ]);
+  const names = vi
+    .spyOn(chat, "getDeviceHostnames")
+    .mockResolvedValue({ other: "Laptop" });
+  const stop = vi.fn(),
+    release = vi.fn();
+  const track = {
+    readyState: "live",
+    stop,
+    getSettings: () => ({ displaySurface: "window" }),
+  };
+  const picker = vi.fn().mockResolvedValue({
+    getTracks: () => [track],
+    getVideoTracks: () => [track],
+  });
+  const observer = vi
+    .spyOn(linkedInput, "watch")
+    .mockResolvedValue({ generation: 1, release });
+  const authorize = vi.spyOn(linkedInput, "authorize");
+  vi.stubGlobal("RTCPeerConnection", class {});
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  vi.stubGlobal("navigator", {
+    userAgent: "Windows NT 10.0",
+    mediaDevices: { getDisplayMedia: picker },
+  });
+  try {
+    useSettings.setState({ owner: "alice", callsEnabled: true });
+    useChat.setState({ myId: "here", myAccountId: "account", ready: true });
+    await act(async () =>
+      root.render(createElement(PreparedViewSettings, { owner: "alice" })),
+    );
+    await act(async () => host.querySelector("button")!.click());
+    const select = host.querySelector("select")!;
+    await act(async () => {
+      select.value = "other";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const control = Array.from(host.querySelectorAll("button")).find(
+      (button) => button.textContent === "Allow control for 8 hours",
+    )!;
+    await act(async () => control.click());
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+      "Select the entire screen",
+    );
+    expect(authorize).not.toHaveBeenCalled();
+    expect(stop).toHaveBeenCalledOnce();
+    expect(release).toHaveBeenCalledOnce();
+    expect(host.querySelector("select")).toBeNull();
+    await act(async () => host.querySelector("button")!.click());
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.querySelector("select")!.value).toBe("");
+    expect(picker).toHaveBeenCalledOnce();
+  } finally {
+    await act(async () => root.render(null));
+    for (const mock of [devices, names, observer, authorize])
+      mock.mockRestore();
+    useSettings.setState(previous);
+    useChat.setState(before);
+  }
+});
+
 it("keeps a selected screen available after leaving settings and explicitly revokes it", async () => {
   const { prepareIncomingView } = await import("@/store/preparedView");
   const { dispatchLinkedView } = await import("@/store/linkedView");
@@ -600,9 +676,14 @@ it.each([
       expect(host.querySelector("select")).toBeNull();
       expect(host.querySelector("button")!.disabled).toBe(false);
       expect(devices).toHaveBeenCalledOnce();
+      if (["timeout", "overdue", "suspend"].includes(cause))
+        expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+          "linked devices",
+        );
       names.mockResolvedValue({ other: "Second PC" });
       await load();
       await act(async () => pending.resolve(rows));
+      expect(host.querySelector('[role="alert"]')).toBeNull();
       expect(host.querySelector("select")!.textContent).toContain("Second PC");
       expect(host.querySelector("select")!.value).toBe("");
       expect(host.querySelector("button")!.disabled).toBe(true);

@@ -254,7 +254,7 @@ function prepareCapture() {
 it("allows repeat viewing by the selected PC only, without reopening the picker", async () => {
   const { video } = mockConnection();
   const { source, cloneStop } = prepareCapture();
-  expect(await prepareView("owner", "viewer")).toBe(true);
+  expect(await prepareView("owner", "viewer")).toBe("ready");
   expect(source.enabled).toBe(false);
   incoming("outsider");
   expect(source.clone).not.toHaveBeenCalled();
@@ -297,7 +297,7 @@ it.each(["connecting", "sharing"])(
       .spyOn(linkedInput, "authorize")
       .mockResolvedValue("token");
     const end = vi.spyOn(linkedInput, "end").mockResolvedValue();
-    expect(await prepareView("owner", "viewer", true, "Laptop")).toBe(true);
+    expect(await prepareView("owner", "viewer", true, "Laptop")).toBe("ready");
     const status = () => usePreparedView.getState().status!;
     const until = status().until;
     expect(status().disconnect).toBeUndefined();
@@ -354,7 +354,9 @@ it.each(["picker", "idle", "negotiating"])(
     mockConnection();
     const { source } = prepareCapture();
     source.muted = when === "picker";
-    expect(await prepareView("owner", "viewer")).toBe(when !== "picker");
+    expect(await prepareView("owner", "viewer")).toBe(
+      when === "picker" ? "prepareFailed" : "ready",
+    );
     if (when === "idle") source.muted = true;
     incoming("viewer");
     if (when === "negotiating") source.muted = true;
@@ -372,7 +374,7 @@ it.each(["picker", "idle", "negotiating"])(
 it("revokes an interrupted clone even if setup timeout fires before the media event", async () => {
   mockConnection();
   const { source, cloneStop } = prepareCapture();
-  expect(await prepareView("owner", "viewer")).toBe(true);
+  expect(await prepareView("owner", "viewer")).toBe("ready");
   incoming("viewer");
   await vi.advanceTimersByTimeAsync(1);
   source.clone.mock.results[0].value.readyState = "ended";
@@ -386,7 +388,7 @@ it("revokes an interrupted clone even if setup timeout fires before the media ev
 it("ignores late mute callbacks from a released visit but retires the current clone", async () => {
   mockConnection();
   const { source, cloneStop } = prepareCapture();
-  expect(await prepareView("owner", "viewer")).toBe(true);
+  expect(await prepareView("owner", "viewer")).toBe("ready");
   incoming("viewer");
   await vi.advanceTimersByTimeAsync(1);
   const first = source.clone.mock.results[0].value;
@@ -430,7 +432,7 @@ it.each(["source", "clone"])(
     vi.spyOn(linkedInput, "authorize").mockResolvedValue("grant");
     const end = vi.spyOn(linkedInput, "end").mockResolvedValue();
     const deliver = vi.spyOn(linkedInput, "deliver").mockResolvedValue();
-    expect(await prepareView("owner", "viewer", true)).toBe(true);
+    expect(await prepareView("owner", "viewer", true)).toBe("ready");
     const event = {
       from: "viewer",
       payload:
@@ -484,7 +486,7 @@ it("retires pending capture when local authorization is canceled", async () => {
   prepareCapture();
   const result = prepareView("owner", "viewer");
   revokePreparedView();
-  expect(await result).toBe(false);
+  expect(await result).toBe("cancelled");
   expect(stop).toHaveBeenCalledOnce();
   expect(usePreparedView.getState().status).toBeNull();
 });
@@ -532,7 +534,7 @@ it("coalesces invalidations during the first read before accepting offers", asyn
   expect(source.clone).not.toHaveBeenCalled();
   expect(read).toHaveBeenCalledOnce();
   resolve(roster);
-  expect(await opening).toBe(false);
+  expect(await opening).toBe("devicesFailed");
   expect(read).toHaveBeenCalledTimes(2);
   expect(stop).toHaveBeenCalledOnce();
   expect(usePreparedView.getState().status).toBeNull();
@@ -545,7 +547,7 @@ it("does not let an old membership read retire a replacement grant", async () =>
   mockConnection();
   const old = prepareCapture();
   old.source.stop = vi.fn();
-  expect(await prepareView("owner", "viewer")).toBe(true);
+  expect(await prepareView("owner", "viewer")).toBe("ready");
   let finish!: () => void;
   vi.mocked(chat.getDeviceSyncStatus).mockImplementationOnce(
     () =>
@@ -557,7 +559,7 @@ it("does not let an old membership read retire a replacement grant", async () =>
   revokePreparedView();
   expect(old.source.stop).toHaveBeenCalledOnce();
   prepareCapture();
-  expect(await prepareView("owner", "viewer")).toBe(true);
+  expect(await prepareView("owner", "viewer")).toBe("ready");
   finish();
   await vi.advanceTimersByTimeAsync(1);
   expect(stop).not.toHaveBeenCalled();
@@ -572,7 +574,7 @@ it("stops a connected visit on removal but ignores unrelated sync events", async
     return pc;
   });
   const { cloneStop } = prepareCapture();
-  expect(await prepareView("owner", "viewer")).toBe(true);
+  expect(await prepareView("owner", "viewer")).toBe("ready");
   incoming("viewer");
   await vi.advanceTimersByTimeAsync(1);
   Object.defineProperty(pc, "connectionState", { value: "connected" });
@@ -615,7 +617,7 @@ it.each(["initial", "answer"])(
     mockInputHost();
     vi.spyOn(linkedInput, "authorize").mockResolvedValue("token");
     const end = vi.spyOn(linkedInput, "end").mockResolvedValue();
-    expect(await prepareView("owner", "viewer", true)).toBe(true);
+    expect(await prepareView("owner", "viewer", true)).toBe("ready");
     const read = vi.mocked(chat.getDeviceSyncStatus);
     if (stage === "answer") {
       read
@@ -643,7 +645,7 @@ it.each(["elapsed", "rollback"])(
   async (clock) => {
     mockConnection();
     prepareCapture();
-    expect(await prepareView("owner", "viewer")).toBe(true);
+    expect(await prepareView("owner", "viewer")).toBe("ready");
     if (clock === "elapsed")
       vi.spyOn(performance, "now").mockReturnValue(
         performance.now() + 8 * 3600000,
@@ -1055,17 +1057,81 @@ it.each(["cancel", "deny"])(
     if (mode === "cancel") controller.close();
     await verified;
     expect(authorize).toHaveBeenCalledOnce();
+    expect(update).toHaveBeenLastCalledWith(
+      mode === "deny"
+        ? { phase: "failed", endReason: "verifyFailed" }
+        : { phase: "ended" },
+    );
     expect(calls.signal).not.toHaveBeenCalled();
     expect(calls.iceServers).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
   },
 );
 
+it.each(["window", "native", "picker"])(
+  "explains %s refusal only on the approving host and releases capture",
+  async (stage) => {
+    mockConnection();
+    mockInputHost();
+    const release = vi.fn();
+    vi.mocked(linkedInput.watch).mockResolvedValue({ generation: 42, release });
+    const authorize = vi
+      .spyOn(linkedInput, "authorize")
+      .mockRejectedValue(new Error("private host detail"));
+    const reason =
+      stage === "window"
+        ? "monitorRequired"
+        : stage === "native"
+          ? "hostControlFailed"
+          : "prepareFailed";
+    for (const prepared of [true, false]) {
+      if (stage === "picker")
+        picker.mockRejectedValueOnce(new Error("private picker detail"));
+      else {
+        const { source } = prepareCapture();
+        if (stage === "native")
+          source.getSettings = () => ({
+            displaySurface: "monitor",
+            width: 1920,
+            height: 1080,
+          });
+      }
+      if (prepared) {
+        expect(await prepareView("owner", "viewer", true)).toBe(reason);
+        expect(usePreparedView.getState().status).toBeNull();
+        expect(calls.signal).not.toHaveBeenCalled();
+      } else {
+        const view = host();
+        expect(view.start()).toBe(true);
+        view.receive(
+          JSON.stringify({
+            id,
+            type: "offer",
+            sdp: "m=application 9 UDP/DTLS/SCTP webrtc-datachannel",
+          }),
+        );
+        await view.approve(true);
+        expect(update).toHaveBeenLastCalledWith({
+          phase: "failed",
+          endReason: reason,
+        });
+        expect(calls.signal).toHaveBeenCalledExactlyOnceWith(
+          "viewer",
+          "linked-view/1 " + JSON.stringify({ id, type: "stop" }),
+        );
+      }
+      expect(vi.getTimerCount()).toBe(0);
+    }
+    expect(authorize).toHaveBeenCalledTimes(stage === "native" ? 2 : 0);
+    expect(stop).toHaveBeenCalledTimes(stage === "picker" ? 0 : 2);
+    expect(release).toHaveBeenCalledTimes(stage === "picker" ? 0 : 2);
+  },
+);
 it("rejects control over an individual window before requesting native access", async () => {
   mockConnection();
   prepareCapture();
   const authorize = vi.spyOn(linkedInput, "authorize");
-  expect(await prepareView("owner", "viewer", true)).toBe(false);
+  expect(await prepareView("owner", "viewer", true)).toBe("monitorRequired");
   expect(authorize).not.toHaveBeenCalled();
   expect(stop).toHaveBeenCalledOnce();
   expect(usePreparedView.getState().status).toBeNull();
@@ -1110,7 +1176,13 @@ it.each([
       }
     }
     allow("late");
-    expect(await grant).toBe(false);
+    expect(await grant).toBe(
+      reason === "local stop"
+        ? "cancelled"
+        : reason === "missed notification" || reason === "device removal"
+          ? "devicesFailed"
+          : "prepareFailed",
+    );
     expect(end).toHaveBeenCalledWith("late");
     expect(stop).toHaveBeenCalledOnce();
     expect(usePreparedView.getState().status).toBeNull();
@@ -1132,7 +1204,7 @@ it.each(["Macintosh", "Windows NT 10.0"])(
       .mockResolvedValue({ generation: 42, release });
     mockConnection();
     prepareCapture();
-    expect(await prepareView("owner", "viewer")).toBe(true);
+    expect(await prepareView("owner", "viewer")).toBe("ready");
     watch.mock.calls[0][1]();
     expect(usePreparedView.getState().status).toBeNull();
     expect(release).toHaveBeenCalledOnce();
@@ -1161,7 +1233,7 @@ it("stops immediately during Mac observer installation and disposes a late regis
   revokePreparedView();
   expect(stop).toHaveBeenCalledOnce();
   done();
-  expect(await prepared).toBe(false);
+  expect(await prepared).toBe("cancelled");
   expect(release).toHaveBeenCalledOnce();
   expect(stop).toHaveBeenCalledOnce();
   expect(vi.getTimerCount()).toBe(0);
@@ -1185,7 +1257,7 @@ it.each(["ready", "connecting"])(
     vi.stubGlobal("RTCPeerConnection", function () {
       return pc;
     });
-    expect(await prepareView("owner", "viewer", true)).toBe(true);
+    expect(await prepareView("owner", "viewer", true)).toBe("ready");
     const event = {
       from: "viewer",
       payload:
@@ -1240,7 +1312,7 @@ it.each(["ready", "connecting"])(
 it("reclaims each prepared visit and refuses to evict replay history to make room for a 129th", async () => {
   const { close } = mockConnection();
   const { source, cloneStop } = prepareCapture();
-  expect(await prepareView("owner", "viewer")).toBe(true);
+  expect(await prepareView("owner", "viewer")).toBe("ready");
   const visit = (n: number) =>
     "11111111-1111-4111-8111-" + n.toString(16).padStart(12, "0");
   for (let n = 1; n <= 128; n++) {
@@ -1277,7 +1349,7 @@ it("revokes control on a stalled roster refresh and ignores its late success", a
   mockInputHost();
   vi.spyOn(linkedInput, "authorize").mockResolvedValue("token");
   const end = vi.spyOn(linkedInput, "end").mockResolvedValue();
-  expect(await prepareView("owner", "viewer", true)).toBe(true);
+  expect(await prepareView("owner", "viewer", true)).toBe("ready");
   incoming("viewer");
   await vi.advanceTimersByTimeAsync(1);
   Object.defineProperty(pc, "connectionState", { value: "connected" });
@@ -1312,7 +1384,7 @@ it("revokes control on a stalled roster refresh and ignores its late success", a
 it("keeps the original roster deadline across a coalesced follow-up", async () => {
   mockConnection();
   prepareCapture();
-  expect(await prepareView("owner", "viewer")).toBe(true);
+  expect(await prepareView("owner", "viewer")).toBe("ready");
   const read = vi.mocked(chat.getDeviceSyncStatus);
   const roster = await read("owner");
   let finish!: (value: typeof roster) => void;
@@ -1347,7 +1419,7 @@ it.each(["elapsed", "wall"])(
   async (clock) => {
     mockConnection();
     prepareCapture();
-    expect(await prepareView("owner", "viewer")).toBe(true);
+    expect(await prepareView("owner", "viewer")).toBe("ready");
     const read = vi.mocked(chat.getDeviceSyncStatus);
     const roster = await read("owner");
     const overdue = performance.now() + 10_001;
@@ -1385,7 +1457,7 @@ it("binds Windows input approval to the original observer and revokes on lock", 
     width: 1920,
     height: 1080,
   });
-  expect(await prepareView("owner", "viewer", true)).toBe(true);
+  expect(await prepareView("owner", "viewer", true)).toBe("ready");
   expect(authorize).toHaveBeenCalledExactlyOnceWith("owner", "viewer", 42);
   watch.mock.calls[0][1]();
   expect(end).toHaveBeenCalledExactlyOnceWith("approved");
@@ -1404,7 +1476,7 @@ it("rejects input without a registered native display even for a monitor", async
     height: 1080,
   });
   const authorize = vi.spyOn(linkedInput, "authorize");
-  expect(await prepareView("owner", "viewer", true)).toBe(false);
+  expect(await prepareView("owner", "viewer", true)).toBe("hostControlFailed");
   expect(authorize).not.toHaveBeenCalled();
   expect(stop).toHaveBeenCalledOnce();
 });

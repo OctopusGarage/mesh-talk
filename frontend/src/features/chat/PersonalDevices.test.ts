@@ -509,6 +509,10 @@ it.each(["Windows NT 10.0", "X11; Linux x86_64"])(
       expect(verify).not.toHaveBeenCalled();
       await act(async () => control(document).click());
       expect(verify).toHaveBeenCalledExactlyOnceWith("owner", "host");
+      expect(document.body.textContent).toContain(
+        "Verification did not finish on this PC",
+      );
+      expect(document.body.textContent).not.toContain("Check connectivity");
       expect(grant).not.toHaveBeenCalled();
       expect(signal).not.toHaveBeenCalled();
       expect(document.body.textContent).toContain("Retry");

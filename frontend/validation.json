@@ -49,6 +49,10 @@
         "guide": "docs/remote-control-requirements.md#attended-viewing-prototype",
         "invariants": [
           {
+            "name": "Explain device, picker, monitor and local verification failures on the affected computer. Preserve the first reason across late approvals. A failed control approval must release capture without sharing or disclosing local details to the peer.",
+            "reference": "docs/remote-control-requirements.md#input-admission-and-verification"
+          },
+          {
             "name": "A remote press requires confirmed local pointer capture. Capture failure ends the visit without pressing a host button. Only the active received stream can establish viewing. Control requires recent frame presentation. A late message cannot renew expired control. Recheck challenge age and local queue delay before native dispatch using both local clocks. A muted, ended or stalled picture cannot keep input active, even during a drag. Losing the original capture or the current sending clone retires the whole grant before queued input, even before notification.",
             "reference": "docs/remote-control-requirements.md#input-admission-and-verification"
           },

@@ -293,7 +293,7 @@ export async function prepareCallMedia(
               };
               return stream;
             };
-            return prepared.prepareView(owner, peer,true);
+            return (await prepared.prepareView(owner, peer,true))==='ready';
           }
           const {captureInput}=await import('/src/features/chat/linkedInputEvents.ts');
           let release;

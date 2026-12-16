@@ -26,9 +26,13 @@ type Phase =
   | "viewing"
   | "ended"
   | "failed";
+export type HostApprovalFailure =
+  "monitorRequired" | "hostControlFailed" | "prepareFailed";
 export type ViewState = {
   phase: Phase;
   endReason?:
+    | HostApprovalFailure
+    | "verifyFailed"
     | "peerEnded"
     | "connectionLost"
     | "setupExpired"
@@ -58,14 +62,31 @@ const registrations = new WeakMap<
   Awaited<ReturnType<typeof linkedInput.watch>>
 >();
 
-export function authorizeDisplay(
+export async function authorizeDisplay(
   owner: string,
   peer: string,
   track: MediaStreamTrack,
 ) {
+  // Keep native errors local. Both host approval paths use the same recovery hints.
+  try {
+    monitorSize(track);
+  } catch {
+    return { failure: "monitorRequired" } as const;
+  }
   const registration = registrations.get(track);
-  if (!registration) throw new Error("Display observer unavailable");
-  return linkedInput.authorize(owner, peer, registration.generation);
+  if (registration) {
+    try {
+      const token = await linkedInput.authorize(
+        owner,
+        peer,
+        registration.generation,
+      );
+      return { token } as const;
+    } catch {
+      // Authentication may have been cancelled or the display may have changed.
+    }
+  }
+  return { failure: "hostControlFailed" } as const;
 }
 // A disabled picker track is intentionally idle between visits. A muted
 // track has lost its source, even if the browser has not dispatched mute.
@@ -205,6 +226,10 @@ export class LinkedView {
     this.publish("connecting");
     try {
       await linkedInput.verifyController(this.owner, this.peer);
+    } catch {
+      return this.close("failed", false, "verifyFailed");
+    }
+    try {
       if (!this.current()) return;
       this.id = crypto.randomUUID();
       await this.negotiate();
@@ -387,8 +412,12 @@ export class LinkedView {
       }
       this.capture = track;
       if (control && this.requested) {
-        monitorSize(track);
-        const token = await authorizeDisplay(this.owner, this.peer, track);
+        const { token, failure } = await authorizeDisplay(
+          this.owner,
+          this.peer,
+          track,
+        );
+        if (failure) return this.close("failed", true, failure);
         if (!this.current()) {
           void linkedInput.end(token);
           return;
@@ -397,7 +426,7 @@ export class LinkedView {
       }
       await this.negotiate(track, this.localToken);
     } catch {
-      this.close("failed");
+      this.close("failed", true, this.capture ? undefined : "prepareFailed");
     }
   }
 
