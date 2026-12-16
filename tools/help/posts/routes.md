@@ -1,3 +1,11 @@
+---
+date: 2026-12-16
+category: Guides
+kind: Guide
+revision: bdbf0f2040c550041afeb8ff06d6d3220ebd6c05
+evidence: crates/mesh-talk-core/src/discovery/service.rs, scripts/e2e-network-handoff.py, docs/routed-network-discovery.md, docs/help/topics/routed-networks.md, docs/help/topics/find-people.md, docs/help/topics/diagnostics.md, docs/help/topics/verify-contact.md
+---
+
 # The laptop is reachable. Why is the contact missing?
 
 At the office, two laptops discover each other in seconds. Take one home and the name disappears. Enter its address manually and the conversation starts working again. What changed?
@@ -6,17 +14,17 @@ A route between two addresses and a way to learn those addresses are separate co
 
 ## What the office network did for you
 
-At startup a Mesh-Talk desktop announces itself on the local network. The default IPv4 multicast group is `224.0.0.167` and the desktop discovery port defaults to UDP `47474`. A peer hearing a new device for the first time can send its own announcement directly back to the source address.
+Start with two compatible desktops, both signed in. Check **Device discovery scope** and **Invisible mode** on both. When public LAN discovery is enabled, a desktop announces itself at startup. Use matching active UDP discovery ports, normally `47474`. On first sight of a new LAN peer, a desktop can reply to the source IP at the configured discovery port. A routed query instead gets its reply at the source socket.
 
 Why bother replying when both parties periodically announce themselves? Picture a network where Alice’s multicast reaches Bob, but multicast in the opposite direction gets lost. Bob knows about Alice. Alice still has an empty list. A direct reply can close that gap, provided unicast traffic can get back to her.
 
-Replying to every routine announcement would create a lot of unnecessary traffic. The roster distinguishes a newly seen device from a refresh. The [discovery implementation](https://github.com/OctopusGarage/mesh-talk/blob/main/crates/mesh-talk-core/src/discovery/service.rs) also schedules a startup burst at offsets of 100, 500 and 2,000 milliseconds. These are opportunities to survive packet loss. They give no deadline by which a contact must appear.
+Replying to every routine announcement would create a lot of unnecessary traffic. The roster distinguishes a newly seen device from a refresh. The [discovery implementation](https://github.com/OctopusGarage/mesh-talk/blob/bdbf0f2040c550041afeb8ff06d6d3220ebd6c05/crates/mesh-talk-core/src/discovery/service.rs) also schedules a startup burst at offsets of 100, 500 and 2,000 milliseconds. These are opportunities to survive packet loss. They give no deadline by which a contact must appear.
 
 ## A route can carry the reply without carrying the introduction
 
 At home, Alice may have permission to reach Bob’s office address over an existing private route. The devices can exchange individually addressed traffic while local multicast announcements stay inside each LAN. Neither desktop has heard the other introduce itself on this new path.
 
-In **Discovery & connections**, choose **Local and routed networks**. A supported local inventory can supply candidate host addresses. Mesh-Talk interleaves and deduplicates candidates and limits a snapshot to 256 UDP endpoints. One host can account for more than one endpoint because desktop and managed relay discovery can use different ports.
+In **Discovery & connections**, choose **Local and routed networks**. A supported local inventory can supply candidate host addresses. An unseen change can take up to five minutes to reach collection. Try **Connection → Rescan** before writing off a missing host. Mesh-Talk interleaves and deduplicates candidates and limits a snapshot to 256 UDP endpoints. One host can account for more than one endpoint because desktop and managed relay discovery can use different ports.
 
 That limit makes discovery work finite. It also explains why a large inventory should never be treated as a complete list of reachable Mesh-Talk users. An address is a place to ask a question. An authenticated answer tells you considerably more.
 
@@ -49,8 +57,8 @@ This also explains why repeatedly sending the same sentence by hand is a poor di
 
 ## How we exercise a handoff
 
-The [network handoff fixture](https://github.com/OctopusGarage/mesh-talk/blob/main/scripts/e2e-network-handoff.py) moves running processes between two Linux bridge networks. It leaves the apps running and avoids a manual rescan. It checks both queued and fresh messages, looks for duplicate history and waits for recipient confirmation. A separate phase moves a post office while the sender is disconnected.
+The [network handoff fixture](https://github.com/OctopusGarage/mesh-talk/blob/bdbf0f2040c550041afeb8ff06d6d3220ebd6c05/scripts/e2e-network-handoff.py) moves running processes between two Linux bridge networks. It leaves the apps running and avoids a manual rescan. It checks both queued and fresh messages, looks for duplicate history and waits for recipient confirmation. In a separate phase the two test contacts verify one another and enable relay use before custody. The post office moves, the recipient retrieves the payload while the sender is disconnected, and the sender checks confirmation after reconnecting.
 
-The fixture’s 15-second window starts **after the replacement route is attached**. Time spent joining Wi-Fi, authenticating a hotspot or waiting for an administrator to restore a route is outside that window. A lab acceptance budget would make a poor promise to someone standing in an airport.
+The default budget is configurable. For the direct handoff, the 15-second clock for queued work starts **after the replacement route is attached**. Fresh messages have a separate check. Relay pickup and sender recovery also have separate windows. Time spent joining Wi-Fi or waiting for an administrator to restore a route falls outside the direct recovery window. A lab acceptance budget would make a poor promise to someone standing in an airport.
 
-If you remember one diagnostic shortcut, try a known reachable address once and record which step changed. A successful manual introduction points toward discovery. A visible peer with no working session points toward the advertised connection. A confirmed file card with no usable document takes you into transfer policy. Each observation saves you from debugging the wrong layer.
+If you remember one diagnostic shortcut, try a known reachable address once and record which step changed. A successful manual introduction points toward discovery. For a freshly observed peer, check the advertised TCP endpoint, pinned identity and admission settings independently. For a confirmed file card, check transfer consent, available sources, connectivity and completion. A card can arrive before the document.

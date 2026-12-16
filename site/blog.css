@@ -245,3 +245,32 @@ td {
 .reference {
   margin-top: 2rem;
 }
+article .context {
+  font-size: 0.95rem;
+  color: var(--muted);
+  border-left: 2px solid var(--line);
+  padding-left: 1rem;
+  margin-block: 1.6rem;
+}
+.archive-entry {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem 1.5rem;
+  align-items: baseline;
+  border-top: 1px solid var(--line);
+  padding: 1.25rem 0;
+}
+.archive-entry time,
+.archive-entry span {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.archive-entry span {
+  margin-left: auto;
+}
+@media (max-width: 650px) {
+  .archive-entry strong {
+    flex-basis: 100%;
+    order: 1;
+  }
+}

@@ -731,6 +731,7 @@
       "id": "public-help",
       "paths": [
         "PROJECT.md",
+        "docs/evals/prompts/blog-review.md",
         "tools/help/",
         "docs/help/",
         "site/architecture/",

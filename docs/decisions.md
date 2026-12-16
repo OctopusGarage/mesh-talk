@@ -6,8 +6,11 @@ verification when they affect future work.
 ## Publish a single English blog
 
 All landing languages share the same [English blog](help-system.md#publishing-blog-articles).
-Use product, engineering and guide categories for first-party stories. Keep
-compatibility details in setup guides and avoid comparisons in product copy.
+Each Markdown file is a dated record. Publish follow-ups when thinking changes.
+Discover categories and the archive directly from article metadata. Label
+speculative work and keep current product instructions in the manual.
+[Independent review](evals/README.md#english-blog-review) checks historical
+claims against cited revisions and evaluates proposals on their own terms.
 
 ## Publish translated landing pages at stable URLs
 

@@ -152,14 +152,14 @@ test("English blog works from translated landing pages without JavaScript", asyn
   await page.locator('footer a[href="../blog/"]').click();
   await expect(page).toHaveURL(/\/blog\/$/);
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
-  await expect(page.locator(".lead")).toContainText(
-    "When the sender closes their laptop",
-  );
-  await expect(page.locator(".story")).toHaveCount(5);
+  const total = await page.locator(".story").count();
+  expect(total).toBeGreaterThan(0);
+  await expect(page.locator(".lead")).toHaveCount(1);
+  await page.getByRole("link", { name: "Archive", exact: true }).click();
+  await expect(page.locator(".archive-entry")).toHaveCount(total);
   await page.getByRole("link", { name: "Engineering", exact: true }).click();
   await expect(page.locator("nav [aria-current]")).toHaveText("Engineering");
-  await expect(page.locator(".story")).toHaveCount(2);
-  await page.locator(".story").first().click();
+  await page.locator('.story[href="../recovery/"]').click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(
     "When the sender closes their laptop",
   );
@@ -171,8 +171,10 @@ test("English blog works from translated landing pages without JavaScript", asyn
   await expect(page).toHaveURL(/#the-test-that-would-have-fooled-us$/);
   await expect(page.getByRole("table")).toContainText("Cold restart boundary");
   await expect(page.locator("pre")).toContainText("entry.id == event_id");
-  await page.locator("aside a").click();
-  await expect(page).toHaveURL(/\/blog\/core\/$/);
+  const next = page.locator("aside a");
+  const nextURL = new URL((await next.getAttribute("href"))!, page.url());
+  await next.click();
+  await expect(page).toHaveURL(nextURL.href);
   await page.getByRole("link", { name: "All articles" }).click();
   await expect(page).toHaveURL(/\/blog\/$/);
 });

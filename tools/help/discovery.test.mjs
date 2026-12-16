@@ -1,9 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFile, writeFile, mkdtemp, rm, access } from "node:fs/promises";
+import {
+  mkdir,
+  readFile,
+  writeFile,
+  mkdtemp,
+  rm,
+  access,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fixture, topic } from "./fixture.mjs";
+import { readPosts, categoryPath } from "./blog-posts.mjs";
+import { publishBlog } from "./blog.mjs";
+import { reviewCase } from "./blog-eval.mjs";
 import { buildHelp } from "./build.mjs";
 
 const base = "https://example.test/products/chat/help/";
@@ -154,12 +164,15 @@ test("public site builds share the manual and honor a custom project subpath", a
   assert.ok(locationSet.has(url));
   const feed = await readFile(join(out, "blog/feed.xml"), "utf8");
   const posts = [...feed.matchAll(/<guid>([^<]+)<\/guid>/g)].map((m) => m[1]);
-  assert.equal(new Set(posts).size, 5);
+  const articles = await readPosts();
+  assert.deepEqual(
+    posts,
+    articles.map((p) => url + "blog/" + p.slug + "/"),
+  );
   for (const path of [
     "blog/",
-    "blog/engineering/",
-    "blog/product/",
-    "blog/guides/",
+    "blog/archive/",
+    ...new Set(articles.map((p) => "blog/" + categoryPath(p.category) + "/")),
     ...posts.map((u) => u.slice(url.length)),
   ]) {
     const page = await readFile(join(out, path, "index.html"), "utf8");
@@ -176,7 +189,7 @@ test("public site builds share the manual and honor a custom project subpath", a
       assert.ok(text.startsWith("# " + metadata.headline));
       assert.ok(text.includes(url + path));
       const headings = [...page.matchAll(/<h2 id="([^"]+)"/g)].map((m) => m[1]);
-      assert.ok(headings.length);
+      assert.equal(page.includes('class="contents"'), headings.length > 0);
       for (const id of headings) assert.ok(page.includes(`href="#${id}"`));
       if (text.includes("| --- |")) assert.match(page, /<th scope="row">/);
       if (text.includes("```rust")) assert.match(page, /<pre><code>/);
@@ -280,4 +293,81 @@ test("public site builds share the manual and honor a custom project subpath", a
     await access(join(out, relative));
   }
   await assert.rejects(access(join(out, "market")));
+});
+
+test("one Markdown file adds an independent proposal without changing earlier exports", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "mesh-post-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const source = join(root, "posts");
+  await mkdir(source);
+  const doc = (date, category, fields = "") => `---
+date: ${date}
+category: ${category}
+${fields}---
+
+# A question
+
+An introduction.
+
+One paragraph without headings.
+`;
+  const first = join(source, "prior.md");
+  await writeFile(
+    first,
+    doc(
+      "2024-01-10",
+      "Field Notes",
+      "revision: " + "a".repeat(40) + "\nevidence: retired/path.rs\n",
+    ),
+  );
+  const publish = () =>
+    publishBlog(root, new URL("https://example.test/p/"), source);
+  const read = (name) => readFile(join(root, "blog", name), "utf8");
+  await publish();
+  const before = await read("prior/index.md");
+  assert.doesNotMatch(
+    await read("prior/index.html"),
+    /Read next|In this article/,
+  );
+  const second = join(source, "idea.md");
+  await writeFile(
+    second,
+    doc("2026-02-10", "Design", "kind: Proposal\n") +
+      "\n```js\n<x>\n\na()\n```\n",
+  );
+  const { urls, index } = await publish();
+  assert.ok(urls.some((url) => url.pathname === "/p/blog/design/"));
+  assert.match(index, /idea\/index.md.*Proposal/);
+  assert.equal(await read("prior/index.md"), before);
+  assert.match(
+    await read("archive/index.html"),
+    /year-2026.*idea\/.*year-2024.*prior\//s,
+  );
+  assert.match(await read("feed.xml"), /idea\/.*prior\//s);
+  assert.match(
+    await read("idea/index.html"),
+    /proposal for discussion.*&lt;x&gt;\n\na\(\)/s,
+  );
+  const [proposal] = await readPosts(source);
+  const review = await reviewCase(proposal, root);
+  assert.deepEqual(review.context_files, []);
+  assert.match(review.scenario, /Proposal/);
+  for (const [input, error] of [
+    [doc("2025-02-29", "Design"), /publication date/],
+    [doc("2025-02-28", "Prior"), /Conflicting/],
+    [doc("2025-02-28", "Archive"), /Conflicting/],
+    [
+      doc("2025-02-28", "Ideas", "kind: Proposal\nkind: Guide\n"),
+      /invalid field/,
+    ],
+    [doc("2025-02-28", "Ideas", "evidence: missing.rs\n"), /invalid snapshot/],
+    [
+      doc("2025-02-28", "Ideas") +
+        "https://github.com/OctopusGarage/mesh-talk/blob/main/x",
+      /pin historical/,
+    ],
+  ]) {
+    await writeFile(second, input);
+    await assert.rejects(publish, error);
+  }
 });

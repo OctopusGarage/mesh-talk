@@ -139,15 +139,52 @@ manual and does not justify language annotations for nonexistent translated page
 
 ## Publishing blog articles
 
-The [blog publisher](../tools/help/blog.mjs) owns the English editorial index,
-category pages, RSS feed and article metadata. Add an English Markdown file to
-[posts](../tools/help/posts/) with one H1, an opening paragraph and H2 sections.
-Separate sections with blank lines. Section titles generate jump links. Use simple pipe tables and fenced Rust excerpts for evidence. Keep a plain-text opening paragraph for the feed.
-Use a stable lowercase slug and add its category, editorial date and related
-guide to the newest-first list. The first post leads the index. The recovery
-diagram belongs only to the recovery story. Link to the manual for evolving
-instructions. The site build publishes each post as HTML and Markdown, lists
-its canonical HTML in the sitemap and links its Markdown from the AI index.
+The blog records how the team thought about the product at a particular time.
+Publish one English Markdown file under [posts](../tools/help/posts/). Its
+lowercase filename without `.md` is the permanent slug. Use hyphens between
+words. The [publisher](../tools/help/blog.mjs) discovers articles, groups them
+by category and year, and emits HTML, Markdown, RSS, sitemap and AI index
+entries. The newest date leads, with alphabetical slugs breaking ties.
+There is no separate registration step.
+
+For example, a file named `delayed-alerts.md` could start like this.
+
+```markdown
+---
+date: 2026-12-16
+category: Product
+kind: Proposal
+---
+
+# When should an invitation stop making a sound?
+
+An invitation can still be useful after the meeting ends.
+
+## A clock that runs fast
+
+Suppose a laptop thinks the meeting ended twenty minutes ago.
+```
+
+Use a calendar date and a category starting with a capital letter. Use letters,
+digits and single spaces. Categories create routes automatically. Avoid
+`archive`, `all` and slugs matching a category route. The optional `kind`
+defaults to `Essay`. Other choices are `Research`, `Proposal`, `Retrospective`,
+`Case study` and `Guide`. Proposals and research receive explicit labels.
+Keep the opening paragraph plain for feeds. Separate paragraphs with blank
+lines. H2 sections generate jump links. Simple pipe tables, fenced code,
+lists and HTTPS links are supported. Raw HTML is escaped.
+
+For implementation claims, use permanent links and optionally add `revision`
+with a full commit SHA and `evidence` with comma-separated paths in that
+commit. Only the [independent review](evals/README.md#english-blog-review)
+reads those historical files. The public build needs neither Git history nor
+the current implementation. Ideas need no code reference.
+
+Review new posts before publication. Preserve published filenames, dates and
+article text. Publish a dated follow-up linking to the original for a correction,
+changed decision or implementation outcome. Maintain current instructions in
+the manual. Keep unpublished drafts outside the posts directory. All files
+there publish immediately, regardless of date.
 
 All localized landing pages link to the same English blog. Keep the repository
 introduction, product glossary and editorial examples in English. Preserve
