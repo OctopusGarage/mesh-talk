@@ -82,6 +82,8 @@ pub(in crate::node) struct ArchiveCache {
     pub(super) page_fullscan_steps: i32,
     #[cfg(test)]
     pub(super) page_source_checks: usize,
+    #[cfg(test)]
+    pub(super) page_selections: usize,
 }
 #[derive(Clone)]
 struct ArchiveRow {
@@ -568,6 +570,7 @@ impl Node {
         let _ = cache;
         Ok(())
     }
+    #[cfg(test)]
     pub(super) fn prepare_account_export(
         &self,
         requester: &PublicIdentity,
@@ -575,6 +578,18 @@ impl Node {
         history: bool,
         files: bool,
         version: AccountSyncVersion,
+    ) -> Result<AccountExportPage, NodeError> {
+        self.prepare_account_page(requester, after, history, files, version, None)
+    }
+
+    pub(super) fn prepare_account_page(
+        &self,
+        requester: &PublicIdentity,
+        after: Option<HistoryCursor>,
+        history: bool,
+        files: bool,
+        version: AccountSyncVersion,
+        comparison: Option<(&[AccountPreference], [u8; 32])>,
     ) -> Result<AccountExportPage, NodeError> {
         if !self.account_private_sibling_current(requester) {
             return Err(NodeError::Authorization(
@@ -652,6 +667,42 @@ impl Node {
                 cache.builds += 1;
             }
         }
+        let archive_digest = self.storage.database().read(|c| {
+            let (xor, count): (Vec<u8>, i64) = c.query_row(
+                "SELECT digest_xor,records FROM account_archive_state WHERE singleton=1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            Ok(digest(
+                xor.try_into()
+                    .map_err(|_| LogError::CorruptFile("invalid archive digest".into()))?,
+                u64::try_from(count)
+                    .map_err(|_| LogError::CorruptFile("invalid archive count".into()))?,
+            ))
+        })?;
+        // Only a completed sweep supplies a comparable first-page digest.
+        // Preserve the wire digest (including preferences) and never turn a
+        // matching continuation into an acknowledgement of unseen rows.
+        let archive_digest = if let Some((preferences, known)) = comparison {
+            let combined = account_history_digest(archive_digest, preferences);
+            if after.is_none() && known == combined {
+                if !key.accepts_append_only_change(
+                    &self.archive_key(requester, history, files, version)?,
+                ) {
+                    return Err(NodeError::Channel(
+                        "account archive changed while comparing digest".into(),
+                    ));
+                }
+                return Ok((Vec::new(), None, combined, key.controls));
+            }
+            combined
+        } else {
+            archive_digest
+        };
+        #[cfg(test)]
+        {
+            cache.page_selections += 1;
+        }
         let (selected,more)=self.storage.database().read(|c|{
             let mut statement=c.prepare("SELECT tag,id,kind,ordinal,conversation,peer,charge FROM account_archive_rows WHERE (tag,id)>(?1,?2) ORDER BY tag,id LIMIT ?3")?;
             let mut rows=statement.query(params![after.map_or(-1_i64, |key| i64::from(key.tag)), after.as_ref().map_or(&[][..], |key| key.id.as_slice()),RECORDS_PER_PAGE as i64+1])?;let mut selected=Vec::new();let mut bytes=0usize;let mut more=false;
@@ -691,19 +742,6 @@ impl Node {
                 "account archive changed while selecting page".into(),
             ));
         }
-        let archive_digest = self.storage.database().read(|c| {
-            let (xor, count): (Vec<u8>, i64) = c.query_row(
-                "SELECT digest_xor,records FROM account_archive_state WHERE singleton=1",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )?;
-            Ok(digest(
-                xor.try_into()
-                    .map_err(|_| LogError::CorruptFile("invalid archive digest".into()))?,
-                u64::try_from(count)
-                    .map_err(|_| LogError::CorruptFile("invalid archive count".into()))?,
-            ))
-        })?;
         for (conversation, source) in read_sources {
             self.check_history_read_source(conversation, source.as_ref())?;
         }

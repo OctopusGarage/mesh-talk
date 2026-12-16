@@ -19,6 +19,8 @@ pub struct BrowserAccess {
     node: Arc<Node>,
     last_warning: Mutex<Option<Instant>>,
     challenges: Mutex<HashMap<[u8; 32], Instant>>,
+    // One short window per granted phone, no plaintext or persistent offsets.
+    history_windows: Mutex<HashMap<String, account::HistoryWindow>>,
 }
 
 impl BrowserAccess {
@@ -47,6 +49,7 @@ impl BrowserAccess {
             grants: tokio::sync::RwLock::new(Grants { file, devices }),
             last_warning: Mutex::default(),
             challenges: Mutex::default(),
+            history_windows: Mutex::default(),
         })
     }
     pub async fn enroll(
@@ -84,6 +87,10 @@ impl BrowserAccess {
         }
         grants.file.rewrite(&remaining)?;
         grants.devices = remaining;
+        self.history_windows
+            .lock()
+            .expect("phone history windows")
+            .remove(fingerprint);
         Ok(true)
     }
     async fn granted(

@@ -1206,6 +1206,17 @@ try {
       Uint8Array.from(binding.certificate.account_ed25519_pub),
     );
   });
+  // Hold automatic checks during one peer append so the base cannot
+  // be displaced by an intervening read from the same device.
+  await page.locator("#settings").click();
+  await page.waitForFunction(
+    () => !document.getElementById("refresh").disabled,
+  );
+  const prior = await page.evaluate(async () => {
+    const { localPreference } = await import("./outbox.js");
+    const { accountChat } = await import("./recipient.js");
+    return accountChat(await localPreference("last-recipient"));
+  });
   peer.stdin.write("/account-msg " + account + " Native reply for phone\n");
   await readMatch(
     peerLines,
@@ -1214,6 +1225,44 @@ try {
   // The sender reports local acceptance even when delivery is still pending.
   // Corrupt a pull only after the gateway has observed this specific reply.
   await nextMatch(/from .*: (Native reply for phone)$/);
+  const lengths = [];
+  alteredReplies.set("/v1/account-chat", (wire) => {
+    lengths.push(wire.length);
+    return wire;
+  });
+  try {
+    const identical = await page.evaluate(async (base) => {
+      const { localPreference } = await import("./outbox.js");
+      const { accountChat } = await import("./recipient.js");
+      const peer = await localPreference("last-recipient");
+      const delta = await accountChat(
+        peer,
+        undefined,
+        undefined,
+        undefined,
+        base.historyVersion,
+        base.messages,
+      );
+      const full = await accountChat(peer);
+      return (
+        delta.messages.some((m) => m.text === "Native reply for phone") &&
+        JSON.stringify(delta.messages) === JSON.stringify(full.messages)
+      );
+    }, prior);
+    assert.equal(identical, true);
+    assert.equal(lengths.length, 2);
+    assert.ok(
+      lengths[0] < lengths[1],
+      "one new reply must not repeat the prior window",
+    );
+    console.log(
+      "History append encrypted bytes, incremental / full",
+      lengths.map((n) => n / 2),
+    );
+  } finally {
+    alteredReplies.delete("/v1/account-chat");
+  }
+  await page.locator("#close").click();
   alteredReplies.set("/v1/account-chat", (wire) => {
     assert.ok(wire.length > 128);
     return wire.slice(0, -2) + (wire.endsWith("00") ? "ff" : "00");
@@ -1236,6 +1285,66 @@ try {
     await page.getByText("Native reply for phone", { exact: true }).count(),
     1,
   );
+
+  // Repeated opens within the fresh interval must keep the original deadline.
+  // The foreground check sets disabled synchronously before starting network I/O.
+  const burst = await page.evaluate(() => {
+    const recent = document.getElementById("recent");
+    const refresh = document.getElementById("refresh");
+    const start = performance.now();
+    for (let i = 0; i < 100; i++) {
+      recent.click();
+      if (refresh.disabled) return { extra: true };
+    }
+    return { extra: false, elapsed: performance.now() - start };
+  });
+  assert.equal(burst.extra, false);
+  assert.ok(burst.elapsed < 5000);
+  // Exercise the sealed gateway reply, not just the rendered list (which
+  // would also deduplicate a redundant full response).
+  const conditionalRead = () =>
+    page.evaluate(async () => {
+      const { localPreference } = await import("./outbox.js");
+      const { accountChat } = await import("./recipient.js");
+      const contact = await localPreference("last-recipient");
+      const full = await accountChat(contact);
+      const repeat = await accountChat(
+        contact,
+        undefined,
+        undefined,
+        undefined,
+        full.historyVersion,
+      );
+      const miss = await accountChat(
+        contact,
+        undefined,
+        undefined,
+        undefined,
+        "0".repeat(64),
+      );
+      return {
+        full: full.messages.length,
+        same: repeat.unchanged,
+        repeated: repeat.messages.length,
+        restored: miss.messages.length,
+      };
+    });
+  const conditional = await conditionalRead();
+  assert.ok(conditional.full > 0);
+  assert.equal(conditional.same, true);
+  assert.equal(conditional.repeated, 0);
+  assert.equal(conditional.restored, conditional.full);
+  alteredReplies.set(
+    "/v1/challenge",
+    ({ conditionalHistory, ...legacy }) => legacy,
+  );
+  try {
+    const fallback = await conditionalRead();
+    assert.equal(fallback.same, false);
+    assert.equal(fallback.repeated, fallback.full);
+  } finally {
+    alteredReplies.delete("/v1/challenge");
+  }
 
   await page.reload();
   await page.locator("#compose:visible").waitFor();

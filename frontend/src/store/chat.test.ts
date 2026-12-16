@@ -5222,6 +5222,44 @@ it("parks fallback history on blur and bounds resumed reads to ten days", async 
   }
 });
 
+it("presents an imported revision before coverage and only once across background pages", async () => {
+  let revision = 42;
+  invoke.mockImplementation((command: string) => {
+    if (command === "owner_node_identity")
+      return Promise.resolve({
+        owner: "host",
+        device_id: "me",
+        account_id: "myacct",
+        history_revision: revision,
+      });
+    if (command === "list_accounts")
+      return Promise.resolve(
+        Array.from({ length: 20 }, (_, i) => ({
+          account_id: "a" + i,
+          names: [],
+          device_count: 1,
+        })),
+      );
+    return Promise.resolve([]);
+  });
+  useChat.setState({ active: { kind: "account", id: "a19", name: "Last" } });
+  const reads = () =>
+    invoke.mock.calls.filter(
+      ([command]) => command === "owner_account_history",
+    );
+  const visible = () =>
+    reads().filter(
+      ([, args]) => args.account === "a19" && args.sinceMs === undefined,
+    );
+  for (let i = 0; i < 4; i++) await useChat.getState().refreshRoster();
+  expect(reads()[0][1]).toMatchObject({ account: "a19" });
+  expect(visible()).toHaveLength(1);
+  expect(useChat.getState().historyRevision).toBe(42);
+  revision++;
+  await useChat.getState().refreshRoster();
+  expect(visible()).toHaveLength(2);
+});
+
 it("bounds import scan work per poll and visits later conversations", async () => {
   invoke.mockImplementation((command: string) => {
     if (command === "owner_node_identity")

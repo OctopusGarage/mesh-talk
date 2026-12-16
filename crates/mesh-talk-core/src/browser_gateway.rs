@@ -50,7 +50,7 @@ async fn challenge(
         .challenge(&client)
         .ok_or(StatusCode::TOO_MANY_REQUESTS)?;
     Ok(Json(
-        serde_json::json!({ "nonce": nonce, "signature": hex::encode(signature) }),
+        serde_json::json!({ "nonce": nonce, "signature": hex::encode(signature), "conditionalHistory": true }),
     ))
 }
 

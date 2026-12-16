@@ -542,7 +542,7 @@ $("return").onclick = () => {
 };
 $("recent").onclick = () => {
   show("chat");
-  if (retry.hidden) check();
+  checkOnOpen();
 };
 let scanned, displayedRoot, releaseRoot;
 const manual = $("manual"),
@@ -897,6 +897,10 @@ function previewFor(peer) {
     ? t("Draft: ", "草稿：") + draft.slice(0, 120)
     : (previews.get(chatKey(peer)) ?? t("Resume chat", "继续上次对话"));
 }
+// Reopening the same chat must not keep resetting its next network read.
+// Keep only the latest successful route. Explicit refresh, network recovery,
+// a changed route and queued sends bypass this short UI-only window.
+let lastRead;
 async function openChat(peer, restore = false) {
   const rows = await openHistory(peer);
   if (!restore) await localPreference("last-recipient", peer);
@@ -924,7 +928,18 @@ async function openChat(peer, restore = false) {
   delay = 5000;
   show("chat");
   paint(rows, true);
-  if (retry.hidden) check();
+  checkOnOpen();
+}
+function checkOnOpen() {
+  if (retry.hidden && recipient) {
+    const remaining =
+      lastRead?.key === chatKey(recipient) && lastRead.epoch === routeEpoch
+        ? lastRead.at + 5000 - performance.now()
+        : 0;
+    if (remaining > 0 && active()) {
+      schedule(remaining);
+    } else check();
+  }
 }
 function paint(rows, bottom = false) {
   const changed =
@@ -1287,7 +1302,7 @@ function active() {
     screen === "chat" && !dialog.open && !document.hidden && navigator.onLine
   );
 }
-function schedule() {
+function schedule(readAfter = delay) {
   clearTimeout(timer);
   if (
     !recipient ||
@@ -1321,7 +1336,7 @@ function schedule() {
   } else if (active())
     timer = setTimeout(
       () => check(),
-      officeRoute?.presence ? Math.min(6000, delay) : delay,
+      officeRoute?.presence ? Math.min(6000, readAfter) : readAfter,
     );
 }
 async function restoreDesktop(target, via, epoch, now) {
@@ -1386,6 +1401,8 @@ async function check(now = false) {
       await renderReplies(target, true, officeRoute);
     }
     if (recipient === target) {
+      if (epoch === routeEpoch && via === officeRoute)
+        lastRead = { key: chatKey(target), epoch, at: performance.now() };
       delay =
         last === $("reply-list").lastElementChild
           ? Math.min(30000, delay * 2)
@@ -1422,6 +1439,7 @@ document.addEventListener("visibilitychange", () => {
   resumeChat(true);
 });
 window.addEventListener("offline", () => {
+  lastRead = undefined;
   panel.reset();
   connection();
   clearTimeout(timer);

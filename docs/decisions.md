@@ -584,6 +584,20 @@ For phone chat history, order the latest 32 messages by send time before
 trimming the window or choosing a preview. Keep equal timestamps stable.
 Post-office cursor order governs retrieval and cryptographic processing only.
 
+For reads from the paired desktop, compare a version of the authorized
+window, including delivery state. Recheck access and expiry on every read.
+Only a sealed reply can confirm an unchanged view. Retain one volatile base
+per grant on the desktop (row hashes only) and one on the phone (row IDs
+bound to the encrypted session checkpoint). Send changed rows and references
+only if both sides retain that base. Fall back to a full window on eviction
+or a legacy gateway. Writes never depend on that cache.
+
+For sibling imports, compare the account archive digest before selecting
+a first page. Never skip a continuation. On desktop, cover the active chat's
+unread baseline before presenting the imported revision, then drain other
+chats within the same scan budget. Avoid presenting the same revision again
+on each background page. See [scheduled work](scheduled-work.md).
+
 After contact custody, use a separately authorized [computer mailbox](post-office-federation.md#paired-computer-history)
 for native account fanout. Keep the contact account in the message but
 encrypt and sign a separate event for the paired computer. Reuse its logical

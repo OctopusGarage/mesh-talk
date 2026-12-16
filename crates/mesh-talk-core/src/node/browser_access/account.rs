@@ -13,6 +13,10 @@ struct Command {
     target: String,
     account: String,
     send: Option<SendText>,
+    #[serde(rename = "knownHistory")]
+    known_history: Option<String>,
+    #[serde(default, rename = "reuseRows")]
+    reuse_rows: bool,
     #[serde(default)]
     copies: Vec<SentCopy>,
 }
@@ -85,6 +89,54 @@ pub(super) fn office_hints(value: &str) -> Option<Vec<OfficeHint>> {
     Some(hints)
 }
 
+// A version is a comparison hint, never an authorization. Recompute the
+// filtered window before referencing a previous row, including receipt changes.
+pub(super) struct HistoryWindow {
+    version: String,
+    hashes: Vec<[u8; 32]>,
+}
+
+impl HistoryWindow {
+    fn new(account: &str, target: &str, rows: &[serde_json::Value]) -> Self {
+        let mut digest = Sha256::new();
+        digest.update(b"mesh-talk-phone-history-v1");
+        for scope in [account, target] {
+            digest.update((scope.len() as u64).to_be_bytes());
+            digest.update(scope.as_bytes());
+        }
+        let scope = digest.clone();
+        let hashes = rows
+            .iter()
+            .map(|row| {
+                let mut hash = scope.clone();
+                serde_json::to_writer(&mut hash, row).expect("JSON values serialize to SHA-256");
+                let hash: [u8; 32] = hash.finalize().into();
+                digest.update(hash);
+                hash
+            })
+            .collect();
+        Self {
+            version: hex::encode(digest.finalize()),
+            hashes,
+        }
+    }
+
+    fn compact(&self, rows: &mut [serde_json::Value], base: &Self) {
+        // At most 32 rows on either side. Each prior row is reusable once.
+        let mut positions: std::collections::HashMap<_, _> = base
+            .hashes
+            .iter()
+            .enumerate()
+            .map(|(index, hash)| (hash, index))
+            .collect();
+        for (row, hash) in rows.iter_mut().zip(&self.hashes) {
+            if let Some(index) = positions.remove(hash) {
+                *row = index.into();
+            }
+        }
+    }
+}
+
 impl BrowserAccess {
     fn authorize_target(
         &self,
@@ -120,6 +172,14 @@ impl BrowserAccess {
             serde_json::from_slice(bytes.strip_prefix(DOMAIN).ok_or_else(denied)?)
                 .map_err(|_| denied())?;
         if !command.copies.is_empty() && command.send.is_some() {
+            return Err(denied());
+        }
+        if let Some(version) = &command.known_history
+            && (command.send.is_some()
+                || !command.copies.is_empty()
+                || version.len() != 64
+                || !version.bytes().all(|b| b.is_ascii_hexdigit()))
+        {
             return Err(denied());
         }
         let mut accepted = None;
@@ -190,7 +250,8 @@ impl BrowserAccess {
                     && p.presence_deadline(now).is_some()
             });
         let delivered = |id| self.node.delivery_status(id) == Some(DeliveryStatus::Delivered);
-        let messages = if accepted.is_some() || !command.copies.is_empty() {
+        let read = accepted.is_none() && command.copies.is_empty();
+        let mut messages = if !read {
             Vec::new()
         } else {
             self.node
@@ -212,7 +273,31 @@ impl BrowserAccess {
                 })
                 .collect()
         };
+        let mut unchanged = false;
+        let version = if read {
+            let window = HistoryWindow::new(&command.account, &command.target, &messages);
+            let version = window.version.clone();
+            let id = device.user_id();
+            let mut windows = self.history_windows.lock().expect("phone history windows");
+            let previous = windows.get(&id);
+            unchanged = command.known_history.as_ref() == Some(&version);
+            if unchanged {
+                messages.clear();
+            } else if command.reuse_rows
+                && let Some(base) = previous
+                && command.known_history.as_ref() == Some(&base.version)
+            {
+                window.compact(&mut messages, base);
+            }
+            if previous.is_none_or(|old| old.version != version) {
+                windows.insert(id, window);
+            }
+            Some(version)
+        } else {
+            None
+        };
         let reply = serde_json::json!({
+            "historyVersion":version, "unchanged":unchanged,
             "nonce":hex::encode(nonce),"account":command.account, "online":online,
             "accepted":accepted.map(|id| id.to_hex()), "delivered":accepted.is_some_and(delivered),
             // Only the local account profile is authoritative. A peer name may
@@ -276,12 +361,57 @@ fn sent_copies(
 mod tests {
     use super::*;
     #[test]
+    fn phone_history_version_tracks_scope_delivery_content_and_removal() {
+        let mut rows = [serde_json::json!({"id":"a","text":"hi","delivered":false})];
+        let original = HistoryWindow::new("a", "b", &rows);
+        assert_eq!(
+            HistoryWindow::new("a", "b", &rows).version,
+            original.version
+        );
+        assert_ne!(
+            HistoryWindow::new("b", "a", &rows).version,
+            original.version
+        );
+        assert_ne!(HistoryWindow::new("a", "b", &[]).version, original.version);
+        rows[0]["delivered"] = true.into();
+        let delivered = HistoryWindow::new("a", "b", &rows);
+        assert_ne!(delivered.version, original.version);
+        rows[0]["text"] = "other".into();
+        assert_ne!(
+            HistoryWindow::new("a", "b", &rows).version,
+            delivered.version
+        );
+    }
+
+    #[test]
+    fn phone_history_delta_handles_eviction_late_insert_and_changed_delivery() {
+        let mut rows: Vec<_> = (0..32)
+            .map(|n| serde_json::json!({"id":n,"delivered":false}))
+            .collect();
+        let original = HistoryWindow::new("a", "b", &rows);
+        rows.remove(0);
+        rows.insert(4, serde_json::json!({"id":42}));
+        rows[31]["delivered"] = true.into();
+        let next = HistoryWindow::new("a", "b", &rows);
+        let mut foreign = rows.clone();
+        next.compact(&mut foreign, &HistoryWindow::new("x", "b", &rows));
+        assert_eq!(foreign, rows);
+        next.compact(&mut rows, &original);
+        assert_eq!(rows[0], 1);
+        assert_eq!(rows[4]["id"], 42);
+        assert_eq!(rows[31]["delivered"], true);
+        assert_eq!(rows.iter().filter(|m| m.is_number()).count(), 30);
+    }
+
+    #[test]
     fn phone_history_only_encodes_bounded_outgoing_text() {
         let own = "ab".repeat(16);
         let mut cmd = Command {
             target: "cd".repeat(16),
             account: "ef".repeat(16),
             send: None,
+            known_history: None,
+            reuse_rows: false,
             copies: vec![SentCopy {
                 id: "12".repeat(32),
                 clock: 10,
