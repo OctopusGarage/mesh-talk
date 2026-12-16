@@ -66,6 +66,8 @@ mod routed_discovery;
 mod runtime_admission;
 mod runtime_bootstrap;
 mod screenshot_shortcuts;
+#[cfg(target_os = "macos")]
+mod sensitive_clipboard;
 pub mod services;
 pub mod session_store;
 pub mod settings;
@@ -440,6 +442,8 @@ pub fn run_tauri_configured(
                 owner_commands::owner_reveal_message,
                 owner_commands::owner_reveal_image,
                 image_text::owner_recognize_image_text,
+                #[cfg(target_os = "macos")]
+                sensitive_clipboard::copy_expiring_text,
                 owner_commands::owner_enqueue_channel_text,
                 owner_commands::owner_enqueue_channel_sticker,
                 owner_commands::owner_enqueue_channel_file,

@@ -532,6 +532,9 @@ before preparing a version. Review the diff and run the affected validation plan
 committing. Never use repository-wide search/replace: dependency versions, compatibility
 fixtures, historical release references and protocol/schema versions have separate owners.
 
+An exact generated next patch can use [development patch PR scope](ci-maintenance.md#development-patch-pr-scope).
+Its checks cannot authorize Stable publication or supply full product receipts.
+
 Version ownership is enforced by structural standards and CI, not only by this guide.
 Changes to this lifecycle must update the version helper, its regression tests, release
 workflow checks and owning `validation.json` contracts together. A new product-version

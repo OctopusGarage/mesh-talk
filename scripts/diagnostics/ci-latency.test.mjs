@@ -109,6 +109,23 @@ test("documentation scope retains every required matrix identity and guards expe
   }
 });
 
+test("version-only gates verify release projections and update consumers before accepting scoped checks", () => {
+  const linux = workflowJob(read("ci.yml"), "checks-linux");
+  const version = step(linux, "Verify generated development version and release contracts");
+  const report = step(linux, "Report scoped non-product changes through Codecov");
+  const source = workflowJob(read("check-health.yml"), "source");
+  const updates = step(source, "Test update display and restart for a development version change");
+  for (const block of [version, report, updates, step(source, "Source and supply-chain policy")]) {
+    assert.ok(block.includes("steps.scope.outputs.profile == 'version-only'"));
+    assert.doesNotMatch(block, /continue-on-error/u);
+  }
+  assert.ok(linux.indexOf(version) < linux.indexOf(report));
+  for (const name of ["version.mjs check", "cargo metadata --locked", "version-contract", "version-automation", "release-updater"]) {
+    assert.ok(version.includes(name));
+  }
+  for (const name of ["UpdatePanel.test.ts", "updates.test.ts", "updateRestart.test.ts"]) assert.ok(updates.includes(name));
+});
+
 test("docs eligibility is recomputed locally and never fabricates provider or test evidence", () => {
   const selector = read("ci-scope.yml");
   assert.match(selector, /full: auto/u);

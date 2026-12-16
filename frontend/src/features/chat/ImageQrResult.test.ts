@@ -114,7 +114,7 @@ it.each([
   expect(host.textContent).not.toContain("files.qrOpenLink");
 });
 it("opens validated links and surfaces an opener failure", async () => {
-  fixture.openUrl.mockRejectedValue(new Error("denied"));
+  fixture.openUrl.mockRejectedValueOnce(new Error("denied"));
   await render();
   await result("https://example.com");
   await act(async () =>
@@ -126,6 +126,12 @@ it("opens validated links and surfaces an opener failure", async () => {
   expect(host.querySelector("[role=alert]")?.textContent).toBe(
     "files.qrOpenFailed",
   );
+  await act(async () =>
+    [...host.querySelectorAll("button")]
+      .find((b) => b.textContent === "files.qrOpenLink")!
+      .click(),
+  );
+  expect(host.querySelector("[role=alert]")).toBeNull();
 });
 it("reports no QR and worker failure without keeping a worker alive", async () => {
   await render();

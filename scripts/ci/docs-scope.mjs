@@ -126,6 +126,31 @@ export function dependencyProfile({
   if (!changed || lock.lockfileVersion !== 3) return null;
   return directory === "frontend" ? "frontend" : "help";
 }
+const versionFiles = ["Cargo.toml", "Cargo.lock", "package.json", "package-lock.json"];
+async function developmentPatch(root, run, decision, records) {
+  if (records.length !== versionFiles.length || !records.every(record =>
+    versionFiles.includes(record.path) && record.status === "M" &&
+    record.oldMode === "100644" && record.newMode === "100644")) return false;
+  try {
+    const { matchesDevelopmentPatch } = await import("../release/version.mjs");
+    const blobs = async (commit) => {
+      const files = new Map();
+      for (const file of versionFiles) {
+        const text = await run(["cat-file", "blob", `${commit}:${file}`]);
+        if (text.includes("\uFFFD")) return null;
+        files.set(file, text);
+      }
+      return files;
+    };
+    const before = await blobs(decision.base);
+    const after = await blobs(decision.source);
+    return before && after && matchesDevelopmentPatch(root, before, after);
+  } catch {
+    // Unsupported manifests, incomplete Git history or version drift stay full.
+    return false;
+  }
+}
+
 export async function resolveScope({
   root = process.cwd(),
   env = process.env,
@@ -301,6 +326,12 @@ export async function resolveScope({
       decision.profile = "gitleaks";
       decision.reason =
         "only the scanner configuration changed; require scanner acceptance";
+    }
+    if (sameRepository && pr.base.ref === "main" && !plan.blockers.length &&
+        await developmentPatch(root, run, decision, records)) {
+      decision.full = false;
+      decision.profile = "version-only";
+      decision.reason = "exact next patch generated from base version metadata";
     }
     if (!sameRepository)
       decision.reason = "fork PR requires full protected provider verification";

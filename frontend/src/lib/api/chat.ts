@@ -154,7 +154,18 @@ export interface RecallScope {
   isChannel: boolean;
 }
 
+export type ImageTextRegion = {
+  text: string;
+  bounds: [number, number, number, number];
+};
+
 export const chat = {
+  imageTextRegions: (owner: string, png: string) =>
+    invoke<ImageTextRegion[]>("owner_recognize_image_text", {
+      owner,
+      png,
+      layout: true,
+    }),
   recallPolicy: (scope: RecallScope) =>
     invoke<RecallPolicy>("recall_policy", { ...scope }),
   changeRecallPolicy: (

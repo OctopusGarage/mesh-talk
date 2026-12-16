@@ -25,7 +25,7 @@ export function buildStaticChecks(plan) {
     add("spelling", ["typos", "--force-exclude", "--", ...spellingFiles.map(file => `./${file}`)]);
   }
   if (plan.files.some(file => /^\.github\/(?:workflows|actions)\/.*\.ya?ml$/u.test(file) ||
-    [...policyTests.values(), "scripts/ci/docs-scope.mjs", "scripts/validation/checks.mjs"].includes(file))) {
+    [...policyTests.values(), "scripts/ci/docs-scope.mjs", "scripts/release/version.mjs", "scripts/validation/checks.mjs"].includes(file))) {
     // Configuration assertions and runner inventory listing only: no suites,
     // compilers, browser processes, installs or heavy-resource admission.
     for (const [name, file] of policyTests) {

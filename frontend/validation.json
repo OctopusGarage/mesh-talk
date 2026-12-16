@@ -1130,6 +1130,8 @@
     {
       "id": "frontend-history",
       "paths": [
+        "frontend/src/features/chat/ReceptionStatus.tsx",
+        "frontend/e2e/chat.spec.ts",
         "frontend/src/store/conversationHistory.ts",
         "frontend/src/store/conversationHistory.test.ts",
         "frontend/src/store/conversationReactions.ts",
@@ -1139,6 +1141,7 @@
         "frontend/e2e/ui-audit-message-log.spec.ts"
       ],
       "frontend": [
+        "src/features/chat/ReceptionStatus.test.ts",
         "src/store/conversationHistory.test.ts",
         "src/lib/readDeadline.test.ts",
         "src/store/conversationReactions.test.ts",
@@ -1150,6 +1153,10 @@
         "summary": "Select and reconcile owner-scoped history while coalescing automatic invalidations into bounded native read bundles.",
         "guide": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets",
         "invariants": [
+          {
+            "name": "Transient group reads share the original deadline and preserve visible rows, input and unread state until an eligible snapshot commits.",
+            "reference": "docs/ai-coding-reliability.md#r08-durable-state-and-failure-semantics"
+          },
           {
             "name": "One running automatic bundle and one pending invalidation wait for all original native reads; explicit archive expansion preserves its baseline policy",
             "reference": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets"
@@ -3168,6 +3175,9 @@
     {
       "id": "frontend-image-live-text",
       "paths": [
+        "frontend/src/features/chat/useImageText.ts",
+        "frontend/src/features/chat/ImageTextResult.tsx",
+        "frontend/src/features/chat/ImageTextResult.test.ts",
         "frontend/src/lib/imageClipboard.ts",
         "frontend/src/lib/imageClipboard.test.ts",
         "frontend/src/features/chat/MediaPreview.tsx",
@@ -3181,6 +3191,7 @@
         "docs/help/topics/send-files.md"
       ],
       "frontend": [
+        "src/features/chat/ImageTextResult.test.ts",
         "src/lib/imageClipboard.test.ts",
         "src/features/chat/MediaPreview.test.ts",
         "src/lib/sensitiveClipboard.test.ts",
@@ -3188,7 +3199,7 @@
         "src/features/chat/protectedImage.test.ts"
       ],
       "capability": {
-        "summary": "Select and copy text directly in ordinary enlarged macOS chat images through WebKit Live Text and the existing clipboard policy.",
+        "summary": "Select and copy text directly in ordinary enlarged macOS chat images with system Vision regions, WebKit text selection, row-aware keyboard review and the existing clipboard policy.",
         "guide": "docs/help/topics/send-files.md#copy-text-from-an-image",
         "invariants": [
           {
@@ -3200,7 +3211,7 @@
             "reference": "docs/help/topics/send-files.md#copy-text-from-an-image"
           },
           {
-            "name": "Only the ordinary enlarged Mac image opts into native selection and context menus; recognized text copy uses current-session admission and the existing confirmation/clear policy. Protected images remain excluded.",
+            "name": "Only the decoded ordinary Mac original triggers bounded recognition. Closing or replacing the source retires its timer, queued work and selection. Zoom and pan reuse normalized regions; recognized text copy uses current-session admission and the existing confirmation/clear policy. Protected images remain excluded.",
             "reference": "docs/help/topics/send-files.md#copy-text-from-an-image"
           }
         ]
@@ -4526,6 +4537,9 @@
     {
       "id": "frontend-image-live-text-acceptance",
       "paths": [
+        "frontend/src/features/chat/useImageText.ts",
+        "frontend/src/features/chat/ImageTextResult.tsx",
+        "frontend/src/features/chat/ImageTextResult.test.ts",
         "frontend/src/features/chat/MediaPreview.tsx",
         "frontend/src/features/chat/inlineMediaScrolling.ts",
         "frontend/src/features/chat/useImageViewport.ts",

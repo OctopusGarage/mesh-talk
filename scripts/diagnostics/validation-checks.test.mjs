@@ -88,7 +88,7 @@ test("policy checks execute once while test-only plans retain the same assertion
   assert.deepEqual(calls.map(args => args[1]), ["changed-syntax", "spelling", "ci-policy", "ci-docs-policy"]);
 });
 test("scope source, composite actions and scope tests run policy locally exactly once", () => {
-  for (const file of ["scripts/ci/docs-scope.mjs", ciDocsPolicyTest, ".github/actions/ci-scope/action.yml"]) {
+  for (const file of ["scripts/ci/docs-scope.mjs", "scripts/release/version.mjs", ciDocsPolicyTest, ".github/actions/ci-scope/action.yml"]) {
     const selected = plan({ files: [file], node: [ciPolicyTest, ciDocsPolicyTest] });
     selected.checks = buildStaticChecks(selected);
     assert.ok(selected.checks.some(check => check.name === "ci-docs-policy"));

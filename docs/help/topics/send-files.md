@@ -169,16 +169,21 @@ check that the destination is writable, then use the file's retry action.
 
 ## Copy text from an image
 
-In the macOS desktop app, click an ordinary image in the conversation to enlarge
-it, then choose **Extract text** from the top-left button or the image menu.
-Recognition uses the Mac's system Vision framework. Select the words you need in
-the result panel and copy them, or choose **Copy all text**. Clipboard privacy
-settings still apply. If recognition fails, choose **Retry**; a blank image shows
-**No text found**. Closing the panel or preview releases its result.
+On macOS, open an ordinary chat image and drag across the words you want.
+Press **Command-C** or right-click the selection to copy. **Highlight recognized text** in
+the toolbar highlights recognized areas. Right-click the image and choose
+**Copy all text** to copy every recognized line. Press **Escape** to clear a
+selection. When zoomed in, drag outside text or hold **Space** to pan.
 
-Recognition requires macOS 10.15 or later and varies by image quality and supported
-language. Large images are reduced before recognition. This action extracts text;
-it does not reproduce the original document layout.
+Apple Vision analyzes the open image locally. Use **Review text** (⌘⇧E) to
+correct recognition errors or select with Shift and the arrow keys, then press
+**⌘C**. **Copy reviewed text** includes corrections. **Copy all text** keeps the
+original transcript. Corrections stay in memory until you close the image.
+Selecting directly on the image still copies the recognized words. Press **Escape** to
+return to the image. **More actions** or **Shift+F10** opens the image menu.
+If recognition fails or finds no text, choose **Retry**. Large images are reduced for recognition. Accuracy and reading
+order vary with image quality, language and layout. Clipboard privacy settings
+apply. Closing the preview discards the result. Protected images are excluded.
 
 ## Image actions
 

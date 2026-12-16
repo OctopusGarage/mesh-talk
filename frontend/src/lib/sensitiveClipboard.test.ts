@@ -4,6 +4,15 @@ import { useSettings } from "@/store/settings";
 import { balancedPrivacy } from "@/store/settings";
 import { copySensitiveText } from "./sensitiveClipboard";
 
+const native = vi.hoisted(() => ({ mac: false, invoke: vi.fn() }));
+vi.mock("./platform", async (original) => ({
+  ...(await original<typeof import("./platform")>()),
+  isMacOverlay: () => native.mac,
+}));
+vi.mock("@tauri-apps/api/core", async (original) => ({
+  ...(await original<typeof import("@tauri-apps/api/core")>()),
+  invoke: native.invoke,
+}));
 let clipboardValue = "";
 const writeText = vi.fn(async (value: string) => {
   clipboardValue = value;
@@ -11,6 +20,7 @@ const writeText = vi.fn(async (value: string) => {
 const readText = vi.fn(async () => clipboardValue);
 
 beforeEach(() => {
+  native.mac = false;
   vi.useFakeTimers();
   clipboardValue = "";
   writeText.mockClear();
@@ -70,4 +80,34 @@ it("supports synchronous native copy-event writes while retaining clipboard clea
   expect(await copied).toBe(true);
   await vi.advanceTimersByTimeAsync(30_000);
   expect(clipboardValue).toBe("");
+});
+
+it("restarts the clearing interval on a second identical copy", async () => {
+  useSettings.setState({
+    privacy: { ...balancedPrivacy, clipboard_clear_seconds: 30 },
+  });
+  await copySensitiveText("same", "confirm");
+  await vi.advanceTimersByTimeAsync(20000);
+  await copySensitiveText("same", "confirm");
+  await vi.advanceTimersByTimeAsync(10000);
+  expect(clipboardValue).toBe("same");
+  await vi.advanceTimersByTimeAsync(20000);
+  expect(clipboardValue).toBe("");
+});
+
+it("uses one native macOS timed write and never schedules a content-only clear", async () => {
+  native.mac = true;
+  useSettings.setState({
+    privacy: { ...balancedPrivacy, clipboard_clear_seconds: 30 },
+  });
+  const eventWrite = vi.fn();
+  await copySensitiveText("same", "confirm", eventWrite);
+  expect(native.invoke).toHaveBeenCalledWith("copy_expiring_text", {
+    text: "same",
+    seconds: 30,
+  });
+  await vi.advanceTimersByTimeAsync(30000);
+  expect(eventWrite).not.toHaveBeenCalled();
+  expect(readText).not.toHaveBeenCalled();
+  expect(writeText).not.toHaveBeenCalled();
 });

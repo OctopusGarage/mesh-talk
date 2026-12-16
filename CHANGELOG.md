@@ -22,6 +22,9 @@
 
 ### Fixes
 
+- Group chats retry brief history refresh conflicts in the background. If a
+  refresh still fails, you can keep reading and typing without an error
+  covering your messages.
 - Direct chats show when this device last saw an offline contact, if known.
 - Temporary chat titles stay consistent as people join or leave.
 - Closing Drive or Nearby no longer opens a tooltip over the sidebar.

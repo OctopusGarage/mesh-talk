@@ -23,6 +23,8 @@ const { chatState, policyState } = vi.hoisted(() => ({
     peers: [] as PeerInfo[],
     members: [] as ChannelMemberInfo[],
     messages: {},
+    historyError: null as string | null,
+    historyFailure: null as string | null,
     reactions: {},
     groupOperations: {} as Record<
       string,
@@ -266,6 +268,8 @@ beforeEach(async () => {
   });
   chatState.active = null;
   chatState.messages = {};
+  chatState.historyError = null;
+  chatState.historyFailure = null;
   chatState.groupOperations = {};
   chatState.accounts = [];
   chatState.channels = [];
@@ -499,3 +503,28 @@ it("keeps pending group files inside the virtual log without a second upload tra
   expect(html).not.toContain("File details pending");
   expect(html).not.toContain("private.jpg");
 });
+
+it.each([
+  ["pending", "redesign.historyPending"],
+  ["busy", "redesign.historyBusy"],
+  ["failed", "redesign.historyRefreshFailed"],
+] as const)(
+  "keeps %s group refresh notices outside a populated log",
+  (failure, notice) => {
+    chatState.active = { kind: "channel", id: "group", name: "Group" };
+    chatState.historyError = "channel:group";
+    chatState.historyFailure = failure;
+    const empty = renderToStaticMarkup(createElement(ConversationView));
+    expect(empty).toContain('role="alert"');
+    expect(empty).toContain(
+      i18n.t(failure === "failed" ? "redesign.historyFailed" : notice),
+    );
+    chatState.messages = {
+      "channel:group": [{ id: "kept", text: "Hello", at: 1 }],
+    };
+    const cached = renderToStaticMarkup(createElement(ConversationView));
+    expect(cached).toContain('data-testid="history-refresh-issue"');
+    expect(cached).toContain(i18n.t(notice));
+    expect(cached).not.toContain('role="alert"');
+  },
+);

@@ -22,6 +22,7 @@ const git = (root, ...args) =>
 async function fixture(
   t,
   change = async (root) => writeFile(path.join(root, "docs/story.md"), "new"),
+  setup,
 ) {
   const root = await mkdtemp(path.join(tmpdir(), "docs-scope-"));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -56,6 +57,7 @@ async function fixture(
       JSON.stringify({ lockfileVersion: 3, packages: { "": manifest } }),
     );
   }
+  if (setup) await setup(root);
   git(root, "add", ".");
   git(root, "commit", "-qm", "base");
   const base = git(root, "rev-parse", "HEAD");
@@ -565,4 +567,69 @@ test("only a regular scanner config edit on a same-repository main PR is scoped"
     await writeFile(path.join(root, "app.rs"), "fn main() {}");
   });
   assert.equal((await resolve(mixed)).full, true);
+});
+
+async function versionFixture(t, mutate, increment = 1) {
+  const { prepareVersion, readVersion } = await import("../release/version.mjs");
+  const { rustPackages } = await import("../pr-platform/rust-packages.mjs");
+  return fixture(t, async root => {
+    const [major, minor, patch] = readVersion(root).split(".").map(Number);
+    prepareVersion([major, minor, patch + increment].join("."), root);
+    await mutate?.(root);
+  }, async root => {
+    for (const file of [
+      "Cargo.toml", "Cargo.lock", "package.json", "package-lock.json",
+      "frontend/package.json", "frontend/package-lock.json", "src-tauri/tauri.conf.json",
+      ...rustPackages.map(pkg => `${pkg.directory}/Cargo.toml`),
+    ]) {
+      await mkdir(path.dirname(path.join(root, file)), { recursive: true });
+      await copyFile(path.join(repository, file), path.join(root, file));
+    }
+    // Normalize formatting before the baseline commit, including Tauri JSON.
+    prepareVersion(readVersion(root), root);
+  });
+}
+
+test("only the exact generated next patch admits version-only PR acceptance", async t => {
+  const f = await versionFixture(t);
+  const decision = await resolve(f);
+  assert.equal(decision.profile, "version-only");
+  assert.equal(decision.full, false);
+  assert.equal((await resolve({ ...f, expectedFull: "false" })).profile, "version-only");
+  assert.equal((await resolve({ ...f, expectedFull: "true" })).full, true);
+  assert.equal((await resolve({ ...f, env: { GITHUB_EVENT_NAME: "push" } })).full, true);
+  f.event.pull_request.base.ref = "dev";
+  assert.equal((await resolve(f)).full, true);
+  f.event.pull_request.base.ref = "main";
+  f.event.pull_request.head.repo.full_name = "other/repo";
+  assert.equal((await resolve(f)).full, true);
+});
+
+test("version scope rejects mixed changes, lock drift, scripts, features and larger bumps", async t => {
+  const append = (file, text) => async root => {
+    const target = path.join(root, file);
+    await writeFile(target, (await readFile(target, "utf8")) + text);
+  };
+  for (const mutate of [
+    append("Cargo.toml", '\n[profile.test.package.example]\nopt-level = 1\n'),
+    append("Cargo.lock", '\n[[package]]\nname = "extra"\nversion = "1.0.0"\n'),
+    append("package-lock.json", " "),
+    async root => {
+      const file = path.join(root, "package.json");
+      const value = JSON.parse(await readFile(file, "utf8"));
+      value.scripts.postinstall = "echo mixed";
+      await writeFile(file, JSON.stringify(value, null, 2) + "\n");
+    },
+    root => writeFile(path.join(root, "docs/story.md"), "mixed"),
+    root => git(root, "restore", "--source=HEAD", "Cargo.lock"),
+    root => {
+      git(root, "config", "core.filemode", "false");
+      git(root, "update-index", "--chmod=+x", "Cargo.toml");
+    },
+  ]) {
+    const f = await versionFixture(t, mutate);
+    assert.equal((await resolve(f)).full, true);
+    await assert.rejects(resolve({ ...f, expectedFull: "false" }), /independent classification/);
+  }
+  assert.equal((await resolve(await versionFixture(t, undefined, 2))).full, true);
 });

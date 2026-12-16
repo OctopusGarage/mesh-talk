@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, type ComponentProps } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type ComponentProps,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { useChat } from "@/store/chat";
 
@@ -17,6 +23,7 @@ export function ReceptionStatus({
   earlier,
   onJump,
   recovery,
+  refreshIssue,
   unavailable = false,
   onMarkRead,
   overflow = 0,
@@ -28,6 +35,7 @@ export function ReceptionStatus({
   unavailable?: boolean;
   onMarkRead?: () => void;
   overflow?: number;
+  refreshIssue?: ReactNode;
   recovery?: {
     phase: "catching_up" | "waiting" | "idle";
     received: number;
@@ -125,7 +133,8 @@ export function ReceptionStatus({
           </button>
         </div>
       )}
-      {(firstEarlier ||
+      {(refreshIssue ||
+        firstEarlier ||
         firstNew ||
         recovery?.checkedAt !== undefined ||
         (recovery && recovery.phase !== "idle")) && (
@@ -133,7 +142,8 @@ export function ReceptionStatus({
           className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 border-b px-5 py-1.5 text-xs text-muted-foreground"
           data-testid="reception-status"
         >
-          {recovery && recovery.phase !== "idle" && (
+          {refreshIssue}
+          {!refreshIssue && recovery && recovery.phase !== "idle" && (
             <span role="status" aria-live="polite">
               {t(
                 recovery.phase === "catching_up"
@@ -142,16 +152,18 @@ export function ReceptionStatus({
               )}
             </span>
           )}
-          {recovery?.phase === "idle" && recovery.checkedAt !== undefined && (
-            <span
-              data-testid="peer-check-observation"
-              title={t("conversation.peerCheckedDetail", {
-                time: new Date(recovery.checkedAt).toLocaleString(),
-              })}
-            >
-              {t("conversation.peerChecked")}
-            </span>
-          )}
+          {!refreshIssue &&
+            recovery?.phase === "idle" &&
+            recovery.checkedAt !== undefined && (
+              <span
+                data-testid="peer-check-observation"
+                title={t("conversation.peerCheckedDetail", {
+                  time: new Date(recovery.checkedAt).toLocaleString(),
+                })}
+              >
+                {t("conversation.peerChecked")}
+              </span>
+            )}
           {firstEarlier && (
             <button
               type="button"
