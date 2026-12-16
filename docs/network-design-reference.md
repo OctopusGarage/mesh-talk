@@ -3356,8 +3356,10 @@ Paged fingerprint metadata keeps the newest admitted revision per principal,
 conversation and sync mode within the shared cache bound. Reuse still requires
 the exact fresh authority stamp. With no retired selection work, admission
 skips the separate guarded cleanup transaction. Outgoing history warms authenticated wrapper hints for one page of up to
-16 selected IDs. Selected
-controls and history share up to 2,048 mailbox/inner/outer ID mappings from
+16 selected IDs. The page holds both hits and misses to avoid a second
+storage lookup. Misses expire with the page. Selected controls and history
+share up to 12,288 mailbox/inner/outer ID mappings (2,048 per admitted owner
+in a single lazily allocated FIFO) from
 authenticated mappings or accepted uploads. Both paths recheck current
 permission and relay custody. At capacity, inserting a new pair evicts the
 oldest pair. The mappings survive upload-view eviction and expire on node exit. Each mapping may also retain the envelope shape and one tail ID from local

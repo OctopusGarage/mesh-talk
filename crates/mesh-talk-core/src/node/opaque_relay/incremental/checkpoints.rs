@@ -704,7 +704,10 @@ mod tests {
         node.remember_wrapper_id(mailbox, second, second_outer);
         node.opaque_upload_cache.lock().unwrap().history_wrappers = HistoryWrappers::default();
         HINT_OPEN_ATTEMPTS.with(|n| n.set(0));
-        node.warm_history_wrappers(mailbox, &[inner, second, missing]);
+        let page = node.history_wrapper_page(mailbox, &[inner, second, missing]);
+        assert_eq!(page[0], (inner, Some(outer)));
+        assert_eq!(page[1], (second, Some(second_outer)));
+        assert_eq!(page[2], (missing, None));
         assert_eq!(HINT_OPEN_ATTEMPTS.with(|n| n.get()), 2);
         assert_eq!(node.known_upload_wrapper(mailbox, inner), Some(outer));
         assert_eq!(
@@ -713,7 +716,23 @@ mod tests {
         );
         assert_eq!(HINT_OPEN_ATTEMPTS.with(|n| n.get()), 2);
         node.remember_wrapper_id(mailbox, missing, outer);
-        assert_eq!(node.known_upload_wrapper(mailbox, missing), Some(outer));
+        assert_eq!(page[2], (missing, None));
+        assert_eq!(
+            node.history_wrapper_page(mailbox, &[missing])[0],
+            (missing, Some(outer))
+        );
+        // A second interleaved scan must not flush the first scope.
+        for seq in 0..4096u64 {
+            let mut bytes = [0; 32];
+            bytes[..8].copy_from_slice(&seq.to_be_bytes());
+            node.remember_upload_wrapper(other, EventId::new(bytes), outer);
+        }
+        HINT_OPEN_ATTEMPTS.with(|n| n.set(0));
+        assert_eq!(
+            node.history_wrapper_page(mailbox, &[inner])[0],
+            (inner, Some(outer))
+        );
+        assert_eq!(HINT_OPEN_ATTEMPTS.with(|n| n.get()), 0);
     }
 
     #[test]

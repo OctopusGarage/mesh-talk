@@ -363,7 +363,9 @@ enum WrapperShape {
 }
 
 impl HistoryWrappers {
-    const CAPACITY: usize = 2048;
+    // Six bounded upload/receive owners can interleave their scans. Keep a
+    // shared FIFO rather than reserving memory for inactive owners.
+    const CAPACITY: usize = (MAX_VIEWS + MAX_RECEIVE_OWNERS) * 2048;
 
     fn remember(&mut self, mailbox: ConversationId, inner: EventId, outer: EventId) {
         let key = (mailbox, inner);
@@ -399,6 +401,8 @@ fn history_wrapper_fifo_is_mailbox_scoped_and_duplicate_observations_are_bounded
         hints.remember(mailbox, EventId::new(id), outer);
     }
     assert_eq!(hints.pairs.len(), HistoryWrappers::CAPACITY);
+    assert!(hints.pairs.capacity() <= 16_384);
+    assert!(hints.order.capacity() <= 16_384);
     assert_eq!(hints.order.len(), hints.pairs.len());
     assert!(!hints.pairs.contains_key(&(mailbox, first)));
     assert_eq!(
@@ -802,7 +806,7 @@ pub(super) struct State {
     history_done: bool,
     history_skipped: bool,
     controls_initially_empty: bool,
-    history_ids: VecDeque<EventId>,
+    history_ids: VecDeque<(EventId, Option<EventId>)>,
     history_hints: Vec<(EventId, EventId)>,
     dense_page: Option<DispatchedRanks>,
     dispatched: Option<DispatchedRanks>,
@@ -1072,6 +1076,30 @@ impl Node {
         Some(outer)
     }
 
+    /// Snapshot each optional lookup once per selected page, including misses.
+    /// Only authenticated hits enter the shared FIFO. A miss takes the normal
+    /// selected-body path and never suppresses later pages or other operations.
+    fn history_wrapper_page(
+        &self,
+        mailbox: ConversationId,
+        ids: &[EventId],
+    ) -> VecDeque<(EventId, Option<EventId>)> {
+        self.warm_history_wrappers(mailbox, ids);
+        let cache = self.opaque_upload_cache.lock().expect("upload cache");
+        ids.iter()
+            .map(|&inner| {
+                (
+                    inner,
+                    cache
+                        .history_wrappers
+                        .pairs
+                        .get(&(mailbox, inner))
+                        .map(|pair| pair.0),
+                )
+            })
+            .collect()
+    }
+
     fn warm_history_wrappers(&self, mailbox: ConversationId, ids: &[EventId]) {
         let missing: Vec<_> = {
             let cache = self.opaque_upload_cache.lock().expect("upload cache");
@@ -1080,7 +1108,7 @@ impl Node {
                 .filter(|id| !cache.history_wrappers.pairs.contains_key(&(mailbox, *id)))
                 .collect()
         };
-        if missing.len() < 2 {
+        if missing.is_empty() {
             return;
         }
         let keys: Vec<_> = missing
@@ -2846,11 +2874,9 @@ impl Node {
             state_mut(p).dense_page = dense_page;
             state_mut(p).history_after = page.next_rank;
             state_mut(p).history_complete = page.complete;
-            self.warm_history_wrappers(p.mailbox.id(), &page.ids);
-            state_mut(p).history_ids = page.ids.into();
+            state_mut(p).history_ids = self.history_wrapper_page(p.mailbox.id(), &page.ids);
         }
-        if let Some(inner) = state(p).history_ids.front().copied() {
-            let known = self.known_upload_wrapper(p.mailbox.id(), inner);
+        if let Some((inner, known)) = state(p).history_ids.front().copied() {
             let outer = if let Some(outer) = known
                 && self
                     .probe_history_wrapper(channel, p, inner, outer, current)
