@@ -26,6 +26,7 @@ export type CommandErrorKind =
   | "authorization"
   | "storage-full"
   | "io"
+  | "history-pending"
   | "not-started"
   | "invalid-input"
   | "internal"

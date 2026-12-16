@@ -1750,6 +1750,16 @@ no overlapping mutation and correct late settlement. See
 
 ## R08: Durable state and failure semantics
 
+Separate refresh failure from loss of already published content. The
+[history owner](../frontend/src/store/conversationHistory.ts) retries only
+typed checkpoint conflicts within the original deadline and rechecks session,
+selection and request identity before retrying. A late success can trigger
+one fresh read, never publish its expired result. Downstream observer errors
+cannot revoke a committed snapshot. Cover these boundaries in the
+[history tests](../frontend/src/store/conversationHistory.test.ts) and check
+cached rows, draft focus and empty-history recovery in the
+[chat scenarios](../frontend/e2e/chat.spec.ts).
+
 When a verified export rejects a derived transfer cache, confirm source
 corruption before invalidating it. Hold the same logical owner as receive
 publication, persist the replacement demand before removing the cached bytes,

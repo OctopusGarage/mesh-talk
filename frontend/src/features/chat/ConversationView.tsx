@@ -359,6 +359,13 @@ export function ConversationView() {
   const markMessagesViewed = useChat((s) => s.markMessagesViewed);
   const loading = useChat((s) => s.loading);
   const historyError = useChat((s) => s.historyError === key);
+  const historyFailure = useChat((s) => s.historyFailure);
+  const historyNotice =
+    historyFailure === "pending"
+      ? "redesign.historyPending"
+      : historyFailure === "busy"
+        ? "redesign.historyBusy"
+        : "redesign.historyRefreshFailed";
   const searchTarget = useChat((s) =>
     s.searchTarget?.key === key ? s.searchTarget : null,
   );
@@ -805,6 +812,24 @@ export function ConversationView() {
       <ConversationReceptionStatus
         key={`${receptionScope}:${key}`}
         conversation={key}
+        refreshIssue={
+          historyError && messages.length > 0 ? (
+            <div
+              className="flex items-center gap-2"
+              data-testid="history-refresh-issue"
+            >
+              <span role="status">{t(historyNotice)}</span>
+              <button
+                type="button"
+                className="rounded px-1 font-medium text-signal hover:underline disabled:opacity-60"
+                disabled={loading}
+                onClick={() => void useChat.getState().reload()}
+              >
+                {t("common.retry")}
+              </button>
+            </div>
+          ) : undefined
+        }
         overflow={overflowUnread}
         unread={unread}
         earlier={earlier}
@@ -817,21 +842,22 @@ export function ConversationView() {
       />
 
       <div className="conversation-log-surface relative flex-1 overflow-hidden">
-        {!loading && historyError && (
+        {!loading && historyError && messages.length === 0 && (
           <div
             role="alert"
-            className={cn(
-              "z-10 flex items-center justify-center gap-2 px-4 text-[13px]",
-              messages.length > 0
-                ? "absolute inset-x-4 top-3 mx-auto max-w-[38rem] rounded-md border bg-card py-2 shadow-elevation"
-                : "h-full flex-col text-center",
-            )}
+            className="flex h-full flex-col items-center justify-center gap-2 px-4 text-center text-[13px]"
           >
             <CircleAlert
               className="h-4 w-4 shrink-0 text-destructive"
               aria-hidden="true"
             />
-            <span>{t("redesign.historyFailed")}</span>
+            <span>
+              {t(
+                historyFailure === "pending" || historyFailure === "busy"
+                  ? historyNotice
+                  : "redesign.historyFailed",
+              )}
+            </span>
             <button
               type="button"
               onClick={() => void useChat.getState().reload()}
