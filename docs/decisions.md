@@ -57,8 +57,8 @@ the listener to the existing post-office supervisor. See
 ## Keep page scale fixed only in the installed mobile client
 
 Use the [mobile playbook inventory](evals/README.md#mobile-pwa-acceptance-inventory) for display
-mode changes. Preserve browser zoom in tabs and offer a local larger text
-setting. Suppress selection on controls and expose selectable message text
+mode changes. Preserve browser zoom in tabs. Respect the browser’s default font size
+without a second app-specific size preference. Suppress selection on controls and expose selectable message text
 in the action sheet. Repair only missing public files of the active revision.
 Never clear identity or outbox data to repair offline launch.
 

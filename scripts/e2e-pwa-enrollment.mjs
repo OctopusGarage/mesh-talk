@@ -1052,11 +1052,13 @@ try {
   assert.equal(await page.locator("#device-id").textContent(), priorDevice);
   await page.locator("#close").click();
   await page.waitForFunction(() => history.state?.view !== "details");
-  const toggle = page.locator("#text-switch");
-  await toggle.click();
-  assert.equal(await toggle.getAttribute("aria-checked"), "true");
-  await capture("settings-large");
-  await toggle.click();
+  assert.equal(await page.locator("#text-switch, #large-text").count(), 0);
+  assert.ok(await page.locator("#new-chat").isHidden());
+  const scaled = await page.addStyleTag({
+    content: ":root { font-size:120% }",
+  });
+  await capture("settings-scaled");
+  await scaled.evaluate((node) => node.remove());
   for (const id of ["nodes", "public-link"]) {
     await page.locator('[data-detail="' + id + '"]').click();
     await page

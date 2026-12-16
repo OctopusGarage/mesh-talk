@@ -204,7 +204,11 @@ export async function verifyShell(browser, options, origin, useWebKit) {
         assert.ok(await page.locator("#scan").isVisible());
       }
       await page.locator("#settings").click();
-      await page.locator("#large-text").check();
+      assert.equal(await page.locator("#large-text, #text-switch").count(), 0);
+      const initialSize = await page.evaluate(() => {
+        localStorage.setItem("mesh-talk.large-text", "1");
+        return getComputedStyle(document.documentElement).fontSize;
+      });
       await page.locator("#public-link summary").click();
       await page.locator("#share-home").click();
       assert.equal(await page.evaluate(() => window.shared), home);
@@ -290,11 +294,13 @@ export async function verifyShell(browser, options, origin, useWebKit) {
       }
       await page.reload();
       await page.locator("#scan").waitFor();
-      assert.ok(
-        await page.evaluate(() =>
-          document.documentElement.hasAttribute("data-large-text"),
+      assert.equal(
+        await page.evaluate(
+          () => getComputedStyle(document.documentElement).fontSize,
         ),
+        initialSize,
       );
+      await page.addStyleTag({ content: ":root { font-size:120% }" });
       await page.setViewportSize({ width: 667, height: 320 });
       await page.locator("#manual summary").click();
       const input = page.locator("#invitation");
@@ -329,7 +335,7 @@ export async function verifyShell(browser, options, origin, useWebKit) {
     }
   }
   console.log(
-    "Passed display mode guards, input selection, installation dismissal, public sharing and larger text.",
+    "Passed display mode guards, input selection, installation dismissal, public sharing and legacy text preference removal.",
     browser.version(),
   );
 }

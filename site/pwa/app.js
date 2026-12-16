@@ -299,13 +299,13 @@ function selectRoot(index, reset = false) {
   $("destinations").style.setProperty("--tab", index);
   $("title").textContent = destinations[index].textContent.trim();
   $("preferences").hidden = index !== 2;
+  $("new-chat").hidden = index === 2;
   $("choose").hidden =
     $("reload-contacts").hidden =
     $("settings").hidden =
       index === 2;
   if (index === 2) {
     $("computer-name").textContent = new URL(linked.gateway).host;
-    $("text-switch").setAttribute("aria-checked", String(largeText.checked));
   } else {
     $("choose").classList.toggle("directory", index === 1);
     orderContacts();
@@ -328,7 +328,6 @@ $("new-chat").onclick = () => {
   tools.filter();
   $("chat-search").focus();
 };
-$("text-switch").onclick = () => largeText.click();
 for (const button of $("preferences").querySelectorAll("[data-detail]")) {
   button.onclick = () => {
     const target = $(button.dataset.detail);
@@ -889,21 +888,6 @@ $("rescan").onclick = () => {
   $("pair-guide").hidden = true;
   displayScan();
   $("scan").click();
-};
-const largeText = $("large-text");
-largeText.checked = document.documentElement.hasAttribute("data-large-text");
-largeText.onchange = () => {
-  $("text-switch").setAttribute("aria-checked", String(largeText.checked));
-  document.documentElement.toggleAttribute(
-    "data-large-text",
-    largeText.checked,
-  );
-  try {
-    localStorage.setItem("mesh-talk.large-text", largeText.checked ? "1" : "0");
-  } catch {
-    /* Keep the setting for this session. */
-  }
-  if (screen === "chat") resize();
 };
 $("scan").onclick = async () => {
   message.textContent = "";

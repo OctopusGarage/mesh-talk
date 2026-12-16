@@ -175,8 +175,7 @@ and verify the root fingerprint again.
 
 ### Reading, sharing and offline launch
 
-Turn on **Larger text** in **Settings** or **Connection details**. The installed app keeps
-a steady page scale. Tap a message to select or copy its text. **Share app link**
+Use browser zoom in a regular tab. The installed app keeps a steady page scale. Tap a message to select or copy its text. **Share app link**
 shares the public starting page and leaves out your private invitation. The installation QR on supported public sites opens the same address. Only a private code from your computer can authorize the phone.
 
 Choose **Settings → Language** to follow the system or use English or

@@ -39,8 +39,6 @@ let lang =
   navigator.languages?.find((code) => /^(zh|en)(-|$)/i.test(code)) ??
   navigator.language;
 try {
-  if (localStorage.getItem("mesh-talk.large-text") === "1")
-    document.documentElement.style.fontSize = "120%";
   const choice = localStorage.getItem("mesh-talk.language");
   if (["zh-Hans", "en"].includes(choice)) lang = choice;
 } catch {}

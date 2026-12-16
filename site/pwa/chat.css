@@ -559,11 +559,11 @@ main {
   text-align: center;
   padding: 22px 18px max(14px, env(safe-area-inset-bottom));
   max-height: calc(100dvh - 32px);
-  background: #141329;
+  background: #10211e;
   color: #fff;
 }
 #camera small {
-  color: #dad9f2;
+  color: #cbdbd6;
 }
 .viewfinder {
   max-width: min(100%, 52dvh);
@@ -576,7 +576,7 @@ main {
   content: "";
   position: absolute;
   inset: 5%;
-  border: 2px solid #c3bfff;
+  border: 2px solid #87e5ca;
   border-radius: 14px;
   box-shadow: 0 0 0 40px #02100d61;
 }
@@ -585,10 +585,10 @@ main {
   aspect-ratio: 1;
   object-fit: cover;
   display: block;
-  background: #252445;
+  background: #182f2a;
 }
 #camera #stop-scan {
-  background: #413998;
+  background: #215e50;
   color: white;
   margin: 14px 0 0;
 }
@@ -1856,7 +1856,7 @@ header #forwarding span {
 }
 #reply-list li.own button {
   border-radius: 21px 21px 6px 21px;
-  background: linear-gradient(135deg, #5751da, #4139bd);
+  background: linear-gradient(135deg, #087860, #00614f);
 }
 #reply-list li.grouped:not(.own) button {
   border-bottom-left-radius: 9px;

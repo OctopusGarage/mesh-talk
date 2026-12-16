@@ -60,8 +60,6 @@
   try {
     const saved = localStorage.getItem("mesh-talk.language");
     if (saved === "zh-Hans" || saved === "en") locale = saved;
-    if (localStorage.getItem("mesh-talk.large-text") === "1")
-      root.setAttribute("data-large-text", "");
   } catch {
     /* Browser storage can be unavailable before pairing. */
   }

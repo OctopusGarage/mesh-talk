@@ -518,7 +518,7 @@ Use the local Worker for repetition. Keep live grants separate.
 
 - In standalone mode try double tap, pinch, trackpad zoom, Ctrl/Cmd plus,
   minus and reset. Expect scale 1 where the browser allows cancellation.
-  Confirm a regular tab still zooms. Test Larger text across reload and rotate.
+  Confirm a regular tab still zooms. Check that legacy text preferences have no effect after reload. Test enlarged default text and rotation.
 - Long-press headings, icons, buttons, contact rows and bubbles. Expect no
   selection handles or drag preview. Open a message and select its text,
   copy a diagnostic, open a link menu and replace part of an input.
