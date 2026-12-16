@@ -1533,6 +1533,12 @@ the label to one line when wrapping would move those controls. Keep the full
 accessible name and expose truncated text on hover. The
 [sidebar layout test](../frontend/e2e/sidebar-row-layout.spec.ts) checks the
 minimum width with both normal and widened text to cover font differences.
+After a viewport change, check actionability and measure both edges in one
+browser evaluation so the comparison cannot mix frames during reflow. See the
+[Drive dialog regression](../frontend/e2e/mesh-drive.spec.ts). When changing the
+shortcut row, verify Tab order and focus restoration in
+[message favorites](../frontend/e2e/message-favorites.spec.ts) and all supported
+languages at minimum width in the [shell audit](../frontend/e2e/ui-audit-shell.spec.ts).
 
 <a id="stable-dialog-frames"></a>
 **Stable dialog frames.** Choose a shared `DialogContent` frame for asynchronous

@@ -450,7 +450,7 @@ export function Sidebar() {
         <SearchDialog />
         <div
           data-testid="sidebar-shortcuts"
-          className="mt-1 grid auto-cols-fr grid-flow-col gap-0.5"
+          className="mt-1 grid grid-flow-col gap-0.5"
         >
           <FavoritesDialog key={sessionScope} />
           {owner && (

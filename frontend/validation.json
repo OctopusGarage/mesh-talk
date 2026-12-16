@@ -144,7 +144,7 @@
         ]
       },
       "escalation": [
-        "Run e2e/nearby-posts.spec.ts and e2e/moments.spec.ts. Verify offline saved images after ordinary cache clearing, concurrent account edits, LAN and routed sharing, and withdrawal after reconnect."
+        "Run e2e/nearby-posts.spec.ts and e2e/moments.spec.ts. Check sidebar keyboard order and focus restoration with e2e/message-favorites.spec.ts. Verify offline saved images after ordinary cache clearing, concurrent account edits, LAN and routed sharing, and withdrawal after reconnect."
       ]
     },
     {

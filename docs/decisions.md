@@ -638,8 +638,9 @@ after transaction and checkpoint costs have been measured. See the
 
 ## Reserve sidebar space for conversations
 
-Keep Favorites, Drive and Nearby in one row with localized short labels and
-full accessible names. Keep creation controls above the scroll region. At
+Keep Favorites, Drive, Moments and Nearby in one row with localized short labels
+and full accessible names. Follow that order for Tab navigation and return focus
+to the trigger when each dialog closes. Keep creation controls above the scroll region. At
 normal scale in a connected session without warnings, reserve at least the
 window height minus 320 CSS pixels for conversations. Direct-message folding
 is session-local and does not change contact policy, pinning or offline
