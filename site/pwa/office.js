@@ -51,6 +51,7 @@ export async function mailProof(
   mailbox,
   action,
   value,
+  readPage = false,
 ) {
   await checkOffice(office);
   const pub = hex(
@@ -62,7 +63,12 @@ export async function mailProof(
   if (device.certificate)
     context.certificate = hex(device.certificate.signature);
   if (action === "apply") context.apply = true;
-  const { nonce } = await request(office, "challenge", context);
+  const { nonce, readPage: supported } = await request(
+    office,
+    "challenge",
+    context,
+  );
+  const batch = action === "read" && readPage && supported === 1;
   unhex(nonce, 32);
   const deposit = action === "deposit";
   const presence = action === "presence" || action === "presence-bridge";
@@ -70,7 +76,9 @@ export async function mailProof(
     ? hex(new Uint8Array(await crypto.subtle.digest("SHA-256", utf8(value))))
     : deposit
       ? hex(new Uint8Array(await crypto.subtle.digest("SHA-256", value)))
-      : String(value);
+      : batch
+        ? "page-v1:" + value
+        : String(value);
   const signature = hex(
     new Uint8Array(
       await crypto.subtle.sign(
@@ -98,7 +106,9 @@ export async function mailProof(
       ? { packet: value }
       : deposit
         ? { event: hex(value) }
-        : { after: value }),
+        : batch
+          ? { after: value, batch: true }
+          : { after: value }),
   };
 }
 export async function mailRequest(
@@ -108,6 +118,7 @@ export async function mailRequest(
   mailbox,
   action,
   value,
+  readPage = false,
 ) {
   const proof = await mailProof(
     office,
@@ -116,8 +127,22 @@ export async function mailRequest(
     mailbox,
     action,
     value,
+    readPage,
   );
   const result = await request(office, action, proof);
+  if (action === "read" && readPage) {
+    if (
+      !Array.isArray(result.items) ||
+      result.items.length > (proof.batch ? 8 : 1) ||
+      (proof.batch &&
+        (typeof result.more !== "boolean" ||
+          (result.more && !result.items.length)))
+    ) {
+      throw Error("Invalid post-office page");
+    }
+    if (!proof.batch)
+      return { items: result.items, more: result.items.length > 0 };
+  }
   if (action === "deposit") {
     if (
       result.id !== hex(value.subarray(0, 32)) ||

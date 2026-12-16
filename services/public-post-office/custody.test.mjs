@@ -66,7 +66,9 @@ test("custody survives process replacement, retries and account revocation", asy
     const { nonce } = await challenge.json();
     const payload =
       action === "read"
-        ? String(params.after)
+        ? params.batch
+          ? "page-v1:" + params.after
+          : String(params.after)
         : params.packet
           ? hex(await digest(text(params.packet)))
           : hex(await digest(bytes(params.event, params.event.length / 2)));
@@ -316,6 +318,57 @@ test("custody survives process replacement, retries and account revocation", asy
       { cursor: receipt.cursor, id: receipt.id, event },
     ]);
     assert.deepEqual((await read(roots[1])).items, []);
+    const page = async (after) => {
+      const proof = await signed("read", roots[0], { after, batch: true });
+      return (await call("read", roots[0], proof)).json();
+    };
+    const ids = [receipt.id];
+    for (let i = 0; i < 9; i++) {
+      const event = await makeEnvelope();
+      const added = await call(
+        "deposit",
+        roots[0],
+        await signed("deposit", roots[0], { event }),
+      );
+      assert.equal(added.status, 201);
+      ids.push((await added.json()).id);
+    }
+    assert.equal((await read(roots[0])).items.length, 1);
+    const batch = await page(0);
+    assert.deepEqual(
+      batch.items.map((x) => x.id),
+      ids.slice(0, 8),
+    );
+    assert.equal(batch.more, true);
+    const rest = await page(batch.items.at(-1).cursor);
+    assert.deepEqual(
+      rest.items.map((x) => x.id),
+      ids.slice(8),
+    );
+    assert.equal(rest.more, false);
+    const forged = await signed("read", roots[0], { after: 0 });
+    assert.equal(
+      (await call("read", roots[0], { ...forged, batch: true })).status,
+      403,
+    );
+    const beforeLarge = rest.items.at(-1).cursor;
+    for (let i = 0; i < 2; i++) {
+      const event = await makeEnvelope(32768 + 28);
+      assert.equal(
+        (
+          await call(
+            "deposit",
+            roots[0],
+            await signed("deposit", roots[0], { event }),
+          )
+        ).status,
+        201,
+      );
+    }
+    const large = await page(beforeLarge);
+    assert.equal(large.items.length, 1);
+    assert.equal(large.more, true);
+    assert.equal((await page(large.items[0].cursor)).more, false);
     const pending = await signed("read", roots[0], { after: 0 });
     assert.equal((await call("disable", roots[0], {}, true)).status, 200);
     assert.equal((await call("read", roots[0], pending)).status, 403);
