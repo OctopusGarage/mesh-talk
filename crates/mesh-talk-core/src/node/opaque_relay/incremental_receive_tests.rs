@@ -3,42 +3,146 @@ use crate::identity::{account::Account, device::DeviceIdentity};
 use crate::postoffice::{IndexedPostOffice, federation::IndexedRelayEndpoint};
 use crate::storage::profile::ProfileStorageLease;
 
+use crate::transport::SecureChannel;
+async fn connect(
+    node: &Node,
+    relay: &DeviceIdentity,
+    office: IndexedPostOffice,
+) -> (
+    SecureChannel<tokio::net::TcpStream>,
+    tokio::task::JoinHandle<()>,
+) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let keys = relay.secret_bytes();
+    let endpoint = IndexedRelayEndpoint::new(office, None, None);
+    let task = tokio::spawn(async move {
+        let identity = DeviceIdentity::from_secret_bytes(keys.0, keys.1);
+        let (socket, _) = listener.accept().await.unwrap();
+        let channel = SecureChannel::accept(socket, &identity).await.unwrap();
+        endpoint
+            .serve_connection_checked(channel, None)
+            .await
+            .unwrap();
+    });
+    let socket = tokio::net::TcpStream::connect(address).await.unwrap();
+    let channel = SecureChannel::connect(socket, &node.identity, Some(&relay.public()))
+        .await
+        .unwrap();
+    (channel, task)
+}
+async fn join(task: tokio::task::JoinHandle<()>) {
+    tokio::time::timeout(std::time::Duration::from_secs(10), task)
+        .await
+        .expect("relay owner did not close")
+        .unwrap();
+}
+
+#[tokio::test]
+async fn phone_mailbox_without_presence_imports_once_after_restart() {
+    use crate::eventlog::sync::network::NetworkSyncStore;
+    use crate::node::{
+        AccountDevice, SyncCategory, conversation::dm_conversation_id, dm_envelope::DmEnvelope,
+        message::MessageBody,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let relay_dir = tempfile::tempdir().unwrap();
+    let account = Account::generate();
+    let secret = account.secret_bytes();
+    let identity = DeviceIdentity::generate();
+    let keys = identity.secret_bytes();
+    let phone = DeviceIdentity::generate();
+    let proof = crate::discovery::Announce::new_with_account(
+        &DeviceIdentity::generate(),
+        &Account::generate(),
+        "Peer",
+        47475,
+    );
+    let open = || {
+        let (node, _, _) = super::super::test_support::node_with_files(
+            dir.path(),
+            DeviceIdentity::from_secret_bytes(keys.0, keys.1),
+            Account::from_secret_bytes(secret),
+            &proof,
+        );
+        node.set_post_office_enabled(true);
+        node.set_post_office_permissions(false, true);
+        node.set_bridge_discovery_enabled(true);
+        node
+    };
+    let pc = open();
+    pc.account_devices
+        .lock()
+        .unwrap()
+        .insert(AccountDevice {
+            public: phone.public(),
+            certificate: account.certify(&phone.public().ed25519_pub),
+        })
+        .unwrap();
+    let pc_public = pc.identity.public();
+    drop(pc);
+    let contact = "d".repeat(32);
+    let body = DmEnvelope::new(
+        account.account_id(),
+        contact.clone(),
+        [7; 32],
+        MessageBody::new(b"sent on phone".to_vec(), None).encode(),
+    )
+    .encode();
+    let phone_dir = tempfile::tempdir().unwrap();
+    let (sender, _, _) = super::super::test_support::node_with_files(
+        phone_dir.path(),
+        phone,
+        Account::from_secret_bytes(secret),
+        &proof,
+    );
+    let wire = sender
+        .dm_ratchet
+        .lock()
+        .unwrap()
+        .encrypt(&sender.identity, &pc_public, &body)
+        .unwrap();
+    let event = Event::new(
+        &sender.identity,
+        dm_conversation_id(&pc_public, &sender.identity.public()),
+        1,
+        vec![],
+        1,
+        100,
+        EventKind::Message,
+        wire,
+    );
+    let mailbox = RelayMailbox::federated(&sender.identity, &pc_public).unwrap();
+    let mut office = IndexedPostOffice::open_with_lease(
+        ProfileStorageLease::acquire(relay_dir.path()).unwrap(),
+        &relay_dir.path().join("relay.log"),
+        "pw",
+        DeviceIdentity::generate(),
+    )
+    .unwrap();
+    office.ingest(mailbox.wrap(&event).unwrap()).unwrap();
+    let other = sender.identity.public();
+    drop(sender);
+    let relay = DeviceIdentity::generate();
+    let pc = open();
+    assert!(pc.historical_author(&other.ed25519_pub).is_none());
+    assert!(pc.certified_sibling(&other));
+    let (mut client, server) = connect(&pc, &relay, office).await;
+    for enabled in [false, true, true] {
+        pc.set_device_sync_category(SyncCategory::History, enabled)
+            .unwrap();
+        pc.receive_sibling_history(&mut client, &other)
+            .await
+            .unwrap();
+        let history = pc.account_history(&contact, 10).unwrap();
+        assert_eq!(history.len(), usize::from(enabled));
+    }
+    drop(client);
+    join(server).await;
+}
+
 #[tokio::test]
 async fn incremental_unfinished_upload_survives_fifth_scope_pressure() {
-    use crate::transport::SecureChannel;
-    async fn connect(
-        node: &Node,
-        relay: &DeviceIdentity,
-        office: IndexedPostOffice,
-    ) -> (
-        SecureChannel<tokio::net::TcpStream>,
-        tokio::task::JoinHandle<()>,
-    ) {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let keys = relay.secret_bytes();
-        let endpoint = IndexedRelayEndpoint::new(office, None, None);
-        let task = tokio::spawn(async move {
-            let identity = DeviceIdentity::from_secret_bytes(keys.0, keys.1);
-            let (socket, _) = listener.accept().await.unwrap();
-            let channel = SecureChannel::accept(socket, &identity).await.unwrap();
-            endpoint
-                .serve_connection_checked(channel, None)
-                .await
-                .unwrap();
-        });
-        let socket = tokio::net::TcpStream::connect(address).await.unwrap();
-        let channel = SecureChannel::connect(socket, &node.identity, Some(&relay.public()))
-            .await
-            .unwrap();
-        (channel, task)
-    }
-    async fn join(task: tokio::task::JoinHandle<()>) {
-        tokio::time::timeout(std::time::Duration::from_secs(10), task)
-            .await
-            .expect("relay owner did not close")
-            .unwrap();
-    }
     Box::pin(tokio::time::timeout(std::time::Duration::from_secs(90), async {
         let directory = tempfile::tempdir().unwrap();
         let remote = DeviceIdentity::generate();

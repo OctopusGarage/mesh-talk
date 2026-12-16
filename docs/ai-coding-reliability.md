@@ -794,6 +794,11 @@ change commits, even if the relay address is unchanged. Exercise the first
 introduction, renewal and re-entry after expiry in
 `directory_renewals_only_wake_delivery_for_usable_changes`.
 
+Offline recovery must work after ephemeral presence expires. Derive the
+receive set from durable authority and invalidate it on membership or policy
+change. Exercise a cold receiver with no sender announcement, no direct
+repair and no upload rights in the `phone_mailbox_without_presence_` tests.
+
 When replacing fast polling with sparse recovery, preserve the progress that the
 old poll accidentally supplied. A completed record is not active demand, but a
 failed read, deferred capacity, unfinished page or invalidation arriving during a

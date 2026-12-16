@@ -455,6 +455,35 @@ impl Node {
         Ok(())
     }
 
+    /// A linked device can leave a sent copy without ever announcing itself.
+    /// This path never uploads local history or initiates a legacy mailbox.
+    pub(in crate::node) async fn receive_sibling_history<IO>(
+        &self,
+        channel: &mut crate::transport::SecureChannel<IO>,
+        sibling: &PublicIdentity,
+    ) -> Result<(), super::session::SessionError>
+    where
+        IO: AsyncRead + AsyncWrite + Unpin + Send,
+    {
+        let mailbox = RelayMailbox::federated(&self.identity, sibling)
+            .map_err(|e| super::session::SessionError::Serialization(e.to_string()))?;
+        let mut progress =
+            OpaqueMailboxProgress::new(channel.peer_identity(), sibling, None, mailbox);
+        while self.bridge_directory_allowed()
+            && self.relay_receive_allowed(channel.peer_identity())
+            && self.device_sync_policy().history
+            && self.certified_sibling(sibling)
+        {
+            if self
+                .advance_opaque_mailbox_if(channel, &mut progress, &|| false)
+                .await?
+            {
+                break;
+            }
+        }
+        Ok(())
+    }
+
     /// Reconcile one pairwise mailbox, uploading only events authorized for
     /// `recipient`. Every event returned by the relay is decrypted and passed
     /// through the ordinary local admission gate before it is surfaced.
@@ -1349,7 +1378,8 @@ impl Node {
                 let is_chunk_candidate = event.kind == EventKind::Message;
                 let (admission, staged) = {
                     let mut store = store.lock().expect("projection lock not poisoned");
-                    let admission = store.ingest(event);
+                    let admission =
+                        store.ingest_with_mailbox_peer(event, Some(&progress.recipient));
                     let staged = store.uninvited_channel_staged(conv, inner_id);
                     (admission, staged)
                 };

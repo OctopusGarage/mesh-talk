@@ -592,6 +592,10 @@ envelope and advanced ratchet together before upload. Replay the same bytes
 after a lost response. A verified recipient receipt can also wake one retry
 of the matching pending computer envelope at the same office after the
 receipt commits. Never treat this deposit as contact delivery.
+With bridge discovery and history enabled, include certified siblings in
+the existing federated receive watch even after the phone leaves. A device
+certificate grants no general contact pull or upload rights. Recheck the
+pair, current policy and signed inner event at import.
 Keep a crossed phone sent-copy receive chain separate when the desktop
 already owns the sending direction. On participant startup, retry one indexed
 pending page per certified sibling with history enabled, since the office

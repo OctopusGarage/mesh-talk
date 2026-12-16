@@ -52,7 +52,7 @@ impl Node {
     fn receive_watch_scopes(
         &self,
         po: &PeerRecord,
-        peers: &[crate::discovery::Announce],
+        peers: &[DrainPeer],
     ) -> Option<Vec<ConversationId>> {
         let federated = self.bridge_directory_allowed();
         if peers.is_empty() || peers.len() > if federated { 32 } else { 64 } {
@@ -60,10 +60,12 @@ impl Node {
         }
         let mut scopes = Vec::new();
         for peer in peers {
-            let other = peer.public();
-            scopes.push(RelayMailbox::derive_id(&self.identity, &other, Some(&po.public)).ok()?);
+            let other = &peer.public;
+            if !peer.history_only {
+                scopes.push(RelayMailbox::derive_id(&self.identity, other, Some(&po.public)).ok()?);
+            }
             if federated {
-                scopes.push(RelayMailbox::derive_id(&self.identity, &other, None).ok()?);
+                scopes.push(RelayMailbox::derive_id(&self.identity, other, None).ok()?);
             }
         }
         scopes.sort_unstable_by_key(|conversation| *conversation.as_bytes());
@@ -195,6 +197,11 @@ impl Node {
 
     pub(super) async fn run_watched_post_office_drains(self: Arc<Self>) {
         let mut network = self.network_changes.subscribe();
+        let mut members = self
+            .account_devices
+            .lock()
+            .expect("account devices")
+            .subscribe_membership_changes();
         let mut roster = self
             .roster
             .lock()
@@ -330,6 +337,10 @@ impl Node {
                         }
                     }
                     _ = tokio::time::sleep_until(wake) => {}
+                    changed = members.changed() => {
+                        if changed.is_err() { return; }
+                        break;
+                    },
                     _ = self.post_office_receive_notify.notified() => {
                         self.observe_mailbox_work(work::RECEIVE_EXPLICIT_RESTART, None);
                         break;
