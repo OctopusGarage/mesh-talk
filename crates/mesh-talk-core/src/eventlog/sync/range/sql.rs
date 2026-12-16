@@ -115,54 +115,103 @@ impl SqlIndex {
             if ids.is_empty() {
                 return Ok(());
             }
-            let mut insert = tx.prepare_cached(
-                "INSERT INTO participant_work.participant_sync_range_ids(view,lane,id) VALUES(?1,?2,?3)",
-            )?;
-            let mut before = tx.prepare_cached(
-                "SELECT id FROM participant_work.participant_sync_range_ids
-                 WHERE view=?1 AND lane=?2 AND id<?3 ORDER BY id DESC LIMIT 1",
-            )?;
-            let mut after = tx.prepare_cached(
-                "SELECT id FROM participant_work.participant_sync_range_ids
-                 WHERE view=?1 AND lane=?2 AND id>?3 ORDER BY id LIMIT 1",
-            )?;
-            // Only inserts can change this lane during the page transaction.
-            let mut bounds: Option<([u8; 32], [u8; 32])> = None;
-            for id in ids {
-                let key = params![self.view.as_slice(), self.lane.as_slice(), id.as_slice()];
-                insert.execute(key)?;
-                let neighbor = |stmt: &mut rusqlite::Statement<'_>| -> Result<Option<[u8; 32]>, LogError> {
-                    let bytes: Option<Vec<u8>> = stmt.query_row(key, |r| r.get(0)).optional()?;
-                    bytes.map(|v| v.try_into().map_err(|_| LogError::StaleCursor)).transpose()
-                };
-                let closest = [neighbor(&mut before)?, neighbor(&mut after)?]
-                    .into_iter().flatten().map(|n| Prefix::common(*id, n).bits()).max();
-                let (first, last) = match bounds {
-                    Some((first, last)) => (first.min(*id), last.max(*id)),
-                    None => {
-                        let bound = |query: &str| -> Result<[u8; 32], LogError> {
-                            let bytes: Vec<u8> = tx.query_row(query, params![self.view.as_slice(), self.lane.as_slice()], |r| r.get(0))?;
-                            bytes.try_into().map_err(|_| LogError::StaleCursor)
-                        };
-                        (
-                            bound("SELECT id FROM participant_work.participant_sync_range_ids WHERE view=?1 AND lane=?2 ORDER BY id LIMIT 1")?,
-                            bound("SELECT id FROM participant_work.participant_sync_range_ids WHERE view=?1 AND lane=?2 ORDER BY id DESC LIMIT 1")?,
-                        )
-                    }
-                };
-                bounds = Some((first, last));
-                let shared=Prefix::common(first,last).bits();
-                let mut carry=Summary::leaf(*id);
-                self.put(tx,Prefix::new(256,*id).unwrap(),carry)?;
-                for bits in (0..256).rev(){
-                    if bits<shared || closest.is_none_or(|depth| bits>depth) {carry=if id[usize::from(bits)/8]&(128>>(bits%8))!=0 {index::combine(bits,index::empty(),carry)}else{index::combine(bits,carry,index::empty())};continue;}
-                    let p=Prefix::new(bits,*id).unwrap();let [left,right]=p.children().unwrap();let(a,b)=if id[usize::from(bits)/8]&(128>>(bits%8))!=0 {(self.summary_on(tx,left)?,carry)}else{(carry,self.summary_on(tx,right)?)};
-                    carry=index::combine(bits,a,b);
-                    if a.count==0 || b.count==0 {tx.execute("DELETE FROM participant_work.participant_sync_range_nodes WHERE view=?1 AND lane=?2 AND bits=?3 AND key=?4",params![self.view.as_slice(),self.lane.as_slice(),bits,p.key().as_slice()])?;}else{self.put(tx,p,carry)?;}
-                }
-            } Ok(())
+            self.insert_sorted_page(tx, ids)
         })?;
         self.revision = next;
+        Ok(())
+    }
+    fn insert_sorted_page(&self, tx: &Connection, ids: &[[u8; 32]]) -> Result<(), LogError> {
+        let mut insert = tx.prepare_cached(
+                "INSERT INTO participant_work.participant_sync_range_ids(view,lane,id) VALUES(?1,?2,?3)",
+            )?;
+        let mut before = tx.prepare_cached(
+            "SELECT id FROM participant_work.participant_sync_range_ids
+                 WHERE view=?1 AND lane=?2 AND id<?3 ORDER BY id DESC LIMIT 1",
+        )?;
+        let mut after = tx.prepare_cached(
+            "SELECT id FROM participant_work.participant_sync_range_ids
+                 WHERE view=?1 AND lane=?2 AND id>?3 ORDER BY id LIMIT 1",
+        )?;
+        // All IDs are visible only inside this transaction. Sort the bounded
+        // page so siblings can share one parent update, even for shuffled input.
+        let mut page = ids.to_vec();
+        page.sort_unstable();
+        for id in &page {
+            insert.execute(params![
+                self.view.as_slice(),
+                self.lane.as_slice(),
+                id.as_slice()
+            ])?;
+        }
+        let bound = |query: &str| -> Result<[u8; 32], LogError> {
+            let bytes: Vec<u8> = tx
+                .prepare_cached(query)?
+                .query_row(params![self.view.as_slice(), self.lane.as_slice()], |r| {
+                    r.get(0)
+                })?;
+            bytes.try_into().map_err(|_| LogError::StaleCursor)
+        };
+        let first = bound(
+            "SELECT id FROM participant_work.participant_sync_range_ids WHERE view=?1 AND lane=?2 ORDER BY id LIMIT 1",
+        )?;
+        let last = bound(
+            "SELECT id FROM participant_work.participant_sync_range_ids WHERE view=?1 AND lane=?2 ORDER BY id DESC LIMIT 1",
+        )?;
+        let shared = Prefix::common(first, last).bits();
+        // Pending left children are nested in increasing depth. Each belongs
+        // to a distinct earlier ID in this page. Never reuse across commits.
+        let empty = index::empty();
+        let mut pending = Vec::with_capacity(page.len());
+        for (i, id) in page.iter().enumerate() {
+            let neighbor =
+                |stmt: &mut rusqlite::Statement<'_>| -> Result<Option<[u8; 32]>, LogError> {
+                    let bytes: Option<Vec<u8>> = stmt
+                        .query_row(
+                            params![self.view.as_slice(), self.lane.as_slice(), id.as_slice()],
+                            |r| r.get(0),
+                        )
+                        .optional()?;
+                    bytes
+                        .map(|v| v.try_into().map_err(|_| LogError::StaleCursor))
+                        .transpose()
+                };
+            let closest = [neighbor(&mut before)?, neighbor(&mut after)?]
+                .into_iter()
+                .flatten()
+                .map(|n| Prefix::common(*id, n).bits())
+                .max();
+            let split = page
+                .get(i + 1)
+                .map(|next| Prefix::common(*id, *next).bits());
+            let mut carry = Summary::leaf(*id);
+            self.put(tx, Prefix::new(256, *id).unwrap(), carry)?;
+            for bits in (shared..256).rev() {
+                if split == Some(bits) {
+                    pending.push((bits, carry));
+                    break;
+                }
+                let right_child = id[usize::from(bits) / 8] & (128 >> (bits % 8)) != 0;
+                let sibling = if pending.last().is_some_and(|(depth, _)| *depth == bits) {
+                    debug_assert!(right_child);
+                    pending.pop().unwrap().1
+                } else if closest.is_none_or(|depth| bits > depth) {
+                    empty
+                } else {
+                    let children = Prefix::new(bits, *id).unwrap().children().unwrap();
+                    self.summary_on(tx, children[usize::from(!right_child)])?
+                };
+                carry = if right_child {
+                    index::combine(bits, sibling, carry)
+                } else {
+                    index::combine(bits, carry, sibling)
+                };
+                // Insertions can create branches, never remove one.
+                if sibling.count != 0 {
+                    self.put(tx, Prefix::new(bits, *id).unwrap(), carry)?;
+                }
+            }
+        }
+        debug_assert!(pending.is_empty());
         Ok(())
     }
     fn put(&self, c: &Connection, p: Prefix, s: Summary) -> Result<(), LogError> {

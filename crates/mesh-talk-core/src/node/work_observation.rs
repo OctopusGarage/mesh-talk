@@ -374,6 +374,20 @@ impl Node {
         class: usize,
         outer: Option<(ConversationId, EventId)>,
     ) {
+        use crate::storage::work_summary::{Activity, activity};
+        match class {
+            reason::RECEIVE_DRAIN_START => activity(Activity::Drain),
+            reason::RECEIVE_DRAIN_FAILED => activity(Activity::Failed),
+            reason::RECEIVE_TOPOLOGY_CANCEL => activity(Activity::Topology),
+            reason::HISTORY_AUTHORITY_CHECK => activity(Activity::Authority),
+            reason::HISTORY_CUSTODY_MISS => activity(Activity::Miss),
+            reason::GET_RETRY => activity(Activity::Retry),
+            reason::ADMISSION_POLICY => activity(Activity::Rejected),
+            reason::CHANNEL_SYNC_OK_ZERO => activity(Activity::Empty),
+            reason::CHANNEL_SYNC_OK_APPLIED => activity(Activity::Applied),
+            reason::CHANNEL_SYNC_TRANSPORT_FAILED => activity(Activity::Transport),
+            _ => {}
+        }
         let Some(slot) = &self.order_work_observation else {
             return;
         };
@@ -389,6 +403,8 @@ impl Node {
         outer: EventId,
         file: bool,
     ) {
+        use crate::storage::work_summary::{Activity, activity};
+        activity(Activity::Probe);
         let Some(slot) = &self.order_work_observation else {
             return;
         };

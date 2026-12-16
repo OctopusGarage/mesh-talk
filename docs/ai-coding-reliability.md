@@ -2956,12 +2956,20 @@ absence of a duplicate producer and preservation of signed-control recovery.
 
 Emit independently captured diagnostics before acquiring optional supplemental
 owners. A busy lock is not corruption, and failure to read a repository page
-must not discard already captured counters. Keep diagnostic hooks opt-in, bounded
-and free of authority changes. For async work, distinguish future construction
+must not discard already captured counters. Keep detailed tracing opt-in. Bound default
+[desktop work summaries](ARCHITECTURE.md#operational-logging-and-diagnostic-exports)
+and keep all observations free of authority changes. For async work, distinguish future construction
 from actual first poll; a dropped unpolled future did no business work. The
 [work-observation controls](../crates/mesh-talk-core/src/node/work_observation.rs)
 exercise held-owner reporting, disabled hooks, cancellation and bounded static
 call-site counts without adding a background task or reporting timer.
+
+Before using a platform counter to make scheduling decisions, verify its
+unit against an independent OS reading for the same PID and interval.
+The [desktop process reader](../src-tauri/src/diagnostics/process_resources.rs)
+owns clock conversion. Exercise non-unit ratios and unavailable counters
+with `cpu_time_respects_host_clock_units` and
+`missing_or_reset_counters_are_not_zero`.
 
 For browser compatibility changes, inspect the actual embedded engine's feature
 support and resolved production CSS. A JavaScript target or installed browser

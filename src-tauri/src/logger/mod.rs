@@ -5,6 +5,7 @@
 
 mod history;
 mod volumes;
+mod work;
 
 use log::LevelFilter as LogLevelFilter;
 use std::fs;
@@ -112,6 +113,9 @@ impl IpcWorkObserver {
 /// Counts registered dispatch attempts, not completion, success or side effects.
 /// Caller must supply the generated handler's result, never a generic rejection result.
 pub(crate) fn record_ipc_work(name: Option<String>, handled: bool) {
+    if handled {
+        mesh_talk_core::storage::work_summary::ipc();
+    }
     let Some(name) = name else {
         return;
     };
@@ -158,6 +162,7 @@ pub fn init_logging(app_handle: &tauri::AppHandle) -> Result<(), Box<dyn std::er
 
     let (builder, migration_failed) = prepare_logger(logs_dir, cfg!(debug_assertions));
     app_handle.plugin(builder.build())?;
+    work::install();
     if migration_failed {
         log::warn!("Legacy log archive migration incomplete");
     }
@@ -190,6 +195,7 @@ fn desktop_logger(logs_dir: PathBuf, debug_build: bool) -> tauri_plugin_log::Bui
         )
         .level_for(GRAPHICS_LOG_TARGET, LogLevelFilter::Info)
         .level_for(STARTUP_LOG_TARGET, LogLevelFilter::Info)
+        .level_for(work::TARGET, LogLevelFilter::Info)
         .level_for(
             IPC_WORK_TARGET,
             if work_trace_enabled() {
@@ -404,6 +410,14 @@ mod tests {
         fs::create_dir(dir.join(volumes::PREVIOUS)).unwrap();
         let app = tauri::test::mock_app();
         let (_, _, writer) = builder.split(app.handle()).unwrap();
+        assert!(
+            writer.enabled(
+                &log::Metadata::builder()
+                    .level(log::Level::Info)
+                    .target(work::TARGET)
+                    .build()
+            )
+        );
         writer.log(
             &log::Record::builder()
                 .level(log::Level::Error)

@@ -577,6 +577,7 @@ impl EncryptedDatabase {
         self.maintenance_changes.subscribe()
     }
 
+    #[track_caller]
     pub(crate) fn read<T>(
         &self,
         operation: impl FnOnce(&Connection) -> Result<T, LogError>,
@@ -588,9 +589,11 @@ impl EncryptedDatabase {
         if self.faulted.load(Ordering::Acquire) {
             return Err(invalid("database connection faulted; reopen required"));
         }
+        let measurement = super::work_summary::Measurement::begin();
         let before = connection.total_changes();
         let result = self.checked_operation(operation(&connection));
-        let changed = connection.total_changes() != before;
+        let rows = connection.total_changes().saturating_sub(before);
+        let changed = rows != 0;
         if changed {
             self.source_epoch.fetch_add(1, Ordering::Release);
         }
@@ -600,6 +603,9 @@ impl EncryptedDatabase {
         if changed {
             self.source_changes
                 .send_modify(|revision| *revision = revision.wrapping_add(1));
+        }
+        if let Some(measurement) = measurement {
+            measurement.finish(rows, (!changed).then_some(0));
         }
         result
     }
@@ -642,6 +648,10 @@ impl EncryptedDatabase {
         let Some(version) = Self::main_data_version_on(connection)? else {
             return Ok(None);
         };
+        Ok(Self::pager_writes(connection)?.map(|writes| MainWriteStamp { version, writes }))
+    }
+
+    fn pager_writes(connection: &Connection) -> Result<Option<i32>, LogError> {
         let (mut writes, mut high) = (0, 0);
         // SAFETY: the guarded handle stays live; this read-only opcode
         // writes two aligned ints and does not reset either counter.
@@ -655,7 +665,7 @@ impl EncryptedDatabase {
             )
         };
         match result {
-            rusqlite::ffi::SQLITE_OK => Ok(Some(MainWriteStamp { version, writes })),
+            rusqlite::ffi::SQLITE_OK => Ok(Some(writes)),
             rusqlite::ffi::SQLITE_ERROR | rusqlite::ffi::SQLITE_NOTFOUND => Ok(None),
             code => Err(context(
                 "read pager write count",
@@ -733,6 +743,10 @@ impl EncryptedDatabase {
         if self.faulted.load(Ordering::Acquire) {
             return Err(invalid("database connection faulted; reopen required"));
         }
+        let measurement = super::work_summary::Measurement::begin();
+        let pages_before = measurement
+            .as_ref()
+            .and_then(|_| Self::pager_writes(&connection).ok().flatten());
         // Observe prior default writes before acknowledging this derived slice.
         // Both observations and the transaction share this exclusive guard.
         if purpose.is_some() {
@@ -748,7 +762,6 @@ impl EncryptedDatabase {
                 .map_err(|e| context("begin database transaction", e)),
         )?;
         let changes_before = tx.total_changes();
-        let observed_before = self.write_observer.as_ref().map(|_| tx.total_changes());
         match self.checked_operation(operation(&tx)) {
             Ok(value) => match tx.commit() {
                 Ok(()) => {
@@ -771,10 +784,12 @@ impl EncryptedDatabase {
                         self.successful_write_commits
                             .fetch_add(1, Ordering::Relaxed);
                     }
-                    let changed_rows = observed_before
-                        .map(|before| connection.total_changes().saturating_sub(before));
-                    let source_changed =
-                        purpose.is_none() && connection.total_changes() != changes_before;
+                    let rows = connection.total_changes().saturating_sub(changes_before);
+                    let pages = pages_before.and_then(|before| {
+                        let after = Self::pager_writes(&connection).ok()??;
+                        u64::try_from(after.checked_sub(before)?).ok()
+                    });
+                    let source_changed = purpose.is_none() && rows != 0;
                     if source_changed {
                         self.source_epoch.fetch_add(1, Ordering::Release);
                     }
@@ -784,7 +799,10 @@ impl EncryptedDatabase {
                         self.source_changes
                             .send_modify(|revision| *revision = revision.wrapping_add(1));
                     }
-                    if let (Some(observer), Some(rows)) = (&self.write_observer, changed_rows)
+                    if let Some(measurement) = measurement {
+                        measurement.finish(rows, pages);
+                    }
+                    if let Some(observer) = &self.write_observer
                         && let Some(snapshot) = observation::record(
                             observer,
                             observation::Site::caller(std::panic::Location::caller()),
@@ -995,6 +1013,22 @@ mod tests {
     const PASSWORD: &str = "quote'\"; secret password";
     const BINDING: &[u8] = b"profile owner";
     const SECRET: &str = "unique private transcript content 852189";
+    #[test]
+    fn pager_write_observation_does_not_reset_the_database_counter() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = create(&dir.path().join("work.db"));
+        let writes = || db.read(EncryptedDatabase::pager_writes).unwrap().unwrap();
+        let before = writes();
+        assert_eq!(before, writes());
+        db.transaction(|tx| {
+            tx.execute("INSERT INTO messages(body) VALUES('test')", [])?;
+            Ok(())
+        })
+        .unwrap();
+        let after = writes();
+        assert!(after > before);
+        assert_eq!(after, writes());
+    }
     fn create(path: &Path) -> EncryptedDatabase {
         let db = EncryptedDatabase::open(path, PASSWORD, BINDING).unwrap();
         db.transaction(|tx| {

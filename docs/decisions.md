@@ -3,6 +3,14 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Attribute recurring desktop work before tuning intervals
+
+Use [bounded local work windows](ARCHITECTURE.md#operational-logging-and-diagnostic-exports)
+and CPU stacks to distinguish repeated computation from disk activity.
+Both directions of authorized range sync share the same page builder.
+Coalesce shared branches within that transaction only. Preserve the SDK
+digest and selection lifetime across every page boundary.
+
 ## Coalesce unchanged mailbox work at its owner
 
 Use [keyed work coalescing](https://pkg.go.dev/k8s.io/client-go/util/workqueue)

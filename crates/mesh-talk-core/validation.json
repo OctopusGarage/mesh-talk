@@ -4236,6 +4236,7 @@
         "crates/mesh-talk-core/src/node/participant_runtime.rs",
         "crates/mesh-talk-core/src/node/serving.rs",
         "crates/mesh-talk-core/src/storage/database.rs",
+        "crates/mesh-talk-core/src/storage/work_summary.rs",
         "crates/mesh-talk-core/src/storage/database/work_clock.rs",
         "crates/mesh-talk-core/src/storage/database/selection_work.rs",
         "crates/mesh-talk-core/src/storage/database/query_scratch.rs",
@@ -4315,6 +4316,7 @@
             "federated_file_consent_and_complete_bytes_need_no_direct_client_route",
             "main_data_version_ignores_temp_and_reads_but_detects_owner_commits",
             "storage::database::",
+            "storage::work_summary::",
             "disposable_selection_prepare_export_and_drop_leave_main_storage_unchanged",
             "empty_selection_cleanup_preserves_cached_read_plans",
             "history_wrapper_fifo_is_mailbox_scoped_and_duplicate_observations_are_bounded",
@@ -4403,6 +4405,10 @@
           {
             "name": "Terminal direct export and incremental upload preparation retain current selection and network authority checks while unchanged rank/parent/closure cursors perform no SQL mutations or write commits; partial query cursors remain connection-owned and rebuildable, while authoritative mailbox/receipt progress and failure rollback retain their durability.",
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
+          },
+          {
+            "name": "Local desktop work summaries bound site cardinality and report independent write and latency rankings without paths, payloads or SQL text.",
+            "reference": "docs/ARCHITECTURE.md#operational-logging-and-diagnostic-exports"
           },
           {
             "name": "One published file book reuses its offer and sent scope revisions only on an unchanged committed source. Account adoption, changes to either revision and missing storage force fresh validation.",

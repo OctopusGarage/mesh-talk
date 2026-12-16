@@ -3107,6 +3107,23 @@ and counts selected peers and those that answered the range probe with a
 legacy fallback response during that fanout. This observation describes the local turn;
 recipient delivery requires separate evidence.
 
+The desktop also admits Info on `mesh_talk::host_work` by default. The first
+observed activity after 30 seconds closes the current window. No timer runs.
+One background job at a time writes `host_work_v1` to the normal rotating sink.
+The host window covers only the desktop process. CPU percent uses one core.
+OS disk and I/O byte deltas remain separate and unavailable or reset counters
+read `unknown`. Work counts cover handled IPC dispatches and selected receive,
+history and channel repair events. The SQL window includes guarded reads and
+successful commits. Microseconds include closure work and exclude initial
+lock acquisition. Pager writes are SQLite cache writes, including scratch work.
+Reads that change rows report unknown page attribution. Failed transactions,
+other connections and time outside the database can explain unmatched CPU.
+Nonblocking admission retains up to 1,024 static source sites and reports
+contention losses, overflow, missing page counts and skipped windows. Only
+the top three by each of pages and elapsed time include a Rust basename
+and line number. Never include paths, SQL, arguments, identities or message
+content. No new support export or remote telemetry is enabled.
+
 With `MESH_TALK_TRACE_WORK=1`, the desktop also counts registered IPC dispatch
 attempts by command name, with at most 256 names per window and a drop counter.
 Handled requests drive emission after a five-second window. The observer

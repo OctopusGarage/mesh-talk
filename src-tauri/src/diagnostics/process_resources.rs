@@ -64,76 +64,107 @@ fn read_tree(
 }
 
 #[cfg(target_os = "macos")]
-pub(super) fn read_resources() -> Option<ProcessResources> {
-    fn read(pid: u32) -> Option<ObservedProcess> {
-        let mut info = std::mem::MaybeUninit::<libc::rusage_info_v2>::uninit();
-        let mut identity = std::mem::MaybeUninit::<libc::proc_bsdinfo>::uninit();
-        let size = std::mem::size_of::<libc::proc_bsdinfo>() as i32;
-        let pid_int = i32::try_from(pid).ok()?;
-        // These flavors define the layout and size of each output record.
-        let result = unsafe {
-            libc::proc_pidinfo(
-                pid_int,
-                libc::PROC_PIDTBSDINFO,
-                0,
-                identity.as_mut_ptr().cast(),
-                size,
-            )
-        };
-        if result != size {
-            return None;
-        }
-        // proc_pidinfo initialized the full BSD info record.
-        let identity = unsafe { identity.assume_init() };
-        if unsafe { libc::proc_pid_rusage(pid_int, libc::RUSAGE_INFO_V2, info.as_mut_ptr().cast()) }
-            != 0
-        {
-            return None;
-        }
-        // proc_pid_rusage initialized the V2 record. Recheck the birth stamp
-        // and parent so PID reuse between the independent reads is rejected.
-        let info = unsafe { info.assume_init() };
-        let mut current = std::mem::MaybeUninit::<libc::proc_bsdinfo>::uninit();
-        if unsafe {
-            libc::proc_pidinfo(
-                pid_int,
-                libc::PROC_PIDTBSDINFO,
-                0,
-                current.as_mut_ptr().cast(),
-                size,
-            )
-        } != size
-        {
-            return None;
-        }
-        let current = unsafe { current.assume_init() };
-        if (
-            current.pbi_ppid,
-            current.pbi_start_tvsec,
-            current.pbi_start_tvusec,
-        ) != (
-            identity.pbi_ppid,
-            identity.pbi_start_tvsec,
-            identity.pbi_start_tvusec,
-        ) {
-            return None;
-        }
-        let started = info.ri_proc_start_abstime;
-        Some(ObservedProcess {
-            parent: identity.pbi_ppid,
-            started,
-            reading: ProcessReading {
-                pid,
-                birth: started.to_string(),
-                cpu_ms: (info.ri_user_time as f64 + info.ri_system_time as f64) / 1_000_000.0,
-                resident_bytes: Some(info.ri_resident_size),
-                disk_write_bytes: Some(info.ri_diskio_byteswritten),
-                io_write_bytes: None,
-            },
-        })
+fn mac_cpu_ms(ticks: f64, numer: u32, denom: u32) -> Option<f64> {
+    if numer == 0 || denom == 0 {
+        return None;
     }
+    Some(ticks * f64::from(numer) / f64::from(denom) / 1_000_000.0)
+}
 
-    read_tree(read, |pid| {
+// rusage_info CPU fields are Mach absolute ticks. Apple Silicon commonly
+// reports 24 MHz. Read the host ratio rather than assuming a clock rate.
+#[cfg(target_os = "macos")]
+#[allow(deprecated)] // Use the existing libc binding for mach_timebase_info.
+fn mac_timebase() -> Option<(u32, u32)> {
+    static RATIO: std::sync::OnceLock<(u32, u32)> = std::sync::OnceLock::new();
+    if let Some(ratio) = RATIO.get() {
+        return Some(*ratio);
+    }
+    let mut ratio = libc::mach_timebase_info { numer: 0, denom: 0 };
+    // SAFETY: The OS writes a single initialized timebase structure.
+    if unsafe { libc::mach_timebase_info(&mut ratio) } != 0 {
+        return None;
+    }
+    Some(*RATIO.get_or_init(|| (ratio.numer, ratio.denom)))
+}
+
+#[cfg(target_os = "macos")]
+fn read_mac(pid: u32) -> Option<ObservedProcess> {
+    let mut info = std::mem::MaybeUninit::<libc::rusage_info_v2>::uninit();
+    let mut identity = std::mem::MaybeUninit::<libc::proc_bsdinfo>::uninit();
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as i32;
+    let pid_int = i32::try_from(pid).ok()?;
+    // These flavors define the layout and size of each output record.
+    let result = unsafe {
+        libc::proc_pidinfo(
+            pid_int,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            identity.as_mut_ptr().cast(),
+            size,
+        )
+    };
+    if result != size {
+        return None;
+    }
+    // proc_pidinfo initialized the full BSD info record.
+    let identity = unsafe { identity.assume_init() };
+    if unsafe { libc::proc_pid_rusage(pid_int, libc::RUSAGE_INFO_V2, info.as_mut_ptr().cast()) }
+        != 0
+    {
+        return None;
+    }
+    // proc_pid_rusage initialized the V2 record. Recheck the birth stamp
+    // and parent so PID reuse between the independent reads is rejected.
+    let info = unsafe { info.assume_init() };
+    let mut current = std::mem::MaybeUninit::<libc::proc_bsdinfo>::uninit();
+    if unsafe {
+        libc::proc_pidinfo(
+            pid_int,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            current.as_mut_ptr().cast(),
+            size,
+        )
+    } != size
+    {
+        return None;
+    }
+    let current = unsafe { current.assume_init() };
+    if (
+        current.pbi_ppid,
+        current.pbi_start_tvsec,
+        current.pbi_start_tvusec,
+    ) != (
+        identity.pbi_ppid,
+        identity.pbi_start_tvsec,
+        identity.pbi_start_tvusec,
+    ) {
+        return None;
+    }
+    let started = info.ri_proc_start_abstime;
+    let (numer, denom) = mac_timebase()?;
+    Some(ObservedProcess {
+        parent: identity.pbi_ppid,
+        started,
+        reading: ProcessReading {
+            pid,
+            birth: started.to_string(),
+            cpu_ms: mac_cpu_ms(
+                info.ri_user_time as f64 + info.ri_system_time as f64,
+                numer,
+                denom,
+            )?,
+            resident_bytes: Some(info.ri_resident_size),
+            disk_write_bytes: Some(info.ri_diskio_byteswritten),
+            io_write_bytes: None,
+        },
+    })
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn read_resources() -> Option<ProcessResources> {
+    read_tree(read_mac, |pid| {
         let mut children = [0i32; MAX_PROCESSES];
         let size = std::mem::size_of_val(&children) as i32;
         // libproc writes at most the supplied buffer size.
@@ -358,12 +389,36 @@ pub(super) fn read_resources() -> Option<ProcessResources> {
     None
 }
 
+pub(crate) fn host_work_totals() -> Option<(u64, Option<u64>, Option<u64>)> {
+    let pid = std::process::id();
+    #[cfg(target_os = "macos")]
+    let host = read_mac(pid)?.reading;
+    #[cfg(not(target_os = "macos"))]
+    let host = read_resources()?
+        .processes
+        .into_iter()
+        .find(|p| p.pid == pid)?;
+    Some((
+        host.cpu_ms as u64,
+        host.disk_write_bytes,
+        host.io_write_bytes,
+    ))
+}
+
 #[cfg(all(
     test,
     any(target_os = "macos", target_os = "linux", target_os = "windows")
 ))]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn cpu_time_respects_host_clock_units() {
+        assert_eq!(mac_cpu_ms(24_000_000.0, 125, 3), Some(1000.0));
+        assert_eq!(mac_cpu_ms(1_000_000_000.0, 1, 1), Some(1000.0));
+        assert_eq!(mac_cpu_ms(1.0, 1, 0), None);
+    }
 
     #[test]
     fn reads_host_and_owned_child() {

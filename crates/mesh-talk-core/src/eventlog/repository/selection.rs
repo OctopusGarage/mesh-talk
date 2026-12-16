@@ -1058,6 +1058,27 @@ mod sql_range_tests {
             sql.summary(Prefix::root()).unwrap(),
             memory.summary(Prefix::root())
         );
+        // Shuffled page boundaries cross both existing and pending sibling paths.
+        use sha2::{Digest, Sha256};
+        for width in [32, 7, 2, 31] {
+            let page: Vec<[u8; 32]> = (0..width)
+                .map(|n| Sha256::digest([width, n]).into())
+                .collect();
+            sql.insert_page(&page).unwrap();
+            for id in &page {
+                memory.insert(*id);
+            }
+            for id in &page {
+                for bits in [0, 1, 5, 8, 63, 254, 256] {
+                    let p = Prefix::new(bits, *id).unwrap();
+                    assert_eq!(sql.summary(p).unwrap(), memory.summary(p));
+                }
+            }
+        }
+        let prior = sql.summary(Prefix::root()).unwrap();
+        assert!(sql.insert_page(&[[77; 32], [77; 32]]).is_err());
+        assert_eq!(sql.summary(Prefix::root()).unwrap(), prior);
+        assert!(!sql.contains(&[77; 32]).unwrap());
         let second = selection.range_index(1);
         assert_eq!(second.summary(Prefix::root()).unwrap().count, 0);
         drop(selection);

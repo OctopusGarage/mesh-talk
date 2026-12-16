@@ -1,0 +1,273 @@
+//! Bounded, process-local desktop diagnostics. No timer or data-bearing keys.
+use std::{
+    collections::HashMap,
+    fmt,
+    panic::Location,
+    sync::{
+        Mutex, OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+const INTERVAL: Duration = Duration::from_secs(30);
+const LIMIT: usize = 1024;
+static COLLECTOR: OnceLock<Collector> = OnceLock::new();
+
+struct Collector {
+    window: Mutex<Window>,
+    dropped: AtomicU64,
+    emit: fn(Summary),
+}
+
+/// Install once from the desktop logger. Other hosts remain disabled.
+/// The callback receives only fixed counters and static source sites.
+pub fn install(emit: fn(Summary)) {
+    COLLECTOR.get_or_init(|| Collector {
+        window: Mutex::new(Window::new(Instant::now())),
+        dropped: AtomicU64::new(0),
+        emit,
+    });
+}
+
+#[derive(Clone, Copy, Eq, PartialEq, Hash)]
+struct Site {
+    file: &'static str,
+    line: u32,
+}
+impl fmt::Display for Site {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Never include an absolute build path or a developer's home directory.
+        let file = self.file.rsplit(['/', '\\']).next().unwrap_or("");
+        if file.len() <= 64
+            && file.ends_with(".rs")
+            && file
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
+        {
+            write!(f, "{file}:{}", self.line)
+        } else {
+            write!(f, "other:{}", self.line)
+        }
+    }
+}
+
+#[derive(Default)]
+struct Cost {
+    calls: u64,
+    rows: u64,
+    pages: u64,
+    us: u64,
+    max_us: u64,
+}
+impl Cost {
+    fn add(&mut self, rows: u64, pages: u64, us: u64) {
+        self.calls = self.calls.saturating_add(1);
+        self.rows = self.rows.saturating_add(rows);
+        self.pages = self.pages.saturating_add(pages);
+        self.us = self.us.saturating_add(us);
+        self.max_us = self.max_us.max(us);
+    }
+}
+impl fmt::Display for Cost {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "calls={} rows={} pages={} us={} max_us={}",
+            self.calls, self.rows, self.pages, self.us, self.max_us
+        )
+    }
+}
+
+struct Window {
+    started: Instant,
+    sites: HashMap<Site, Cost>,
+    total: Cost,
+    overflow: u64,
+    unknown: u64,
+    work: [u64; 12],
+}
+impl Window {
+    fn new(started: Instant) -> Self {
+        Self {
+            started,
+            sites: Default::default(),
+            total: Default::default(),
+            overflow: 0,
+            unknown: 0,
+            work: Default::default(),
+        }
+    }
+    fn record(&mut self, site: Site, rows: u64, pages: Option<u64>, us: u64) {
+        if pages.is_none() {
+            self.unknown = self.unknown.saturating_add(1);
+        }
+        let pages = pages.unwrap_or_default();
+        self.total.add(rows, pages, us);
+        if self.sites.len() < LIMIT || self.sites.contains_key(&site) {
+            self.sites.entry(site).or_default().add(rows, pages, us);
+        } else {
+            self.overflow = self.overflow.saturating_add(1);
+        }
+    }
+    fn take_due(&mut self, now: Instant) -> Option<Summary> {
+        let elapsed = now.saturating_duration_since(self.started);
+        if elapsed < INTERVAL {
+            return None;
+        }
+        Some(Summary {
+            window: std::mem::replace(self, Self::new(now)),
+            elapsed,
+            dropped: 0,
+        })
+    }
+}
+
+/// Displayed only in local operational logs. Counts describe completed work.
+pub struct Summary {
+    window: Window,
+    elapsed: Duration,
+    dropped: u64,
+}
+impl fmt::Display for Summary {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let w = &self.window;
+        let [
+            drains,
+            failed,
+            topology,
+            authority,
+            probes,
+            misses,
+            retries,
+            rejected,
+            empty,
+            applied,
+            transport,
+            ipc,
+        ] = w.work;
+        write!(
+            f,
+            "window_ms={} sql=[{}] unknown_pages={} overflow={} dropped={} drains={drains} drain_failed={failed} topology_cancel={topology} history_checks={authority} probes={probes} misses={misses} retries={retries} rejected={rejected} group_empty={empty} group_applied={applied} group_transport_failed={transport} ipc={ipc}",
+            self.elapsed.as_millis(),
+            w.total,
+            w.unknown,
+            w.overflow,
+            self.dropped
+        )?;
+        let mut sites: Vec<_> = w.sites.iter().collect();
+        for label in ["writes", "time"] {
+            let score = |cost: &Cost| {
+                if label == "writes" {
+                    cost.pages
+                } else {
+                    cost.us
+                }
+            };
+            sites.sort_unstable_by_key(|(_, cost)| std::cmp::Reverse(score(cost)));
+            for (site, cost) in sites.iter().take(3).filter(|(_, cost)| score(cost) > 0) {
+                write!(f, " {label}=[{site} {cost}]")?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Collector {
+    fn update(&self, change: impl FnOnce(&mut Window)) {
+        let Ok(mut window) = self.window.try_lock() else {
+            self.dropped.fetch_add(1, Ordering::Relaxed);
+            return;
+        };
+        change(&mut window);
+        let Some(mut summary) = window.take_due(Instant::now()) else {
+            return;
+        };
+        summary.dropped = self.dropped.swap(0, Ordering::Relaxed);
+        drop(window);
+        (self.emit)(summary);
+    }
+}
+
+pub(crate) enum Activity {
+    Drain,
+    Failed,
+    Topology,
+    Authority,
+    Probe,
+    Miss,
+    Retry,
+    Rejected,
+    Empty,
+    Applied,
+    Transport,
+    Ipc,
+}
+pub(crate) fn activity(event: Activity) {
+    if let Some(collector) = COLLECTOR.get() {
+        collector.update(|w| {
+            let counter = &mut w.work[event as usize];
+            *counter = counter.saturating_add(1);
+        });
+    }
+}
+/// Count a handled desktop dispatch without retaining its name or arguments.
+pub fn ipc() {
+    activity(Activity::Ipc);
+}
+
+pub(super) struct Measurement {
+    site: Site,
+    start: Instant,
+}
+impl Measurement {
+    #[track_caller]
+    pub(super) fn begin() -> Option<Self> {
+        COLLECTOR.get()?;
+        let location = Location::caller();
+        Some(Self {
+            site: Site {
+                file: location.file(),
+                line: location.line(),
+            },
+            start: Instant::now(),
+        })
+    }
+    pub(super) fn finish(self, rows: u64, pages: Option<u64>) {
+        let us = self.start.elapsed().as_micros().min(u64::MAX as u128) as u64;
+        if let Some(collector) = COLLECTOR.get() {
+            collector.update(|w| w.record(self.site, rows, pages, us));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn window_is_bounded_redacted_and_keeps_write_and_latency_outliers() {
+        let now = Instant::now();
+        let mut w = Window::new(now);
+        for line in 0..=LIMIT {
+            w.record(
+                Site {
+                    file: "/Users/private/src/scope.rs",
+                    line: line as u32,
+                },
+                1,
+                Some(if line == 2 { 99 } else { 0 }),
+                if line == 9 { 50000 } else { 1 },
+            );
+        }
+        assert_eq!(w.sites.len(), LIMIT);
+        assert!(
+            w.take_due(now + INTERVAL - Duration::from_millis(1))
+                .is_none()
+        );
+        let text = w.take_due(now + INTERVAL).unwrap().to_string();
+        assert!(text.contains("writes=[scope.rs:2 ") && text.contains("time=[scope.rs:9 "));
+        assert!(text.contains("overflow=1") && !text.contains("private"));
+        assert!(text.len() < 1536 && w.sites.is_empty());
+        assert!(w.take_due(now + INTERVAL).is_none());
+    }
+}

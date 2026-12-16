@@ -1005,7 +1005,9 @@ startup acceptance. These startup milestones are available without sampling.
 
 - **CPU and memory** cover the desktop host and up to 31 descendants identified
   by platform process data on macOS, Linux and Windows. CPU shows the change
-  in summed CPU time relative to one logical core. It needs two readings of
+  in summed CPU time relative to one logical core. Convert macOS rusage CPU
+  ticks with the host Mach timebase before deriving milliseconds. A 24 MHz
+  clock yields 1,000 ms for 24 million ticks. The panel needs two readings of
   the same process identities within six seconds. Resident memory sums process
   residency and can count shared pages more than once. OS-owned WebKit helpers
   outside the process tree are outside this attribution. The panel shows each
@@ -1115,6 +1117,14 @@ distinguishes committed facts from coalesced wakes and observations.
   cost of an entire installed app or relay.
 
 ## Evidence and maintenance
+
+For unexplained idle CPU, correlate the [desktop work windows](ARCHITECTURE.md#operational-logging-and-diagnostic-exports)
+with process-family CPU and an on-CPU stack profile. Separate startup,
+visible idle, hidden idle, active exchange and return to idle. Report sample
+losses and wall time separately. Reproduce the hot path with fixed data
+before changing scheduling. Compare equivalent builds with profiling off.
+Keep allocation and async instrumentation in isolated builds and exclude
+private profiles from logs, support bundles and source control.
 
 Before optimizing, identify the owner and capture the offending operation count
 or allocation/CPU/write trace. Add a regression that fails on that mechanism,
@@ -1245,10 +1255,15 @@ Production authorized range indexes now live in encrypted, disk-spilling
 participant SQL scratch, using its existing 8 MiB page cache instead of a full
 Rust ID tree. Canonical compressed branching/leaf rows are bounded by 2*N-1.
 A page inserts at most 32 IDs in one transaction; failure leaves the prior root
-unchanged. Read the lane minimum and maximum once after the first insert in a
-nonempty page and maintain both bounds within that transaction. Neighbor and
-subtree queries still observe each inserted ID. Reuse the insert and both neighbor
-statements across the page; each execution still reads current transaction state.
+unchanged. Sort only the incoming page, insert its IDs and read both lane
+bounds once inside the transaction. Use final neighbors and a page-local
+stack of at most 31 left summaries to combine each touched branch once.
+Only query untouched siblings. Reuse the canonical empty digest within the
+page and discard all temporary state at exit. Validate shuffled pages,
+duplicate rollback and prefix equality against the SDK tree with
+`sql_range_matches_canonical_tree_and_rolls_back_failed_pages`.
+Compare `measure_sql_range_insert_pages` under the same compiler profile.
+A faster cold build alone cannot establish idle CPU or delivery latency.
 Selection retirement and failed-builder reset reclaim rows in bounded slices;
 failed builders reuse their namespace instead of accumulating orphan generations.
 The prior process-wide 32 MiB RAM index admission ceiling therefore does not apply
