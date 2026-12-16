@@ -46,8 +46,8 @@
             "reference": "docs/remote-control-requirements.md#input-admission-and-verification"
           },
           {
-            "name": "An explicit attempt may use a known route after presence expires. A retry must revalidate the selected linked peer. A downgrade must survive reconnect. Local approval may cover a bounded window for one device. Revocation stops pending and active capture without automatic renewal.",
-            "reference": "docs/remote-control-requirements.md#attended-viewing-prototype"
+            "name": "An explicit attempt may use a known route after presence expires. A retry must revalidate the selected linked peer. A downgrade must survive reconnect. Observe membership before the first read and recheck it after approval. Removal or a failed membership check during negotiation retires the whole grant without affecting a replacement.",
+            "reference": "docs/remote-control-requirements.md#prepare-a-computer-before-leaving"
           }
         ]
       }

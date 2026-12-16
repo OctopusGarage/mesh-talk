@@ -67,8 +67,18 @@ The grant lives only alongside its selected capture. The original video track
 is disabled between visits, but the OS may keep its capture indicator active
 and consume resources. One session at a time uses a clone. Verify live pixels
 after reconnect, including after minimizing and restoring. Limit each grant
-to 128 distinct offers. Check membership before sending the answer and on
-device-sync invalidation. Stop on failed membership refresh, system capture
+to 128 distinct offers.
+
+Subscribe to device changes before the first membership read. Keep the
+grant unavailable to incoming requests through local approval and a fresh
+membership check after the native prompt. Device changes and negotiation
+share one in-flight roster read per grant. Coalesce changes during the read
+into one follow-up before using its result. Check again before answering.
+A missing device or failed read retires the entire grant, including its
+selected capture and native token. Restoring membership cannot revive it.
+A late result from a retired grant cannot cancel a replacement.
+
+Stop on failed membership refresh, system capture
 end, calls disabled, app lock, runtime replacement, page exit or expiry.
 A delayed picker or ICE result cannot restore access. No grant is synchronized
 or restored after restart. There is no new idle poll. Measure capture power,
@@ -131,7 +141,9 @@ the track immediately before sending each action, since the track can be
 muted or ended before the browser dispatches its event. During control,
 require a presented frame from the attached player before forwarding input.
 Keep one outstanding video frame callback and record only the latest
-presentation deadline. The existing control heartbeat and each input check
+presentation deadline. Accept a presentation timestamp less than one
+millisecond ahead of the local clock, clamping it to callback receipt time.
+Reject larger future offsets and non-finite values. The existing control heartbeat and each input check
 that the picture is less than two seconds old. A late callback cannot revive
 an expired visit. Ignore input while playback is paused. End control if
 presentation cannot be observed. Downgrading or closing cancels the callback.
@@ -178,7 +190,11 @@ the relayed path, pause one test relay during the drag.
 The host must retire the input visit without receiving a button-up. Restore
 transit, recheck the original grant and confirm a fresh request accepts
 new input without replaying keys typed during the outage. Downgrading
-must keep the next visit read-only. These tests check the command to end
+must keep the next visit read-only. In direct mode, remove the controller
+from the simulated host roster and deliver a device invalidation. Check
+that the player closes and the host releases capture. The SDK signaling
+fixture remains linked and does not test propagation of a signed removal.
+These tests check the command to end
 input. Verify the actual button release on the host separately. Neither
 topology establishes public NAT traversal.
 

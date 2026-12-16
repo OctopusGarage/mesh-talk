@@ -822,6 +822,13 @@ cover quiet preparation, prompt arrival and local policy invalidation; the
 cover timeout, reconnection predicates, EOF and bounded capacity. Keep their
 acceptance limits distinct from measured native CPU and power.
 
+For grants based on a mutable roster, observe changes before the first read
+and recheck after local approval. A failed membership check during a visit
+must retire the owning grant. Keep delayed revocation scoped to its original
+owner. The [prepared view](../frontend/src/store/preparedView.ts) and
+[grant regressions](../frontend/src/store/linkedView.test.ts) cover changes
+during reads and prompts, admission failure and replacement.
+
 When a state publication reschedules an actual-deadline timer, already-due work
 must not depend on another timer tick after the original callback is cancelled.
 Dispatch the due work after the current state notification, coalesce repeated

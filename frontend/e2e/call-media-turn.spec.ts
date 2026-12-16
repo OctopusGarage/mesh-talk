@@ -482,7 +482,7 @@ for (const path of [...(loopback ? ["direct"] : []), "reachable", "blocked"]) {
                 pages[0].evaluate(() => window.__callMediaHarness.stats(2)),
               )
               .toMatchObject({ dtls: true, ...route });
-            await video.click();
+            await video.click({ timeout: 5000 });
             await keyboard.press("j");
             await expect.poll(inputs).toContain("j");
             expect(await inputs()).not.toContain("q");
@@ -500,7 +500,7 @@ for (const path of [...(loopback ? ["direct"] : []), "reachable", "blocked"]) {
           const afterDowngrade = await inputs();
           await reconnectForControl();
           await expect(video).toHaveAttribute("data-active", "false");
-          await video.click();
+          await video.click({ timeout: 5000 });
           await keyboard.press("x");
           const downgradedVisit = () =>
             pages[0].evaluate(
@@ -516,7 +516,11 @@ for (const path of [...(loopback ? ["direct"] : []), "reachable", "blocked"]) {
           expect(await inputs()).toEqual(afterDowngrade);
           expect(await phase()).toBe("viewing");
         }
-        await pages[1].evaluate(() => window.__callMediaHarness.revoke());
+        if (direct)
+          await pages[1].evaluate(() =>
+            window.__callMediaHarness.removeLinkedPeer(),
+          );
+        else await pages[1].evaluate(() => window.__callMediaHarness.revoke());
         if (!blocked)
           await expect.poll(phase, { timeout: 30000 }).toBe("ended");
         await expect

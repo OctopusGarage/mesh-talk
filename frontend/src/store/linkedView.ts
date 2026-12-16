@@ -100,6 +100,12 @@ export function linkedViewBusy() {
   return !!slot.active;
 }
 
+export async function isLinkedDevice(owner: string, peer: string) {
+  return (await chat.getDeviceSyncStatus(owner)).some(
+    (d) => d.device_id === peer,
+  );
+}
+
 export class LinkedView {
   private readonly abort = new AbortController();
   private pc?: RTCPeerConnection;
@@ -332,27 +338,29 @@ export class LinkedView {
   }
 
   // The host retains the disabled original. Each connection owns only its clone.
-  async acceptPrepared(source: MediaStreamTrack, token?: string) {
+  async acceptPrepared(
+    source: MediaStreamTrack,
+    token: string | undefined,
+    refreshMembership: () => Promise<boolean>,
+  ) {
     if (!this.current() || this.phase !== "approve") return;
     this.publish("connecting");
     try {
       const track = (this.capture = source.clone());
       track.enabled = false;
       track.onended = () => this.close("ended");
-      await this.negotiate(track, token);
+      await this.negotiate(track, token, refreshMembership);
     } catch {
       this.close("failed");
     }
   }
 
-  private async checkLinked() {
-    const devices = await chat.getDeviceSyncStatus(this.owner);
-    if (!this.current() || !devices.some((d) => d.device_id === this.peer))
-      throw new Error("Device unavailable");
-  }
-
-  private async negotiate(track?: MediaStreamTrack, token?: string) {
-    await this.checkLinked();
+  private async negotiate(
+    track?: MediaStreamTrack,
+    token?: string,
+    refreshMembership = () => isLinkedDevice(this.owner, this.peer),
+  ) {
+    if (!(await refreshMembership())) throw new Error("Device unavailable");
     if (!this.current()) return;
     const iceServers = await calls.iceServers(this.owner);
     if (!this.current()) return;
@@ -414,7 +422,8 @@ export class LinkedView {
       this.abort.signal,
       hasSiteRelay(iceServers),
     );
-    await this.checkLinked();
+    if (!this.current()) return;
+    if (!(await refreshMembership())) throw new Error("Device unavailable");
     if (!this.current()) return;
     if (track) {
       if (track.readyState !== "live") throw new Error("Capture ended");
@@ -438,17 +447,19 @@ export class LinkedView {
     const next: VideoFrameRequestCallback = (_, frame) => {
       if (this.player !== player || this.frameHandle === undefined) return;
       const now = performance.now();
+      // Chromium can report a presentation fractionally ahead of now.
+      // Tolerate sub-ms rounding without granting any extra input lifetime.
       const age = now - frame.presentationTime;
       if (
         now >= this.presentationDeadline ||
-        !(age >= 0 && age < PRESENTATION_LIMIT_MS) ||
+        !(age > -1 && age < PRESENTATION_LIMIT_MS) ||
         player.srcObject !== this.stream
       )
         return this.playbackFailed();
       const first = !this.presented;
       this.presented = true;
       this.presentationDeadline =
-        frame.presentationTime + PRESENTATION_LIMIT_MS;
+        Math.min(frame.presentationTime, now) + PRESENTATION_LIMIT_MS;
       this.frameHandle = player.requestVideoFrameCallback(next);
       if (first) this.publish("viewing", this.stream);
     };

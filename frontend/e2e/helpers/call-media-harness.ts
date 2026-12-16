@@ -6,6 +6,7 @@ export type Harness = {
   linked: (peer: string, host: boolean, control?: boolean) => Promise<boolean>;
   disconnectViewer: () => void;
   revoke: () => void;
+  removeLinkedPeer: () => Promise<void>;
   phase: () => string;
   iceFailed: () => boolean;
   everConnected: () => boolean;
@@ -93,6 +94,7 @@ export async function prepareCallMedia(
         }
       };
       const inputLog=[];
+      let peerRemoved = false;
       let linkedPeer, viewPhase, prepared, views, viewer, inputSession;
       const callRows = new Map();
       window.__TAURI_INTERNALS__ = { invoke: async (command, args) => {
@@ -112,7 +114,7 @@ export async function prepareCallMedia(
           }
           return;
         }
-        if (command === 'get_device_sync_status' && linkedPeer) return [{device_id: linkedPeer}];
+        if (command === 'get_device_sync_status' && linkedPeer) return peerRemoved ? [] : [{device_id: linkedPeer}];
         if (command === 'call_ice_servers') return window.__getCallIceServers ? window.__getCallIceServers() : ${JSON.stringify(iceServers)};
         if (command === 'put_account_document' && args.key.kind === 'call_history') {
           const key = JSON.stringify(args.key);
@@ -204,6 +206,11 @@ export async function prepareCallMedia(
         },
         disconnectViewer: () => viewer.close(),
         revoke: () => prepared.revokePreparedView(),
+        removeLinkedPeer: async () => {
+          const {notifySyncInvalidation} = await import('/src/lib/syncInvalidation.ts');
+          peerRemoved = true;
+          notifySyncInvalidation({owner:useAuth.getState().user.id, kind:'state', scope:'sync_status'});
+        },
         phase: () => viewPhase ?? prepared?.usePreparedView.getState().status?.phase ?? useCalls.getState().phase,
         iceFailed: () => iceFailed,
         everConnected: () => everConnected,

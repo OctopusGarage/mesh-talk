@@ -1,7 +1,6 @@
 import { linkedInput } from "@/lib/api/calls";
 import { monitorSize } from "./linkedControl";
 import { create } from "zustand";
-import { chat } from "@/lib/api/chat";
 import type { CallSignalEvent } from "@/lib/types";
 import {
   subscribeSyncInvalidation,
@@ -13,6 +12,7 @@ import {
   chooseDisplay,
   releaseDisplay,
   linkedViewBusy,
+  isLinkedDevice,
 } from "./linkedView";
 
 const WINDOW_MS = 8 * 60 * 60_000;
@@ -37,7 +37,8 @@ class Preparation {
   private seen = new Set<string>();
   private unsubscribe?: () => void;
   private timer?: ReturnType<typeof setTimeout>;
-  private checking = false;
+  private ready = false;
+  private checking?: Promise<boolean>;
   private dirty = false;
   constructor(
     private owner: string,
@@ -56,9 +57,12 @@ class Preparation {
         },
       });
   }
-  private async linked() {
-    return (await chat.getDeviceSyncStatus(this.owner)).some(
-      (d) => d.device_id === this.peer,
+  private canPrepare() {
+    return (
+      current === this &&
+      !linkedViewBusy() &&
+      Date.now() < this.until &&
+      this.source?.readyState === "live"
     );
   }
   async open() {
@@ -77,34 +81,30 @@ class Preparation {
       this.source = track;
       track.enabled = false;
       track.onended = () => this.end();
-      if (
-        !(await this.linked()) ||
-        current !== this ||
-        Date.now() >= this.until ||
-        linkedViewBusy() ||
-        track.readyState !== "live"
-      ) {
+      // Subscribe before the first snapshot. A change during the system
+      // prompt can retire this capture before native approval returns.
+      this.unsubscribe = subscribeSyncInvalidation((change) => {
+        if (isDeviceSyncInvalidation(change, this.owner)) void this.refresh();
+      });
+      if (!(await this.refresh()) || !this.canPrepare()) {
         this.end();
         return false;
       }
       if (this.control) {
         monitorSize(track);
         const token = await linkedInput.authorize(this.owner, this.peer, true);
-        if (
-          current !== this ||
-          track.readyState !== "live" ||
-          Date.now() >= this.until ||
-          linkedViewBusy()
-        ) {
+        if (!this.canPrepare()) {
           void linkedInput.end(token);
           this.end();
           return false;
         }
         this.token = token;
+        if (!(await this.refresh()) || !this.canPrepare()) {
+          this.end();
+          return false;
+        }
       }
-      this.unsubscribe = subscribeSyncInvalidation((change) => {
-        if (isDeviceSyncInvalidation(change, this.owner)) void this.refresh();
-      });
+      this.ready = true;
       this.publish("ready");
       return true;
     } catch {
@@ -112,31 +112,45 @@ class Preparation {
       return false;
     }
   }
-  private async refresh() {
+  // Offers, the picker and device events share a single roster read.
+  // A change during a read requires one more snapshot before admission.
+  private refresh(): Promise<boolean> {
+    if (current !== this) return Promise.resolve(false);
     if (this.checking) {
       this.dirty = true;
-      return;
+      return this.checking;
     }
-    this.checking = true;
+    this.checking = this.readMembership();
+    return this.checking;
+  }
+  private async readMembership() {
     try {
       do {
         this.dirty = false;
-        if (!(await this.linked())) {
+        const linked = await isLinkedDevice(this.owner, this.peer);
+        if (current !== this) return false;
+        if (
+          !linked ||
+          Date.now() >= this.until ||
+          this.source?.readyState !== "live"
+        ) {
           this.end();
-          return;
+          return false;
         }
-      } while (this.dirty && current === this);
+      } while (this.dirty);
+      return true;
     } catch {
       this.end();
+      return false;
     } finally {
-      this.checking = false;
+      this.checking = undefined;
     }
   }
   offer({ from, payload }: CallSignalEvent) {
     if (
       from !== this.peer ||
       linkedViewBusy() ||
-      !this.unsubscribe ||
+      !this.ready ||
       !this.source ||
       !payload.startsWith(LINKED_PREFIX) ||
       payload.length > 65536
@@ -173,7 +187,7 @@ class Preparation {
       ({ phase, control }) => {
         if (this.session !== session || current !== this) return;
         if (phase === "approve")
-          void session.acceptPrepared(source, this.token);
+          void session.acceptPrepared(source, this.token, () => this.refresh());
         else if (phase === "connecting" || phase === "sharing")
           this.publish(phase, control);
         else if (phase === "ended" || phase === "failed") {
