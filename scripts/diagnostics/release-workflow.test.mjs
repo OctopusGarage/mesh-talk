@@ -365,6 +365,33 @@ test("the MSI template changes only cabinet compression for the locked Tauri CLI
   assert.equal(createHash("sha256").update(upstream).digest("hex"), "e371a01628a06730828f9bd24111feacb8bec53c250ccec4b46df756fe0a0198");
 });
 
+test("only the Intel Mac desktop release optimizes for size", (t) => {
+  const step = workflow.split(/^      - /m).find(value => value.startsWith("name: Build Tauri app\n"));
+  assert.ok(step?.includes("CARGO_PROFILE_RELEASE_OPT_LEVEL: ${{ matrix.target == 'x86_64-apple-darwin' && 's' || '3' }}"));
+  assert.equal(workflow.match(/CARGO_PROFILE_RELEASE_OPT_LEVEL:/g)?.length, 1);
+  assert.match(step, /profile\.release\.package\.mesh-talk\.codegen-units=1/);
+  assert.doesNotMatch(workflow, /-unexported_symbol/);
+  const build = readFileSync(new URL("../../src-tauri/build.rs", import.meta.url), "utf8");
+  assert.match(build, /CARGO_CFG_TARGET_ARCH.*Ok\("x86_64"\)\s*&&.*OPT_LEVEL.*Ok\("s"\)/);
+  assert.ok(build.includes('for prefix in ["__RI", "__RN"]'));
+  assert.ok(build.includes("cargo:rustc-link-arg-bin=mesh-talk=-Wl,-unexported_symbol,{prefix}*"));
+  if (process.platform !== "darwin") return;
+
+  const root = mkdtempSync(join(tmpdir(), "intel-exports-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const source = join(root, "probe.c");
+  writeFileSync(source, "void _RIgeneric(void) {} void _RNnested(void) {} void native_api(void) {} int main(void) { _RIgeneric(); _RNnested(); native_api(); }");
+  for (const optimized of [false, true]) {
+    const binary = join(root, optimized ? "optimized" : "baseline");
+    const args = optimized ? ["-Wl,-x", "-Wl,-unexported_symbol,__RI*", "-Wl,-unexported_symbol,__RN*"] : [];
+    execFileSync("clang", ["-arch", "x86_64", ...args, source, "-o", binary]);
+    const symbols = execFileSync("nm", [binary], { encoding: "utf8" });
+    assert.match(symbols, / T _native_api/);
+    assert.match(symbols, / T _main/);
+    for (const name of ["__RIgeneric", "__RNnested"]) assert.equal(symbols.includes(name), !optimized);
+  }
+});
+
 test("macOS and Linux discard ordinary symbols before native packaging", () => {
   const producer = workflow.split("  build-release:")[1].split("  verify-release:")[0];
   for (const target of ["AARCH64_APPLE_DARWIN", "X86_64_APPLE_DARWIN"]) {
