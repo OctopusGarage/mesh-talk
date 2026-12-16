@@ -29,7 +29,14 @@ Use the existing authenticated device signaling and configured call ICE
 servers. The `linked-view/1` prefix distinguishes this exchange from voice
 and video calls. It can travel on a direct channel or through the live, sealed
 post-office call relay. Both paths require a certified sibling with matching
-identity keys. The relay never stores requests for offline delivery.
+identity keys and a verified announcement for the same account. Direct
+sessions check the announcement exchanged during the Noise handshake before
+sending or accepting an offer. Relayed sessions check the local signed roster
+entry before dialing, again before submission and on receipt. Missing proof
+or a different account blocks the exchange even if both device keys match.
+The relay never stores requests for offline delivery. These checks use local
+evidence. They do not propagate desktop unlink events across computers.
+To withdraw prepared access, stop sharing on the host.
 The viewer reports the initial selected media pair (direct or TURN) when
 available and supports fit and scrollable actual size. Only the selected
 device can answer. Recheck the linked-device

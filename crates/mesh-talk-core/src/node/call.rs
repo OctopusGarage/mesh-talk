@@ -211,6 +211,15 @@ impl Node {
         let mut channel = channel
             .map_err(SessionError::Transport)
             .map_err(NodeError::Session)?;
+        if payload.starts_with(relayed::VIEW_PREFIX)
+            && !self.call_sender_allowed(
+                channel.peer_identity(),
+                channel.peer_announcement(),
+                payload,
+            )
+        {
+            return Err(NodeError::Authorization("Linked device required".into()));
+        }
         let frame = CallSignal {
             payload: payload.to_vec(),
         }

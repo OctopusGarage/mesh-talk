@@ -165,6 +165,11 @@ impl RelayScope {
         match self {
             Self::LinkedView => {
                 peer != &node.identity.public()
+                    && proof.is_some_and(|p| {
+                        !p.post_office
+                            && p.public() == *peer
+                            && p.account_id().as_deref() == Some(node.account_id().as_str())
+                    })
                     && node.certified_sibling(peer)
                     && node.personal_peer_allowed(peer, proof)
             }
@@ -433,10 +438,23 @@ impl Node {
                     .await?;
                 channel
                     .send_if(&request, |commit| {
+                        // The roster may have changed while dialing the office.
+                        let refreshed;
+                        let current = if matches!(scope, RelayScope::LinkedView) {
+                            refreshed = self
+                                .roster
+                                .lock()
+                                .expect("roster lock")
+                                .announcement(&target.public)
+                                .cloned();
+                            refreshed.as_ref()
+                        } else {
+                            proof.as_ref()
+                        };
                         if self.privacy.generation.load(Ordering::Acquire) != privacy
                             || self.bridge_generation.load(Ordering::Acquire) != directory
                             || self.call_office_endpoint(target, Some(&relay)) != Some(relay.addr)
-                            || !scope.admits(self, &target.public, proof.as_ref())
+                            || !scope.admits(self, &target.public, current)
                             || !self.known_account_allowed(&target.public)
                         {
                             return Err(crate::transport::TransportError::AdmissionDenied);
@@ -786,6 +804,105 @@ mod tests {
         assert!(node.call_delivery_office(&target, office).is_none());
     }
 
+    const VIEW_OFFER: &[u8] = br#"linked-view/1 {"type":"offer","id":"12345678-1234-4123-8123-123456789abc","sdp":"v=0\r\n"}"#;
+
+    fn certify_view_peer(node: &Node, peer: &DeviceIdentity) {
+        node.account_devices
+            .lock()
+            .unwrap()
+            .insert(crate::node::account_devices::AccountDevice {
+                public: peer.public(),
+                certificate: node.account.certify(&peer.public().ed25519_pub),
+            })
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn linked_view_checks_the_noise_account_before_sending_an_offer() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let temp = tempfile::tempdir().unwrap();
+        let account = Account::generate();
+        let peer = DeviceIdentity::generate();
+        let proof = Announce::new_with_account(&peer, &account, "peer", port);
+        let switched = Announce::new_with_account(&peer, &Account::generate(), "peer", port);
+        let (node, _, _) = crate::node::test_support::node_with_files(
+            temp.path(),
+            DeviceIdentity::generate(),
+            account,
+            &proof,
+        );
+        certify_view_peer(&node, &peer);
+        let payload = VIEW_OFFER;
+        let uid = peer.user_id();
+        for (presented, allowed) in [
+            (Some(&proof), true),
+            (None, false),
+            (Some(&switched), false),
+        ] {
+            let exchange = async {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut channel = crate::transport::SecureChannel::accept_with_presence(
+                    stream,
+                    &peer,
+                    presented,
+                    |_| true,
+                )
+                .await
+                .unwrap();
+                channel.recv().await
+            };
+            let (sent, received) =
+                tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                    tokio::join!(node.send_call_signal(&uid, payload), exchange)
+                })
+                .await
+                .unwrap();
+            if allowed {
+                sent.unwrap();
+                assert_eq!(
+                    super::super::CallSignal::decode(&received.unwrap())
+                        .unwrap()
+                        .payload,
+                    payload
+                );
+            } else {
+                assert!(sent.is_err());
+                assert!(received.is_err());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn linked_view_rejects_a_sealed_offer_from_a_different_account_with_the_same_keys() {
+        let temp = tempfile::tempdir().unwrap();
+        let peer = DeviceIdentity::generate();
+        let switched = Announce::new_with_account(&peer, &Account::generate(), "peer", 1);
+        let (node, _, _) = crate::node::test_support::node_with_files(
+            temp.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &switched,
+        );
+        certify_view_peer(&node, &peer);
+        assert!(node.certified_sibling(&peer.public()));
+        assert_eq!(
+            node.roster.lock().unwrap().announcement(&peer.public()),
+            Some(&switched)
+        );
+        node.set_relay_calls_enabled(true);
+        node.settle_relay_call_clock_for_test();
+        let mut inbox = node.take_call_signal_receiver().unwrap();
+        let payload = VIEW_OFFER;
+        let sealed = seal(&peer, &node.identity.public(), node.expiry_now(), payload).unwrap();
+        node.accept_relay_call(
+            &peer.public(),
+            &sealed,
+            node.bridge_generation.load(Ordering::Acquire),
+        );
+        assert!(inbox.try_recv().is_err());
+    }
+
     #[tokio::test]
     async fn linked_view_requires_an_admitted_full_key_and_deduplicates_office_delivery() {
         let temp = tempfile::tempdir().unwrap();
@@ -798,22 +915,19 @@ mod tests {
             account,
             &proof,
         );
-        let payload = br#"linked-view/1 {"type":"offer","id":"12345678-1234-4123-8123-123456789abc","sdp":"v=0\r\n"}"#;
+        let payload = VIEW_OFFER;
         assert!(RelayScope::parse(br#"linked-view/1 {"type":"offer"}"#).is_none());
         let scope = RelayScope::parse(payload).unwrap();
         assert!(!scope.admits(&node, &peer.public(), Some(&proof)));
-        node.account_devices
-            .lock()
-            .unwrap()
-            .insert(crate::node::account_devices::AccountDevice {
-                public: peer.public(),
-                certificate: node.account.certify(&peer.public().ed25519_pub),
-            })
-            .unwrap();
+        certify_view_peer(&node, &peer);
         let mut changed = peer.public();
         changed.x25519_pub[0] ^= 1;
         assert!(!scope.admits(&node, &changed, Some(&proof)));
         assert!(scope.admits(&node, &peer.public(), Some(&proof)));
+        assert!(!scope.admits(&node, &peer.public(), None));
+        let switched = Announce::new_with_account(&peer, &Account::generate(), "other account", 1);
+        assert!(switched.verify());
+        assert!(!scope.admits(&node, &peer.public(), Some(&switched)));
         node.set_relay_calls_enabled(true);
         let generation = node.bridge_generation.load(Ordering::Acquire);
         let mut inbox = node.take_call_signal_receiver().unwrap();
