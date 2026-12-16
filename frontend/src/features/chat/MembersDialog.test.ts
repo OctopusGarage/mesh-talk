@@ -142,7 +142,8 @@ vi.mock("@/store/presence", () => ({
   presenceStatus: () => "offline",
   presenceLabel: () => "Offline",
 }));
-vi.mock("@/store/avatars", () => ({
+vi.mock("@/store/avatars", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/store/avatars")>()),
   useAvatar: (id: string) => avatars[id],
 }));
 vi.mock("@/components/ui/dialog", () => {
