@@ -111,6 +111,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 2
       - id: rust_evidence
         continue-on-error: true
         timeout-minutes: 4
@@ -180,6 +181,18 @@ jobs:
       - name: Install frontend dependencies
         if: ${{ steps.scope.outputs.full == 'true' }}
         run: npm ci --prefix frontend --no-audit --no-fund --prefer-offline
+      - name: Validate current version consumers on main
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.created && !github.event.forced
+        env:
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          if git diff --quiet "$PUSH_BEFORE" "$GITHUB_SHA" -- Cargo.toml; then
+            exit 0
+          fi
+          node scripts/release/version.mjs check
+          cargo metadata --locked --no-deps --format-version 1 > /dev/null
+          node --test scripts/diagnostics/version-contract.test.mjs scripts/diagnostics/version-automation.test.mjs scripts/diagnostics/release-updater.test.mjs
+          npm test --prefix frontend -- src/features/help/HelpDialog.test.ts src/features/help/targets.test.ts src/features/chat/UpdatePanel.test.ts src/store/updates.test.ts src/store/updateRestart.test.ts
       - name: Build frontend
         if: ${{ steps.scope.outputs.full == 'true' }}
         working-directory: frontend

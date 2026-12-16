@@ -241,3 +241,12 @@ test("coverage transfer rejects changed archive bytes, paths, payloads and inval
     assert.throws(() => verifiedBrowserCoverage(proof(bytes), bytes));
   }
 });
+
+test("fresh main browser evidence requires all Linux tests and sealed coverage without PR reports", async () => {
+  const f = linuxFixture();
+  f.evidence.run.event = "push";
+  f.evidence.jobs = f.evidence.jobs.filter(j => /ui-lane-a|Full Linux|Frontend unit/.test(j.name));
+  assert.equal((await f.run()).coverage.id, 18);
+  f.evidence.jobs.find(j => j.name.includes("shard 2")).conclusion = "failure";
+  await assert.rejects(f.run(), /unsuccessful job/);
+});

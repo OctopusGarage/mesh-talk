@@ -38,6 +38,7 @@ jobs:
       desktop_source: ${{ steps.desktop.outputs.source }}
       linux_source: ${{ steps.stage.outcome == 'success' && steps.stage.outputs.artifact-id && steps.desktop.outputs.linux_source || '' }}
       browser_artifact: ${{ steps.stage.outputs.artifact-id }}
+      version_parent: ${{ steps.desktop.outputs.version_parent }}
       report_url: ${{ steps.desktop.outputs.report_url }}
       firefox_source: ${{ steps.desktop.outputs.firefox_source }}
       core_source: ${{ steps.desktop.outputs.core_source }}
@@ -188,7 +189,7 @@ jobs:
           test "$BASELINE" = "$expected"
           test "$UNIT_COVERAGE" = "$expected"
       - uses: actions/setup-node@v7.1.0
-        if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.linux_source == '' }}
+        if: ${{ steps.scope.outputs.full == 'true' && (needs.scope.outputs.linux_source == '' || needs.scope.outputs.version_parent == 'true') }}
         with:
           node-version: 22
           cache: npm
@@ -196,7 +197,28 @@ jobs:
       - name: Install dependencies
         timeout-minutes: 5
         run: npm ci --prefer-offline --no-audit --no-fund
-        if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.linux_source == '' }}
+        if: ${{ steps.scope.outputs.full == 'true' && (needs.scope.outputs.linux_source == '' || needs.scope.outputs.version_parent == 'true') }}
+      - name: Prepare Ubuntu archive source
+        if: runner.os == 'Linux' && steps.scope.outputs.full == 'true' && needs.scope.outputs.linux_source != '' && needs.scope.outputs.version_parent == 'true'
+        run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS "$(command -v node)" ../scripts/ci/ubuntu-apt-source.mjs
+      - name: Restore Chromium shell for version checks
+        if: steps.scope.outputs.full == 'true' && needs.scope.outputs.linux_source != '' && needs.scope.outputs.version_parent == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cache/ms-playwright
+            ~/Library/Caches/ms-playwright
+            ~\AppData\Local\ms-playwright
+          key: playwright-chromium-shell-${{ runner.os }}-${{ hashFiles('frontend/package-lock.json') }}
+      - name: Validate current version browser flows
+        if: steps.scope.outputs.full == 'true' && needs.scope.outputs.linux_source != '' && needs.scope.outputs.version_parent == 'true'
+        timeout-minutes: 5
+        env:
+          EVAL_SOURCE_SHA: ${{ github.sha }}
+        run: |
+          npx playwright install --with-deps --only-shell chromium
+          export MESH_UI_DEADLINE_MS=$(( $(date +%s) * 1000 + 180000 ))
+          node ../scripts/ci/ui-runner.mjs --workers=1 --retries=0 --reporter=list,../scripts/ci/ui-runner.mjs e2e/help.spec.ts e2e/site-discovery.spec.ts e2e/update-flow.spec.ts
       - name: Download every Linux coverage shard
         if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.linux_source == '' }}
         uses: actions/download-artifact@v8
@@ -223,7 +245,7 @@ jobs:
         run: node scripts/merge-e2e-coverage.mjs
       - name: Preserve candidate browser line coverage
         id: browser_lines
-        if: steps.scope.outputs.full == 'true' && github.event_name == 'pull_request' && github.base_ref == 'main' && github.run_attempt == 1
+        if: steps.scope.outputs.full == 'true' && ((github.event_name == 'pull_request' && github.base_ref == 'main') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.scope.outputs.linux_source == '')) && github.run_attempt == 1
         uses: actions/upload-artifact@v7
         with:
           name: browser-lcov-${{ github.sha }}-${{ github.run_id }}-1

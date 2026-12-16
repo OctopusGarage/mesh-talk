@@ -151,6 +151,21 @@ async function developmentPatch(root, run, decision, records) {
   }
 }
 
+// Main always retains full scope. Only individual evidence consumers may
+// substitute a successful parent execution for this exact generated delta.
+export async function developmentPush(before, after, root = process.cwd()) {
+  if (!sha(before) || !sha(after)) return false;
+  const deadline = Date.now() + 30000;
+  const run = args => git(root, args, deadline);
+  try {
+    if ((await run(["show", "-s", "--format=%H %P", "HEAD"])).trim() !== `${after} ${before}`) return false;
+    const raw = await run(["diff", "--raw", "--no-abbrev", "--no-renames", "--no-ext-diff", "-z", before, after, "--"]);
+    return await developmentPatch(root, run, { base: before, source: after }, parseRawDiff(raw));
+  } catch {
+    return false;
+  }
+}
+
 export async function resolveScope({
   root = process.cwd(),
   env = process.env,
