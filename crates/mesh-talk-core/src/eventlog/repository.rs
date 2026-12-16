@@ -521,6 +521,17 @@ impl EventRepository {
         })
     }
     pub(crate) fn get_on(&self, c: &Connection, id: &EventId) -> Result<Option<Event>, LogError> {
+        self.get_checked_on(c, id, |_| Ok(()))
+    }
+
+    // Keep the header cursor open through the body copy. Callers can enforce
+    // additional bounds on this exact row without a second metadata lookup.
+    fn get_checked_on(
+        &self,
+        c: &Connection,
+        id: &EventId,
+        check: impl FnOnce(&EventHeader) -> Result<(), LogError>,
+    ) -> Result<Option<Event>, LogError> {
         // End both SQL result lifetimes before deserializing. During the BLOB
         // copy SQLite and Rust each own encoded bytes; during decode only Rust
         // owns them. This keeps the documented three-copy estimate meaningful.
@@ -537,6 +548,7 @@ impl EventRepository {
             if size(row, 12)? != size(row, 11)? {
                 return Err(corrupt("stored event length disagrees with body"));
             }
+            check(&header)?;
             #[cfg(test)]
             self.body_fetches
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);

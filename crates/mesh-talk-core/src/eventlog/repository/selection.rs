@@ -503,11 +503,28 @@ impl EventRepository {
         upper: u64,
     ) -> Result<bool, LogError> {
         let upper = i64::try_from(upper).map_err(|_| LogError::RepositoryCounterExhausted)?;
-        self.database.read(|c| {
-            self.require_selection_on(c,selection)?;
-            self.validate_network_on(c,view)?;
-            c.query_row("SELECT EXISTS(SELECT 1 FROM participant_work.participant_sync_rows WHERE view=?1 AND id=?2 AND rank<?3 AND outgoing=1)",params![selection.id.as_slice(),id.as_bytes().as_slice(),upper],|r|r.get(0)).map_err(Into::into)
-        })
+        self.database
+            .read(|c| self.selected_upload_contains_on(c, selection, view, id, upper))
+    }
+
+    fn selected_upload_contains_on(
+        &self,
+        c: &Connection,
+        selection: &Selection,
+        view: &NetworkView,
+        id: EventId,
+        upper: i64,
+    ) -> Result<bool, LogError> {
+        self.require_selection_on(c, selection)?;
+        self.validate_network_on(c, view)?;
+        let mut stmt = c.prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM participant_work.participant_sync_rows
+             WHERE view=?1 AND id=?2 AND rank<?3 AND outgoing=1)",
+        )?;
+        Ok(stmt.query_row(
+            params![selection.id.as_slice(), id.as_bytes().as_slice(), upper],
+            |r| r.get(0),
+        )?)
     }
 
     pub(crate) fn selected_upload_event(
@@ -523,14 +540,25 @@ impl EventRepository {
         }
         let upper = i64::try_from(upper).map_err(|_| LogError::RepositoryCounterExhausted)?;
         self.database.read(|c| {
-            self.require_selection_on(c,selection)?;
-            self.validate_network_on(c,view)?;
-            let allowed:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM participant_work.participant_sync_rows WHERE view=?1 AND id=?2 AND rank<?3 AND outgoing=1)",params![selection.id.as_slice(),id.as_bytes().as_slice(),upper],|r|r.get(0))?;
-            if !allowed {return Ok(None);}
-            let header=self.network_header_on(c,&id)?;
-            if header.conversation!=view.binding.conversation {return Err(corrupt("selected upload conversation differs"));}
-            if header.encoded_bytes>max_bytes {return Err(LogError::PageBudgetTooSmall{required:header.encoded_bytes});}
-            self.get_on(c,&id)?.map(Some).ok_or_else(||corrupt("selected upload body disappeared"))
+            if !self.selected_upload_contains_on(c, selection, view, id, upper)? {
+                return Ok(None);
+            }
+            #[cfg(test)]
+            self.network_header_fetches
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            self.get_checked_on(c, &id, |header| {
+                if header.conversation != view.binding.conversation {
+                    return Err(corrupt("selected upload conversation differs"));
+                }
+                if header.encoded_bytes > max_bytes {
+                    return Err(LogError::PageBudgetTooSmall {
+                        required: header.encoded_bytes,
+                    });
+                }
+                Ok(())
+            })?
+            .map(Some)
+            .ok_or_else(|| corrupt("selected upload body disappeared"))
         })
     }
 
