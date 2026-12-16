@@ -12,6 +12,8 @@ import {
   ConnectionProblem,
 } from "./connection.js";
 import {
+  directoryExchange,
+  renewPhone,
   deliverPending,
   pendingWork,
   temporaryDeliveryFailure,
@@ -359,6 +361,7 @@ function show(next) {
   )
     history.pushState({ view: "chat" }, "");
   screen = next;
+  scheduleLease();
   setupPrompt();
   tools.enter(recipient && chatKey(recipient));
   updateNodes();
@@ -403,7 +406,7 @@ function show(next) {
       $("empty-avatar"),
       $("recent").querySelector(".avatar"),
     ])
-      avatar.dataset.tone = avatarTone(recipient);
+      drawAvatar(avatar, recipient);
   }
   $("peer-details").textContent = chatting
     ? recipient.name +
@@ -1042,6 +1045,94 @@ function orderContacts() {
     contactList.replaceChildren(...rows);
 }
 reloadContacts.onclick = loadContacts;
+// Never store live presence in contact snapshots. One deadline for the
+// visible list clears every expired observation without polling contacts.
+const onlineUntil = new Map();
+let expiry;
+function showOnline() {
+  clearTimeout(expiry);
+  const now = Date.now();
+  if (document.hidden || !navigator.onLine) onlineUntil.clear();
+  for (const [id, until] of onlineUntil)
+    if (until <= now) onlineUntil.delete(id);
+  if (screen !== "choose") return;
+  for (const row of [$("recent"), ...contactList.children]) {
+    const peer = row === $("recent") ? recipient : contactPeers.get(row);
+    const icon = row.querySelector(".avatar");
+    if (!icon) continue;
+    const online = onlineUntil.has(peer?.account);
+    icon.classList.toggle("online", online);
+    if (online) row.setAttribute("aria-description", t("Online", "在线"));
+    else row.removeAttribute("aria-description");
+  }
+  if (onlineUntil.size)
+    expiry = setTimeout(
+      showOnline,
+      Math.max(1, Math.min(...onlineUntil.values()) - now),
+    );
+}
+function observe(account, until) {
+  if (until > Date.now()) {
+    if (onlineUntil.size >= 65)
+      onlineUntil.delete(onlineUntil.keys().next().value);
+    onlineUntil.set(account, Math.max(until, onlineUntil.get(account) ?? 0));
+  }
+}
+window.addEventListener("offline", showOnline);
+document.addEventListener("visibilitychange", showOnline);
+function drawAvatar(element, peer) {
+  element.dataset.tone = avatarTone(peer);
+  if (!peer.avatar) return;
+  const image = document.createElement("img");
+  image.alt = "";
+  image.onerror = () => image.remove();
+  image.src = peer.avatar;
+  element.append(image);
+}
+function directoryNodes() {
+  return orderedOffices(backups, officeRoute).filter((o) => o.presence);
+}
+let leaseTimer,
+  leaseGeneration = 0;
+function scheduleLease() {
+  clearTimeout(leaseTimer);
+  const generation = ++leaseGeneration;
+  const peer = recipient;
+  const ready = () =>
+    generation === leaseGeneration &&
+    peer &&
+    peer === recipient &&
+    linked &&
+    !document.hidden &&
+    navigator.onLine &&
+    !$("privacy-gate").open &&
+    screen !== "link";
+  if (!ready()) return;
+  const tick = async () => {
+    if (!ready()) return;
+    const nodes = directoryNodes().filter(
+      (o) => !active() || o.key !== officeRoute?.key,
+    );
+    if (nodes.length) {
+      const until = await renewPhone(nodes, peer, () => {
+        if (!ready()) throw new DOMException("Inactive", "AbortError");
+      }).catch(() => {});
+      if (ready() && until) {
+        observe(peer.account, until);
+        showOnline();
+      }
+    }
+    if (ready() && directoryNodes().length) leaseTimer = setTimeout(tick, 7000);
+  };
+  if (directoryNodes().length) leaseTimer = setTimeout(tick, 250);
+}
+window.addEventListener("pagehide", () => {
+  leaseGeneration++;
+  clearTimeout(leaseTimer);
+});
+window.addEventListener("pageshow", scheduleLease);
+window.addEventListener("online", scheduleLease);
+document.addEventListener("visibilitychange", scheduleLease);
 async function loadContacts() {
   const view = ++contactView;
   contactList.replaceChildren();
@@ -1056,22 +1147,75 @@ async function loadContacts() {
   hint.textContent = t("Loading contacts…", "正在加载联系人…");
   try {
     let contacts,
+      fromOffice = false,
       cached = false;
+    const binding = linked;
+    const key = "directory/" + hex(binding.certificate.signature);
+    const guard = () => {
+      if (binding !== linked || view !== contactView || document.hidden)
+        throw new DOMException("Inactive", "AbortError");
+    };
+    let local = await localPreference(key);
+    const previous =
+      local?.contacts ?? (await localPreference("verified-contacts")) ?? [];
+    const nodes = directoryNodes();
     try {
-      contacts = await listContacts();
-      if (view !== contactView) return;
-      await localPreference("verified-contacts", contacts);
+      const online = new Set();
+      contacts = await listContacts(previous, online);
+      guard();
+      for (const id of online) observe(id, Date.now() + 10000);
+      if (
+        !local ||
+        JSON.stringify(local.contacts) !== JSON.stringify(contacts)
+      ) {
+        local = {
+          revision: Math.max(Date.now(), (local?.revision ?? 0) + 1),
+          contacts,
+        };
+        await localPreference(key, local);
+      }
+      void directoryExchange(nodes, recipient, local, guard).catch(() => {});
     } catch (error) {
       if (!(error instanceof ConnectionProblem) || error.status) throw error;
-      contacts = await localPreference("verified-contacts");
-      if (!contacts?.length) throw error;
+      const recovered = await directoryExchange(
+        nodes,
+        recipient,
+        local,
+        guard,
+      ).catch(() => undefined);
+      guard();
+      if (recovered) {
+        fromOffice = true;
+        await localPreference(key, recovered);
+        if (nodes.length > 1)
+          void directoryExchange(nodes, recipient, recovered, guard).catch(
+            () => {},
+          );
+      }
+      contacts = recovered?.contacts ?? previous;
+      if (!contacts.length && !recovered && !local) throw error;
       cached = true;
+    }
+    if (view !== contactView) return;
+    const current = contacts.find((p) => p.account === recipient?.account);
+    if (
+      current?.avatarRevision &&
+      BigInt(current.avatarRevision) >= BigInt(recipient.avatarRevision ?? -1)
+    ) {
+      Object.assign(recipient, {
+        avatar: current.avatar,
+        avatarRevision: current.avatarRevision,
+      });
+      const icon = $("recent").querySelector(".avatar");
+      icon.querySelector("img")?.remove();
+      drawAvatar(icon, recipient);
     }
     await loadRecents();
     previewTime($("recent"), recipient);
     const peers = contacts.filter((peer) => peer.device !== recipient?.device);
     if (view !== contactView) return;
     hint.dataset.cached = String(cached);
+    hint.dataset.office = String(fromOffice);
     hint.dataset.state = contacts.length ? "ready" : "empty";
     hint.classList.toggle("directory-label", !!peers.length && !cached);
     hint.textContent = peers.length
@@ -1083,7 +1227,9 @@ async function loadContacts() {
             "暂无可用联系人。请保持电脑和对方在线，然后点刷新。",
           );
 
-    if (cached)
+    if (fromOffice)
+      hint.textContent = t("Contacts from post office", "来自邮局的联系人");
+    else if (cached)
       hint.textContent = t(
         "Computer offline · saved contacts",
         "电脑离线 · 已保存的联系人",
@@ -1099,6 +1245,7 @@ async function loadContacts() {
       initial.setAttribute("aria-hidden", "true");
       initial.textContent =
         Array.from(peer.name.trim())[0]?.toUpperCase() || "?";
+      drawAvatar(initial, peer);
       const name = document.createElement("strong");
       name.dir = "auto";
       name.textContent =
@@ -1125,6 +1272,7 @@ async function loadContacts() {
         cached ? openChat(peer) : selectRecipient(peer.device, peer);
       contactList.append(row);
     }
+    showOnline();
     orderContacts();
   } catch (error) {
     if (view !== contactView) return;
@@ -1173,6 +1321,11 @@ async function selectRecipient(id, expected) {
       (expected.account !== peer.account || expected.name !== peer.name)
     )
       throw Error("Recipient identity mismatch");
+    if (expected?.avatarRevision)
+      Object.assign(peer, {
+        avatarRevision: expected.avatarRevision,
+        avatar: expected.avatar,
+      });
     await openChat(peer);
   } catch (error) {
     info.textContent = describe(error);
@@ -1769,6 +1922,7 @@ $("verify-all").onclick = async () => {
       if (!issues.length) return await route(backups[0], true);
       backupOffice = backups[0];
       await saveRoute();
+      scheduleLease();
       if (!current()) return;
       updateNodes();
       setupPrompt();
@@ -2072,6 +2226,11 @@ async function renderReplies(peer, remote, office, foreground = false, guard) {
     }
     if (remote && active() && epoch === routeEpoch && !sending)
       rows.listen?.(listener);
+    if (remote && active() && rows.presence)
+      observe(
+        peer.account,
+        rows.presence === true ? Date.now() + 10000 : rows.presence,
+      );
     if (remote) connection();
     if (remote && active() && typeof rows.presence === "number") {
       const remaining = rows.presence - Date.now();
@@ -2184,6 +2343,7 @@ async function restoreDesktop(target, via, epoch, now) {
   paint(rows);
   connection();
   await saveRoute();
+  scheduleLease();
 }
 async function check(now = false) {
   if (!active() || reading || sending) return;
@@ -2530,11 +2690,30 @@ async function selectOffice(office) {
   });
 }
 let selectedOffice;
-function saveRoute() {
-  return localPreference(
-    "route/" + recipient.account + "/" + recipient.device,
-    { office: officeRoute, backup: backupOffice, backups },
-  );
+async function saveRoute() {
+  const peer = recipient,
+    binding = linked,
+    nodes = directoryNodes();
+  await localPreference("route/" + recipient.account + "/" + recipient.device, {
+    office: officeRoute,
+    backup: backupOffice,
+    backups,
+  });
+  if (nodes.length && binding)
+    void localPreference("directory/" + hex(binding.certificate.signature))
+      .then((snapshot) => {
+        if (snapshot)
+          return directoryExchange(nodes, peer, snapshot, () => {
+            if (
+              document.hidden ||
+              peer !== recipient ||
+              binding !== linked ||
+              $("privacy-gate").open
+            )
+              throw new DOMException("Inactive", "AbortError");
+          });
+      })
+      .catch(() => {});
 }
 async function useBackup(next = backupOffice) {
   if (!next || next === officeRoute) return;
@@ -2545,6 +2724,7 @@ async function useBackup(next = backupOffice) {
   updateNodes();
   connection();
   await saveRoute();
+  scheduleLease();
   return next;
 }
 async function failover(error) {
@@ -2589,6 +2769,7 @@ async function route(office, backup = false) {
   dialog.close();
   try {
     await saveRoute();
+    scheduleLease();
     await restoreRetry(recipient);
   } catch (error) {
     status.textContent = describe(error);
@@ -2881,8 +3062,20 @@ async function restore() {
         const peer = notification
           ? await localPreference("push-target/" + notification)
           : await localPreference("last-recipient");
-        if (peer) await openChat(peer, true);
-        else await loadContacts();
+        if (peer) {
+          const directory = await localPreference(
+            "directory/" + hex(binding.certificate.signature),
+          ).catch(() => undefined);
+          const current = directory?.contacts.find(
+            (p) => p.account === peer.account,
+          );
+          if (current?.avatarRevision)
+            Object.assign(peer, {
+              avatar: current.avatar,
+              avatarRevision: current.avatarRevision,
+            });
+          await openChat(peer, true);
+        } else await loadContacts();
       }
     }
   } catch (error) {
@@ -2939,9 +3132,14 @@ function changeLanguage() {
     const hint = $("contact-hint");
     if (hint.dataset.state === "ready" && hint.textContent)
       hint.textContent =
-        hint.dataset.cached === "true"
-          ? t("Computer offline · saved contacts", "电脑离线 · 已保存的联系人")
-          : t("Start a chat", "发起聊天");
+        hint.dataset.office === "true"
+          ? t("Contacts from post office", "来自邮局的联系人")
+          : hint.dataset.cached === "true"
+            ? t(
+                "Computer offline · saved contacts",
+                "电脑离线 · 已保存的联系人",
+              )
+            : t("Start a chat", "发起聊天");
     if (hint.dataset.state === "empty")
       hint.textContent = t(
         "No contacts available. Keep your computer and a contact online, then refresh.",

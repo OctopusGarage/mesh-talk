@@ -61,6 +61,7 @@ const actions = [
   "revoke",
   "disable",
   "challenge",
+  "directory",
   "presence",
   "presence-bridge",
   "deposit",
@@ -205,7 +206,7 @@ export function accountClass(Base) {
       // Presence is ephemeral. Reopening an object requires a fresh signed lease.
       this.leases = new Map();
       this.sql.exec(
-        "CREATE TABLE IF NOT EXISTS paired_access(bridge TEXT,mailbox TEXT,PRIMARY KEY(bridge,mailbox));CREATE TABLE IF NOT EXISTS revoked(device TEXT PRIMARY KEY)",
+        "CREATE TABLE IF NOT EXISTS directory(device TEXT, mailbox TEXT, revision INTEGER, data TEXT, PRIMARY KEY(device,mailbox));CREATE TABLE IF NOT EXISTS paired_access(bridge TEXT,mailbox TEXT,PRIMARY KEY(bridge,mailbox));CREATE TABLE IF NOT EXISTS revoked(device TEXT PRIMARY KEY)",
       );
       this.sql.exec(
         "CREATE TABLE IF NOT EXISTS bridges(device TEXT, mailbox TEXT, PRIMARY KEY(device,mailbox))",
@@ -268,6 +269,7 @@ export function accountClass(Base) {
         this.ctx.storage.transactionSync(() => {
           this.leases.clear();
           clear(sql);
+          sql.exec("DELETE FROM directory");
           sql.exec("DELETE FROM paired_access");
           sql.exec("DELETE FROM revoked");
           sql.exec("DELETE FROM bridges");
@@ -286,6 +288,7 @@ export function accountClass(Base) {
       if (!validId(b.device)) return [400, {}];
       if (action === "revoke") {
         this.ctx.storage.transactionSync(() => {
+          sql.exec("DELETE FROM directory WHERE device=?", b.device);
           // A revoked certificate must never restore access, even after restart.
           // On exhausting the bounded deny list, suspend delegated admission.
           if (
@@ -405,11 +408,18 @@ export function accountClass(Base) {
           b.device,
           now + 30000,
         );
-        return [200, { nonce, readPage: 1, events: 1 }];
+        return [200, { nonce, directory: 1, readPage: 1, events: 1 }];
       }
       let payload, wire, packet;
-      if (action === "mobile" || action === "events") {
-        if (typeof b.packet !== "string" || b.packet.length > 16384)
+      if (
+        action === "directory" ||
+        action === "mobile" ||
+        action === "events"
+      ) {
+        if (
+          typeof b.packet !== "string" ||
+          b.packet.length > (action === "directory" ? 124 * 1024 : 16384)
+        )
           return [400, {}];
         payload = hex(await digest(text(b.packet)));
       } else if (action === "presence" || action === "presence-bridge") {
@@ -507,7 +517,11 @@ export function accountClass(Base) {
             .toArray().length
         )
           return [403, {}];
-        if (action === "mobile" || action === "events") {
+        if (
+          action === "directory" ||
+          action === "mobile" ||
+          action === "events"
+        ) {
           if (
             sql
               .exec(
@@ -518,6 +532,51 @@ export function accountClass(Base) {
               .toArray().length
           )
             return [403, {}];
+          if (action === "directory") {
+            let item;
+            try {
+              item = JSON.parse(b.packet);
+            } catch {
+              return [400, {}];
+            }
+            if (!Number.isSafeInteger(item?.revision) || item.revision < 0)
+              return [400, {}];
+            if (item.data !== undefined) {
+              if (
+                typeof item.data !== "string" ||
+                item.data.length > 120 * 1024 ||
+                !item.revision
+              )
+                return [400, {}];
+              if (
+                sql.exec("SELECT COUNT(*) AS n FROM directory").one().n >= 64 &&
+                !sql
+                  .exec(
+                    "SELECT 1 FROM directory WHERE device=? AND mailbox=?",
+                    b.device,
+                    b.mailbox,
+                  )
+                  .toArray().length
+              )
+                return [507, {}];
+              sql.exec(
+                "INSERT INTO directory VALUES(?,?,?,?) ON CONFLICT(device,mailbox) DO UPDATE SET revision=excluded.revision,data=excluded.data WHERE directory.revision<excluded.revision",
+                b.device,
+                b.mailbox,
+                item.revision,
+                item.data,
+              );
+            }
+            const row = sql
+              .exec(
+                "SELECT revision,CASE WHEN revision>? THEN data END AS data FROM directory WHERE device=? AND mailbox=?",
+                item.revision,
+                b.device,
+                b.mailbox,
+              )
+              .toArray()[0];
+            return [200, row ?? { revision: 0 }];
+          }
           return [202, {}];
         }
         if (packet) {

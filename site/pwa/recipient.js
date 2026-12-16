@@ -153,10 +153,10 @@ export async function gatewayChallenge(binding, timeout) {
   };
 }
 
-async function authorized(domain, payload) {
+async function authorized(domain, payload, timeout) {
   const binding = await savedBinding();
   if (!binding) throw new Error("Link this phone first");
-  const { nonce, gatewayKey } = await gatewayChallenge(binding);
+  const { nonce, gatewayKey } = await gatewayChallenge(binding, timeout);
   const device = await loadDevice();
   const signature = await crypto.subtle.sign(
     "Ed25519",
@@ -176,43 +176,117 @@ export async function findRecipient(target) {
   return verifyRecipient(record, target);
 }
 
-export async function listContacts() {
-  const records = await lookup();
+export async function listContacts(previous = [], online = new Set()) {
+  const known = new Map(previous.map((p) => [p.account, p]));
+  const avatars = Object.fromEntries(
+    previous
+      .filter((p) => p.avatarRevision)
+      .map((p) => [p.account, p.avatarRevision]),
+  );
+  const { records, nonce, gateway } = await lookup(
+    undefined,
+    Object.keys(avatars).length ? avatars : undefined,
+  ).catch((error) => {
+    // An older paired desktop can reject the optional revision map.
+    if (
+      error instanceof GatewayError &&
+      error.status === 422 &&
+      Object.keys(avatars).length
+    )
+      return lookup();
+    throw error;
+  });
   if (!Array.isArray(records) || records.length > 64)
     throw Error("Recipient identity mismatch");
   const peers = [];
   for (const record of records) {
     const peer = await verifyRecipient(record, record.user_id);
+    if (
+      record.profileProof !== undefined ||
+      record.online !== undefined ||
+      record.avatarRevision !== undefined
+    ) {
+      const projection = utf8(
+        JSON.stringify([
+          "mesh-talk-phone-profile-v1",
+          hex(nonce),
+          peer.device,
+          record.online,
+          record.avatarRevision,
+          record.avatar,
+        ]),
+      );
+      if (
+        typeof record.profileProof !== "string" ||
+        !/^[0-9a-f]{128}$/.test(record.profileProof) ||
+        !(await verify(gateway, unhex(record.profileProof, 64), projection))
+      )
+        throw Error("Recipient signature verification failed");
+      if (record.online === true) online.add(peer.account);
+    }
+    const saved = known.get(peer.account);
+    if (saved?.avatarRevision)
+      Object.assign(peer, {
+        avatar: saved.avatar,
+        avatarRevision: saved.avatarRevision,
+      });
+    if (
+      typeof record.avatarRevision === "string" &&
+      /^\d{1,20}$/.test(record.avatarRevision) &&
+      BigInt(record.avatarRevision) > BigInt(saved?.avatarRevision ?? -1) &&
+      (record.avatar === null ||
+        (typeof record.avatar === "string" &&
+          record.avatar.length <= 49152 &&
+          /^data:image\/(png|jpeg|webp|gif);base64,[a-zA-Z0-9+/]+=*$/.test(
+            record.avatar,
+          )))
+    ) {
+      peer.avatarRevision = record.avatarRevision;
+      peer.avatar = record.avatar;
+    }
     peers.push(peer);
   }
   return peers.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-async function lookup(target) {
+async function lookup(target, avatars) {
   const listing = target === undefined;
   const { binding, device, nonce, signature } = await authorized(
     listing
       ? "mesh-talk-browser-contacts-v1"
       : "mesh-talk-browser-recipient-v1",
     listing ? new Uint8Array() : unhex(target, 16),
+    listing ? 3000 : undefined,
   );
-  return post(binding.gateway, listing ? "/v1/contacts" : "/v1/recipient", {
-    device: {
-      ed25519_pub: [
-        ...new Uint8Array(
-          await crypto.subtle.exportKey("raw", device.signing.publicKey),
-        ),
-      ],
-      x25519_pub: [
-        ...new Uint8Array(
-          await crypto.subtle.exportKey("raw", device.exchange.publicKey),
-        ),
-      ],
+  const records = await post(
+    binding.gateway,
+    listing ? "/v1/contacts" : "/v1/recipient",
+    {
+      device: {
+        ed25519_pub: [
+          ...new Uint8Array(
+            await crypto.subtle.exportKey("raw", device.signing.publicKey),
+          ),
+        ],
+        x25519_pub: [
+          ...new Uint8Array(
+            await crypto.subtle.exportKey("raw", device.exchange.publicKey),
+          ),
+        ],
+      },
+      nonce,
+      avatars,
+      target,
+      signature,
     },
-    nonce,
-    target,
-    signature,
-  });
+  );
+  return listing
+    ? {
+        records,
+        nonce: Uint8Array.from(nonce),
+        gateway: bytes(binding.source.ed25519_pub, 32),
+      }
+    : records;
 }
 
 import { sealCommand, openCommand } from "./receipt.js";

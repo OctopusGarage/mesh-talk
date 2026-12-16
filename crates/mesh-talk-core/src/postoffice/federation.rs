@@ -218,6 +218,7 @@ impl FederationDirectory {
         announce: crate::discovery::Announce,
         expires: u64,
         target: &str,
+        account: Option<&str>,
     ) -> Option<FederatedPresence> {
         let now = unix_now();
         if expires <= now
@@ -239,7 +240,10 @@ impl FederationDirectory {
         directory
             .export_federated(Instant::now(), now)
             .into_iter()
-            .find(|p| p.announce.user_id == target)
+            .find(|p| {
+                p.announce.user_id == target
+                    || account.is_some_and(|id| p.announce.account_id().as_deref() == Some(id))
+            })
     }
 
     pub fn has_live_presence(&self) -> bool {

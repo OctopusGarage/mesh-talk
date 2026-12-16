@@ -205,6 +205,25 @@ test("custody survives process replacement, retries and account revocation", asy
         .status,
       200,
     );
+    const directory = async (body) =>
+      call(
+        "directory",
+        owner,
+        await signed("directory", owner, {
+          certificate,
+          packet: JSON.stringify(body),
+        }),
+      );
+    assert.equal(
+      (await directory({ revision: 2, data: "sealed" })).status,
+      200,
+    );
+    assert.equal((await directory({ revision: 1, data: "old" })).status, 200);
+    assert.deepEqual(await (await directory({ revision: 0 })).json(), {
+      revision: 2,
+      data: "sealed",
+    });
+    assert.equal((await (await directory({ revision: 2 })).json()).data, null);
     async function mobileProof(op, response) {
       return signed("mobile", owner, {
         certificate,

@@ -557,6 +557,12 @@ own format selection and verification.
 
 ## Keep phone presence and delivery tied to the correct identity
 
+Foreground presence belongs to the unlocked phone. Keep a short lease at
+approved office routes when the conversation is closed. An account match
+may satisfy presence, but never changes the pinned destination device.
+Do not persist online indicators or infer presence from cached contacts.
+See [phone directory replicas](post-office-federation.md#phone-directory-replicas).
+
 Use the public account nickname from authenticated desktop replies for phone
 presence. Never publish the private device label as a nickname. Cache the name
 under the paired account and computer. When an upgraded office session lacks
@@ -1310,7 +1316,7 @@ An office receives only opaque mail. The phone explicitly selects an office
 or approves it as a fallback per conversation. Fail over on lost connectivity
 only. Keep ambiguous submissions with their original delivery owner. Publish
 short-lived signed device presence through the approved directory while the
-conversation is active. Directory visibility, custody and delivery are
+phone is unlocked and visible. Directory visibility, custody and delivery are
 independent. See [office setup](post-office-federation.md#browser-access-and-public-post-office).
 
 An expired office introduction removes the route. It must not erase an

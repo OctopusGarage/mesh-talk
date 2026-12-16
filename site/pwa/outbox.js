@@ -172,9 +172,9 @@ async function officeName(binding, peer, guard) {
   return name;
 }
 
-// Only a selected office may publish a short-lived directory introduction.
+// The active route and approved fallback offices share short-lived introductions.
 // Its HTTPS port describes the ingress. No LAN address is published for a phone.
-let introduction;
+const introductions = new Map();
 function presenceFor(office, device, binding, peer, box) {
   const key = JSON.stringify([
     office.url,
@@ -182,6 +182,7 @@ function presenceFor(office, device, binding, peer, box) {
     hex(box.id),
     hex(binding.certificate.signature),
   ]);
+  const introduction = introductions.get(key);
   if (
     office.beforeRequest &&
     office.presence &&
@@ -192,8 +193,11 @@ function presenceFor(office, device, binding, peer, box) {
   const pending = announceAtOffice(office, device, binding, peer, box).catch(
     () => undefined,
   );
-  if (office.presence)
-    introduction = { key, pending, until: performance.now() + 5000 };
+  if (office.presence) {
+    if (introductions.size >= 8)
+      introductions.delete(introductions.keys().next().value);
+    introductions.set(key, { key, pending, until: performance.now() + 5000 });
+  }
   return pending;
 }
 async function announceAtOffice(office, device, binding, peer, box) {
@@ -229,7 +233,7 @@ async function announceAtOffice(office, device, binding, peer, box) {
     account,
     mailbox,
     "presence",
-    JSON.stringify({ lease, signature }),
+    JSON.stringify({ lease, signature, targetAccount: peer.account }),
   );
   const now = Date.now() / 1000;
   if (
@@ -239,10 +243,14 @@ async function announceAtOffice(office, device, binding, peer, box) {
   )
     return;
   if (!result.peer) return false;
-  const checked = await verifyRecipient(result.peer.announce, peer.device);
+  const checked = await verifyRecipient(
+    result.peer.announce,
+    result.peer.announce.user_id,
+  );
   if (
     checked.account !== peer.account ||
-    hex(checked.public.x25519_pub) !== hex(peer.public.x25519_pub) ||
+    (checked.device === peer.device &&
+      hex(checked.public.x25519_pub) !== hex(peer.public.x25519_pub)) ||
     !Number.isSafeInteger(result.peer.expires_at_secs) ||
     result.peer.expires_at_secs > now + 16
   )
@@ -1681,4 +1689,121 @@ export async function localPreference(name, value) {
   } finally {
     db.close();
   }
+}
+
+// Each office gets only the paired phone's authenticated ciphertext. The
+// local key stays inside the same privacy boundary as history and drafts.
+export async function directoryExchange(offices, peer, local, guard) {
+  if (!peer || !offices.length || !navigator.onLine) return;
+  const binding = await savedBinding();
+  const device = { ...(await loadDevice()), certificate: binding.certificate };
+  const box = await federatedMailbox(device, peer);
+  const account = hex(binding.certificate.account_ed25519_pub);
+  const scope =
+    "contacts-v1/" + account + "/" + hex(binding.certificate.signature);
+  const db = await openDatabase();
+  let key;
+  try {
+    key = await storageKey(db);
+  } finally {
+    db.close();
+  }
+  const version = local?.revision ?? 0;
+  let sealed;
+  async function seal() {
+    const contacts = local.contacts.map(({ avatar, ...peer }) => peer);
+    let remaining = 91000 - utf8(JSON.stringify(contacts)).length;
+    if (remaining < 0) throw Error("Directory too large");
+    for (const [i, p] of local.contacts.entries()) {
+      if (!p.avatar) continue;
+      if (p.avatar.length + 16 > remaining) {
+        delete contacts[i].avatarRevision;
+        continue;
+      }
+      contacts[i].avatar = p.avatar;
+      remaining -= p.avatar.length + 16;
+    }
+    const { iv, encrypted } = await protect(
+      key,
+      scope + "/" + version,
+      contacts,
+    );
+    const data = new Uint8Array(encrypted);
+    let binary = "";
+    for (let i = 0; i < data.length; i += 8192)
+      binary += String.fromCharCode(...data.subarray(i, i + 8192));
+    return hex(iv) + btoa(binary);
+  }
+  const rows = await Promise.allSettled(
+    offices.map(async (office) => {
+      const send = (body) =>
+        mailRequest(
+          {
+            ...office,
+            beforeRequest: guard,
+            signal: AbortSignal.timeout(4500),
+          },
+          device,
+          account,
+          hex(box.id),
+          "directory",
+          JSON.stringify(body),
+        );
+      const reply = await send({ revision: version });
+      if (!Number.isSafeInteger(reply.revision) || reply.revision < 0) return;
+      if (reply.revision < version) {
+        sealed ??= seal();
+        await send({ revision: version, data: await sealed });
+      } else if (
+        reply.revision > version &&
+        typeof reply.data === "string" &&
+        reply.data.length <= 120 * 1024
+      ) {
+        const contacts = await unprotect(key, scope + "/" + reply.revision, {
+          iv: unhex(reply.data.slice(0, 24), 12),
+          encrypted: Uint8Array.from(atob(reply.data.slice(24)), (c) =>
+            c.charCodeAt(0),
+          ),
+        });
+        if (Array.isArray(contacts) && contacts.length <= 64)
+          return { revision: reply.revision, contacts };
+      }
+    }),
+  );
+  return rows
+    .flatMap((r) => (r.value ? [r.value] : []))
+    .sort((a, b) => b.revision - a.revision)[0];
+}
+
+export async function renewPhone(offices, peer, guard) {
+  const binding = await savedBinding();
+  const device = { ...(await loadDevice()), certificate: binding.certificate };
+  const box = await federatedMailbox(device, peer);
+  const results = await Promise.allSettled(
+    offices.map((office) =>
+      navigator.locks.request(
+        "phone-lease/" + office.key,
+        { ifAvailable: true },
+        async (lock) => {
+          if (!lock) return;
+          guard();
+          return presenceFor(
+            {
+              ...office,
+              beforeRequest: guard,
+              signal: AbortSignal.timeout(5000),
+            },
+            device,
+            binding,
+            peer,
+            box,
+          );
+        },
+      ),
+    ),
+  );
+  return Math.max(
+    0,
+    ...results.map((r) => (typeof r.value === "number" ? r.value : 0)),
+  );
 }

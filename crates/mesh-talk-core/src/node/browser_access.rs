@@ -204,7 +204,8 @@ impl BrowserAccess {
         device: &PublicIdentity,
         nonce: [u8; 32],
         signature: [u8; 64],
-    ) -> Result<Vec<Announce>, super::NodeError> {
+        avatars: &std::collections::HashMap<String, String>,
+    ) -> Result<Vec<serde_json::Value>, super::NodeError> {
         self.authenticate(
             device,
             nonce,
@@ -216,6 +217,8 @@ impl BrowserAccess {
         let _transition = self.node.privacy.gate.read().await;
         self.require_certified(device)?;
         let own = self.node.account_id();
+        let now = Instant::now();
+        let mut online = std::collections::HashSet::new();
         let mut peers: Vec<_> = self
             .node
             .roster
@@ -223,7 +226,12 @@ impl BrowserAccess {
             .expect("roster")
             .peer_records()
             .filter(|p| !p.post_office && p.account_id.as_ref().is_some_and(|id| id != &own))
-            .map(|p| (p.last_seen, p.public.clone(), p.account_id.clone()))
+            .map(|p| {
+                if p.presence_deadline(now).is_some() {
+                    online.insert(p.account_id.clone());
+                }
+                (p.last_seen, p.public.clone(), p.account_id.clone())
+            })
             .collect();
         peers.sort_unstable_by_key(|p| std::cmp::Reverse(p.0));
         let cached = self.node.cached_routing_peers();
@@ -247,6 +255,7 @@ impl BrowserAccess {
             );
         }
         let mut accounts = std::collections::HashSet::new();
+        let mut remaining = 256 * 1024;
         Ok(peers
             .into_iter()
             .filter_map(|(_, public, account)| {
@@ -258,6 +267,35 @@ impl BrowserAccess {
                 .then_some(proof)
             })
             .take(64)
+            .map(|proof| {
+                let mut row = serde_json::json!(proof);
+                row["online"] = online.contains(&proof.account_id()).into();
+                if remaining >= 48 * 1024
+                    && let Some(account) = proof.account_id()
+                    && let Ok(Some((revision, avatar))) = self
+                        .node
+                        .account_profiles
+                        .phone_avatar(&account, avatars.get(&account).map(String::as_str))
+                    && avatar.as_ref().is_none_or(|v| v.len() <= 48 * 1024)
+                {
+                    remaining -= avatar.as_ref().map_or(0, Vec::len);
+                    row["avatarRevision"] = revision.into();
+                    row["avatar"] = avatar.and_then(|v| String::from_utf8(v).ok()).into();
+                }
+                // Bind the native profile projection and liveness to this
+                // authenticated lookup without changing the peer announcement.
+                let projection = serde_json::json!([
+                    "mesh-talk-phone-profile-v1",
+                    hex::encode(nonce),
+                    proof.user_id,
+                    row["online"],
+                    row["avatarRevision"],
+                    row["avatar"]
+                ]);
+                row["profileProof"] =
+                    hex::encode(self.node.identity.sign(projection.to_string().as_bytes())).into();
+                row
+            })
             .collect())
     }
 

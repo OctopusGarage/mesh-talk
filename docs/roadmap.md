@@ -193,9 +193,10 @@ the user's public-network consent. A manual preference is optional.
 
 ### Interchangeable phone access nodes
 
-**Target, not yet implemented across all nodes.** Today the phone gets its
-verified contact list from the paired computer, keeps a local fallback and
-renews office presence for the open chat only. A public office can accept
+**Partial.** The paired computer supplies verified contacts and avatar revisions.
+The phone can replicate encrypted snapshots through approved offices and
+renew foreground leases outside chat. See [limits and scope](post-office-federation.md#phone-directory-replicas).
+Independent same-account readers and incremental contact subscriptions remain open. A public office can accept
 mail independently, but native directory lookups currently use a bridge.
 
 Offer the same phone operations through the paired computer, LAN offices

@@ -57,6 +57,8 @@ async fn challenge(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ContactLookup {
+    #[serde(default)]
+    avatars: std::collections::HashMap<String, String>,
     device: PublicIdentity,
     nonce: [u8; 32],
     signature: String,
@@ -65,11 +67,11 @@ struct ContactLookup {
 async fn contacts(
     State(access): State<Arc<BrowserAccess>>,
     Json(lookup): Json<ContactLookup>,
-) -> Result<Json<Vec<crate::discovery::Announce>>, StatusCode> {
+) -> Result<Json<Vec<serde_json::Value>>, StatusCode> {
     let mut signature = [0; 64];
     hex::decode_to_slice(lookup.signature, &mut signature).map_err(|_| StatusCode::BAD_REQUEST)?;
     access
-        .contacts(&lookup.device, lookup.nonce, signature)
+        .contacts(&lookup.device, lookup.nonce, signature, &lookup.avatars)
         .await
         .map(Json)
         .map_err(|_| StatusCode::FORBIDDEN)

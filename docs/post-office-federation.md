@@ -615,9 +615,31 @@ in batches of up to 32. The private cursor retains their IDs for this route
 Readmission at a later ordinal cannot make them eligible for export.
 A durable checkpoint enables both directions for
 subsequent mail, including after restarts. This is a one-time activation.
-Switching away on the phone stops presence renewal but leaves the bridge
-active. Stop the bridge and revoke its grants to end forwarding.
+Hiding the phone app stops renewals and leaves the bridge active. Stop the bridge and revoke its grants to end forwarding.
 Without this option the operator requests the entire retained backlog.
+
+### Phone directory replicas
+
+An unlocked phone may renew a signed 15-second lease while viewing contacts,
+settings or the inbox. Use the foreground chat read on its current route
+and one additional renewal cycle for approved backups every seven seconds
+after completion. Stop on hide. Keep the device proof separate from the
+optional account lookup hint and verify the returned device certificate.
+A relay may return a sibling of the contact for presence only.
+
+Offices advertising `directory: 1` accept a signed `directory` action using
+the existing challenge and SHA-256 packet digest. Require a phone grant.
+An authenticated phone supplies a revision and optionally an opaque body.
+Return data only for a newer revision. A complete replacement covers removals.
+Store one value per account, device and mailbox, up to 64 scopes and 120 KiB
+each. The native adapter uses a volatile cache. The public service keeps
+SQLite copies until replacement, device revocation or account shutdown.
+The paired phone owns the encryption key. Bind ciphertext to the account,
+certificate and revision. Restoring a copy requires the original phone store.
+The paired computer supplies verified contact identities and its local
+projection of signed account avatars. Skip known revisions, cap the avatar
+response at 256 KiB and omit images outside the encrypted replica budget.
+No office learns the contact list. No background contact polling is required.
 
 Phone reads negotiate a bounded page through the existing challenge.
 Only when the office advertises `readPage: 1` may the phone set `batch: true`

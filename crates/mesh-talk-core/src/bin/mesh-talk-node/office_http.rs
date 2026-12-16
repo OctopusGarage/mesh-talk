@@ -50,6 +50,7 @@ struct Office {
     watch_capacity: tokio::sync::Semaphore,
     phone_capacity: tokio::sync::Semaphore,
     watchers: HashMap<Scope, tokio::sync::Semaphore>,
+    snapshots: Mutex<HashMap<Scope, (u64, String)>>,
     challenges: Mutex<HashMap<String, (Scope, Instant)>>,
 }
 type Error = StatusCode;
@@ -153,6 +154,7 @@ pub(super) fn router(
             paired,
             revoked,
             directory,
+            snapshots: Mutex::default(),
             challenges: Mutex::default(),
         })))
 }
@@ -205,13 +207,13 @@ async fn handler(
         OsRng.fill_bytes(&mut random);
         let nonce = hex::encode(random);
         nonces.insert(nonce.clone(), (scope, now + Duration::from_secs(30)));
-        return Ok(Json(json!({"nonce":nonce,"watch":1})));
+        return Ok(Json(json!({"nonce":nonce,"watch":1,"directory":1})));
     }
     let wire = match action.as_str() {
         "deposit" => {
             Some(hex::decode(field(&body, "event")?).map_err(|_| StatusCode::BAD_REQUEST)?)
         }
-        "read" | "watch" | "presence" | "apply" => None,
+        "read" | "watch" | "directory" | "presence" | "apply" => None,
         _ => return Err(StatusCode::NOT_FOUND),
     };
     let after = if matches!(action.as_str(), "read" | "watch") {
@@ -222,7 +224,7 @@ async fn handler(
     } else {
         0
     };
-    let payload = if action == "presence" {
+    let payload = if action == "presence" || action == "directory" {
         hex::encode(Sha256::digest(field(&body, "packet")?.as_bytes()))
     } else {
         wire.as_ref()
@@ -266,6 +268,31 @@ async fn handler(
         })
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    }
+    if action == "directory" {
+        if office.grants.contains(&scope) && !office.devices.contains(&scope) {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        let packet: Value =
+            serde_json::from_str(field(&body, "packet")?).map_err(|_| StatusCode::BAD_REQUEST)?;
+        let revision = packet["revision"].as_u64().ok_or(StatusCode::BAD_REQUEST)?;
+        let mut snapshots = office.snapshots.lock().expect("phone snapshot");
+        if let Some(data) = packet["data"].as_str() {
+            if data.len() > 120 * 1024 || revision == 0 {
+                return Err(StatusCode::BAD_REQUEST);
+            }
+            if snapshots.len() >= 64 && !snapshots.contains_key(&scope) {
+                return Err(StatusCode::INSUFFICIENT_STORAGE);
+            }
+            if snapshots.get(&scope).is_none_or(|v| v.0 < revision) {
+                snapshots.insert(scope.clone(), (revision, data.to_owned()));
+            }
+        }
+        return Ok(Json(match snapshots.get(&scope) {
+            Some((version, data)) if *version > revision => json!({"revision":version,"data":data}),
+            Some((version, _)) => json!({"revision":version}),
+            None => json!({"revision":0}),
+        }));
     }
     if action == "presence" {
         return office.presence(&scope, field(&body, "packet")?);
@@ -388,7 +415,14 @@ impl Office {
         {
             return Err(StatusCode::FORBIDDEN);
         }
-        let peer = directory.register_phone(a, lease.expires, &lease.target);
+        let peer = directory.register_phone(
+            a,
+            lease.expires,
+            &lease.target,
+            value["targetAccount"]
+                .as_str()
+                .filter(|id| decode::<16>(id).is_ok()),
+        );
         Ok(Json(json!({"peer":peer,"expires":lease.expires})))
     }
 

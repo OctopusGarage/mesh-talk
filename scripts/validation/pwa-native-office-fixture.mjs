@@ -560,9 +560,59 @@ export async function verifyNativeOffice({
       .locator("#history-sync")
       .filter({ hasText: /History sync pending|Couldn’t verify PC history/ })
       .waitFor();
+    const renewed = page.waitForResponse(
+      (r) =>
+        r.url() === local + "/v1/presence" &&
+        r.request().method() === "POST" &&
+        r.status() === 200,
+      { timeout: 18000 },
+    );
     await online.waitFor({ state: "detached", timeout: 19000 });
+    await renewed;
+    const replicas = await page.evaluate(
+      async (offices) => {
+        const { localPreference, directoryExchange } =
+          await import("./outbox.js");
+        const peer = await localPreference("last-recipient");
+        const snapshot = {
+          revision: Date.now(),
+          contacts: [
+            {
+              ...peer,
+              name: "Private fixture",
+              avatar: "data:image/png;base64,AA==",
+              avatarRevision: "42",
+            },
+          ],
+        };
+        await directoryExchange(offices, peer, snapshot);
+        const reads = [];
+        for (const office of offices) {
+          const restored = await directoryExchange([office], peer);
+          reads.push([
+            restored?.contacts[0]?.name,
+            restored?.contacts[0]?.avatarRevision,
+            restored?.contacts[0]?.avatar,
+          ]);
+        }
+        const removed = { revision: snapshot.revision + 1, contacts: [] };
+        await directoryExchange(offices, peer, removed);
+        await directoryExchange(offices, peer, snapshot);
+        for (const office of offices)
+          reads.push(
+            (await directoryExchange([office], peer))?.contacts.length,
+          );
+        return reads;
+      },
+      [
+        { url: local, key: identity.publicKey },
+        { url: office, key },
+      ],
+    );
+    const expected = ["Private fixture", "42", "data:image/png;base64,AA=="];
+    assert.deepEqual(replicas, [expected, expected, 0, 0]);
     console.log(
-      "Passed visible native presence and expiry while renewal is paused.",
+      "Passed account lease renewal in settings, chat indicator expiry and encrypted contact, avatar and removal replication through both offices.",
     );
     console.log(
       "Passed direct browser / native post-office two-way delivery with the desktop gateway unavailable.",

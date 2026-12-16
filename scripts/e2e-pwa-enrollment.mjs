@@ -1133,6 +1133,18 @@ try {
     .waitFor();
   assert.equal(await page.locator("#contacts button").count(), 0);
   await capture("forged-contact");
+  alteredReplies.set("/v1/contacts", (records) => {
+    records[0].avatarRevision = "999";
+    records[0].avatar = "data:image/png;base64,AA==";
+    return records;
+  });
+  await page.locator("#reload-contacts").click();
+  await page.locator("#reload-contacts:enabled").waitFor();
+  assert.equal(await page.locator("#contacts button").count(), 0);
+  assert.match(
+    await page.locator("#recipient-status").textContent(),
+    /signature verification failed/,
+  );
   alteredReplies.delete("/v1/contacts");
   await page.locator("#reload-contacts").click();
   const recipientUrl = gateway + "/v1/recipient";

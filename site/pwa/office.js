@@ -69,6 +69,7 @@ export async function mailProof(
   if (action === "apply") context.apply = true;
   const {
     nonce,
+    directory,
     readPage: supported,
     events,
     watch,
@@ -77,10 +78,13 @@ export async function mailProof(
     office.capability?.(
       events === 1 ? "events" : watch === 1 ? "watch" : undefined,
     );
+  if (action === "directory" && directory !== 1)
+    throw Error("Directory unavailable");
   const batch = action === "read" && readPage && supported === 1;
   unhex(nonce, 32);
   const deposit = action === "deposit";
   const presence =
+    action === "directory" ||
     action === "events" ||
     action === "mobile" ||
     action === "presence" ||

@@ -1953,3 +1953,29 @@ header #forwarding span {
     display: none;
   }
 }
+
+.avatar:has(> img) {
+  position: relative;
+}
+.avatar > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+}
+.avatar.online {
+  position: relative;
+}
+.avatar.online::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--paper);
+  border-radius: 50%;
+  background: #079668;
+}
