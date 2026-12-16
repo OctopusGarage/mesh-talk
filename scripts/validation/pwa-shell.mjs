@@ -257,6 +257,10 @@ export async function verifyShell(browser, options, origin, useWebKit) {
       }
       await page.locator("#close").click();
       await page.waitForFunction(() => !history.state?.view);
+      assert.equal(
+        await page.evaluate(() => document.activeElement.id),
+        "settings",
+      );
       const metrics = await page.evaluate(() => window.measurements);
       console.log(
         "Lab launch and controls",

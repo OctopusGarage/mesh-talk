@@ -321,7 +321,7 @@ $("text-switch").onclick = () => largeText.click();
 for (const button of $("preferences").querySelectorAll("[data-detail]")) {
   button.onclick = () => {
     const target = $(button.dataset.detail);
-    openDetails();
+    openDetails(button);
     if (target instanceof HTMLDetailsElement) target.open = true;
     target.scrollIntoView({ block: "nearest" });
   };
@@ -700,11 +700,14 @@ async function checkSentCopy() {
             );
   }
 }
-function openDetails() {
+function openDetails(opener) {
   if (dialog.open || sending) return;
   clearTimeout(timer);
   showRoute();
   panel.refresh();
+  // WebKit taps may leave focus on the body. Let the native dialog
+  // remember the actual trigger without scrolling or retaining it ourselves.
+  opener?.focus({ preventScroll: true });
   dialog.showModal();
   dialog.dispatchEvent(new Event("check-offline"));
   void checkSentCopy();
@@ -713,7 +716,8 @@ function openDetails() {
   if (history.state?.view !== "details")
     history.pushState({ view: "details" }, "");
 }
-$("settings").onclick = $("forwarding").onclick = openDetails;
+$("settings").onclick = $("forwarding").onclick = (event) =>
+  openDetails(event.currentTarget);
 $("close").onclick = () => dialog.close();
 dialog.onclose = () => {
   detailsSession++;
@@ -883,6 +887,7 @@ largeText.onchange = () => {
 $("scan").onclick = async () => {
   message.textContent = "";
   try {
+    $("scan").focus({ preventScroll: true });
     const scanning = scanCode($("camera"), t);
     if ($("camera").open) rememberSheet($("camera"));
     const text = await scanning;

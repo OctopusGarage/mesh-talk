@@ -190,6 +190,7 @@ export function chatTools($, t, field, rememberSheet, onSearchClosed) {
     if (!bubble || !key) return;
     selected = bubble.textContent;
     $("selection").value = selected;
+    bubble.focus({ preventScroll: true });
     actions.showModal();
     rememberSheet(actions);
   };

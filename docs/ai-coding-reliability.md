@@ -1635,6 +1635,10 @@ separate from hint activation. In the [dialog tests](../frontend/src/components/
 exercise deferred close with the real trigger and assert both restored focus
 and a closed tooltip. In the [shell audit](../frontend/e2e/ui-audit-shell.spec.ts),
 verify that subsequent hover and keyboard navigation still disclose the hint.
+For native phone dialogs, a tap can leave focus on the document body.
+Focus the actual trigger without scrolling before opening the dialog. Test
+touch and keyboard separately, including browser Back, in the
+[phone enrollment scenario](../scripts/e2e-pwa-enrollment.mjs).
 
 <a id="desktop-choice-rows"></a>
 **Desktop choice rows.** Popovers can autofocus a checked radio even when a

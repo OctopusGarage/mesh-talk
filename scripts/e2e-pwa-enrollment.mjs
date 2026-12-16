@@ -638,11 +638,12 @@ try {
       value: { getUserMedia: () => new Promise(() => {}) },
     });
   });
-  await page.locator("#scan").click();
+  await page.locator("#scan").tap();
   await page.locator("#camera").waitFor();
   await capture("camera");
   await page.goBack();
   await page.locator("#camera").waitFor({ state: "hidden" });
+  assert.equal(await page.evaluate(() => document.activeElement.id), "scan");
   await page.evaluate(() =>
     Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
       configurable: true,
@@ -1185,7 +1186,7 @@ try {
       "unknown",
     ],
   );
-  await page.locator("#forwarding").click();
+  await page.locator("#forwarding").tap();
   const desktop = page.locator("#nodes li.current");
   await desktop.getByText("Same-account PC · Loopback").waitFor();
   await desktop.getByRole("button").click();
@@ -1196,6 +1197,10 @@ try {
   await capture("devices");
   await page.goBack();
   await page.locator("#details").waitFor({ state: "hidden" });
+  assert.equal(
+    await page.evaluate(() => document.activeElement.id),
+    "forwarding",
+  );
   await page.locator("#compose:visible").waitFor();
   await capture("empty");
   await page.locator("#greet").click();
@@ -1762,10 +1767,13 @@ try {
   const incomingBubble = page
     .locator("#reply-list button")
     .filter({ hasText: "Got it, see you soon!" });
-  await incomingBubble.click();
+  await incomingBubble.tap();
   await capture("actions");
   await page.goBack();
   await page.locator("#message-actions").waitFor({ state: "hidden" });
+  assert.ok(
+    await incomingBubble.evaluate((el) => el === document.activeElement),
+  );
   assert.ok(await page.locator("#chat").isVisible());
   await incomingBubble.click();
   await page.evaluate(() =>

@@ -305,7 +305,20 @@ export async function verifyOffice(page, origin, tls, listen, native) {
       await suggestion.innerText(),
       "Use backup · " + new URL(office).host,
     );
-    await suggestion.click();
+    // Distinguish a missing or unexpected mailbox response from a UI failure.
+    const [denial] = await Promise.all([
+      page.waitForResponse(
+        (response) =>
+          response.url() === office + "/v1/challenge" &&
+          response.request().method() === "POST",
+      ),
+      suggestion.click(),
+    ]);
+    assert.equal(
+      denial.status(),
+      403,
+      "Unapproved mailbox must deny the challenge",
+    );
     await page
       .locator("#office-status")
       .filter({ hasText: /mailbox access.*403/ })
