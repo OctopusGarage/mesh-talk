@@ -1913,6 +1913,7 @@
     "viewNamed": "View {{name}}'s profile"
   },
   "linkedView": {
+    "routeHint": "A connection may use a post office or TURN relay. Access requires separate approval.",
     "request": "This PC is requesting keyboard and mouse control for up to 10 minutes.",
     "onlyView": "Share view only",
     "readOnly": "View only · Keyboard and mouse off",
@@ -1940,7 +1941,7 @@
     "sharing": "Sharing · View only",
     "viewing": "Viewing · No sound",
     "ended": "Session ended",
-    "failed": "Could not connect. Prepare to share on the other PC first, then try again."
+    "failed": "Could not connect. Check connectivity and the sharing permission on the host, then retry."
   },
   "personal": {
     "ownSafetyNumber": "View my safety number",

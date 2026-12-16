@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { calls } from "@/lib/api/calls";
 import { useSettings } from "@/store/settings";
 import { dispatchLinkedView } from "@/store/linkedView";
 import { act, createElement } from "react";
@@ -378,4 +379,73 @@ it("hides only offline siblings at 72 hours, without implying unlinking", async 
     usePresence.setState({ deviceHistory: { ...history, owner: "different" } });
   });
   expect(panel.querySelector('[data-device-id="b"]')).not.toBeNull();
+});
+
+it("allows a routed sibling without fresh presence and revalidates membership on explicit retry", async () => {
+  const original = useSettings.getState();
+  const roster = [
+    status("relay"),
+    status("direct"),
+    status("none"),
+    status("wrong"),
+  ];
+  vi.mocked(chat.getDeviceSyncStatus).mockResolvedValue(roster);
+  vi.stubGlobal("RTCPeerConnection", class {});
+  const ice = vi
+    .spyOn(calls, "iceServers")
+    .mockRejectedValue(new Error("offline"));
+  const signal = vi.spyOn(calls, "signal").mockResolvedValue();
+  useSettings.setState({ owner: "owner", callsEnabled: true });
+  useChat.setState({
+    peers: roster.map(({ device_id }) => ({
+      user_id: device_id,
+      name: "Home PC",
+      addr: "",
+      post_office: false,
+      account_id: device_id === "wrong" ? "other-account" : "our-account",
+      directly_reachable: device_id === "direct",
+      relay_call_available: device_id === "relay" || device_id === "wrong",
+    })),
+  });
+  usePresence.setState({
+    deviceHistory: {
+      owner: "owner",
+      account: "our-account",
+      entries: new Map([["relay", Math.floor(Date.now() / 1000) - 120]]),
+    },
+  });
+  try {
+    await render();
+    const panel = await open();
+    const row = (id: string) =>
+      panel.querySelector('[data-device-id="' + id + '"]')!;
+    const view = (id: string) =>
+      [...row(id).querySelectorAll("button")].find(
+        (b) => b.textContent === "View screen",
+      );
+    expect(row("relay").textContent).toContain("Offline");
+    expect(row("relay").textContent).toContain("2m ago");
+    expect(view("direct")).toBeDefined();
+    expect(view("none")).toBeUndefined();
+    expect(view("wrong")).toBeUndefined();
+    expect(ice).not.toHaveBeenCalled();
+    await act(async () => view("relay")!.click());
+    expect(document.body.textContent).toContain("Home PC");
+    expect(ice).toHaveBeenCalledTimes(1);
+    const retry = [...document.querySelectorAll("button")].find(
+      (b) => b.textContent === "Retry",
+    )!;
+    const before = vi.mocked(chat.getDeviceSyncStatus).mock.calls.length;
+    vi.mocked(chat.getDeviceSyncStatus).mockResolvedValue([]);
+    await act(async () => retry.click());
+    expect(
+      vi.mocked(chat.getDeviceSyncStatus).mock.calls.length,
+    ).toBeGreaterThan(before);
+    expect(ice).toHaveBeenCalledTimes(1);
+    expect(
+      signal.mock.calls.some(([, payload]) => payload.includes('"offer"')),
+    ).toBe(false);
+  } finally {
+    await act(async () => useSettings.setState(original));
+  }
 });

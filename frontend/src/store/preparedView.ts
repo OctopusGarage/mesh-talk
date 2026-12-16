@@ -191,10 +191,12 @@ class Preparation {
     this.session = session;
   }
   pauseInput() {
+    if (!this.token) return;
     this.control = false;
-    if (this.token) void linkedInput.end(this.token);
+    void linkedInput.end(this.token);
     this.token = undefined;
-    this.session?.pauseInput();
+    if (this.session) this.session.pauseInput();
+    else this.publish("ready");
   }
   end() {
     if (current !== this) return;

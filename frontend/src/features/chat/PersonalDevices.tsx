@@ -20,6 +20,7 @@ import { useChat } from "@/store/chat";
 import { DEVICE_OFFLINE_SECONDS } from "@/lib/contactLastSeen";
 import {
   ensureDeviceHistory,
+  presenceLabel,
   usePresence,
   usePresenceFor,
 } from "@/store/presence";
@@ -108,7 +109,8 @@ function AccountDevices({
       .map((device) => device.user_id),
   );
   // Reevaluate on the existing inventory refresh, including after wake.
-  const cutoff = Math.floor(Date.now() / 1000) - DEVICE_OFFLINE_SECONDS;
+  const now = Math.floor(Date.now() / 1000);
+  const cutoff = now - DEVICE_OFFLINE_SECONDS;
   const linked = (statuses ?? []).filter((s) => s.device_id !== deviceId);
   const siblings = linked
     .filter(
@@ -122,10 +124,15 @@ function AccountDevices({
     );
   const onlineCount =
     1 + siblings.filter((s) => online.has(s.device_id)).length;
+  const siblingPeer = (id: string) =>
+    peers.find(
+      (p) => p.user_id === id && p.account_id === accountId && !p.post_office,
+    );
   if (selection)
     return (
       <LinkedViewDialog
         {...selection}
+        name={hostnames[selection.peer] || siblingPeer(selection.peer)?.name}
         owner={owner}
         allowed={
           enabled &&
@@ -166,6 +173,14 @@ function AccountDevices({
         <p className="mt-1 text-xs text-muted-foreground">
           {t("personal.devicesDescription")}
         </p>
+        {enabled &&
+          !failed &&
+          siblings.length > 0 &&
+          typeof RTCPeerConnection !== "undefined" && (
+            <p className="mt-1 text-xs text-muted-foreground">
+              {t("linkedView.routeHint")}
+            </p>
+          )}
         <ul
           className="mt-3 max-h-64 space-y-3 overflow-y-auto"
           aria-label={t("personal.devices")}
@@ -190,12 +205,15 @@ function AccountDevices({
             <OwnSafetyNumber deviceId={deviceId} />
           </li>
           {siblings.map((device) => {
-            const peer = peers.find(
-              (p) =>
-                p.user_id === device.device_id &&
-                p.account_id === accountId &&
-                !p.post_office,
-            );
+            const peer = siblingPeer(device.device_id);
+            const observed = seen?.get(device.device_id);
+            // Public presence can expire independently of a retained route.
+            // Older hosts omitted route flags, so keep their online gate.
+            const canAttempt =
+              peer?.directly_reachable === true ||
+              peer?.relay_call_available === true ||
+              (peer?.directly_reachable === undefined &&
+                online.has(device.device_id));
             return (
               <li key={device.device_id} data-device-id={device.device_id}>
                 <div className="flex items-start justify-between gap-3 text-sm">
@@ -204,11 +222,15 @@ function AccountDevices({
                       peer?.name ||
                       t("personal.linkedDevice")}
                   </span>
-                  <span className="shrink-0 text-xs text-muted-foreground">
-                    {t(
-                      online.has(device.device_id)
-                        ? "presence.online"
-                        : "presence.offline",
+                  <span className="max-w-[55%] text-right text-xs text-muted-foreground">
+                    {presenceLabel(
+                      {
+                        online: online.has(device.device_id),
+                        last_seen_secs: observed
+                          ? Math.max(0, now - observed)
+                          : null,
+                      },
+                      t,
                     )}
                   </span>
                 </div>
@@ -217,7 +239,7 @@ function AccountDevices({
                 </div>
                 {enabled &&
                   !failed &&
-                  online.has(device.device_id) &&
+                  canAttempt &&
                   typeof RTCPeerConnection !== "undefined" && (
                     <div className="mt-2 flex flex-wrap items-center gap-2">
                       <div className="flex w-full items-center gap-2 text-xs">

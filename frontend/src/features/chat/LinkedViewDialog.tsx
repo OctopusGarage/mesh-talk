@@ -15,6 +15,7 @@ import { LinkedView, type ViewState } from "@/store/linkedView";
 export function LinkedViewDialog({
   owner,
   peer,
+  name,
   host,
   requestInput = false,
   allowed,
@@ -22,6 +23,7 @@ export function LinkedViewDialog({
 }: {
   owner: string;
   peer: string;
+  name?: string;
   host: boolean;
   requestInput?: boolean;
   allowed: boolean;
@@ -31,6 +33,7 @@ export function LinkedViewDialog({
   const session = useRef<LinkedView | null>(null);
   const revoked = useRef(false);
   const video = useRef<HTMLVideoElement>(null);
+  const [attempt, setAttempt] = useState(0);
   const [actualSize, setActualSize] = useState(false);
   const [{ phase, stream, route, control, requested }, setState] =
     useState<ViewState>({
@@ -51,12 +54,14 @@ export function LinkedViewDialog({
       requestInput,
     );
     session.current = view;
+    setActualSize(false);
+    setState({ phase: host ? "waiting" : "connecting" });
     if (!view.start()) setState({ phase: "failed" });
     return () => {
       session.current = null;
       view.close();
     };
-  }, [owner, peer, host, allowed, requestInput]);
+  }, [owner, peer, host, allowed, requestInput, attempt]);
   useLayoutEffect(() => {
     const el = video.current;
     if (!el || !stream) return;
@@ -98,6 +103,7 @@ export function LinkedViewDialog({
           <RemoteViewStage />
         </DialogTitle>
         <DialogDescription className="break-all font-mono">
+          {name && <span className="block font-sans">{name}</span>}
           {peer}
         </DialogDescription>
         <p role="status">
@@ -167,6 +173,11 @@ export function LinkedViewDialog({
                   : "common.close",
             )}
           </Button>
+          {phase === "failed" && allowed && !revoked.current && (
+            <Button onClick={() => setAttempt((previous) => previous + 1)}>
+              {t("common.retry")}
+            </Button>
+          )}
           {phase === "verify" && (
             <Button onClick={() => void session.current?.verify()}>
               {t("linkedView.control")}

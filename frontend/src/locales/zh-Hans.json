@@ -1913,6 +1913,7 @@
     "viewNamed": "查看{{name}}的资料"
   },
   "linkedView": {
+    "routeHint": "连接可能经由邮局或 TURN 中继。远程访问需单独授权。",
     "request": "此电脑请求使用键盘和鼠标，最长 10 分钟。",
     "onlyView": "仅允许查看",
     "readOnly": "仅供查看 · 键鼠未启用",
@@ -1940,7 +1941,7 @@
     "sharing": "正在共享 · 仅供查看",
     "viewing": "正在查看 · 无声音",
     "ended": "会话已结束",
-    "failed": "无法连接。请先在另一台电脑选择“准备共享”，然后重试。"
+    "failed": "连接失败。请检查网络和被控端的共享授权后重试。"
   },
   "personal": {
     "ownSafetyNumber": "查看我的安全码",

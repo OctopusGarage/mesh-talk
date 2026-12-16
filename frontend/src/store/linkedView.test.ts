@@ -1,5 +1,6 @@
 import {
   prepareView,
+  pausePreparedInput,
   prepareIncomingView,
   revokePreparedView,
   usePreparedView,
@@ -382,3 +383,72 @@ it("stops immediately during Mac observer installation and disposes a late regis
   expect(stop).toHaveBeenCalledOnce();
   expect(vi.getTimerCount()).toBe(0);
 });
+
+it.each(["ready", "connecting"])(
+  "retires a prepared input grant while %s and keeps video available",
+  async (phase) => {
+    mockConnection();
+    const { source } = prepareCapture();
+    source.getSettings = () => ({
+      displaySurface: "monitor",
+      width: 1920,
+      height: 1080,
+    });
+    vi.spyOn(linkedInput, "authorize").mockResolvedValue("grant");
+    const end = vi.spyOn(linkedInput, "end").mockResolvedValue();
+    const deliver = vi.spyOn(linkedInput, "deliver").mockResolvedValue();
+    const pc = new RTCPeerConnection();
+    vi.stubGlobal("RTCPeerConnection", function () {
+      return pc;
+    });
+    expect(await prepareView("owner", "viewer", true)).toBe(true);
+    const event = {
+      from: "viewer",
+      payload:
+        "linked-view/1 " +
+        JSON.stringify({
+          id,
+          type: "offer",
+          sdp: "m=application 9 UDP/DTLS/SCTP webrtc-datachannel",
+        }),
+    };
+    const offer = () => {
+      prepareIncomingView(event);
+      dispatchLinkedView(event);
+    };
+    if (phase === "connecting") offer();
+    const status = () => usePreparedView.getState().status;
+    expect(status()).toMatchObject({ control: true, phase });
+    const until = status()!.until;
+    pausePreparedInput();
+    pausePreparedInput();
+    expect(status()).toMatchObject({
+      control: false,
+      activeInput: false,
+      phase,
+      until,
+    });
+    expect(end).toHaveBeenCalledExactlyOnceWith("grant");
+    if (phase === "ready") offer();
+    await vi.advanceTimersByTimeAsync(1);
+    const channel = {
+      label: "mesh-linked-input/1/" + id,
+      ordered: true,
+      readyState: "connecting",
+      close: vi.fn(),
+    };
+    pc.ondatachannel!({ channel } as unknown as RTCDataChannelEvent);
+    expect(channel.close).toHaveBeenCalledOnce();
+    expect(deliver).not.toHaveBeenCalled();
+    expect(stop).not.toHaveBeenCalled();
+    expect(calls.signal).toHaveBeenCalledWith(
+      "viewer",
+      expect.stringContaining('"answer"'),
+    );
+    frame("stop");
+    expect(status()).toMatchObject({ control: false, phase: "ready", until });
+    revokePreparedView();
+    expect(stop).toHaveBeenCalledOnce();
+    expect(end).toHaveBeenCalledTimes(1);
+  },
+);

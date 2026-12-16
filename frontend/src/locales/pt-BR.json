@@ -1913,6 +1913,7 @@
     "viewNamed": "Ver perfil de {{name}}"
   },
   "linkedView": {
+    "routeHint": "A conexão pode usar uma agência postal ou um servidor TURN. O acesso remoto exige autorização separada.",
     "request": "Este PC solicita usar o teclado e o mouse por até 10 minutos.",
     "onlyView": "Permitir apenas visualização",
     "readOnly": "Somente visualização · Teclado e mouse desativados",
@@ -1940,7 +1941,7 @@
     "sharing": "Compartilhando · Somente visualização",
     "viewing": "Visualizando · Sem áudio",
     "ended": "Sessão encerrada",
-    "failed": "Não foi possível conectar. Prepare o outro PC para compartilhar e tente novamente."
+    "failed": "Falha na conexão. Confira a rede e a permissão de compartilhamento no computador remoto e tente novamente."
   },
   "personal": {
     "ownSafetyNumber": "Ver meu número de segurança",

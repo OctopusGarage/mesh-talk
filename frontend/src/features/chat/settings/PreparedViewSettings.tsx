@@ -46,7 +46,7 @@ function AccessStatus() {
           {status.peer}
         </div>
       </div>
-      {status.activeInput && (
+      {status.control && status.phase !== "choosing" && (
         <Button size="sm" variant="outline" onClick={pausePreparedInput}>
           {t("linkedView.pauseInput")}
         </Button>

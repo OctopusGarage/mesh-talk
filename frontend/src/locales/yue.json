@@ -1913,6 +1913,7 @@
     "viewNamed": "睇{{name}}嘅資料"
   },
   "linkedView": {
+    "routeHint": "連線可能經郵局或 TURN 中繼。遙距存取要另外授權。",
     "request": "呢部電腦要求用鍵盤同滑鼠，最多 10 分鐘。",
     "onlyView": "只准睇畫面",
     "readOnly": "只可以睇 · 未開鍵盤同滑鼠",
@@ -1940,7 +1941,7 @@
     "sharing": "分享緊 · 只可以睇",
     "viewing": "睇緊 · 冇聲",
     "ended": "連線已結束",
-    "failed": "連唔到線。請先喺另一部電腦揀「準備分享」，再試一次。"
+    "failed": "連線失敗。請檢查網絡同被控電腦嘅分享授權，再試一次。"
   },
   "personal": {
     "ownSafetyNumber": "睇我嘅安全碼",

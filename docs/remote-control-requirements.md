@@ -9,13 +9,21 @@ phone pairing, window sharing or post-office access.
 
 For a read-only session, choose **View screen**. Enable voice
 and video calls on both linked desktops and open Message Yourself → Devices
-on each. Both must see the other PC online. On the sharing PC choose
+on each. A certified device may retain a direct or live post-office route
+after public presence expires. The device list keeps its offline label
+and last observation while allowing a manual attempt over that route.
+The online count, roster visibility window and host permissions stay
+unchanged. Older desktops without route flags use online presence to
+show the actions. On the sharing PC choose
 **Prepare to share** next to the viewer. Within one minute, choose **View
 screen** next to the host on the viewing PC. Check the device ID on the
 host and select **Choose screen or window**. Use the system picker to
 approve a single display or window. No microphone, camera or input channel
 is requested. Close either dialog to stop. Leaving the conversation also
-unmounts the session. A failed attempt requires starting again on both PCs.
+unmounts the session. After a failed attempt, **Retry** starts a new
+negotiation with the same device ID and repeats membership checks. Requests for input require fresh
+controller authentication. An attended host must be waiting again. A
+prepared host can keep its original permission and deadline.
 
 Use the existing authenticated device signaling and configured call ICE
 servers. The `linked-view/1` prefix distinguishes this exchange from voice
@@ -88,7 +96,9 @@ awake. Only enable input for a PC trusted to interact with the entire desktop.
   paste, cut, undo and save shortcuts on the host. Clipboard contents stay
   on the host. Esc closes the viewer locally. Composition via an IME,
   arbitrary modifier chords and reserved system keys are outside this build.
-- **Switch to view only** retires the input grant and leaves viewing active.
+- **Switch to view only** retires the input grant between visits, during
+  negotiation or during control. It preserves the original viewing deadline.
+  Late data channels and subsequent visits cannot restore input.
   **Stop access** releases the capture and input. Control requires a new
   explicit authorization after downgrade. A closed app never restores grants.
   Other desktop platforms currently expose viewing only.

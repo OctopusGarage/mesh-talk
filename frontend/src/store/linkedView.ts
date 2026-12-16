@@ -191,6 +191,8 @@ export class LinkedView {
     );
   }
   pauseInput() {
+    // A negotiated data channel can arrive after the host downgraded.
+    this.requested = false;
     this.control?.close();
     this.enabled = false;
     if (this.localToken) void linkedInput.end(this.localToken);
@@ -324,7 +326,7 @@ export class LinkedView {
     pc.onconnectionstatechange = () => {
       if (!this.current()) return;
       if (["disconnected", "closed", "failed"].includes(pc.connectionState))
-        this.close("ended");
+        this.close(pc.connectionState === "failed" ? "failed" : "ended");
       else if (
         this.host &&
         this.phase === "connecting" &&

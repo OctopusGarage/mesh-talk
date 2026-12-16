@@ -335,23 +335,27 @@ for (const path of [...(loopback ? ["direct"] : []), "reachable", "blocked"]) {
           expect(
             await pages[1].evaluate(() => window.__callMediaHarness.inputLog()),
           ).toEqual([]);
-          await pages[0].evaluate(() =>
-            window.__callMediaHarness.disconnectViewer(),
-          );
-          await expect
-            .poll(
-              () => pages[1].evaluate(() => window.__callMediaHarness.phase()),
-              { timeout: 30000 },
-            )
-            .toBe("ready");
-          expect(
-            await pages[0].evaluate(
-              (peer) => window.__callMediaHarness.linked(peer, false, true),
-              sites[1].id,
-            ),
-          ).toBe(true);
-          await expect.poll(phase, { timeout: 30000 }).toBe("viewing");
-          await expect.poll(livePicture).toBe(true);
+          const reconnectForControl = async () => {
+            await pages[0].evaluate(() =>
+              window.__callMediaHarness.disconnectViewer(),
+            );
+            await expect
+              .poll(
+                () =>
+                  pages[1].evaluate(() => window.__callMediaHarness.phase()),
+                { timeout: 30000 },
+              )
+              .toBe("ready");
+            expect(
+              await pages[0].evaluate(
+                (peer) => window.__callMediaHarness.linked(peer, false, true),
+                sites[1].id,
+              ),
+            ).toBe(true);
+            await expect.poll(phase, { timeout: 30000 }).toBe("viewing");
+            await expect.poll(livePicture).toBe(true);
+          };
+          await reconnectForControl();
           // Stats for connection 0 belong to the closed read-only visit.
           const reconnected = () =>
             pages[0].evaluate(() => window.__callMediaHarness.stats(1));
@@ -384,6 +388,21 @@ for (const path of [...(loopback ? ["direct"] : []), "reachable", "blocked"]) {
           await expect(video).toHaveAttribute("data-active", "false");
           await keyboard.press("b");
           expect(await inputs()).not.toContain("b");
+          expect(await phase()).toBe("viewing");
+
+          // A fresh control request must not restore the retired grant.
+          const afterDowngrade = await inputs();
+          await reconnectForControl();
+          await expect(video).toHaveAttribute("data-active", "false");
+          await video.click();
+          await keyboard.press("x");
+          const thirdVisit = () =>
+            pages[0].evaluate(() => window.__callMediaHarness.stats(2));
+          await expect.poll(thirdVisit).toMatchObject({ dtls: true, ...route });
+          await expect
+            .poll(async () => Number((await thirdVisit()).videoFrames))
+            .toBeGreaterThan(1);
+          expect(await inputs()).toEqual(afterDowngrade);
           expect(await phase()).toBe("viewing");
         }
         await pages[1].evaluate(() => window.__callMediaHarness.revoke());
