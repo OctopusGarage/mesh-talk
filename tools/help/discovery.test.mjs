@@ -333,7 +333,8 @@ One paragraph without headings.
   await writeFile(
     second,
     doc("2026-02-10", "Design", "kind: Proposal\n") +
-      "\n```js\n<x>\n\na()\n```\n",
+      "\n```js\n<x>\n\na()\n```\n" +
+      "\n```paths\nA & B\nLive | Alice > Bob\nLater | Alice > <office> > Bob\n```\n",
   );
   const { urls, index } = await publish();
   assert.ok(urls.some((url) => url.pathname === "/p/blog/design/"));
@@ -348,11 +349,19 @@ One paragraph without headings.
     await read("idea/index.html"),
     /proposal for discussion.*&lt;x&gt;\n\na\(\)/s,
   );
+  const illustrated = await read("idea/index.html");
+  assert.match(illustrated, /<figcaption>A &amp; B<\/figcaption>/);
+  assert.match(illustrated, /<li>&lt;office&gt;<\/li>/);
+  assert.match(await read("idea/index.md"), /Alice > <office> > Bob/);
   const [proposal] = await readPosts(source);
   const review = await reviewCase(proposal, root);
   assert.deepEqual(review.context_files, []);
   assert.match(review.scenario, /Proposal/);
   for (const [input, error] of [
+    [
+      doc("2025-01-01", "Design") + "\n```paths\nBad\nLive | A > > B\n```",
+      /Invalid blog diagram path/,
+    ],
     [doc("2025-02-29", "Design"), /publication date/],
     [doc("2025-02-28", "Prior"), /Conflicting/],
     [doc("2025-02-28", "Archive"), /Conflicting/],

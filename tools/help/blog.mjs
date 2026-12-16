@@ -28,6 +28,28 @@ const figure = `<svg class="handoff" viewBox="0 0 480 300" role="img" aria-label
 <g fill="#dcf4eb" text-anchor="middle" font-size="18"><text x="74" y="246">Alice</text><text x="240" y="164">Bob</text><text x="406" y="246">Carol</text></g>
 <text x="74" y="266" fill="#aec6be" text-anchor="middle" font-size="13">offline</text></svg>`;
 
+// Keep the text version readable in the Markdown archive and on narrow screens.
+function renderPaths(block) {
+  const [title, ...rows] = block.split("\n").slice(1, -1);
+  if (!title?.trim() || !rows.length)
+    throw Error("Missing blog diagram title or paths");
+  const lanes = rows.map((row) => {
+    const [label, route, extra] = row.split("|");
+    const nodes =
+      route?.split(/(?<=\s)>(?=\s|$)/).map((node) => node.trim()) ?? [];
+    if (
+      !label.trim() ||
+      extra !== undefined ||
+      nodes.length < 2 ||
+      nodes.length > 3 ||
+      nodes.includes("")
+    )
+      throw Error("Invalid blog diagram path: " + row);
+    return `<div class="path-lane"><strong>${escape(label.trim())}</strong><ol>${nodes.map((node) => `<li>${escape(node)}</li>`).join("")}</ol></div>`;
+  });
+  return `<figure class="paths"><figcaption>${escape(title)}</figcaption>${lanes.join("")}</figure>`;
+}
+
 // Blog-only blocks. Keep the manual's restricted Markdown and URL rules intact.
 function renderStory(body) {
   const sections = [];
@@ -63,6 +85,7 @@ function renderStory(body) {
       headings.push({ title, id });
       return `<h2 id="${id}"><a href="#${id}">${escape(title)}</a></h2>`;
     }
+    if (block.startsWith("```paths\n")) return renderPaths(block);
     if (block.startsWith("```"))
       return `<pre><code>${escape(block.split("\n").slice(1, -1).join("\n"))}</code></pre>`;
     if (block.startsWith("|")) {
@@ -197,10 +220,10 @@ ${post ? '<link rel="alternate" type="text/markdown" href="index.md">' : ""}
       `<h1>${all ? "Blog" : category}</h1><nav aria-label="Categories">${nav}</nav>${list}`,
     );
   }
-  for (const p of posts) {
+  for (const [i, p] of posts.entries()) {
+    const following = [...posts.slice(i + 1), ...posts.slice(0, i)];
     const next =
-      posts.find((other) => other !== p && other.category === p.category) ??
-      posts.find((other) => other !== p);
+      following.find((other) => other.category === p.category) ?? following[0];
     await page(
       p.slug + "/",
       p.title,

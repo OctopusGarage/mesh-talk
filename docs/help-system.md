@@ -174,6 +174,16 @@ Keep the opening paragraph plain for feeds. Separate paragraphs with blank
 lines. H2 sections generate jump links. Simple pipe tables, fenced code,
 lists and HTTPS links are supported. Raw HTML is escaped.
 
+For an inline diagram, use a `paths` fence with a title and one labeled
+route per line. Each route connects two or three nodes in reading order.
+The diagram travels with the article and remains readable without scripts.
+
+```paths
+How the message travels
+Live | Sender > Recipient
+Later | Sender > Post office > Recipient
+```
+
 For implementation claims, use permanent links and optionally add `revision`
 with a full commit SHA and `evidence` with comma-separated paths in that
 commit. Only the [independent review](evals/README.md#english-blog-review)
