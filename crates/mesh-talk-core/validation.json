@@ -4302,6 +4302,7 @@
         {
           "package": "mesh-talk-core",
           "filters": [
+            "voice_offer_requires_matching_bounded_media",
             "encrypted_media_windows_keep_first_image_admission_and_consent",
             "encrypted_media_storage_boundaries",
             "camera_media_",
@@ -4325,7 +4326,7 @@
         "guide": "docs/module-boundaries.md#inline-media-presentation",
         "invariants": [
           {
-            "name": "Bounded encrypted chat video respects contact and exact decisions and validates the first decrypted container header. File selection keeps file consent.",
+            "name": "Recorder media up to 2 MiB requires a matching audio container and uses automatic receipt. Bounded encrypted chat video respects contact and exact decisions and validates the first decrypted container header. File selection keeps file consent.",
             "reference": "docs/attachment-transfer.md#chat-images-and-video"
           },
           {

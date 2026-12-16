@@ -191,6 +191,7 @@ export function Composer({
   directRecipient,
   onCamera,
   onVoice,
+  voiceOpen,
   onAttachDirectory,
   onPasteFiles,
   onScreenshot,
@@ -227,6 +228,7 @@ export function Composer({
   ) => void;
   onDraftChange?: (text: string) => void;
   onCamera?: () => void;
+  voiceOpen?: boolean;
   onVoice?: () => void;
   onAttach?: (mode?: AttachmentTransferMode) => void;
   allowPlainTransfer?: boolean;
@@ -556,6 +558,17 @@ export function Composer({
     if (admission) void admission.finally(release);
   };
 
+  const wasRecording = useRef(false);
+  useEffect(() => {
+    if (
+      wasRecording.current &&
+      !voiceOpen &&
+      document.activeElement === document.body
+    )
+      ref.current?.focus();
+    wasRecording.current = !!voiceOpen;
+  }, [voiceOpen]);
+
   const onKeyDown = (e: React.KeyboardEvent | KeyboardEvent) => {
     // Enter confirms an IME candidate in many writing systems. Let the input method
     // finish composition before interpreting Enter as a send shortcut. WebKit
@@ -578,7 +591,11 @@ export function Composer({
     // Native capture/window transitions can leave focus on the page background.
     // Keep Enter available for staged screenshots without taking keyboard control
     // from other inputs, buttons or modal dialogs.
-    if (!pendingFiles.some((file) => screenshotFiles.current.has(file))) return;
+    if (
+      voiceOpen ||
+      !pendingFiles.some((file) => screenshotFiles.current.has(file))
+    )
+      return;
     const keyboard = (event: KeyboardEvent) => {
       if (
         event.defaultPrevented ||
@@ -708,6 +725,7 @@ export function Composer({
   )?.[1];
   return (
     <div
+      hidden={voiceOpen}
       data-testid="composer"
       className="composer-dock border-t bg-[hsl(var(--composer-surface))] px-4 pb-3 pt-3"
     >
@@ -1393,11 +1411,18 @@ export function Composer({
               size="icon"
               {...VoiceCaptureDialog.intent}
               data-testid="composer-voice"
-              disabled={!!protection}
-              className="h-9 w-9 shrink-0 text-muted-foreground"
+              aria-disabled={!!protection}
+              className="h-9 w-9 shrink-0 text-muted-foreground aria-disabled:opacity-50"
               aria-label={t("voiceCapture.title")}
-              title={t("voiceCapture.title")}
-              onClick={onVoice}
+              aria-description={
+                protection ? t("protectedMessage.unsupported") : undefined
+              }
+              title={t(
+                protection
+                  ? "protectedMessage.unsupported"
+                  : "voiceCapture.title",
+              )}
+              onClick={protection ? undefined : onVoice}
             >
               <Mic />
             </Button>

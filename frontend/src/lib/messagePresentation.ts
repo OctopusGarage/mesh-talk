@@ -6,6 +6,7 @@ import {
 } from "./stickerMedia";
 import { stickerById } from "./stickerPacks";
 import { attachmentLabel } from "./directoryAttachment";
+import { voiceMessage, legacyVoice } from "./voiceMessage";
 import { chatMediaKind } from "./mediaTypes";
 
 /** A presentation input shared by live messages, history and saved excerpts. */
@@ -57,6 +58,8 @@ export function messageSummary(
   if (message.call) return t(message.call.video ? "call.video" : "call.voice");
   const sticker = messageSticker(message, packs, now);
   if (sticker) return stickerSummary(sticker, t("message.sticker"));
+  if (message.file && (voiceMessage(message.file) || legacyVoice(message.file)))
+    return t("voiceCapture.summary");
   if (!message.text && message.file) {
     const kind = chatMediaKind(message.file);
     if (kind)

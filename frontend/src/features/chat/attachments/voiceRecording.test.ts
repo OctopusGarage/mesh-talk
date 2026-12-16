@@ -58,14 +58,24 @@ it.each(["explicit stop", "duration limit"])(
         }
       },
     );
-    const recording = recordVoiceClip(new AbortController().signal, (stop) => {
-      if (trigger === "explicit stop") stop();
-    });
-    await vi.advanceTimersByTimeAsync(30_000);
+    const onStopping = vi.fn();
+    const recording = recordVoiceClip(
+      new AbortController().signal,
+      (stop) => {
+        if (trigger === "explicit stop") stop();
+      },
+      onStopping,
+    );
+    await vi.advanceTimersByTimeAsync(59_999);
+    if (trigger === "duration limit") expect(stopTrack).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
     const clip = await recording;
     expect(vi.getTimerCount()).toBe(0);
     expect(stopTrack).toHaveBeenCalledOnce();
-    expect(clip?.name).toBe("voice-note.m4a");
+    expect(clip?.name).toBe(
+      trigger === "explicit stop" ? "voice-note-1s.m4a" : "voice-note-60s.m4a",
+    );
+    expect(onStopping).toHaveBeenCalledOnce();
     expect(clip?.size).toBe(5);
   },
 );

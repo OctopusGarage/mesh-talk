@@ -141,6 +141,13 @@ participant database owns the video preference and advances the same policy
 generation as attachment decisions. Clearing WebView state preserves it.
 Protected images and stickers retain their existing admission rules.
 
+Recorder messages use explicit unprotected encrypted media, 1 byte through
+2 MiB, with a canonical `voice-note-<seconds>s.<extension>` name (1–60,
+no leading zeros). Match m4a, webm and ogg to audio/mp4, audio/webm and
+audio/ogg respectively. Apply automatic media receipt and the first-chunk
+container check. Duration is a display hint, not proof of decoded length.
+Older ordinary files keep their original consent class.
+
 The first signed chunk of eligible inline media must pass a decrypted format
 signature check before later ordered windows can batch. Check the filename,
 MIME, encrypted mode and explicit kind before admitting video. Neither

@@ -8090,6 +8090,40 @@ async fn attachment_offer_waits_for_exact_recipient_approval() {
         Some(crate::node::ReceiveDecision::Accepted)
     );
 
+    let voice = dir.path().join("voice-note-60s.m4a");
+    let audio = b"0000ftypM4A voice payload";
+    std::fs::write(&voice, audio).unwrap();
+    for (kind, expected) in [
+        (
+            crate::file::FileKind::Media,
+            crate::node::ReceiveDecision::Accepted,
+        ),
+        (
+            crate::file::FileKind::File,
+            crate::node::ReceiveDecision::Pending,
+        ),
+    ] {
+        let (voice_card, id) = a.enqueue_file_dm(&b.user_id(), &voice, kind).await.unwrap();
+        a.flush_file_delivery(voice_card).await;
+        let offer = tokio::time::timeout(Duration::from_secs(5), received.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(offer.file_conv, id);
+        assert_eq!(b.attachment_consent_status(id).unwrap(), Some(expected));
+        if kind == crate::file::FileKind::Media {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while !b.has_media(id) && !b.persist_media_if_complete(id) {
+                    a.flush_file_delivery(voice_card).await;
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+            })
+            .await
+            .expect("voice arrives without an approval action");
+            assert_eq!(b.read_media(id).as_deref(), Some(audio.as_slice()));
+        }
+    }
+
     let video = dir.path().join("clip.mp4");
     std::fs::write(&video, b"0000ftypisomvideo payload").unwrap();
     let video_file = a

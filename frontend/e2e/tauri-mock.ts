@@ -398,12 +398,23 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
         };
       };
       const stagedFiles = new Map<string, number[]>();
-      const stickerMediaFiles = new Map<string, number[]>();
-      const stickerFileMetadata = (path: unknown, fileConv: string) => {
+      const stagedMediaFiles = new Map<string, number[]>();
+      const stagedMediaMetadata = (path: unknown, fileConv: string) => {
         const name = String(path).split(/[\\/]/).pop() || "file";
         const bytes = stagedFiles.get(String(path));
+        const voice = /^voice-note-([1-9]|[1-5]\d|60)s\.(m4a|webm|ogg)$/.exec(
+          name,
+        );
+        if (voice && bytes) {
+          stagedMediaFiles.set(fileConv, [...bytes]);
+          return {
+            name,
+            size: bytes.length,
+            mime: voice[2] === "m4a" ? "audio/mp4" : "audio/" + voice[2],
+          };
+        }
         if (!/^mt-sticker-v[12]-/.test(name) || !bytes) return {};
-        stickerMediaFiles.set(fileConv, [...bytes]);
+        stagedMediaFiles.set(fileConv, [...bytes]);
         const ext = name.split(".").pop()!;
         const mime = (
           {
@@ -1540,7 +1551,7 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
                 mime: a.protection ? "image/png" : "application/octet-stream",
                 file_conv: fileConv,
                 media: Boolean(a.media),
-                ...stickerFileMetadata(a.path, fileConv),
+                ...stagedMediaMetadata(a.path, fileConv),
               },
             });
             (msgs[`ch:${a.channelId}`] ||= []).push(row);
@@ -1593,7 +1604,7 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
                   mime: a.protection ? "image/png" : "application/octet-stream",
                   file_conv: fileConv,
                   media: Boolean(a.media),
-                  ...stickerFileMetadata(a.path, fileConv),
+                  ...stagedMediaMetadata(a.path, fileConv),
                 },
               }),
             );
@@ -1965,8 +1976,8 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
             ).buffer;
           },
           read_media: (a) => {
-            const stickerBytes = stickerMediaFiles.get(String(a.fileConv));
-            if (stickerBytes) return stickerBytes;
+            const mediaBytes = stagedMediaFiles.get(String(a.fileConv));
+            if (mediaBytes) return mediaBytes;
             if (dataMode === "screenshot-ipc-fallback") {
               return (
                 (window as unknown as { __lastWrittenFileBytes?: number[] })
@@ -3078,7 +3089,7 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
       (window as unknown as Record<string, unknown>).__mockInjectStickerMedia =
         (conv: string, name: string, bytes: number[], mime: string) => {
           const fileConv = `received-sticker-${++mid}`;
-          stickerMediaFiles.set(fileConv, [...bytes]);
+          stagedMediaFiles.set(fileConv, [...bytes]);
           const entry = msg({
             file: {
               name,

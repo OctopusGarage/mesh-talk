@@ -30,6 +30,10 @@ type ProtectionPolicy = {
   protection?: import("@/lib/types").MessageProtection;
   onAccepted?: (batch: boolean) => void;
 };
+export interface VoiceTake {
+  clip: File;
+  previous: File | null;
+}
 interface AttachmentSendOptions extends ProtectionPolicy {
   captureProtection?: () => ProtectionPolicy;
   expiresAtSend?: () => number | null;
@@ -82,7 +86,14 @@ export function useAttachmentIntake(
     policy: AttachmentSendOptions;
   } | null>(null);
 
+  // Session-only, at most four conversations with two bounded takes each.
+  const drafts = useRef(new Map<string, VoiceTake | symbol>());
+  const [revision, refreshDrafts] = useState(0);
+  const submitting = useRef(new Set<VoiceTake>());
+  const conversation = useChat((s) => (s.active ? convKey(s.active) : null));
   const [voice, setVoice] = useState<{
+    key: string;
+    initial?: VoiceTake;
     current: Current;
     policy: AttachmentSendOptions;
   } | null>(null);
@@ -109,6 +120,27 @@ export function useAttachmentIntake(
       useChat.getState().active !== null &&
       convKey(useChat.getState().active!) === key;
   }
+  function openVoice(restore = false) {
+    if (!conversation) return;
+    const initial = drafts.current.get(conversation);
+    if (typeof initial === "symbol") return;
+    if ((restore && !initial) || (initial && submitting.current.has(initial)))
+      return;
+    const current = capture();
+    if (!current()) return;
+    const policy = snapshot();
+    if (policy.protection) return;
+    if (!initial && drafts.current.size >= 4) {
+      useChat.getState().setError(t("voiceCapture.limit"));
+      return;
+    }
+    setVoice({ key: conversation, current, policy, initial });
+  }
+  useLayoutEffect(() => {
+    if (!voice?.current()) openVoice(true);
+    // Revisit a draft after navigation or a delayed completion.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [conversation, revision]);
   function report(error: unknown, current: Current) {
     if (current())
       useChat
@@ -476,6 +508,12 @@ export function useAttachmentIntake(
         conversationEpoch.current++;
         setScreenshot(null);
         setCamera(null);
+        if (
+          state.runEpoch !== previous.runEpoch ||
+          state.identityEpoch !== previous.identityEpoch
+        )
+          drafts.current.clear();
+        else if (key && !writable(state)) drafts.current.delete(key);
         setVoice(null);
         setStagedScreenshot(null);
         setDragOver(false);
@@ -490,6 +528,7 @@ export function useAttachmentIntake(
         conversationEpoch.current++;
         setScreenshot(null);
         setCamera(null);
+        drafts.current.clear();
         setVoice(null);
         setStagedScreenshot(null);
       }
@@ -573,14 +612,48 @@ export function useAttachmentIntake(
 
   return {
     voiceOpen: !!voice?.current(),
-    openVoice: () => {
-      const current = capture();
-      const policy = snapshot();
-      if (current() && !policy.protection) setVoice({ current, policy });
+    voiceTake: voice?.initial,
+    reserveVoiceDraft: () => {
+      if (!voice?.current()) return;
+      const { key } = voice;
+      const prior = drafts.current.get(key);
+      if (typeof prior === "symbol") return;
+      // Reserve a slot from microphone start through encoder completion. Clearing the
+      // slot on account or policy changes invalidates this completion.
+      const ticket = Symbol();
+      drafts.current.set(key, ticket);
+      return (file: File | null) => {
+        if (!mounted.current || drafts.current.get(key) !== ticket) return;
+        if (file)
+          drafts.current.set(key, {
+            clip: file,
+            previous: prior?.clip ?? null,
+          });
+        else if (prior) drafts.current.set(key, prior);
+        else drafts.current.delete(key);
+        if (!voice.current()) refreshDrafts((n) => n + 1);
+      };
     },
-    cancelVoice: () => setVoice(null),
+    retainVoice: (clip: File, previous: File | null) => {
+      if (voice?.current()) drafts.current.set(voice.key, { clip, previous });
+    },
+    openVoice: () => openVoice(),
+    cancelVoice: () => {
+      if (voice?.current()) {
+        drafts.current.delete(voice.key);
+        setVoice(null);
+      }
+    },
     sendVoice: async (file: File) => {
       if (!voice?.current()) return false;
+      const take = drafts.current.get(voice.key);
+      if (typeof take === "symbol") return false;
+      if (
+        take &&
+        (take.clip !== file || take.previous || submitting.current.has(take))
+      )
+        return false;
+      if (take) submitting.current.add(take);
       try {
         const bytes = new Uint8Array(await file.arrayBuffer());
         const extension = file.name.split(".").pop()!;
@@ -588,16 +661,32 @@ export function useAttachmentIntake(
           bytes,
           extension,
           file.name,
-          false,
+          true,
           voice.current,
           voice.policy,
         );
         if (!accepted) return false;
+        if (take && drafts.current.get(voice.key) === take)
+          drafts.current.delete(voice.key);
         if (voice.current()) setVoice(null);
         return true;
       } catch (error) {
         report(error, voice.current);
         return false;
+      } finally {
+        if (take) submitting.current.delete(take);
+        const active = useChat.getState().active;
+        if (
+          mounted.current &&
+          take &&
+          !voice.current() &&
+          active &&
+          convKey(active) === voice.key &&
+          drafts.current.get(voice.key) === take
+        ) {
+          useChat.getState().setError(t("voiceCapture.sendFailed"));
+          refreshDrafts((n) => n + 1);
+        }
       }
     },
     cameraOpen: !!camera?.current(),
