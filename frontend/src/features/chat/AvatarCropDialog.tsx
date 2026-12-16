@@ -51,6 +51,7 @@ export function AvatarCropDialog({
   // once decoded — leaving `img.src` dead, so the viewport would render blank. Keep our own
   // URL alive for as long as the dialog is open, revoked on cleanup.
   const [srcUrl, setSrcUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   // Cover-fit scale: the smallest scale that fully covers the viewport at zoom = 1.
   const baseScaleRef = useRef(1);
@@ -65,22 +66,27 @@ export function AvatarCropDialog({
   useEffect(() => {
     if (!file) return;
     let cancelled = false;
+    setFailed(false);
     setImg(null);
     setZoom(1);
     setOffset({ x: 0, y: 0 });
-    void loadImage(file).then((loaded) => {
-      if (cancelled) return;
-      const base = Math.max(
-        VIEWPORT / loaded.naturalWidth,
-        VIEWPORT / loaded.naturalHeight,
-      );
-      baseScaleRef.current = base;
-      // Center the cover-fit image inside the viewport.
-      const w = loaded.naturalWidth * base;
-      const h = loaded.naturalHeight * base;
-      setOffset({ x: (VIEWPORT - w) / 2, y: (VIEWPORT - h) / 2 });
-      setImg(loaded);
-    });
+    void loadImage(file)
+      .then((loaded) => {
+        if (cancelled) return;
+        const base = Math.max(
+          VIEWPORT / loaded.naturalWidth,
+          VIEWPORT / loaded.naturalHeight,
+        );
+        baseScaleRef.current = base;
+        // Center the cover-fit image inside the viewport.
+        const w = loaded.naturalWidth * base;
+        const h = loaded.naturalHeight * base;
+        setOffset({ x: (VIEWPORT - w) / 2, y: (VIEWPORT - h) / 2 });
+        setImg(loaded);
+      })
+      .catch(() => {
+        if (!cancelled) setFailed(true);
+      });
     return () => {
       cancelled = true;
     };
@@ -240,6 +246,8 @@ export function AvatarCropDialog({
         size: VIEWPORT / scale,
       };
       onConfirm(extractAvatar(img, region));
+    } catch {
+      setFailed(true);
     } finally {
       setBusy(false);
     }
@@ -259,6 +267,11 @@ export function AvatarCropDialog({
           <DialogTitle>{t("avatar.crop.title")}</DialogTitle>
           <DialogDescription>{t("avatar.crop.description")}</DialogDescription>
         </DialogHeader>
+        {failed && (
+          <p role="alert" className="text-sm text-destructive">
+            {t("avatar.saveFailed")}
+          </p>
+        )}
 
         <div className="flex flex-col items-center gap-4">
           {/* Crop viewport */}

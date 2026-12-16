@@ -140,7 +140,7 @@ impl Node {
 
     /// Set (or clear) this user's OWN avatar and PROPAGATE it to peers. `avatar` is the
     /// small data-URL bytes the UI produces (or `None` to clear). A SET larger than
-    /// [`crate::node::MAX_AVATAR_BYTES`] is rejected. Builds a signed [`ProfilePayload`] (authenticated
+    /// [`crate::node::MAX_PUBLISHED_AVATAR_BYTES`] is rejected. Builds a signed [`ProfilePayload`] (authenticated
     /// by the account key), records it as our current profile (so a freshly-discovered
     /// peer gets re-published the same version), then seals + appends + delivers one copy
     /// to every known peer device + our own other devices (the account fan-out set), so
@@ -161,6 +161,16 @@ impl Node {
     ) -> Result<(), NodeError> {
         let mut delivery = Vec::new();
         super::message_actions::commit_control_if(authorize, || {
+            // Validate before signing or recording either representation, even
+            // offline when no peer will exercise the later frame-size check.
+            if avatar
+                .as_ref()
+                .is_some_and(|bytes| bytes.len() > MAX_PUBLISHED_AVATAR_BYTES)
+            {
+                return Err(NodeError::InvalidInput(
+                    "avatar exceeds publication limit".into(),
+                ));
+            }
             let mut store = self.profiles.lock().expect("profiles mutex not poisoned");
             if let Some(mut profile) = store.get(&self.account_id())? {
                 if profile.avatar == avatar {

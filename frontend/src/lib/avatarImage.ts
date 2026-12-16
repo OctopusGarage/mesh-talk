@@ -17,8 +17,24 @@ export const AVATAR_QUALITY = 0.85;
 export const AVATAR_URL_LIMIT = 48 * 1024;
 
 function encodeAvatar(canvas: HTMLCanvasElement): string {
-  for (const quality of [AVATAR_QUALITY, 0.78, 0.7, 0.6, 0.48, 0.35]) {
-    const url = canvas.toDataURL("image/jpeg", quality);
+  // Always sample the original crop, never a previously compressed JPEG.
+  for (const [side, quality] of [
+    [AVATAR_SIZE, AVATAR_QUALITY],
+    [AVATAR_SIZE, 0.78],
+    [AVATAR_SIZE, 0.7],
+    [AVATAR_SIZE, 0.6],
+    [192, 0.72],
+    [128, 0.65],
+  ] as const) {
+    let output = canvas;
+    if (side !== AVATAR_SIZE) {
+      output = document.createElement("canvas");
+      output.width = output.height = side;
+      const ctx = output.getContext("2d");
+      if (!ctx) throw new Error("Canvas unavailable");
+      ctx.drawImage(canvas, 0, 0, side, side);
+    }
+    const url = output.toDataURL("image/jpeg", quality);
     if (
       url.startsWith("data:image/jpeg;base64,") &&
       url.length <= AVATAR_URL_LIMIT

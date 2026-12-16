@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { create } from "zustand";
 import { AvatarGallery } from "./AvatarGallery";
+import { presetToAvatarDataUrl } from "@/lib/avatarImage";
 import { usePacks } from "@/store/packs";
 
 vi.mock("react-i18next", () => ({
@@ -11,7 +12,7 @@ vi.mock("react-i18next", () => ({
 }));
 vi.mock("./PackManager", () => ({ PackManager: () => "manage libraries" }));
 vi.mock("@/lib/avatarImage", () => ({
-  presetToAvatarDataUrl: async (url: string) => url,
+  presetToAvatarDataUrl: vi.fn(async (url: string) => url),
 }));
 vi.mock("@/store/packs", () => {
   const packs = ["players", "custom"].map((id) => ({
@@ -83,9 +84,28 @@ it("reads visible covers on demand, picks from the selected pack and restores it
     expect(document.body.textContent).toContain("manage libraries");
     await act(async () => button("common.back").click());
     expect(button("Custom").getAttribute("aria-pressed")).toBe("true");
+    vi.mocked(presetToAvatarDataUrl).mockRejectedValueOnce(
+      new Error("encoding failed"),
+    );
     await act(async () => button("custom portrait").click());
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+      "avatar.saveFailed",
+    );
+    expect(pick).not.toHaveBeenCalled();
+    await act(async () => button("custom portrait").click());
+    expect(document.querySelector('[role="alert"]')).toBeNull();
     expect(pick).toHaveBeenCalledWith("custom.png");
+    let finish!: (photo: string) => void;
+    vi.mocked(presetToAvatarDataUrl).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    await act(async () => button("custom portrait").click());
     await act(async () => button("common.close").click());
+    await act(async () => finish("ignored"));
+    expect(pick).toHaveBeenCalledTimes(1);
     expect(close).toHaveBeenCalledOnce();
     expect(disconnect).toHaveBeenCalled();
   } finally {

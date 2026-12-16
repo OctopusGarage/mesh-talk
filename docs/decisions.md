@@ -5,8 +5,12 @@ verification when they affect future work.
 
 ## Keep signed avatar revisions deliverable
 
-Limit new desktop avatar data URLs to 48 KiB, leaving room for signed profile
-metadata and encrypted delivery. Preserve the historical 128 KiB read limit.
+The marketplace tests each current avatar on Chromium and WebKit at 256 px.
+Keep source image limits separate from the 48 KiB complete data URL budget
+for signed profiles. Try JPEG qualities 0.85, 0.78, 0.70 and 0.60 at 256 px.
+For older packs and uploads, sample the original crop at 192 then 128 px
+if needed. Check new edits before the optimistic write and again in the
+native profile owner, even offline. Preserve the historical 128 KiB read limit.
 On identity load, only the owner can repair an oversized photo, with at most
 six JPEG encodes and no idle timer. A new edit or owner change cancels stale
 work. Signed revisions can travel independently of prior chat history, while

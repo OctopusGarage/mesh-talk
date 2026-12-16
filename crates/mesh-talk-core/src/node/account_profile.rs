@@ -3,7 +3,7 @@
 //! module owns revision allocation and serializes received profiles with edits.
 use super::{
     NodeError,
-    profile::{MAX_AVATAR_BYTES, ProfilePayload},
+    profile::{MAX_PUBLISHED_AVATAR_BYTES, ProfilePayload},
     profile_store::IndexedProfileStore,
 };
 use crate::{eventlog::LogError, identity::account::Account};
@@ -94,10 +94,10 @@ impl AccountProfiles {
     /// An identical avatar is a no-op, including an existing clear tombstone.
     pub fn set_avatar(&self, avatar: Option<Vec<u8>>) -> Result<Option<ProfilePayload>, NodeError> {
         if let Some(bytes) = &avatar
-            && bytes.len() > MAX_AVATAR_BYTES
+            && bytes.len() > MAX_PUBLISHED_AVATAR_BYTES
         {
             return Err(NodeError::Channel(format!(
-                "avatar too large: {} bytes (max {MAX_AVATAR_BYTES})",
+                "avatar too large: {} bytes (max {MAX_PUBLISHED_AVATAR_BYTES})",
                 bytes.len()
             )));
         }

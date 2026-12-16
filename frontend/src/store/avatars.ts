@@ -229,6 +229,13 @@ export const useAvatars = create<AvatarsState>((set, get) => ({
     const lease = captureRuntimeOwner();
     const ownId = get().ownId;
     if (!lease.current() || get().owner !== lease.owner) return;
+    if (
+      id === ownId &&
+      dataUrl &&
+      (dataUrl.length > AVATAR_URL_LIMIT ||
+        new TextEncoder().encode(dataUrl).length > AVATAR_URL_LIMIT)
+    )
+      throw new Error("Avatar exceeds the profile transfer limit");
     const revision = ++localRevision;
     pendingEdits.set(id, { revision, dataUrl, current: lease.current });
     latestIntents.set(id, revision);

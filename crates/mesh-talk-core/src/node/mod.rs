@@ -232,7 +232,7 @@ pub use postbox::{
 };
 pub use privacy::{AllowedAccount, PermissionSource, PrivacyPolicy, PrivacySnapshot};
 pub use privacy_runtime::AccountBindingChange;
-pub use profile::{MAX_AVATAR_BYTES, ProfilePayload};
+pub use profile::{MAX_AVATAR_BYTES, MAX_PUBLISHED_AVATAR_BYTES, ProfilePayload};
 pub use ratchet_sessions::RatchetSessions;
 pub use reaction::ReactionPayload;
 #[cfg(test)]

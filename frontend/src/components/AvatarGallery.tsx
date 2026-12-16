@@ -88,7 +88,8 @@ export function AvatarGallery({
   const { t } = useTranslation();
   const [managing, setManaging] = useState(false);
   const [activeTab, setActiveTab] = useState<string>("");
-  const [busy, setBusy] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [busy, setBusy] = useState<{ url: string } | null>(null);
 
   const tabs = usePacks((state) => state.packs).filter(
     (pack) => pack.kind === "avatar" && pack.category === category,
@@ -98,18 +99,37 @@ export function AvatarGallery({
   const hydrated = request.pack;
   const presets = hydrated?.kind === "avatar" ? hydrated.avatars : [];
 
+  const selection = useRef<{ url: string } | null>(null);
+  useEffect(() => {
+    return () => {
+      selection.current = null;
+    };
+  }, [open, managing, currentTab?.id, currentTab?.version, category]);
+
+  const cancelSelection = () => {
+    selection.current = null;
+    setBusy(null);
+    setFailed(false);
+  };
+
   const choose = async (url: string) => {
-    setBusy(url);
+    const attempt = { url };
+    selection.current = attempt;
+    setFailed(false);
+    setBusy(attempt);
+    let photo: string;
     try {
-      onPick(
-        await presetToAvatarDataUrl(
-          url,
-          hydrated?.kind === "avatar" ? hydrated.fit : "cover",
-        ),
+      photo = await presetToAvatarDataUrl(
+        url,
+        hydrated?.kind === "avatar" ? hydrated.fit : "cover",
       );
+    } catch {
+      if (attempt === selection.current) setFailed(true);
+      return;
     } finally {
-      setBusy(null);
+      setBusy((current) => (current === attempt ? null : current));
     }
+    if (attempt === selection.current) onPick(photo);
   };
 
   return (
@@ -117,6 +137,7 @@ export function AvatarGallery({
       open={open}
       onOpenChange={(o) => {
         if (!o) {
+          cancelSelection();
           setManaging(false);
           onClose();
         }
@@ -128,10 +149,18 @@ export function AvatarGallery({
             {t("avatar.galleryTitle")}
           </DialogTitle>
           <DialogDescription>{t("avatar.galleryHint")}</DialogDescription>
+          {failed && (
+            <p role="alert" className="text-sm text-destructive">
+              {t("avatar.saveFailed")}
+            </p>
+          )}
           <button
             type="button"
             aria-expanded={managing}
-            onClick={() => setManaging(!managing)}
+            onClick={() => {
+              cancelSelection();
+              setManaging(!managing);
+            }}
             className="w-fit rounded-md border px-3 py-2 text-sm font-medium hover:bg-muted"
           >
             {t(managing ? "common.back" : "packs.libraries")}
@@ -153,7 +182,10 @@ export function AvatarGallery({
                   key={tab.id}
                   type="button"
                   aria-pressed={currentTab?.id === tab.id}
-                  onClick={() => setActiveTab(tab.id)}
+                  onClick={() => {
+                    cancelSelection();
+                    setActiveTab(tab.id);
+                  }}
                   className={`flex min-w-0 items-center gap-2 rounded-lg p-2 text-left text-sm font-medium break-words outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-popover sm:w-full ${
                     currentTab?.id === tab.id
                       ? "bg-popover font-semibold text-foreground shadow-sm"
@@ -202,7 +234,7 @@ export function AvatarGallery({
                   <button
                     key={p.url}
                     type="button"
-                    aria-busy={busy === p.url}
+                    aria-busy={busy?.url === p.url}
                     onClick={() => void choose(p.url)}
                     disabled={busy !== null}
                     title={p.label}
@@ -222,7 +254,7 @@ export function AvatarGallery({
                             : undefined
                         }
                       />
-                      {busy === p.url && (
+                      {busy?.url === p.url && (
                         <span className="absolute inset-0 flex items-center justify-center rounded-[28%] bg-black/40">
                           <Loader2 className="h-5 w-5 animate-spin text-white motion-reduce:hidden" />
                           <span className="hidden max-w-full rounded bg-popover px-1 py-0.5 text-center text-[10px] leading-tight font-semibold text-popover-foreground motion-reduce:block">

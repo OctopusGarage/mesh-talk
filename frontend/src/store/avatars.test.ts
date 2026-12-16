@@ -627,3 +627,47 @@ it("reduces JPEG quality only until the full avatar URL fits", async () => {
     vi.unstubAllGlobals();
   }
 });
+
+it("rejects oversized own photos before any optimistic change or private mirror write", async () => {
+  const { AVATAR_URL_LIMIT } = await import("@/lib/avatarImage");
+  useAvatars.setState({ received: { own: "prior" }, ownProfileSeen: true });
+  await expect(
+    useAvatars.getState().setAvatar("own", "a".repeat(AVATAR_URL_LIMIT + 1)),
+  ).rejects.toThrow();
+  expect(useAvatars.getState().received.own).toBe("prior");
+  expect(invoke).not.toHaveBeenCalled();
+});
+
+it("resamples the original crop only after full-size attempts exceed the byte budget", async () => {
+  const { extractAvatar, AVATAR_URL_LIMIT } = await import("@/lib/avatarImage");
+  const draws = vi.fn();
+  const sizes: number[] = [];
+  const canvases: unknown[] = [];
+  vi.stubGlobal("document", {
+    createElement: () => {
+      const canvas = {
+        width: 0,
+        height: 0,
+        getContext: () => ({ drawImage: draws }),
+        toDataURL() {
+          sizes.push(this.width);
+          return this.width === 128
+            ? "data:image/jpeg;base64,YQ=="
+            : "data:image/jpeg;base64," + "A".repeat(AVATAR_URL_LIMIT);
+        },
+      };
+      canvases.push(canvas);
+      return canvas;
+    },
+  });
+  try {
+    expect(
+      extractAvatar({} as HTMLImageElement, { x: 1, y: 2, size: 500 }),
+    ).toBe("data:image/jpeg;base64,YQ==");
+    expect(sizes).toEqual([256, 256, 256, 256, 192, 128]);
+    expect(draws.mock.calls[1][0]).toBe(canvases[0]);
+    expect(draws.mock.calls[2][0]).toBe(canvases[0]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

@@ -13367,8 +13367,13 @@ async fn signed_avatar_reaches_a_peer_through_a_post_office_without_direct_tcp()
         bob_account,
         &alice_proof,
     );
-    sender.set_profile_display_name("Alice").unwrap();
-    let avatar = format!("data:image/jpeg;base64,{}", "A".repeat(32 * 1024)).into_bytes();
+    sender.set_profile_display_name(&"A".repeat(256)).unwrap();
+    let prefix = "data:image/jpeg;base64,";
+    let avatar = format!(
+        "{prefix}{}",
+        "A".repeat(crate::node::MAX_PUBLISHED_AVATAR_BYTES - prefix.len())
+    )
+    .into_bytes();
     // No relay is known yet: prepare the signed events without uploading them.
     sender.set_avatar(Some(avatar.clone())).await.unwrap();
     let conv = dm_conversation_id(&sender.identity.public(), &receiver.identity.public());
@@ -14009,12 +14014,27 @@ async fn setting_an_oversized_avatar_is_rejected() {
         "pw",
     )
     .unwrap();
-    let too_big = vec![0u8; crate::node::profile::MAX_AVATAR_BYTES + 1];
-    let err = node.set_avatar(Some(too_big)).await.unwrap_err();
-    assert!(
-        matches!(err, NodeError::Channel(_)),
-        "oversize must be rejected"
-    );
+    // The native write must fail before changing either persistent projection,
+    // even with no peers to expose the error at delivery time.
+    let limit = 48 * 1024;
+    node.set_avatar(Some(vec![1; limit])).await.unwrap();
+    let before = node.public_profile_revision().unwrap();
+    assert!(node.set_avatar(Some(vec![2; limit + 1])).await.is_err());
+    assert_eq!(node.public_profile_revision().unwrap(), before);
+    node.set_profile_display_name("Alice").unwrap();
+    let card = node.account_profile(&node.account_id()).unwrap().unwrap();
+    for size in [
+        limit + 1,
+        66_771,
+        crate::node::profile::MAX_AVATAR_BYTES + 1,
+    ] {
+        assert!(node.set_avatar(Some(vec![2; size])).await.is_err());
+        let actual = node.account_profile(&node.account_id()).unwrap().unwrap();
+        assert!(actual == card && actual.avatar.as_ref().unwrap().len() == limit);
+        assert_eq!(node.public_profile_revision().unwrap(), Some(card.revision));
+    }
+    node.set_avatar(None).await.unwrap();
+    assert!(node.peer_avatar(&node.account_id()).unwrap().is_none());
 }
 
 #[tokio::test]
