@@ -1941,6 +1941,8 @@
     "sharing": "Compartilhando · Somente visualização",
     "viewing": "Visualizando · Sem áudio",
     "ended": "Sessão encerrada",
+    "playbackStopped": "A tela parou de atualizar. Reconecte para ver a imagem atual.",
+    "playerUnsupported": "Este reprodutor não pode verificar o vídeo ao vivo para ativar o controle. Feche a janela e escolha “Ver tela”.",
     "failed": "Falha na conexão. Confira a rede e a permissão de compartilhamento no computador remoto e tente novamente."
   },
   "personal": {

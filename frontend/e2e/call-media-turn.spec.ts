@@ -1,6 +1,7 @@
 import { chromium, expect, test, type Browser } from "@playwright/test";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { openCallSignalingHost } from "./helpers/call-signaling-host";
 import { prepareCallMedia } from "./helpers/call-media-harness";
@@ -153,6 +154,24 @@ for (const path of [...(loopback ? ["direct"] : []), "reachable", "blocked"]) {
           });
         } else if (!direct)
           docker("exec", "-d", site.relay, "turnserver", ...args);
+        // Chromium loops this single YUV420 frame. Require the same dark
+        // and light halves to survive several control heartbeats.
+        const still =
+          direct && index === 1 ? testInfo.outputPath("still.y4m") : undefined;
+        if (still) {
+          const pixels = Buffer.alloc((640 * 360 * 3) / 2, 128);
+          pixels.fill(64, 0, 640 * 180);
+          pixels.fill(192, 640 * 180, 640 * 360);
+          writeFileSync(
+            still,
+            Buffer.concat([
+              Buffer.from(
+                "YUV4MPEG2 W640 H360 F10:1 Ip A1:1 C420jpeg\nFRAME\n",
+              ),
+              pixels,
+            ]),
+          );
+        }
         browsers.push(
           await chromium.launch({
             executablePath: loopback
@@ -161,6 +180,7 @@ for (const path of [...(loopback ? ["direct"] : []), "reachable", "blocked"]) {
             env: { ...process.env, MESH_TALK_TEST_BROWSER: site.client },
             args: [
               "--use-fake-device-for-media-stream",
+              ...(still ? [`--use-file-for-fake-video-capture=${still}`] : []),
               "--use-fake-ui-for-media-stream",
               "--autoplay-policy=no-user-gesture-required",
             ],
@@ -367,6 +387,30 @@ for (const path of [...(loopback ? ["direct"] : []), "reachable", "blocked"]) {
             .toBeGreaterThan(0);
           const video = pages[0].locator("video");
           await expect(video).toHaveAttribute("data-active", "true");
+          if (direct) {
+            const sampleStill = () =>
+              video.evaluate((element: HTMLVideoElement) => {
+                const ctx = document.createElement("canvas").getContext("2d")!;
+                ctx.drawImage(element, 0, 0, 2, 2);
+                const rgba = ctx.getImageData(0, 0, 2, 2).data;
+                return (
+                  rgba[0] > 30 && rgba[0] < 90 && rgba[8] > 165 && rgba[8] < 235
+                );
+              });
+            expect(await sampleStill()).toBe(true);
+            const start = performance.now();
+            const frames = Number((await reconnected()).videoFrames);
+            await expect
+              .poll(
+                async () =>
+                  performance.now() - start >= 4000 &&
+                  Number((await reconnected()).videoFrames) > frames,
+                { timeout: 10000 },
+              )
+              .toBe(true);
+            expect(await sampleStill()).toBe(true);
+            await expect(video).toHaveAttribute("data-active", "true");
+          }
           const rect = await video.boundingBox();
           const x = rect!.x + rect!.width / 2;
           const y = rect!.y + rect!.height / 2;

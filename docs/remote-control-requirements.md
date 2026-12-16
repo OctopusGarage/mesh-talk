@@ -137,6 +137,12 @@ an expired visit. Ignore input while playback is paused. End control if
 presentation cannot be observed. Downgrading or closing cancels the callback.
 Ordinary viewing adds no callback or timer.
 
+The viewer shows decoded pixel dimensions alongside the selected route.
+Update them on media load and intrinsic size changes only. Clear them when
+detaching the player. Report stalled playback separately from connection or
+permission failures and offer a fresh attempt. When the player cannot
+observe presentation, direct the user to the separate view-only action.
+
 This conservative limit can end a visit if a static desktop stops producing
 frames or the WebView throttles background playback. Check a stationary
 desktop on each native capture stack. Repeated presentations of identical
@@ -162,6 +168,10 @@ downgrade. Same-machine runs check direct media without ICE servers, forced
 TURN and blocked TURN. The Docker variant puts the browsers on separate
 internal networks with a third transit network shared by the relays. Confirm
 the selected candidate pair on the initial view and after each reconnect.
+In the direct case, loop one two-tone source frame. Check both halves of the
+received picture, advancing decode counts and active input over at least
+four seconds before dragging. This exercises repeated fresh frames with
+identical content. It does not establish the native picker’s idle frame rate.
 With the primary mouse button held, pause only the receiving player
 on the direct path and verify its track remains live and unmuted. For
 the relayed path, pause one test relay during the drag.

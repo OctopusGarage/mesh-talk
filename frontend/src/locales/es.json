@@ -1941,6 +1941,8 @@
     "sharing": "Compartiendo · Solo lectura",
     "viewing": "Viendo · Sin sonido",
     "ended": "Sesión finalizada",
+    "playbackStopped": "La pantalla ha dejado de actualizarse. Vuelve a conectarte para ver la imagen actual.",
+    "playerUnsupported": "Este reproductor no puede verificar el vídeo en directo para habilitar el control. Cierra esta ventana y elige «Ver pantalla».",
     "failed": "No se pudo conectar. Comprueba la red y los permisos para compartir en el equipo remoto e inténtalo de nuevo."
   },
   "personal": {

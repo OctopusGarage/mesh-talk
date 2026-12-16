@@ -1941,6 +1941,8 @@
     "sharing": "Sharing · View only",
     "viewing": "Viewing · No sound",
     "ended": "Session ended",
+    "playbackStopped": "Screen updates stopped. Reconnect to see the latest picture.",
+    "playerUnsupported": "This player cannot verify live video for control. Close this window and choose View screen.",
     "failed": "Could not connect. Check connectivity and the sharing permission on the host, then retry."
   },
   "personal": {

@@ -318,7 +318,10 @@ it("ends a frozen live visit on the existing heartbeat without another input", a
   expect(channel.close).not.toHaveBeenCalled();
   channel.onmessage!({ data: JSON.stringify({ epoch: id }) });
   await vi.advanceTimersByTimeAsync(1950);
-  expect(update).toHaveBeenLastCalledWith({ phase: "failed" });
+  expect(update).toHaveBeenLastCalledWith({
+    phase: "failed",
+    videoFailure: "playbackStopped",
+  });
   expect(player.cancelVideoFrameCallback).toHaveBeenCalledWith(7);
   present();
   expect(player.requestVideoFrameCallback).toHaveBeenCalledTimes(3);
@@ -338,7 +341,21 @@ it("ends control if the player cannot observe presentation", async () => {
   Object.assign(player, { requestVideoFrameCallback: undefined });
   play();
   expect(channel.close).toHaveBeenCalledOnce();
-  expect(update).toHaveBeenLastCalledWith({ phase: "failed" });
+  expect(update).toHaveBeenLastCalledWith({
+    phase: "failed",
+    videoFailure: "playerUnsupported",
+  });
+});
+
+it("distinguishes a detached player from unsupported playback", async () => {
+  const { play, player, channel } = await startViewer(undefined, true);
+  player.srcObject = {} as MediaStream;
+  play();
+  expect(channel.close).toHaveBeenCalledOnce();
+  expect(update).toHaveBeenLastCalledWith({
+    phase: "failed",
+    videoFailure: "playbackStopped",
+  });
 });
 
 it("rejects a key during stalled playback before the next heartbeat", async () => {
@@ -352,7 +369,10 @@ it("rejects a key during stalled playback before the next heartbeat", async () =
   await vi.advanceTimersByTimeAsync(2050);
   view.input(key);
   expect(channel.send).not.toHaveBeenCalled();
-  expect(update).toHaveBeenLastCalledWith({ phase: "failed" });
+  expect(update).toHaveBeenLastCalledWith({
+    phase: "failed",
+    videoFailure: "playbackStopped",
+  });
 });
 
 it("releases the frame callback on downgrade and leaves viewing available", async () => {
@@ -378,7 +398,10 @@ it("ignores a stale frame and ends a visit if the receiving video becomes muted"
   video.muted = false;
   view.firstFrame(stream);
   await vi.advanceTimersByTimeAsync(1);
-  expect(update).toHaveBeenLastCalledWith({ phase: "failed" });
+  expect(update).toHaveBeenLastCalledWith({
+    phase: "failed",
+    videoFailure: "playbackStopped",
+  });
   expect(pc.close).toHaveBeenCalledOnce();
   expect(video.stop).toHaveBeenCalledOnce();
   expect(video.onmute).toBeNull();
@@ -405,7 +428,10 @@ it.each(["muted", "ended"])(
     view.input(key);
     expect(channel.send).toHaveBeenCalledOnce();
     expect(channel.close).toHaveBeenCalledOnce();
-    expect(update).toHaveBeenLastCalledWith({ phase: "failed" });
+    expect(update).toHaveBeenLastCalledWith({
+      phase: "failed",
+      videoFailure: "playbackStopped",
+    });
     expect(vi.getTimerCount()).toBe(0);
   },
 );
@@ -414,7 +440,10 @@ it("rejects a first frame if the track is no longer delivering video", async () 
   const { view, video, stream } = await startViewer();
   video.muted = true;
   view.firstFrame(stream);
-  expect(update).toHaveBeenLastCalledWith({ phase: "failed" });
+  expect(update).toHaveBeenLastCalledWith({
+    phase: "failed",
+    videoFailure: "playbackStopped",
+  });
   expect(vi.getTimerCount()).toBe(0);
 });
 

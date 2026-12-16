@@ -10,6 +10,7 @@ import { chat, type DeviceSyncStatus } from "@/lib/api/chat";
 import { useAuth } from "@/store/auth";
 import { useChat } from "@/store/chat";
 import { usePresence } from "@/store/presence";
+import { LinkedViewDialog } from "./LinkedViewDialog";
 import { PersonalHeader } from "./ConversationHeaders";
 
 vi.mock("./LinkDeviceDialog", () => ({
@@ -496,3 +497,68 @@ it.each(["Windows NT 10.0", "X11; Linux x86_64"])(
     }
   },
 );
+
+it("shows received dimensions and clears them on playback failure and retry", async () => {
+  vi.spyOn(calls, "iceServers").mockResolvedValue([]);
+  vi.spyOn(calls, "signal").mockResolvedValue();
+  vi.mocked(chat.getDeviceSyncStatus).mockResolvedValue([status("host")]);
+  vi.stubGlobal("MediaStream", class {});
+  const track = {
+    kind: "video",
+    readyState: "live",
+    muted: false,
+    stop: vi.fn(),
+  };
+  const connection = {
+    addTransceiver: vi.fn(),
+    createOffer: () => new Promise(() => {}),
+    close: vi.fn(),
+    ontrack: undefined as
+      undefined | ((event: { track: typeof track }) => void),
+  };
+  vi.stubGlobal("RTCPeerConnection", function () {
+    return connection;
+  });
+  await act(async () => {
+    root.render(
+      createElement(LinkedViewDialog, {
+        owner: "owner",
+        peer: "host",
+        host: false,
+        allowed: true,
+        dismiss: vi.fn(),
+      }),
+    );
+  });
+  await act(async () => connection.ontrack!({ track }));
+  const player = document.querySelector("video")!;
+  const size = async (width: number, height: number) => {
+    Object.defineProperties(player, {
+      videoWidth: { configurable: true, value: width },
+      videoHeight: { configurable: true, value: height },
+    });
+    await act(async () => {
+      player.dispatchEvent(new Event("resize"));
+    });
+  };
+  await size(1920, 1080);
+  await act(async () => {
+    player.dispatchEvent(new Event("loadeddata"));
+  });
+  expect(document.body.textContent).toContain("1920 × 1080");
+  await size(1280, 720);
+  expect(document.body.textContent).toContain("1280 × 720");
+  await act(async () => {
+    player.dispatchEvent(new Event("error"));
+  });
+  expect(document.body.textContent).toContain("Screen updates stopped");
+  expect(document.body.textContent).not.toContain("1280 × 720");
+  expect(track.stop).toHaveBeenCalledOnce();
+  const retry = [...document.querySelectorAll("button")].find(
+    (b) => b.textContent === "Retry",
+  )!;
+  await act(async () => retry.click());
+  await size(640, 360);
+  expect(document.body.textContent).not.toContain("Screen updates stopped");
+  expect(document.body.textContent).not.toContain("640 × 360");
+});

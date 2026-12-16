@@ -22,6 +22,7 @@ type Phase =
   | "failed";
 export type ViewState = {
   phase: Phase;
+  videoFailure?: "playbackStopped" | "playerUnsupported";
   control?: boolean;
   requested?: boolean;
   stream?: MediaStream;
@@ -108,6 +109,7 @@ export class LinkedView {
   private frameHandle?: number;
   private presentationDeadline = 0;
   private presented = false;
+  private videoFailure?: ViewState["videoFailure"];
   private timer?: ReturnType<typeof setTimeout>;
   private deadline = 0;
   private id = "";
@@ -161,7 +163,7 @@ export class LinkedView {
   input(action: LinkedAction) {
     if (!this.enabled || this.phase !== "viewing" || !this.current()) return;
     // A mute can precede delivery of its event. Never operate a stale picture.
-    if (!this.hasVideo()) return this.close("failed");
+    if (!this.hasVideo()) return this.playbackFailed();
     if (this.presented && !this.player?.paused) this.control?.send(action);
   }
   private hasVideo() {
@@ -217,11 +219,15 @@ export class LinkedView {
     this.phase = phase;
     this.stream = stream;
     if (phase === "viewing" && this.enabled && this.frameHandle === undefined) {
-      if (!this.watchPresentation()) return this.close("failed");
+      if (this.player && this.player.srcObject !== stream)
+        return this.playbackFailed();
+      if (!this.watchPresentation())
+        return this.playbackFailed("playerUnsupported");
     }
     this.update({
       phase,
       stream,
+      ...(this.videoFailure && { videoFailure: this.videoFailure }),
       ...(this.route && stream ? { route: this.route } : {}),
       ...(this.enabled &&
       ((phase === "viewing" && this.presented) || phase === "sharing")
@@ -249,7 +255,7 @@ export class LinkedView {
       (performance.now() >= this.presentationDeadline ||
         this.player?.srcObject !== this.stream)
     ) {
-      this.close("failed");
+      this.playbackFailed();
       return false;
     }
     if (Date.now() < this.deadline && this.authorized()) return true;
@@ -391,7 +397,7 @@ export class LinkedView {
         this.receivedVideo = track;
         track.onended = () => this.close("ended");
         track.onmute = () => {
-          if (this.phase === "viewing") this.close("failed");
+          if (this.phase === "viewing") this.playbackFailed();
         };
         this.publish("connecting", new MediaStream([track]));
       };
@@ -418,13 +424,15 @@ export class LinkedView {
     await this.send(track ? "answer" : "offer", sdp);
   }
 
+  playbackFailed(reason: ViewState["videoFailure"] = "playbackStopped") {
+    if (slot.active !== this) return;
+    this.videoFailure = reason;
+    this.close("failed");
+  }
+
   private watchPresentation() {
     const player = this.player;
-    if (
-      !player?.requestVideoFrameCallback ||
-      !player.cancelVideoFrameCallback ||
-      player.srcObject !== this.stream
-    )
+    if (!player?.requestVideoFrameCallback || !player.cancelVideoFrameCallback)
       return false;
     this.presentationDeadline = performance.now() + PRESENTATION_LIMIT_MS;
     const next: VideoFrameRequestCallback = (_, frame) => {
@@ -436,7 +444,7 @@ export class LinkedView {
         !(age >= 0 && age < PRESENTATION_LIMIT_MS) ||
         player.srcObject !== this.stream
       )
-        return this.close("failed");
+        return this.playbackFailed();
       const first = !this.presented;
       this.presented = true;
       this.presentationDeadline =
@@ -463,7 +471,7 @@ export class LinkedView {
       this.phase === "connecting" &&
       this.stream === stream
     ) {
-      if (!this.hasVideo()) return this.close("failed");
+      if (!this.hasVideo()) return this.playbackFailed();
       if (this.requestInput) this.player = player;
       this.limit(LIMIT_MS);
       this.publish("viewing", stream);

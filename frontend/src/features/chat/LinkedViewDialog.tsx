@@ -35,7 +35,8 @@ export function LinkedViewDialog({
   const video = useRef<HTMLVideoElement>(null);
   const [attempt, setAttempt] = useState(0);
   const [actualSize, setActualSize] = useState(false);
-  const [{ phase, stream, route, control, requested }, setState] =
+  const [resolution, setResolution] = useState("");
+  const [{ phase, stream, route, control, requested, videoFailure }, setState] =
     useState<ViewState>({
       phase: host ? "waiting" : "connecting",
     });
@@ -65,8 +66,20 @@ export function LinkedViewDialog({
   useLayoutEffect(() => {
     const el = video.current;
     if (!el || !stream) return;
+    const resize = () => {
+      if (el.srcObject !== stream) return;
+      const { videoWidth, videoHeight } = el;
+      setResolution(
+        videoWidth && videoHeight ? videoWidth + " × " + videoHeight : "",
+      );
+    };
+    el.addEventListener("resize", resize);
+    el.addEventListener("loadeddata", resize);
     el.srcObject = stream;
     return () => {
+      el.removeEventListener("resize", resize);
+      el.removeEventListener("loadeddata", resize);
+      setResolution("");
       el.srcObject = null;
     };
   }, [stream]);
@@ -118,15 +131,16 @@ export function LinkedViewDialog({
                     ? "linkedView.waitingControl"
                     : phase === "connecting"
                       ? "call.connecting"
-                      : `linkedView.${phase}`,
+                      : `linkedView.${videoFailure ?? phase}`,
           )}
           {route && (
             <> · {route === "turn" ? "TURN" : t("direct.directShort")}</>
           )}
+          {phase === "viewing" && resolution && <> · {resolution}</>}
         </p>
         {((requested && isMacOverlay()) ||
           phase === "verify" ||
-          (requestInput && phase === "failed")) && (
+          (requestInput && phase === "failed" && !videoFailure)) && (
           <p>{t("linkedView.inputDetail")}</p>
         )}
         {stream && (
@@ -153,7 +167,7 @@ export function LinkedViewDialog({
               onLoadedData={(event) =>
                 session.current?.firstFrame(stream, event.currentTarget)
               }
-              onError={() => session.current?.close("failed")}
+              onError={() => session.current?.playbackFailed()}
             />
           </div>
         )}
@@ -175,11 +189,14 @@ export function LinkedViewDialog({
                   : "common.close",
             )}
           </Button>
-          {phase === "failed" && allowed && !revoked.current && (
-            <Button onClick={() => setAttempt((previous) => previous + 1)}>
-              {t("common.retry")}
-            </Button>
-          )}
+          {phase === "failed" &&
+            videoFailure !== "playerUnsupported" &&
+            allowed &&
+            !revoked.current && (
+              <Button onClick={() => setAttempt((previous) => previous + 1)}>
+                {t("common.retry")}
+              </Button>
+            )}
           {phase === "verify" && (
             <Button onClick={() => void session.current?.verify()}>
               {t("linkedView.control")}
