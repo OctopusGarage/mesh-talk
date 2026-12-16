@@ -69,7 +69,10 @@ it("only a selected sender can request approval and the request never opens capt
   frame("stop", "viewer", id.replace("1", "2"));
   expect(update).toHaveBeenCalledTimes(1);
   frame("stop");
-  expect(update).toHaveBeenLastCalledWith({ phase: "ended" });
+  expect(update).toHaveBeenLastCalledWith({
+    phase: "ended",
+    endReason: "peerEnded",
+  });
   expect(calls.signal).not.toHaveBeenCalled();
 });
 it.each([
@@ -111,7 +114,10 @@ it("expires waiting and rejects late approval", async () => {
   vi.advanceTimersByTime(60000);
   await view.approve();
   expect(picker).not.toHaveBeenCalled();
-  expect(update).toHaveBeenLastCalledWith({ phase: "failed" });
+  expect(update).toHaveBeenLastCalledWith({
+    phase: "failed",
+    endReason: "setupExpired",
+  });
   expect(vi.getTimerCount()).toBe(0);
 });
 it("stops a late picker result after runtime replacement without disturbing the new host", async () => {
@@ -438,6 +444,8 @@ async function startViewer(
     onmessage: null as null | ((event: { data: string }) => void),
   };
   const pc = {
+    connectionState: "connecting",
+    onconnectionstatechange: undefined as undefined | (() => void),
     createDataChannel: (label: string) => Object.assign(channel, { label }),
     addTransceiver: vi.fn(),
     createOffer: vi.fn(),
@@ -493,6 +501,59 @@ async function startViewer(
     view.firstFrame(stream, player as unknown as HTMLVideoElement);
   return { view, video, pc, stream, channel, player, play, present };
 }
+
+it.each(["disconnected", "failed"])(
+  "retires control on %s and ignores late events after a fresh attempt",
+  async (state) => {
+    const { pc, play, present, channel, video } = await startViewer(
+      undefined,
+      true,
+    );
+    play();
+    present();
+    const late = pc.onconnectionstatechange!;
+    pc.connectionState = state;
+    late();
+    expect(update).toHaveBeenLastCalledWith({
+      phase: "failed",
+      endReason: "connectionLost",
+    });
+    expect(channel.close).toHaveBeenCalledOnce();
+    expect(video.stop).toHaveBeenCalledOnce();
+    expect(pc.close).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+    const next = new LinkedView(
+      "viewer",
+      "owner",
+      false,
+      update,
+      undefined,
+      true,
+    );
+    expect(next.start()).toBe(true);
+    late();
+    expect(update).toHaveBeenLastCalledWith({ phase: "verify" });
+    expect(linkedInput.verifyController).toHaveBeenCalledOnce();
+  },
+);
+
+it.each([false, true])(
+  "reports visit expiry even when the deadline timer is delayed (%s)",
+  async (delayed) => {
+    const { view, play, pc } = await startViewer();
+    play();
+    if (delayed) {
+      vi.setSystemTime(Date.now() + 600000);
+      view.receive("{}");
+    } else vi.advanceTimersByTime(600000);
+    expect(update).toHaveBeenLastCalledWith({
+      phase: "ended",
+      endReason: "visitExpired",
+    });
+    expect(pc.close).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  },
+);
 
 it("ends a frozen live visit on the existing heartbeat without another input", async () => {
   const { channel, play, present, player } = await startViewer(undefined, true);

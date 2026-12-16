@@ -1941,6 +1941,10 @@
     "sharing": "Compartiendo · Solo lectura",
     "viewing": "Viendo · Sin sonido",
     "ended": "Sesión finalizada",
+    "peerEnded": "El otro equipo finalizó la sesión.",
+    "connectionLost": "Se perdió la conexión. Comprueba la red de ambos equipos y vuelve a intentarlo.",
+    "setupExpired": "La solicitud caducó al cabo de un minuto. Comprueba que ambos equipos estén listos y vuelve a intentarlo.",
+    "visitExpired": "La sesión de 10 minutos ha terminado. Inicia otra para continuar.",
     "playbackStopped": "La pantalla ha dejado de actualizarse. Vuelve a conectarte para ver la imagen actual.",
     "playerUnsupported": "Este reproductor no puede verificar el vídeo en directo para habilitar el control. Cierra esta ventana y elige «Ver pantalla».",
     "failed": "No se pudo conectar. Comprueba la red y los permisos para compartir en el equipo remoto e inténtalo de nuevo."

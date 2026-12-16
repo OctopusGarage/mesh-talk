@@ -1941,6 +1941,10 @@
     "sharing": "Sharing · View only",
     "viewing": "Viewing · No sound",
     "ended": "Session ended",
+    "peerEnded": "The other computer ended the session.",
+    "connectionLost": "Connection lost. Check the network on both computers, then retry.",
+    "setupExpired": "The one-minute request expired. Make sure both computers are ready, then retry.",
+    "visitExpired": "The 10-minute session ended. Start a new session to continue.",
     "playbackStopped": "Screen updates stopped. Reconnect to see the latest picture.",
     "playerUnsupported": "This player cannot verify live video for control. Close this window and choose View screen.",
     "failed": "Could not connect. Check connectivity and the sharing permission on the host, then retry."

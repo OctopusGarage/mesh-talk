@@ -25,6 +25,15 @@ negotiation with the same device ID and repeats membership checks. Requests for 
 controller authentication. An attended host must be waiting again. A
 prepared host can keep its original permission and deadline.
 
+A matching stop from the selected computer ends the visit without offering
+a retry. Do not infer whether the user declined, revoked or closed the window.
+A disconnected or failed WebRTC connection releases input and media immediately
+and offers a manual retry. Never reconnect in the background. Distinguish
+the one-minute setup timeout from the ten-minute visit limit, including when
+a resumed WebView processes an event before the overdue timer. These outcomes
+use the existing visit deadline and connection events. They add no idle work,
+retained session history or signaling fields.
+
 Use the existing authenticated device signaling and configured call ICE
 servers. The `linked-view/1` prefix distinguishes this exchange from voice
 and video calls. It can travel on a direct channel or through the live, sealed

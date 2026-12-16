@@ -543,7 +543,15 @@ for (const path of paths) {
           );
         else await pages[1].evaluate(() => window.__callMediaHarness.revoke());
         if (!blocked)
-          await expect.poll(phase, { timeout: 30000 }).toBe("ended");
+          await expect
+            .poll(
+              () =>
+                pages[0].evaluate(() =>
+                  window.__callMediaHarness.linkedStatus(),
+                ),
+              { timeout: 30000 },
+            )
+            .toMatchObject({ phase: "ended", endReason: "peerEnded" });
         await expect
           .poll(() =>
             pages[1].evaluate(() => window.__callMediaHarness.cleaned()),

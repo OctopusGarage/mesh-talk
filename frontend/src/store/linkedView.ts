@@ -23,6 +23,7 @@ type Phase =
   | "failed";
 export type ViewState = {
   phase: Phase;
+  endReason?: "peerEnded" | "connectionLost" | "setupExpired" | "visitExpired";
   videoFailure?: "playbackStopped" | "playerUnsupported";
   control?: boolean;
   requested?: boolean;
@@ -254,7 +255,11 @@ export class LinkedView {
     this.localToken = undefined;
     this.publish(this.phase, this.stream);
   }
-  private publish(phase: Phase, stream?: MediaStream) {
+  private publish(
+    phase: Phase,
+    stream?: MediaStream,
+    endReason?: ViewState["endReason"],
+  ) {
     this.phase = phase;
     this.stream = stream;
     if (phase === "viewing" && this.enabled && this.frameHandle === undefined) {
@@ -266,6 +271,7 @@ export class LinkedView {
     this.update({
       phase,
       stream,
+      ...(endReason && { endReason }),
       ...(this.videoFailure && { videoFailure: this.videoFailure }),
       ...(this.route && stream ? { route: this.route } : {}),
       ...(this.enabled &&
@@ -279,10 +285,13 @@ export class LinkedView {
   private limit(ms: number) {
     clearTimeout(this.timer);
     this.deadline = Date.now() + ms;
-    this.timer = setTimeout(
-      () => this.close(ms === SETUP_MS ? "failed" : "ended"),
-      ms,
-    );
+    this.timer = setTimeout(() => this.expire(), ms);
+  }
+
+  private expire() {
+    if (this.phase === "sharing" || this.phase === "viewing")
+      this.close("ended", true, "visitExpired");
+    else this.close("failed", true, "setupExpired");
   }
 
   private current() {
@@ -297,7 +306,11 @@ export class LinkedView {
       this.playbackFailed();
       return false;
     }
-    if (Date.now() < this.deadline && this.authorized()) return true;
+    if (Date.now() >= this.deadline) {
+      this.expire();
+      return false;
+    }
+    if (this.authorized()) return true;
     this.close("ended");
     return false;
   }
@@ -319,7 +332,7 @@ export class LinkedView {
     }
     if (typeof msg?.id !== "string" || !/^[a-f0-9-]{36}$/.test(msg.id)) return;
     if (msg.id === this.id && msg.type === "stop")
-      return this.close("ended", false);
+      return this.close("ended", false, "peerEnded");
     if (typeof msg.sdp !== "string" || !msg.sdp) return;
     if (this.host && this.phase === "waiting" && msg.type === "offer") {
       this.id = msg.id;
@@ -400,8 +413,12 @@ export class LinkedView {
     const pc = (this.pc = new RTCPeerConnection({ iceServers }));
     pc.onconnectionstatechange = () => {
       if (!this.current()) return;
-      if (["disconnected", "closed", "failed"].includes(pc.connectionState))
-        this.close(pc.connectionState === "failed" ? "failed" : "ended");
+      if (
+        pc.connectionState === "disconnected" ||
+        pc.connectionState === "failed"
+      )
+        this.close("failed", true, "connectionLost");
+      else if (pc.connectionState === "closed") this.close("ended");
       else if (
         this.host &&
         this.phase === "connecting" &&
@@ -543,7 +560,11 @@ export class LinkedView {
     }
   }
 
-  close(phase: "ended" | "failed" = "ended", notify = true) {
+  close(
+    phase: "ended" | "failed" = "ended",
+    notify = true,
+    endReason?: ViewState["endReason"],
+  ) {
     if (slot.active !== this) return;
     slot.active = undefined;
     clearTimeout(this.timer);
@@ -558,7 +579,7 @@ export class LinkedView {
       this.receivedVideo = undefined;
     }
     this.pc?.close();
-    this.publish(phase);
+    this.publish(phase, undefined, endReason);
     if (notify && this.id) void this.send("stop").catch(() => {});
   }
 }

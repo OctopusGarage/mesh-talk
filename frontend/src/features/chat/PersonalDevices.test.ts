@@ -498,7 +498,12 @@ it.each(["Windows NT 10.0", "X11; Linux x86_64"])(
   },
 );
 
-it("shows received dimensions and clears them on playback failure and retry", async () => {
+it.each(["playback", "disconnect"] as const)(
+  "clears dimensions and offers an explicit retry after %s failure",
+  checkViewerRetry,
+);
+
+async function checkViewerRetry(failure: "playback" | "disconnect") {
   vi.spyOn(calls, "iceServers").mockResolvedValue([]);
   vi.spyOn(calls, "signal").mockResolvedValue();
   vi.mocked(chat.getDeviceSyncStatus).mockResolvedValue([status("host")]);
@@ -512,6 +517,8 @@ it("shows received dimensions and clears them on playback failure and retry", as
   const connection = {
     addTransceiver: vi.fn(),
     createOffer: () => new Promise(() => {}),
+    connectionState: "connected",
+    onconnectionstatechange: undefined as undefined | (() => void),
     close: vi.fn(),
     ontrack: undefined as
       undefined | ((event: { track: typeof track }) => void),
@@ -549,9 +556,15 @@ it("shows received dimensions and clears them on playback failure and retry", as
   await size(1280, 720);
   expect(document.body.textContent).toContain("1280 × 720");
   await act(async () => {
-    player.dispatchEvent(new Event("error"));
+    if (failure === "playback") player.dispatchEvent(new Event("error"));
+    else {
+      connection.connectionState = "disconnected";
+      connection.onconnectionstatechange!();
+    }
   });
-  expect(document.body.textContent).toContain("Screen updates stopped");
+  const message =
+    failure === "playback" ? "Screen updates stopped" : "Connection lost";
+  expect(document.body.textContent).toContain(message);
   expect(document.body.textContent).not.toContain("1280 × 720");
   expect(track.stop).toHaveBeenCalledOnce();
   const retry = [...document.querySelectorAll("button")].find(
@@ -559,6 +572,6 @@ it("shows received dimensions and clears them on playback failure and retry", as
   )!;
   await act(async () => retry.click());
   await size(640, 360);
-  expect(document.body.textContent).not.toContain("Screen updates stopped");
+  expect(document.body.textContent).not.toContain(message);
   expect(document.body.textContent).not.toContain("640 × 360");
-});
+}

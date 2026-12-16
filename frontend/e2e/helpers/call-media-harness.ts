@@ -5,6 +5,7 @@ export type Harness = {
   linkedStatus: () => {
     phase?: string;
     videoFailure?: string;
+    endReason?: string;
     captureGeneration: number;
     iceFailed: boolean;
   };
@@ -104,7 +105,7 @@ export async function prepareCallMedia(
       };
       const inputLog=[];
       let peerRemoved = false;
-      let linkedPeer, viewPhase, videoFailure, prepared, views, viewer, inputSession;
+      let linkedPeer, viewPhase, endReason, videoFailure, prepared, views, viewer, inputSession;
       const callRows = new Map();
       let captureGeneration = 0;
       window.__TAURI_INTERNALS__ = { transformCallback: () => 1, unregisterCallback: () => {}, invoke: async (command, args) => {
@@ -171,7 +172,7 @@ export async function prepareCallMedia(
         }),
         connectionWaiters: () => connectionWaiters,
         inputLog:()=>inputLog,
-        linkedStatus:()=>({phase:viewPhase,videoFailure,captureGeneration,iceFailed}),
+        linkedStatus:()=>({phase:viewPhase,endReason,videoFailure,captureGeneration,iceFailed}),
         pauseInput:()=>prepared.pausePreparedInput(),
         linked: async (peer, host, control=false) => {
           linkedPeer = peer;
@@ -200,7 +201,8 @@ export async function prepareCallMedia(
           video.tabIndex=0;
           video.autoplay = video.muted = true;
           document.body.append(video);
-          const session = viewer = new views.LinkedView(peer, owner, false, ({phase,stream,control:active,videoFailure:failure}) => {
+          const session = viewer = new views.LinkedView(peer, owner, false, ({phase,stream,control:active,endReason:reason,videoFailure:failure}) => {
+            endReason = reason;
             videoFailure = failure;
             if(active&&!release)release=captureInput(video,input=>session.input(input),()=>session.close());
             if(!active&&release){release();release=null;}

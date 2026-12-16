@@ -36,10 +36,12 @@ export function LinkedViewDialog({
   const [attempt, setAttempt] = useState(0);
   const [actualSize, setActualSize] = useState(false);
   const [resolution, setResolution] = useState("");
-  const [{ phase, stream, route, control, requested, videoFailure }, setState] =
-    useState<ViewState>({
-      phase: host ? "waiting" : "connecting",
-    });
+  const [
+    { phase, stream, route, control, requested, endReason, videoFailure },
+    setState,
+  ] = useState<ViewState>({
+    phase: host ? "waiting" : "connecting",
+  });
   useLayoutEffect(() => {
     if (!allowed || revoked.current) {
       revoked.current = true;
@@ -131,7 +133,7 @@ export function LinkedViewDialog({
                     ? "linkedView.waitingControl"
                     : phase === "connecting"
                       ? "call.connecting"
-                      : `linkedView.${videoFailure ?? phase}`,
+                      : `linkedView.${videoFailure ?? endReason ?? phase}`,
           )}
           {route && (
             <> · {route === "turn" ? "TURN" : t("direct.directShort")}</>
@@ -140,9 +142,10 @@ export function LinkedViewDialog({
         </p>
         {((requested && supportsLinkedInputHost()) ||
           phase === "verify" ||
-          (requestInput && phase === "failed" && !videoFailure)) && (
-          <p>{t("linkedView.inputDetail")}</p>
-        )}
+          (requestInput &&
+            phase === "failed" &&
+            !endReason &&
+            !videoFailure)) && <p>{t("linkedView.inputDetail")}</p>}
         {stream && (
           <div
             className="min-w-0 max-h-[66vh] overflow-auto overscroll-none bg-black"

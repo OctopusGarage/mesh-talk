@@ -1941,6 +1941,10 @@
     "sharing": "Compartilhando · Somente visualização",
     "viewing": "Visualizando · Sem áudio",
     "ended": "Sessão encerrada",
+    "peerEnded": "O outro computador encerrou a sessão.",
+    "connectionLost": "A conexão caiu. Verifique a rede dos dois computadores e tente novamente.",
+    "setupExpired": "A solicitação expirou após um minuto. Verifique se os dois computadores estão prontos e tente novamente.",
+    "visitExpired": "A sessão de 10 minutos terminou. Inicie outra para continuar.",
     "playbackStopped": "A tela parou de atualizar. Reconecte para ver a imagem atual.",
     "playerUnsupported": "Este reprodutor não pode verificar o vídeo ao vivo para ativar o controle. Feche a janela e escolha “Ver tela”.",
     "failed": "Falha na conexão. Confira a rede e a permissão de compartilhamento no computador remoto e tente novamente."
