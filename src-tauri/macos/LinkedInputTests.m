@@ -9,9 +9,18 @@ static void recordEvent(CGEventTapLocation tap, CGEventRef event) {
     assert(tap == kCGSessionEventTap && count < 16);
     events[count++] = CGEventCreateCopy(event);
 }
+static bool failRightUp;
+static CGEventRef mouseEvent(CGEventSourceRef source, CGEventType type, CGPoint p, CGMouseButton button) {
+    if (failRightUp && type == kCGEventRightMouseUp) return NULL;
+    return CGEventCreateMouseEvent(source, type, p, button);
+}
+#define CGEventCreateMouseEvent mouseEvent
+#define CGEventCreate(source) CGEventCreateMouseEvent(source, kCGEventMouseMoved, CGPointMake(41, 73), kCGMouseButtonLeft)
 #define CGEventPost recordEvent
 #include "LinkedInput.m"
 #undef CGEventPost
+#undef CGEventCreate
+#undef CGEventCreateMouseEvent
 
 static uint32_t retired;
 static void retire(uint32_t generation) {
@@ -33,7 +42,7 @@ int main(void) {
         assert(retired == 0);
         assert(mesh_input_pointer(1, 100, 200, 0));
         assert(mesh_input_pointer(2, 500, 250, 0));
-        assert(mesh_input_pointer(3, 500, 250, 0));
+        assert(mesh_input_pointer(3, 650, 320, 0));
         assert(mesh_input_pointer(4, 500, 250, 0));
         assert(mesh_input_pointer(5, 500, 250, 60));
         assert(!mesh_input_pointer(6, 500, 250, 60));
@@ -42,6 +51,7 @@ int main(void) {
         assert(CGEventGetType(events[1]) == kCGEventLeftMouseDragged);
         assert(CGPointEqualToPoint(CGEventGetLocation(events[1]), CGPointMake(500,250)));
         assert(CGEventGetType(events[2]) == kCGEventLeftMouseUp);
+        assert(CGPointEqualToPoint(CGEventGetLocation(events[2]), CGPointMake(650,320)));
         assert(CGEventGetType(events[3]) == kCGEventRightMouseDown);
         assert(CGEventGetType(events[4]) == kCGEventRightMouseUp);
         assert(CGEventGetType(events[5]) == kCGEventScrollWheel);
@@ -57,6 +67,13 @@ int main(void) {
         assert(CGEventGetType(events[7]) == kCGEventKeyUp);
         assert(CGEventGetFlags(events[8]) & kCGEventFlagMaskCommand);
         assert(CGEventGetIntegerValueField(events[9], kCGKeyboardEventKeycode) == 8);
+        failRightUp = true;
+        assert(!mesh_input_pointer(4, 500, 250, 0));
+        assert(count == 10);
+        assert(mesh_input_pointer(1, 100, 200, 0));
+        mesh_cancel_drag();
+        assert(count == 12 && CGEventGetType(events[11]) == kCGEventLeftMouseUp);
+        assert(CGPointEqualToPoint(CGEventGetLocation(events[11]), CGPointMake(41,73)));
         for (size_t i = 0; i < count; ++i) CFRelease(events[i]);
     }
 }

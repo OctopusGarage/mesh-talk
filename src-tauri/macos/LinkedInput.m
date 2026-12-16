@@ -41,8 +41,15 @@ bool mesh_input_pointer(int kind, double x, double y, int delta) {
         return sendEvent(wheel, 0);
     }
     if (kind == 4) {
-        if (!sendEvent(CGEventCreateMouseEvent(NULL, kCGEventRightMouseDown, p, kCGMouseButtonRight), 0)) return false;
-        return sendEvent(CGEventCreateMouseEvent(NULL, kCGEventRightMouseUp, p, kCGMouseButtonRight), 0);
+        CGEventRef down = CGEventCreateMouseEvent(NULL, kCGEventRightMouseDown, p, kCGMouseButtonRight);
+        if (!down) return false;
+        CGEventRef up = CGEventCreateMouseEvent(NULL, kCGEventRightMouseUp, p, kCGMouseButtonRight);
+        if (!up) {
+            CFRelease(down);
+            return false;
+        }
+        sendEvent(down, 0);
+        return sendEvent(up, 0);
     }
     const CGEventType types[] = { kCGEventMouseMoved, kCGEventLeftMouseDown,
                                   kCGEventLeftMouseDragged, kCGEventLeftMouseUp };
@@ -51,6 +58,15 @@ bool mesh_input_pointer(int kind, double x, double y, int delta) {
     if (!event) return false;
     if (kind == 1 || kind == 3) CGEventSetIntegerValueField(event, kCGMouseEventClickState, 1);
     return sendEvent(event, 0);
+}
+
+void mesh_cancel_drag(void) {
+    // The local user may have moved the pointer since the last remote event.
+    CGEventRef current = CGEventCreate(NULL);
+    if (!current) return;
+    CGPoint location = CGEventGetLocation(current);
+    CFRelease(current);
+    mesh_input_pointer(3, location.x, location.y, 0);
 }
 
 bool mesh_input_key(uint16_t code, bool command, const UniChar *text, size_t length) {

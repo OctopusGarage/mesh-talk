@@ -14,6 +14,8 @@ unsafe extern "C" {
     #[cfg(not(test))]
     fn mesh_input_pointer(kind: i32, x: f64, y: f64, delta: i32) -> bool;
     #[cfg(not(test))]
+    fn mesh_cancel_drag();
+    #[cfg(not(test))]
     fn mesh_input_key(code: u16, command: bool, text: *const u16, length: usize) -> bool;
 }
 
@@ -26,6 +28,10 @@ thread_local! {
 unsafe fn mesh_input_pointer(kind: i32, _: f64, _: f64, _: i32) -> bool {
     POINTER.with_borrow_mut(|events| events.push(kind));
     true
+}
+#[cfg(test)]
+unsafe fn mesh_cancel_drag() {
+    POINTER.with_borrow_mut(|events| events.push(-1));
 }
 #[cfg(test)]
 unsafe fn mesh_input_key(_: u16, _: bool, _: *const u16, _: usize) -> bool {
@@ -194,16 +200,16 @@ struct Visit {
     next: u64,
     expires: Instant,
     last: Instant,
-    drag: Option<(f64, f64)>,
+    dragging: bool,
     _retired: tokio::sync::oneshot::Sender<()>,
 }
 
 impl Drop for Visit {
     fn drop(&mut self) {
-        if let Some((x, y)) = self.drag.take() {
+        if self.dragging {
             // SAFETY: only release the primary button posted by this visit.
             unsafe {
-                mesh_input_pointer(3, x, y, 0);
+                mesh_cancel_drag();
             }
         }
     }
@@ -283,6 +289,28 @@ fn matches_screen(display: u64, w: u32, h: u32) -> bool {
         && (w as f64 * b as f64 - h as f64 * a as f64).abs() <= (a + b) as f64
 }
 
+fn apply_to_visit(
+    active: &mut Option<Visit>,
+    session: &str,
+    seq: u64,
+    now: Instant,
+    input: Input,
+    display: u64,
+) -> Result<(), CommandError> {
+    let v = active
+        .as_mut()
+        .filter(|v| v.valid(session, seq, now))
+        .ok_or_else(denied)?;
+    if !v.apply(input, display) {
+        // A partial native post may leave the primary button held.
+        *active = None;
+        return Err(denied());
+    }
+    v.next += 1;
+    v.last = now;
+    Ok(())
+}
+
 impl Visit {
     fn valid(&self, id: &str, seq: u64, now: Instant) -> bool {
         self.id == id
@@ -316,7 +344,7 @@ impl Visit {
                 let (w, h) = dimensions(display);
                 let x = x * f64::from(w - 1);
                 let y = y * f64::from(h - 1);
-                let kind = match (action, self.drag.is_some()) {
+                let kind = match (action, self.dragging) {
                     (Action::Move, false) => 0,
                     (Action::Down, false) => 1,
                     (Action::Move, true) => 2,
@@ -329,7 +357,7 @@ impl Visit {
                 if !unsafe { mesh_input_pointer(kind, x, y, delta) } {
                     return false;
                 }
-                self.drag = matches!(kind, 1 | 2).then_some((x, y));
+                self.dragging = matches!(kind, 1 | 2);
                 true
             }
         }
@@ -512,21 +540,11 @@ pub(crate) async fn linked_input(
                         next: 1,
                         expires: now + SESSION,
                         last: now,
-                        drag: None,
+                        dragging: false,
                     });
                     return Ok(());
                 }
-                let v = g
-                    .active
-                    .as_mut()
-                    .filter(|v| v.valid(&session, seq, now))
-                    .ok_or_else(denied)?;
-                if !v.apply(input, screen) {
-                    return Err(denied());
-                }
-                v.next += 1;
-                v.last = now;
-                Ok(())
+                apply_to_visit(&mut g.active, &session, seq, now, input, screen)
             })
         })
         .await?;
@@ -572,7 +590,7 @@ mod tests {
             next: 4,
             expires: now + SESSION,
             last: now,
-            drag: None,
+            dragging: false,
         };
         assert!(visit.valid("a", 4, now));
         assert!(!visit.valid("b", 4, now));
@@ -581,14 +599,14 @@ mod tests {
         assert!(!visit.valid("a", 4, now + SILENCE));
     }
     #[test]
-    fn dropping_a_drag_releases_the_owned_button_once() {
+    fn normal_and_interrupted_drags_release_once() {
         let now = Instant::now();
-        let mut v = Visit {
+        let visit = || Visit {
             id: "test".into(),
             next: 1,
             last: now,
             expires: now + SESSION,
-            drag: None,
+            dragging: false,
             _retired: tokio::sync::oneshot::channel().0,
         };
         let pointer = |action, x| Input::Point {
@@ -598,13 +616,26 @@ mod tests {
             delta: 0,
         };
         let display = (1920 << 16) | 1080;
+        let mut v = visit();
+        assert!(v.apply(pointer(Action::Down, 0.1), display));
+        assert!(v.apply(pointer(Action::Up, 0.9), display));
+        drop(v);
+        POINTER.with_borrow_mut(|events| assert_eq!(std::mem::take(events), [1, 3]));
+
+        let mut v = visit();
         assert!(!v.apply(pointer(Action::Down, 1.1), display));
         assert!(!v.apply(pointer(Action::Up, 0.5), display));
         assert!(v.apply(pointer(Action::Down, 0.5), display));
         assert!(!v.apply(pointer(Action::Down, 0.5), display));
         assert!(v.apply(pointer(Action::Move, 0.25), display));
-        drop(v);
-        POINTER.with_borrow_mut(|events| assert_eq!(std::mem::take(events), [1, 2, 3]));
+        let mut active = Some(v);
+        let mut apply =
+            |id, x| apply_to_visit(&mut active, id, 1, now, pointer(Action::Up, x), display);
+        assert!(apply("other", 0.3).is_err());
+        POINTER.with_borrow(|events| assert_eq!(events.as_slice(), [1, 2]));
+        assert!(apply("test", f64::NAN).is_err());
+        assert!(active.is_none());
+        POINTER.with_borrow_mut(|events| assert_eq!(std::mem::take(events), [1, 2, -1]));
     }
     #[test]
     fn bounds_keys_and_monitor_geometry() {

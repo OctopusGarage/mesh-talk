@@ -112,14 +112,16 @@ static bool modifiersClear(void) {
               GetAsyncKeyState(VK_RWIN)) & 0x8000);
 }
 
+void mesh_cancel_drag(void) {
+    INPUT release = {0};
+    release.type = INPUT_MOUSE;
+    release.mi.dwFlags = MOUSEEVENTF_LEFTUP;
+    SendInput(1, &release, sizeof(INPUT));
+}
+
 bool mesh_input_pointer(int kind, double x, double y, int delta) {
     INPUT events[3] = {0};
     for (int i = 0; i < 3; ++i) events[i].type = INPUT_MOUSE;
-    // A teardown release never moves the cursor or initiates a new drag.
-    if (kind == 3) {
-        events[0].mi.dwFlags = MOUSEEVENTF_LEFTUP;
-        return SendInput(1, events, sizeof(INPUT)) == 1;
-    }
     uint64_t display = mesh_input_display();
     DWORD w = (display >> 16) & 0xffff, h = display & 0xffff;
     if (w < 2 || h < 2 || !(x >= 0 && x <= w - 1 && y >= 0 && y <= h - 1) ||
@@ -133,6 +135,10 @@ bool mesh_input_pointer(int kind, double x, double y, int delta) {
     case 1:
         if (GetAsyncKeyState(VK_LBUTTON) & 0x8000) return false;
         events[count++].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+        break;
+    case 3:
+        // The last move may have been coalesced before the controller sent Up.
+        events[count++].mi.dwFlags = MOUSEEVENTF_LEFTUP;
         break;
     case 4:
         if (GetAsyncKeyState(VK_RBUTTON) & 0x8000) return false;

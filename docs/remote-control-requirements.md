@@ -221,8 +221,12 @@ A challenge every second bounds accepted input age to under two seconds.
 The host checks order, limits incoming JSON to 512 characters, serializes
 at most 16 pending events and rejects local IPC delayed over 800 ms.
 The sender stops above 8 KiB of buffered data. Native visits expire after
-four seconds of silence or ten minutes, whichever comes first. Teardown
-releases an owned drag. Reject a changed monitor, unavailable console,
+four seconds of silence or ten minutes, whichever comes first. On normal release,
+use the final pointer coordinates even if the controller skipped a move.
+If native input fails, retire that visit immediately.
+On interruption, attempt only a button release at the current cursor position
+for a drag owned by the visit. Never replay the last remote coordinates.
+Reject a changed monitor, unavailable console,
 secure input, stale visit or wrong owner. Measure native capture and
 per-event costs separately. No input timer runs before a visit. While the Mac picker grant exists,
 observe sleep, screen sleep, session deactivation, screen lock and display

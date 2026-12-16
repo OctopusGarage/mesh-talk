@@ -439,6 +439,13 @@ replacement can proceed while the batch is held and can fence its result.
 
 ## R03: Actual work owns its lifetime
 
+Separate successful completion from cancellation when intermediate events
+can be coalesced. Apply the final value on success. On cancellation, release
+only resources still owned by that operation without replaying stale state.
+For linked input, pair `normal_and_interrupted_drags_release_once` with both
+[non-posting native fixtures](remote-control-requirements.md#experimental-desktop-input).
+Check a different final position, a partial post and a local cursor move.
+
 Verify each native termination entry before global resource cleanup. The
 desktop exit owner must join storage users while the main loop can still
 dispatch callbacks. A final exit notification is too late to start an async
