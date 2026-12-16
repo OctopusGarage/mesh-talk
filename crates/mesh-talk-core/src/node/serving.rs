@@ -648,7 +648,7 @@ impl Node {
                         store.revision() != before
                     };
                     if changed {
-                        self.delivery_status_notify.notify_waiters();
+                        self.note_delivery_change();
                     }
                 }
                 self.recycle_sync_channel(channel);

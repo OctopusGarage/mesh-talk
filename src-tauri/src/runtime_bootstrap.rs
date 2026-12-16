@@ -487,13 +487,19 @@ async fn forward_ui_changes<R: tauri::Runtime>(
         let status = current.sync_status != observed.sync_status;
         let receipts = current.read_receipts != observed.read_receipts;
         let received = current.reception != observed.reception;
+        let delivery = if current.delivery != observed.delivery {
+            Some("delivery")
+        } else {
+            (current.private_delivery != observed.private_delivery).then_some("private_delivery")
+        };
         let kinds = if current.state != observed.state || (received && reception_scope.is_none()) {
-            [Some("state"), None, None]
+            [Some("state"), None, None, None]
         } else {
             [
                 documents.then_some("documents"),
                 status.then_some("sync_status"),
                 (receipts && !documents).then_some("read_receipts"),
+                delivery,
             ]
         };
         // A later revision during emission remains ready on the next changed().
@@ -1560,6 +1566,8 @@ mod tests {
             ),
         ));
         changes.send_replace(DesktopUiRevisions {
+            private_delivery: 1,
+            delivery: 1,
             state: 1,
             reception: 0,
             documents: 1,
@@ -1587,6 +1595,22 @@ mod tests {
                     .unwrap(),
                 expected
             );
+        }
+        for expected in ["private_delivery", "delivery"] {
+            changes.send_modify(|current| {
+                current.private_delivery += 1;
+                if expected == "delivery" {
+                    current.delivery += 1;
+                }
+            });
+            assert_eq!(
+                tokio::time::timeout(std::time::Duration::from_secs(2), received.recv())
+                    .await
+                    .unwrap()
+                    .unwrap(),
+                expected
+            );
+            assert!(received.try_recv().is_err());
         }
         inject.store(true, Ordering::SeqCst);
         changes.send_modify(|current| current.documents += 1);

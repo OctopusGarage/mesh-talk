@@ -756,6 +756,7 @@ export interface NodeStateChangedEvent {
     | "state"
     | "roster"
     | "delivery"
+    | "private_delivery"
     | "files"
     | "documents"
     | "sync_status"

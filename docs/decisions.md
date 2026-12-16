@@ -26,6 +26,13 @@ on its busy socket. Compare common-capacity variants with fixed reservations,
 identical peers, relay delays and file sizes. Require both timely chat receipts
 and background completion before raising the ceiling.
 
+## Separate private delivery progress from group custody reads
+
+A private retry used to cause signed message reads for every loaded outgoing
+row of the open group. Keep the internal delivery wake and use the existing
+[desktop revisions](event-driven-design.md) for host notification. Unknown
+delivery changes retain the broader refresh. No extra timer or reader is needed.
+
 ## Keep completed send work independent of receive checkpoint capacity
 
 When receive checkpoints occupy the optional store, a publication may lose

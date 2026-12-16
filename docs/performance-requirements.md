@@ -613,6 +613,11 @@ reproduction; never describe a passing correctness test as performance acceptanc
    Qualify scan completion against current source and semantic inputs, before
    and after work. Failed discovery keeps a separate bounded wait; it cannot
    acknowledge EOF or repeatedly hydrate the same blocked item on observer wakes.
+   With a group open, private delivery retries and file progress alone must
+   issue zero channel custody queries and zero group operation refreshes.
+   Verify a concurrent group change still refreshes historical copy counts
+   and an open private chat receives fresh delivery status. Include pending
+   page acknowledgement, installation and legacy notifications in coverage.
    Preserve invalidation domains through batching and acknowledgement; a roster
    heartbeat must not reload unrelated settings or history. Empty pages do not
    imply a global change. Presentation metadata does not renew user activity.

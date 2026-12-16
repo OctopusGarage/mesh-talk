@@ -462,7 +462,7 @@ it("keeps repeated roster pages out of document and full group refreshes", async
       "roster",
       ["unknown"],
       { roster: true },
-      Array(8).fill("roster"),
+      Array(9).fill("roster"),
     ]) {
       kinds = broadHint;
       invoke.mockClear();
@@ -9093,6 +9093,8 @@ it("updates an existing one-copy group row to two on a native delivery invalidat
         device_id: "me",
         account_id: "myacct",
       });
+    if (command === "owner_delivery_statuses")
+      return Promise.resolve([{ id: "dm-one", status: "delivered" }]);
     if (command === "channel_custody_statuses")
       return Promise.resolve([
         { id: "confirmed-group-message", replicas, post_offices: 1 },
@@ -9120,6 +9122,20 @@ it("updates an existing one-copy group row to two on a native delivery invalidat
       },
     });
     const before = useChat.getState().messages["channel:team"][0];
+    invoke.mockClear();
+    for (const kind of ["files", "private_delivery"] as const) {
+      captured.current!.onStateChanged({
+        owner: "host",
+        device_id: "me",
+        account_id: "myacct",
+        kind,
+      });
+      await Promise.resolve();
+    }
+    expect(
+      invoke.mock.calls.some(([cmd]) => cmd === "channel_custody_statuses"),
+    ).toBe(false);
+    expect(useChat.getState().messages["channel:team"][0]).toBe(before);
     replicas = 2;
     captured.current!.onStateChanged({
       owner: "host",
@@ -9134,6 +9150,34 @@ it("updates an existing one-copy group row to two on a native delivery invalidat
     expect(
       useChat.getState().messages["channel:team"][0].postOfficeCopies,
     ).toBe(1);
+    await vi.waitFor(() => expect(useChat.getState().statusBusy).toBe(false));
+    useChat.setState({
+      active: { kind: "account", id: "target", name: "Target" },
+      messages: {
+        "account:target": [
+          {
+            id: "dm-one",
+            fromMe: true,
+            who: "me",
+            text: "hello",
+            replyTo: null,
+            wallClock: 1,
+            delivery: "awaiting",
+          },
+        ],
+      },
+    });
+    captured.current!.onStateChanged({
+      owner: "host",
+      device_id: "me",
+      account_id: "myacct",
+      kind: "private_delivery",
+    });
+    await vi.waitFor(() =>
+      expect(useChat.getState().messages["account:target"][0].delivery).toBe(
+        "delivered",
+      ),
+    );
   } finally {
     stop();
   }

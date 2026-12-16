@@ -4175,7 +4175,7 @@ impl Node {
                             false
                         };
                         if changed {
-                            self.delivery_status_notify.notify_waiters();
+                            self.note_delivery_change();
                         }
                     }
                     true
@@ -4326,7 +4326,7 @@ impl Node {
             format!("custody_probe_recorded changed={changed}")
         });
         if changed {
-            self.delivery_status_notify.notify_waiters();
+            self.note_delivery_change();
         }
     }
 

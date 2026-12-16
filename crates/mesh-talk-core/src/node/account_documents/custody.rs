@@ -137,7 +137,7 @@ impl Node {
         };
         if changed {
             self.documents_changed_domain(Some(AccountDocumentDomain::ChannelCustody));
-            self.delivery_status_notify.notify_waiters();
+            self.note_delivery_change();
         }
         Ok(())
     }

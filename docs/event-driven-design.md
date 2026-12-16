@@ -64,6 +64,14 @@ until the matching acknowledgement. A newer change survives an older ack. The
 native alert observer has its own launch cursor and one-second observation budget.
 Delivery of a native alert does not acknowledge the renderer's durable page.
 
+Private delivery transitions wake existing delivery workers and advance a
+desktop revision without waking general background UI consumers. The desktop
+forwarder coalesces both delivery revisions with its other pending changes.
+Broad state covers delivery, and delivery covers private delivery. File and
+private delivery changes keep their auxiliary notifications and active DM
+reads without reloading the active group's custody or operation journal.
+Older or unknown notifications retain conservative reconciliation.
+
 ## Register a new consumer
 
 1. Find the producer and the authoritative read or command. Identify the

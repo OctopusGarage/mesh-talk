@@ -3884,7 +3884,7 @@
       ],
       "consumers": ["core-node", "desktop-chat"],
       "capability": {
-        "summary": "Deliver durable reception work through bounded runtime observations, on-demand materialization and fixed consumer acknowledgement without changing read-state ownership.",
+        "summary": "Isolate private delivery from broad UI wakes and deliver durable reception work through bounded runtime observations, on-demand materialization and fixed consumer acknowledgement without changing read-state ownership.",
         "guide": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets",
         "invariants": [
           {

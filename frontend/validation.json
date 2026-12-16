@@ -3652,7 +3652,7 @@
             "reference": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets"
           },
           {
-            "name": "ACK-qualified fixed invalidation domains preserve newer pending changes; empty/progress pages do not create global state, roster-only pages avoid unrelated payload reloads and legacy receipts retain full repair.",
+            "name": "ACK-qualified fixed invalidation domains preserve newer pending changes. Private delivery and file progress skip group custody reads, empty/progress pages do not create global state, roster-only pages avoid unrelated payload reloads and legacy receipts retain full repair.",
             "reference": "docs/network-design-reference.md#push-driven-reconciliation-and-recovery"
           }
         ]

@@ -226,7 +226,7 @@ impl Node {
             .lock()
             .expect("delivery observations lock not poisoned")
             .clear();
-        self.delivery_status_notify.notify_waiters();
+        self.note_private_delivery_change();
     }
 
     fn observed_destination_current(
@@ -283,7 +283,7 @@ impl Node {
             generation,
             std::time::Instant::now(),
         );
-        self.delivery_status_notify.notify_waiters();
+        self.note_private_delivery_change();
         Some(token)
     }
 
@@ -319,7 +319,7 @@ impl Node {
                     metrics.attempt_timeouts = metrics.attempt_timeouts.saturating_add(1);
                 }
             });
-            self.delivery_status_notify.notify_waiters();
+            self.note_private_delivery_change();
         }
     }
 
@@ -379,7 +379,7 @@ impl Node {
                 Instant::now(),
             )
         {
-            self.delivery_status_notify.notify_waiters();
+            self.note_private_delivery_change();
         }
     }
 

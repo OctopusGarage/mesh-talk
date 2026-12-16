@@ -1823,7 +1823,7 @@ impl Node {
                     node.note_account_history_change();
                 }
                 if private_control {
-                    node.delivery_status_notify.notify_waiters();
+                    node.note_delivery_change();
                     node.note_account_history_change();
                 }
             }

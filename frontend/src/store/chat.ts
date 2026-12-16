@@ -1850,9 +1850,16 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
           : undefined;
       notifySyncInvalidation({
         owner: lease.owner!,
-        kind,
+        kind: kind === "private_delivery" ? "delivery" : kind,
         rosterObservation: ticket,
       });
+      // Neither private retries nor transfer progress changes group custody.
+      // A legacy delivery wake still covers both DM and group projections.
+      if (kind === "private_delivery" || kind === "files") {
+        if (get().active?.kind !== "channel")
+          void get().refreshStatuses(undefined, true);
+        return;
+      }
       if (kind === "state") {
         // The roster refresh already admits group repair through the shared
         // cooldown and visibility gate. Group-specific wakes still run directly.

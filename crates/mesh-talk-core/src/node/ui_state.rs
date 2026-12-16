@@ -6,6 +6,8 @@ use tokio::sync::watch;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DesktopUiRevisions {
     pub state: u64,
+    pub delivery: u64,
+    pub private_delivery: u64,
     pub reception: u64,
     pub documents: u64,
     pub sync_status: u64,
@@ -54,6 +56,18 @@ impl UiChanges {
         self.legacy
             .send_modify(|revision| *revision = revision.wrapping_add(1));
         self.desktop.send_modify(update);
+    }
+    // The existing delivery Notify wakes internal workers. A legacy UI
+    // wake here would restart unrelated replication and profile work.
+    fn delivery(&self, private_only: bool) {
+        self.desktop.send_modify(|revisions| {
+            let counter = if private_only {
+                &mut revisions.private_delivery
+            } else {
+                &mut revisions.delivery
+            };
+            *counter = counter.wrapping_add(1);
+        });
     }
     fn reception(&self) {
         self.notify(|revision| revision.reception = revision.reception.wrapping_add(1));
@@ -119,6 +133,14 @@ impl Node {
             .expect("roster lock not poisoned")
             .subscribe_changes()
     }
+    pub(in crate::node) fn note_delivery_change(&self) {
+        self.delivery_status_notify.notify_waiters();
+        self.ui_changes.delivery(false);
+    }
+    pub(in crate::node) fn note_private_delivery_change(&self) {
+        self.delivery_status_notify.notify_waiters();
+        self.ui_changes.delivery(true);
+    }
     pub(in crate::node) fn note_file_change(&self) {
         self.group_file_changes
             .send_modify(|generation| *generation = generation.wrapping_add(1));
@@ -141,6 +163,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn private_delivery_does_not_restart_background_ui_consumers() {
+        let changes = UiChanges::default();
+        let legacy = changes.subscribe();
+        let desktop = changes.subscribe_desktop();
+        changes.delivery(true);
+        assert_eq!(desktop.borrow().private_delivery, 1);
+        assert_eq!(desktop.borrow().delivery, 0);
+        changes.delivery(false);
+        changes.delivery(true);
+        assert_eq!(desktop.borrow().private_delivery, 2);
+        assert_eq!(desktop.borrow().delivery, 1);
+        assert_eq!(desktop.borrow().state, 0);
+        assert!(!legacy.has_changed().unwrap());
+    }
+
+    #[test]
     fn cumulative_domains_preserve_broad_and_narrow_work_in_one_observation() {
         let changes = UiChanges::default();
         let legacy = changes.subscribe();
@@ -157,6 +195,8 @@ mod tests {
         assert_eq!(
             *desktop.borrow(),
             DesktopUiRevisions {
+                delivery: 0,
+                private_delivery: 0,
                 state: 1,
                 reception: 0,
                 documents: 1,
@@ -169,6 +209,8 @@ mod tests {
         assert_eq!(
             *desktop.borrow(),
             DesktopUiRevisions {
+                delivery: 0,
+                private_delivery: 0,
                 state: 2,
                 reception: 0,
                 documents: 1,
@@ -201,6 +243,8 @@ mod tests {
         assert_eq!(
             *changes.subscribe_desktop().borrow(),
             DesktopUiRevisions {
+                delivery: 0,
+                private_delivery: 0,
                 state: 0,
                 reception: 0,
                 documents: 1,

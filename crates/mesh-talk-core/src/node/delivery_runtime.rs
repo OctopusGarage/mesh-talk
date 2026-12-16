@@ -2433,7 +2433,7 @@ impl Node {
                 .lock()
                 .expect("delivery observations lock not poisoned")
                 .retain(|logical, _| logical != authenticated.logical_id());
-            self.delivery_status_notify.notify_waiters();
+            self.note_private_delivery_change();
         }
     }
 
@@ -3151,7 +3151,7 @@ impl Node {
                 .lock()
                 .expect("delivery observations lock not poisoned")
                 .retain(|_, destination| destination != event);
-            self.delivery_status_notify.notify_waiters();
+            self.note_private_delivery_change();
         }
     }
 

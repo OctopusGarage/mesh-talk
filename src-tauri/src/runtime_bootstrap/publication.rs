@@ -190,32 +190,6 @@ pub(super) async fn install<R: tauri::Runtime>(
             ),
         )));
     }
-    let app = app_handle.clone();
-    let status_authority = authority.clone();
-    let account = runtime.account_id().to_owned();
-    let device = runtime.user_id().to_owned();
-    runtime.register_host_task(tokio::spawn(after_install(installation, async move {
-        loop {
-            handle.delivery_status_notified().await;
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-            if status_authority
-                .current(|_| {
-                    crate::events::emit_node_state_changed(
-                        &app,
-                        crate::events::NodeStateChangedEvent {
-                            owner: status_authority.lease.owner().to_owned(),
-                            account_id: account.clone(),
-                            device_id: device.clone(),
-                            kind: "delivery",
-                        },
-                    )
-                })
-                .is_err()
-            {
-                return;
-            }
-        }
-    })));
     if !permit
         .install_with(runtime, || reception.install(reception_scope.clone()))
         .await

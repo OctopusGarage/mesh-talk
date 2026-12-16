@@ -4400,8 +4400,10 @@ stop with their exact runtime authority. Invalidations carry host owner, account
 device and domain; locked sessions suppress emission and frontend consumers reject
 retired scopes. Boot/unlock and periodic reconciliation repair missed notifications.
 
-The bounded reception bridge preserves six fixed invalidation domains: state,
-roster, delivery, files, documents and sync status. A demand page acknowledges only the domain versions it
+The bounded reception bridge preserves eight fixed invalidation domains
+covering state, roster, delivery, files, documents, sync status, read receipts
+and private delivery. Private delivery and file progress leave channel custody
+unchanged. The broader delivery signal covers both private and channel work. A demand page acknowledges only the domain versions it
 observed; newer changes remain dirty until a later acknowledged page. Initial
 installation and renderer reset request a full state repair once. Empty pages
 and file progress do not manufacture global state changes. A legacy state receipt

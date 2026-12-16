@@ -1852,7 +1852,7 @@
             "reference": "docs/network-design-reference.md#push-driven-reconciliation-and-recovery"
           },
           {
-            "name": "Six fixed reception domains preserve document/status scope through coalescing and pending ACKs; installation captures cumulative revisions before waiting and never loses a broad change behind a narrow one.",
+            "name": "Eight fixed reception domains preserve document, status and private delivery scope through coalescing and pending ACKs; installation captures cumulative revisions before waiting and never loses a broad change behind a narrow one.",
             "reference": "docs/network-design-reference.md#push-driven-reconciliation-and-recovery"
           }
         ]

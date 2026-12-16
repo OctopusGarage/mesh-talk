@@ -7,7 +7,7 @@ pub(super) struct Pending {
     pub next: Cursor,
     pub generation: u64,
     pub profiles: ProfilePosition,
-    pub domains: [u64; 7],
+    pub domains: [u64; 8],
 }
 /// Current values are paged again after renderer replacement or a revision
 /// change. Advancing this cursor requires the same renderer ACK as the page.
@@ -35,7 +35,7 @@ pub(super) struct Gate {
     pub profiles: ProfilePosition,
     // Fixed slots: state, roster, delivery, files, documents, sync status, read receipts. Versions stay
     // dirty until an ACK observes that exact version, including while a page waits.
-    pub domains: [u64; 7],
+    pub domains: [u64; 8],
     wake_outstanding: bool,
 }
 impl Gate {
@@ -46,7 +46,7 @@ impl Gate {
             pending: None,
             last_ack: None,
             profiles: ProfilePosition::default(),
-            domains: [1, 0, 0, 0, 0, 0, 0],
+            domains: [1, 0, 0, 0, 0, 0, 0, 0],
             wake_outstanding: false,
         }
     }
@@ -63,6 +63,7 @@ impl Gate {
                 "documents" => 4,
                 "sync_status" => 5,
                 "read_receipts" => 6,
+                "private_delivery" => 7,
                 _ => 0,
             };
             self.domains[index] = self.generation.wrapping_add(1);
@@ -131,7 +132,7 @@ mod tests {
                 sequence: "1".into(),
             },
             generation,
-            domains: [0; 7],
+            domains: [0; 8],
             profiles: ProfilePosition {
                 complete: true,
                 ..Default::default()
@@ -153,7 +154,7 @@ mod tests {
         let mut first = pending(gate.generation);
         first.domains = gate.domains;
         gate.acknowledge(first, false);
-        assert_eq!(gate.domains, [0; 7]);
+        assert_eq!(gate.domains, [0; 8]);
         for _ in 0..10_000 {
             gate.invalidate_kind(Some("roster"));
         }
@@ -169,9 +170,9 @@ mod tests {
         let mut page = pending(gate.generation);
         page.domains = gate.domains;
         assert!(!gate.acknowledge(page, false));
-        assert_eq!(gate.domains, [0; 7]);
+        assert_eq!(gate.domains, [0; 8]);
         gate.invalidate();
-        assert_eq!(gate.domains, [0; 7]);
+        assert_eq!(gate.domains, [0; 8]);
         gate.begin(true).unwrap();
         assert_ne!(gate.domains[0], 0);
     }
@@ -245,8 +246,9 @@ mod tests {
             "documents",
             "sync_status",
             "read_receipts",
+            "private_delivery",
         ];
-        const ACTIONS: usize = 10;
+        const ACTIONS: usize = 11;
         const STEPS: u32 = 5;
         for sequence in 0..ACTIONS.pow(STEPS) {
             let mut gate = Gate::new(scope());
@@ -257,7 +259,7 @@ mod tests {
                 let action = actions % ACTIONS;
                 actions /= ACTIONS;
                 match action {
-                    0..=6 => {
+                    0..=7 => {
                         gate.invalidate_kind(Some(domains[action]));
                         let bit = 1 << action;
                         dirty |= bit;
@@ -265,7 +267,7 @@ mod tests {
                             *observed &= !bit;
                         }
                     }
-                    7 => {
+                    8 => {
                         let result = gate.begin(false);
                         assert_eq!(result.is_ok(), reservation.is_none(), "{sequence}:{step}");
                         if result.is_ok() {
@@ -275,7 +277,7 @@ mod tests {
                             reservation = Some(dirty);
                         }
                     }
-                    8 => {
+                    9 => {
                         if let Some(snapshot) = gate.pending.clone() {
                             dirty &= !reservation.take().unwrap();
                             assert_eq!(
@@ -285,7 +287,7 @@ mod tests {
                             );
                         }
                     }
-                    9 => {
+                    10 => {
                         gate.begin(true).unwrap();
                         dirty |= 1;
                         reservation = None;
