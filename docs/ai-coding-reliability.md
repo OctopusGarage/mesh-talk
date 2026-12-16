@@ -392,6 +392,12 @@ and retain current policy/revocation fences. The
 actual verifier calls through `Node::certified_sibling` while rejecting forged
 admission/reopen records and substituted exchange keys.
 
+A request that commits an outgoing message outside the desktop composer must
+invalidate the desktop history projection on first acceptance. Keep the
+first delivery attempt with the durable worker when an HTTP request can end
+earlier. The [phone submission test](../crates/mesh-talk-core/src/node/browser_access/account.rs)
+checks the pending claim, visible history and unchanged revision on retry.
+
 Test lease expiry before account fanout separately from retry after sibling
 confirmation. A durable mailbox destination must survive the loss of a live
 route without authorizing a new device from discovery alone. The

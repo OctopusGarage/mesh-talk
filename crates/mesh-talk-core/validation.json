@@ -53,6 +53,7 @@
         ]
       },
       "escalation": [
+        "Keep the desktop conversation open during phone submission. Require one history refresh, one native delivery and no duplicate after a lost HTTP response.",
         "Grant the paired computer a separate mailbox. Drop its first custody reply, reload and require byte-identical retry. With direct phone backfill locked, verify both office texts in the native account history before permitting repair. Check one row per logical ID afterwards.",
         "Upgrade a v2 phone store, evict delivered texts from the recent window, reload and check encrypted pending copies. After both office routes deliver with the computer unavailable, restore the paired desktop. Verify exactly one outgoing history entry per logical ID without another contact submission. Use the opt-in live office check only with a dedicated operator test account.",
         "Cross first sends in the native office phone-pair fixture, interrupt the replacement deposit and reload. Verify one copy per logical message, verified delivery in both directions and rejection of a fresh bootstrap after authenticated reception.",

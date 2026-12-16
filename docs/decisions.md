@@ -1244,7 +1244,10 @@ replies arrive without exposing restricted content or fetching artwork.
 
 The paired desktop opens authenticated, sealed phone requests and uses its
 ordinary account outbox. Bind each request ID to the phone key and reuse it
-after response loss. Return only recent eligible text and delivery evidence.
+after response loss. The desktop delivery worker owns the first attempt even
+if the phone disconnects. Advance the desktop history revision once per new
+acceptance so the open conversation can refresh without a restart. Return only
+recent eligible text and delivery evidence.
 A recipient needs no browser RPC. Test with an independently built older node
 because two matching development builds can hide a protocol dependency.
 
