@@ -70,6 +70,8 @@ Bind the approval to the original capture generation across the Mac system
 prompt or the Windows local password challenge. Retire the Windows observer
 on session, display or power interruption. Linux hosts remain view-only
 until input and capture can be bound to the same portal session.
+Accept omitted WebKitGTK surface metadata only for single-track Linux
+portal viewing. Keep window-only calls and monitor input strict.
 Keep input on the live channel. See the
 [remote control requirements](remote-control-requirements.md).
 

@@ -10,6 +10,9 @@ fn trusted_document(uri: Option<&str>) -> bool {
 
 fn question(audio: bool, video: bool, display: bool) -> Option<&'static str> {
     match (audio, video, display) {
+        // WebKitGTK asks separately for display devices. The system portal
+        // still owns source selection. Never approve a mixed media request.
+        (false, false, true) => Some("Allow Mesh Talk to share the screen or window you select?"),
         (true, true, false) => Some("Allow Mesh Talk to use your microphone and camera?"),
         (true, false, false) => Some("Allow Mesh Talk to use your microphone?"),
         (false, true, false) => Some("Allow Mesh Talk to use your camera?"),
@@ -143,8 +146,14 @@ mod tests {
     }
 
     #[test]
-    fn names_every_requested_device_and_excludes_display_capture() {
+    fn names_every_requested_device_and_isolates_display_capture() {
         assert!(question(false, false, false).is_none());
+        assert!(
+            question(false, false, true)
+                .unwrap()
+                .contains("screen or window")
+        );
+        assert!(question(false, true, true).is_none());
         assert!(question(true, false, true).is_none());
         assert!(question(true, true, true).is_none());
         assert!(question(true, false, false).unwrap().contains("microphone"));

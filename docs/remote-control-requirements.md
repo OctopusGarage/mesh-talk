@@ -127,6 +127,29 @@ The host must be signed in and awake. Only enable input for a PC trusted to inte
   Linux hosts support only viewing. Browser and mobile clients do not
   expose controller actions. Verify each desktop pairing before deployment.
 
+### Linux viewing checks
+
+Use a WebRTC-enabled WebKitGTK build with the [private call runtime](updates.md#manual-package-size-budgets),
+a working ScreenCast portal and the PipeWire GStreamer plugin. A desktop
+that exposes only `getDisplayMedia` cannot negotiate a visit. Select one
+screen or window in the portal and approve the display-only request in the
+unlocked app. Preparing access uses the same flow once. Later visits reuse
+the live selection until it ends or the grant expires.
+
+WebKitGTK can omit `displaySurface`. Only native Linux linked viewing
+accepts this omission. Explicit browser surfaces, multiple tracks and
+mixed audio requests must fail. Neither an omitted surface nor a portal
+selection identifies a monitor for input. Ordinary call window sharing
+still requires positive window identification.
+
+On an isolated host, deny the portal, then deny the application prompt.
+Neither case may send video. Repeat with a successful selection, verify
+a changing test pattern on the other PC, stop sharing in the portal,
+and check that the PipeWire link disappears. Repeat with shared memory
+and DMA buffers. Confirm that locking during approval prevents a late
+response from starting a visit. A live track alone does not prove frames
+are flowing.
+
 ### Windows host checks
 
 The Windows host creates one hidden message window on the UI thread while

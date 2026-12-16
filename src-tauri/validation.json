@@ -141,7 +141,9 @@
     },
     {
       "id": "linux-media-permissions",
-      "paths": ["src-tauri/src/linux_media_permissions.rs"],
+      "paths": ["src-tauri/src/linux_media_permissions.rs", "scripts/release/linux-call-runtime/"],
+      "consumers": ["frontend-linked-view"],
+      "escalation": ["Verify the private Linux runtime with a portal-selected PipeWire test pattern, first decoded frame, user denial, lock and teardown. Check that display capture never grants input."],
       "rust": [
         {
           "package": "mesh-talk",
@@ -149,7 +151,7 @@
         }
       ],
       "capability": {
-        "summary": "Ask for microphone and camera access in the Linux desktop webview.",
+        "summary": "Ask for microphone and camera access or a separate display selection in the Linux desktop webview.",
         "guide": "docs/help/topics/calls.md#check-microphone-and-camera",
         "invariants": [
           {

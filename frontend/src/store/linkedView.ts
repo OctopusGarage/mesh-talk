@@ -1,5 +1,5 @@
 import { readWithDeadline } from "@/lib/readDeadline";
-import { supportsLinkedInputHost } from "@/lib/platform";
+import { isLinuxDesktop, supportsLinkedInputHost } from "@/lib/platform";
 import type { CallSignalEvent } from "@/lib/types";
 import { LinkedControl, controlLabel, monitorSize } from "./linkedControl";
 import { calls, linkedInput, type LinkedAction } from "@/lib/api/calls";
@@ -71,11 +71,18 @@ export async function chooseDisplay(
     video: { frameRate: { max: 15 } },
   });
   const [track] = capture.getVideoTracks();
+  // WebKitGTK can omit displaySurface for its single portal selection.
+  // This exception is only for viewing. It never supplies monitor identity.
+  const surface = track?.getSettings().displaySurface;
+  const supported =
+    surface === "monitor" ||
+    surface === "window" ||
+    (surface === undefined && isLinuxDesktop());
   if (
     signal.aborted ||
     capture.getTracks().length !== 1 ||
     track?.readyState !== "live" ||
-    !["monitor", "window"].includes(track.getSettings().displaySurface ?? "")
+    !supported
   ) {
     capture.getTracks().forEach((t) => t.stop());
     throw new Error("Unsupported capture");

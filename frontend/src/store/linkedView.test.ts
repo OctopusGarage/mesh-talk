@@ -7,7 +7,13 @@ import {
 } from "./preparedView";
 import { notifySyncInvalidation } from "@/lib/syncInvalidation";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { LinkedView, dispatchLinkedView, stopLinkedView } from "./linkedView";
+import {
+  chooseDisplay,
+  releaseDisplay,
+  LinkedView,
+  dispatchLinkedView,
+  stopLinkedView,
+} from "./linkedView";
 import { calls, linkedInput } from "@/lib/api/calls";
 import { chat } from "@/lib/api/chat";
 
@@ -66,6 +72,38 @@ it("only a selected sender can request approval and the request never opens capt
   expect(update).toHaveBeenLastCalledWith({ phase: "ended" });
   expect(calls.signal).not.toHaveBeenCalled();
 });
+it.each([
+  [true, undefined, true],
+  [false, undefined, false],
+  [true, "browser", false],
+  [true, "", false],
+] as const)(
+  "limits missing surface metadata to Linux portal viewing (native %s, surface %s)",
+  async (native, displaySurface, accepted) => {
+    vi.stubGlobal("window", native ? { __TAURI_INTERNALS__: {} } : {});
+    vi.stubGlobal("navigator", {
+      userAgent: "X11; Linux x86_64",
+      mediaDevices: { getDisplayMedia: picker },
+    });
+    const selected = { ...track, getSettings: () => ({ displaySurface }) };
+    picker.mockResolvedValueOnce({
+      getTracks: () => [selected],
+      getVideoTracks: () => [selected],
+    });
+    const watch = vi.spyOn(linkedInput, "watch");
+    const result = chooseDisplay(
+      "owner",
+      vi.fn(),
+      new AbortController().signal,
+    );
+    if (accepted) {
+      expect(await result).toBe(selected);
+      releaseDisplay(await result);
+    } else await expect(result).rejects.toThrow("Unsupported capture");
+    expect(watch).not.toHaveBeenCalled();
+    expect(stop).toHaveBeenCalledOnce();
+  },
+);
 it("expires waiting and rejects late approval", async () => {
   const view = host();
   view.start();

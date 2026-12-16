@@ -241,7 +241,11 @@ Python 3.12, dpkg-dev and patchelf, run
 against the corresponding stock Mesh Talk build. The candidate installs the
 private engine, helper processes and media plugins alongside the application.
 It preserves the package identity and uses a separate GStreamer registry.
-Reinstalling the stock DEB restores the distribution engine.
+The candidate links the distribution's `gstreamer1.0-pipewire` plugin
+into that registry and declares the package as a dependency. The ScreenCast
+patch allows shared-memory video from the selected portal node when the
+preferred DMA format is unavailable. Check [Linux viewing](remote-control-requirements.md#linux-viewing-checks)
+before accepting the candidate. Reinstalling the stock DEB restores the distribution engine.
 
 The pinned engine requires independent security maintenance. Keep this candidate
 outside the stable updater until the release owner qualifies supported platforms,
