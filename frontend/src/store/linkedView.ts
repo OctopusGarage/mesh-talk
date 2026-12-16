@@ -8,6 +8,7 @@ import { gatherComplete, hasSiteRelay } from "./calls";
 // A distinct frame prefix keeps legacy call parsers and office mailboxes out
 // of this live, ephemeral exchange. The authenticated sender comes from IPC.
 export const LINKED_PREFIX = "linked-view/1 ";
+const PRESENTATION_LIMIT_MS = 2000;
 const SETUP_MS = 60_000;
 const LIMIT_MS = 10 * 60_000;
 type Phase =
@@ -103,6 +104,10 @@ export class LinkedView {
   private pc?: RTCPeerConnection;
   private capture?: MediaStreamTrack;
   private receivedVideo?: MediaStreamTrack;
+  private player?: HTMLVideoElement;
+  private frameHandle?: number;
+  private presentationDeadline = 0;
+  private presented = false;
   private timer?: ReturnType<typeof setTimeout>;
   private deadline = 0;
   private id = "";
@@ -157,7 +162,7 @@ export class LinkedView {
     if (!this.enabled || this.phase !== "viewing" || !this.current()) return;
     // A mute can precede delivery of its event. Never operate a stale picture.
     if (!this.hasVideo()) return this.close("failed");
-    this.control?.send(action);
+    if (this.presented && !this.player?.paused) this.control?.send(action);
   }
   private hasVideo() {
     return (
@@ -202,6 +207,7 @@ export class LinkedView {
     // A negotiated data channel can arrive after the host downgraded.
     this.requested = false;
     this.control?.close();
+    this.stopPresentation();
     this.enabled = false;
     if (this.localToken) void linkedInput.end(this.localToken);
     this.localToken = undefined;
@@ -210,11 +216,15 @@ export class LinkedView {
   private publish(phase: Phase, stream?: MediaStream) {
     this.phase = phase;
     this.stream = stream;
+    if (phase === "viewing" && this.enabled && this.frameHandle === undefined) {
+      if (!this.watchPresentation()) return this.close("failed");
+    }
     this.update({
       phase,
       stream,
       ...(this.route && stream ? { route: this.route } : {}),
-      ...(this.enabled && (phase === "viewing" || phase === "sharing")
+      ...(this.enabled &&
+      ((phase === "viewing" && this.presented) || phase === "sharing")
         ? { control: true }
         : {}),
       ...(phase === "approve" && this.requested ? { requested: true } : {}),
@@ -232,6 +242,16 @@ export class LinkedView {
 
   private current() {
     if (slot.active !== this) return false;
+    // The existing control heartbeat reaches this gate even during a drag
+    // with no new pointer events. A live track alone cannot prove playback.
+    if (
+      this.frameHandle !== undefined &&
+      (performance.now() >= this.presentationDeadline ||
+        this.player?.srcObject !== this.stream)
+    ) {
+      this.close("failed");
+      return false;
+    }
     if (Date.now() < this.deadline && this.authorized()) return true;
     this.close("ended");
     return false;
@@ -398,7 +418,45 @@ export class LinkedView {
     await this.send(track ? "answer" : "offer", sdp);
   }
 
-  firstFrame(stream: MediaStream) {
+  private watchPresentation() {
+    const player = this.player;
+    if (
+      !player?.requestVideoFrameCallback ||
+      !player.cancelVideoFrameCallback ||
+      player.srcObject !== this.stream
+    )
+      return false;
+    this.presentationDeadline = performance.now() + PRESENTATION_LIMIT_MS;
+    const next: VideoFrameRequestCallback = (_, frame) => {
+      if (this.player !== player || this.frameHandle === undefined) return;
+      const now = performance.now();
+      const age = now - frame.presentationTime;
+      if (
+        now >= this.presentationDeadline ||
+        !(age >= 0 && age < PRESENTATION_LIMIT_MS) ||
+        player.srcObject !== this.stream
+      )
+        return this.close("failed");
+      const first = !this.presented;
+      this.presented = true;
+      this.presentationDeadline =
+        frame.presentationTime + PRESENTATION_LIMIT_MS;
+      this.frameHandle = player.requestVideoFrameCallback(next);
+      if (first) this.publish("viewing", this.stream);
+    };
+    this.frameHandle = player.requestVideoFrameCallback(next);
+    return true;
+  }
+
+  private stopPresentation() {
+    if (this.frameHandle !== undefined)
+      this.player?.cancelVideoFrameCallback(this.frameHandle);
+    this.frameHandle = undefined;
+    this.player = undefined;
+    this.presented = false;
+  }
+
+  firstFrame(stream: MediaStream, player?: HTMLVideoElement) {
     if (
       this.current() &&
       !this.host &&
@@ -406,6 +464,7 @@ export class LinkedView {
       this.stream === stream
     ) {
       if (!this.hasVideo()) return this.close("failed");
+      if (this.requestInput) this.player = player;
       this.limit(LIMIT_MS);
       this.publish("viewing", stream);
       void this.initialRoute(stream);
@@ -437,6 +496,7 @@ export class LinkedView {
     slot.active = undefined;
     clearTimeout(this.timer);
     this.abort.abort();
+    this.stopPresentation();
     this.control?.close();
     if (this.localToken) void linkedInput.end(this.localToken);
     if (this.capture) releaseDisplay(this.capture);

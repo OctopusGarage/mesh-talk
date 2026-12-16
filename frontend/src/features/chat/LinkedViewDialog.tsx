@@ -150,7 +150,9 @@ export function LinkedViewDialog({
               aria-label={
                 control ? t("linkedView.controlActive") : t("linkedView.view")
               }
-              onLoadedData={() => session.current?.firstFrame(stream)}
+              onLoadedData={(event) =>
+                session.current?.firstFrame(stream, event.currentTarget)
+              }
               onError={() => session.current?.close("failed")}
             />
           </div>

@@ -42,7 +42,7 @@
         "guide": "docs/remote-control-requirements.md#attended-viewing-prototype",
         "invariants": [
           {
-            "name": "Only the active received stream can establish viewing. Mute or loss of the track ends control even before the next input event is sent.",
+            "name": "Only the active received stream can establish viewing. Control requires recent frame presentation. A muted, ended or stalled picture cannot keep input active, even during a drag.",
             "reference": "docs/remote-control-requirements.md#input-admission-and-verification"
           },
           {

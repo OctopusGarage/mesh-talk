@@ -190,7 +190,7 @@ export async function prepareCallMedia(
             viewPhase = phase;
             if (phase === 'viewing') everConnected = true;
             if (phase === 'connecting' && stream) {
-              video.onloadeddata = () => session.firstFrame(stream);
+              video.onloadeddata = () => session.firstFrame(stream, video);
               video.srcObject = stream;
             }
             if (phase === 'ended' || phase === 'failed') {

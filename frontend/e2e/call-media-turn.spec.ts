@@ -384,8 +384,9 @@ for (const path of [...(loopback ? ["direct"] : []), "reachable", "blocked"]) {
             .toEqual(
               expect.arrayContaining(["begin", "down", "up", "wheel", "k"]),
             );
-          // Interrupt media only. The separate office signaling path stays live.
-          if (!direct) {
+          // Pause just the player on the direct route. The receiver track
+          // and data channel remain live. On TURN, interrupt the relay.
+          {
             await mouse.down();
             await mouse.move(x + 70, y);
             await expect
@@ -394,7 +395,21 @@ for (const path of [...(loopback ? ["direct"] : []), "reachable", "blocked"]) {
                   (await inputs()).filter((event) => event === "down").length,
               )
               .toBe(2);
-            if (loopback) expect(relays[0].kill("SIGSTOP")).toBe(true);
+            if (direct) {
+              expect(
+                await video.evaluate((element: HTMLVideoElement) => {
+                  element.pause();
+                  const [track] = (
+                    element.srcObject as MediaStream
+                  ).getVideoTracks();
+                  return (
+                    element.paused &&
+                    track.readyState === "live" &&
+                    !track.muted
+                  );
+                }),
+              ).toBe(true);
+            } else if (loopback) expect(relays[0].kill("SIGSTOP")).toBe(true);
             else docker("pause", sites[0].relay);
             try {
               await keyboard.press("q");
@@ -410,8 +425,10 @@ for (const path of [...(loopback ? ["direct"] : []), "reachable", "blocked"]) {
                 (await inputs()).filter((event) => event === "up"),
               ).toHaveLength(1);
             } finally {
-              if (loopback) relays[0].kill("SIGCONT");
-              else docker("unpause", sites[0].relay);
+              if (!direct) {
+                if (loopback) relays[0].kill("SIGCONT");
+                else docker("unpause", sites[0].relay);
+              }
               await mouse.up();
             }
             await reconnectForControl();
@@ -444,7 +461,7 @@ for (const path of [...(loopback ? ["direct"] : []), "reachable", "blocked"]) {
           const downgradedVisit = () =>
             pages[0].evaluate(
               (index) => window.__callMediaHarness.stats(index),
-              direct ? 2 : 3,
+              3,
             );
           await expect
             .poll(downgradedVisit)

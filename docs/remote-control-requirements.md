@@ -128,9 +128,19 @@ after a decoded frame from the current live video track and a challenge
 from the admitted host. Ignore late frame callbacks from previous streams.
 If the receiver reports a mute during viewing, end the visit. Recheck
 the track immediately before sending each action, since the track can be
-muted or ended before the browser dispatches its event. This adds no
-timer. A frozen decoder whose track still reports live and unmuted needs
-separate detection.
+muted or ended before the browser dispatches its event. During control,
+require a presented frame from the attached player before forwarding input.
+Keep one outstanding video frame callback and record only the latest
+presentation deadline. The existing control heartbeat and each input check
+that the picture is less than two seconds old. A late callback cannot revive
+an expired visit. Ignore input while playback is paused. End control if
+presentation cannot be observed. Downgrading or closing cancels the callback.
+Ordinary viewing adds no callback or timer.
+
+This conservative limit can end a visit if a static desktop stops producing
+frames or the WebView throttles background playback. Check a stationary
+desktop on each native capture stack. Repeated presentations of identical
+stale pixels from a stalled upstream capture cannot be detected here.
 
 A challenge every second bounds accepted input age to under two seconds.
 The host checks order, limits incoming JSON to 512 characters, serializes
@@ -152,7 +162,9 @@ downgrade. Same-machine runs check direct media without ICE servers, forced
 TURN and blocked TURN. The Docker variant puts the browsers on separate
 internal networks with a third transit network shared by the relays. Confirm
 the selected candidate pair on the initial view and after each reconnect.
-During control, pause one test relay with the primary mouse button held.
+With the primary mouse button held, pause only the receiving player
+on the direct path and verify its track remains live and unmuted. For
+the relayed path, pause one test relay during the drag.
 The host must retire the input visit without receiving a button-up. Restore
 transit, recheck the original grant and confirm a fresh request accepts
 new input without replaying keys typed during the outage. Downgrading

@@ -289,8 +289,83 @@ async function startViewer(
   };
   pc.ontrack!({ track: video as unknown as MediaStreamTrack });
   const stream = update.mock.lastCall![0].stream as MediaStream;
-  return { view, video, pc, stream, channel };
+  let callback: VideoFrameRequestCallback;
+  const player = {
+    srcObject: stream,
+    paused: false,
+    requestVideoFrameCallback: vi.fn((next: VideoFrameRequestCallback) => {
+      callback = next;
+      return 7;
+    }),
+    cancelVideoFrameCallback: vi.fn(),
+  };
+  const present = () =>
+    callback(performance.now(), {
+      presentationTime: performance.now(),
+    } as VideoFrameCallbackMetadata);
+  const play = () =>
+    view.firstFrame(stream, player as unknown as HTMLVideoElement);
+  return { view, video, pc, stream, channel, player, play, present };
 }
+
+it("ends a frozen live visit on the existing heartbeat without another input", async () => {
+  const { channel, play, present, player } = await startViewer(undefined, true);
+  play();
+  present();
+  await vi.advanceTimersByTimeAsync(1100);
+  present();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(channel.close).not.toHaveBeenCalled();
+  channel.onmessage!({ data: JSON.stringify({ epoch: id }) });
+  await vi.advanceTimersByTimeAsync(1950);
+  expect(update).toHaveBeenLastCalledWith({ phase: "failed" });
+  expect(player.cancelVideoFrameCallback).toHaveBeenCalledWith(7);
+  present();
+  expect(player.requestVideoFrameCallback).toHaveBeenCalledTimes(3);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("keeps ordinary viewing free of presentation callbacks", async () => {
+  const { play, player } = await startViewer();
+  play();
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(player.requestVideoFrameCallback).not.toHaveBeenCalled();
+  expect(update.mock.lastCall![0].phase).toBe("viewing");
+});
+
+it("ends control if the player cannot observe presentation", async () => {
+  const { play, player, channel } = await startViewer(undefined, true);
+  Object.assign(player, { requestVideoFrameCallback: undefined });
+  play();
+  expect(channel.close).toHaveBeenCalledOnce();
+  expect(update).toHaveBeenLastCalledWith({ phase: "failed" });
+});
+
+it("rejects a key during stalled playback before the next heartbeat", async () => {
+  const { view, play, present, channel } = await startViewer(undefined, true);
+  play();
+  const key = { kind: "key", key: "k", command: false } as const;
+  channel.send.mockClear();
+  view.input(key);
+  expect(channel.send).not.toHaveBeenCalled();
+  present();
+  await vi.advanceTimersByTimeAsync(2050);
+  view.input(key);
+  expect(channel.send).not.toHaveBeenCalled();
+  expect(update).toHaveBeenLastCalledWith({ phase: "failed" });
+});
+
+it("releases the frame callback on downgrade and leaves viewing available", async () => {
+  const { view, play, present, player } = await startViewer(undefined, true);
+  play();
+  present();
+  view.pauseInput();
+  present();
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(player.cancelVideoFrameCallback).toHaveBeenCalledOnce();
+  expect(player.requestVideoFrameCallback).toHaveBeenCalledTimes(2);
+  expect(update.mock.lastCall![0].phase).toBe("viewing");
+});
 
 it("ignores a stale frame and ends a visit if the receiving video becomes muted", async () => {
   const { view, video, stream, pc } = await startViewer();
@@ -313,12 +388,16 @@ it("ignores a stale frame and ends a visit if the receiving video becomes muted"
 it.each(["muted", "ended"])(
   "stops sending input before a delayed %s notification",
   async (reason) => {
-    const { channel, view, video, stream } = await startViewer(undefined, true);
+    const { channel, view, video, play, present } = await startViewer(
+      undefined,
+      true,
+    );
     const key = { kind: "key", key: "k", command: false } as const;
     channel.send.mockClear();
     view.input(key);
     expect(channel.send).not.toHaveBeenCalled();
-    view.firstFrame(stream);
+    play();
+    present();
     view.input(key);
     expect(channel.send).toHaveBeenCalledOnce();
     if (reason === "muted") video.muted = true;
