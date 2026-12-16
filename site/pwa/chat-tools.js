@@ -6,8 +6,6 @@ export function chatTools($, t, field, rememberSheet) {
     actions = $("message-actions"),
     quote = $("quote"),
     excerpt = $("excerpt");
-  search.placeholder = t("Search names and previews", "搜索联系人和消息预览");
-  search.setAttribute("aria-label", search.placeholder);
   $("discard").setAttribute("aria-label", t("Remove quote", "取消引用"));
   const lookup = $("lookup"),
     query = $("query"),
@@ -80,14 +78,23 @@ export function chatTools($, t, field, rememberSheet) {
   function filter() {
     const term = search.value.trim().toLocaleLowerCase();
     const contacts = [...$("contacts").children];
+    const directory = $("choose").classList.contains("directory");
     const matches = (row) =>
-      [...row.querySelectorAll("strong, small")].some((part) =>
-        part.textContent.toLocaleLowerCase().includes(term),
+      !term ||
+      [...row.querySelectorAll(directory ? "strong" : "strong, small")].some(
+        (part) => part.textContent.toLocaleLowerCase().includes(term),
       );
-    for (const row of contacts) row.hidden = !matches(row);
+    // A fresh pairing offers the whole directory until the first chat opens.
+    for (const row of contacts)
+      row.hidden =
+        !matches(row) ||
+        (!directory && key && !term && !row.classList.contains("has-preview"));
     $("recent").hidden = !key || !matches($("recent"));
     const missing = contacts.every((row) => row.hidden);
-    $("contact-hint").hidden = !!term && missing;
+    $("contact-hint").hidden =
+      (!!term && missing) ||
+      ($("contact-hint").classList.contains("directory-label") &&
+        (directory || !!key || !!term));
     $("clear-search").hidden = $("no-results").hidden =
       !term || !missing || !$("recent").hidden || $("reload-contacts").disabled;
   }

@@ -79,6 +79,8 @@ if (zh) {
   for (const element of document.querySelectorAll("[data-zh]"))
     element.textContent = element.dataset.zh;
   for (const [id, label] of Object.entries({
+    dock: "主导航",
+    "new-chat": "发起聊天",
     return: "返回",
     settings: "连接详情",
     close: "关闭",
@@ -165,6 +167,67 @@ function viewport() {
 window.visualViewport?.addEventListener("resize", viewport);
 window.visualViewport?.addEventListener("scroll", viewport);
 viewport();
+// Root destinations share the verified directory. Switching tabs stays local.
+const destinations = [...$("destinations").children];
+const rootViews = [$("choose"), $("choose"), $("preferences")];
+const searches = ["", ""],
+  offsets = [0, 0, 0];
+let rootIndex = 0;
+function selectRoot(index, reset = false) {
+  if (screen !== "choose" || $("contacts").inert) return;
+  const search = $("chat-search");
+  if (reset) {
+    searches.fill("");
+    offsets.fill(0);
+  } else {
+    offsets[rootIndex] = rootViews[rootIndex].scrollTop;
+    if (rootIndex !== 2) searches[rootIndex] = search.value;
+    if (rootIndex === index) offsets[index] = 0;
+  }
+  rootIndex = index;
+  destinations.forEach((button, i) => {
+    if (i === index) button.setAttribute("aria-current", "page");
+    else button.removeAttribute("aria-current");
+  });
+  $("destinations").style.setProperty("--tab", index);
+  $("title").textContent = destinations[index].textContent.trim();
+  $("preferences").hidden = index !== 2;
+  $("choose").hidden =
+    $("reload-contacts").hidden =
+    $("settings").hidden =
+      index === 2;
+  if (index === 2) {
+    $("computer-name").textContent = new URL(linked.gateway).host;
+    $("text-switch").setAttribute("aria-checked", String(largeText.checked));
+  } else {
+    $("choose").classList.toggle("directory", index === 1);
+    search.placeholder =
+      index === 1
+        ? t("Search contacts", "搜索联系人")
+        : t("Search names and previews", "搜索联系人和消息预览");
+    search.setAttribute("aria-label", search.placeholder);
+    search.value = searches[index];
+    tools.filter();
+  }
+  rootViews[index].scrollTop = offsets[index];
+}
+destinations.forEach((button, i) => (button.onclick = () => selectRoot(i)));
+$("new-chat").onclick = () => {
+  if ($("contacts").inert) return;
+  selectRoot(1);
+  $("chat-search").value = "";
+  tools.filter();
+  $("chat-search").focus();
+};
+$("text-switch").onclick = () => largeText.click();
+for (const button of $("preferences").querySelectorAll("[data-detail]")) {
+  button.onclick = () => {
+    const target = $(button.dataset.detail);
+    openDetails();
+    if (target instanceof HTMLDetailsElement) target.open = true;
+    target.scrollIntoView({ block: "nearest" });
+  };
+}
 function show(next) {
   clearTimeout(timer);
   if (next === "chat" && history.state?.view !== "chat")
@@ -173,6 +236,9 @@ function show(next) {
   tools.enter(recipient && chatKey(recipient));
   updateNodes();
   for (const id of ["link", "choose", "chat"]) $(id).hidden = next !== id;
+  $("settings").hidden = false;
+  $("dock").hidden = next !== "choose";
+  $("preferences").hidden = true;
   const chatting = next === "chat";
   $("return").hidden = !(chatting || (next === "link" && linked));
   $("brand").hidden = chatting;
@@ -233,6 +299,7 @@ function show(next) {
     $("pair-guide").hidden = true;
     $("invitation").value = "";
   }
+  if (next === "choose") selectRoot(0, true);
   if (chatting) {
     resize();
     tools.update();
@@ -645,6 +712,7 @@ $("rescan").onclick = () => {
 const largeText = $("large-text");
 largeText.checked = document.documentElement.hasAttribute("data-large-text");
 largeText.onchange = () => {
+  $("text-switch").setAttribute("aria-checked", String(largeText.checked));
   document.documentElement.toggleAttribute(
     "data-large-text",
     largeText.checked,
@@ -795,6 +863,8 @@ async function loadContacts() {
   $("clear-search").hidden = $("no-results").hidden = true;
   $("recipient-status").textContent = "";
   const hint = $("contact-hint");
+  hint.classList.remove("directory-label");
+  hint.hidden = false;
   hint.textContent = t("Loading contacts…", "正在加载联系人…");
   try {
     let contacts,
@@ -811,8 +881,9 @@ async function loadContacts() {
     }
     const peers = contacts.filter((peer) => peer.device !== recipient?.device);
     if (view !== contactView) return;
+    hint.classList.toggle("directory-label", !!peers.length && !cached);
     hint.textContent = peers.length
-      ? t("Contacts", "联系人")
+      ? t("Start a chat", "发起聊天")
       : recipient
         ? ""
         : t(
@@ -840,6 +911,7 @@ async function loadContacts() {
       const summary = document.createElement("div");
       summary.append(name);
       if (drafts.has(chatKey(peer)) || previews.has(chatKey(peer))) {
+        row.classList.add("has-preview");
         const preview = document.createElement("small");
         preview.dir = "auto";
         row.classList.toggle("draft", drafts.has(chatKey(peer)));

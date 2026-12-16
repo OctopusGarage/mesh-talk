@@ -26,6 +26,7 @@
         "crates/mesh-talk-core/src/node/serving.rs",
         "crates/mesh-talk-core/src/node/serving/mailbox_watch.rs",
         "crates/mesh-talk-core/src/node/opaque_relay/incremental_receive_tests.rs",
+        "docs/evals/mobile-pwa-ai-eval-suite.json",
         "scripts/e2e-pwa-enrollment.mjs",
         "scripts/validation/pwa-capture.mjs",
         "scripts/validation/pwa-shell.mjs",

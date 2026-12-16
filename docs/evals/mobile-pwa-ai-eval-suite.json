@@ -31,12 +31,17 @@
       "min_score": 0.85,
       "scenario": "Search a verified contact list with and without an active draft. Review only the supplied client behavior. Do not infer runtime, cryptographic or physical device acceptance.",
       "rubric": [
+        "Chats, Contacts and Settings keep a single selected destination. Contact search excludes hidden previews. The compose shortcut focuses a fresh contact search and the dock leaves the conversation clear.",
         "Names and visible previews are filtered locally, including the recent row. Clearing restores the list.",
         "No matches are distinct from loading. A failed directory request cannot create a recipient from search text.",
         "Drafts use account and device identity, not the visible name, and are bounded."
       ],
       "captures": [
         "choose",
+        "contacts-tab",
+        "settings-tab",
+        "settings-large",
+        "settings-tab-zh",
         "no-match"
       ]
     },

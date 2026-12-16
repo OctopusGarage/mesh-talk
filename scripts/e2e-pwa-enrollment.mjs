@@ -877,6 +877,38 @@ try {
   );
   await capture("choose");
   const search = page.locator("#chat-search");
+  await page.locator("#people-tab").click();
+  await contact.waitFor();
+  await capture("contacts-tab");
+  await search.fill("rECipi");
+  await page.locator("#prefs-tab").click();
+  await page.locator("#preferences").waitFor();
+  await capture("settings-tab");
+  const toggle = page.locator("#text-switch");
+  await toggle.click();
+  assert.equal(await toggle.getAttribute("aria-checked"), "true");
+  await capture("settings-large");
+  await toggle.click();
+  for (const id of ["nodes", "public-link"]) {
+    await page.locator('[data-detail="' + id + '"]').click();
+    await page
+      .locator(id === "nodes" ? "#nodes li" : "#public-address")
+      .first()
+      .waitFor();
+    await page.locator("#close").click();
+    await page.waitForFunction(() => history.state?.view !== "details");
+    assert.equal(await page.locator("#destinations [aria-current]").count(), 1);
+  }
+  await page.locator('[data-detail="device-settings"]').click();
+  await linked.waitFor();
+  await page.locator("#close").click();
+  await page.waitForFunction(() => history.state?.view !== "details");
+  await page.locator("#people-tab").click();
+  assert.equal(await search.inputValue(), "rECipi");
+  await page.locator("#new-chat").click();
+  assert.equal(await search.inputValue(), "");
+  assert.ok(await search.evaluate((el) => document.activeElement === el));
+  await page.locator("#chats-tab").click();
   await search.fill("not-a-known-contact");
   await page.locator("#no-results").waitFor();
   assert.equal(await contact.isVisible(), false);
@@ -1493,6 +1525,22 @@ try {
         .evaluate((d) => d.getAnimations().length),
       0,
     );
+    await translated.locator("#close").click();
+    await translated.waitForFunction(() => history.state?.view === "chat");
+    await translated.locator("#return").click();
+    await translated.locator("#prefs-tab").click();
+    await translated.locator("#preferences").waitFor();
+    assert.equal(
+      await translated.locator("#destinations [aria-current]").innerText(),
+      "设置",
+    );
+    assert.equal(
+      await translated
+        .locator("#destinations")
+        .evaluate((el) => el.getAnimations({ subtree: true }).length),
+      0,
+    );
+    await capturePhone(translated, "settings-tab-zh");
   } finally {
     await translated.close();
   }
@@ -1500,8 +1548,15 @@ try {
   await page.locator("#return").click();
   await page.locator("#recent").getByText("Draft: Unsent draft").waitFor();
   await capture("draft");
+  await page.locator("#people-tab").click();
+  await page.locator("#recent").waitFor();
+  await search.fill("unsent draft");
+  await page.locator("#no-results").waitFor();
+  await page.locator("#chats-tab").click();
+  assert.equal(await search.inputValue(), "");
   await search.fill("unsent draft");
   await page.locator("#recent").click();
+  assert.ok(await page.locator("#dock").isHidden());
   assert.equal(
     await page.locator("#message-text").inputValue(),
     "Unsent draft",

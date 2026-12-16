@@ -175,7 +175,7 @@ and verify the root fingerprint again.
 
 ### Reading, sharing and offline launch
 
-Open **Connection details** to turn on **Larger text**. The installed app keeps
+Turn on **Larger text** in **Settings** or **Connection details**. The installed app keeps
 a steady page scale. Tap a message to select or copy its text. **Share app link**
 shares the public starting page and leaves out your private invitation.
 
@@ -270,8 +270,14 @@ The account signing key and desktop login credentials stay on the native node.
 
 ### Send and receive text
 
-Select a name in **Chats**. Your computer supplies recent contacts. If it is
-unreachable, the phone can reopen saved conversations. No device ID is needed.
+Open a recent conversation in **Chats**. To start another, tap the pencil
+beside the bottom tabs and search **Contacts** by name. Your computer supplies
+the contacts. If it is unreachable, the phone can reopen saved conversations.
+No device ID is needed. Inside a conversation, tap Back to show the tabs again.
+
+Open **Settings** to check forwarding nodes, view the paired computer or
+share the app link. To change the route for one chat, open the connection
+bar inside that conversation.
 
 Search **Chats** by name or visible preview. Tap a greeting in an empty
 chat to edit it before sending. In a conversation, tap the

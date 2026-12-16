@@ -62,6 +62,12 @@ setting. Suppress selection on controls and expose selectable message text
 in the action sheet. Repair only missing public files of the active revision.
 Never clear identity or outbox data to repair offline launch.
 
+Keep Chats, Contacts and Settings local to the paired home screen. Reuse the
+verified directory and keep search and scroll state in memory per tab.
+Switching tabs must not start directory requests or chat timers. Hide the
+bottom navigation during pairing and conversation entry to leave room for the
+keyboard. Keep route selection scoped to the open conversation.
+
 ## Resolve the local AI evaluator once per run
 
 Different installed Codex versions can expose different catalogs for the same
