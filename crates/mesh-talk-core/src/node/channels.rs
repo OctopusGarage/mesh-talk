@@ -4041,7 +4041,7 @@ impl Node {
             &store,
             channel,
             legacy_reply,
-            &mut false,
+            &mut super::session::range_sync::RequestPhase::Probe,
         )
         .await;
         self.dispatch_received_sync_work(&store);
@@ -4992,13 +4992,9 @@ impl Node {
                 )
                 .ok_or(RecoveryFailure::Deferred)?;
             for turn in first_turn..CHANNEL_FANOUT_PEER_TURNS {
-                let mut replied = false;
+                let mut phase = super::session::range_sync::RequestPhase::Probe;
                 let round = super::session::request_sync_turn_paged_observed(
-                    &mut conn,
-                    &store,
-                    channel,
-                    &mut false,
-                    &mut replied,
+                    &mut conn, &store, channel, &mut false, &mut phase,
                 )
                 .await;
                 let received = reception.dispatch();
@@ -5031,7 +5027,7 @@ impl Node {
                         // The next iteration drops the old scope and socket
                         // before acquiring capacity, under the original deadline.
                         if turn == 0
-                            && !replied
+                            && phase == super::session::range_sync::RequestPhase::Probe
                             && !received
                             && exchange.retry_closed(origin, &error)
                         {
@@ -5047,7 +5043,7 @@ impl Node {
                             _ => RecoveryFailure::Deferred,
                         };
                         log::warn!(
-                            "channel recovery exchange deferred: {error} origin={origin:?} turn={turn} replied={replied}"
+                            "channel recovery exchange deferred: {error} origin={origin:?} turn={turn} phase={phase:?}"
                         );
                         return Err(failure);
                     }

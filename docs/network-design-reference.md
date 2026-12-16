@@ -3950,6 +3950,14 @@ endpoint, identity and policy generation; a fallback is reusable only while the
 shared fresh-dial route policy still permits it. IPv4-mapped inputs canonicalize
 before lookup. A different explicit listener cannot inherit another request's
 fallback. Privacy/network invalidation clears affinities and capability state.
+The range finish and direct attachment openers share the historical `MRF1`
+prefix. Both initial and follow-up dispatch must require room for the fixed
+attachment discriminant and conversation ID (at least 40 bytes) before
+delegating to the attachment decoder. A 37-byte finish belongs to the
+range responder. Only a bound view with matching scope and valid status
+can return `MRA1`. EOF cannot replace that acknowledgement. Older responders
+that close on this prefix require an update on the receiving side.
+
 The Node's `SyncExchange` owns one fresh replacement allowance per direct
 reconciliation, channel control fanout peer or channel recovery peer. The
 business caller owns replay safety. A recovery peer may replace a reused
@@ -3981,7 +3989,8 @@ Capacity reports sample inbound permits, idle outbound entries (if available),
 and non-watch outbound TCP connect and authentication activity. These gauges
 are advisory, exclude separate watch dials and cannot reconstruct a historical
 permit inventory. Recovery warnings distinguish stream origin, zero-based turn
-and whether the opening probe received a reply. None identifies a remote cause.
+and request phase (probe, forward, finish, reverse or legacy). These local
+observations cannot identify a remote cause on their own.
 Local capacity failures leave relay health unchanged and the operation's
 existing retry schedule remains responsible for progress.
 

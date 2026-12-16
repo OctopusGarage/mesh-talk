@@ -455,6 +455,15 @@ async fn receive_file_page<IO: AsyncRead + AsyncWrite + Unpin>(
     Ok(payload)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::node) enum RequestPhase {
+    Probe,
+    Forward,
+    Finish,
+    Reverse,
+    Legacy,
+}
+
 pub(in crate::node) enum Turn {
     Unsupported,
     More(ApplyReport),
@@ -468,7 +477,14 @@ pub(in crate::node) async fn request<S: NetworkSyncStore, IO: AsyncRead + AsyncW
     store: &Mutex<S>,
     conversation: ConversationId,
 ) -> Result<Turn, SessionError> {
-    request_profile(channel, store, conversation, false, &mut false).await
+    request_profile(
+        channel,
+        store,
+        conversation,
+        false,
+        &mut RequestPhase::Probe,
+    )
+    .await
 }
 
 pub(in crate::node) async fn request_file<
@@ -479,7 +495,7 @@ pub(in crate::node) async fn request_file<
     store: &Mutex<S>,
     conversation: ConversationId,
 ) -> Result<Turn, SessionError> {
-    match request_profile(channel, store, conversation, true, &mut false).await? {
+    match request_profile(channel, store, conversation, true, &mut RequestPhase::Probe).await? {
         Turn::Unsupported => request(channel, store, conversation).await,
         result => Ok(result),
     }
@@ -490,7 +506,7 @@ pub(super) async fn request_profile<S: NetworkSyncStore, IO: AsyncRead + AsyncWr
     store: &Mutex<S>,
     conversation: ConversationId,
     file_batch: bool,
-    replied: &mut bool,
+    phase: &mut RequestPhase,
 ) -> Result<Turn, SessionError> {
     store
         .lock()
@@ -504,7 +520,7 @@ pub(super) async fn request_profile<S: NetworkSyncStore, IO: AsyncRead + AsyncWr
         .await?;
     let reply = channel.recv().await?;
     // Beyond the probe a turn can transfer or commit records in either direction.
-    *replied = true;
+    *phase = RequestPhase::Forward;
     if matches!(
         decode(&reply),
         Ok(SyncWire::FpResponse(FpResponse { matched: false }))
@@ -566,6 +582,7 @@ pub(super) async fn request_profile<S: NetworkSyncStore, IO: AsyncRead + AsyncWr
     let forward = forward?;
     let reverse_required = store.lock().expect("store lock").range_reverse_required();
     if !reverse_required || ordered_active {
+        *phase = RequestPhase::Finish;
         let status = match &forward {
             Turn::Complete(_) => 1,
             Turn::Limited(_) => 2,
@@ -600,6 +617,7 @@ pub(super) async fn request_profile<S: NetworkSyncStore, IO: AsyncRead + AsyncWr
         } => (token, revision),
         _ => {
             service.retire(store);
+            *phase = RequestPhase::Finish;
             let status = match &forward {
                 Turn::Complete(_) => 1,
                 Turn::Limited(_) => 2,
@@ -622,6 +640,7 @@ pub(super) async fn request_profile<S: NetworkSyncStore, IO: AsyncRead + AsyncWr
         }
     };
     service.token = Some(source_token);
+    *phase = RequestPhase::Reverse;
     channel
         .send(
             &[
@@ -1242,8 +1261,12 @@ mod production_tests {
         task.await.unwrap();
     }
 
-    #[tokio::test]
-    async fn range_production_group_turns_converge_both_directions_and_refresh_pooled_view() {
+    async fn group_pair() -> (
+        [tempfile::TempDir; 2],
+        Arc<crate::node::Node>,
+        Arc<crate::node::Node>,
+        ConversationId,
+    ) {
         let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
         let left_id = DeviceIdentity::generate();
         let left_account = Account::generate();
@@ -1277,6 +1300,46 @@ mod production_tests {
             right.log.lock().unwrap().append_durable(event).unwrap();
         }
         crate::node::test_support::settle_group_metadata(&right, group);
+        (dirs, left, right, group)
+    }
+
+    #[tokio::test]
+    async fn production_pull_finish_is_acknowledged_and_stream_remains_reusable() {
+        let (_dirs, left, right, group) = group_pair().await;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let expected = left.identity.public();
+        let server = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let channel = SecureChannel::accept(socket, &left.identity).await.unwrap();
+            left.serve_connection(channel).await;
+        });
+        let socket = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let mut channel = SecureChannel::connect(socket, &right.identity, Some(&expected))
+            .await
+            .unwrap();
+        let store = right.pull_sync_store(channel.peer_identity());
+        for _ in 0..2 {
+            let mut complete = false;
+            for _ in 0..32 {
+                match request(&mut channel, &store, group).await.unwrap() {
+                    Turn::Complete(_) => {
+                        complete = true;
+                        break;
+                    }
+                    Turn::More(_) => continue,
+                    _ => panic!("expected a supported range exchange"),
+                }
+            }
+            assert!(complete);
+        }
+        drop(channel);
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn range_production_group_turns_converge_both_directions_and_refresh_pooled_view() {
+        let (_dirs, left, right, group) = group_pair().await;
         let left_message = left
             .append_event_with_profile_parent(group, EventKind::Message, vec![1], None)
             .unwrap();

@@ -109,6 +109,13 @@ impl From<ReceiveFailure> for NativePullFailure {
 
 const MAGIC: &[u8; 4] = b"MRF1";
 
+/// Fetch and offer openers carry a fixed-width enum tag and a 32-byte
+/// conversation. The 37-byte range finish shares this magic and must reach
+/// the range service for scope and status validation.
+pub(in crate::node) fn may_open(bytes: &[u8]) -> bool {
+    bytes.len() >= MAGIC.len() + 4 + 32 && bytes.starts_with(MAGIC)
+}
+
 /// Control frames stay within the Noise payload budget.
 const FRAME_LIMIT: u64 = crate::file::RANGE_FRAME_BYTES;
 const REQUEST_CHUNKS: usize = 256;
@@ -1611,7 +1618,18 @@ mod tests {
             mode: TransferMode::Encrypted,
         };
         let bytes = packet(&frame).unwrap();
-        assert!(bytes.starts_with(MAGIC));
+        assert!(may_open(&bytes));
+        for frame in [
+            Frame::Fetch { file_conv: conv },
+            Frame::FetchFeedback { file_conv: conv },
+        ] {
+            let fetch = packet(&frame).unwrap();
+            assert!(may_open(&fetch));
+            assert_eq!(fetch_conversation(&fetch).unwrap().0, conv);
+        }
+        assert!(!may_open(
+            &[MAGIC.as_slice(), conv.as_bytes(), &[1]].concat()
+        ));
         assert!(matches!(
             unpack(&bytes).unwrap(),
             Frame::Offer { total: 42, .. }

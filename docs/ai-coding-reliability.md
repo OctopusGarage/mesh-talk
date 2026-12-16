@@ -843,6 +843,11 @@ peer backoff, independent group pagination and prompt new-generation recovery.
 Apply the same deadline to targeted and fallback entry points. The
 `group_recovery_closed_exchange_paces_repeat_wakes_and_allows_reconnect`
 loopback test checks both against one closed session and a new network generation.
+Exercise shared wire prefixes through the real listener dispatch, including
+the second request on a retained connection. A codec-only fixture bypasses
+other handlers that can intercept a valid frame. The range owner checks
+`production_pull_finish_is_acknowledged_and_stream_remains_reusable` with
+the attachment owner's `frame_offer_round_trips`.
 Keep the retry budget with the logical operation across checkouts. Prove a
 replay-safe protocol boundary before replacing a closed stream. An empty apply
 count alone cannot establish that the peer has done no work. Exercise closure

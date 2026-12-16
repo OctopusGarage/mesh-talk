@@ -3609,10 +3609,17 @@ pub(crate) async fn request_sync_turn_paged<
     store: &Mutex<S>,
     conversation: ConversationId,
 ) -> Result<SyncTurnOutcome, SessionError> {
-    request_sync_turn_paged_observed(channel, store, conversation, &mut false, &mut false).await
+    request_sync_turn_paged_observed(
+        channel,
+        store,
+        conversation,
+        &mut false,
+        &mut range_sync::RequestPhase::Probe,
+    )
+    .await
 }
 
-pub(crate) async fn request_sync_turn_paged_observed<
+pub(in crate::node) async fn request_sync_turn_paged_observed<
     S: NetworkSyncStore,
     IO: AsyncRead + AsyncWrite + Unpin + Send,
 >(
@@ -3620,19 +3627,20 @@ pub(crate) async fn request_sync_turn_paged_observed<
     store: &Mutex<S>,
     conversation: ConversationId,
     legacy_reply: &mut bool,
-    replied: &mut bool,
+    phase: &mut range_sync::RequestPhase,
 ) -> Result<SyncTurnOutcome, SessionError> {
     match Box::pin(range_sync::request_profile(
         channel,
         store,
         conversation,
         false,
-        replied,
+        phase,
     ))
     .await?
     {
         range_sync::Turn::Unsupported => {
             *legacy_reply = true;
+            *phase = range_sync::RequestPhase::Legacy;
             Box::pin(request_legacy_turn_paged(channel, store, conversation))
                 .await
                 .map(|report| SyncTurnOutcome {

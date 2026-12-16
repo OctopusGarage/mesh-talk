@@ -1283,7 +1283,7 @@ impl Node {
         // sends one Request then stalls would pin this task (and its connection permit) forever.
         let mut range_state = super::session::range_sync::Service::default();
         let mut recent_state = super::session::recent_history::Service::default();
-        if first.starts_with(b"MRF1") {
+        if super::session::raw_file::may_open(&first) {
             let _ = self.serve_direct_attachment(&mut channel, &first).await;
             return;
         }
@@ -1346,7 +1346,7 @@ impl Node {
             else {
                 break;
             };
-            if bytes.starts_with(b"MRF1") {
+            if super::session::raw_file::may_open(&bytes) {
                 let _ = self.serve_direct_attachment(&mut channel, &bytes).await;
                 break;
             }

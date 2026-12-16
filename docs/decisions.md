@@ -43,6 +43,13 @@ Require separate local authentication on both Macs for experimental
 control. Keep native authority on the host and input on the live channel. See the
 [remote control requirements](remote-control-requirements.md).
 
+## Keep range completion distinct from direct attachment negotiation
+
+Preserve both deployed `MRF1` encodings. Use the minimum attachment opening
+size before dispatch and retain the range responder's bound scope check.
+Only the expected acknowledgement permits successful reuse. Test through
+the [production listener](network-design-reference.md) on real loopback TCP.
+
 ## Share channel transport backoff across recovery triggers
 
 A targeted wake and a fallback sweep can select the same failed member in
