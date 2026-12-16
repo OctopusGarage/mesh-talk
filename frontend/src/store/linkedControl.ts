@@ -19,14 +19,26 @@ type Sink = {
   peer: string;
 };
 
+// Wall time covers suspend on platforms that pause the monotonic clock.
+// Elapsed time prevents a wall-clock adjustment from extending a lease.
+function sample() {
+  return { wall: Date.now(), elapsed: performance.now() };
+}
+type Stamp = ReturnType<typeof sample>;
+function age(start: Stamp, now: Stamp) {
+  const wall = now.wall - start.wall;
+  const elapsed = now.elapsed - start.elapsed;
+  return wall >= 0 && elapsed >= 0 ? Math.max(wall, elapsed) : Infinity;
+}
+
 // A host-generated challenge bounds the age of in-flight input without
 // comparing clocks across computers. Only one native write can be outstanding.
 export class LinkedControl {
   private closed = false;
   private timer?: ReturnType<typeof setTimeout>;
   private epoch = "";
-  private challenges = new Map<string, number>();
-  private last = 0;
+  private challenges = new Map<string, Stamp>();
+  private last?: Stamp;
   private seq = 0;
   private pending = 0;
   private queue = Promise.resolve();
@@ -71,16 +83,21 @@ export class LinkedControl {
         return;
       }
     }
-    this.last = Date.now();
+    this.last = sample();
     this.tick();
+  }
+  private live(now: Stamp) {
+    if (this.last && age(this.last, now) < 3500) return true;
+    this.fail();
+    return false;
   }
   private tick() {
     if (this.closed || !this.current()) return;
-    const now = Date.now();
-    if (now - this.last >= 3500 || now < this.last) return this.fail();
+    const now = sample();
+    if (!this.live(now)) return;
     if (this.sink) {
       for (const [id, time] of this.challenges)
-        if (now - time >= 2000) this.challenges.delete(id);
+        if (age(time, now) >= 2000) this.challenges.delete(id);
       const epoch = crypto.randomUUID();
       this.challenges.set(epoch, now);
       this.write({ epoch });
@@ -101,7 +118,7 @@ export class LinkedControl {
     }
   }
   send(input: LinkedAction) {
-    if (!this.sink && this.epoch)
+    if (!this.sink && this.epoch && this.live(sample()))
       this.write({ epoch: this.epoch, seq: ++this.seq, input });
   }
   private receive(data: unknown) {
@@ -109,7 +126,9 @@ export class LinkedControl {
     if (typeof data !== "string" || data.length > 512) return this.fail();
     const { epoch, seq, input } = JSON.parse(data);
     if (typeof epoch !== "string" || epoch.length !== 36) return this.fail();
-    const now = Date.now();
+    const now = sample();
+    // A queued message can run before an overdue heartbeat timer.
+    if (!this.live(now)) return;
     if (!this.sink) {
       const first = !this.epoch;
       this.epoch = epoch;
@@ -121,8 +140,7 @@ export class LinkedControl {
     const issued = this.challenges.get(epoch);
     if (
       issued === undefined ||
-      now - issued >= 2000 ||
-      now < issued ||
+      age(issued, now) >= 2000 ||
       seq !== this.seq + 1 ||
       !["point", "key", "pulse"].includes(input?.kind) ||
       this.pending >= 16
@@ -136,10 +154,12 @@ export class LinkedControl {
       .then(async () => {
         if (this.closed || !this.current()) return;
         const size = monitorSize(track);
+        const commit = sample();
         if (
           size.width !== this.geometry?.width ||
           size.height !== this.geometry.height ||
-          Date.now() - issued >= 2000
+          age(issued, commit) >= 2000 ||
+          age(now, commit) > 800
         )
           return this.fail();
         await linkedInput.deliver(owner, {
@@ -147,10 +167,11 @@ export class LinkedControl {
           peer,
           session: this.session,
           seq,
-          at: now,
+          at: now.wall,
           input,
         });
-        if (!this.closed && seq === 1) this.ready();
+        if (!this.closed && seq === 1 && this.current() && this.live(sample()))
+          this.ready();
       })
       .catch(() => this.fail())
       .finally(() => {

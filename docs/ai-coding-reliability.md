@@ -637,6 +637,11 @@ timeout while keeping the native read counted until it settles. The
 [linked view tests](../frontend/src/store/linkedView.test.ts) cover a stalled
 refresh during sharing and an invalidation that requires a second read.
 
+For a renewable heartbeat, test silence **before** a message refreshes the
+deadline. Recheck queued actions at dispatch. The [linked control tests](../frontend/src/store/linkedControl.test.ts)
+deliver a recent challenge reply after silence but before the next tick,
+and vary wall and monotonic time independently while input waits.
+
 Immediate best-effort sends must reuse the bounded delivery exchange owner;
 wrapping only the background retry leaves the public send waiting indefinitely
 after a peer authenticates but stops replying. Direct and relay alternatives

@@ -12,7 +12,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function host() {
+function endpoint(role: "host" | "controller") {
   const send = vi.fn();
   const channel = {
     readyState: "open",
@@ -30,7 +30,9 @@ function host() {
   const control = new LinkedControl(
     channel,
     "visit",
-    { owner: "owner", peer: "peer", token: "private", track },
+    role === "host"
+      ? { owner: "owner", peer: "peer", token: "private", track }
+      : undefined,
     () => true,
     ready,
     failed,
@@ -49,6 +51,8 @@ function host() {
   }
   return { control, failed, send, ready, receive, track, settings, channel };
 }
+const host = () => endpoint("host");
+
 it("rejects window capture for control", () => {
   expect(() =>
     monitorSize({
@@ -116,5 +120,66 @@ it("cancels a late native admission and expires a silent channel", async () => {
   const second = host();
   await vi.advanceTimersByTimeAsync(4100);
   expect(second.failed).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("rejects a fresh challenge reply after silence before the next tick", async () => {
+  const { receive, failed, send } = host();
+  await vi.advanceTimersByTimeAsync(3500);
+  const latest = JSON.parse(
+    send.mock.calls[send.mock.calls.length - 1][0],
+  ).epoch;
+  receive(1, { kind: "pulse" }, latest);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(failed).toHaveBeenCalledOnce();
+  expect(linkedInput.deliver).toHaveBeenCalledTimes(1);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it.each(["rollback", "elapsed", "ipc"])(
+  "rejects queued input before native delivery after %s",
+  async (cause) => {
+    const { receive, failed } = host();
+    await vi.advanceTimersByTimeAsync(1);
+    receive(1);
+    await vi.advanceTimersByTimeAsync(1);
+    receive(2, { kind: "key", key: "k", command: false });
+    if (cause === "rollback") vi.setSystemTime(Date.now() - 100);
+    else
+      vi.spyOn(performance, "now").mockReturnValue(
+        performance.now() + (cause === "elapsed" ? 2000 : 801),
+      );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(failed).toHaveBeenCalledOnce();
+    expect(linkedInput.deliver).toHaveBeenCalledTimes(2);
+    expect(linkedInput.end).toHaveBeenCalledWith("private", "visit");
+    expect(vi.getTimerCount()).toBe(0);
+  },
+);
+
+it.each(["send", "receive"])(
+  "does not resume controller input on %s before the overdue heartbeat",
+  (action) => {
+    const { control, receive, send, ready, failed } = endpoint("controller");
+    receive(0, {}, crypto.randomUUID());
+    expect(ready).toHaveBeenCalledOnce();
+    expect(send).toHaveBeenCalledOnce();
+    vi.setSystemTime(Date.now() + 3500);
+    if (action === "send")
+      control.send({ kind: "key", key: "k", command: false });
+    else receive(0, {}, crypto.randomUUID());
+    expect(failed).toHaveBeenCalledOnce();
+    expect(send).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  },
+);
+
+it("does not extend an old challenge when wall time stalls", async () => {
+  const { receive, failed } = host();
+  await vi.advanceTimersByTimeAsync(1);
+  vi.spyOn(performance, "now").mockReturnValue(2000);
+  receive(1);
+  expect(failed).toHaveBeenCalledOnce();
+  expect(linkedInput.deliver).toHaveBeenCalledTimes(1);
   expect(vi.getTimerCount()).toBe(0);
 });

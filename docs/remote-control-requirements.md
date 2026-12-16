@@ -233,6 +233,11 @@ desktop on each native capture stack. Repeated presentations of identical
 stale pixels from a stalled upstream capture cannot be detected here.
 
 A challenge every second bounds accepted input age to under two seconds.
+After 3.5 seconds of silence, neither side may refresh control with a
+late packet, even if the heartbeat timer has yet to run. Compare both
+local wall time and monotonic elapsed time. Reject negative ages and
+enforce the earlier cutoff. Recheck the challenge and the 800 ms local
+queue budget immediately before forwarding input to native code.
 The host checks order, limits incoming JSON to 512 characters, serializes
 at most 16 pending events and rejects local IPC delayed over 800 ms.
 The sender stops above 8 KiB of buffered data. Native visits expire after
