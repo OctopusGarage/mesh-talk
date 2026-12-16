@@ -12,6 +12,7 @@ import {
   LinkedView,
   LINKED_PREFIX,
   chooseDisplay,
+  confirmPreparedStop,
   authorizeDisplay,
   releaseDisplay,
   linkedViewBusy,
@@ -44,7 +45,7 @@ class Preparation {
   private token?: string;
   private source?: MediaStreamTrack;
   private session?: LinkedView;
-  private seen = new Set<string>();
+  private seen = new Map<string, symbol>();
   private unsubscribe?: () => void;
   private timer?: ReturnType<typeof setTimeout>;
   private ready = false;
@@ -167,7 +168,6 @@ class Preparation {
   offer({ from, payload }: CallSignalEvent) {
     if (
       from !== this.peer ||
-      linkedViewBusy() ||
       !this.ready ||
       !this.source ||
       !payload.startsWith(LINKED_PREFIX) ||
@@ -184,7 +184,13 @@ class Preparation {
     } catch {
       return;
     }
+    if (message?.type === "stop") {
+      const key = this.seen.get(message.id);
+      if (key) confirmPreparedStop(this.owner, key);
+      return;
+    }
     if (
+      linkedViewBusy() ||
       message?.type !== "offer" ||
       typeof message.id !== "string" ||
       !/^[a-f0-9-]{36}$/.test(message.id) ||
@@ -198,6 +204,7 @@ class Preparation {
       return;
     }
     const source = this.source;
+    const key = Symbol();
     const session = new LinkedView(
       from,
       this.owner,
@@ -214,12 +221,13 @@ class Preparation {
         }
       },
       {
+        key,
         valid: () => this.available(),
         retire: () => this.end(),
       },
     );
     if (!session.start()) return;
-    this.seen.add(message.id);
+    this.seen.set(message.id, key);
     this.session = session;
   }
   pauseInput() {

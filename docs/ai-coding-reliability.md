@@ -1699,6 +1699,13 @@ The [linked viewing tests](../frontend/src/store/linkedView.test.ts) cover
 queued input and replacement visits. The [capture-loss browser case](remote-control-requirements.md#input-admission-and-verification)
 ends the sending track without an event during a drag.
 
+Separate resource teardown from identifying who ended a visit. A transport
+close can precede an authenticated stop. Release input immediately. The
+prepared host may correct only a retained interruption for the same peer,
+grant and visit. Cover a replacement visit, cleared activity and revocation
+in the linked viewing tests. Check both endpoints in the
+[physical browser fixture](../frontend/e2e/call-media-physical.spec.ts).
+
 Keep the authority of a negotiated account decision independent of the device
 that delivered it. Bind the decision to the exact proposal, make cancellation
 terminal across reordered imports and check the original grant at use. Defer
@@ -3372,9 +3379,10 @@ and negotiate exact identities, routes and capabilities in both directions.
 Before that requester creates an operation, reverse whole-Control convergence is
 not an admission input; retain canonical authority and the actual request/result
 assertions instead of waiting on that unrelated digest.
-A prepared inventory can become dirty during an exchange. In the linked
-browser fixture without a digest worker, keep both listeners alive for
-`PreparationPending` and let the requester prepare both offices again.
+A prepared inventory can become dirty before or during an exchange.
+In the linked browser fixture without a digest worker, keep both listeners
+alive for `PreparationPending` and `Store(StaleCursor)`. Let the requester
+prepare both offices again.
 Limit each direction to three attempts. Propagate other exchange failures
 immediately. See `relay_call_fixture_retries_only_transient_inventory_misses`.
 Canonical channel presentation and selected metadata fields have separate bounded

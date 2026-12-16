@@ -12,6 +12,7 @@ import { resolve } from "node:path";
 import { createInterface } from "node:readline";
 import {
   expectLinkedResources,
+  readLinkedActivity,
   prepareCallMedia,
 } from "./helpers/call-media-harness";
 
@@ -142,9 +143,18 @@ async function pair(
     .find((line) => line.startsWith("link-code "))!
     .slice("link-code ".length);
   b.send(`link ${owner} ${code}`);
-  await expect
-    .poll(() => b.lines.includes(`linked ${account}`), { timeout: 60000 })
-    .toBe(true);
+  const pairingState = () => {
+    // Terminal SDK replies must not turn into an opaque one-minute timeout.
+    // Never include pairing codes or raw SDK errors in the browser report.
+    if (a.errors.length || b.errors.length) return "SDK error";
+    if (a.process.exitCode !== null || b.process.exitCode !== null)
+      return "SDK exited";
+    const reply = b.lines.find((line) => line.startsWith("linked "));
+    if (!reply) return "waiting";
+    return reply === `linked ${account}` ? "linked" : "wrong account";
+  };
+  await expect.poll(pairingState, { timeout: 60000 }).not.toBe("waiting");
+  expect(pairingState()).toBe("linked");
   for (const host of [a, b]) {
     host.lines.length = 0;
     host.send("restart");
@@ -267,12 +277,51 @@ async function linkedVisits(
       host,
       visit === 2 ? "idle" : "prepared",
     );
-    evidence.push({ visit, received, sent, controlling, released });
+    // The authenticated stop can arrive after the data channel closes.
+    // Input and media must already have been released before waiting for it.
+    if (visit !== 2)
+      await expect
+        .poll(async () => (await readLinkedActivity(host))[0]?.outcome, {
+          timeout: 20000,
+        })
+        .toBe("peerEnded");
+    const [viewerHistory, hostHistory] = await Promise.all([
+      readLinkedActivity(viewer),
+      readLinkedActivity(host),
+    ]);
+    for (const [history, sharing] of [
+      [viewerHistory, false],
+      [hostHistory, true],
+    ] as const) {
+      expect(history).toHaveLength(visit + 1);
+      expect(history[0]).toEqual({
+        correctBinding: true,
+        validTimes: true,
+        host: sharing,
+        route: "direct",
+        control: visit !== 2,
+        outcome: sharing === (visit === 2) ? "ended" : "peerEnded",
+      });
+    }
+    evidence.push({
+      visit,
+      received,
+      sent,
+      controlling,
+      released,
+      viewerActivity: viewerHistory[0],
+      hostActivity: hostHistory[0],
+    });
   }
   expect((await input()).filter((e) => e === "begin")).toHaveLength(2);
   await expect
     .poll(() => host.evaluate(() => window.__callMediaHarness.cleaned()))
     .toBe(true);
+  await viewer.evaluate(() => window.__callMediaHarness.clearLinkedActivity());
+  expect(await readLinkedActivity(viewer)).toEqual([]);
+  expect(await readLinkedActivity(host)).toEqual(
+    evidence.map((row) => row.hostActivity).reverse(),
+  );
   return evidence;
 }
 

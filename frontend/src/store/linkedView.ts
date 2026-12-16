@@ -61,6 +61,22 @@ export const useLinkedActivity = create<{ owner?: string; visits: Visit[] }>(
   () => ({ visits: [] }),
 );
 
+// An authenticated stop can arrive after WebRTC has already released input.
+// Only the grant knows the wire ID. A cleared or evicted row cannot be restored.
+const interrupted = new WeakMap<Visit, symbol>();
+export function confirmPreparedStop(owner: string, key: symbol) {
+  const state = useLinkedActivity.getState();
+  if (state.owner !== owner) return;
+  const row = state.visits.find((visit) => interrupted.get(visit) === key);
+  if (!row) return;
+  interrupted.delete(row);
+  useLinkedActivity.setState({
+    visits: state.visits.map((visit) =>
+      visit === row ? { ...visit, outcome: "peerEnded" } : visit,
+    ),
+  });
+}
+
 export function clearLinkedActivity(owner: string) {
   if (useLinkedActivity.getState().owner === owner)
     useLinkedActivity.setState({ owner: undefined, visits: [] });
@@ -226,7 +242,11 @@ export class LinkedView {
     private owner: string,
     private host: boolean,
     private update: (state: ViewState) => void,
-    private readonly prepared?: { valid(): boolean; retire(): void },
+    private readonly prepared?: {
+      key: symbol;
+      valid(): boolean;
+      retire(): void;
+    },
     private readonly requestInput = false,
   ) {}
 
@@ -300,9 +320,9 @@ export class LinkedView {
         this.enabled = true;
         this.publish(this.phase, this.stream);
       },
-      () => {
+      (reason) => {
         if (!this.current()) return;
-        if (this.host) this.close("failed");
+        if (this.host) this.close("failed", true, reason);
         else this.pauseInput();
       },
     );
@@ -695,6 +715,8 @@ export class LinkedView {
         route: this.route,
         outcome: this.videoFailure ?? endReason ?? phase,
       };
+      if (this.prepared && visit.outcome === "connectionLost")
+        interrupted.set(visit, this.prepared.key);
       useLinkedActivity.setState(({ owner, visits }) => ({
         owner: this.owner,
         visits:

@@ -7,6 +7,7 @@ import { installDisplayTarget, displayColor } from "./helpers/linked-display";
 import { openCallSignalingHost } from "./helpers/call-signaling-host";
 import {
   expectLinkedResources,
+  readLinkedActivity,
   prepareCallMedia,
 } from "./helpers/call-media-harness";
 
@@ -546,6 +547,8 @@ for (const path of paths) {
             window.__callMediaHarness.everConnected(),
           ),
         ).toBe(false);
+        expect(await readLinkedActivity(viewer)).toEqual([]);
+        expect(await readLinkedActivity(source)).toEqual([]);
         await holder.evaluate(() =>
           (
             window as unknown as { reservation: RTCPeerConnection }
@@ -706,6 +709,20 @@ for (const path of paths) {
               )
               .toBe("ready");
             await expectLinkedResources(pages[0], pages[1], "prepared");
+            if (endOnHost) {
+              for (const [index, page] of pages.entries()) {
+                expect(await readLinkedActivity(page)).toEqual([
+                  {
+                    correctBinding: true,
+                    validTimes: true,
+                    host: index === 1,
+                    control: false,
+                    route: direct ? "direct" : "turn",
+                    outcome: index === 1 ? "ended" : "peerEnded",
+                  },
+                ]);
+              }
+            }
             expect(
               await pages[0].evaluate(
                 (peer) => window.__callMediaHarness.linked(peer, false, true),

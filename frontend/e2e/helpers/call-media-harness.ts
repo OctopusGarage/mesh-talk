@@ -2,6 +2,15 @@ import { expect, type Page } from "@playwright/test";
 
 export type Harness = {
   inputLog: () => string[];
+  linkedActivity: () => {
+    correctBinding: boolean;
+    validTimes: boolean;
+    host: boolean;
+    control: boolean;
+    route?: string;
+    outcome: string;
+  }[];
+  clearLinkedActivity: () => void;
   linkedResources: () => {
     sources: number;
     enabledSources: number;
@@ -53,6 +62,10 @@ declare global {
   interface Window {
     __callMediaHarness: Harness;
   }
+}
+
+export function readLinkedActivity(page: Page) {
+  return page.evaluate(() => window.__callMediaHarness.linkedActivity());
 }
 
 // Inspect both ends before opening the next visit. Reusing an old visit
@@ -249,6 +262,17 @@ export async function prepareCallMedia(
         }),
         connectionWaiters: () => connectionWaiters,
         inputLog:()=>inputLog,
+        // Keep IDs and timestamps inside the browser. Compare against the
+        // fixture identities before returning the redacted evidence.
+        linkedActivity: () => {
+          const { owner, visits } = views.useLinkedActivity.getState();
+          return visits.map(({peer, host, startedAt, endedAt, control, route, outcome}) => ({
+            correctBinding: owner === useAuth.getState().user.id && peer === linkedPeer,
+            validTimes: startedAt > 0 && startedAt <= endedAt && endedAt <= Date.now(),
+            host, control, route, outcome,
+          }));
+        },
+        clearLinkedActivity: () => views.clearLinkedActivity(useAuth.getState().user.id),
         linkedResources:()=>({
           sources: tracks.filter(live).length,
           enabledSources: tracks.filter(t => live(t) && t.enabled).length,

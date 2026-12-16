@@ -45,6 +45,15 @@ Clear the list on explicit removal or chat runtime teardown. Keep it in
 memory only, outside message history, synchronization and diagnostics.
 A new login or WebView reload starts with an empty list.
 
+The prepared host can observe a closed data channel before the authenticated
+stop arrives. Release input and media immediately and report connection loss
+until the matching stop confirms the peer ended the visit. The grant's
+existing replay table associates each of at most 128 IDs with a local
+symbol. Only the interrupted row for that symbol can be corrected while
+the grant is live. The lookup scans at most 20 rows on a matching stop.
+It adds no polling or grace period. A cleared row stays cleared and the
+next session keeps its own authority.
+
 If the local browser reports TURN allocation quota exhaustion (486), keep
 trying the other candidates in the same negotiation. Show the quota error
 when gathering fails or the connection fails or expires during setup. Do not
@@ -357,6 +366,10 @@ pairing, adoption of the same account after restarting the SDKs, and the
 selected addresses on both peers. Each direction prepares one grant.
 Disconnect during a drag, reconnect with control, then downgrade and verify
 that the third control request only receives video. Stop sharing locally.
+Check both local activity lists after each visit against the selected peer
+and ICE pair. The second visit retains its original control scope after the
+downgrade and the third records viewing only. Clear the viewer list and
+verify that the host retains all three entries in reverse order.
 The headless browsers substitute a synthetic camera and a simulated input
 sink. Pairing, authenticated signaling and the WebRTC connection cross the
 machines. A tailnet route can use the same underlying LAN. Neither run

@@ -53,6 +53,21 @@ function endpoint(role: "host" | "controller") {
 }
 const host = () => endpoint("host");
 
+it.each(["onclose", "onerror"] as const)(
+  "reports transport loss on %s and immediately ends native input once",
+  async (event) => {
+    const { channel, failed } = host();
+    await vi.advanceTimersByTimeAsync(1);
+    if (event === "onclose") channel.onclose?.(new Event("close"));
+    else channel.onerror?.(new Event("error") as RTCErrorEvent);
+    expect(linkedInput.end).toHaveBeenCalledExactlyOnceWith("private", "visit");
+    expect(failed).toHaveBeenCalledExactlyOnceWith("connectionLost");
+    expect(vi.getTimerCount()).toBe(0);
+    expect(channel.onclose).toBeNull();
+    expect(channel.onerror).toBeNull();
+  },
+);
+
 it("rejects window capture for control", () => {
   expect(() =>
     monitorSize({

@@ -280,6 +280,57 @@ it("allows repeat viewing by the selected PC only, without reopening the picker"
   incoming("viewer", id.replace("1", "3"));
   expect(source.clone).toHaveBeenCalledTimes(2);
 });
+it.each(["replace", "clear", "revoke"])(
+  "attributes a delayed peer stop only to its interrupted prepared visit after %s",
+  async (mode) => {
+    const { close } = mockConnection();
+    const pc = new RTCPeerConnection();
+    vi.stubGlobal("RTCPeerConnection", function () {
+      return pc;
+    });
+    const { cloneStop } = prepareCapture();
+    expect(await prepareView("owner", "viewer")).toBe("ready");
+    incoming("viewer");
+    await vi.advanceTimersByTimeAsync(1);
+    Object.assign(pc, { connectionState: "connected" });
+    pc.onconnectionstatechange!({} as Event);
+    Object.assign(pc, { connectionState: "disconnected" });
+    pc.onconnectionstatechange!({} as Event);
+    expect(close).toHaveBeenCalledOnce();
+    expect(cloneStop).toHaveBeenCalledOnce();
+    const outcomes = () =>
+      useLinkedActivity.getState().visits.map((v) => v.outcome);
+    expect(outcomes()).toEqual(["connectionLost"]);
+    const stopVisit = (from: string, visit: string) => {
+      const frame = {
+        from,
+        payload: "linked-view/1 " + JSON.stringify({ type: "stop", id: visit }),
+      };
+      prepareIncomingView(frame);
+      dispatchLinkedView(frame);
+    };
+    if (mode === "clear") clearLinkedActivity("owner");
+    if (mode === "revoke") revokePreparedView();
+    if (mode === "replace") {
+      incoming("viewer", id.replace("1", "2"));
+      stopVisit("other", id);
+      stopVisit("viewer", id.replace("1", "3"));
+      expect(outcomes()).toEqual(["connectionLost"]);
+    }
+    stopVisit("viewer", id);
+    stopVisit("viewer", id);
+    expect(outcomes()).toEqual(
+      mode === "clear"
+        ? []
+        : [mode === "replace" ? "peerEnded" : "connectionLost"],
+    );
+    if (mode === "replace") {
+      expect(usePreparedView.getState().status?.phase).toBe("connecting");
+      expect(close).toHaveBeenCalledOnce();
+    }
+  },
+);
+
 it.each(["connecting", "sharing"])(
   "ends only the selected %s visit and preserves the original grant",
   async (phase) => {

@@ -59,9 +59,9 @@ export class LinkedControl {
     private sink: Sink | undefined,
     private current: () => boolean,
     private ready: () => void,
-    private failed: () => void,
+    private failed: (reason?: "connectionLost") => void,
   ) {
-    channel.onclose = channel.onerror = () => this.fail();
+    channel.onclose = channel.onerror = () => this.fail("connectionLost");
     channel.onmessage = ({ data }) => {
       try {
         this.receive(data);
@@ -188,10 +188,10 @@ export class LinkedControl {
         this.pending--;
       });
   }
-  private fail() {
+  private fail(reason?: "connectionLost") {
     if (this.closed) return;
     this.close();
-    this.failed();
+    this.failed(reason);
   }
   close() {
     if (this.closed) return;

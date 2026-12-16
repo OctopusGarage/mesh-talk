@@ -77,13 +77,22 @@ impl TurnSite {
 use crate::discovery::Announce;
 use crate::identity::account::Account;
 
+// An attachment can invalidate the inventory before negotiation or during
+// the conditional exchange. Both peers must keep serving in either case.
+fn inventory_changed(error: &IndexedRelayError) -> bool {
+    matches!(
+        error,
+        IndexedRelayError::PreparationPending | IndexedRelayError::Store(LogError::StaleCursor)
+    )
+}
+
 async fn sync_fixture_inventory(
     linked: bool,
     mut exchange: impl AsyncFnMut() -> Result<usize, IndexedRelayError>,
 ) -> Result<usize, IndexedRelayError> {
     for _ in 0..2 {
         match exchange().await {
-            Err(IndexedRelayError::PreparationPending) if linked => continue,
+            Err(ref error) if linked && inventory_changed(error) => continue,
             result => return result,
         }
     }
@@ -98,11 +107,14 @@ async fn relay_call_fixture_retries_only_transient_inventory_misses() {
         if attempts == 1 {
             return Err(IndexedRelayError::PreparationPending);
         }
+        if attempts == 2 {
+            return Err(IndexedRelayError::Store(LogError::StaleCursor));
+        }
         Ok(7)
     })
     .await;
     assert_eq!(result.unwrap(), 7);
-    assert_eq!(attempts, 2);
+    assert_eq!(attempts, 3);
     for (linked, pending, expected) in [(true, true, 3), (false, true, 1), (true, false, 1)] {
         let mut attempts = 0;
         let result = sync_fixture_inventory(linked, async || {
@@ -142,8 +154,8 @@ async fn listen(
                         match endpoint.serve_tcp_connection_checked(channel,&identity).await {
                             Err(IndexedRelayError::Transport(crate::transport::TransportError::Io(io)))
                                 if concurrent_delivery && io.kind() == std::io::ErrorKind::UnexpectedEof => {}
-                            // The caller receives the same retry decision on the wire.
-                            Err(IndexedRelayError::PreparationPending) if linked => {}
+                            // The requester owns bounded retries for inventory churn.
+                            Err(ref error) if linked && inventory_changed(error) => {}
                             result => result.unwrap(),
                         }
                     });
