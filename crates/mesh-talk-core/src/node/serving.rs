@@ -5590,6 +5590,9 @@ mod file_recovery_tests {
 #[cfg(test)]
 mod inbound_idle_capacity_tests {
     use super::*;
+    use crate::node::session_pool::{
+        INBOUND_CAPACITY, MAX_DIRECTION_CONNECTIONS, MAX_TCP_CONNECTIONS,
+    };
     use crate::{
         discovery::Announce,
         identity::{account::Account, device::DeviceIdentity},
@@ -5861,7 +5864,9 @@ mod inbound_idle_capacity_tests {
         let dir = tempfile::tempdir().unwrap();
         let account = Account::generate();
         let source_identity = DeviceIdentity::generate();
-        let identities: Vec<_> = (0..8).map(|_| DeviceIdentity::generate()).collect();
+        let identities: Vec<_> = (0..=INBOUND_CAPACITY)
+            .map(|_| DeviceIdentity::generate())
+            .collect();
         let first_proof = Announce::new_with_account(&identities[0], &account, "First", 9);
         let source_path = dir.path().join("source");
         std::fs::create_dir_all(&source_path).unwrap();
@@ -5923,7 +5928,7 @@ mod inbound_idle_capacity_tests {
     }
 
     #[tokio::test]
-    async fn seven_idle_authenticated_inbound_sessions_do_not_block_a_fresh_control_peer() {
+    async fn saturated_idle_authenticated_inbound_sessions_do_not_block_a_fresh_control_peer() {
         let Fixture {
             _dir,
             source,
@@ -5935,7 +5940,7 @@ mod inbound_idle_capacity_tests {
         let serving = source.clone();
         // Exercise the production accept owner without unrelated periodic workers.
         let server = tokio::spawn(async move { serving.accept_connections(listener).await });
-        for client in clients.iter().take(7) {
+        for client in clients.iter().take(INBOUND_CAPACITY) {
             let peer = client.routing_peer(&source.user_id()).unwrap();
             let mut exchange = client
                 .begin_account_exchange(
@@ -5965,19 +5970,21 @@ mod inbound_idle_capacity_tests {
         }
         let before = source.sessions.test_capacity_snapshot();
         assert_eq!(
-            before.0, 1,
+            before.0,
+            MAX_TCP_CONNECTIONS - INBOUND_CAPACITY,
             "completed channels and the accept reservation retain shared accounting"
         );
         assert_eq!(
-            before.1, 0,
-            "inbound channels and accept reservation retain the seven-slot bound"
+            before.1,
+            MAX_DIRECTION_CONNECTIONS - INBOUND_CAPACITY,
+            "every eligible inbound slot is occupied, including the pending accept"
         );
         assert_eq!(
             before.3,
             Some(0),
             "source has no outbound cached channel to evict"
         );
-        let fresh = &clients[7];
+        let fresh = &clients[INBOUND_CAPACITY];
         let peer = fresh.routing_peer(&source.user_id()).unwrap();
         let mut cursor = super::super::account_documents::sync::DocumentSyncCursor::control();
         let result = tokio::time::timeout(
@@ -6020,8 +6027,11 @@ mod inbound_idle_capacity_tests {
             control_key,
             expected,
         } = fixture().await;
-        let active: std::collections::HashSet<_> =
-            clients.iter().take(7).map(|node| node.user_id()).collect();
+        let active: std::collections::HashSet<_> = clients
+            .iter()
+            .take(INBOUND_CAPACITY)
+            .map(|node| node.user_id())
+            .collect();
         let arrived = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let release = Arc::new(tokio::sync::Semaphore::new(0));
         let seen = arrived.clone();
@@ -6044,7 +6054,7 @@ mod inbound_idle_capacity_tests {
         let serving = source.clone();
         let server = tokio::spawn(async move { serving.accept_connections(listener).await });
         let mut requests = Vec::new();
-        for client in clients.iter().take(7) {
+        for client in clients.iter().take(INBOUND_CAPACITY) {
             let client = Arc::clone(client);
             let peer = client.routing_peer(&source.user_id()).unwrap();
             requests.push(tokio::spawn(async move {
@@ -6054,15 +6064,16 @@ mod inbound_idle_capacity_tests {
             }));
         }
         tokio::time::timeout(Duration::from_secs(8), async {
-            while arrived.load(std::sync::atomic::Ordering::SeqCst) != 7 {
+            while arrived.load(std::sync::atomic::Ordering::SeqCst) != INBOUND_CAPACITY {
                 tokio::task::yield_now().await;
             }
         })
         .await
-        .expect("seven real responses must reach their terminal write gate");
+        .expect("all admitted responses must reach their terminal write gate");
         let before = source.sessions.test_capacity_snapshot();
-        assert_eq!(before.1, 0);
-        let fresh = clients[7].clone();
+        assert_eq!(before.1, MAX_DIRECTION_CONNECTIONS - INBOUND_CAPACITY);
+        assert_eq!(before.0, MAX_TCP_CONNECTIONS - INBOUND_CAPACITY);
+        let fresh = clients[INBOUND_CAPACITY].clone();
         let peer = fresh.routing_peer(&source.user_id()).unwrap();
         let final_request = tokio::spawn(async move {
             let mut cursor = super::super::account_documents::sync::DocumentSyncCursor::control();
@@ -6081,7 +6092,7 @@ mod inbound_idle_capacity_tests {
             .iter()
             .filter(|request| !request.is_finished())
             .count();
-        release.add_permits(7);
+        release.add_permits(INBOUND_CAPACITY - 1);
         let mut completed = Vec::new();
         for request in requests {
             completed.push(request.await.unwrap());
@@ -6104,12 +6115,13 @@ mod inbound_idle_capacity_tests {
             "only a completed idle response may make room for the new Control"
         );
         assert_eq!(
-            remaining, 6,
+            remaining,
+            INBOUND_CAPACITY - 1,
             "all other active responses must remain admitted and untouched"
         );
         assert!(completed.into_iter().all(|result| result.is_ok()));
         assert_eq!(
-            clients[7].account_document_meta(&control_key),
+            clients[INBOUND_CAPACITY].account_document_meta(&control_key),
             Some(expected)
         );
     }

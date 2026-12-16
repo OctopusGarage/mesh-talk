@@ -4539,7 +4539,9 @@ async fn alternate_route_reclaims_idle_sessions_before_waiting_on_stale_route() 
         .update_routed(&proof, address.ip(), &alice.user_id());
     let expected = bob.identity.public();
     let mut inbound = Vec::new();
-    for _ in 0..(crate::node::session_pool::MAX_DIRECTION_CONNECTIONS - 1) {
+    // One common slot remains for the stale dial. The alternate must
+    // reclaim an idle channel without borrowing a chat reservation.
+    for _ in 1..crate::node::session_pool::SHARED_TCP {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let (outbound, accepted) = tokio::join!(
             alice.privacy_dial(listener.local_addr().unwrap(), &expected),

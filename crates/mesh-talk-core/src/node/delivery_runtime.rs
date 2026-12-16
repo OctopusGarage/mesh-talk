@@ -8423,7 +8423,11 @@ mod bounded_sync_retry_tests {
                 assert!(delay < Duration::from_secs(2));
             }
             if failure == 12 {
-                assert_eq!(delay, QUIET_REPAIR_INTERVAL);
+                // Capped failures still spread peers across the final 250 ms.
+                assert!(
+                    (QUIET_REPAIR_INTERVAL - Duration::from_millis(250)..=QUIET_REPAIR_INTERVAL)
+                        .contains(&delay)
+                );
             }
             assert!(retries.ready(&"peer", &2, now));
             assert!(!retries.ready(&"peer", &1, now));

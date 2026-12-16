@@ -1319,7 +1319,7 @@
             "account_and_sync_reuse_separate_authenticated_connections",
             "old_peer_document_probe_has_negative_cooldown_and_history_still_works",
             "account_legacy_v2_rejects_one_session_probe_then_keeps_one_shot_requests",
-            "seven_idle_authenticated_inbound_sessions_do_not_block_a_fresh_control_peer",
+            "saturated_idle_authenticated_inbound_sessions_do_not_block_a_fresh_control_peer",
             "inbound_capacity_never_retires_an_active_response_and_resumes_after_completion",
             "private_control_noise_handshake_overtakes_queued_background_without_more_capacity",
             "historical_probe_rotation_visits_unlaunched_peers_and_rechecks_privacy_after_cancel",

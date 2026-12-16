@@ -22,6 +22,11 @@ const MAIL_RECEIVE: usize = 1;
 const INCOMING: usize = 1;
 pub(super) const SHARED_TCP: usize = MAX_TCP_CONNECTIONS - CHAT_SEND - MAIL_RECEIVE - INCOMING;
 
+// An inbound socket needs both a direction permit and an eligible class.
+// Chat sends and mailbox retrieval remain available under inbound pressure.
+#[cfg(test)]
+pub(super) const INBOUND_CAPACITY: usize = SHARED_TCP + INCOMING;
+
 // Scope only the initiating future. Spawned maintenance and retained retries
 // do not inherit a user's priority. Route selection remains independent.
 tokio::task_local! {

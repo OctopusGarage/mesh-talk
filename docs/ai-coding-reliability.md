@@ -769,6 +769,13 @@ Exercise simultaneous send, mailbox and inbound admission in
 and stalled direct delivery in
 `immediate_delivery_uploads_while_authenticated_direct_sync_is_stalled`.
 Keep retained retries and idle reuse from inheriting reserved capacity.
+Derive saturation from the classes eligible for the operation. An inbound
+listener uses common and inbound permits even when directional headroom
+remains. Pair `saturated_idle_authenticated_inbound_sessions_do_not_block_a_fresh_control_peer`
+with `linked_view_checks_the_noise_account_before_sending_an_offer` to
+exercise idle retirement and chat admission during a live handshake.
+Drop each rejected test channel before starting an independent rejection
+case. A receive error alone does not release its local socket permits.
 
 Select serialized admission budgets with the caller's error and deadline contract.
 Bounded delivery can explicitly wait through one valid slow authentication owner,

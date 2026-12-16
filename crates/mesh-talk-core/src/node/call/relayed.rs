@@ -894,6 +894,12 @@ mod tests {
             &proof,
         );
         certify_view_peer(&node, &peer);
+        // Leave exactly one common permit for the real linked-view dial.
+        // Keep it contested across successful and rejected handshakes.
+        let mut busy = Vec::new();
+        for _ in 1..crate::node::session_pool::SHARED_TCP {
+            busy.push(node.sessions.outbound().await.unwrap());
+        }
         let payload = VIEW_OFFER;
         let uid = peer.user_id();
         for (presented, allowed) in [
@@ -903,6 +909,14 @@ mod tests {
         ] {
             let exchange = async {
                 let (stream, _) = listener.accept().await.unwrap();
+                // Before answering Noise the offer still owns the last
+                // common slot. Both chat paths and mailbox must fit now.
+                let direct = node.sessions.live_outbound().await.unwrap();
+                let relay = node.sessions.live_outbound().await.unwrap();
+                let mailbox = node.sessions.mail_outbound().await.unwrap();
+                let inbound = node.sessions.inbound().await.unwrap();
+                assert_eq!(node.sessions.test_capacity_snapshot().0, 0);
+                drop((direct, relay, mailbox, inbound));
                 let mut channel = crate::transport::SecureChannel::accept_with_presence(
                     stream,
                     &peer,

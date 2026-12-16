@@ -605,7 +605,7 @@ async fn connection_limit_releases_slots_and_retirement_closes_all_owned_connect
     let runtime = start(dir.path()).await;
     let address = (std::net::Ipv4Addr::LOCALHOST, runtime.listen_tcp_port());
     let mut streams = Vec::new();
-    for slot in 0..crate::node::serving::MAX_CONCURRENT_CONNS {
+    for slot in 0..crate::node::session_pool::INBOUND_CAPACITY {
         let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
         *runtime.node.accepted_hook.lock().unwrap() = Some(entered_tx);
         streams.push(tokio::net::TcpStream::connect(address).await.unwrap());

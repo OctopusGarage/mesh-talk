@@ -363,6 +363,7 @@ async fn authenticated_lan_reads_recheck_authority_and_conditional_status() {
         .await
         .unwrap();
     assert!(active.recv().await.is_err());
+    drop(active);
     assert_eq!(reader.refresh_forum_peer(&author_id).await.unwrap(), None);
     assert!(reader.fetch_forum_body(&author_id, id).await.is_err());
     assert_eq!(
@@ -407,6 +408,7 @@ async fn authenticated_lan_reads_recheck_authority_and_conditional_status() {
         .await
         .unwrap();
     assert!(active.recv().await.is_err());
+    drop(active);
     author
         .set_personal_privacy_guarded(Some(&reader.account_id()), false, |commit| commit())
         .await
@@ -419,6 +421,7 @@ async fn authenticated_lan_reads_recheck_authority_and_conditional_status() {
         .await
         .unwrap();
     assert!(active.recv().await.is_err());
+    drop(active);
     author_unlocked.store(true, std::sync::atomic::Ordering::Release);
     let (_, mut active) = reader.forum_connect(&author_id).await.unwrap().unwrap();
     author.network_changes.send_modify(|epoch| *epoch += 1);
@@ -427,6 +430,7 @@ async fn authenticated_lan_reads_recheck_authority_and_conditional_status() {
         .await
         .unwrap();
     assert!(active.recv().await.is_err());
+    drop(active);
 
     let (_, mut active) = reader.forum_connect(&author_id).await.unwrap().unwrap();
     author.roster.lock().unwrap().forget(&reader_proof.public());
@@ -449,6 +453,7 @@ async fn authenticated_lan_reads_recheck_authority_and_conditional_status() {
         .await
         .unwrap();
     assert!(active.recv().await.is_err());
+    drop(active);
     assert!(author.forum_peers().is_empty());
     server.abort();
     let _ = server.await;
