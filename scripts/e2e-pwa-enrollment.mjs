@@ -148,7 +148,8 @@ try {
         ],
       });
 
-  let staleStyle = true;
+  let staleStyle = true,
+    nextBuild = false;
   const origin = await listen(
     createServer(tls, async (req, res) => {
       const match = /^\/mesh-talk\/pwa\/([a-z0-9.-]*)$/i.exec(req.url);
@@ -173,7 +174,16 @@ try {
             : await readFile(join(dir, "site", "pwa", name));
         res
           .writeHead(200, { "Content-Type": types[name.split(".").pop()] })
-          .end(body);
+          .end(
+            nextBuild && name === "sw.js"
+              ? body
+                  .toString()
+                  .replace(
+                    'const cacheName = prefix + "',
+                    'const cacheName = prefix + "next-',
+                  )
+              : body,
+          );
       } catch {
         res.writeHead(404).end();
       }
@@ -193,6 +203,33 @@ try {
       document.querySelector("#offline-status").textContent.includes("Ready"),
     );
     assert.equal((await page.evaluate(() => caches.keys())).length, 1);
+    const launch = () =>
+      page.evaluate(async () => {
+        const nav = performance.getEntriesByType("navigation")[0];
+        const cache = await caches.open((await caches.keys())[0]);
+        let bytes = 0;
+        for (const request of await cache.keys())
+          bytes += (await (await cache.match(request)).arrayBuffer())
+            .byteLength;
+        return {
+          shellBytes: bytes,
+          loadMs: Math.round(nav.loadEventEnd),
+          transferBytes:
+            nav.transferSize +
+            performance
+              .getEntriesByType("resource")
+              .reduce((n, r) => n + r.transferSize, 0),
+        };
+      });
+    const cold = await launch();
+    await page.reload();
+    await page.locator("#scan").waitFor();
+    const warm = await launch();
+    assert.ok(cold.shellBytes > 0 && cold.shellBytes === warm.shellBytes);
+    console.log(
+      "Uncontrolled / controlled launch",
+      JSON.stringify({ cold, warm }),
+    );
     const before = await page.locator("#device-id").textContent();
     await page.evaluate(async () => {
       const [name] = await caches.keys();
@@ -210,6 +247,29 @@ try {
     );
     await capturePhone(page, "repaired");
     assert.ok(before.trim());
+    const sibling = await rollout.newPage();
+    await sibling.goto(origin + "/mesh-talk/pwa/");
+    await sibling.locator("#scan").waitFor();
+    nextBuild = true;
+    await page.locator("#check-update").click();
+    await page.locator("#apply-update").waitFor();
+    await page.locator("#apply-update").click();
+    await page.getByText(/Close other Mesh Talk/).waitFor();
+    await sibling.close();
+    await page.locator("#invitation").evaluate((el) => (el.value = "editing"));
+    await page.locator("#apply-update").click();
+    await page.getByText(/Finish editing/).waitFor();
+    await page.locator("#invitation").evaluate((el) => (el.value = ""));
+    await page.locator("#apply-update").click();
+    await page
+      .locator("#app-build")
+      .filter({ hasText: "next-" })
+      .waitFor({ state: "attached" });
+    await page.locator("#scan").waitFor();
+    assert.equal(await page.locator("#device-id").textContent(), before);
+    assert.equal((await page.evaluate(() => caches.keys())).length, 1);
+    console.log("Passed guarded multi-window upgrade and retained device.");
+    nextBuild = false;
     await rollout.setOffline(true);
     await page.reload();
     await page.locator("#scan").waitFor();
@@ -1388,6 +1448,17 @@ try {
     .filter({ hasText: "Reply after receiving" })
     .getByText(/Delivered$/)
     .waitFor();
+  await page.setViewportSize({ width: 320, height: 380 });
+  await page.waitForFunction(() => {
+    const el = document.querySelector("#history");
+    return (
+      el.clientHeight > 0 &&
+      el.scrollHeight - el.clientHeight > 65 &&
+      document.querySelector("main").clientHeight <= 380
+    );
+  });
+  await page.locator("#history").evaluate((el) => (el.scrollTop = 0));
+  await page.locator("#latest").waitFor();
   peer.stdin.write("/account-msg " + account + " Got it, see you soon!\n");
   assert.equal(
     await readMatch(peerLines, /(account message sent|account send failed:.*)/),
@@ -1397,6 +1468,15 @@ try {
   await page
     .getByText("Got it, see you soon!", { exact: true })
     .waitFor({ timeout: 20000 });
+  await page
+    .locator("#latest.unread")
+    .getByText("1 new", { exact: true })
+    .waitFor();
+  assert.ok(await page.locator("#history").evaluate((el) => el.scrollTop < 5));
+  await capture("unread");
+  await page.locator("#latest").click();
+  await page.locator("#latest").waitFor({ state: "hidden" });
+  await page.setViewportSize({ width: 390, height: 844 });
   assert.equal(observed.size, 3);
   for (const count of observed.values()) assert.equal(count, 1);
   console.log(
@@ -1425,6 +1505,41 @@ try {
   await page.locator("#history").evaluate((el) => (el.scrollTop = 0));
   await page.locator("#latest").waitFor();
   await capture("latest");
+  await page.evaluate(async () => {
+    const { localPreference } = await import("./outbox.js");
+    const { hex } = await import("./wire.js");
+    const { savedBinding } = await import("./device.js");
+    const name =
+      "recents/" + hex((await savedBinding()).certificate.account_ed25519_pub);
+    const first = document.querySelector("#reply-list [data-message]");
+    const top = document.querySelector("#history").getBoundingClientRect().top;
+    const expected = Math.round(first.getBoundingClientRect().top - top);
+    for (let i = 0; i < 80; i++) {
+      const projection = (await localPreference(name))?.at(-1)?.[1];
+      if (
+        projection?.anchor?.id === first.dataset.message &&
+        Math.abs(projection.anchor.offset - expected) <= 1 &&
+        !projection.unread.length
+      )
+        return;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    const el = document.querySelector("#history");
+    throw Error(
+      "Position not persisted " +
+        JSON.stringify({
+          top: el.scrollTop,
+          h: el.scrollHeight,
+          c: el.clientHeight,
+          ids: el.querySelectorAll("[data-message]").length,
+          entries: (await localPreference(name))?.length,
+        }),
+    );
+  });
+  await page.reload();
+  await page.locator("#latest").waitFor({ timeout: 5000 });
+  assert.ok(await page.locator("#history").evaluate((el) => el.scrollTop < 5));
+  console.log("Passed reading position recovery after reload.");
   await page.locator("#latest").click();
   await page.locator("#latest").waitFor({ state: "hidden" });
   await page.setViewportSize({ width: 390, height: 844 });
@@ -1541,15 +1656,90 @@ try {
       0,
     );
     await capturePhone(translated, "settings-tab-zh");
+    await translated.locator("#language").selectOption("en");
+    await translated.locator('html[lang="en"] #preferences').waitFor();
+    assert.equal(await translated.locator("#language").inputValue(), "en");
+    await translated.locator("#language").selectOption("system");
+    await translated.locator('html[lang="zh-Hans"] #preferences').waitFor();
+    console.log(
+      "Passed language selection, system fallback and settings restoration.",
+    );
   } finally {
     await translated.close();
   }
   await page.locator("#message-text").fill("Unsent draft");
+  await page.locator("#message-text:not([data-saving])").waitFor();
+  assert.equal(
+    await page.evaluate(async () => {
+      const { openDatabase } = await import("./device.js");
+      const db = await openDatabase();
+      try {
+        const store = db.transaction("identity").objectStore("identity");
+        const records = await new Promise((resolve, reject) => {
+          const request = store.getAll(
+            IDBKeyRange.bound("draft/", "draft/\uffff"),
+          );
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        const { localPreference } = await import("./outbox.js");
+        const { savedBinding } = await import("./device.js");
+        const { hex } = await import("./wire.js");
+        const peer = await localPreference("last-recipient");
+        const name =
+          "draft/" +
+          hex((await savedBinding()).certificate.account_ed25519_pub) +
+          "/" +
+          peer.account +
+          "/" +
+          peer.device;
+        const draft = await localPreference(name);
+        return (
+          draft?.text === "Unsent draft" &&
+          records.some(
+            (x) => x.encrypted && x.revision === draft.revision && !x.text,
+          )
+        );
+      } finally {
+        db.close();
+      }
+    }),
+    true,
+  );
+  await page.reload();
+  await page.locator("#compose:visible").waitFor();
+  assert.equal(
+    await page.locator("#message-text").inputValue(),
+    "Unsent draft",
+  );
+  await page.evaluate(async () => {
+    const { saveDraft, localPreference } = await import("./outbox.js");
+    const name = "draft/synthetic";
+    const rev = await saveDraft(name, undefined, "one");
+    const next = await saveDraft(name, rev, "two");
+    let blocked = false;
+    try {
+      await saveDraft(name, rev, "");
+    } catch {
+      blocked = true;
+    }
+    if (!blocked || (await localPreference(name)).text !== "two")
+      throw Error("Stale writer cleared draft");
+    await saveDraft(name, next, "");
+  });
+  console.log(
+    "Passed encrypted unsent draft recovery on reload and stale writer rejection.",
+  );
   await page.locator("#return").click();
   await page.locator("#recent").getByText("Draft: Unsent draft").waitFor();
   await capture("draft");
   await page.locator("#people-tab").click();
   await page.locator("#recent").waitFor();
+  await search.fill("Recip");
+  await page.locator("#recent").click();
+  await page.locator("#return").click();
+  await page.locator("#people-tab[aria-current]").waitFor();
+  assert.equal(await search.inputValue(), "Recip");
   await search.fill("unsent draft");
   await page.locator("#no-results").waitFor();
   await page.locator("#chats-tab").click();
@@ -1726,7 +1916,28 @@ try {
         "account message sent",
       );
       const reply = page.getByText("Reply after route change", { exact: true });
-      await reply.waitFor();
+      // Record the gateway arrival separately from the foreground timer.
+      const started = Date.now();
+      const reads = [];
+      function recordRead(response) {
+        if (response.url().endsWith("/v1/account-chat"))
+          reads.push([Date.now() - started, response.status()]);
+      }
+      page.on("response", recordRead);
+      try {
+        await nextMatch(/from .*: (Reply after route change)$/);
+        console.log(
+          "Gateway received route change reply after ms",
+          Date.now() - started,
+        );
+        await reply.waitFor({ timeout: 35000 });
+      } finally {
+        page.off("response", recordRead);
+        console.log(
+          "Foreground account reads (ms, status)",
+          JSON.stringify(reads),
+        );
+      }
       const rounds = Number(process.env.PWA_TEST_RECONNECT_ROUNDS ?? 1);
       assert.ok(Number.isSafeInteger(rounds) && rounds >= 1 && rounds <= 60);
       const desktopRead = () =>

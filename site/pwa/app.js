@@ -16,6 +16,7 @@ import {
   verifySentHistory,
   hasOfficeWork,
   queueText,
+  saveDraft,
   replies,
   localPreference,
 } from "./outbox.js";
@@ -72,7 +73,14 @@ async function scannedInvitation(fragment) {
   };
 }
 const $ = (id) => document.getElementById(id);
-const zh = /^zh/i.test(navigator.language);
+const language = $("language");
+try {
+  const choice = localStorage.getItem("mesh-talk.language");
+  if (["en", "zh-Hans"].includes(choice)) language.value = choice;
+} catch {}
+const locale =
+  language.value === "system" ? navigator.language : language.value;
+const zh = /^zh/i.test(locale);
 const t = (en, cn) => (zh ? cn : en);
 if (zh) {
   document.documentElement.lang = "zh-Hans";
@@ -101,7 +109,7 @@ const dialog = $("details"),
   status = $("send-status");
 const retry = $("deliver"),
   refresh = $("refresh");
-const panel = routePanel(t);
+const panel = routePanel(t, locale);
 let savedOffices = [];
 function updateNodes() {
   const peer = screen === "chat" ? recipient : undefined;
@@ -138,11 +146,11 @@ function rememberSheet(sheet) {
     { once: true },
   );
 }
-const tools = chatTools($, t, field, rememberSheet);
-const dayFormat = new Intl.DateTimeFormat(navigator.language, {
+const tools = chatTools($, t, field, rememberSheet, schedulePosition);
+const dayFormat = new Intl.DateTimeFormat(locale, {
   dateStyle: "medium",
 });
-const timeFormat = new Intl.DateTimeFormat(navigator.language, {
+const timeFormat = new Intl.DateTimeFormat(locale, {
   hour: "numeric",
   minute: "2-digit",
 });
@@ -179,7 +187,7 @@ function selectRoot(index, reset = false) {
   if (reset) {
     searches.fill("");
     offsets.fill(0);
-  } else {
+  } else if (index !== rootIndex || !returning) {
     offsets[rootIndex] = rootViews[rootIndex].scrollTop;
     if (rootIndex !== 2) searches[rootIndex] = search.value;
     if (rootIndex === index) offsets[index] = 0;
@@ -228,9 +236,26 @@ for (const button of $("preferences").querySelectorAll("[data-detail]")) {
     target.scrollIntoView({ block: "nearest" });
   };
 }
+let returning = false,
+  returnDevice;
 function show(next) {
+  returning = screen === "chat" && next === "choose";
+  if (screen === "choose" && next === "chat" && rootIndex !== 2) {
+    offsets[rootIndex] = $("choose").scrollTop;
+    searches[rootIndex] = $("chat-search").value;
+    returnDevice = recipient?.device;
+  }
+  if (screen === "chat" && next !== "chat") {
+    savePosition();
+    void flushDraft();
+  }
+
   clearTimeout(timer);
-  if (next === "chat" && history.state?.view !== "chat")
+  if (
+    next === "chat" &&
+    history.state?.view !== "chat" &&
+    !history.state?.preferences
+  )
     history.pushState({ view: "chat" }, "");
   screen = next;
   tools.enter(recipient && chatKey(recipient));
@@ -299,7 +324,11 @@ function show(next) {
     $("pair-guide").hidden = true;
     $("invitation").value = "";
   }
-  if (next === "choose") selectRoot(0, true);
+  if (next === "choose") {
+    selectRoot(returning ? rootIndex : 0, !returning);
+    if (!returning) returnDevice = undefined;
+  }
+  returning = false;
   if (chatting) {
     resize();
     tools.update();
@@ -463,7 +492,24 @@ if (!deviceReady) {
   pair.hidden = true;
   document.getElementById("pair-intro").hidden = true;
 }
-prepareOfflineLaunch($, t, deviceReady);
+prepareOfflineLaunch(
+  $,
+  t,
+  deviceReady,
+  () =>
+    !sending &&
+    !restoring &&
+    !field.value &&
+    !$("invitation").value &&
+    !urlField.readOnly &&
+    urlField.value === (selectedOffice?.url ?? "") &&
+    keyField.value === (selectedOffice?.key ?? "") &&
+    !field.hasAttribute("data-saving") &&
+    $("quote").hidden &&
+    !editor?.dirty &&
+    !draftWarning.textContent &&
+    dialog.open,
+);
 function bind(binding) {
   linked = binding;
   $("linked").textContent =
@@ -879,7 +925,13 @@ async function loadContacts() {
       if (!contacts?.length) throw error;
       cached = true;
     }
+    await loadRecents();
     const peers = contacts.filter((peer) => peer.device !== recipient?.device);
+    peers.sort(
+      (a, b) =>
+        (recents.get(chatKey(b))?.clock ?? 0) -
+        (recents.get(chatKey(a))?.clock ?? 0),
+    );
     if (view !== contactView) return;
     hint.classList.toggle("directory-label", !!peers.length && !cached);
     hint.textContent = peers.length
@@ -896,6 +948,9 @@ async function loadContacts() {
         "Computer offline · saved contacts",
         "电脑离线 · 已保存的联系人",
       );
+    const counts = new Map();
+    for (const { name } of peers)
+      counts.set(name.trim(), (counts.get(name.trim()) ?? 0) + 1);
     for (const peer of peers) {
       const row = document.createElement("button");
       const initial = document.createElement("span");
@@ -910,7 +965,7 @@ async function loadContacts() {
         peer.name.trim() || t("Unnamed contact", "未命名联系人");
       const summary = document.createElement("div");
       summary.append(name);
-      if (drafts.has(chatKey(peer)) || previews.has(chatKey(peer))) {
+      if (drafts.has(chatKey(peer)) || recents.has(chatKey(peer))) {
         row.classList.add("has-preview");
         const preview = document.createElement("small");
         preview.dir = "auto";
@@ -919,11 +974,7 @@ async function loadContacts() {
         summary.append(preview);
       }
       row.append(initial, summary);
-      if (
-        peers.some(
-          (other) => other !== peer && other.name.trim() === peer.name.trim(),
-        )
-      ) {
+      if (counts.get(peer.name.trim()) > 1) {
         const suffix = document.createElement("small");
         suffix.textContent = peer.account.slice(-6);
         row.append(suffix);
@@ -944,6 +995,16 @@ async function loadContacts() {
       reloadContacts.disabled = false;
       $("contacts").removeAttribute("aria-busy");
       tools.filter();
+      if (returnDevice && screen === "choose" && rootIndex !== 2) {
+        if (
+          document.activeElement === document.body ||
+          document.activeElement === $("return")
+        ) {
+          $("choose").scrollTop = offsets[rootIndex];
+          if (!$("recent").hidden) $("recent").focus({ preventScroll: true });
+        }
+        returnDevice = undefined;
+      }
     }
   }
 }
@@ -973,9 +1034,146 @@ async function selectRecipient(id, expected) {
         false;
   }
 }
-// Only this tab owns unsent edits. Never put text or contact IDs in history.
-const drafts = new Map(),
-  previews = new Map();
+// Only the current editor writes. Serialize changes with local queue commits.
+let editor,
+  draftTimer,
+  writes = Promise.resolve();
+const draftWarning = $("draft-warning");
+function flushDraft() {
+  clearTimeout(draftTimer);
+  const owner = editor;
+  if (!owner?.dirty) return writes;
+  const text = owner.text;
+  owner.dirty = false;
+  writes = writes
+    .then(async () => {
+      if (owner.saved === text) {
+        if (owner === editor) draftWarning.textContent = "";
+        return;
+      }
+      owner.revision = await saveDraft(owner.name, owner.revision, text);
+      owner.saved = text;
+      if (owner === editor) draftWarning.textContent = "";
+    })
+    .catch(() => {
+      owner.dirty = true;
+      if (owner === editor)
+        draftWarning.textContent = t(
+          "Draft not saved. Check storage or another window before closing.",
+          "草稿未保存，请先检查存储空间或其他窗口。",
+        );
+    });
+  const pending = writes;
+  pending.then(() => {
+    if (owner === editor && pending === writes && !owner.dirty)
+      field.removeAttribute("data-saving");
+  });
+  return writes;
+}
+window.addEventListener("pagehide", flushDraft);
+field.addEventListener("blur", flushDraft);
+async function restoreEditor(peer) {
+  await flushDraft();
+  if (editor?.dirty)
+    throw Error(
+      t(
+        "Return to your previous chat to save the draft.",
+        "请返回原对话处理未保存的草稿。",
+      ),
+    );
+  const name =
+    "draft/" +
+    hex(linked.certificate.account_ed25519_pub) +
+    "/" +
+    chatKey(peer);
+  const saved = await localPreference(name);
+  const text = saved?.text ?? "";
+  editor = { name, revision: saved?.revision, saved: saved?.text ?? "", text };
+  draftWarning.textContent = "";
+  remember(drafts, peer, text);
+  field.removeAttribute("data-saving");
+  field.value = text;
+}
+
+const drafts = new Map();
+let recents = new Map(),
+  recentName,
+  readingState,
+  readingTimer;
+async function loadRecents() {
+  const name = "recents/" + hex(linked.certificate.account_ed25519_pub);
+  if (recentName === name) return;
+  const list = await localPreference(name).catch(() => []);
+  if (recentName === name) return;
+  recentName = name;
+  recents = new Map(list);
+}
+// A disposable, sealed projection. Never query other chats or advance receipts.
+function project(entry) {
+  const key = chatKey(recipient),
+    name = recentName;
+  if (!name || JSON.stringify(recents.get(key)) === JSON.stringify(entry))
+    return;
+  remember(recents, recipient, entry);
+  void navigator.locks
+    .request("mesh-talk-pwa/" + name, async () => {
+      const entries = new Map(await localPreference(name));
+      const old = entries.get(key);
+      if (old?.clock > entry.clock) return;
+      entries.delete(key);
+      entries.set(key, entry);
+      await localPreference(name, [...entries].slice(-32));
+    })
+    .catch(() => {});
+}
+function anchor() {
+  const top = $("history").getBoundingClientRect().top;
+  for (const node of $("reply-list").children) {
+    if (!node.dataset.message) continue;
+    const rect = node.getBoundingClientRect();
+    if (rect.bottom > top)
+      return { id: node.dataset.message, offset: Math.round(rect.top - top) };
+  }
+}
+function savePosition() {
+  clearTimeout(readingTimer);
+  if (
+    screen !== "chat" ||
+    !readingState ||
+    !$("lookup").hidden ||
+    readingState.key !== chatKey(recipient)
+  )
+    return;
+  const pinned = tools.nearEnd();
+  if (pinned) readingState.unread = [];
+  project({
+    ...readingState.last,
+    incoming: readingState.incoming,
+    unread: readingState.unread,
+    anchor: pinned ? undefined : anchor(),
+  });
+  showUnread();
+}
+function showUnread() {
+  const count = readingState?.unread.length ?? 0;
+  $("latest").classList.toggle("unread", count > 0);
+  $("latest").querySelector("span").textContent = count
+    ? t(count + " new", count + " 条新消息")
+    : t("Latest", "最新消息");
+}
+$("history").addEventListener("scroll", () => {
+  if (!readingState || screen !== "chat" || !$("lookup").hidden) return;
+  if (tools.nearEnd()) {
+    readingState.unread = [];
+    showUnread();
+  }
+  schedulePosition();
+});
+function schedulePosition() {
+  clearTimeout(readingTimer);
+  readingTimer = setTimeout(savePosition, 200);
+}
+window.addEventListener("pagehide", savePosition);
 const chatKey = (peer) => peer.account + "/" + peer.device;
 function remember(map, peer, value) {
   map.delete(chatKey(peer));
@@ -983,33 +1181,38 @@ function remember(map, peer, value) {
   if (map.size > 32) map.delete(map.keys().next().value);
 }
 function previewFor(peer) {
-  const draft = drafts.get(chatKey(peer));
+  const draft = drafts.get(chatKey(peer)),
+    last = recents.get(chatKey(peer));
   return draft
     ? t("Draft: ", "草稿：") + draft.slice(0, 120)
-    : (previews.get(chatKey(peer)) ?? t("Resume chat", "继续上次对话"));
+    : last
+      ? (last.own ? t("You: ", "我：") : "") + last.text
+      : t("Resume chat", "继续上次对话");
 }
 // Reopening the same chat must not keep resetting its next network read.
 // Keep only the latest successful route. Explicit refresh, network recovery,
 // a changed route and queued sends bypass this short UI-only window.
 let lastRead;
 async function openChat(peer, restore = false) {
+  await loadRecents();
   const rows = await openHistory(peer);
-  if (!restore) await localPreference("last-recipient", peer);
+
   if (!recipient || chatKey(recipient) !== chatKey(peer)) {
-    field.value = drafts.get(chatKey(peer)) ?? "";
-    resize();
     const choice = await localPreference(
       "route/" + peer.account + "/" + peer.device,
     );
+    const hints = await localPreference(hintKey());
+    await restoreEditor(peer);
     routeEpoch++;
     nextProbe = 0;
     officeRoute = choice?.office;
     backupOffice = choice?.backup;
-    renderHints(await localPreference(hintKey()));
+    renderHints(hints);
     hideGrant();
     $("office-guide").hidden = true;
     $("office-status").textContent = "";
   }
+  if (!restore) await localPreference("last-recipient", peer).catch(() => {});
   recipient = peer;
   retry.hidden = !rows.some((row) => row.state === "queued");
   recoveryStep = retry.hidden ? null : 0;
@@ -1018,8 +1221,8 @@ async function openChat(peer, restore = false) {
     : t("Saved messages are waiting to send.", "还有消息待发送。");
   delay = 5000;
   show("chat");
-  paint(rows, true);
-  checkOnOpen();
+  paint(rows, true, true);
+  if (!history.state?.preferences) checkOnOpen();
 }
 function checkOnOpen() {
   if (retry.hidden && recipient) {
@@ -1032,7 +1235,7 @@ function checkOnOpen() {
     } else check();
   }
 }
-function paint(rows, bottom = false) {
+function paint(rows, bottom = false, opening = false) {
   const changed =
     deliveredCopy?.id !== rows.lastDelivery ||
     deliveredCopy?.peer !== recipient;
@@ -1043,17 +1246,33 @@ function paint(rows, bottom = false) {
   const follow = bottom || tools.nearEnd();
   $("empty").hidden = !!rows.length;
   const last = rows.at(-1);
-  if (last && recipient)
-    remember(
-      previews,
-      recipient,
-      (last.own ? t("You: ", "我：") : "") + last.text.slice(0, 120),
-    );
+  const saved = opening ? recents.get(chatKey(recipient)) : undefined;
+  const position = opening ? saved?.anchor : !follow ? anchor() : undefined;
+  // Count arrivals by verified identity. An older message can arrive late,
+  // and a sent row can change projection during desktop reconciliation.
+  const previous = opening ? saved : readingState;
+  const incoming = rows.filter((row) => !row.own).map((row) => row.id);
+  const prior = new Set(previous?.incoming ?? incoming);
+  const pending = new Set(previous?.unread);
+  readingState = last
+    ? {
+        key: chatKey(recipient),
+        last: {
+          id: last.id,
+          text: last.text.slice(0, 120),
+          own: !!last.own,
+          clock: last.clock,
+        },
+        incoming,
+        unread: incoming.filter((id) => pending.has(id) || !prior.has(id)),
+      }
+    : undefined;
   const items = [];
   let previousDay;
-  for (const { text, own, state, clock } of rows) {
+  for (const { id, text, own, state, clock } of rows) {
     const row = document.createElement("li"),
       body = document.createElement("button");
+    if (id) row.dataset.message = id;
     body.setAttribute("aria-haspopup", "dialog");
     body.textContent = text;
     body.dir = "auto";
@@ -1104,7 +1323,17 @@ function paint(rows, bottom = false) {
   )
     return;
   list.replaceChildren(...items);
-  if (follow) history.scrollTop = history.scrollHeight;
+  const target =
+    position && items.find((node) => node.dataset.message === position.id);
+  if (target)
+    history.scrollTop +=
+      target.getBoundingClientRect().top -
+      history.getBoundingClientRect().top -
+      position.offset;
+  else if (follow) history.scrollTop = history.scrollHeight;
+  if (readingState && tools.nearEnd()) readingState.unread = [];
+  showUnread();
+  savePosition();
   tools.update();
 }
 function hintKey() {
@@ -1534,6 +1763,10 @@ refresh.onclick = () => {
 };
 document.addEventListener("visibilitychange", () => {
   historyCheck = undefined;
+  if (document.hidden) {
+    savePosition();
+    void flushDraft();
+  }
   connection();
   if (!document.hidden) {
     resumeLink();
@@ -1571,7 +1804,14 @@ $("greet").onclick = () => {
   field.focus();
 };
 field.oninput = () => {
-  if (recipient) remember(drafts, recipient, field.value);
+  if (recipient && editor) {
+    remember(drafts, recipient, field.value);
+    field.setAttribute("data-saving", "");
+    editor.text = field.value;
+    editor.dirty = true;
+    clearTimeout(draftTimer);
+    draftTimer = setTimeout(flushDraft, 200);
+  }
   resize();
 };
 field.onkeydown = (event) => {
@@ -1612,12 +1852,33 @@ async function send(text, automatic = false) {
             if (!(await failover(error))) throw error;
           }
       }
-      await queueText(target, submission.text, officeRoute);
+      await flushDraft();
+      const owner = editor;
+      const submit = writes.then(async () => {
+        const clear = owner?.saved === text;
+        await queueText(
+          target,
+          submission.text,
+          officeRoute,
+          clear ? owner : undefined,
+        );
+        if (clear) {
+          owner.revision = undefined;
+          owner.saved = "";
+          owner.dirty = field.value !== text;
+        }
+      });
+      writes = submit.catch(() => {});
+      await submit;
       submission.committed();
       queued = true;
       if (field.value === text) {
         field.value = "";
         drafts.delete(chatKey(target));
+        editor.text = "";
+        editor.dirty = false;
+        field.removeAttribute("data-saving");
+        draftWarning.textContent = "";
       }
       resize();
       paint(await replies(target, false), true);
@@ -2042,3 +2303,35 @@ async function restore() {
   }
 }
 if (deviceReady) await restore();
+if (linked && history.state?.preferences) {
+  history.replaceState(null, "");
+  show("choose");
+  selectRoot(2);
+  void loadContacts();
+}
+const originalLanguage = language.value;
+language.onchange = async () => {
+  language.disabled = true;
+  try {
+    await flushDraft();
+    if (sending || editor?.dirty || !$("quote").hidden || scanned) {
+      $("language-status").textContent = t(
+        "Finish editing or linking before changing language.",
+        "请先完成编辑或配对，再切换语言。",
+      );
+      language.value = originalLanguage;
+      return;
+    }
+    localStorage.setItem("mesh-talk.language", language.value);
+    history.replaceState({ preferences: true }, "");
+    location.reload();
+  } catch {
+    language.value = originalLanguage;
+    $("language-status").textContent = t(
+      "Could not save language.",
+      "无法保存语言设置。",
+    );
+  } finally {
+    language.disabled = false;
+  }
+};

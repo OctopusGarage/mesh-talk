@@ -34,7 +34,8 @@
         "Chats, Contacts and Settings keep a single selected destination. Contact search excludes hidden previews. The compose shortcut focuses a fresh contact search and the dock leaves the conversation clear.",
         "Names and visible previews are filtered locally, including the recent row. Clearing restores the list.",
         "No matches are distinct from loading. A failed directory request cannot create a recipient from search text.",
-        "Drafts use account and device identity, not the visible name, and are bounded."
+        "Drafts use account and device identity, not the visible name, and are bounded. A stale writer cannot delete a newer revision.",
+        "Restoring a conversation preserves its reading position when the message remains available. Returning to Contacts restores the search."
       ],
       "captures": [
         "choose",
@@ -58,12 +59,13 @@
       "scenario": "Move between several hits while reviewing recent messages. Review only the supplied client behavior. Do not infer runtime, cryptographic or physical device acceptance.",
       "rubric": [
         "Search covers message bodies rather than timestamps, handles zero and multiple hits, and has labelled navigation.",
-        "A highlighted match can be brought into view and the latest shortcut does not cover it during search.",
+        "Incoming replies preserve the reading anchor and show a local count on compact screens. A highlighted match can be brought into view and the latest shortcut does not cover it during search.",
         "Leaving the conversation clears the query. Search does not add a network request or durable index."
       ],
       "captures": [
         "find",
-        "latest"
+        "latest",
+        "unread"
       ]
     },
     {
@@ -530,6 +532,7 @@
       "scenario": "Evict one shell asset, reconnect and repair with the same device. Review the supplied client source only. Describe runtime checks separately.",
       "rubric": [
         "Readiness depends on the active cache. An unsuccessful update cannot force a running client to reload.",
+        "An open second window or unfinished edit blocks manual activation. An update preserves local device identity.",
         "Repair checks revision integrity and never deletes private storage. A failed repair has an actionable retry."
       ],
       "captures": [

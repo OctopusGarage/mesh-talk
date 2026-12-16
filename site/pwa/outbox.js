@@ -381,7 +381,44 @@ async function rebaseDrafts(db, key, device, peer, account, current, office) {
   return replacements;
 }
 
-export async function queueText(peer, text, office) {
+// Draft content uses the same non-exportable key as pending messages.
+// A compare-and-swap prevents an older window clearing another writer's text.
+export async function saveDraft(name, previous, text) {
+  const db = await openDatabase();
+  try {
+    const revision = text
+      ? hex(crypto.getRandomValues(new Uint8Array(16)))
+      : undefined;
+    const sealed =
+      text && (await protect(await storageKey(db), name, { text, revision }));
+    const tx = db.transaction("identity", "readwrite"),
+      done = committed(tx);
+    const store = tx.objectStore("identity");
+    const old = await result(store.get(name));
+    if (old?.revision !== previous) {
+      await done;
+      throw Error("Draft changed in another window");
+    }
+    if (text) {
+      if (
+        !old &&
+        (await result(
+          store.count(IDBKeyRange.bound("draft/", "draft/\uffff")),
+        )) >= 32
+      ) {
+        await done;
+        throw Error("Draft limit reached");
+      }
+      store.put({ ...sealed, revision }, name);
+    } else store.delete(name);
+    await done;
+    return revision;
+  } finally {
+    db.close();
+  }
+}
+
+export async function queueText(peer, text, office, editor) {
   if (!text.length || utf8(text).length > 8192)
     throw Error("Message must contain 1–8192 UTF-8 bytes");
   const binding = await savedBinding();
@@ -448,7 +485,7 @@ export async function queueText(peer, text, office) {
       );
       const draft = await protect(key, prepared.eventId, { text, peer });
       const tx = db.transaction(
-          ["outbox", "sessions", "sentHistory"],
+          ["outbox", "sessions", "sentHistory", "identity"],
           "readwrite",
         ),
         done = committed(tx);
@@ -472,6 +509,11 @@ export async function queueText(peer, text, office) {
         throw Error(
           "Outbox is full. Retry pending messages before sending more.",
         );
+      }
+      if (editor?.revision) {
+        const store = tx.objectStore("identity");
+        const record = await result(store.get(editor.name));
+        if (record?.revision === editor.revision) store.delete(editor.name);
       }
       tx.objectStore("sessions").put(saved, scope);
       outbox.add({
@@ -925,6 +967,9 @@ async function visibleMessages(db, inbox) {
       };
     }),
   );
+  rows.forEach((row, i) => {
+    row.id = inbox.messages[i].id ?? inbox.messages[i].native;
+  });
   rows.lastDelivery = inbox.lastDelivery;
   return rows;
 }

@@ -189,6 +189,13 @@ Stop capture on recognition, cancellation, backgrounding, error or timeout.
 The contact picker reads once on entry or manual refresh and discards late
 results on exit. It owns no presence timer or persistent roster.
 
+The PWA editor and history view each coalesce local changes with one
+200 ms timeout. Input saves encrypted text. Scrolling or closing search
+saves the visible message and its offset. Skip identical projections.
+Leaving the chat or hiding the page flushes pending work where possible.
+Neither timeout repeats or initiates a network request. The enrollment
+fixture verifies persisted drafts and reading positions on reload.
+
 The open PWA conversation owns one reply timer. Start when a verified chat opens,
 check up to eight replies per pass, and back off from 5 to 10, 20 and 30 seconds
 when unchanged. With office presence enabled, cap the interval at six

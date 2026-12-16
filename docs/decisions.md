@@ -665,6 +665,19 @@ as ordinary message text through the existing encrypted queue. A quote is
 removable context before sending, never a verified attribution or a separate
 delivery event. Retry only the original queued message.
 
+## Keep mobile reading state private to the installed client
+
+Use the existing encrypted IndexedDB identity store for up to 32 unsent
+text drafts and a derived index of 32 recent chats per linked account.
+Key by account and recipient device. Preserve a newer draft in another
+window through revision checks. Only a successful queue transaction
+can consume the matching draft during submission. A reading anchor and
+a local new-message count never acknowledge delivery or mark remote
+messages read. A missing anchor falls back to the latest message.
+The verified directory remains authoritative for contact selection.
+Version changes require explicit activation or the normal worker lifecycle.
+Do not replace an active editor or force a different window to reload.
+
 ## Test the mobile PWA on Cloudflare before opening its integration PR
 
 Run `make pwa-dev-deploy` from the implementation checkout with the project

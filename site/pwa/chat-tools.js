@@ -1,5 +1,5 @@
 // All interaction state belongs to this tab. Only queueText persists a send.
-export function chatTools($, t, field, rememberSheet) {
+export function chatTools($, t, field, rememberSheet, onSearchClosed) {
   const search = $("chat-search"),
     latest = $("latest"),
     scroller = $("history"),
@@ -51,7 +51,10 @@ export function chatTools($, t, field, rememberSheet) {
     offset = 0;
     match(list.children);
     if (open) query.focus();
-    else $("find").focus();
+    else {
+      $("find").focus();
+      onSearchClosed();
+    }
     update();
   }
   $("find").onclick = () => toggle(lookup.hidden);

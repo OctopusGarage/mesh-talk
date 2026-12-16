@@ -33,10 +33,10 @@ export function addressScope(url) {
   return "public";
 }
 
-export function routePanel(t) {
+export function routePanel(t, locale = navigator.language) {
   const bar = document.getElementById("forwarding");
   const list = document.getElementById("nodes");
-  const format = new Intl.DateTimeFormat(navigator.language, {
+  const format = new Intl.DateTimeFormat(locale, {
     hour: "numeric",
     minute: "2-digit",
     second: "2-digit",

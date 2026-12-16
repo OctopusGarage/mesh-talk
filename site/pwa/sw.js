@@ -85,6 +85,33 @@ async function coverage(repair) {
 }
 self.addEventListener("message", (event) => {
   const port = event.ports[0];
+  if (port && event.data === "build") {
+    port.postMessage(cacheName.slice(prefix.length, prefix.length + 10));
+    return;
+  }
+  if (port && event.data === "activate-alone") {
+    event.waitUntil(
+      (async () => {
+        const windows = await self.clients.matchAll({
+          type: "window",
+          includeUncontrolled: true,
+        });
+        if (
+          !event.source ||
+          windows.some(
+            (client) =>
+              client.url.startsWith(scope) && client.id !== event.source.id,
+          )
+        ) {
+          port.postMessage(false);
+          return;
+        }
+        await self.skipWaiting();
+        port.postMessage(true);
+      })(),
+    );
+    return;
+  }
   if (!port || !["check-shell", "repair-shell"].includes(event.data)) return;
   event.waitUntil(
     coverage(event.data === "repair-shell").then(

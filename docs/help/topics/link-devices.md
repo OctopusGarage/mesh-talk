@@ -179,6 +179,17 @@ Turn on **Larger text** in **Settings** or **Connection details**. The installed
 a steady page scale. Tap a message to select or copy its text. **Share app link**
 shares the public starting page and leaves out your private invitation.
 
+Choose **Settings → Language** to follow the system or use English or
+Simplified Chinese. The app reopens Settings after a change.
+
+Unsent text is saved locally for up to 32 conversations. Leave the app
+open if it reports an unsaved draft. Check other windows and available
+storage first. A quote selection lasts only in this window. Scrolling up
+keeps your place when possible. Tap **Latest** or the new-message count
+to jump to the bottom. The count covers arrivals in the open chat.
+
+Open **Settings → Updates and offline access** to check for a new version.
+Finish editing and close other windows before tapping **Update now**.
 If offline setup fails, reconnect and choose **Repair offline launch online**.
 This checks the app files and preserves the device link. If the app cannot
 open at all, reopen it online. Finish drafts before closing all windows for

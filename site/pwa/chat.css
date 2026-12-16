@@ -1629,14 +1629,14 @@ main[data-view="choose"] #title {
   #refresh {
     margin-right: 2px;
   }
-  #latest span {
+  #latest:not(.unread) span {
     position: absolute;
     clip-path: inset(50%);
     height: 1px;
     width: 1px;
     overflow: hidden;
   }
-  #latest {
+  #latest:not(.unread) {
     width: 44px;
     padding: 0;
     justify-content: center;
@@ -1668,4 +1668,21 @@ select,
   border-width: 0 2px 2px 0;
   transform: rotate(45deg);
   pointer-events: none;
+}
+#draft-warning:empty {
+  display: none;
+}
+#draft-warning:not(:empty) {
+  padding: 0.5rem 1rem;
+  background: var(--paper);
+  color: inherit;
+}
+#app-updates h2 {
+  font-size: 1rem;
+  margin-block: 1rem 0.5rem;
+}
+#app-build {
+  display: block;
+  overflow-wrap: anywhere;
+  margin-block: 0.5rem;
 }

@@ -1876,6 +1876,13 @@ renderer disappeared immediately after reporting success.
 | A disposable copy, such as a refetchable catalog or thumbnail | A bounded renderer cache when caching has a concrete benefit | Which source rebuilds it, how is a stale copy invalidated, and is eviction safe for privacy and correctness? |
 | A temporary interaction, such as an open menu, selection, or current hover | Component or session memory by default | At what point should it reset? If the user expects it back after restart, reassess its lifetime and owner. |
 
+The standalone phone PWA has no native profile IPC. Its local encrypted
+IndexedDB records belong to that installation. Compare a draft revision
+inside the same transaction that consumes it. A stale window must never
+delete a newer edit. For reload tests, wait for the exact committed value
+or anchor and offset. A prior record may already exist. Check the restored
+UI and a second writer in `scripts/e2e-pwa-enrollment.mjs`.
+
 For an offline app shell, HTTP success does not establish a consistent
 release. The site builder records each asset digest before publication.
 The service worker validates the complete candidate cache before activation

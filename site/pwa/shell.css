@@ -465,3 +465,37 @@ main:has(#chat-search:focus) #dock {
     transform: scale(0.92);
   }
 }
+.language-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 14px;
+  border-block: 1px solid var(--line);
+}
+.language-row::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-right: 2px solid var(--muted);
+  border-bottom: 2px solid var(--muted);
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+.language-row select {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 48px;
+  min-width: 80px;
+  padding: 0 8px;
+  text-align: end;
+  min-height: 48px;
+  max-width: 65%;
+  margin-inline-start: auto;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: none;
+}
+#language-status:empty {
+  display: none;
+}

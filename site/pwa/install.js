@@ -7,6 +7,19 @@ export function installControls($, t) {
     feedback = $("install-feedback");
   const address = $("public-address");
   address.value = home;
+  // Only choose help copy here. Browser capability still owns installation.
+  const platform = /Android/i.test(navigator.userAgent)
+    ? "android"
+    : /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+        (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
+      ? "ios"
+      : "desktop";
+  const steps = tip.querySelectorAll("[data-platform]");
+  for (const step of steps) step.hidden = step.dataset.platform !== platform;
+  $("all-platforms").onclick = () => {
+    for (const step of steps) step.hidden = false;
+    $("all-platforms").hidden = true;
+  };
   let pending,
     installed = false;
   function render() {
