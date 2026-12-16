@@ -322,6 +322,13 @@ DM sends and receipts use fresh direct observations or recently authenticated en
 
 Message placement, spacing and reading size share one profile setting per preference across direct chats and channels. The native account settings file restores these choices independently on each device, including when linked appearance sync is enabled. Presentation preserves author identity, chronological order and the active reading position. See [chat layout](help/topics/appearance.md#adjust-chat-layout).
 
+## Verify generated development patches against the base
+
+Use the version generator to prove the exact next patch before narrowing a PR.
+A manifest allowlist alone would also admit dependency and script changes.
+Keep update checks on the PR and full verification on main. See
+[development patch scope](ci-maintenance.md#development-patch-pr-scope).
+
 ## Track first-pass reliability separately from time to green
 
 Record main push outcomes by first-parent commit. Preserve the first failed
