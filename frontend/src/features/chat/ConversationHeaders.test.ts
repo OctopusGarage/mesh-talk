@@ -109,6 +109,13 @@ it("shows the active account's About text with a full-text title and never anoth
       alice: {
         account_id: "alice",
         display_name: "Alice",
+        status: {
+          emoji: "✨",
+          name: "In transit",
+          preset: null,
+          message: "Arriving soon",
+          expires_at_ms: Date.now() + 60000,
+        },
         bio: "Long personal status 🌱\nSecond line",
         created_at_ms: null,
       },
@@ -123,6 +130,10 @@ it("shows the active account's About text with a full-text title and never anoth
   const html = renderToStaticMarkup(
     createElement(ConversationBio, { accountId: "alice" }),
   );
+  expect(html).toContain("Arriving soon");
+  expect(html.indexOf("In transit")).toBeLessThan(
+    html.indexOf("Long personal status"),
+  );
   expect(html).toContain("Long personal status 🌱");
   expect(html).toContain('title="Long personal status');
   expect(html).toContain("truncate");
@@ -130,6 +141,7 @@ it("shows the active account's About text with a full-text title and never anoth
   const switched = renderToStaticMarkup(
     createElement(ConversationBio, { accountId: "bob" }),
   );
+  expect(switched).not.toContain("In transit");
   expect(switched).toContain("Bob only");
   expect(switched).not.toContain("Long personal");
   useAuth.setState({ generation: useAuth.getState().generation + 1 });

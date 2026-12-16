@@ -7,6 +7,26 @@ The conversation header shows the contact's About text in the available space;
 its full text is available in the contact's profile. Account ID copying and QR
 sharing identify the account. They do not grant verification.
 
+## Personal status
+
+Set a status from the sidebar or your profile. Choose a preset or enter an
+emoji and a name of up to 12 Unicode characters. The optional note allows 40.
+Saving or renewing starts a new 24-hour window. Ending a status leaves About
+intact. The direct chat header gives the status priority beside About. Select
+it to see the full note and expiration time.
+
+Status uses the public profile audience, including peers who cannot read
+verified-only Moments. It conveys no availability or trust. The account signs
+a separate MTST1 record so the existing profile and avatar formats stay
+compatible. The encrypted profile database retains one latest record per
+account (up to 1,024 accounts and 1 KiB per record). Higher revisions win,
+then a clear wins a tie, then signature bytes break remaining ties.
+Existing profile publication handles edits and reconnection. Offline peers
+can miss early clears until synchronization. Readers hide expired values
+using their local clock and mounted views share the deadline scheduler.
+Expiry requires no network traffic or periodic scan. It does not erase
+previously delivered data or the retained record used to reject replays.
+
 ## Creation metadata
 
 New accounts record their creation timestamp when their account key is generated.

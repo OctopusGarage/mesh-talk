@@ -3,6 +3,12 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Keep personal status independent of About and presence
+
+Use a separately signed, expiring [personal status](peer-trust.md#personal-status)
+with the public profile audience. Preserve the long-lived biography and the
+existing wire formats. A reader can enforce expiry while offline.
+
 ## Bind personal Moments to the author's verified device grants
 
 Use one-way, publication-time grants with a live check on every disclosure.

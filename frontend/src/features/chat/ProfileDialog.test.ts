@@ -15,6 +15,7 @@ vi.mock("@/store/auth", () => ({
 vi.mock("@/store/chat", () => ({
   useChat: (select: (s: object) => unknown) => select({}),
 }));
+vi.mock("@/store/accountProfiles", () => ({}));
 vi.mock("./AccountProfilePanel", () => ({ AccountProfilePanel: () => null }));
 vi.mock("@/components/identity/AvatarEditMenu", () => ({
   AvatarEditMenu: () => null,
@@ -91,6 +92,22 @@ it("cancels inline editing and keeps a rejected nickname available for retry", a
       )!.set!.call(field(), " Ally ");
       field().dispatchEvent(new Event("input", { bubbles: true }));
     });
+    account.user.display_name = "Remote";
+    await act(async () =>
+      root.render(
+        createElement(ProfileDialog, { open: true, onOpenChange: close }),
+      ),
+    );
+    expect(field().value).toBe(" Ally ");
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+      "Remote",
+    );
+    account.user.display_name = "Alice";
+    await act(async () =>
+      root.render(
+        createElement(ProfileDialog, { open: true, onOpenChange: close }),
+      ),
+    );
     await key("Enter", true);
     expect(account.rename).not.toHaveBeenCalled();
     let finish!: (ok: boolean) => void;
@@ -109,7 +126,9 @@ it("cancels inline editing and keeps a rejected nickname available for retry", a
     await act(async () => finish(false));
     expect(account.rename).toHaveBeenCalledWith("Ally");
     expect(field().value).toBe(" Ally ");
-    expect(document.querySelector('[role="alert"]')).not.toBeNull();
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+      "Try again",
+    );
     await key("Enter");
     expect(field()).toBeNull();
     expect(document.querySelector('[role="alert"]')).toBeNull();

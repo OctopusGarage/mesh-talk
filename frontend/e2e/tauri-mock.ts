@@ -1870,10 +1870,27 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
               created_at_ms:
                 String(a.accountId) === SELF.account ? null : 1700000000000,
             },
+          set_personal_status: (a) => {
+            accountProfiles[SELF.account] = {
+              account_id: SELF.account,
+              display_name: ownDisplayName,
+              bio: "",
+              created_at_ms: null,
+              ...accountProfiles[SELF.account],
+              status: a.status
+                ? {
+                    ...(a.status as object),
+                    expires_at_ms: Date.now() + 86400000,
+                  }
+                : undefined,
+            };
+            return null;
+          },
           save_account_bio: (a) => {
             accountProfiles[SELF.account] = {
               account_id: SELF.account,
               display_name: ownDisplayName,
+              ...accountProfiles[SELF.account],
               bio: String(a.bio),
               created_at_ms: null,
             };
@@ -3053,8 +3070,18 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
       (window as unknown as Record<string, unknown>).__mockSetAccountBio = (
         accountId: string,
         bio: string,
+        note?: string,
       ) => {
         accountProfiles[accountId] = {
+          status: note
+            ? {
+                emoji: "✨",
+                name: "Out walking",
+                preset: null,
+                message: note,
+                expires_at_ms: Date.now() + 86400000,
+              }
+            : undefined,
           account_id: accountId,
           display_name: accountId === SELF.account ? ownDisplayName : "Bob",
           bio,

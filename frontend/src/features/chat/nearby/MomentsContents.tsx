@@ -1,3 +1,4 @@
+import { PersonalStatus } from "../PersonalStatus";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { invoke } from "@tauri-apps/api/core";
@@ -257,6 +258,13 @@ export default function MomentsContents({
             </span>
           )}
         </DialogTitle>
+        {filter && filter.author !== "me" && (
+          <PersonalStatus
+            key={filter.author}
+            accountId={filter.author}
+            mode="header"
+          />
+        )}
         <DialogDescription>{t("moments.scope")}</DialogDescription>
       </DialogHeader>
       <div ref={panel} className="min-h-0 flex-1 overflow-y-auto px-5 pb-6">
@@ -299,6 +307,13 @@ export default function MomentsContents({
             >
               <DialogHeader className="pr-8">
                 <DialogTitle>{t("moments.compose")}</DialogTitle>
+                {filter && filter.author !== "me" && (
+                  <PersonalStatus
+                    key={filter.author}
+                    accountId={filter.author}
+                    mode="header"
+                  />
+                )}
                 <DialogDescription>{t("moments.scope")}</DialogDescription>
               </DialogHeader>
               <form

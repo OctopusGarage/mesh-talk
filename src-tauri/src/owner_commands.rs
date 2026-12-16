@@ -1480,6 +1480,7 @@ mod tests {
                     crate::account_documents::publish_legacy_account_controls,
                     crate::account_profile::get_account_profile,
                     crate::account_profile::save_account_bio,
+                    crate::account_profile::set_personal_status,
                     crate::chat_commands::send_file_to_account,
                     crate::chat_commands::send_to_account,
                     crate::chat_commands::send_sticker,
@@ -6240,6 +6241,10 @@ mod tests {
     fn account_profile_command_cases(owner: &str) -> Vec<(&'static str, serde_json::Value)> {
         vec![
             (
+                "set_personal_status",
+                serde_json::json!({"owner":owner,"status":null}),
+            ),
+            (
                 "get_account_profile",
                 serde_json::json!({"owner":owner,"accountId":"00".repeat(16)}),
             ),
@@ -6364,6 +6369,20 @@ mod tests {
         assert_eq!(saved["bio"], "Public bio");
         assert_eq!(saved["display_name"], initial["display_name"]);
         assert_eq!(saved["created_at_ms"], initial["created_at_ms"]);
+        fixture.invoke("set_personal_status", serde_json::json!({
+            "owner":"alice", "status":{"emoji":"🎧","preset":"music","name":"","message":"Jazz"}
+        })).unwrap();
+        let active = get();
+        assert_eq!(active["status"]["message"], "Jazz");
+        assert!(active["status"]["expires_at_ms"].as_u64().is_some());
+        assert_eq!(active["bio"], "Public bio");
+        fixture
+            .invoke(
+                "set_personal_status",
+                serde_json::json!({"owner":"alice","status":null}),
+            )
+            .unwrap();
+        assert_eq!(get(), saved);
         for field in [
             "signed_json",
             "introductions",

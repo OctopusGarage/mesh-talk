@@ -256,6 +256,10 @@ Learning identity and route candidates from supported observations. Discovery
 alone establishes neither conversation permission nor successful transport.
 _Avoid_: authorization, delivery, presence as an interchangeable operation.
 
+**Personal status**:
+A short account-authored description visible to the public profile audience for
+24 hours after setting or renewing it. It has no effect on presence or routing.
+
 **Presence**:
 This client's eligible public evidence of a participant's availability.
 Fresh evidence and displayed online tolerance are distinct: pure local discovery

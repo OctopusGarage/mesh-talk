@@ -378,9 +378,22 @@
       "scenario": "Review the desktop flow to edit display name and profile.",
       "rubric": [
         "Keep edit, discard and save distinct. Candidate selection must not save unfinished text.",
+        "Show the audience and 24-hour lifetime before saving a status. Editing, renewing or ending it preserves About. In a narrow direct chat, preserve the conversation controls and make the full status accessible.",
         "A failed rename keeps the draft and an actionable message. Escape cancels an inline edit without dismissing the profile."
       ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": ["personalStatus", "profile"],
+        "frontend/src/locales/zh-Hans.json": ["personalStatus", "profile"]
+      },
       "context_files": [
+        "frontend/src/locales/en.json",
+        "frontend/src/locales/zh-Hans.json",
+        "frontend/src/features/chat/PersonalStatus.tsx",
+        "frontend/e2e/account-profiles.spec.ts",
+        "frontend/src/features/chat/ProfileDialog.test.ts",
+        "frontend/src/features/chat/AccountProfilePanel.test.ts",
+        "frontend/src/index.css",
+        "frontend/src/features/chat/ConversationHeaders.tsx",
         "frontend/src/features/chat/AccountProfilePanel.tsx",
         "frontend/src/store/auth.ts",
         "frontend/src/components/ui/dialog.tsx"

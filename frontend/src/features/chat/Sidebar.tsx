@@ -1,3 +1,4 @@
+import { PersonalStatus } from "./PersonalStatus";
 import { DriveDialog } from "./drive/DriveDialog";
 import { useAppDisplayName } from "@/lib/appIconTheme";
 import { DeleteChatDialog } from "./DeleteChatDialog";
@@ -778,6 +779,14 @@ export function Sidebar() {
               </span>
             </span>
           </button>
+          {ready && myAccountId && (
+            <PersonalStatus
+              key={sessionScope}
+              accountId={myAccountId}
+              own
+              mode="shortcut"
+            />
+          )}
           <SidebarUtilities />
         </div>
         <div className="mt-0.5 flex items-center gap-1.5 px-1">

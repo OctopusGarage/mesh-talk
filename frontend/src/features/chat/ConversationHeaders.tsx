@@ -1,3 +1,4 @@
+import { PersonalStatus } from "./PersonalStatus";
 import type { AccountGroupAccessInfo } from "@/lib/types";
 import { captureRuntimeOwner } from "@/store/ownership";
 import { useAccountProfile } from "@/store/accountProfiles";
@@ -232,7 +233,8 @@ export function ConversationBio({ accountId }: { accountId: string }) {
   const profile = useAccountProfile(accountId);
   const bio = profile?.bio?.trim();
   return (
-    <div className="min-w-0 flex-1">
+    <div className="@container/status flex min-w-0 flex-1 items-center gap-2 overflow-hidden has-[button]:min-w-7">
+      <PersonalStatus key={accountId} accountId={accountId} mode="header" />
       {bio && (
         <p
           data-testid="conversation-bio"

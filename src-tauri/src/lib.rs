@@ -709,6 +709,7 @@ pub fn run_tauri_configured(
                 crate::account_documents::publish_legacy_account_controls,
                 crate::account_profile::get_account_profile,
                 crate::account_profile::save_account_bio,
+                crate::account_profile::set_personal_status,
                 crate::favorites::get_favorites,
                 crate::favorites::set_favorite,
                 crate::favorites::set_favorite_records,

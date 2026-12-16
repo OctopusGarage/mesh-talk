@@ -210,15 +210,17 @@ impl Node {
 
     /// Revision of the current public profile, including an avatar clear.
     pub(in crate::node) fn public_profile_revision(&self) -> Result<Option<u64>, LogError> {
-        let card = self
-            .profiles
-            .lock()
-            .expect("profiles mutex not poisoned")
-            .version(&self.account_id())?;
-        Ok(card
+        let store = self.profiles.lock().expect("profiles mutex not poisoned");
+        let card = store.version(&self.account_id())?;
+        let status = store.status(&self.account_id())?;
+        let revision = card
             .into_iter()
             .chain(self.account_profiles.current_revision())
-            .max())
+            .max();
+        Ok(match status {
+            Some(s) => Some(s.publication_key(revision.unwrap_or_default())),
+            None => revision,
+        })
     }
 
     /// Report whether direct reconciliation or relay publication completed, so
@@ -497,6 +499,28 @@ impl Node {
         else {
             return Ok(false);
         };
+        use super::account_profile_data::indexed::status;
+        if plaintext.starts_with(status::PREFIX) {
+            let Some(s) = status::SignedStatus::decode(&plaintext) else {
+                return Ok(true);
+            };
+            let id = s.account_id();
+            if peer.account_id.as_deref() != Some(&id) {
+                return Ok(true);
+            }
+            if id == self.account_id() && !self.device_sync_policy().profile {
+                return Ok(false);
+            }
+            let applied = self
+                .profiles
+                .lock()
+                .expect("profiles mutex")
+                .accept_status(&s, super::node::now_millis())?;
+            if applied {
+                self.notify_personal_status(id)?;
+            }
+            return Ok(true);
+        }
         if plaintext.starts_with(b"MTP3") {
             let Some(profile) = AccountProfile::decode(&plaintext) else {
                 return Ok(true);

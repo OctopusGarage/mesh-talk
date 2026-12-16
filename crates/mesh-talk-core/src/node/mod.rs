@@ -257,6 +257,7 @@ pub use trust_card::{Introduction, TimestampWitness, TrustCard};
 
 mod account_profile_data;
 pub use account_profile_data::AccountProfile;
+pub use account_profile_data::indexed::status::StatusText;
 
 mod account_profile_io;
 mod current_profile_page;

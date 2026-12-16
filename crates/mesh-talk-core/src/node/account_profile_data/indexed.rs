@@ -9,6 +9,7 @@ use bincode::Options;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{path::Path, sync::Arc};
 
+pub(crate) mod status;
 const SCHEMA: &str = "
 CREATE TABLE current_account_profile_state(singleton INTEGER PRIMARY KEY CHECK(singleton=1),revision INTEGER NOT NULL DEFAULT 0 CHECK(typeof(revision)='integer' AND revision>=0),records INTEGER NOT NULL DEFAULT 0 CHECK(records>=0),wire_bytes INTEGER NOT NULL DEFAULT 0 CHECK(wire_bytes>=0));
 CREATE TABLE current_account_profile_headers(account TEXT PRIMARY KEY CHECK(length(account)=32),version BLOB NOT NULL CHECK(length(version)=8),created BLOB CHECK(created IS NULL OR length(created)=8),encoded_bytes INTEGER NOT NULL CHECK(encoded_bytes>=0),change_revision INTEGER NOT NULL CHECK(change_revision>0),projection_pending INTEGER NOT NULL CHECK(projection_pending IN (0,1)),name TEXT NOT NULL CHECK(length(CAST(name AS BLOB))<=256)) WITHOUT ROWID;
@@ -62,6 +63,7 @@ impl IndexedAccountProfileStore {
                 c.execute("INSERT INTO current_account_profile_state(singleton) VALUES(1)",[])?;
             }
             crate::storage::profile::manifest::validate_ddl(c,SCHEMA)?;
+            c.execute_batch("CREATE TABLE IF NOT EXISTS personal_status(account TEXT PRIMARY KEY,body BLOB NOT NULL CHECK(length(body)<=1024)) WITHOUT ROWID")?;
             state_on(c).map(|_|())
         })?;
         let source = PublishedHistorySource::open(
