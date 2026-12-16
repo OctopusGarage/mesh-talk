@@ -166,6 +166,11 @@ test("English blog works from translated landing pages without JavaScript", asyn
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(320);
+  await page.locator(".contents summary").click();
+  await page.locator(".contents a").first().click();
+  await expect(page).toHaveURL(/#the-test-that-would-have-fooled-us$/);
+  await expect(page.getByRole("table")).toContainText("Cold restart boundary");
+  await expect(page.locator("pre")).toContainText("entry.id == event_id");
   await page.locator("aside a").click();
   await expect(page).toHaveURL(/\/blog\/core\/$/);
   await page.getByRole("link", { name: "All articles" }).click();

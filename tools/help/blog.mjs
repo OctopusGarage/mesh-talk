@@ -43,7 +43,7 @@ const entries = [
 
 const categories = [...new Set(entries.map(([, category]) => category))];
 const stamp = (p) =>
-  `<span class="stamp">${p.category} <time datetime="${p.date}">${new Date(p.date).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })}</time></span>`;
+  `<span class="stamp">${p.category} <time datetime="${p.date}">${new Date(p.date).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })}</time><span>${p.minutes} min read</span></span>`;
 
 // Original diagram for the three-peer recovery story.
 const figure = `<svg class="handoff" viewBox="0 0 480 300" role="img" aria-label="Alice goes offline after Bob gets her message. Bob passes the saved copy to Carol.">
@@ -57,6 +57,57 @@ const figure = `<svg class="handoff" viewBox="0 0 480 300" role="img" aria-label
 <g fill="#dcf4eb" text-anchor="middle" font-size="18"><text x="74" y="246">Alice</text><text x="240" y="164">Bob</text><text x="406" y="246">Carol</text></g>
 <text x="74" y="266" fill="#aec6be" text-anchor="middle" font-size="13">offline</text></svg>`;
 
+// Blog-only blocks. Keep the manual's restricted Markdown and URL rules intact.
+function renderStory(sections) {
+  const headings = [];
+  const blocks = sections.map((block) => {
+    if (block.startsWith("## ")) {
+      const title = block.slice(3);
+      const id = title
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/-$/, "");
+      if (!id || headings.some((h) => h.id === id))
+        throw Error("Invalid blog section: " + title);
+      headings.push({ title, id });
+      return `<h2 id="${id}"><a href="#${id}">${escape(title)}</a></h2>`;
+    }
+    if (block.startsWith("```rust\n") && block.endsWith("\n```"))
+      return `<pre><code>${escape(block.slice(8, -4))}</code></pre>`;
+    if (block.startsWith("|")) {
+      const [names, divider, ...rows] = block.split("\n").map((line) =>
+        line
+          .split("|")
+          .slice(1, -1)
+          .map((s) => s.trim()),
+      );
+      if (
+        !names.length ||
+        divider?.length !== names.length ||
+        !divider.every((s) => s === "---") ||
+        !rows.length ||
+        rows.some((r) => r.length !== names.length)
+      )
+        throw Error("Invalid blog table");
+      const th = names
+        .map((name) => `<th scope="col">${escape(name)}</th>`)
+        .join("");
+      const body = rows
+        .map(
+          ([name, ...values]) =>
+            `<tr><th scope="row">${escape(name)}</th>${values.map((v) => `<td>${escape(v)}</td>`).join("")}</tr>`,
+        )
+        .join("");
+      return `<div class="evidence" tabindex="0" role="region" aria-label="${escape(headings.at(-1).title)}"><table><thead><tr>${th}</tr></thead><tbody>${body}</tbody></table></div>`;
+    }
+    return renderMarkdown(block);
+  });
+  const links = headings
+    .map(({ title, id }) => `<a href="#${id}">${escape(title)}</a>`)
+    .join("");
+  return `<details class="contents"><summary>In this article</summary>${links}</details>${blocks.join("\n")}`;
+}
+
 export async function publishBlog(destination, base) {
   const root = join(destination, "blog");
   const home = new URL("blog/", base);
@@ -66,8 +117,8 @@ export async function publishBlog(destination, base) {
         new URL(`posts/${slug}.en.md`, import.meta.url),
         "utf8",
       );
-      const [heading, summary, ...sections] = source.trim().split(/\r?\n\r?\n/);
-      if (!heading.startsWith("# ") || !summary || !sections.length)
+      const [heading, intro, ...sections] = source.trim().split(/\r?\n\r?\n/);
+      if (!heading.startsWith("# ") || !intro || !sections.length)
         throw Error("Incomplete blog post: " + slug);
       return {
         slug,
@@ -77,8 +128,9 @@ export async function publishBlog(destination, base) {
         label,
         source,
         title: heading.slice(2),
-        summary,
-        body: renderMarkdown(sections.join("\n\n")),
+        summary: intro.replaceAll("`", ""),
+        minutes: Math.ceil(source.split(/\s+/).length / 220),
+        body: renderStory(sections),
         url: new URL(slug + "/", home),
       };
     }),
@@ -167,7 +219,7 @@ ${post ? '<link rel="alternate" type="text/markdown" href="index.md">' : ""}
       p.slug + "/",
       p.title,
       p.summary,
-      `<article>${stamp(p)}<h1>${escape(p.title)}</h1><p class="intro">${escape(p.summary)}</p>${p.slug === "recovery" ? figure : ""}${p.body}<p><a href="../../${p.guide}">${escape(p.label)} →</a></p><aside>Read next <a href="../${next.slug}/">${escape(next.title)}</a></aside></article>`,
+      `<article>${stamp(p)}<h1>${escape(p.title)}</h1><p class="intro">${escape(p.summary)}</p>${p.slug === "recovery" ? `<figure>${figure}<figcaption>Bob supplies a copy. Alice remains the author.</figcaption></figure>` : ""}${p.body}<p class="reference"><a href="../../${p.guide}">${escape(p.label)} →</a></p><aside>Read next <a href="../${next.slug}/">${escape(next.title)}</a></aside></article>`,
       p,
     );
   }

@@ -142,6 +142,7 @@ manual and does not justify language annotations for nonexistent translated page
 The [blog publisher](../tools/help/blog.mjs) owns the English editorial index,
 category pages, RSS feed and article metadata. Add an English Markdown file to
 [posts](../tools/help/posts/) with one H1, an opening paragraph and H2 sections.
+Separate sections with blank lines. Section titles generate jump links. Use simple pipe tables and fenced Rust excerpts for evidence. Keep a plain-text opening paragraph for the feed.
 Use a stable lowercase slug and add its category, editorial date and related
 guide to the newest-first list. The first post leads the index. The recovery
 diagram belongs only to the recovery story. Link to the manual for evolving

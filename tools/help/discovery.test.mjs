@@ -175,6 +175,12 @@ test("public site builds share the manual and honor a custom project subpath", a
       const text = await readFile(join(out, path, "index.md"), "utf8");
       assert.ok(text.startsWith("# " + metadata.headline));
       assert.ok(text.includes(url + path));
+      const headings = [...page.matchAll(/<h2 id="([^"]+)"/g)].map((m) => m[1]);
+      assert.ok(headings.length);
+      for (const id of headings) assert.ok(page.includes(`href="#${id}"`));
+      if (text.includes("| --- |")) assert.match(page, /<th scope="row">/);
+      if (text.includes("```rust")) assert.match(page, /<pre><code>/);
+      assert.doesNotMatch(page, /```rust|\| --- \|/);
     }
   }
   const locales = [
