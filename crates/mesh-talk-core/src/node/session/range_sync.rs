@@ -468,7 +468,7 @@ pub(in crate::node) async fn request<S: NetworkSyncStore, IO: AsyncRead + AsyncW
     store: &Mutex<S>,
     conversation: ConversationId,
 ) -> Result<Turn, SessionError> {
-    request_profile(channel, store, conversation, false).await
+    request_profile(channel, store, conversation, false, &mut false).await
 }
 
 pub(in crate::node) async fn request_file<
@@ -479,17 +479,18 @@ pub(in crate::node) async fn request_file<
     store: &Mutex<S>,
     conversation: ConversationId,
 ) -> Result<Turn, SessionError> {
-    match request_profile(channel, store, conversation, true).await? {
+    match request_profile(channel, store, conversation, true, &mut false).await? {
         Turn::Unsupported => request(channel, store, conversation).await,
         result => Ok(result),
     }
 }
 
-async fn request_profile<S: NetworkSyncStore, IO: AsyncRead + AsyncWrite + Unpin>(
+pub(super) async fn request_profile<S: NetworkSyncStore, IO: AsyncRead + AsyncWrite + Unpin>(
     channel: &mut SecureChannel<IO>,
     store: &Mutex<S>,
     conversation: ConversationId,
     file_batch: bool,
+    replied: &mut bool,
 ) -> Result<Turn, SessionError> {
     store
         .lock()
@@ -502,6 +503,8 @@ async fn request_profile<S: NetworkSyncStore, IO: AsyncRead + AsyncWrite + Unpin
         }))?)
         .await?;
     let reply = channel.recv().await?;
+    // Beyond the probe a turn can transfer or commit records in either direction.
+    *replied = true;
     if matches!(
         decode(&reply),
         Ok(SyncWire::FpResponse(FpResponse { matched: false }))

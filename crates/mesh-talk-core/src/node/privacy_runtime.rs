@@ -1840,7 +1840,11 @@ impl Node {
                             if !route_allowed(candidate) {
                                 return Err(TransportError::AdmissionDenied);
                             }
-                            let stream = TcpStream::connect(candidate).await?;
+                            let stream = {
+                                let _connecting = (!watch).then(|| self.sessions.connecting());
+                                TcpStream::connect(candidate).await?
+                            };
+                            let _authenticating = (!watch).then(|| self.sessions.authenticating());
                             #[cfg(test)]
                             self.trace_account_client(expected, || "dial_tcp_connect_end".into());
                             #[cfg(test)]

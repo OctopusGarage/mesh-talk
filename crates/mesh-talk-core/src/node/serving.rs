@@ -392,16 +392,12 @@ impl Node {
         }
         let is_dm =
             conv == super::conversation::dm_conversation_id(&self.identity.public(), &peer.public);
-        for fresh in [false, true] {
-            let (mut channel, reused) = if fresh {
-                self.privacy_dial(peer.addr, &peer.public)
-                    .await
-                    .map(|channel| (channel, false))
-            } else {
-                self.privacy_sync_dial_with_reuse(peer.addr, &peer.public)
-                    .await
-            }
-            .map_err(SessionError::Transport)?;
+        let mut exchange = super::session_pool::SyncExchange::default();
+        loop {
+            let (mut channel, origin) = exchange
+                .dial(self, peer)
+                .await
+                .map_err(SessionError::Transport)?;
             let store = self.sync_store(channel.peer_identity());
             let _reception = self
                 .request_reception_scope(&store, &channel)
@@ -436,13 +432,12 @@ impl Node {
                     self.recycle_sync_channel(channel);
                     return Ok(());
                 }
-                Err(error) if reused && super::session_pool::retryable_sync_error(&error) => {}
+                Err(error) if exchange.retry_closed(origin, &error) => {}
                 Err(error) => return Err(error),
             }
             // A peer can close immediately after the idle liveness check.
             // Signed idempotent reconciliation safely retries a fresh session.
         }
-        Err(SessionError::UnexpectedMessage)
     }
 
     /// Replicate `conv` to eligible post offices. `Ok(true)` means a required

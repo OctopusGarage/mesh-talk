@@ -3945,6 +3945,16 @@ endpoint, identity and policy generation; a fallback is reusable only while the
 shared fresh-dial route policy still permits it. IPv4-mapped inputs canonicalize
 before lookup. A different explicit listener cannot inherit another request's
 fallback. Privacy/network invalidation clears affinities and capability state.
+The Node's `SyncExchange` owns one fresh replacement allowance per direct
+reconciliation, channel control fanout peer or channel recovery peer. The
+business caller owns replay safety. A recovery peer may replace a reused
+stream only if its opening fingerprint probe fails with a closed transport
+before receiving any reply or dispatching accepted data. Even a continuation
+without applied records closes that window. The old reception scope and
+connection retire before the next admission. Replacement consumes one of
+the existing four turns inside the same fifteen-second deadline. A fresh
+failure defers through existing scheduling. It never acknowledges delivery.
+No additional worker, persistent state or periodic probe is required.
 Stale reused DM and relay exchanges may retry a fresh connection once within
 their existing caller deadline. Fresh failures and malformed/authentication
 responses do not receive that retry. New file transfers borrow compatible pooled
@@ -3962,6 +3972,11 @@ submission within its existing twelve-second gateway deadline. The turn
 ends on admission, cancellation or timeout, while the socket retains both
 permits for its full lifetime. No queue reserves
 capacity while idle. The throttled timeout total includes a receive subtotal.
+Capacity reports sample inbound permits, idle outbound entries (if available),
+and non-watch outbound TCP connect and authentication activity. These gauges
+are advisory, exclude separate watch dials and cannot reconstruct a historical
+permit inventory. Recovery warnings distinguish stream origin, zero-based turn
+and whether the opening probe received a reply. None identifies a remote cause.
 Local capacity failures leave relay health unchanged and the operation's
 existing retry schedule remains responsible for progress.
 

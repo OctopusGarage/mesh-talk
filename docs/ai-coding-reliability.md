@@ -843,6 +843,12 @@ peer backoff, independent group pagination and prompt new-generation recovery.
 Apply the same deadline to targeted and fallback entry points. The
 `group_recovery_closed_exchange_paces_repeat_wakes_and_allows_reconnect`
 loopback test checks both against one closed session and a new network generation.
+Keep the retry budget with the logical operation across checkouts. Prove a
+replay-safe protocol boundary before replacing a closed stream. An empty apply
+count alone cannot establish that the peer has done no work. Exercise closure
+after checkout in `group_recovery_reused_close_tries_one_fresh_exchange`.
+Keep jitter within both retry bounds even at saturation, as checked by
+`capped_retry_spreads_keys_without_shortening_fixed_cooldowns`.
 A failed or incomplete cycle must not erase its scheduling observation merely
 because it cannot acknowledge success. Ordinary unchanged notifications still
 respect its retained retry deadline, before routing or eligibility preparation;

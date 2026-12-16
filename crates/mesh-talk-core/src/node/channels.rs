@@ -47,6 +47,19 @@ pub(super) fn recovery_retries() -> RecoveryRetries {
     RecoveryRetries::with_failure_bounds(CHANNEL_RECOVERY_INTERVAL, CHANNEL_RECOVERY_MAX_INTERVAL)
 }
 
+/// Only transport failures contribute negative route evidence.
+enum RecoveryFailure {
+    Transport,
+    Deferred,
+}
+
+struct RecoveryProgress {
+    applied: usize,
+    clean: bool,
+    rejected: bool,
+    received: bool,
+}
+
 /// Scheduling evidence only: no pending row or cached authority grants progress.
 #[derive(Default)]
 pub(super) struct LocalRecoveryWork {
@@ -4027,6 +4040,7 @@ impl Node {
             &store,
             channel,
             legacy_reply,
+            &mut false,
         )
         .await;
         self.dispatch_received_sync_work(&store);
@@ -4687,7 +4701,7 @@ impl Node {
                     async move {
                         let result = tokio::time::timeout(CHANNEL_RECOVERY_PEER_TIMEOUT, async {
                             self.publish_own_replica_preference(channel, &peer).await?;
-                            let mut force_fresh = false;
+                            let mut exchange = super::session_pool::SyncExchange::default();
                             for turn in 0..CHANNEL_FANOUT_PEER_TURNS {
                                 let continuing = std::sync::atomic::AtomicBool::new(false);
                                 let result = if let Some(event) = confirming {
@@ -4708,15 +4722,7 @@ impl Node {
                                             }
                                         })
                                 } else {
-                                    let (mut ch, reused) = if force_fresh {
-                                        (self.privacy_dial(peer.addr, &peer.public).await?, false)
-                                    } else {
-                                        self.privacy_sync_dial_with_reuse(peer.addr, &peer.public)
-                                            .await?
-                                    };
-                                    // Only the recovery attempt bypasses the pool;
-                                    // later clean continuations can reuse it again.
-                                    force_fresh = false;
+                                    let (mut ch, origin) = exchange.dial(self, &peer).await?;
                                     let store = self.sync_store(ch.peer_identity());
                                     let _reception = self
                                         .request_reception_scope(&store, &ch)
@@ -4777,17 +4783,13 @@ impl Node {
                                     }
                                     .into()
                                     });
-                                    if reused
-                                        && round.as_ref().is_err_and(
-                                            super::session_pool::retryable_sync_error,
-                                        )
-                                        && turn + 1 < CHANNEL_FANOUT_PEER_TURNS
+                                    if turn + 1 < CHANNEL_FANOUT_PEER_TURNS
+                                        && round.as_ref().is_err_and(|error| exchange.retry_closed(origin, error))
                                     {
                                         // A remote close can race pooled liveness checking.
                                         // Spend one existing turn on a fresh authenticated
                                         // stream before deferring this committed fanout.
                                         drop(ch);
-                                        force_fresh = true;
                                         #[cfg(test)]
                                         self.trace_account_client(&peer.public, || {
                                             "control_fanout_retry_fresh".into()
@@ -4929,6 +4931,167 @@ impl Node {
         false
     }
 
+    async fn pull_channel_peer(
+        self: &Arc<Self>,
+        channel: ConversationId,
+        peer: &PeerRecord,
+    ) -> Result<RecoveryProgress, RecoveryFailure> {
+        let mut exchange = super::session_pool::SyncExchange::default();
+        let mut first_turn = 0;
+        'connect: loop {
+            let (mut conn, origin) = match exchange.dial(self, peer).await {
+                Ok(conn) => conn,
+                Err(error) => {
+                    let remote_failure = super::session_pool::remote_dial_timed_out(&error)
+                        || matches!(error, crate::transport::TransportError::Io(_));
+                    self.observe_mailbox_work(
+                        super::work_observation::reason::CHANNEL_SYNC_TRANSPORT_FAILED,
+                        None,
+                    );
+                    return Err(if remote_failure {
+                        RecoveryFailure::Transport
+                    } else {
+                        RecoveryFailure::Deferred
+                    });
+                }
+            };
+            #[cfg(test)]
+            self.trace_account_client(&peer.public, || {
+                format!("channel_recovery_connection_ready channel={channel:?}")
+            });
+            // Recovery fetches retained history; it must not turn an
+            // outbound connection into a sharing-preference bypass.
+            let sharing = match self.shares_replica(&channel) {
+                Ok(sharing) => sharing,
+                Err(error) => {
+                    self.observe_mailbox_work(
+                        super::work_observation::reason::CHANNEL_SYNC_STORE_FAILED,
+                        None,
+                    );
+                    log::warn!("channel replica export deferred: {error}");
+                    return Err(RecoveryFailure::Deferred);
+                }
+            };
+            let store = if sharing {
+                self.sync_store(conn.peer_identity())
+            } else {
+                self.pull_sync_store(conn.peer_identity())
+            };
+            #[cfg(test)]
+            self.trace_account_client(&peer.public, || {
+                format!("channel_recovery_sync_begin channel={channel:?}")
+            });
+            let reception = self
+                .request_reception_scope_with_arrival(
+                    &store,
+                    &conn,
+                    super::reception_effects::ArrivalKind::CatchUp,
+                )
+                .ok_or(RecoveryFailure::Deferred)?;
+            for turn in first_turn..CHANNEL_FANOUT_PEER_TURNS {
+                let mut replied = false;
+                let round = super::session::request_sync_turn_paged_observed(
+                    &mut conn,
+                    &store,
+                    channel,
+                    &mut false,
+                    &mut replied,
+                )
+                .await;
+                let received = reception.dispatch();
+                let reason = match &round {
+                    Ok(report) if report.applied > 0 => {
+                        super::work_observation::reason::CHANNEL_SYNC_OK_APPLIED
+                    }
+                    Ok(_) => super::work_observation::reason::CHANNEL_SYNC_OK_ZERO,
+                    Err(super::session::SessionError::NoProgress) => {
+                        super::work_observation::reason::CHANNEL_SYNC_NO_PROGRESS
+                    }
+                    Err(super::session::SessionError::Transport(_)) => {
+                        super::work_observation::reason::CHANNEL_SYNC_TRANSPORT_FAILED
+                    }
+                    Err(super::session::SessionError::Store(_)) => {
+                        super::work_observation::reason::CHANNEL_SYNC_STORE_FAILED
+                    }
+                    Err(
+                        super::session::SessionError::Serialization(_)
+                        | super::session::SessionError::UnexpectedMessage
+                        | super::session::SessionError::ResourceUnavailable
+                        | super::session::SessionError::ShortCustodyUnsupported,
+                    ) => super::work_observation::reason::CHANNEL_SYNC_PROTOCOL_FAILED,
+                };
+                self.observe_mailbox_work(reason, None);
+                let report = match round {
+                    Ok(report) => report,
+                    Err(error) => {
+                        // Only the read-only opening probe can be replayed.
+                        // The next iteration drops the old scope and socket
+                        // before acquiring capacity, under the original deadline.
+                        if turn == 0
+                            && !replied
+                            && !received
+                            && exchange.retry_closed(origin, &error)
+                        {
+                            first_turn = turn + 1;
+                            continue 'connect;
+                        }
+                        let failure = match &error {
+                            super::session::SessionError::Transport(cause)
+                                if !super::session_pool::local_capacity_busy(cause) =>
+                            {
+                                RecoveryFailure::Transport
+                            }
+                            _ => RecoveryFailure::Deferred,
+                        };
+                        log::warn!(
+                            "channel recovery exchange deferred: {error} origin={origin:?} turn={turn} replied={replied}"
+                        );
+                        return Err(failure);
+                    }
+                };
+                #[cfg(test)]
+                self.trace_account_client(&peer.public, || {
+                    format!("channel_recovery_sync_done channel={channel:?}")
+                });
+                #[cfg(test)]
+                self.trace_account_client(&peer.public, || {
+                    format!(
+                        "channel_recovery_report applied={} rejected={} complete={} limited={}",
+                        report.applied,
+                        report.rejected.len(),
+                        report.complete,
+                        report.limited
+                    )
+                });
+                if report.applied == 0
+                    && report.rejected.is_empty()
+                    && !report.complete
+                    && !report.limited
+                    && turn + 1 < CHANNEL_FANOUT_PEER_TURNS
+                {
+                    // More is a bounded continuation, not a failed attempt:
+                    // preparation, comparison and parent repair can advance
+                    // without applying a message in this turn. Keep the clean
+                    // stream and yield fairly; the four-turn cap still bounds
+                    // this peer's slot and failures retain their own backoff.
+                    tokio::task::yield_now().await;
+                    continue;
+                }
+                if !report.complete && !report.limited {
+                    self.schedule_channel_recovery(channel);
+                }
+                self.recycle_sync_channel(conn);
+                return Ok(RecoveryProgress {
+                    applied: report.applied,
+                    clean: report.complete && report.rejected.is_empty(),
+                    rejected: !report.rejected.is_empty(),
+                    received,
+                });
+            }
+            unreachable!("finite peer turn batch returns its final result")
+        }
+    }
+
     async fn pull_channel_from_members(
         self: &Arc<Self>,
         channel: ConversationId,
@@ -5026,190 +5189,85 @@ impl Node {
             .iter()
             .map(|(peer, _, _)| peer.public.clone())
             .collect();
-        let rounds = selected.into_iter().enumerate().map(|(offset, (peer, key, route))| {
-            let failed = failed.clone();
-            let node = self.clone();
-            async move {
-                #[cfg(test)]
-                node.trace_account_client(&peer.public, || {
-                    format!("channel_recovery_peer_begin channel={channel:?}")
-                });
-                let mut transport_failed = false;
-                let result = tokio::time::timeout(CHANNEL_RECOVERY_PEER_TIMEOUT, async {
-                    let mut conn = match node.privacy_sync_dial(peer.addr, &peer.public).await {
-                        Ok(conn) => conn,
-                        Err(error) => {
-                            transport_failed = super::session_pool::remote_dial_timed_out(&error)
-                                || matches!(error, crate::transport::TransportError::Io(_));
-                            node.observe_mailbox_work(
-                                super::work_observation::reason::CHANNEL_SYNC_TRANSPORT_FAILED,
-                                None,
-                            );
-                            return None;
-                        }
-                    };
+        let rounds = selected
+            .into_iter()
+            .enumerate()
+            .map(|(offset, (peer, key, route))| {
+                let failed = failed.clone();
+                let node = self.clone();
+                async move {
                     #[cfg(test)]
                     node.trace_account_client(&peer.public, || {
-                        format!("channel_recovery_connection_ready channel={channel:?}")
+                        format!("channel_recovery_peer_begin channel={channel:?}")
                     });
-                    // Recovery fetches retained history; it must not turn an
-                    // outbound connection into a sharing-preference bypass.
-                    let sharing = match node.shares_replica(&channel) {
-                        Ok(sharing) => sharing,
-                        Err(error) => {
-                            node.observe_mailbox_work(
-                                super::work_observation::reason::CHANNEL_SYNC_STORE_FAILED,
-                                None,
-                            );
-                            log::warn!("channel replica export deferred: {error}");
-                            return None;
-                        }
-                    };
-                    let store = if sharing {
-                        node.sync_store(conn.peer_identity())
-                    } else {
-                        node.pull_sync_store(conn.peer_identity())
-                    };
+                    let result = tokio::time::timeout(
+                        CHANNEL_RECOVERY_PEER_TIMEOUT,
+                        node.pull_channel_peer(channel, &peer),
+                    )
+                    .await;
+                    if matches!(result, Ok(Err(RecoveryFailure::Transport))) {
+                        node.channel_recovery_retries.lock().unwrap().finished(
+                            key,
+                            route,
+                            false,
+                            Instant::now(),
+                        );
+                    } else if matches!(result, Ok(Ok(_))) {
+                        node.channel_recovery_retries.lock().unwrap().forget(&key);
+                    }
+                    if result.is_err() {
+                        node.observe_mailbox_work(
+                            super::work_observation::reason::CHANNEL_SYNC_TIMEOUT,
+                            None,
+                        );
+                    }
                     #[cfg(test)]
                     node.trace_account_client(&peer.public, || {
-                        format!("channel_recovery_sync_begin channel={channel:?}")
+                        let outcome = match &result {
+                            Ok(Ok(_)) => "complete",
+                            Ok(Err(_)) => "failed",
+                            Err(_) => "timeout",
+                        };
+                        format!("channel_recovery_peer_end channel={channel:?} outcome={outcome}")
                     });
-                    let reception = node.request_reception_scope_with_arrival(
-                        &store,
-                        &conn,
-                        super::reception_effects::ArrivalKind::CatchUp,
-                    )?;
-                    for turn in 0..CHANNEL_FANOUT_PEER_TURNS {
-                        let round =
-                            super::session::request_sync_turn_paged(&mut conn, &store, channel)
-                                .await;
-                        let received = reception.dispatch();
-                        let reason = match &round {
-                            Ok(report) if report.applied > 0 => {
-                                super::work_observation::reason::CHANNEL_SYNC_OK_APPLIED
-                            }
-                            Ok(_) => super::work_observation::reason::CHANNEL_SYNC_OK_ZERO,
-                            Err(super::session::SessionError::NoProgress) => {
-                                super::work_observation::reason::CHANNEL_SYNC_NO_PROGRESS
-                            }
-                            Err(super::session::SessionError::Transport(_)) => {
-                                super::work_observation::reason::CHANNEL_SYNC_TRANSPORT_FAILED
-                            }
-                            Err(super::session::SessionError::Store(_)) => {
-                                super::work_observation::reason::CHANNEL_SYNC_STORE_FAILED
-                            }
-                            Err(
-                                super::session::SessionError::Serialization(_)
-                                | super::session::SessionError::UnexpectedMessage
-                                | super::session::SessionError::ResourceUnavailable
-                                | super::session::SessionError::ShortCustodyUnsupported,
-                            ) => super::work_observation::reason::CHANNEL_SYNC_PROTOCOL_FAILED,
-                        };
-                        node.observe_mailbox_work(reason, None);
-                        let report = match round {
-                            Ok(report) => report,
-                            Err(error) => {
-                                if let super::session::SessionError::Transport(cause) = &error {
-                                    transport_failed = !super::session_pool::local_capacity_busy(cause);
-                                }
-                                log::warn!("channel recovery exchange deferred: {error}");
-                                return None;
-                            }
-                        };
-                        #[cfg(test)]
-                        node.trace_account_client(&peer.public, || {
-                            format!("channel_recovery_sync_done channel={channel:?}")
-                        });
-                        #[cfg(test)]
-                        node.trace_account_client(&peer.public, || {
-                            format!(
-                                "channel_recovery_report applied={} rejected={} complete={} limited={}",
-                                report.applied,
-                                report.rejected.len(),
-                                report.complete,
-                                report.limited
-                            )
-                        });
-                        if !report.rejected.is_empty() {
+                    if let Ok(Ok(RecoveryProgress {
+                        applied,
+                        clean,
+                        rejected,
+                        received,
+                    })) = result
+                    {
+                        if rejected {
                             failed.fetch_or(1 << offset, std::sync::atomic::Ordering::Relaxed);
                         }
-                        if report.applied == 0
-                            && report.rejected.is_empty()
-                            && !report.complete
-                            && !report.limited
-                            && turn + 1 < CHANNEL_FANOUT_PEER_TURNS
-                        {
-                            // More is a bounded continuation, not a failed attempt:
-                            // preparation, comparison and parent repair can advance
-                            // without applying a message in this turn. Keep the clean
-                            // stream and yield fairly; the four-turn cap still bounds
-                            // this peer's slot and failures retain their own backoff.
-                            tokio::task::yield_now().await;
-                            continue;
+                        #[cfg(test)]
+                        node.trace_account_client(&peer.public, || {
+                            "channel_recovery_reception_begin".into()
+                        });
+                        // The local recovery pass already serviced retained work.
+                        // A clean, unchanged remote exchange owes no second scan.
+                        let needs_reception = !received && (applied > 0 || !clean);
+                        if needs_reception {
+                            node.process_channel_reception(channel, "catch_up");
                         }
-                        if !report.complete && !report.limited {
-                            node.schedule_channel_recovery(channel);
+                        #[cfg(test)]
+                        node.trace_account_client(&peer.public, || {
+                            "channel_recovery_channel_reception_end".into()
+                        });
+                        if needs_reception {
+                            node.process_file_events_reception(channel, "catch_up");
                         }
-                        node.recycle_sync_channel(conn);
-                        return Some((
-                            report.applied,
-                            report.complete && report.rejected.is_empty(),
-                            received,
-                        ));
+                        #[cfg(test)]
+                        node.trace_account_client(&peer.public, || {
+                            "channel_recovery_reception_end".into()
+                        });
+                        Some((applied, clean))
+                    } else {
+                        failed.fetch_or(1 << offset, std::sync::atomic::Ordering::Relaxed);
+                        None
                     }
-                    unreachable!("finite peer turn batch returns its final result")
-                })
-                .await;
-                if transport_failed {
-                    node.channel_recovery_retries.lock().unwrap()
-                        .finished(key, route, false, Instant::now());
-                } else if matches!(result, Ok(Some(_))) {
-                    node.channel_recovery_retries.lock().unwrap().forget(&key);
                 }
-                if result.is_err() {
-                    node.observe_mailbox_work(
-                        super::work_observation::reason::CHANNEL_SYNC_TIMEOUT,
-                        None,
-                    );
-                }
-                #[cfg(test)]
-                node.trace_account_client(&peer.public, || {
-                    let outcome = match &result {
-                        Ok(Some(_)) => "complete",
-                        Ok(None) => "failed",
-                        Err(_) => "timeout",
-                    };
-                    format!("channel_recovery_peer_end channel={channel:?} outcome={outcome}")
-                });
-                if let Ok(Some((applied, clean, received))) = result {
-                    #[cfg(test)]
-                    node.trace_account_client(&peer.public, || {
-                        "channel_recovery_reception_begin".into()
-                    });
-                    // The local recovery pass already serviced retained work.
-                    // A clean, unchanged remote exchange owes no second scan.
-                    let needs_reception = !received && (applied > 0 || !clean);
-                    if needs_reception {
-                        node.process_channel_reception(channel, "catch_up");
-                    }
-                    #[cfg(test)]
-                    node.trace_account_client(&peer.public, || {
-                        "channel_recovery_channel_reception_end".into()
-                    });
-                    if needs_reception {
-                        node.process_file_events_reception(channel, "catch_up");
-                    }
-                    #[cfg(test)]
-                    node.trace_account_client(&peer.public, || {
-                        "channel_recovery_reception_end".into()
-                    });
-                    Some((applied, clean))
-                } else {
-                    failed.fetch_or(1 << offset, std::sync::atomic::Ordering::Relaxed);
-                    None
-                }
-            }
-        });
+            });
         let (checked, clean, applied_progress) = complete_channel_peer_rounds(self, rounds).await;
         if applied_progress {
             self.schedule_channel_recovery(channel);
@@ -9378,6 +9436,103 @@ mod fanout_tests {
             channels.len(),
             "deadline repair reconciles all groups without new notifications"
         );
+    }
+
+    #[tokio::test]
+    async fn group_recovery_reused_close_tries_one_fresh_exchange() {
+        reused_close_case(ProbeCase::CloseAgain).await;
+    }
+
+    #[tokio::test]
+    async fn group_recovery_reused_close_accepts_fresh_limited_reply() {
+        reused_close_case(ProbeCase::Recover).await;
+    }
+
+    #[tokio::test]
+    async fn group_recovery_reused_close_never_replays_after_first_reply() {
+        reused_close_case(ProbeCase::AfterReply).await;
+    }
+
+    #[derive(Clone, Copy)]
+    enum ProbeCase {
+        CloseAgain,
+        Recover,
+        AfterReply,
+    }
+
+    async fn reused_close_case(case: ProbeCase) {
+        let dir = tempfile::tempdir().unwrap();
+        let remote_dir = tempfile::tempdir().unwrap();
+        let node = control_retry_node(dir.path());
+        let remote = control_retry_node(remote_dir.path());
+        let group = node
+            .create_channel("retry", vec![remote.identity.public()])
+            .await
+            .unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        node.roster.lock().unwrap().update(
+            &Announce::new(
+                &remote.identity,
+                "peer",
+                listener.local_addr().unwrap().port(),
+            ),
+            Ipv4Addr::LOCALHOST.into(),
+            &node.user_id(),
+        );
+        let accept = || async {
+            let (socket, _) = listener.accept().await.unwrap();
+            remote.privacy_accept(socket).await.unwrap()
+        };
+        let peer = node.routing_peer(&remote.user_id()).unwrap();
+        let (client, mut server) =
+            tokio::join!(node.privacy_sync_dial(peer.addr, &peer.public), accept());
+        let mut client = client.unwrap();
+        let store = remote.serve_sync_store(server.peer_identity());
+        let local = node.sync_store(client.peer_identity());
+        let (round, served) = tokio::join!(
+            super::super::session::request_round(
+                &mut client,
+                &local,
+                ConversationId::new([33; 32])
+            ),
+            super::super::session::serve_one(&mut server, &store)
+        );
+        round.unwrap();
+        served.unwrap();
+        node.recycle_sync_channel(client);
+        let responder = async {
+            server.recv().await.unwrap();
+            if matches!(case, ProbeCase::AfterReply) {
+                server
+                    .send(&[b"MRP1".as_slice(), group.as_bytes()].concat())
+                    .await
+                    .unwrap();
+                server.recv().await.unwrap();
+                return;
+            }
+            drop(server);
+            let mut fresh = accept().await;
+            fresh.recv().await.unwrap();
+            if matches!(case, ProbeCase::Recover) {
+                fresh
+                    .send(&[b"MRL1".as_slice(), group.as_bytes()].concat())
+                    .await
+                    .unwrap();
+            }
+        };
+        let (result, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(
+                node.pull_channel_from_members(group, 0, false, None),
+                responder
+            )
+        })
+        .await
+        .expect("the peer must not wait for an extra connection");
+        if matches!(case, ProbeCase::Recover) {
+            assert!(result.is_none());
+        } else {
+            assert!(matches!(result, Some(ChannelRetry::Members(_))));
+        }
     }
 
     #[tokio::test]

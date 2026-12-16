@@ -36,6 +36,9 @@ A targeted wake and a fallback sweep can select the same failed member in
 one turn. Use the existing bounded retry schedule before peer admission so
 other replicas can proceed. Keep the [network recovery contract](network-design-reference.md)
 independent of foreground sends and delivery receipts.
+A recovery peer can replace a closed reused stream only before its first
+probe reply, consuming an existing turn and deadline. Keep this allowance
+with the session owner and later retries with the scheduler.
 
 ## Keep phone pairing scannable at minimum desktop size
 

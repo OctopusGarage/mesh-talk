@@ -222,11 +222,14 @@ impl<K: Eq + Hash + Clone, R: Eq + Clone> RetrySchedule<K, R> {
         let mut hasher = DefaultHasher::new();
         key.hash(&mut hasher);
         failures.hash(&mut hasher);
-        Duration::from_secs(1_u64 << failures.saturating_sub(1).min(63))
+        let base = Duration::from_secs(1_u64 << failures.saturating_sub(1).min(63))
             .max(floor)
-            .min(ceiling)
-            .saturating_add(Duration::from_millis(hasher.finish() % 251))
-            .min(ceiling)
+            .min(ceiling);
+        // Slide the jitter window below the ceiling instead of clipping every
+        // saturated key to the same instant. Fixed floor == ceiling stays exact.
+        let window = Duration::from_millis(250).min(ceiling.saturating_sub(floor));
+        let start = base.min(ceiling - window);
+        start + Duration::from_millis(hasher.finish() % (window.as_millis() as u64 + 1))
     }
 
     pub(super) fn clear(&mut self) {
@@ -237,6 +240,26 @@ impl<K: Eq + Hash + Clone, R: Eq + Clone> RetrySchedule<K, R> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn capped_retry_spreads_keys_without_shortening_fixed_cooldowns() {
+        let cap = Duration::from_secs(60);
+        let delays = (0..32)
+            .map(|key| {
+                RetrySchedule::<u32, ()>::failure_delay(&key, 10, Duration::from_secs(3), cap)
+            })
+            .collect::<std::collections::HashSet<_>>();
+        assert!(delays.len() > 1);
+        assert!(
+            delays
+                .iter()
+                .all(|d| *d <= cap && *d >= cap - Duration::from_millis(250))
+        );
+        assert_eq!(
+            RetrySchedule::<u32, ()>::failure_delay(&7, 10, cap, cap),
+            cap
+        );
+    }
+
     #[test]
     fn hint_remaining_qualifies_routes_and_never_renews_its_original_expiry() {
         let mut hints = RetrySchedule::default();

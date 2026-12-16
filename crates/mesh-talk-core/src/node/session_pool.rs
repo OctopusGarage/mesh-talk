@@ -338,7 +338,31 @@ async fn wait_registered_inbound(
     }
 }
 
+/// Snapshot only. Counters never grant admission or retain sockets.
+#[derive(Default)]
+struct DialGauge(std::sync::atomic::AtomicUsize);
+
+impl DialGauge {
+    fn active(&self) -> usize {
+        self.0.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn enter(&self) -> DialActivity<'_> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        DialActivity(self)
+    }
+}
+
+pub(in crate::node) struct DialActivity<'a>(&'a DialGauge);
+impl Drop for DialActivity<'_> {
+    fn drop(&mut self) {
+        self.0.0.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 pub(in crate::node) struct SessionPool {
+    connecting: DialGauge,
+    authenticating: DialGauge,
     authentication_gates: Mutex<Vec<(PeerEndpointKey, Weak<AuthenticationGate>)>>,
     capacity_diagnostics: Mutex<CapacityDiagnostics>,
     historical_authentication_retries: Mutex<HistoricalAuthenticationRetries>,
@@ -364,6 +388,8 @@ pub(in crate::node) struct SessionPool {
 impl Default for SessionPool {
     fn default() -> Self {
         Self {
+            connecting: DialGauge::default(),
+            authenticating: DialGauge::default(),
             authentication_gates: Mutex::new(Vec::new()),
             capacity_diagnostics: Mutex::new(CapacityDiagnostics::default()),
             historical_authentication_retries: Mutex::new(
@@ -759,6 +785,14 @@ impl SessionPool {
         }
     }
 
+    pub(in crate::node) fn connecting(&self) -> DialActivity<'_> {
+        self.connecting.enter()
+    }
+
+    pub(in crate::node) fn authenticating(&self) -> DialActivity<'_> {
+        self.authenticating.enter()
+    }
+
     fn report_outbound_capacity_timeout(&self, waiting_since: Instant, receive: bool) {
         let count = self
             .capacity_diagnostics
@@ -766,10 +800,13 @@ impl SessionPool {
             .unwrap()
             .timed_out(Instant::now(), receive);
         if let Some((count, receive_count)) = count {
+            let idle = self.idle.try_lock().ok().map(|idle| idle.len());
             log::warn!(target: "mesh_talk::delivery",
-                "outbound TCP capacity wait exhausted wait_ms={} shared_available={} outbound_available={} timeouts_since_report={} receive_timeouts_since_report={}",
+                "outbound TCP capacity wait exhausted wait_ms={} shared_available={} outbound_available={} timeouts_since_report={} receive_timeouts_since_report={} inbound_available={} connecting={} authenticating={} outbound_idle={:?}",
                 waiting_since.elapsed().as_millis(), self.total.available_permits(),
-                self.outbound.available_permits(), count, receive_count);
+                self.outbound.available_permits(), count, receive_count,
+                self.inbound.available_permits(), self.connecting.active(), self.authenticating.active(),
+                idle);
         }
     }
 
@@ -1051,6 +1088,62 @@ pub(in crate::node) fn retryable_transport_error(error: &TransportError) -> bool
 
 pub(in crate::node) fn retryable_sync_error(error: &super::session::SessionError) -> bool {
     matches!(error, super::session::SessionError::Transport(error) if retryable_transport_error(error))
+}
+
+/// One caller-owned reconciliation budget. Only a previously used stream
+/// may be replaced, once. No timers or retained permits live in this policy.
+#[derive(Default)]
+pub(in crate::node) struct SyncExchange {
+    retry_pending: bool,
+    retry_spent: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::node) enum SyncOrigin {
+    Fresh,
+    Reused,
+    Replacement,
+}
+
+impl SyncExchange {
+    pub(in crate::node) async fn dial(
+        &mut self,
+        node: &Node,
+        peer: &crate::discovery::roster::PeerRecord,
+    ) -> Result<(SecureChannel<TcpStream>, SyncOrigin), TransportError> {
+        if std::mem::take(&mut self.retry_pending) {
+            return node
+                .privacy_dial(peer.addr, &peer.public)
+                .await
+                .map(|ch| (ch, SyncOrigin::Replacement));
+        }
+        node.privacy_sync_dial_with_reuse(peer.addr, &peer.public)
+            .await
+            .map(|(ch, reused)| {
+                (
+                    ch,
+                    if reused {
+                        SyncOrigin::Reused
+                    } else {
+                        SyncOrigin::Fresh
+                    },
+                )
+            })
+    }
+
+    /// Only invoke at a caller-proven replay-safe boundary.
+    pub(in crate::node) fn retry_closed(
+        &mut self,
+        origin: SyncOrigin,
+        error: &super::session::SessionError,
+    ) -> bool {
+        if self.retry_spent || origin != SyncOrigin::Reused || !retryable_sync_error(error) {
+            return false;
+        }
+        self.retry_spent = true;
+        self.retry_pending = true;
+        true
+    }
 }
 
 impl Node {
@@ -1367,6 +1460,39 @@ impl Node {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sync_exchange_spends_only_one_replacement_on_reused_transport_closure() {
+        use super::super::session::SessionError;
+        let mut exchange = SyncExchange::default();
+        let closed =
+            SessionError::Transport(TransportError::Io(std::io::ErrorKind::UnexpectedEof.into()));
+        assert!(!exchange.retry_closed(SyncOrigin::Fresh, &closed));
+        assert!(!exchange.retry_closed(SyncOrigin::Reused, &SessionError::UnexpectedMessage));
+        assert!(!exchange.retry_closed(
+            SyncOrigin::Reused,
+            &SessionError::Transport(TransportError::AdmissionDenied)
+        ));
+        assert!(exchange.retry_closed(SyncOrigin::Reused, &closed));
+        assert!(!exchange.retry_closed(SyncOrigin::Replacement, &closed));
+        assert!(!exchange.retry_closed(SyncOrigin::Reused, &closed));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn dial_phase_counts_release_on_cancellation() {
+        let pool = SessionPool::default();
+        let connecting = pool.connecting();
+        let pending = async {
+            let _auth = pool.authenticating();
+            assert_eq!(pool.connecting.active(), 1);
+            assert_eq!(pool.authenticating.active(), 1);
+            std::future::pending::<()>().await
+        };
+        assert!(tokio::time::timeout(CAPACITY_WAIT, pending).await.is_err());
+        assert_eq!(pool.authenticating.active(), 0);
+        drop(connecting);
+        assert_eq!(pool.connecting.active(), 0);
+    }
 
     #[tokio::test]
     async fn conference_control_leases_preserve_mailbox_and_ordinary_connection_capacity() {
