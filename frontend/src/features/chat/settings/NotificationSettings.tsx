@@ -1,3 +1,4 @@
+import { PreparedViewSettings } from "./PreparedViewSettings";
 import { MediaDeviceCheck } from "./MediaDeviceCheck";
 import { useState, useEffect, useLayoutEffect, useRef } from "react";
 import {
@@ -236,6 +237,9 @@ export function NotificationSettings({
               />
             }
           />
+          {s.calls_enabled && c.owner && (
+            <PreparedViewSettings key={c.identity} owner={c.owner} />
+          )}
           {s.calls_enabled && (
             <SettingsRow
               id="setting-ringtone"

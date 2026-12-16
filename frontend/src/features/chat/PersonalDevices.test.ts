@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { useSettings } from "@/store/settings";
+import { dispatchLinkedView } from "@/store/linkedView";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -130,6 +132,45 @@ it("shows offline certified devices and uses device presence independently of sy
   expect(
     panel.querySelector('[data-device-id="old-device"]')?.textContent,
   ).toContain("Offline");
+  expect(panel.textContent).not.toContain("Prepare to share");
+  const original = useSettings.getState();
+  vi.stubGlobal("RTCPeerConnection", class {});
+  const previous = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
+  const picker = vi.fn();
+  Object.defineProperty(navigator, "mediaDevices", {
+    configurable: true,
+    value: { getDisplayMedia: picker },
+  });
+  try {
+    await act(async () =>
+      useSettings.setState({ owner: "owner", callsEnabled: true }),
+    );
+    const buttons = [...panel.querySelectorAll("button")].filter(
+      (b) => b.textContent === "Prepare to share",
+    );
+    expect(panel.querySelector('[data-stage="experimental"]')).not.toBeNull();
+    expect(buttons).toHaveLength(1);
+    await act(async () => buttons[0].click());
+    expect(document.body.textContent).toContain("within one minute");
+    expect(document.body.textContent).toContain("Experimental");
+    await act(async () => {
+      dispatchLinkedView({
+        from: "online-device",
+        payload:
+          'linked-view/1 {"id":"11111111-1111-4111-8111-111111111111","type":"offer","sdp":"offer"}',
+      });
+    });
+    expect(document.body.textContent).toContain("Choose screen or window");
+    expect(picker).not.toHaveBeenCalled();
+    await act(async () => useSettings.setState({ callsEnabled: false }));
+    expect(document.body.textContent).toContain("Session ended");
+    await act(async () => useSettings.setState({ callsEnabled: true }));
+    expect(document.body.textContent).toContain("Session ended");
+  } finally {
+    await act(async () => useSettings.setState(original));
+    if (previous) Object.defineProperty(navigator, "mediaDevices", previous);
+    else Reflect.deleteProperty(navigator, "mediaDevices");
+  }
 });
 it("reports roster errors without claiming there are no other linked devices", async () => {
   vi.mocked(chat.getDeviceSyncStatus).mockRejectedValue(

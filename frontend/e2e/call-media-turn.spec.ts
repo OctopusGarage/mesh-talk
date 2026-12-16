@@ -1,5 +1,5 @@
 import { chromium, expect, test, type Browser } from "@playwright/test";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { openCallSignalingHost } from "./helpers/call-signaling-host";
@@ -7,22 +7,27 @@ import { prepareCallMedia } from "./helpers/call-media-harness";
 
 test.skip(
   process.env.MESH_TALK_TURN_MEDIA !== "1",
-  "Requires Docker and two isolated TURN sites.",
+  "Opt-in TURN media fixture.",
 );
 test.describe.configure({ mode: "default" });
 
 const docker = (...args: string[]) =>
   execFileSync("docker", args, { encoding: "utf8", timeout: 60_000 }).trim();
 
+const linked = process.env.MESH_TEST_LINKED_VIEW === "1";
+const loopback = linked && process.env.MESH_TEST_TURN_LOOPBACK === "1";
 const sdkBinary = process.env.MESH_TALK_TURN_SDK_HOST;
-for (const blocked of [false, true]) {
-  test(`${sdkBinary ? "SDK-signaled" : "Isolated"} dual TURN sites with ${blocked ? "blocked" : "reachable"} relay peers`, async ({
+for (const path of [...(loopback ? ["direct"] : []), "reachable", "blocked"]) {
+  const direct = path === "direct";
+  const blocked = path === "blocked";
+  test(`${loopback ? "Loopback " : ""}${sdkBinary ? "SDK-signaled" : "fixture-signaled"} ${linked ? "linked view" : "call"} ${direct ? "direct without ICE servers" : `dual TURN sites with ${path} relay peers`}`, async ({
     baseURL,
   }, testInfo) => {
     test.setTimeout(240_000);
     const token = `mt-media-${randomUUID()}`;
     const networks: string[] = [];
     const containers: string[] = [];
+    const relays: ChildProcess[] = [];
     const browsers: Browser[] = [];
     let host: ReturnType<typeof openCallSignalingHost> | undefined;
     const address = (container: string, network: string) =>
@@ -33,7 +38,7 @@ for (const blocked of [false, true]) {
         container,
       );
     try {
-      for (const name of ["transit", "a", "b"]) {
+      for (const name of loopback ? [] : ["transit", "a", "b"]) {
         const network = `${token}-${name}`;
         docker("network", "create", "--internal", network);
         networks.push(network);
@@ -43,10 +48,23 @@ for (const blocked of [false, true]) {
         relay: string;
         client: string;
         credential: string;
+        url: string;
         listener: string;
         peer: string;
       }[] = [];
       for (const [index, id] of ["a", "b"].entries()) {
+        if (loopback) {
+          sites.push({
+            id,
+            relay: "",
+            client: "",
+            credential: randomUUID(),
+            listener: "127.0.0.1",
+            peer: "127.0.0.1",
+            url: `turn:127.0.0.1:${34790 + index}?transport=udp`,
+          });
+          continue;
+        }
         const network = networks[index + 1];
         const relay = `${token}-turn-${id}`,
           client = `${token}-browser-${id}`;
@@ -78,12 +96,14 @@ for (const blocked of [false, true]) {
           docker("start", name);
         }
         docker("network", "connect", networks[0], relay);
+        const listener = address(relay, network);
         sites.push({
           id,
           relay,
           client,
           credential: randomUUID(),
-          listener: address(relay, network),
+          listener,
+          url: `turn:${listener}:3478?transport=udp`,
           peer: address(relay, networks[0]),
         });
       }
@@ -94,15 +114,11 @@ for (const blocked of [false, true]) {
       }
       for (const [index, site] of sites.entries()) {
         const peer = sites[1 - index].peer;
-        docker(
-          "exec",
-          "-d",
-          site.relay,
-          "turnserver",
+        const args = [
           "-n",
           "--no-cli",
           "--no-tls",
-          "--no-dtls",
+          ...(loopback ? [] : ["--no-dtls"]),
           "--no-multicast-peers",
           "--fingerprint",
           "--realm=media.test",
@@ -115,10 +131,33 @@ for (const blocked of [false, true]) {
           "--max-port=49200",
           "--denied-peer-ip=0.0.0.0-255.255.255.255",
           ...(blocked ? [] : [`--allowed-peer-ip=${peer}`]),
-        );
+        ];
+        if (loopback && !direct) {
+          const relay = spawn(
+            "turnserver",
+            [
+              ...args,
+              "--no-tcp",
+              "--allow-loopback-peers",
+              "--pidfile=",
+              "--log-file=stdout",
+              "--relay-threads=1",
+              `--listening-port=${34790 + index}`,
+            ],
+            { stdio: "ignore" },
+          );
+          relays.push(relay);
+          await new Promise<void>((resolve, reject) => {
+            relay.once("error", reject);
+            relay.once("spawn", resolve);
+          });
+        } else if (!direct)
+          docker("exec", "-d", site.relay, "turnserver", ...args);
         browsers.push(
           await chromium.launch({
-            executablePath: resolve("e2e/helpers/docker-chromium.sh"),
+            executablePath: loopback
+              ? undefined
+              : resolve("e2e/helpers/docker-chromium.sh"),
             env: { ...process.env, MESH_TALK_TEST_BROWSER: site.client },
             args: [
               "--use-fake-device-for-media-stream",
@@ -145,14 +184,13 @@ for (const blocked of [false, true]) {
         if (host) {
           const sdk = host;
           await page.exposeFunction("__getCallIceServers", async () => {
+            if (direct) return [];
             const servers = await sdk.ice(index);
             expect(servers).toHaveLength(1);
             const [expiry, device] = servers[0].username!.split(":");
             expect(device).toBe(sites[index].id);
             expect(Number(expiry)).toBeGreaterThan(Date.now() / 1000);
-            expect(servers[0].urls).toEqual([
-              `turn:${sites[index].listener}:3478?transport=udp`,
-            ]);
+            expect(servers[0].urls).toEqual([sites[index].url]);
             issued.add(index);
             return servers;
           });
@@ -161,7 +199,13 @@ for (const blocked of [false, true]) {
           "__deliverCallSignal",
           async ({ target, payload }: { target: string; payload: string }) => {
             expect(target).toBe(sites[1 - index].id);
-            const { kind, sdp } = JSON.parse(payload);
+            const prefix = "linked-view/1 ";
+            if (linked) expect(payload.startsWith(prefix)).toBe(true);
+            const message = JSON.parse(
+              linked ? payload.slice(prefix.length) : payload,
+            );
+            const kind = linked ? message.type : message.kind;
+            const { sdp } = message;
             if (kind === "offer" || kind === "answer") {
               const relayAddresses = String(sdp)
                 .split("\r\n")
@@ -171,7 +215,8 @@ for (const blocked of [false, true]) {
                     line.includes(" typ relay"),
                 )
                 .map((line) => line.split(" ")[4]);
-              expect(relayAddresses).toContain(sites[index].peer);
+              if (direct) expect(relayAddresses).toHaveLength(0);
+              else expect(relayAddresses).toContain(sites[index].peer);
               negotiated.add(kind);
             }
             const received = host
@@ -191,16 +236,165 @@ for (const blocked of [false, true]) {
           false,
           false,
           undefined,
-          host
+          host || direct
             ? []
             : [
                 {
-                  urls: [`turn:${sites[index].listener}:3478?transport=udp`],
+                  urls: [sites[index].url],
                   username: "fixture",
                   credential: sites[index].credential,
                 },
               ],
         );
+      }
+      // Force TURN for relay cases. Docker additionally isolates the hosts.
+      if (loopback && !direct)
+        for (const page of pages)
+          await page.evaluate(() => {
+            const PC = window.RTCPeerConnection;
+            window.RTCPeerConnection = class extends PC {
+              constructor(config?: RTCConfiguration) {
+                super({ ...config, iceTransportPolicy: "relay" });
+              }
+            };
+          });
+      if (linked) {
+        for (const index of [1, 0]) {
+          expect(
+            await pages[index].evaluate(
+              ({ peer, host }) => window.__callMediaHarness.linked(peer, host),
+              { peer: sites[1 - index].id, host: index === 1 },
+            ),
+          ).toBe(true);
+        }
+        // A denied TURN permission can fail ICE before the host sends its answer.
+        await expect
+          .poll(
+            async () =>
+              negotiated.size === 2 ||
+              (blocked &&
+                negotiated.has("offer") &&
+                (await pages[1].evaluate(() =>
+                  window.__callMediaHarness.iceFailed(),
+                ))),
+            { timeout: 30000 },
+          )
+          .toBe(true);
+        if (host) expect(issued.size).toBe(direct ? 0 : 2);
+        const phase = () =>
+          pages[0].evaluate(() => window.__callMediaHarness.phase());
+        const sample = () =>
+          pages[0].evaluate(() => window.__callMediaHarness.stats());
+        if (blocked) {
+          await expect
+            .poll(phase, { timeout: 70000 })
+            .toMatch(/^(failed|ended)$/);
+          expect(
+            await pages[0].evaluate(() =>
+              window.__callMediaHarness.everConnected(),
+            ),
+          ).toBe(false);
+          expect(await sample()).toMatchObject({
+            videoReceived: 0,
+            videoFrames: 0,
+          });
+        } else {
+          await expect.poll(phase, { timeout: 30000 }).toBe("viewing");
+          const before = await sample();
+          const route = direct
+            ? { localType: "host", remoteType: "host" }
+            : {
+                localType: "relay",
+                remoteType: "relay",
+                localAddress: sites[0].peer,
+                remoteAddress: sites[1].peer,
+              };
+          expect(before).toMatchObject({
+            dtls: true,
+            ...route,
+            audioReceived: 0,
+            videoSent: 0,
+          });
+          await expect
+            .poll(async () => Number((await sample()).videoFrames))
+            .toBeGreaterThan(Number(before.videoFrames));
+          // A disabled source can still deliver advancing black frames.
+          const livePicture = () =>
+            pages[0].evaluate(() => {
+              const video = document.querySelector("video");
+              if (!video?.videoWidth) return false;
+              const context = document
+                .createElement("canvas")
+                .getContext("2d")!;
+              context.drawImage(video, 0, 0, 16, 16);
+              return context
+                .getImageData(0, 0, 16, 16)
+                .data.some((value, index) => index % 4 !== 3 && value > 40);
+            });
+          await expect.poll(livePicture).toBe(true);
+          expect(
+            await pages[1].evaluate(() => window.__callMediaHarness.inputLog()),
+          ).toEqual([]);
+          await pages[0].evaluate(() =>
+            window.__callMediaHarness.disconnectViewer(),
+          );
+          await expect
+            .poll(
+              () => pages[1].evaluate(() => window.__callMediaHarness.phase()),
+              { timeout: 30000 },
+            )
+            .toBe("ready");
+          expect(
+            await pages[0].evaluate(
+              (peer) => window.__callMediaHarness.linked(peer, false, true),
+              sites[1].id,
+            ),
+          ).toBe(true);
+          await expect.poll(phase, { timeout: 30000 }).toBe("viewing");
+          await expect.poll(livePicture).toBe(true);
+          // Stats for connection 0 belong to the closed read-only visit.
+          const reconnected = () =>
+            pages[0].evaluate(() => window.__callMediaHarness.stats(1));
+          await expect
+            .poll(reconnected)
+            .toMatchObject({ dtls: true, ...route });
+          await expect
+            .poll(async () => Number((await reconnected()).videoFrames))
+            .toBeGreaterThan(0);
+          const video = pages[0].locator("video");
+          await expect(video).toHaveAttribute("data-active", "true");
+          const rect = await video.boundingBox();
+          const x = rect!.x + rect!.width / 2;
+          const y = rect!.y + rect!.height / 2;
+          const { mouse, keyboard } = pages[0];
+          await mouse.move(x, y);
+          await mouse.down();
+          await mouse.move(x + 50, y);
+          await mouse.up();
+          await mouse.wheel(0, 20);
+          await keyboard.press("k");
+          const inputs = () =>
+            pages[1].evaluate(() => window.__callMediaHarness.inputLog());
+          await expect
+            .poll(inputs)
+            .toEqual(
+              expect.arrayContaining(["begin", "down", "up", "wheel", "k"]),
+            );
+          await pages[1].evaluate(() => window.__callMediaHarness.pauseInput());
+          await expect(video).toHaveAttribute("data-active", "false");
+          await keyboard.press("b");
+          expect(await inputs()).not.toContain("b");
+          expect(await phase()).toBe("viewing");
+        }
+        await pages[1].evaluate(() => window.__callMediaHarness.revoke());
+        if (!blocked)
+          await expect.poll(phase, { timeout: 30000 }).toBe("ended");
+        await expect
+          .poll(() =>
+            pages[1].evaluate(() => window.__callMediaHarness.cleaned()),
+          )
+          .toBe(true);
+        return;
       }
       await pages[0].evaluate(
         (target) => window.__callMediaHarness.start(target),
@@ -287,6 +481,7 @@ for (const blocked of [false, true]) {
           .toBe(true);
       }
     } finally {
+      for (const relay of relays) relay.kill();
       await Promise.allSettled(browsers.map((browser) => browser.close()));
       try {
         if (containers.length) docker("rm", "-f", ...containers);

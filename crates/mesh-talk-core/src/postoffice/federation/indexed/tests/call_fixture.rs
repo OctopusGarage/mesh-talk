@@ -119,7 +119,16 @@ fn participant_with_office(
     office_proof: Announce,
     addr: SocketAddr,
 ) -> (Arc<Node>, Arc<Mutex<crate::discovery::Roster>>, Announce) {
-    let account = Account::generate();
+    participant_for_account(path, id, office_proof, addr, Account::generate())
+}
+
+fn participant_for_account(
+    path: &std::path::Path,
+    id: DeviceIdentity,
+    office_proof: Announce,
+    addr: SocketAddr,
+    account: Account,
+) -> (Arc<Node>, Arc<Mutex<crate::discovery::Roster>>, Announce) {
     let own = Announce::new_with_account(&id, &account, "participant", 1);
     let roster = Arc::new(Mutex::new(crate::discovery::Roster::default()));
     roster
@@ -257,8 +266,42 @@ async fn with_site_services(
     let (eaddr, eserver) = listen(east_endpoint.clone(), east.clone()).await;
     let client_a = tempfile::tempdir().unwrap();
     let client_b = tempfile::tempdir().unwrap();
-    let (caller, west_roster, west_proof) = participant(client_a.path(), west_device, &west, waddr);
-    let (callee, east_roster, east_proof) = participant(client_b.path(), east_device, &east, eaddr);
+    let linked = browser && std::env::var("MESH_TEST_LINKED_VIEW").as_deref() == Ok("1");
+    let (left, right) = if linked {
+        let account = Account::generate();
+        let other = Account::from_secret_bytes_with_created_at(
+            account.secret_bytes(),
+            account.created_at_ms(),
+        )
+        .unwrap();
+        let a = Announce::new_post_office_with_account(
+            &west,
+            &Account::generate(),
+            "office",
+            waddr.port(),
+        );
+        let b = Announce::new_post_office_with_account(
+            &east,
+            &Account::generate(),
+            "office",
+            eaddr.port(),
+        );
+        (
+            participant_for_account(client_a.path(), west_device, a, waddr, account),
+            participant_for_account(client_b.path(), east_device, b, eaddr, other),
+        )
+    } else {
+        (
+            participant(client_a.path(), west_device, &west, waddr),
+            participant(client_b.path(), east_device, &east, eaddr),
+        )
+    };
+    let (caller, west_roster, west_proof) = left;
+    let (callee, east_roster, east_proof) = right;
+    if linked {
+        caller.link_view_fixture_peer(&callee);
+        callee.link_view_fixture_peer(&caller);
+    }
     if browser {
         // Let both real consent epochs age beyond the clock-skew guard.
         tokio::time::sleep(Duration::from_secs(5)).await;

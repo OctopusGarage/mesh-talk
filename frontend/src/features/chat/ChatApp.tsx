@@ -1,3 +1,4 @@
+import { PreparedViewBanner } from "./settings/PreparedViewSettings";
 import { DirectTransfers } from "./DirectTransfer";
 import { startConcealment } from "@/store/messageConcealment";
 import { errorMessage } from "@/lib/error";
@@ -208,6 +209,12 @@ export function ChatApp() {
   return (
     <DeliveryRecoveryProvider fallbackRef={recoveryFocus}>
       <div className="flex h-full flex-col overflow-hidden">
+        {owner && ready && (
+          <PreparedViewBanner
+            owner={owner}
+            key={`${owner}:${generation}:${presenceRun}:${presenceIdentity}`}
+          />
+        )}
         <AccountProtectionNotice key={`${owner}:${generation}`} />
         <div
           ref={recoveryFocus}

@@ -1,7 +1,13 @@
 import { expect, type Page } from "@playwright/test";
 
 export type Harness = {
+  inputLog: () => string[];
+  pauseInput: () => void;
+  linked: (peer: string, host: boolean, control?: boolean) => Promise<boolean>;
+  disconnectViewer: () => void;
+  revoke: () => void;
   phase: () => string;
+  iceFailed: () => boolean;
   everConnected: () => boolean;
   waitForConnection: () => Promise<void>;
   connectionWaiters: () => number;
@@ -59,9 +65,19 @@ export async function prepareCallMedia(
           ? Promise.reject(new DOMException('No test camera', 'NotFoundError'))
           : capture(constraints);
       }
+      let iceFailed = false;
       const NativeConnection = window.RTCPeerConnection;
       window.RTCPeerConnection = class extends NativeConnection {
-        constructor(options) { super(options); connections.push(this); }
+        constructor(options) {
+          super(options);
+          connections.push(this);
+          this.addEventListener("iceconnectionstatechange", () => {
+            if (this.iceConnectionState === "failed") iceFailed = true;
+          });
+          this.addEventListener("connectionstatechange", () => {
+            if (this.connectionState === "failed") iceFailed = true;
+          });
+        }
         get localDescription() {
           const description = super.localDescription;
           const addresses = ${JSON.stringify(candidateAddresses ?? [])};
@@ -76,8 +92,18 @@ export async function prepareCallMedia(
           return new RTCSessionDescription({ type: description.type, sdp });
         }
       };
+      const inputLog=[];
+      let linkedPeer, viewPhase, prepared, views, viewer;
       const callRows = new Map();
       window.__TAURI_INTERNALS__ = { invoke: async (command, args) => {
+        if(command==='authorize_linked_input' && args.peer===linkedPeer) return args.host?'test-host':'test-viewer';
+        if(command==='linked_input' && args.packet.token==='test-host' && args.packet.peer===linkedPeer){
+          const {input}=args.packet;
+          if(input.kind!=='pulse')inputLog.push(input.action??input.key??input.kind);
+          return;
+        }
+        if(command==='end_linked_input')return;
+        if (command === 'get_device_sync_status' && linkedPeer) return [{device_id: linkedPeer}];
         if (command === 'call_ice_servers') return window.__getCallIceServers ? window.__getCallIceServers() : ${JSON.stringify(iceServers)};
         if (command === 'put_account_document' && args.key.kind === 'call_history') {
           const key = JSON.stringify(args.key);
@@ -121,10 +147,62 @@ export async function prepareCallMedia(
           check(useCalls.getState());
         }),
         connectionWaiters: () => connectionWaiters,
-        phase: () => useCalls.getState().phase,
+        inputLog:()=>inputLog,
+        pauseInput:()=>prepared.pausePreparedInput(),
+        linked: async (peer, host, control=false) => {
+          linkedPeer = peer;
+          prepared = await import('/src/store/preparedView.ts');
+          views = await import('/src/store/linkedView.ts');
+          const owner = useAuth.getState().user.id;
+          if (host) {
+            // Docker Chromium supplies a moving fake camera in place of the OS picker.
+            navigator.mediaDevices.getDisplayMedia = async () => {
+              const stream = await navigator.mediaDevices.getUserMedia({video:true});
+              const [track] = stream.getVideoTracks();
+              tracks.push(track);
+              const settings = track.getSettings();
+              const clone = track.clone.bind(track);
+              track.getSettings = () => ({...settings,displaySurface:'monitor'});
+              track.clone=()=>Object.assign(clone(),{getSettings:track.getSettings});
+              return stream;
+            };
+            return prepared.prepareView(owner, peer,true);
+          }
+          const {captureInput}=await import('/src/features/chat/linkedInputEvents.ts');
+          let release;
+          const video = document.createElement('video');
+          video.tabIndex=0;
+          video.autoplay = video.muted = true;
+          document.body.append(video);
+          const session = viewer = new views.LinkedView(peer, owner, false, ({phase,stream,control:active}) => {
+            if(active&&!release)release=captureInput(video,input=>session.input(input),()=>session.close());
+            if(!active&&release){release();release=null;}
+            video.dataset.active=String(!!active);
+            viewPhase = phase;
+            if (phase === 'viewing') everConnected = true;
+            if (phase === 'connecting' && stream) {
+              video.onloadeddata = () => session.firstFrame(stream);
+              video.srcObject = stream;
+            }
+            if (phase === 'ended' || phase === 'failed') {
+              video.srcObject = null;
+              video.remove();
+            }
+          },undefined,control);
+          const started=session.start();
+          if(control&&started)await session.verify();
+          return started;
+        },
+        disconnectViewer: () => viewer.close(),
+        revoke: () => prepared.revokePreparedView(),
+        phase: () => viewPhase ?? prepared?.usePreparedView.getState().status?.phase ?? useCalls.getState().phase,
+        iceFailed: () => iceFailed,
         everConnected: () => everConnected,
         history: () => [...callRows.values()].map(row => row.summary),
-        signal: (from, payload) => useCalls.getState().onSignal({ from, payload }, from),
+        signal: (from, payload) => {
+          prepared?.prepareIncomingView({from,payload});
+          if (!views?.dispatchLinkedView({from,payload})) useCalls.getState().onSignal({from,payload},from);
+        },
         start: (target, video = true, devices = [target]) => useCalls.getState().startCall({ name: target, accountId: target, deviceIds: devices }, video),
         accept: () => useCalls.getState().accept(),
         hangup: () => useCalls.getState().hangup(),

@@ -33,6 +33,10 @@ vi.mock("./settings/GeneralSettings", () => {
         createElement("h3", { id: "setting-early-access", tabIndex: -1 }),
         createElement("li", { id: "setting-early-access-forum", tabIndex: -1 }),
         createElement("li", { id: "setting-early-access-drive", tabIndex: -1 }),
+        createElement("li", {
+          id: "setting-early-access-remoteControl",
+          tabIndex: -1,
+        }),
       ),
   };
 });
@@ -351,6 +355,11 @@ it("navigates settings search by keyboard and pointer without applying a value",
       ],
       ["earlyAccess.forumAlias", "nearby.title", "setting-early-access-forum"],
       ["nearby.title", "nearby.title", "setting-early-access-forum"],
+      [
+        "linkedView.control",
+        "linkedView.access",
+        "setting-early-access-remoteControl",
+      ],
       ["earlyAccess.preview", "meshDrive.title", "setting-early-access-drive"],
       [
         "earlyAccess.driveAlias",

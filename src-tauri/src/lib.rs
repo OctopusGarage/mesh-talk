@@ -46,6 +46,8 @@ mod integrations;
 mod lan_review;
 mod lan_review_http;
 mod linked_account;
+#[cfg(target_os = "macos")]
+mod linked_input;
 #[cfg(any(target_os = "linux", test))]
 mod linux_media_permissions;
 pub mod logger;
@@ -635,6 +637,16 @@ pub fn run_tauri_configured(
                 crate::chat_commands::pending_sticker_sources,
                 #[cfg(target_os = "macos")]
                 mac_media::pick_mac_media,
+                #[cfg(target_os = "macos")]
+                linked_input::watch_linked_display,
+                #[cfg(target_os = "macos")]
+                linked_input::unwatch_linked_display,
+                #[cfg(target_os = "macos")]
+                linked_input::authorize_linked_input,
+                #[cfg(target_os = "macos")]
+                linked_input::linked_input,
+                #[cfg(target_os = "macos")]
+                linked_input::end_linked_input,
                 #[cfg(target_os = "macos")]
                 mac_media::cancel_mac_media,
                 crate::chat_commands::write_camera_video,

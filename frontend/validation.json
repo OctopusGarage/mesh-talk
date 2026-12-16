@@ -2,6 +2,48 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "frontend-linked-view",
+      "escalation": [
+        "Run MESH_TEST_LINKED_VIEW=1 MESH_TALK_TURN_MEDIA=1 npx playwright test e2e/call-media-turn.spec.ts --workers=1 in frontend with Docker and MESH_TALK_TURN_SDK_HOST set to the core libtest executable. Check relay-only video, keyboard and pointer delivery to the simulated sink, downgrade, blocked transit and host revocation. Set MESH_TEST_TURN_LOOPBACK=1 with local coturn for an additional direct media case without ICE servers and forced TURN on the same machine. Verify the picker separately on native desktops."
+      ],
+      "paths": [
+        "frontend/src/features/chat/ChatApp.tsx",
+        "frontend/src/features/chat/settings/PreparedViewSettings.tsx",
+        "frontend/src/features/chat/settings/NotificationSettings.tsx",
+        "frontend/src/features/chat/settings/NotificationSettings.test.ts",
+        "frontend/src/lib/api/calls.ts",
+        "frontend/src/features/chat/linkedInputEvents.ts",
+        "frontend/src/features/chat/linkedInputEvents.test.ts",
+        "frontend/src/store/linkedControl.ts",
+        "frontend/src/store/linkedControl.test.ts",
+        "frontend/src/store/preparedView.ts",
+        "frontend/src/features/chat/LinkedViewDialog.tsx",
+        "frontend/src/features/chat/PersonalDevices.tsx",
+        "frontend/src/store/linkedView.ts",
+        "frontend/src/store/linkedView.test.ts",
+        "frontend/src/store/chatRuntimeEffects.ts"
+      ],
+      "frontend": [
+        "src/store/linkedControl.test.ts",
+        "src/features/chat/linkedInputEvents.test.ts",
+        "src/store/linkedView.test.ts",
+        "src/features/chat/settings/NotificationSettings.test.ts",
+        "src/features/chat/ChatAppIdle.test.ts",
+        "src/features/chat/PersonalDevices.test.ts",
+        "src/store/calls.test.ts"
+      ],
+      "capability": {
+        "summary": "View a linked screen and separately authorize experimental Mac control.",
+        "guide": "docs/remote-control-requirements.md#attended-viewing-prototype",
+        "invariants": [
+          {
+            "name": "Only the selected linked peer may negotiate. Local approval may cover a bounded window for one device. Revocation stops pending and active capture without automatic renewal.",
+            "reference": "docs/remote-control-requirements.md#attended-viewing-prototype"
+          }
+        ]
+      }
+    },
+    {
       "id": "frontend-device-settings",
       "paths": [
         "frontend/src/features/chat/DeviceName.tsx",

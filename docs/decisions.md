@@ -22,12 +22,25 @@ device and request a durable receipt for each record within the existing
 publisher deadline. Fall back to reconciliation for incompatible peers.
 Keep linked-device reconciliation bidirectional and preserve relay retries.
 
+## Allow a linked PC to reconnect while its owner is away
+
+Phase 1 needs host pre-authorization for one selected linked PC. Keep manual
+approval available. The WebView prototype holds one locally selected screen
+or window for a limited time. Granting view access never grants input.
+A durable host policy needs separate native permission checks before it can
+survive restart. See the [access decision](remote-control-requirements.md#unattended-access-decision).
+
 ## Start remote control with linked PCs
 
 Prove viewing and input between two same-account desktop clients before
 adding a mobile PWA controller. Evaluate a public-office relay and optional
 embedded Tailscale against the same cross-network scenarios. Keep the route
-choice open and host authorization independent of messaging grants. See the
+choice open and host authorization independent of messaging grants.
+The experimental viewer can reuse one host-selected capture for one certified
+PC for up to eight hours. A live post-office introduction can carry sealed
+signaling. Neither the viewing grant nor the route permits input.
+Require separate local authentication on both Macs for experimental
+control. Keep native authority on the host and input on the live channel. See the
 [remote control requirements](remote-control-requirements.md).
 
 ## Share channel transport backoff across recovery triggers
@@ -39,6 +52,9 @@ independent of foreground sends and delivery receipts.
 A recovery peer can replace a closed reused stream only before its first
 probe reply, consuming an existing turn and deadline. Keep this allowance
 with the session owner and later retries with the scheduler.
+A local dial deferral pauses only the affected background member for one
+recovery interval. Keep the route's existing failure count and bypass the
+pause on network or endpoint change.
 
 ## Keep phone pairing scannable at minimum desktop size
 

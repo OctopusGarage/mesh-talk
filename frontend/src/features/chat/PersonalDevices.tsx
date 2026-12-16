@@ -1,3 +1,7 @@
+import { RemoteViewStage } from "@/features/chat/FeatureStage";
+import { LinkedViewDialog } from "./LinkedViewDialog";
+import { useSettings } from "@/store/settings";
+import { isMacOverlay, lacksSystemWindowPicker } from "@/lib/platform";
 import { DeviceName } from "./DeviceName";
 import { useEffect, useState } from "react";
 import { ChevronDown, Monitor } from "lucide-react";
@@ -54,6 +58,12 @@ function AccountDevices({
   deviceId: string;
 }) {
   const { t } = useTranslation();
+  const enabled = useSettings((s) => s.callsEnabled && s.owner === owner);
+  const [selection, setSelection] = useState<{
+    peer: string;
+    host: boolean;
+    requestInput?: boolean;
+  } | null>(null);
   const peers = useChat((s) => s.peers);
   const presence = usePresenceFor(accountId);
   const history = usePresence((s) => s.deviceHistory);
@@ -112,6 +122,19 @@ function AccountDevices({
     );
   const onlineCount =
     1 + siblings.filter((s) => online.has(s.device_id)).length;
+  if (selection)
+    return (
+      <LinkedViewDialog
+        {...selection}
+        owner={owner}
+        allowed={
+          enabled &&
+          !failed &&
+          linked.some((d) => d.device_id === selection.peer)
+        }
+        dismiss={() => setSelection(null)}
+      />
+    );
   return (
     <Popover>
       <PopoverTrigger asChild>
@@ -192,6 +215,56 @@ function AccountDevices({
                 <div className="select-text break-all font-mono text-xs text-muted-foreground">
                   {device.device_id}
                 </div>
+                {enabled &&
+                  !failed &&
+                  online.has(device.device_id) &&
+                  typeof RTCPeerConnection !== "undefined" && (
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <div className="flex w-full items-center gap-2 text-xs">
+                        {t("linkedView.access")} <RemoteViewStage />
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          setSelection({ peer: device.device_id, host: false })
+                        }
+                      >
+                        {t("linkedView.view")}
+                      </Button>
+                      {isMacOverlay() && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() =>
+                            setSelection({
+                              peer: device.device_id,
+                              host: false,
+                              requestInput: true,
+                            })
+                          }
+                        >
+                          {t("linkedView.control")}
+                        </Button>
+                      )}
+                      {!lacksSystemWindowPicker() &&
+                        typeof navigator.mediaDevices?.getDisplayMedia ===
+                          "function" && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              setSelection({
+                                peer: device.device_id,
+                                host: true,
+                              })
+                            }
+                          >
+                            {t("linkedView.host")}
+                          </Button>
+                        )}
+                    </div>
+                  )}
               </li>
             );
           })}

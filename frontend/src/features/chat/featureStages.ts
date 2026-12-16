@@ -15,6 +15,13 @@ export const featureStages = {
     availability: "available",
     detail: "earlyAccess.drive",
   },
+  remoteControl: {
+    title: "linkedView.access",
+    alias: "linkedView.control",
+    stage: "experimental",
+    availability: "optIn",
+    detail: "linkedView.detail",
+  },
 } as const satisfies Record<
   string,
   {

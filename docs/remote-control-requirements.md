@@ -1,9 +1,141 @@
 # Remote control across linked computers and the mobile PWA
 
-**Status** — Future requirements. The [roadmap](roadmap.md#remote-computer-control)
+**Status** — Experimental desktop viewing and single-display Mac control. The [roadmap](roadmap.md#remote-computer-control)
 sets the sequence. Phase 1 is PC-to-PC. The mobile PWA becomes a controller
 later. No remote desktop capability or relay provider is implied by today's
 phone pairing, window sharing or post-office access.
+
+## Attended viewing prototype
+
+For a read-only session, choose **View screen**. Enable voice
+and video calls on both linked desktops and open Message Yourself → Devices
+on each. Both must see the other PC online. On the sharing PC choose
+**Prepare to share** next to the viewer. Within one minute, choose **View
+screen** next to the host on the viewing PC. Check the device ID on the
+host and select **Choose screen or window**. Use the system picker to
+approve a single display or window. No microphone, camera or input channel
+is requested. Close either dialog to stop. Leaving the conversation also
+unmounts the session. A failed attempt requires starting again on both PCs.
+
+Use the existing authenticated device signaling and configured call ICE
+servers. The `linked-view/1` prefix distinguishes this exchange from voice
+and video calls. It can travel on a direct channel or through the live, sealed
+post-office call relay. Both paths require a certified sibling with matching
+identity keys. The relay never stores requests for offline delivery.
+The viewer reports the initial selected media pair (direct or TURN) when
+available and supports fit and scrollable actual size. Only the selected
+device can answer. Recheck the linked-device
+inventory before negotiation and before sending SDP. A missing device,
+lost inventory, disabled calls, or runtime teardown retires the session.
+A picker that resolves after cancellation must release all returned tracks.
+
+One active session per desktop, a 60-second setup deadline, 15 fps capture
+ceiling and 10-minute viewing limit bound the experiment. No extra idle
+poll, durable grant or background capture is permitted. Verify first
+decoded frame, native picker behavior, host stop, lock, sleep and return
+to idle on each platform before claiming support. Physical desktop and
+cross-network acceptance below remain pending.
+
+Keep remote viewing marked **Experimental** in Early Access, Settings,
+device actions and the session dialog. Stage metadata grants no permission.
+
+## Prepare a computer before leaving
+
+In Settings → Notifications → Calls, enable calls and open **Remote viewing**.
+Choose Devices, select the exact linked PC, check its full device ID, then
+choose the screen or window to share. A system picker is required once for
+this grant. Keep the host running, unlocked and awake. The host banner shows
+the peer and local expiry time. Check that it says viewing is allowed before
+leaving. On the other PC, use Message Yourself → Devices → View screen.
+
+The host accepts fresh requests from that PC for eight hours, including
+after closing Settings, changing conversations or ending a viewing session.
+Each viewing session still lasts at most ten minutes. The window never slides
+on reconnect. Closing the viewer releases its connection. **Stop access** on
+the host revokes the entire grant. Closing an attended dialog remains a
+separate one-session operation.
+
+The grant lives only alongside its selected capture. The original video track
+is disabled between visits, but the OS may keep its capture indicator active
+and consume resources. One session at a time uses a clone. Verify live pixels
+after reconnect, including after minimizing and restoring. Limit each grant
+to 128 distinct offers. Check membership before sending the answer and on
+device-sync invalidation. Stop on failed membership refresh, system capture
+end, calls disabled, app lock, runtime replacement, page exit or expiry.
+A delayed picker or ICE result cannot restore access. No grant is synchronized
+or restored after restart. There is no new idle poll. Measure capture power,
+memory, expiry while backgrounded and return to idle on native hosts.
+
+## Experimental Mac input
+
+Use two linked Macs. Enable calls on both. On the host, grant Mesh Talk
+Accessibility and screen recording access in System Settings. Connect one
+display. Sharing a window remains view-only. The host must be signed in and
+awake. Only enable input for a PC trusted to interact with the entire desktop.
+
+- Before leaving, choose **Allow control for 8 hours** for the exact PC in
+  the remote viewing settings. Select the entire monitor and authenticate
+  locally. The grant includes viewing. A **View screen** visit remains
+  read-only even with this grant.
+- On the controller, choose **Remote control** under Message Yourself →
+  Devices. Verify the target ID, then authenticate on the controller.
+  For one-time approval, the host first selects **Prepare to share**, then
+  **Allow keyboard and mouse** when the request arrives. The host can choose
+  ordinary viewing instead. An existing read-only session cannot upgrade.
+- Wait for the keyboard and mouse indicator. Click the picture to focus
+  keyboard input. Use primary or secondary click, drag, vertical scrolling,
+  printable keys, editing and arrow keys, and standard select all, copy,
+  paste, cut, undo and save shortcuts on the host. Clipboard contents stay
+  on the host. Esc closes the viewer locally. Composition via an IME,
+  arbitrary modifier chords and reserved system keys are outside this build.
+- **Switch to view only** retires the input grant and leaves viewing active.
+  **Stop access** releases the capture and input. Control requires a new
+  explicit authorization after downgrade. A closed app never restores grants.
+  Other desktop platforms currently expose viewing only.
+
+### Input admission and verification
+
+The controller explicitly requests an ordered WebRTC data channel on its
+authenticated video connection. The channel label includes the visit ID.
+A host without input approval closes that channel. Neither mailbox delivery
+nor the call signal carries input. The host keeps its random native token
+out of the channel. The native authorization records the desktop session,
+app lock revision, controller keys, selected display geometry and expiry.
+Only one visit can consume it at a time. The controller becomes interactive
+after a decoded frame and a challenge from the admitted host.
+
+A challenge every second bounds accepted input age to under two seconds.
+The host checks order, limits incoming JSON to 512 characters, serializes
+at most 16 pending events and rejects local IPC delayed over 800 ms.
+The sender stops above 8 KiB of buffered data. Native visits expire after
+four seconds of silence or ten minutes, whichever comes first. Teardown
+releases an owned drag. Reject a changed monitor, unavailable console,
+secure input, stale visit or wrong owner. Measure native capture and
+per-event costs separately. No input timer runs before a visit. While the Mac picker grant exists,
+observe sleep, screen sleep, session deactivation, screen lock and display
+configuration changes. Retire native authority before notifying the WebView.
+An old observer callback cannot affect the next capture. A muted or ended
+source also revokes the grant.
+
+The opt-in TURN test in the frontend validation contract uses two headless
+browsers and substitutes capture and the native input sink. With the Rust
+host it exercises real office signaling, credentials, video, input and
+downgrade. Same-machine runs check direct media without ICE servers, forced
+TURN and blocked TURN. Confirm the selected candidate pair on the initial
+view and again after reconnecting for control. These runs cannot prove NAT
+traversal.
+The Mac event fixture intercepts posting at compile time and inspects real
+CoreGraphics events. Run it from the repository root on a Mac.
+
+```sh
+mkdir -p tmp
+clang -fobjc-arc -Wall -Werror -framework AppKit -framework ApplicationServices -framework Carbon src-tauri/macos/LinkedInputTests.m -o tmp/linked-input-test
+tmp/linked-input-test
+```
+
+Neither fixture establishes installed-app permission behavior, native
+application response, OS lock and sleep transitions or WAN performance.
+Use isolated test machines for the following physical acceptance checks.
 
 ## User outcome and scope
 
@@ -18,11 +150,9 @@ forwarding. I can tell who is connected and stop the session at either end.
 | Phase 1, cross-network | Native desktop               | Same host behind a different NAT              | Repeat the interaction without an inbound port mapping, including a case where direct connectivity fails. |
 | Later, mobile          | Paired PWA in the foreground | An explicitly authorized desktop              | Touch, text entry, interruption and revocation work on real phones.                                       |
 
-Start with attended sessions as the proposed default. This lets someone at
-the host approve access and stop it immediately. It does **not** cover an
-empty home office. Before committing to unattended use, resolve the separate
-[access decision](#unattended-access-decision). A LAN demonstration alone
-does not complete Phase 1.
+Support both local confirmation and pre-authorization in Phase 1.
+The [access decision](#unattended-access-decision) covers an empty home
+office. A LAN demonstration alone does not complete Phase 1.
 
 Exclude access to other accounts, controlling a phone, system login screens,
 privilege prompts, background services before sign-in, waking a sleeping PC,
@@ -37,7 +167,7 @@ remote shell access and automatic file or clipboard sharing from Phase 1.
 2. **Request access.** Select View screen or Request control. Show the exact
    target and whether an external relay may be used. A request has a short
    expiry. The controller can cancel while waiting.
-3. **Approve locally.** On the unlocked host, show the requesting device,
+3. **Check the host grant.** If a valid pre-authorization covers the exact request, proceed. Otherwise, on the unlocked host, show the requesting device,
    fingerprint, requested rights and display selector. Offer Deny, View only
    and Allow control when permitted. A request for viewing cannot silently
    gain input rights. Check native permissions before starting capture.
@@ -51,7 +181,7 @@ remote shell access and automatic file or clipboard sharing from Phase 1.
    without replacing the active session.
 6. **Finish.** Both sides show who ended the session or why it failed.
    Release held keys and buttons, stop capture, close streams, clear pending
-   input and release relay allocations. Reconnecting requires a new grant.
+   input and release relay allocations. Reconnecting requires a new session and a fresh check of the host grant.
 
 For multiple displays, start with one host-selected display. Preserve pointer
 alignment across scaling, letterboxing, mixed DPI and resolution changes.
@@ -91,14 +221,35 @@ purposes. None authorizes screen capture or input.
 
 ### Unattended access decision
 
-For a user away from home, decide whether Phase 1 must also support a
-pre-authorized, already signed-in computer. Require a separate opt-in on
-that host, local identity verification, an exact controller allowlist,
-expiring scope, visible activity and an independently usable revocation
-path for a lost controller. Define the behavior during a network partition
-and prove revocation on reconnect. Never infer unattended permission from
-same-account login. Keep this mode disabled until those decisions and
-failure tests are complete.
+The owner must be able to authorize a specific PC before leaving home.
+Default to off. Keep one-time approval and an explicit pre-authorized mode.
+The current picker-backed grant covers viewing and, with separate local
+approval on a Mac, input. Apply the following requirements before releasing
+persistent access or graduating interactive access from experimental status.
+
+1. The local desktop host owns the policy. Store it outside synced preferences
+   under the local user, account and exact host public key. Each entry binds
+   one controller key, permitted display, view or input scope, expiration and
+   revision. Require local identity verification for any expansion. Permit
+   immediate local revocation without the missing controller.
+2. At startup restore policy only after sign-in. Recheck native permissions,
+   lock state and the selected display. Mark access unavailable if any check
+   fails. Never substitute the primary display. Grant persistence alone
+   cannot restore a WebView capture after restart.
+3. On each request authenticate the live controller, bind a fresh session
+   to both devices and the policy revision, and negotiate only approved
+   capabilities. Require local verification on the controller before control.
+   Recheck at capture and input commit. Keep admission independent of the
+   chat window and relay operator.
+4. On revocation advance the revision, reject new work, retire pending
+   approvals and close active streams. Release pressed keys and buttons.
+   Network loss ends a session even if the policy remains valid. Reconnect
+   through fresh admission after the route returns. Never replay input.
+5. Verify from two networks with nobody at the host. Test a second visit,
+   a denied third device, a restored device with a new key, expiry during
+   negotiation, disabling while active, app lock, permission removal,
+   restart and a stale reconnect after revocation. Verify local Stop works
+   during network loss and the host remains usable without a relay.
 
 ## Connectivity across private networks
 

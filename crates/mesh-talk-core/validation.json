@@ -315,6 +315,10 @@
         "guide": "docs/post-office-federation.md#one-to-one-call-deployment",
         "invariants": [
           {
+            "name": "Direct and relayed linked-view signaling requires a live certified sibling with matching signing and encryption keys. Duplicate sealed deliveries surface once.",
+            "reference": "docs/remote-control-requirements.md#attended-viewing-prototype"
+          },
+          {
             "name": "Each cascading audio track shares one route-selected upstream binding across downstream listeners and releases it with the track lease. Multi-homed member relays sign route-specific addresses for the same track port.",
             "reference": "docs/post-office-federation.md#distribute-conference-audio-at-a-site"
           },

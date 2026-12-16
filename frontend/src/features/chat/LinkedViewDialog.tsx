@@ -1,0 +1,201 @@
+import { isMacOverlay } from "@/lib/platform";
+import { captureInput } from "./linkedInputEvents";
+import { RemoteViewStage } from "@/features/chat/FeatureStage";
+import { useLayoutEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogDescription,
+} from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { LinkedView, type ViewState } from "@/store/linkedView";
+
+export function LinkedViewDialog({
+  owner,
+  peer,
+  host,
+  requestInput = false,
+  allowed,
+  dismiss,
+}: {
+  owner: string;
+  peer: string;
+  host: boolean;
+  requestInput?: boolean;
+  allowed: boolean;
+  dismiss: () => void;
+}) {
+  const { t } = useTranslation();
+  const session = useRef<LinkedView | null>(null);
+  const revoked = useRef(false);
+  const video = useRef<HTMLVideoElement>(null);
+  const [actualSize, setActualSize] = useState(false);
+  const [{ phase, stream, route, control, requested }, setState] =
+    useState<ViewState>({
+      phase: host ? "waiting" : "connecting",
+    });
+  useLayoutEffect(() => {
+    if (!allowed || revoked.current) {
+      revoked.current = true;
+      setState({ phase: "ended" });
+      return;
+    }
+    const view = new LinkedView(
+      peer,
+      owner,
+      host,
+      setState,
+      undefined,
+      requestInput,
+    );
+    session.current = view;
+    if (!view.start()) setState({ phase: "failed" });
+    return () => {
+      session.current = null;
+      view.close();
+    };
+  }, [owner, peer, host, allowed, requestInput]);
+  useLayoutEffect(() => {
+    const el = video.current;
+    if (!el || !stream) return;
+    el.srcObject = stream;
+    return () => {
+      el.srcObject = null;
+    };
+  }, [stream]);
+  useLayoutEffect(() => {
+    const el = video.current;
+    const view = session.current;
+    if (!control || !el || !view || host) return;
+    return captureInput(
+      el,
+      (input) => view.input(input),
+      () => view.close(),
+    );
+  }, [control, host, stream]);
+  const stop = () => {
+    session.current?.close();
+    dismiss();
+  };
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) stop();
+      }}
+    >
+      <DialogContent className={stream ? "max-w-[90vw]" : undefined}>
+        <DialogTitle className="flex flex-wrap items-center gap-2">
+          {t(
+            requestInput
+              ? "linkedView.control"
+              : host
+                ? "linkedView.host"
+                : "linkedView.view",
+          )}
+          <RemoteViewStage />
+        </DialogTitle>
+        <DialogDescription className="break-all font-mono">
+          {peer}
+        </DialogDescription>
+        <p role="status">
+          {t(
+            control
+              ? "linkedView.controlActive"
+              : requested && isMacOverlay()
+                ? "linkedView.request"
+                : phase === "viewing" && requestInput
+                  ? "linkedView.readOnly"
+                  : phase === "waiting" && isMacOverlay()
+                    ? "linkedView.waitingControl"
+                    : phase === "connecting"
+                      ? "call.connecting"
+                      : `linkedView.${phase}`,
+          )}
+          {route && (
+            <> · {route === "turn" ? "TURN" : t("direct.directShort")}</>
+          )}
+        </p>
+        {((requested && isMacOverlay()) ||
+          phase === "verify" ||
+          (requestInput && phase === "failed")) && (
+          <p>{t("linkedView.inputDetail")}</p>
+        )}
+        {stream && (
+          <div
+            className="min-w-0 max-h-[66vh] overflow-auto overscroll-none bg-black"
+            role="region"
+            aria-label={t("linkedView.view")}
+            tabIndex={actualSize ? 0 : undefined}
+          >
+            <video
+              className={
+                actualSize
+                  ? "h-auto w-auto max-w-none"
+                  : "max-h-[66vh] w-full object-contain"
+              }
+              autoPlay
+              muted
+              playsInline
+              ref={video}
+              tabIndex={control ? 0 : undefined}
+              aria-label={
+                control ? t("linkedView.controlActive") : t("linkedView.view")
+              }
+              onLoadedData={() => session.current?.firstFrame(stream)}
+              onError={() => session.current?.close("failed")}
+            />
+          </div>
+        )}
+        <div className="flex flex-wrap justify-end gap-2">
+          {stream && (
+            <Button
+              variant="outline"
+              onClick={() => setActualSize(!actualSize)}
+            >
+              {t(actualSize ? "call.fitView" : "call.actualSize")}
+            </Button>
+          )}
+          <Button variant="outline" onClick={stop}>
+            {t(
+              phase === "sharing"
+                ? "call.stopWindowShare"
+                : phase === "approve"
+                  ? "call.decline"
+                  : "common.close",
+            )}
+          </Button>
+          {phase === "verify" && (
+            <Button onClick={() => void session.current?.verify()}>
+              {t("linkedView.control")}
+            </Button>
+          )}
+          {control && host && (
+            <Button
+              variant="outline"
+              onClick={() => session.current?.pauseInput()}
+            >
+              {t("linkedView.pauseInput")}
+            </Button>
+          )}
+          {requested && isMacOverlay() && (
+            <Button onClick={() => void session.current?.approve(true)}>
+              {t("linkedView.allowInput")}
+            </Button>
+          )}
+          {phase === "approve" && (
+            <Button onClick={() => void session.current?.approve()}>
+              {t(
+                requested && isMacOverlay()
+                  ? "linkedView.onlyView"
+                  : "linkedView.choose",
+              )}
+            </Button>
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}

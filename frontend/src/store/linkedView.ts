@@ -1,0 +1,426 @@
+import { isMacOverlay } from "@/lib/platform";
+import type { CallSignalEvent } from "@/lib/types";
+import { LinkedControl, controlLabel, monitorSize } from "./linkedControl";
+import { calls, linkedInput, type LinkedAction } from "@/lib/api/calls";
+import { chat } from "@/lib/api/chat";
+import { gatherComplete, hasSiteRelay } from "./calls";
+
+// A distinct frame prefix keeps legacy call parsers and office mailboxes out
+// of this live, ephemeral exchange. The authenticated sender comes from IPC.
+export const LINKED_PREFIX = "linked-view/1 ";
+const SETUP_MS = 60_000;
+const LIMIT_MS = 10 * 60_000;
+type Phase =
+  | "verify"
+  | "waiting"
+  | "approve"
+  | "connecting"
+  | "sharing"
+  | "viewing"
+  | "ended"
+  | "failed";
+export type ViewState = {
+  phase: Phase;
+  control?: boolean;
+  requested?: boolean;
+  stream?: MediaStream;
+  route?: "direct" | "turn";
+};
+const slot: { active?: LinkedView } = {};
+
+export function dispatchLinkedView({ from, payload }: CallSignalEvent) {
+  if (!payload.startsWith(LINKED_PREFIX)) return false;
+  if (slot.active?.peer === from && payload.length <= 65536)
+    slot.active.receive(payload.slice(LINKED_PREFIX.length));
+  return true;
+}
+
+export function stopLinkedView() {
+  slot.active?.close("ended", false);
+}
+
+const registrations = new WeakMap<MediaStreamTrack, () => void>();
+export function releaseDisplay(track: MediaStreamTrack) {
+  track.stop();
+  registrations.get(track)?.();
+  registrations.delete(track);
+}
+export async function chooseDisplay(
+  owner: string,
+  stop: () => void,
+  signal: AbortSignal,
+) {
+  const capture = await navigator.mediaDevices.getDisplayMedia({
+    audio: false,
+    video: { frameRate: { max: 15 } },
+  });
+  const [track] = capture.getVideoTracks();
+  if (
+    signal.aborted ||
+    capture.getTracks().length !== 1 ||
+    track?.readyState !== "live" ||
+    !["monitor", "window"].includes(track.getSettings().displaySurface ?? "")
+  ) {
+    capture.getTracks().forEach((t) => t.stop());
+    throw new Error("Unsupported capture");
+  }
+  track.onended = track.onmute = stop;
+  if (isMacOverlay()) {
+    let retired = false;
+    const cancel = () => track.stop();
+    signal.addEventListener("abort", cancel, { once: true });
+    try {
+      const release = await linkedInput.watch(owner, () => {
+        retired = true;
+        stop();
+      });
+      if (
+        signal.aborted ||
+        retired ||
+        track.readyState !== "live" ||
+        track.muted
+      ) {
+        release();
+        throw new Error("Capture retired");
+      }
+      registrations.set(track, release);
+    } catch (error) {
+      if (!signal.aborted) track.stop();
+      throw error;
+    } finally {
+      signal.removeEventListener("abort", cancel);
+    }
+  }
+  return track;
+}
+
+export function linkedViewBusy() {
+  return !!slot.active;
+}
+
+export class LinkedView {
+  private readonly abort = new AbortController();
+  private pc?: RTCPeerConnection;
+  private capture?: MediaStreamTrack;
+  private timer?: ReturnType<typeof setTimeout>;
+  private deadline = 0;
+  private id = "";
+  private offer = "";
+  private awaitingAnswer = false;
+  private control?: LinkedControl;
+  private enabled = false;
+  private requested = false;
+  private localToken?: string;
+  private stream?: MediaStream;
+  private route?: ViewState["route"];
+  private phase: Phase = "waiting";
+
+  constructor(
+    readonly peer: string,
+    private owner: string,
+    private host: boolean,
+    private update: (state: ViewState) => void,
+    private readonly authorized: () => boolean = () => true,
+    private readonly requestInput = false,
+  ) {}
+
+  start() {
+    if (slot.active || this.abort.signal.aborted) return false;
+    slot.active = this;
+    this.limit(SETUP_MS);
+    if (!this.host) {
+      if (this.requestInput) {
+        this.publish("verify");
+        return true;
+      }
+      this.id = crypto.randomUUID();
+      this.publish("connecting");
+      void this.negotiate().catch(() => this.close("failed"));
+    }
+    return true;
+  }
+
+  async verify() {
+    if (!this.current() || this.phase !== "verify") return;
+    this.publish("connecting");
+    try {
+      await linkedInput.authorize(this.owner, this.peer, false);
+      if (!this.current()) return;
+      this.id = crypto.randomUUID();
+      await this.negotiate();
+    } catch {
+      this.close("failed");
+    }
+  }
+  input(action: LinkedAction) {
+    if (this.enabled && this.phase === "viewing" && this.current())
+      this.control?.send(action);
+  }
+  private bind(
+    channel: RTCDataChannel,
+    track?: MediaStreamTrack,
+    token?: string,
+  ) {
+    if (
+      !this.current() ||
+      this.control ||
+      channel.label !== controlLabel(this.id) ||
+      !channel.ordered ||
+      (this.host && (!track || !token || !this.requested))
+    ) {
+      channel.close();
+      return;
+    }
+    this.control = new LinkedControl(
+      channel,
+      this.id,
+      track && token
+        ? { track, token, owner: this.owner, peer: this.peer }
+        : undefined,
+      () => this.current(),
+      () => {
+        if (!this.current()) return;
+        this.enabled = true;
+        this.publish(this.phase, this.stream);
+      },
+      () => {
+        if (!this.current()) return;
+        if (this.host) this.close("failed");
+        else this.pauseInput();
+      },
+    );
+  }
+  pauseInput() {
+    this.control?.close();
+    this.enabled = false;
+    if (this.localToken) void linkedInput.end(this.localToken);
+    this.localToken = undefined;
+    this.publish(this.phase, this.stream);
+  }
+  private publish(phase: Phase, stream?: MediaStream) {
+    this.phase = phase;
+    this.stream = stream;
+    this.update({
+      phase,
+      stream,
+      ...(this.route && stream ? { route: this.route } : {}),
+      ...(this.enabled && (phase === "viewing" || phase === "sharing")
+        ? { control: true }
+        : {}),
+      ...(phase === "approve" && this.requested ? { requested: true } : {}),
+    });
+  }
+
+  private limit(ms: number) {
+    clearTimeout(this.timer);
+    this.deadline = Date.now() + ms;
+    this.timer = setTimeout(
+      () => this.close(ms === SETUP_MS ? "failed" : "ended"),
+      ms,
+    );
+  }
+
+  private current() {
+    if (slot.active !== this) return false;
+    if (Date.now() < this.deadline && this.authorized()) return true;
+    this.close("ended");
+    return false;
+  }
+
+  private send(type: string, sdp?: string) {
+    return calls.signal(
+      this.peer,
+      LINKED_PREFIX + JSON.stringify({ id: this.id, type, sdp }),
+    );
+  }
+
+  receive(raw: string) {
+    if (!this.current()) return;
+    let msg;
+    try {
+      msg = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    if (typeof msg?.id !== "string" || !/^[a-f0-9-]{36}$/.test(msg.id)) return;
+    if (msg.id === this.id && msg.type === "stop")
+      return this.close("ended", false);
+    if (typeof msg.sdp !== "string" || !msg.sdp) return;
+    if (this.host && this.phase === "waiting" && msg.type === "offer") {
+      this.id = msg.id;
+      this.offer = msg.sdp;
+      this.requested = /^m=application [1-9]/m.test(this.offer);
+      this.publish("approve");
+    } else if (
+      !this.host &&
+      this.awaitingAnswer &&
+      msg.id === this.id &&
+      msg.type === "answer"
+    ) {
+      this.awaitingAnswer = false;
+      void this.pc
+        ?.setRemoteDescription({ type: "answer", sdp: msg.sdp })
+        .catch(() => this.close("failed"));
+    }
+  }
+
+  // Call synchronously from the host's approval gesture for the system picker.
+  async approve(control = false) {
+    if (!this.current() || this.phase !== "approve") return;
+    this.publish("connecting");
+    try {
+      const track = await chooseDisplay(
+        this.owner,
+        () => this.close("ended"),
+        this.abort.signal,
+      );
+      if (!this.current()) {
+        releaseDisplay(track);
+        return;
+      }
+      this.capture = track;
+      track.onended = () => this.close("ended");
+      if (control && this.requested) {
+        monitorSize(track);
+        const token = await linkedInput.authorize(this.owner, this.peer, true);
+        if (!this.current()) {
+          void linkedInput.end(token);
+          return;
+        }
+        this.localToken = token;
+      }
+      await this.negotiate(track, this.localToken);
+    } catch {
+      this.close("failed");
+    }
+  }
+
+  // The host retains the disabled original. Each connection owns only its clone.
+  async acceptPrepared(source: MediaStreamTrack, token?: string) {
+    if (!this.current() || this.phase !== "approve") return;
+    this.publish("connecting");
+    try {
+      const track = (this.capture = source.clone());
+      track.enabled = false;
+      track.onended = () => this.close("ended");
+      await this.negotiate(track, token);
+    } catch {
+      this.close("failed");
+    }
+  }
+
+  private async checkLinked() {
+    const devices = await chat.getDeviceSyncStatus(this.owner);
+    if (!this.current() || !devices.some((d) => d.device_id === this.peer))
+      throw new Error("Device unavailable");
+  }
+
+  private async negotiate(track?: MediaStreamTrack, token?: string) {
+    await this.checkLinked();
+    if (!this.current()) return;
+    const iceServers = await calls.iceServers(this.owner);
+    if (!this.current()) return;
+    const pc = (this.pc = new RTCPeerConnection({ iceServers }));
+    pc.onconnectionstatechange = () => {
+      if (!this.current()) return;
+      if (["disconnected", "closed", "failed"].includes(pc.connectionState))
+        this.close("ended");
+      else if (
+        this.host &&
+        this.phase === "connecting" &&
+        pc.connectionState === "connected"
+      ) {
+        this.limit(LIMIT_MS);
+        this.publish("sharing");
+      }
+    };
+    if (track) {
+      pc.ondatachannel = ({ channel }) => {
+        if (!token || !this.requested) {
+          channel.close();
+          return;
+        }
+        this.bind(channel, track, token);
+      };
+      await pc.setRemoteDescription({ type: "offer", sdp: this.offer });
+      if (!this.current()) return;
+      const [video] = pc.getTransceivers();
+      if (
+        pc.getTransceivers().length !== 1 ||
+        video.receiver.track.kind !== "video"
+      )
+        throw new Error("Invalid offer");
+      video.direction = "sendonly";
+      await video.sender.replaceTrack(track);
+      if (!this.current()) return;
+      await pc.setLocalDescription(await pc.createAnswer());
+    } else {
+      pc.ontrack = ({ track }) => {
+        if (!this.current() || track.kind !== "video") return;
+        track.onended = () => this.close("ended");
+        this.publish("connecting", new MediaStream([track]));
+      };
+      pc.addTransceiver("video", { direction: "recvonly" });
+      if (this.requestInput)
+        this.bind(
+          pc.createDataChannel(controlLabel(this.id), { ordered: true }),
+        );
+      await pc.setLocalDescription(await pc.createOffer());
+    }
+    if (!this.current()) return;
+    const sdp = await gatherComplete(
+      pc,
+      this.abort.signal,
+      hasSiteRelay(iceServers),
+    );
+    await this.checkLinked();
+    if (!this.current()) return;
+    if (track) {
+      if (track.readyState !== "live") throw new Error("Capture ended");
+      track.enabled = true;
+    }
+    this.awaitingAnswer = !track;
+    await this.send(track ? "answer" : "offer", sdp);
+  }
+
+  firstFrame(stream: MediaStream) {
+    if (this.current() && !this.host && this.phase === "connecting") {
+      this.limit(LIMIT_MS);
+      this.publish("viewing", stream);
+      void this.initialRoute(stream);
+    }
+  }
+
+  private async initialRoute(stream: MediaStream) {
+    try {
+      const stats = await this.pc?.getStats();
+      if (!stats || !this.current() || this.phase !== "viewing") return;
+      for (const row of stats.values()) {
+        if (row.type !== "transport" || !row.selectedCandidatePairId) continue;
+        const pair = stats.get(row.selectedCandidatePairId);
+        const local = stats.get(pair?.localCandidateId)?.candidateType;
+        const remote = stats.get(pair?.remoteCandidateId)?.candidateType;
+        if (!local || !remote) continue;
+        this.route =
+          local === "relay" || remote === "relay" ? "turn" : "direct";
+        this.publish("viewing", stream);
+        return;
+      }
+    } catch {
+      // Older WebViews may omit selected-pair statistics.
+    }
+  }
+
+  close(phase: "ended" | "failed" = "ended", notify = true) {
+    if (slot.active !== this) return;
+    slot.active = undefined;
+    clearTimeout(this.timer);
+    this.abort.abort();
+    this.control?.close();
+    if (this.localToken) void linkedInput.end(this.localToken);
+    if (this.capture) releaseDisplay(this.capture);
+    this.pc?.close();
+    this.publish(phase);
+    if (notify && this.id) void this.send("stop").catch(() => {});
+  }
+}

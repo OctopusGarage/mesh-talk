@@ -359,3 +359,84 @@ it("discards a tone import that finishes after the account changes", async () =>
   await act(async () => decoded.resolve("data:audio/mpeg;base64,AQID"));
   expect(mocks.update).not.toHaveBeenCalled();
 });
+
+it("keeps a selected screen available after leaving settings and explicitly revokes it", async () => {
+  const { PreparedViewBanner, PreparedViewSettings } =
+    await import("./PreparedViewSettings");
+  const { useChat } = await import("@/store/chat");
+  const { useSettings } = await import("@/store/settings");
+  const { chat } = await import("@/lib/api/chat");
+  const prev = useSettings.getState(),
+    before = useChat.getState();
+  const devices = vi.spyOn(chat, "getDeviceSyncStatus").mockResolvedValue([
+    {
+      device_id: "other",
+      phase: "disabled",
+      pending_attachments: 0,
+      error: null,
+    },
+  ]);
+  const names = vi
+    .spyOn(chat, "getDeviceHostnames")
+    .mockResolvedValue({ other: "Laptop" });
+  const stop = vi.fn();
+  const track = {
+    readyState: "live",
+    getSettings: () => ({ displaySurface: "window" }),
+    stop,
+  };
+  const picker = vi.fn().mockResolvedValue({
+    getTracks: () => [track],
+    getVideoTracks: () => [track],
+  });
+  const old = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
+  Object.defineProperty(navigator, "mediaDevices", {
+    configurable: true,
+    value: { getDisplayMedia: picker },
+  });
+  vi.stubGlobal("RTCPeerConnection", class {});
+  try {
+    useSettings.setState({ owner: "alice", callsEnabled: true });
+    useChat.setState({ myId: "here", myAccountId: "account", ready: true });
+    const banner = createElement(PreparedViewBanner, {
+      key: "banner",
+      owner: "alice",
+    });
+    await act(async () =>
+      root.render([
+        banner,
+        createElement(PreparedViewSettings, {
+          key: "settings",
+          owner: "alice",
+        }),
+      ]),
+    );
+    expect(host.querySelector('[data-stage="experimental"]')).not.toBeNull();
+    expect(devices).not.toHaveBeenCalled();
+    await act(async () => host.querySelector("button")!.click());
+    const select = host.querySelector("select")!;
+    expect(select.textContent).toContain("Laptop");
+    expect(host.querySelector("button")!.disabled).toBe(true);
+    await act(async () => {
+      select.value = "other";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(picker).not.toHaveBeenCalled();
+    await act(async () => host.querySelector("button")!.click());
+    await act(async () => root.render([banner]));
+    expect(host.textContent).toContain("Viewing allowed until");
+    expect(picker).toHaveBeenCalledOnce();
+    expect(stop).not.toHaveBeenCalled();
+    await act(async () => host.querySelector("button")!.click());
+    expect(stop).toHaveBeenCalledOnce();
+    expect(host.textContent).toBe("");
+  } finally {
+    await act(async () => root.render(null));
+    devices.mockRestore();
+    names.mockRestore();
+    useSettings.setState(prev);
+    useChat.setState(before);
+    if (old) Object.defineProperty(navigator, "mediaDevices", old);
+    else Reflect.deleteProperty(navigator, "mediaDevices");
+  }
+});

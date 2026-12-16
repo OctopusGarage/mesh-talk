@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 
 /** Real-time call signaling: send an opaque WebRTC payload (SDP / "bye") to a specific
  * device (peer user_id). Device-addressed + ephemeral; inbound signals arrive as the
@@ -8,4 +8,46 @@ export const calls = {
     invoke<RTCIceServer[]>("call_ice_servers", { owner }),
   signal: (target: string, payload: string) =>
     invoke<void>("send_call_signal", { target, payload }),
+};
+
+export type LinkedAction =
+  | {
+      kind: "point";
+      action: "move" | "down" | "up" | "secondary" | "wheel";
+      x: number;
+      y: number;
+      delta: number;
+    }
+  | { kind: "key"; key: string; command: boolean };
+
+export const linkedInput = {
+  watch: async (owner: string, stop: () => void) => {
+    const invalidated = new Channel<void>();
+    invalidated.onmessage = stop;
+    const generation = await invoke<number>("watch_linked_display", {
+      owner,
+      invalidated,
+    });
+    return () => {
+      void invoke("unwatch_linked_display", { generation }).catch(() => {});
+    };
+  },
+  authorize: (owner: string, peer: string, host: boolean) =>
+    invoke<string>("authorize_linked_input", { owner, peer, host }),
+  deliver: (
+    owner: string,
+    packet: {
+      token: string;
+      peer: string;
+      session: string;
+      seq: number;
+      at: number;
+      input:
+        | LinkedAction
+        | { kind: "pulse" }
+        | { kind: "begin"; width: number; height: number };
+    },
+  ) => invoke<void>("linked_input", { owner, packet }),
+  end: (token: string, session: string | null = null) =>
+    invoke<void>("end_linked_input", { token, session }).catch(() => {}),
 };

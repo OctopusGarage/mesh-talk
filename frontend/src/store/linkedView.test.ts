@@ -1,0 +1,384 @@
+import {
+  prepareView,
+  prepareIncomingView,
+  revokePreparedView,
+  usePreparedView,
+} from "./preparedView";
+import { notifySyncInvalidation } from "@/lib/syncInvalidation";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { LinkedView, dispatchLinkedView, stopLinkedView } from "./linkedView";
+import { calls, linkedInput } from "@/lib/api/calls";
+import { chat } from "@/lib/api/chat";
+
+vi.mock("./calls", () => ({
+  gatherComplete: async () => "local",
+  hasSiteRelay: () => false,
+}));
+const id = "11111111-1111-4111-8111-111111111111";
+const frame = (type = "offer", from = "viewer", session = id) =>
+  dispatchLinkedView({
+    from,
+    payload:
+      "linked-view/1 " + JSON.stringify({ id: session, type, sdp: "remote" }),
+  });
+const picker = vi.fn();
+const update = vi.fn();
+const stop = vi.fn();
+const track = {
+  readyState: "live",
+  stop,
+  getSettings: () => ({ displaySurface: "window" }),
+};
+const capture = { getTracks: () => [track], getVideoTracks: () => [track] };
+const host = () => new LinkedView("viewer", "owner", true, update);
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubGlobal("navigator", { mediaDevices: { getDisplayMedia: picker } });
+  vi.spyOn(calls, "signal").mockResolvedValue();
+  vi.spyOn(calls, "iceServers").mockResolvedValue([]);
+  vi.spyOn(chat, "getDeviceSyncStatus").mockResolvedValue([]);
+});
+afterEach(() => {
+  revokePreparedView();
+  stopLinkedView();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+});
+it("only a selected sender can request approval and the request never opens capture", () => {
+  expect(dispatchLinkedView({ from: "viewer", payload: "{}" })).toBe(false);
+  frame();
+  expect(host().start()).toBe(true);
+  expect(host().start()).toBe(false);
+  frame("offer", "other");
+  dispatchLinkedView({ from: "viewer", payload: "linked-view/1 {" });
+  expect(update).not.toHaveBeenCalled();
+  frame();
+  frame();
+  expect(update).toHaveBeenCalledTimes(1);
+  expect(update).toHaveBeenCalledWith({ phase: "approve" });
+  expect(picker).not.toHaveBeenCalled();
+  frame("stop", "viewer", id.replace("1", "2"));
+  expect(update).toHaveBeenCalledTimes(1);
+  frame("stop");
+  expect(update).toHaveBeenLastCalledWith({ phase: "ended" });
+  expect(calls.signal).not.toHaveBeenCalled();
+});
+it("expires waiting and rejects late approval", async () => {
+  const view = host();
+  view.start();
+  frame();
+  vi.advanceTimersByTime(60000);
+  await view.approve();
+  expect(picker).not.toHaveBeenCalled();
+  expect(update).toHaveBeenLastCalledWith({ phase: "failed" });
+  expect(vi.getTimerCount()).toBe(0);
+});
+it("stops a late picker result after runtime replacement without disturbing the new host", async () => {
+  const view = host();
+  view.start();
+  frame();
+  picker.mockResolvedValueOnce(capture);
+  const pending = view.approve();
+  stopLinkedView();
+  const next = host();
+  expect(next.start()).toBe(true);
+  await pending;
+  expect(stop).toHaveBeenCalledOnce();
+  expect(chat.getDeviceSyncStatus).not.toHaveBeenCalled();
+  expect(calls.signal).not.toHaveBeenCalled();
+  expect(host().start()).toBe(false);
+});
+it("rechecks the certified device before negotiating", async () => {
+  const view = host();
+  view.start();
+  frame();
+  picker.mockResolvedValueOnce(capture);
+  await view.approve();
+  expect(stop).toHaveBeenCalledOnce();
+  expect(calls.iceServers).not.toHaveBeenCalled();
+  expect(update).toHaveBeenLastCalledWith({ phase: "failed" });
+});
+it("negotiates send-only once and releases the track when the viewer stops", async () => {
+  const { video, close } = mockConnection();
+  const view = host();
+  view.start();
+  frame();
+  picker.mockResolvedValueOnce(capture);
+  await view.approve();
+  await view.approve();
+  expect(video.direction).toBe("sendonly");
+  expect(video.sender.replaceTrack).toHaveBeenCalledWith(track);
+  expect(calls.signal).toHaveBeenCalledWith(
+    "viewer",
+    expect.stringContaining('"type":"answer"'),
+  );
+  frame("stop");
+  expect(close).toHaveBeenCalledOnce();
+  expect(stop).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+function mockConnection() {
+  const video = {
+    receiver: { track: { kind: "video" } },
+    sender: { replaceTrack: vi.fn() },
+    direction: "",
+  };
+  const close = vi.fn();
+  vi.stubGlobal(
+    "RTCPeerConnection",
+    class {
+      getTransceivers = () => [video];
+      setRemoteDescription = vi.fn();
+      setLocalDescription = vi.fn();
+      createAnswer = vi.fn();
+      close = close;
+    },
+  );
+  vi.mocked(chat.getDeviceSyncStatus).mockResolvedValue([
+    {
+      device_id: "viewer",
+      phase: "disabled",
+      pending_attachments: 0,
+      error: null,
+    },
+  ]);
+  return { video, close };
+}
+
+function incoming(from: string, session = id) {
+  const event = {
+    from,
+    payload:
+      "linked-view/1 " +
+      JSON.stringify({ id: session, type: "offer", sdp: "remote" }),
+  };
+  prepareIncomingView(event);
+  dispatchLinkedView(event);
+}
+
+function prepareCapture() {
+  const cloneStop = vi.fn();
+  const source = {
+    ...track,
+    enabled: true,
+    clone: vi.fn(() => ({ ...track, enabled: false, stop: cloneStop })),
+  };
+  picker.mockResolvedValueOnce({
+    getTracks: () => [source],
+    getVideoTracks: () => [source],
+  });
+  return { source, cloneStop };
+}
+
+it("allows repeat viewing by the selected PC only, without reopening the picker", async () => {
+  const { video } = mockConnection();
+  const { source, cloneStop } = prepareCapture();
+  expect(await prepareView("owner", "viewer")).toBe(true);
+  expect(source.enabled).toBe(false);
+  incoming("outsider");
+  expect(source.clone).not.toHaveBeenCalled();
+  incoming("viewer");
+  await vi.advanceTimersByTimeAsync(1);
+  expect(video.sender.replaceTrack).toHaveBeenCalledOnce();
+  expect(source.clone.mock.results[0].value.enabled).toBe(true);
+  frame("stop");
+  expect(cloneStop).toHaveBeenCalledOnce();
+  expect(stop).not.toHaveBeenCalled();
+  incoming("viewer");
+  expect(source.clone).toHaveBeenCalledOnce();
+  incoming("viewer", id.replace("1", "2"));
+  await vi.advanceTimersByTimeAsync(1);
+  expect(video.sender.replaceTrack).toHaveBeenCalledTimes(2);
+  expect(picker).toHaveBeenCalledOnce();
+  revokePreparedView();
+  expect(cloneStop).toHaveBeenCalledTimes(2);
+  expect(stop).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+  incoming("viewer", id.replace("1", "3"));
+  expect(source.clone).toHaveBeenCalledTimes(2);
+});
+it("retires pending capture when local authorization is canceled", async () => {
+  mockConnection();
+  prepareCapture();
+  const result = prepareView("owner", "viewer");
+  revokePreparedView();
+  expect(await result).toBe(false);
+  expect(stop).toHaveBeenCalledOnce();
+  expect(usePreparedView.getState().status).toBeNull();
+});
+it("rechecks membership after a sync change and drops the reserved capture", async () => {
+  mockConnection();
+  prepareCapture();
+  await prepareView("owner", "viewer");
+  vi.mocked(chat.getDeviceSyncStatus).mockResolvedValue([]);
+  notifySyncInvalidation({
+    owner: "owner",
+    kind: "state",
+    scope: "sync_status",
+  });
+  await vi.advanceTimersByTimeAsync(1);
+  expect(usePreparedView.getState().status).toBeNull();
+  expect(stop).toHaveBeenCalledOnce();
+});
+it("does not renew the original grant when an offer arrives before expiry", async () => {
+  mockConnection();
+  const { cloneStop } = prepareCapture();
+  await prepareView("owner", "viewer");
+  vi.advanceTimersByTime(8 * 3600000 - 5);
+  incoming("viewer");
+  await vi.advanceTimersByTimeAsync(5);
+  expect(cloneStop).toHaveBeenCalledOnce();
+  expect(stop).toHaveBeenCalledOnce();
+  expect(usePreparedView.getState().status).toBeNull();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it.each(["host", "relay", "late"])(
+  "reports a selected %s route only during playback",
+  async (candidate) => {
+    mockConnection();
+    const stats = new Map<string, unknown>([
+      ["transport", { type: "transport", selectedCandidatePairId: "pair" }],
+      ["pair", { localCandidateId: "local", remoteCandidateId: "remote" }],
+      ["local", { candidateType: "host" }],
+      ["remote", { candidateType: candidate }],
+    ]);
+    vi.stubGlobal(
+      "RTCPeerConnection",
+      class {
+        addTransceiver = vi.fn();
+        createOffer = vi.fn();
+        setLocalDescription = vi.fn();
+        getStats = async () => stats;
+        close = vi.fn();
+      },
+    );
+    const view = new LinkedView("viewer", "owner", false, update);
+    expect(view.start()).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    const stream = {} as MediaStream;
+    view.firstFrame(stream);
+    if (candidate === "late") view.close();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(update).toHaveBeenLastCalledWith(
+      candidate === "late"
+        ? { phase: "ended" }
+        : {
+            phase: "viewing",
+            stream,
+            route: candidate === "relay" ? "turn" : "direct",
+          },
+    );
+  },
+);
+
+it.each(["cancel", "deny"])(
+  "never signals a controller request after %s during verification",
+  async (mode) => {
+    const authorize = vi.spyOn(linkedInput, "authorize");
+    if (mode === "deny")
+      authorize.mockRejectedValueOnce(new Error("cancelled"));
+    else authorize.mockResolvedValueOnce("approved");
+    const controller = new LinkedView(
+      "viewer",
+      "owner",
+      false,
+      update,
+      undefined,
+      true,
+    );
+    expect(controller.start()).toBe(true);
+    expect(authorize).not.toHaveBeenCalled();
+    const verified = controller.verify();
+    if (mode === "cancel") controller.close();
+    await verified;
+    expect(authorize).toHaveBeenCalledOnce();
+    expect(calls.signal).not.toHaveBeenCalled();
+    expect(calls.iceServers).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  },
+);
+
+it("rejects control over an individual window before requesting native access", async () => {
+  mockConnection();
+  prepareCapture();
+  const authorize = vi.spyOn(linkedInput, "authorize");
+  expect(await prepareView("owner", "viewer", true)).toBe(false);
+  expect(authorize).not.toHaveBeenCalled();
+  expect(stop).toHaveBeenCalledOnce();
+  expect(usePreparedView.getState().status).toBeNull();
+});
+it("retires late native permission without resurrecting the capture", async () => {
+  mockConnection();
+  const { source } = prepareCapture();
+  source.getSettings = () => ({
+    displaySurface: "monitor",
+    width: 1920,
+    height: 1080,
+  });
+  let allow!: (value: string) => void;
+  const authorize = vi.spyOn(linkedInput, "authorize").mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        allow = resolve;
+      }),
+  );
+  const end = vi.spyOn(linkedInput, "end").mockResolvedValue();
+  const grant = prepareView("owner", "viewer", true);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(authorize).toHaveBeenCalledWith("owner", "viewer", true);
+  revokePreparedView();
+  allow("late");
+  expect(await grant).toBe(false);
+  expect(end).toHaveBeenCalledWith("late");
+  expect(stop).toHaveBeenCalledOnce();
+  expect(usePreparedView.getState().status).toBeNull();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("retires the original capture and its Mac observer on a local interruption", async () => {
+  vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
+  vi.stubGlobal("navigator", {
+    userAgent: "Macintosh",
+    mediaDevices: { getDisplayMedia: picker },
+  });
+  const release = vi.fn();
+  const watch = vi.spyOn(linkedInput, "watch").mockResolvedValue(release);
+  mockConnection();
+  prepareCapture();
+  expect(await prepareView("owner", "viewer")).toBe(true);
+  watch.mock.calls[0][1]();
+  expect(usePreparedView.getState().status).toBeNull();
+  expect(release).toHaveBeenCalledOnce();
+  expect(stop).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+});
+it("stops immediately during Mac observer installation and disposes a late registration", async () => {
+  vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
+  vi.stubGlobal("navigator", {
+    userAgent: "Macintosh",
+    mediaDevices: { getDisplayMedia: picker },
+  });
+  const release = vi.fn();
+  let done!: () => void;
+  vi.spyOn(linkedInput, "watch").mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        done = () => resolve(release);
+      }),
+  );
+  mockConnection();
+  prepareCapture();
+  const prepared = prepareView("owner", "viewer");
+  await vi.advanceTimersByTimeAsync(1);
+  revokePreparedView();
+  expect(stop).toHaveBeenCalledOnce();
+  done();
+  expect(await prepared).toBe(false);
+  expect(release).toHaveBeenCalledOnce();
+  expect(stop).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+});

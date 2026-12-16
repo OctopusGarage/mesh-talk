@@ -2,9 +2,11 @@ fn main() {
     #[cfg(target_os = "macos")]
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         println!("cargo:rerun-if-changed=macos/MediaPicker.m");
+        println!("cargo:rerun-if-changed=macos/LinkedInput.m");
         let mut picker = cc::Build::new();
         picker
             .file("macos/MediaPicker.m")
+            .file("macos/LinkedInput.m")
             .flag("-fobjc-arc")
             .flag("-fblocks")
             .compile("mesh_media_picker");
@@ -26,7 +28,13 @@ fn main() {
             "missing Clang runtime: {path}"
         );
         println!("cargo:rustc-link-arg={path}");
-        for framework in ["Photos", "ImageIO", "AVFoundation"] {
+        for framework in [
+            "Photos",
+            "ImageIO",
+            "AVFoundation",
+            "ApplicationServices",
+            "Carbon",
+        ] {
             println!("cargo:rustc-link-lib=framework={framework}");
         }
         // PhotosUI is optional on older deployment targets.

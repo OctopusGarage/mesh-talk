@@ -411,10 +411,13 @@ sender, and a recipient with no local copy.
 
 ## Remote computer control
 
-**Status:** Future requirement. Start with two native PCs linked to the same
-account. Support live viewing and keyboard and pointer control on a LAN and
-across private networks. Require explicit host authorization, visible session
-state and immediate local stop. Decide unattended access separately.
+**Status:** Experimental viewing supports one-time approval and
+[pre-authorized viewing](remote-control-requirements.md#prepare-a-computer-before-leaving)
+between linked desktops. [Experimental Mac control](remote-control-requirements.md#experimental-mac-input)
+adds explicit keyboard and pointer permission for a single display.
+Physical LAN and cross-network acceptance remain open. Require explicit host authorization,
+visible session state and immediate local stop. Let the owner approve a
+specific PC before leaving home and reconnect without local confirmation.
 
 Evaluate live signaling through the public Cloudflare post office with a
 real-time relay fallback alongside optional [built-in Tailscale](#built-in-tailscale-for-cross-network-connectivity).

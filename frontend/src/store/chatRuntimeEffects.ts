@@ -1,3 +1,5 @@
+import { prepareIncomingView, revokePreparedView } from "./preparedView";
+import { dispatchLinkedView, stopLinkedView } from "./linkedView";
 import { rosterProjection } from "@/lib/rosterProjection";
 import type {
   PeerInfo,
@@ -20,6 +22,8 @@ export function resetChatFiles() {
 }
 
 export function stopChatCalls() {
+  stopLinkedView();
+  revokePreparedView();
   useCalls.getState().teardown();
   stopGroupVoice();
 }
@@ -58,6 +62,8 @@ export function applyChatCallSignal(
   self: string,
   peers: readonly PeerInfo[],
 ) {
+  prepareIncomingView(event);
+  if (dispatchLinkedView(event)) return;
   if (!handleGroupVoiceSignal(event, self))
     useCalls
       .getState()
