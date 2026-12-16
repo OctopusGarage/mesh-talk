@@ -241,7 +241,13 @@ per-event costs separately. No input timer runs before a visit. While the Mac pi
 observe sleep, screen sleep, session deactivation, screen lock and display
 configuration changes. Retire native authority before notifying the WebView.
 An old observer callback cannot affect the next capture. A muted or ended
-source also revokes the grant.
+picker track or active sending clone revokes the entire grant. Check both
+tracks at use, including the existing control heartbeat and the final check
+before queued input enters native IPC. Media events can arrive late. Check
+again before returning a grant to ready, before stopping the clone locally.
+A disabled original between visits remains valid. Do not start an idle poll.
+Restoring the source cannot restore a revoked grant. A fresh local selection
+is required.
 
 For two computers, prepare the [physical media fixture](testing-feedback-loop.md#explicit-physical-network-acceptance).
 Set both `MESH_TALK_PHYSICAL_MEDIA=1` and `MESH_TEST_LINKED_VIEW=1` and run
@@ -273,6 +279,11 @@ In the direct case, loop one two-tone source frame. Check both halves of the
 received picture, advancing decode counts and active input over at least
 four seconds before dragging. This exercises repeated fresh frames with
 identical content. It does not establish the native picker’s idle frame rate.
+In the capture-loss case, end only the host's real sending clone during
+a drag. Keep the original live and omit the end notification. Check that
+the next key never reaches the simulated input sink, the input session
+ends, the original stops and the host returns to idle without a grant.
+
 With the primary mouse button held, pause only the receiving player
 on the direct path and verify its track remains live and unmuted. For
 the relayed path, pause one test relay during the drag.

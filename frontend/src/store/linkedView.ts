@@ -57,7 +57,16 @@ export function authorizeDisplay(
   if (!registration) throw new Error("Display observer unavailable");
   return linkedInput.authorize(owner, peer, registration.generation);
 }
+// A disabled picker track is intentionally idle between visits. A muted
+// track has lost its source, even if the browser has not dispatched mute.
+export function liveDisplay(
+  track?: MediaStreamTrack,
+): track is MediaStreamTrack {
+  return track?.readyState === "live" && !track.muted;
+}
+
 export function releaseDisplay(track: MediaStreamTrack) {
+  track.onended = track.onmute = null;
   track.stop();
   registrations.get(track)?.release();
   registrations.delete(track);
@@ -82,7 +91,7 @@ export async function chooseDisplay(
   if (
     signal.aborted ||
     capture.getTracks().length !== 1 ||
-    track?.readyState !== "live" ||
+    !liveDisplay(track) ||
     !supported
   ) {
     capture.getTracks().forEach((t) => t.stop());
@@ -98,12 +107,7 @@ export async function chooseDisplay(
         retired = true;
         stop();
       });
-      if (
-        signal.aborted ||
-        retired ||
-        track.readyState !== "live" ||
-        track.muted
-      ) {
+      if (signal.aborted || retired || !liveDisplay(track)) {
         registration.release();
         throw new Error("Capture retired");
       }
@@ -168,7 +172,7 @@ export class LinkedView {
     private owner: string,
     private host: boolean,
     private update: (state: ViewState) => void,
-    private readonly authorized: () => boolean = () => true,
+    private readonly prepared?: { valid(): boolean; retire(): void },
     private readonly requestInput = false,
   ) {}
 
@@ -294,6 +298,13 @@ export class LinkedView {
     else this.close("failed", true, "setupExpired");
   }
 
+  private captureValid() {
+    return (
+      (!this.capture || liveDisplay(this.capture)) &&
+      (!this.prepared || this.prepared.valid())
+    );
+  }
+
   private current() {
     if (slot.active !== this) return false;
     // The existing control heartbeat reaches this gate even during a drag
@@ -310,8 +321,8 @@ export class LinkedView {
       this.expire();
       return false;
     }
-    if (this.authorized()) return true;
-    this.close("ended");
+    if (this.captureValid()) return true;
+    this.close();
     return false;
   }
 
@@ -367,7 +378,6 @@ export class LinkedView {
         return;
       }
       this.capture = track;
-      track.onended = () => this.close("ended");
       if (control && this.requested) {
         monitorSize(track);
         const token = await authorizeDisplay(this.owner, this.peer, track);
@@ -394,7 +404,9 @@ export class LinkedView {
     try {
       const track = (this.capture = source.clone());
       track.enabled = false;
-      track.onended = () => this.close("ended");
+      track.onended = track.onmute = () => {
+        if (slot.active === this) this.prepared?.retire();
+      };
       await this.negotiate(track, token, refreshMembership);
     } catch {
       this.close("failed");
@@ -572,6 +584,9 @@ export class LinkedView {
     this.stopPresentation();
     this.control?.close();
     if (this.localToken) void linkedInput.end(this.localToken);
+    // A peer stop or timeout can win the race with a pending mute event.
+    // Check before stop() itself marks the visit track ended.
+    if (!this.captureValid()) this.prepared?.retire();
     if (this.capture) releaseDisplay(this.capture);
     if (this.receivedVideo) {
       this.receivedVideo.onended = this.receivedVideo.onmute = null;

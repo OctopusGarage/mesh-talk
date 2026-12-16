@@ -13,6 +13,7 @@ import {
   authorizeDisplay,
   releaseDisplay,
   linkedViewBusy,
+  liveDisplay,
   isLinkedDevice,
 } from "./linkedView";
 
@@ -58,13 +59,13 @@ class Preparation {
         },
       });
   }
-  private canPrepare() {
+  private available() {
     return (
-      current === this &&
-      !linkedViewBusy() &&
-      Date.now() < this.until &&
-      this.source?.readyState === "live"
+      current === this && Date.now() < this.until && liveDisplay(this.source)
     );
+  }
+  private canPrepare() {
+    return this.available() && !linkedViewBusy();
   }
   async open() {
     this.publish("choosing");
@@ -81,7 +82,6 @@ class Preparation {
       }
       this.source = track;
       track.enabled = false;
-      track.onended = () => this.end();
       // Subscribe before the first snapshot. A change during the system
       // prompt can retire this capture before native approval returns.
       this.unsubscribe = subscribeSyncInvalidation((change) => {
@@ -131,11 +131,7 @@ class Preparation {
         this.dirty = false;
         const linked = await isLinkedDevice(this.owner, this.peer, startedAt);
         if (current !== this) return false;
-        if (
-          !linked ||
-          Date.now() >= this.until ||
-          this.source?.readyState !== "live"
-        ) {
+        if (!linked || !this.available()) {
           this.end();
           return false;
         }
@@ -158,7 +154,7 @@ class Preparation {
       payload.length > 65536
     )
       return;
-    if (Date.now() >= this.until || this.source.readyState !== "live") {
+    if (!this.available()) {
       this.end();
       return;
     }
@@ -197,10 +193,10 @@ class Preparation {
           this.publish("ready");
         }
       },
-      () =>
-        current === this &&
-        Date.now() < this.until &&
-        source.readyState === "live",
+      {
+        valid: () => this.available(),
+        retire: () => this.end(),
+      },
     );
     if (!session.start()) return;
     this.seen.add(message.id);

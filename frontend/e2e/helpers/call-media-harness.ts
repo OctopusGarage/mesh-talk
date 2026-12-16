@@ -9,6 +9,7 @@ export type Harness = {
     captureGeneration: number;
     iceFailed: boolean;
   };
+  endVisitTrack: () => boolean;
   pauseInput: () => void;
   linked: (peer: string, host: boolean, control?: boolean) => Promise<boolean>;
   disconnectViewer: () => void;
@@ -173,6 +174,14 @@ export async function prepareCallMedia(
         connectionWaiters: () => connectionWaiters,
         inputLog:()=>inputLog,
         linkedStatus:()=>({phase:viewPhase,endReason,videoFailure,captureGeneration,iceFailed}),
+        endVisitTrack: () => {
+          const source = tracks[0];
+          const visit = connections.at(-1)?.getSenders().find(s => s.track?.kind === 'video')?.track;
+          if (!visit || source === visit || visit.readyState !== 'live') return false;
+          // stop() ends the sender track without dispatching its ended event.
+          visit.stop();
+          return visit.readyState === 'ended' && source.readyState === 'live';
+        },
         pauseInput:()=>prepared.pausePreparedInput(),
         linked: async (peer, host, control=false) => {
           linkedPeer = peer;

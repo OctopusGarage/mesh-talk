@@ -1583,6 +1583,14 @@ on each demand and retain the normal committed-source discovery recovery.
 
 ## R06: Exact authority and stale completions
 
+When a grant depends on a live source and a per-session copy, check both
+before committing queued work and before reusing the grant. A missing or
+delayed change notification cannot extend authority. Detach callbacks
+before intentional cleanup and ignore callbacks from a retired copy.
+The [linked viewing tests](../frontend/src/store/linkedView.test.ts) cover
+queued input and replacement visits. The [capture-loss browser case](remote-control-requirements.md#input-admission-and-verification)
+ends the sending track without an event during a drag.
+
 Keep the authority of a negotiated account decision independent of the device
 that delivered it. Bind the decision to the exact proposal, make cancellation
 terminal across reordered imports and check the original grant at use. Defer

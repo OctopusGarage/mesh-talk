@@ -221,7 +221,13 @@ function prepareCapture() {
   const source = {
     ...track,
     enabled: true,
-    clone: vi.fn(() => ({ ...track, enabled: false, stop: cloneStop })),
+    muted: false,
+    clone: vi.fn(() => ({
+      ...track,
+      muted: false,
+      enabled: false,
+      stop: cloneStop,
+    })),
   };
   picker.mockResolvedValueOnce({
     getTracks: () => [source],
@@ -257,6 +263,137 @@ it("allows repeat viewing by the selected PC only, without reopening the picker"
   incoming("viewer", id.replace("1", "3"));
   expect(source.clone).toHaveBeenCalledTimes(2);
 });
+it.each(["picker", "idle", "negotiating"])(
+  "retires a muted source before its event while %s",
+  async (when) => {
+    mockConnection();
+    const { source } = prepareCapture();
+    source.muted = when === "picker";
+    expect(await prepareView("owner", "viewer")).toBe(when !== "picker");
+    if (when === "idle") source.muted = true;
+    incoming("viewer");
+    if (when === "negotiating") source.muted = true;
+    await vi.advanceTimersByTimeAsync(1);
+    expect(usePreparedView.getState().status).toBeNull();
+    expect(stop).toHaveBeenCalledOnce();
+    expect(calls.signal).not.toHaveBeenCalledWith(
+      "viewer",
+      expect.stringContaining('"answer"'),
+    );
+    expect(vi.getTimerCount()).toBe(0);
+  },
+);
+
+it("revokes an interrupted clone even if setup timeout fires before the media event", async () => {
+  mockConnection();
+  const { source, cloneStop } = prepareCapture();
+  expect(await prepareView("owner", "viewer")).toBe(true);
+  incoming("viewer");
+  await vi.advanceTimersByTimeAsync(1);
+  source.clone.mock.results[0].value.readyState = "ended";
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(usePreparedView.getState().status).toBeNull();
+  expect(stop).toHaveBeenCalledOnce();
+  expect(cloneStop).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("ignores late mute callbacks from a released visit but retires the current clone", async () => {
+  mockConnection();
+  const { source, cloneStop } = prepareCapture();
+  expect(await prepareView("owner", "viewer")).toBe(true);
+  incoming("viewer");
+  await vi.advanceTimersByTimeAsync(1);
+  const first = source.clone.mock.results[0].value;
+  const stale = first.onmute;
+  frame("stop");
+  expect(first.onmute).toBeNull();
+  expect(first.onended).toBeNull();
+  incoming("viewer", id.replace("1", "2"));
+  await vi.advanceTimersByTimeAsync(1);
+  stale();
+  expect(usePreparedView.getState().status?.phase).toBe("connecting");
+  source.clone.mock.results[1].value.onmute();
+  expect(usePreparedView.getState().status).toBeNull();
+  expect(cloneStop).toHaveBeenCalledTimes(2);
+  expect(stop).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it.each(["source", "clone"])(
+  "blocks queued input after %s mute before event delivery",
+  async (target) => {
+    mockConnection();
+    mockInputHost();
+    const pc = new RTCPeerConnection();
+    vi.stubGlobal("RTCPeerConnection", function () {
+      return pc;
+    });
+    const { source, cloneStop } = prepareCapture();
+    source.getSettings = () => ({
+      displaySurface: "monitor",
+      width: 1920,
+      height: 1080,
+    });
+    source.clone.mockImplementation(() => ({
+      ...track,
+      muted: false,
+      enabled: false,
+      stop: cloneStop,
+      getSettings: source.getSettings,
+    }));
+    vi.spyOn(linkedInput, "authorize").mockResolvedValue("grant");
+    const end = vi.spyOn(linkedInput, "end").mockResolvedValue();
+    const deliver = vi.spyOn(linkedInput, "deliver").mockResolvedValue();
+    expect(await prepareView("owner", "viewer", true)).toBe(true);
+    const event = {
+      from: "viewer",
+      payload:
+        "linked-view/1 " +
+        JSON.stringify({
+          id,
+          type: "offer",
+          sdp: "m=application 9 UDP/DTLS/SCTP webrtc-datachannel",
+        }),
+    };
+    prepareIncomingView(event);
+    dispatchLinkedView(event);
+    await vi.advanceTimersByTimeAsync(1);
+    const channel = {
+      label: "mesh-linked-input/1/" + id,
+      ordered: true,
+      readyState: "open",
+      bufferedAmount: 0,
+      close: vi.fn(),
+      send: vi.fn(),
+      onmessage: undefined as undefined | ((event: { data: string }) => void),
+    };
+    pc.ondatachannel!({ channel } as unknown as RTCDataChannelEvent);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(deliver).toHaveBeenCalledOnce();
+    const { epoch } = JSON.parse(channel.send.mock.calls[0][0]);
+    channel.onmessage!({
+      data: JSON.stringify({
+        epoch,
+        seq: 1,
+        input: { kind: "key", key: "k", command: false },
+      }),
+    });
+    const interrupted =
+      target === "source" ? source : source.clone.mock.results[0].value;
+    interrupted.muted = true;
+    await vi.advanceTimersByTimeAsync(1);
+    expect(deliver).toHaveBeenCalledOnce();
+    expect(end).toHaveBeenCalledWith("grant");
+    expect(channel.close).toHaveBeenCalledOnce();
+    expect(usePreparedView.getState().status).toBeNull();
+    interrupted.muted = false;
+    incoming("viewer", id.replace("1", "2"));
+    expect(source.clone).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  },
+);
+
 it("retires pending capture when local authorization is canceled", async () => {
   mockConnection();
   prepareCapture();
@@ -783,7 +920,12 @@ it("rejects control over an individual window before requesting native access", 
   expect(stop).toHaveBeenCalledOnce();
   expect(usePreparedView.getState().status).toBeNull();
 });
-it.each(["local stop", "device removal", "missed notification"])(
+it.each([
+  "local stop",
+  "device removal",
+  "missed notification",
+  "muted before notification",
+])(
   "retires late native permission after %s without resurrecting the capture",
   async (reason) => {
     mockConnection();
@@ -808,6 +950,7 @@ it.each(["local stop", "device removal", "missed notification"])(
     incoming("viewer");
     expect(source.clone).not.toHaveBeenCalled();
     if (reason === "local stop") revokePreparedView();
+    else if (reason === "muted before notification") source.muted = true;
     else {
       vi.mocked(chat.getDeviceSyncStatus).mockResolvedValue([]);
       if (reason === "device removal") {

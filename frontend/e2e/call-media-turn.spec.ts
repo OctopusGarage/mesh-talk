@@ -23,9 +23,10 @@ const sdkBinary = process.env.MESH_TALK_TURN_SDK_HOST;
 const paths =
   linked && !loopback
     ? ["isolated", "reachable", "tcp", "blocked"]
-    : [...(loopback ? ["direct"] : []), "reachable", "blocked"];
+    : [...(loopback ? ["direct", "capture-loss"] : []), "reachable", "blocked"];
 for (const path of paths) {
-  const direct = path === "direct";
+  const captureLoss = path === "capture-loss";
+  const direct = path === "direct" || captureLoss;
   const noRelay = direct || path === "isolated";
   const blocked = path === "blocked" || path === "isolated";
   const transport = path === "tcp" ? "tcp" : "udp";
@@ -460,7 +461,13 @@ for (const path of paths) {
                   (await inputs()).filter((event) => event === "down").length,
               )
               .toBe(2);
-            if (direct) {
+            if (captureLoss) {
+              expect(
+                await pages[1].evaluate(() =>
+                  window.__callMediaHarness.endVisitTrack(),
+                ),
+              ).toBe(true);
+            } else if (direct) {
               expect(
                 await video.evaluate((element: HTMLVideoElement) => {
                   element.pause();
@@ -495,6 +502,20 @@ for (const path of paths) {
                 else docker("unpause", sites[0].relay);
               }
               await mouse.up();
+            }
+            if (captureLoss) {
+              expect(await inputs()).not.toContain("q");
+              await expect
+                .poll(() =>
+                  pages[1].evaluate(() => window.__callMediaHarness.cleaned()),
+                )
+                .toBe(true);
+              expect(
+                await pages[1].evaluate(() =>
+                  window.__callMediaHarness.phase(),
+                ),
+              ).toBe("idle");
+              return;
             }
             await reconnectForControl();
             await expect(video).toHaveAttribute("data-active", "true");
