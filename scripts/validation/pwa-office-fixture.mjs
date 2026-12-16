@@ -25,15 +25,16 @@ const { Miniflare } = require("miniflare");
 // Miniflare resolves the same source imports as the deployed worker.
 export async function officeModules() {
   const modulesRoot = fileURLToPath(new URL("../../", import.meta.url));
-  const modules = await Promise.all(
-    ["services/public-post-office/worker.mjs", "site/pwa/envelope.js"].map(
-      async (name) => ({
-        type: "ESModule",
-        path: join(modulesRoot, name),
-        contents: await readFile(join(modulesRoot, name), "utf8"),
-      }),
-    ),
-  );
+  const path = join(modulesRoot, "services/public-post-office/worker.mjs");
+  const { outputFiles } = await require("esbuild").build({
+    entryPoints: [path],
+    bundle: true,
+    write: false,
+    platform: "browser",
+    format: "esm",
+    external: ["cloudflare:workers", "node:crypto"],
+  });
+  const modules = [{ type: "ESModule", path, contents: outputFiles[0].text }];
   return { modules, modulesRoot };
 }
 
@@ -305,12 +306,35 @@ export async function verifyOffice(page, origin, tls, listen, native) {
       await suggestion.innerText(),
       "Use backup · " + new URL(office).host,
     );
-    await suggestion.click();
-    await page
-      .locator("#office-status")
-      .filter({ hasText: /mailbox access.*403/ })
-      .waitFor();
-    assert.ok(await page.locator("#office-guide").isHidden());
+    const attempts = Number(process.env.PWA_TEST_DENIAL_ROUNDS ?? 1);
+    assert.ok(Number.isInteger(attempts) && attempts >= 1 && attempts <= 50);
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+      // Distinguish a missing or unexpected mailbox response from a UI failure.
+      const [denial] = await Promise.all([
+        page.waitForResponse(
+          (response) =>
+            response.url() === office + "/v1/challenge" &&
+            response.request().method() === "POST",
+        ),
+        suggestion.click(),
+      ]);
+      assert.equal(
+        denial.status(),
+        403,
+        "Unapproved mailbox must deny the challenge",
+      );
+      // The click clears the previous result synchronously and disables the
+      // control until its own request has finished updating the UI.
+      await page
+        .locator("#office-options > button:first-of-type:enabled")
+        .waitFor();
+      await page
+        .locator("#office-status")
+        .filter({ hasText: /mailbox access.*403/ })
+        .waitFor();
+      assert.ok(await page.locator("#office-guide").isHidden());
+    }
+    console.log("Verified HTTP and visible mailbox denials", attempts);
     await capturePhone(page, "office-denied");
     const { stdout } = await promisify(execFile)(process.execPath, [
       join(root, "office-cli.mjs"),
@@ -368,10 +392,33 @@ export async function verifyOffice(page, origin, tls, listen, native) {
       await page.reload();
       await page.locator("#compose:visible").waitFor();
     } else {
+      // Lose the page while the desktop route is being selected. A committed
+      // intent must survive without ever submitting to two delivery owners.
+      await page.evaluate(() => {
+        const send = window.fetch;
+        window.fetch = (url, ...args) => {
+          if (
+            String(url).endsWith("/v1/challenge") &&
+            document.querySelector("#settings").disabled &&
+            document.querySelector("#reply-list li.own:last-child button")
+              ?.textContent === "Offline custody via public office"
+          ) {
+            window.selectingRoute = true;
+            return new Promise(() => {});
+          }
+          return send.call(window, url, ...args);
+        };
+      });
       await page
         .locator("#message-text")
         .fill("Offline custody via public office");
       await page.getByRole("button", { name: "Send", exact: true }).click();
+      await page.waitForFunction(() => window.selectingRoute);
+      await page
+        .getByText("Offline custody via public office", { exact: true })
+        .waitFor();
+      await page.reload();
+      console.log("Restarted after durable send before gateway selection.");
     }
 
     await page

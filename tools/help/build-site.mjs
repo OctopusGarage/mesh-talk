@@ -50,6 +50,23 @@ export async function buildPublicSite({
       ),
   });
   const pwa = join(destination, "pwa");
+  // Project only shared UI labels from the desktop catalogs. Keep the source
+  // HTML readable and usable in isolation, without shipping desktop dictionaries.
+  const catalogs = await Promise.all(["en", "zh-Hans"].map(async (lang) =>
+    JSON.parse(await readFile(join(root, "frontend/src/locales", lang + ".json"), "utf8")),
+  ));
+  const entry = join(pwa, "index.html");
+  const localized = (await readFile(entry, "utf8")).replace(
+    /data-common="([a-zA-Z]+)\.([a-zA-Z]+)"\s+data-zh="[^"]+"\s*>[^<]+</g,
+    (_, group, key) => {
+      const words = catalogs.map((dict) => dict[group]?.[key]);
+      if (words.some((word) => typeof word !== "string" || !word.trim() || word.includes("{")))
+        throw Error("Missing PWA label " + group + "." + key);
+      return 'data-zh="' + escapeHtml(words[1]) + '">' + escapeHtml(words[0]) + "<";
+    },
+  );
+  if (localized.includes('data-common=')) throw Error("Unresolved shared PWA label");
+  await writeFile(entry, localized);
   // Label only development builds, before computing the offline shell revision.
   if (pwaDev) {
     const index = join(pwa, "index.html");
@@ -78,7 +95,8 @@ export async function buildPublicSite({
   for (const name of files.sort()) {
     const bytes = await readFile(join(pwa, name));
     hash.update(name).update(bytes);
-    if (name !== "sw.js") {
+    // Keep recovery independent of a broken worker cache and app imports.
+    if (!["sw.js", "recover.html", "recover.js"].includes(name)) {
       integrity[name === "index.html" ? "./" : name] =
         createHash("sha256").update(bytes).digest("hex");
     }

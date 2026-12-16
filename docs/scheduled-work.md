@@ -189,14 +189,34 @@ Stop capture on recognition, cancellation, backgrounding, error or timeout.
 The contact picker reads once on entry or manual refresh and discards late
 results on exit. It owns no presence timer or persistent roster.
 
+On chat open, route change and completed submission, inspect the phone's
+bounded outbox (at most 256 entries) for eligible work. Do not infer queue
+state from the 32 visible messages. A denial or invalid proof pauses that
+submission across reloads until explicit retry. Automatic recovery shares
+the existing foreground timer. No idle outbox scans are added. Persist up
+to four failed recovery submissions after crossing first sends. A denial
+or invalid proof stops them sooner. Ordinary submissions skip unexpired
+custody. Manual deposit can explicitly transfer the message to an office.
+
+The PWA editor and history view each coalesce local changes with one
+200 ms timeout. Input saves encrypted text and its quoted excerpt. The active editor broadcasts only a committed revision to same-installation windows. A matching revision requires no read. Coalesce overlapping changes into a trailing read, keep unsaved edits, and check again on foreground return. Close the subscription on page hide or conversation replacement. Scrolling or closing search
+saves the visible message and its offset. Skip identical projections.
+Leaving the chat or hiding the page flushes pending work where possible.
+Neither timeout repeats or initiates a network request. The enrollment
+fixture verifies persisted drafts and reading positions on reload.
+
 The open PWA conversation owns one reply timer. Start when a verified chat opens,
 check up to eight replies per pass, and back off from 5 to 10, 20 and 30 seconds
 when unchanged. With office presence enabled, cap the interval at six
 seconds during active renewal. Reuse that pass for an authorized desktop
 recovery read at most once every 30 seconds on backup, or on explicit refresh.
 Skip automatic return while any submission or receipt needs the office.
-A failure waits 30 seconds. Pause while sending, waiting for a
-retry, offline, hidden, in settings or outside the conversation. No worker
+A failed read waits 30 seconds. During bounded automatic send recovery the
+same timer drives the next attempt. Once attempts are exhausted or an
+explicit retry is required, resume normal inbox checks without resubmitting
+paused messages. Pause while sending, offline, hidden, in settings or
+outside the conversation. Recheck visibility, connectivity, conversation and
+route ownership after saving a fallback route and before reading it. No worker
 polls in the background. Verify foreground receipt without a refresh in
 `scripts/e2e-pwa-enrollment.mjs`.
 

@@ -15,7 +15,7 @@ import {
   chromium,
   webkit,
 } from "../frontend/node_modules/playwright/index.mjs";
-import { capturePhone } from "./validation/pwa-capture.mjs";
+import { capturePhone, verifyPhoneAudit } from "./validation/pwa-capture.mjs";
 import { buildPublicSite } from "../tools/help/build-site.mjs";
 
 // Render the desktop QR at its actual CSS size and decode its pixels in
@@ -148,7 +148,8 @@ try {
         ],
       });
 
-  let staleStyle = true;
+  let staleStyle = true,
+    nextBuild = false;
   const origin = await listen(
     createServer(tls, async (req, res) => {
       const match = /^\/mesh-talk\/pwa\/([a-z0-9.-]*)$/i.exec(req.url);
@@ -173,7 +174,16 @@ try {
             : await readFile(join(dir, "site", "pwa", name));
         res
           .writeHead(200, { "Content-Type": types[name.split(".").pop()] })
-          .end(body);
+          .end(
+            nextBuild && name === "sw.js"
+              ? body
+                  .toString()
+                  .replace(
+                    'const cacheName = prefix + "',
+                    'const cacheName = prefix + "next-',
+                  )
+              : body,
+          );
       } catch {
         res.writeHead(404).end();
       }
@@ -193,7 +203,60 @@ try {
       document.querySelector("#offline-status").textContent.includes("Ready"),
     );
     assert.equal((await page.evaluate(() => caches.keys())).length, 1);
+    await page.locator("#scan").waitFor();
+    const launch = () =>
+      page.evaluate(async () => {
+        const nav = performance.getEntriesByType("navigation")[0];
+        const cache = await caches.open((await caches.keys())[0]);
+        let bytes = 0;
+        for (const request of await cache.keys())
+          bytes += (await (await cache.match(request)).arrayBuffer())
+            .byteLength;
+        return {
+          shellBytes: bytes,
+          usableMs: Math.round(
+            performance.getEntriesByName("chat-ready")[0]?.startTime ??
+              performance.now(),
+          ),
+          loadMs: Math.round(nav.loadEventEnd),
+          transferBytes:
+            nav.transferSize +
+            performance
+              .getEntriesByType("resource")
+              .reduce((n, r) => n + r.transferSize, 0),
+        };
+      });
+    const cold = await launch();
+    await page.reload();
+    await page.locator("#scan").waitFor();
+    const warm = await launch();
+    assert.ok(cold.shellBytes <= 1024 * 1024, "Offline shell exceeded 1 MiB");
+    assert.ok(
+      cold.usableMs < 2000 && warm.usableMs < 500,
+      JSON.stringify({ cold, warm }),
+    );
+    assert.ok(cold.shellBytes > 0 && cold.shellBytes === warm.shellBytes);
+    console.log(
+      "Uncontrolled / controlled launch",
+      JSON.stringify({ cold, warm }),
+    );
     const before = await page.locator("#device-id").textContent();
+    await page.evaluate(async () => {
+      const cache = await caches.open((await caches.keys())[0]);
+      await cache.put("./icon-192.png", new Response("corrupt"));
+    });
+    await page.locator("#settings").click();
+    await page.locator("#repair").click();
+    await page.getByText("Ready to open offline.", { exact: true }).waitFor();
+    assert.ok(
+      await page.evaluate(
+        async () =>
+          (await (await caches.match("./icon-192.png")).blob()).size > 100,
+      ),
+    );
+    await page.locator("#close").click();
+    await page.waitForFunction(() => !history.state?.view);
+    console.log("Passed corrupt-present offline asset detection and repair.");
     await page.evaluate(async () => {
       const [name] = await caches.keys();
       const cache = await caches.open(name);
@@ -203,6 +266,32 @@ try {
     await page.locator("#settings").click();
     await page.locator("#repair").waitFor();
     await capturePhone(page, "repair");
+    // A missing asset cannot silently load a different revision from the edge.
+    await page.evaluate(async () => {
+      const cache = await caches.open((await caches.keys())[0]);
+      await cache.delete("./chat.css");
+    });
+    staleStyle = true;
+    try {
+      assert.equal(
+        await page.evaluate(async () => {
+          try {
+            return (await fetch("./chat.css")).ok;
+          } catch {
+            return false;
+          }
+        }),
+        false,
+      );
+      await page.locator("#repair").click();
+      await page.getByText(/Offline setup failed/).waitFor();
+      assert.equal(
+        await page.evaluate(async () => !!(await caches.match("./chat.css"))),
+        false,
+      );
+    } finally {
+      staleStyle = false;
+    }
     await page.locator("#repair").click();
     await page.getByText("Ready to open offline.", { exact: true }).waitFor();
     assert.ok(
@@ -210,6 +299,29 @@ try {
     );
     await capturePhone(page, "repaired");
     assert.ok(before.trim());
+    const sibling = await rollout.newPage();
+    await sibling.goto(origin + "/mesh-talk/pwa/");
+    await sibling.locator("#scan").waitFor();
+    nextBuild = true;
+    await page.locator("#check-update").click();
+    await page.locator("#apply-update").waitFor();
+    await page.locator("#apply-update").click();
+    await page.getByText(/Close other Mesh Talk/).waitFor();
+    await sibling.close();
+    await page.locator("#invitation").evaluate((el) => (el.value = "editing"));
+    await page.locator("#apply-update").click();
+    await page.getByText(/Finish editing/).waitFor();
+    await page.locator("#invitation").evaluate((el) => (el.value = ""));
+    await page.locator("#apply-update").click();
+    await page
+      .locator("#app-build")
+      .filter({ hasText: "next-" })
+      .waitFor({ state: "attached" });
+    await page.locator("#scan").waitFor();
+    assert.equal(await page.locator("#device-id").textContent(), before);
+    assert.equal((await page.evaluate(() => caches.keys())).length, 1);
+    console.log("Passed guarded multi-window upgrade and retained device.");
+    nextBuild = false;
     await rollout.setOffline(true);
     await page.reload();
     await page.locator("#scan").waitFor();
@@ -222,12 +334,16 @@ try {
   }
   const { verifyShell } = await import("./validation/pwa-shell.mjs");
   await verifyShell(browser, contextOptions, origin, useWebKit);
-  for (const blocked of ["IndexedDB", "Web Locks"]) {
+  for (const blocked of ["IndexedDB", "Web Locks", "Web Crypto"]) {
     const restricted = await browser.newContext(contextOptions);
     try {
       await restricted.addInitScript((name) => {
         const [owner, key] =
-          name === "IndexedDB" ? [window, "indexedDB"] : [navigator, "locks"];
+          name === "Web Crypto"
+            ? [window, "crypto"]
+            : name === "IndexedDB"
+              ? [window, "indexedDB"]
+              : [navigator, "locks"];
         Object.defineProperty(owner, key, { value: undefined });
       }, blocked);
       const page = await restricted.newPage();
@@ -522,11 +638,12 @@ try {
       value: { getUserMedia: () => new Promise(() => {}) },
     });
   });
-  await page.locator("#scan").click();
+  await page.locator("#scan").tap();
   await page.locator("#camera").waitFor();
   await capture("camera");
   await page.goBack();
   await page.locator("#camera").waitFor({ state: "hidden" });
+  assert.equal(await page.evaluate(() => document.activeElement.id), "scan");
   await page.evaluate(() =>
     Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
       configurable: true,
@@ -612,6 +729,8 @@ try {
       "Relaunch online",
       "Offline custody via public office",
       "Upgraded pending message",
+      "Return via paired computer",
+      "Paused preflight denied",
       "Direct native office delivery",
     ])
       if (line.includes(text))
@@ -677,39 +796,45 @@ try {
   await page.goto("about:blank");
   await page.goto(origin + "/mesh-talk/pwa/");
   // Feed real QR pixels to the app worker. Only the camera hardware is stubbed.
-  await page.evaluate(async (markup) => {
-    const frame = new Image();
-    frame.src =
-      "data:image/svg+xml;charset=utf-8," + encodeURIComponent(markup);
-    await frame.decode();
-    const video = document.querySelector("#camera video");
-    let stopped = 0;
-    Object.defineProperty(navigator, "mediaDevices", {
-      value: {
-        getUserMedia: async () => ({
-          getTracks: () => [
-            {
-              stop: () => {
-                stopped++;
+  async function scanFrame(link) {
+    await page.evaluate(async (markup) => {
+      const frame = new Image();
+      frame.src =
+        "data:image/svg+xml;charset=utf-8," + encodeURIComponent(markup);
+      await frame.decode();
+      const video = document.querySelector("#camera video");
+      let stopped = 0;
+      Object.defineProperty(navigator, "mediaDevices", {
+        value: {
+          getUserMedia: async () => ({
+            getTracks: () => [
+              {
+                stop: () => {
+                  stopped++;
+                },
               },
-            },
-          ],
-        }),
-      },
-    });
-    Object.defineProperties(video, {
-      srcObject: { value: null, writable: true },
-      videoWidth: { value: frame.width },
-      videoHeight: { value: frame.height },
-      play: { value: async () => {} },
-    });
-    const draw = CanvasRenderingContext2D.prototype.drawImage;
-    CanvasRenderingContext2D.prototype.drawImage = function (source, ...args) {
-      return draw.call(this, source === video ? frame : source, ...args);
-    };
-    window.stoppedTracks = () => stopped;
-  }, phoneCode(lanQR).markup);
-  await page.locator("#scan").click();
+            ],
+          }),
+        },
+      });
+      Object.defineProperties(video, {
+        srcObject: { value: null, writable: true },
+        videoWidth: { value: frame.width },
+        videoHeight: { value: frame.height },
+        play: { value: async () => {} },
+      });
+      const draw = CanvasRenderingContext2D.prototype.drawImage;
+      CanvasRenderingContext2D.prototype.drawImage = function (
+        source,
+        ...args
+      ) {
+        return draw.call(this, source === video ? frame : source, ...args);
+      };
+      window.stoppedTracks = () => stopped;
+    }, phoneCode(link).markup);
+    await page.locator("#scan").click();
+  }
+  await scanFrame(lanQR);
   await page.locator("#scan-host:visible").waitFor();
   assert.equal(await page.evaluate(() => window.stoppedTracks()), 1);
   assert.ok(await page.locator("#camera").isHidden());
@@ -876,6 +1001,72 @@ try {
   );
   await capture("choose");
   const search = page.locator("#chat-search");
+  await page.locator("#people-tab").click();
+  await contact.waitFor();
+  await capture("contacts-tab");
+  await search.fill("rECipi");
+  await page.locator("#prefs-tab").click();
+  await page.locator("#preferences").waitFor();
+  await capture("settings-tab");
+  const cycles = Number(process.env.PWA_TEST_TAB_CYCLES ?? 6);
+  assert.ok(Number.isInteger(cycles) && cycles >= 6 && cycles <= 1000);
+  const navigation = await page.evaluate(async (cycles) => {
+    const initial = document.getElementsByTagName("*").length;
+    const delays = [];
+    for (let turn = 0; turn < cycles * 3; turn++) {
+      const start = performance.now();
+      document.querySelectorAll("#destinations button")[turn % 3].click();
+      await new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      );
+      delays.push(performance.now() - start);
+    }
+    return {
+      extraNodes: document.getElementsByTagName("*").length - initial,
+      worstMs: Math.round(Math.max(...delays)),
+    };
+  }, cycles);
+  console.log("Repeated tab changes", cycles * 3, JSON.stringify(navigation));
+  assert.equal(navigation.extraNodes, 0);
+  assert.ok(navigation.worstMs < 300);
+  const priorDevice = await page.locator("#device-id").textContent();
+  await page.evaluate(async () => {
+    const cache = await caches.open((await caches.keys())[0]);
+    if (!(await cache.delete("./icon-192.png")))
+      throw Error("Missing cached app icon");
+  });
+  await page.locator('[data-detail="app-updates"]').click();
+  await page.locator("#repair").waitFor();
+  await page.locator("#repair").click();
+  await page.getByText("Ready to open offline.", { exact: true }).waitFor();
+  assert.equal(await page.locator("#device-id").textContent(), priorDevice);
+  await page.locator("#close").click();
+  await page.waitForFunction(() => history.state?.view !== "details");
+  const toggle = page.locator("#text-switch");
+  await toggle.click();
+  assert.equal(await toggle.getAttribute("aria-checked"), "true");
+  await capture("settings-large");
+  await toggle.click();
+  for (const id of ["nodes", "public-link"]) {
+    await page.locator('[data-detail="' + id + '"]').click();
+    await page
+      .locator(id === "nodes" ? "#nodes li" : "#public-address")
+      .first()
+      .waitFor();
+    await page.locator("#close").click();
+    await page.waitForFunction(() => history.state?.view !== "details");
+    assert.equal(await page.locator("#destinations [aria-current]").count(), 1);
+  }
+  await page.locator('[data-detail="device-settings"]').click();
+  await linked.waitFor();
+  await page.locator("#close").click();
+  await page.waitForFunction(() => history.state?.view !== "details");
+  await page.locator("#people-tab").click();
+  assert.equal(await search.inputValue(), "rECipi");
+  await page.locator("#new-chat").click();
+  assert.equal(await search.inputValue(), "");
+  assert.ok(await search.evaluate((el) => document.activeElement === el));
+  await page.locator("#chats-tab").click();
   await search.fill("not-a-known-contact");
   await page.locator("#no-results").waitFor();
   assert.equal(await contact.isVisible(), false);
@@ -997,7 +1188,7 @@ try {
       "unknown",
     ],
   );
-  await page.locator("#forwarding").click();
+  await page.locator("#forwarding").tap();
   const desktop = page.locator("#nodes li.current");
   await desktop.getByText("Same-account PC · Loopback").waitFor();
   await desktop.getByRole("button").click();
@@ -1008,6 +1199,10 @@ try {
   await capture("devices");
   await page.goBack();
   await page.locator("#details").waitFor({ state: "hidden" });
+  assert.equal(
+    await page.evaluate(() => document.activeElement.id),
+    "forwarding",
+  );
   await page.locator("#compose:visible").waitFor();
   await capture("empty");
   await page.locator("#greet").click();
@@ -1060,7 +1255,18 @@ try {
   console.log(
     "Passed paired phone contact QR, replay rejection and verified chat without device ID entry.",
   );
+  await page.locator("#reload-contacts:enabled").waitFor();
   assert.ok(await hint.isHidden());
+  alteredReplies.set("/v1/contacts", () => []);
+  await page.locator("#reload-contacts").click();
+  await page.getByText(/No contacts available/).waitFor();
+  await page.locator("#recent").waitFor();
+  await search.fill("other name");
+  assert.ok(await page.locator("#no-results").isHidden());
+  await page.locator("#clear-search").click();
+  alteredReplies.delete("/v1/contacts");
+  await page.locator("#reload-contacts").click();
+  await page.locator("#reload-contacts:enabled").waitFor();
   assert.ok(
     requests.length > 0 &&
       requests.every(
@@ -1074,7 +1280,26 @@ try {
   await linked.waitFor();
   await page.locator("#relink").click();
   await capture("relink");
+  const beforeMismatch = enrollRequests;
+  const mismatch =
+    qr.replace(encode(source.ed25519_pub), "0".repeat(64)) +
+    "&to=" +
+    recipientId;
+  await scanFrame(mismatch);
+  await page
+    .locator("#pair-status")
+    .getByText("Gateway identity changed")
+    .waitFor();
+  assert.ok(await page.locator("#scan-host").isHidden());
+  assert.equal(await page.evaluate(() => window.stoppedTracks()), 1);
   await page.locator("#manual summary").click();
+  await page.locator("#pair-status:empty").waitFor({ state: "attached" });
+  await submit(mismatch);
+  await page
+    .locator("#pair-status")
+    .getByText("Gateway identity changed")
+    .waitFor();
+  assert.equal(enrollRequests, beforeMismatch);
   await submit(replacement);
   await page.getByText(/Pairing failed.*declined/).waitFor();
   await page.locator("#return").click();
@@ -1113,6 +1338,51 @@ try {
   await capture("offline");
   const first = await pending();
   assert.equal(first.length, 1);
+  // Exercise the real storage owner with a pending record outside the
+  // rendered inbox. Stay offline and remove only this synthetic marker.
+  await page.evaluate(async () => {
+    const { openDatabase } = await import("./device.js");
+    const { pendingWork, localPreference } = await import("./outbox.js");
+    const peer = await localPreference("last-recipient");
+    const db = await openDatabase();
+    const eventId = "synthetic-hidden-entry";
+    async function change(add) {
+      const tx = db.transaction("outbox", "readwrite");
+      const done = new Promise((resolve, reject) => {
+        tx.oncomplete = resolve;
+        tx.onabort = () => reject(tx.error);
+      });
+      const store = tx.objectStore("outbox");
+      if (add) {
+        const load = store.getAll();
+        load.onsuccess = () => {
+          const { account, recipient } = load.result[0];
+          store.add({
+            account,
+            recipient,
+            eventId,
+            route: "office",
+            requiresRetry: true,
+          });
+        };
+      } else store.delete(eventId);
+      await done;
+    }
+    try {
+      await change(true);
+      if (
+        (await pendingWork(peer, {})) !== "manual" ||
+        (await pendingWork(peer, null)) !== "ready" ||
+        (await pendingWork({ ...peer, device: "other" }, {})) !== null
+      )
+        throw Error("Retry scope mismatch");
+    } finally {
+      await change(false);
+      db.close();
+    }
+    if ((await pendingWork(peer, {})) !== "route")
+      throw Error("Unexpected office submission");
+  });
   await page.reload();
   await page.locator("#compose:visible").waitFor();
   const otherTab = await context.newPage();
@@ -1158,6 +1428,12 @@ try {
     assert.deepEqual(await pending(), second);
   }
   async function assertManualRetry() {
+    await page.reload();
+    await page.getByText(/Sending paused/).waitFor();
+    await page.locator("#return").click();
+    await page.locator("#recent").click();
+    await page.getByText(/Sending paused/).waitFor();
+    assert.deepEqual(await pending(), second);
     await page.waitForFunction(
       () => !document.querySelector("#settings").disabled,
     );
@@ -1273,9 +1549,30 @@ try {
   await page.waitForFunction(
     () => !document.getElementById("refresh").disabled,
   );
-  await page.evaluate(() =>
-    document.dispatchEvent(new Event("visibilitychange")),
-  );
+  // Measure the visible chat's next paint independently of network latency.
+  // Headless tabs need a simulated lifecycle transition.
+  const resumeMs = await page.evaluate(async () => {
+    Object.defineProperty(document, "hidden", {
+      configurable: true,
+      value: true,
+    });
+    try {
+      document.dispatchEvent(new Event("visibilitychange"));
+    } finally {
+      delete document.hidden;
+    }
+    if (document.hidden) throw Error("Chat must be in the foreground");
+    const start = performance.now();
+    document.dispatchEvent(new Event("visibilitychange"));
+    await new Promise((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve)),
+    );
+    if (!document.getElementById("message-text").getClientRects().length)
+      throw Error("Composer missing on resume");
+    return performance.now() - start;
+  });
+  console.log("Simulated foreground chat paint (ms)", resumeMs);
+  assert.ok(resumeMs < 300);
   await page.getByText("Native reply for phone", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Check replies" }).click();
   await page.waitForFunction(
@@ -1355,6 +1652,18 @@ try {
     .filter({ hasText: "Reply after receiving" })
     .getByText(/Delivered$/)
     .waitFor();
+  await page.setViewportSize({ width: 320, height: 380 });
+  await page.waitForFunction(() => {
+    const el = document.querySelector("#history");
+    return (
+      el.clientHeight > 0 &&
+      el.scrollHeight - el.clientHeight > 65 &&
+      document.querySelector("main").clientHeight <= 380
+    );
+  });
+  await page.locator("#history").evaluate((el) => (el.scrollTop = 0));
+  await page.locator("#latest").waitFor();
+  await page.locator("#reply-list button").first().focus();
   peer.stdin.write("/account-msg " + account + " Got it, see you soon!\n");
   assert.equal(
     await readMatch(peerLines, /(account message sent|account send failed:.*)/),
@@ -1364,6 +1673,33 @@ try {
   await page
     .getByText("Got it, see you soon!", { exact: true })
     .waitFor({ timeout: 20000 });
+  await page
+    .locator("#latest.unread")
+    .getByText("1 new", { exact: true })
+    .waitFor();
+  assert.ok(await page.locator("#history").evaluate((el) => el.scrollTop < 5));
+  assert.ok(
+    await page
+      .locator("#reply-list button")
+      .first()
+      .evaluate((el) => document.activeElement === el),
+  );
+  const jumpFits = await page.locator("#latest").evaluate((button) => {
+    const jump = button.getBoundingClientRect();
+    const history = document.querySelector("#history").getBoundingClientRect();
+    const compose = document.querySelector("#compose").getBoundingClientRect();
+    return (
+      history.height >= 44 &&
+      history.bottom <= jump.top &&
+      jump.bottom <= compose.top &&
+      compose.bottom <= innerHeight + 1
+    );
+  });
+  assert.ok(jumpFits, "Unread control must not cover messages or composer");
+  await capture("unread");
+  await page.locator("#latest").click();
+  await page.locator("#latest").waitFor({ state: "hidden" });
+  await page.setViewportSize({ width: 390, height: 844 });
   assert.equal(observed.size, 3);
   for (const count of observed.values()) assert.equal(count, 1);
   console.log(
@@ -1392,16 +1728,54 @@ try {
   await page.locator("#history").evaluate((el) => (el.scrollTop = 0));
   await page.locator("#latest").waitFor();
   await capture("latest");
+  await page.evaluate(async () => {
+    const { localPreference } = await import("./outbox.js");
+    const { hex } = await import("./wire.js");
+    const { savedBinding } = await import("./device.js");
+    const name =
+      "recents/" + hex((await savedBinding()).certificate.account_ed25519_pub);
+    const first = document.querySelector("#reply-list [data-message]");
+    const top = document.querySelector("#history").getBoundingClientRect().top;
+    const expected = Math.round(first.getBoundingClientRect().top - top);
+    for (let i = 0; i < 80; i++) {
+      const projection = (await localPreference(name))?.at(-1)?.[1];
+      if (
+        projection?.anchor?.id === first.dataset.message &&
+        Math.abs(projection.anchor.offset - expected) <= 1 &&
+        !projection.unread.length
+      )
+        return;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    const el = document.querySelector("#history");
+    throw Error(
+      "Position not persisted " +
+        JSON.stringify({
+          top: el.scrollTop,
+          h: el.scrollHeight,
+          c: el.clientHeight,
+          ids: el.querySelectorAll("[data-message]").length,
+          entries: (await localPreference(name))?.length,
+        }),
+    );
+  });
+  await page.reload();
+  await page.locator("#latest").waitFor({ timeout: 5000 });
+  assert.ok(await page.locator("#history").evaluate((el) => el.scrollTop < 5));
+  console.log("Passed reading position recovery after reload.");
   await page.locator("#latest").click();
   await page.locator("#latest").waitFor({ state: "hidden" });
   await page.setViewportSize({ width: 390, height: 844 });
   const incomingBubble = page
     .locator("#reply-list button")
     .filter({ hasText: "Got it, see you soon!" });
-  await incomingBubble.click();
+  await incomingBubble.tap();
   await capture("actions");
   await page.goBack();
   await page.locator("#message-actions").waitFor({ state: "hidden" });
+  assert.ok(
+    await incomingBubble.evaluate((el) => el === document.activeElement),
+  );
   assert.ok(await page.locator("#chat").isVisible());
   await incomingBubble.click();
   await page.evaluate(() =>
@@ -1440,6 +1814,18 @@ try {
   await capture("quote");
   await page.locator("#message-text").fill("First line\nSecond line");
   await capture("compose");
+  await page.locator("#message-text:not([data-saving])").waitFor();
+  await page.reload();
+  await page.locator("#excerpt").waitFor();
+  assert.equal(
+    await page.locator("#excerpt").textContent(),
+    "Got it, see you soon!",
+  );
+  assert.equal(
+    await page.locator("#message-text").inputValue(),
+    "First line\nSecond line",
+  );
+  console.log("Passed encrypted quote and text restart.");
   const oversized = "字".repeat(2730);
   await page.locator("#message-text").fill(oversized);
   await page.locator("#send").click();
@@ -1453,10 +1839,16 @@ try {
   await page.locator("#message-text").fill("");
   await page.locator("#discard").click();
   assert.ok(await page.locator("#quote").isHidden());
+  assert.equal(
+    await page.getByText("Shorten your message or remove the quote.").count(),
+    0,
+  );
+  // Wait for the quote deletion to commit before a second window restores it.
+  await page.locator("#message-text:not([data-saving])").waitFor();
   const translated = await context.newPage();
   try {
     await translated.addInitScript(() =>
-      Object.defineProperty(navigator, "language", { value: "zh-CN" }),
+      Object.defineProperty(navigator, "languages", { value: ["zh-TW", "en"] }),
     );
     await translated.emulateMedia({ colorScheme: "dark" });
     await translated.setViewportSize({ width: 320, height: 568 });
@@ -1492,15 +1884,360 @@ try {
         .evaluate((d) => d.getAnimations().length),
       0,
     );
+    await translated.locator("#close").click();
+    await translated.waitForFunction(() => history.state?.view === "chat");
+    await translated.evaluate(() => {
+      document.documentElement.dataset.standalone = "";
+      const swipe = (node, dy) => {
+        for (const [type, x, y] of [
+          ["touchstart", 22, 280],
+          ["touchmove", 98, 280 + dy],
+          ["touchend", 128, 280 + dy],
+        ]) {
+          const event = new Event(type, { bubbles: true });
+          const touch = { clientX: x, clientY: y };
+          Object.assign(event, {
+            touches: type === "touchend" ? [] : [touch],
+            changedTouches: [touch],
+          });
+          node.dispatchEvent(event);
+        }
+      };
+      swipe(document.querySelector("#message-text"), 0);
+      swipe(document.querySelector("#history"), 108);
+      if (history.state.view !== "chat")
+        throw Error("Swipe consumed editing or scroll");
+      swipe(document.querySelector("#history"), 0);
+    });
+    await translated.locator("#prefs-tab").click();
+    await translated.locator("#preferences").waitFor();
+    assert.equal(
+      await translated.locator("#destinations [aria-current]").innerText(),
+      "设置",
+    );
+    assert.equal(
+      await translated
+        .locator("#destinations")
+        .evaluate((el) => el.getAnimations({ subtree: true }).length),
+      0,
+    );
+    await capturePhone(translated, "settings-tab-zh");
+    await translated.evaluate(() => {
+      window.languageSession = true;
+    });
+    await translated.locator("#language").selectOption("en");
+    await translated.locator('html[lang="en"] #preferences').waitFor();
+    assert.equal(await translated.locator("#language").inputValue(), "en");
+    await translated.locator("#language").selectOption("system");
+    await translated.locator('html[lang="zh-Hans"] #preferences').waitFor();
+    assert.ok(
+      await translated.evaluate(
+        () =>
+          window.languageSession && document.documentElement.lang === "zh-Hans",
+      ),
+    );
+    assert.equal(await translated.locator("#title").textContent(), "设置");
+    console.log(
+      "Passed language selection, system fallback and settings restoration.",
+    );
   } finally {
     await translated.close();
   }
+  const other = await context.newPage();
+  try {
+    await other.goto(origin + "/mesh-talk/pwa/");
+    await other.locator("#message-text").waitFor();
+    await page.locator("#return").click();
+    await page.locator("#chats-tab").click();
+    await search.fill("another window");
+    const none = page.locator("#no-results");
+    const recent = page.locator("#recent");
+    await none.waitFor();
+    await other.locator("#message-text").fill("From another window");
+    await page.waitForFunction(
+      () =>
+        document.querySelector("#message-text").value === "From another window",
+    );
+    await recent.waitFor();
+    assert.ok(await none.isHidden());
+    await other.locator("#message-text").fill("Replacement draft");
+    await none.waitFor();
+    assert.ok(await recent.isHidden());
+    await search.fill("replacement");
+    await recent.waitFor();
+    await page.locator("#people-tab").click();
+    await search.fill("replacement");
+    await none.waitFor();
+    await page.locator("#chats-tab").click();
+    await recent.waitFor();
+    await other.locator("#message-text").fill("");
+    await none.waitFor();
+    assert.ok(await recent.isHidden());
+    await page.locator("#clear-search").click();
+    await recent.click();
+    await page.locator("#message-text").waitFor();
+    assert.equal(await page.locator("#message-text").inputValue(), "");
+    console.log(
+      "Passed live draft search across two windows and Contacts isolation.",
+    );
+  } finally {
+    await other.close();
+  }
+  await page.locator("#message-text").fill("Previous saved version");
+  await page.locator("#message-text:not([data-saving])").waitFor();
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    const add = IDBObjectStore.prototype.add;
+    IDBObjectStore.prototype.add = function (...args) {
+      if (this.name === "outbox") {
+        IDBObjectStore.prototype.add = add;
+        IDBObjectStore.prototype.put = put;
+        document
+          .querySelector("#message-text")
+          .dispatchEvent(new Event("blur"));
+        window.flushedDuringSend = true;
+      }
+      return add.apply(this, args);
+    };
+    IDBObjectStore.prototype.put = function (value, key) {
+      if (typeof key === "string" && key.startsWith("draft/")) {
+        throw new DOMException("No space", "QuotaExceededError");
+      }
+      return put.apply(this, arguments);
+    };
+  });
+  await page.locator("#message-text").fill("Low storage");
+  await page.getByText(/Storage full/).waitFor();
+  await capture("quota");
+  assert.equal(await page.locator("#message-text").inputValue(), "Low storage");
+  await page.locator("#send").click();
+  await page
+    .locator("li.own")
+    .filter({ hasText: "Low storage" })
+    .getByText(/Delivered$/)
+    .waitFor();
+  assert.equal(await page.evaluate(() => window.flushedDuringSend), true);
+  await page.reload();
+  await page.locator("#message-text").waitFor();
+  assert.equal(
+    await page.locator("#message-text").inputValue(),
+    "",
+    "A superseded draft returned after delivery",
+  );
+  console.log(
+    "Passed active draft notifications and delivery after draft quota failure.",
+  );
+  // A concurrent writer can commit before its broadcast reaches the editor.
+  // Advance its revision without a notification, then submit the stale edit.
+  await page.locator("#message-text").fill("Before concurrent edit");
+  await page.locator("#message-text:not([data-saving])").waitFor();
+  await page.evaluate(async () => {
+    const { localPreference, saveDraft } = await import("./outbox.js");
+    const { savedBinding } = await import("./device.js");
+    const { hex } = await import("./wire.js");
+    const peer = await localPreference("last-recipient");
+    const key =
+      "draft/" +
+      hex((await savedBinding()).certificate.account_ed25519_pub) +
+      "/" +
+      peer.account +
+      "/" +
+      peer.device;
+    const saved = await localPreference(key);
+    await saveDraft(key, saved.revision, "Keep competing revision");
+  });
+  await page.locator("#message-text").fill("Send stale edit");
+  await page.getByText(/Another window changed this draft/).waitFor();
+  await page.locator("#send").click();
+  await page
+    .locator("li.own")
+    .filter({ hasText: "Send stale edit" })
+    .getByText(/Delivered$/)
+    .waitFor();
+  await page.waitForFunction(
+    () =>
+      document.querySelector("#message-text").value ===
+      "Keep competing revision",
+  );
+  await page.reload();
+  await page.locator("#message-text").waitFor();
+  assert.equal(
+    await page.locator("#message-text").inputValue(),
+    "Keep competing revision",
+  );
+  console.log("Passed competing draft preservation through send and reload.");
+  await page.evaluate(async () => {
+    const { chatTools } = await import("./chat-tools.js");
+    const copy = document.querySelector("main").cloneNode(true);
+    const lookup = (id) =>
+      copy.querySelector("#" + id) ||
+      document.getElementById(id).cloneNode(true);
+    const tools = chatTools(
+      lookup,
+      (en) => en,
+      lookup("message-text"),
+      () => {},
+      () => {},
+    );
+    for (let i = 0; i < 36; i++) {
+      tools.restoreQuote(i, "quote " + i);
+      tools.enter(i);
+      if (tools.submission("text").text !== "> quote " + i + "\ntext")
+        throw Error("Quote restore");
+    }
+    tools.enter(34);
+    if (tools.submission("text").text !== "text")
+      throw Error("Retained inactive quote");
+  });
   await page.locator("#message-text").fill("Unsent draft");
+  await page.locator("#message-text:not([data-saving])").waitFor();
+  assert.equal(
+    await page.evaluate(async () => {
+      const { openDatabase } = await import("./device.js");
+      const db = await openDatabase();
+      try {
+        const store = db.transaction("identity").objectStore("identity");
+        const records = await new Promise((resolve, reject) => {
+          const request = store.getAll(
+            IDBKeyRange.bound("draft/", "draft/\uffff"),
+          );
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        const { localPreference } = await import("./outbox.js");
+        const { savedBinding } = await import("./device.js");
+        const { hex } = await import("./wire.js");
+        const peer = await localPreference("last-recipient");
+        const name =
+          "draft/" +
+          hex((await savedBinding()).certificate.account_ed25519_pub) +
+          "/" +
+          peer.account +
+          "/" +
+          peer.device;
+        const draft = await localPreference(name);
+        return (
+          draft?.text === "Unsent draft" &&
+          records.some(
+            (x) => x.encrypted && x.revision === draft.revision && !x.text,
+          )
+        );
+      } finally {
+        db.close();
+      }
+    }),
+    true,
+  );
+  // Boot with a damaged but present script. In-app settings are unavailable.
+  const linkedDevice = await page.locator("#device-id").textContent();
+  const activeScope = await page.evaluate(async () => {
+    const registration = await navigator.serviceWorker.ready;
+    const cacheName = (await caches.keys()).find((key) =>
+      key.startsWith("mesh-talk-pwa:" + registration.scope + ":"),
+    );
+    const cache = await caches.open(cacheName);
+    if (
+      (await cache.match("./recover.html")) ||
+      (await cache.match("./recover.js"))
+    )
+      throw Error("Recovery must be independent");
+    await cache.put(
+      "./app.js",
+      new Response("// damaged shell", {
+        headers: { "Content-Type": "application/javascript" },
+      }),
+    );
+    await (
+      await caches.open("other-app")
+    ).put("./unrelated", new Response("preserve"));
+    return registration.scope;
+  });
+  await page.evaluate(() =>
+    localStorage.setItem("mesh-talk.language", "zh-Hans"),
+  );
+  await page.reload();
+  await page.locator("#launch a").waitFor();
+  assert.ok(await page.locator("#compose").isHidden());
+  assert.equal(await page.locator("html").getAttribute("lang"), "zh-Hans");
+  assert.match(await page.locator("#launch").innerText(), /正在打开聊天/);
+  await page.evaluate(() => localStorage.setItem("mesh-talk.language", "en"));
+  await page.locator("#launch a").click();
+  await page.locator("#restore:enabled").waitFor();
+  await capture("recovery-entry");
+  await page.locator("#restore").click();
+  await page.getByText(/App files verified/).waitFor();
+  assert.equal(
+    await page.evaluate(
+      async () => (await navigator.serviceWorker.ready).scope,
+    ),
+    activeScope,
+  );
+  assert.equal(
+    await page.evaluate(async () => (await caches.match("./unrelated")).text()),
+    "preserve",
+  );
+  await context.setOffline(true);
+  await page.locator("a").click();
+  await page.locator("#compose:visible").waitFor();
+  assert.equal(await page.locator("#device-id").textContent(), linkedDevice);
+  await context.setOffline(false);
+  console.log(
+    "Passed independent recovery from a corrupt startup module and offline return with the same device.",
+  );
+  assert.equal(
+    await page.locator("#message-text").inputValue(),
+    "Unsent draft",
+  );
+  await page.evaluate(async () => {
+    const { saveDraft, localPreference } = await import("./outbox.js");
+    const name = "draft/synthetic";
+    const rev = await saveDraft(name, undefined, "one");
+    const next = await saveDraft(name, rev, "two");
+    let blocked = false;
+    try {
+      await saveDraft(name, rev, "");
+    } catch {
+      blocked = true;
+    }
+    if (!blocked || (await localPreference(name)).text !== "two")
+      throw Error("Stale writer cleared draft");
+    await saveDraft(name, next, "");
+    const entries = [];
+    try {
+      for (let i = 0; i < 32; i++) {
+        const key = "draft/test-limit-" + i;
+        try {
+          entries.push([key, await saveDraft(key, undefined, "test")]);
+        } catch (error) {
+          if (error.name !== "ConstraintError" || i !== 31) throw error;
+          break;
+        }
+      }
+      if (entries.length !== 31) throw Error("Draft cap missing");
+    } finally {
+      for (const [n, rev] of entries) await saveDraft(n, rev, "");
+    }
+  });
+  console.log(
+    "Passed encrypted unsent draft recovery on reload and stale writer rejection.",
+  );
   await page.locator("#return").click();
   await page.locator("#recent").getByText("Draft: Unsent draft").waitFor();
   await capture("draft");
+  await page.locator("#people-tab").click();
+  await page.locator("#recent").waitFor();
+  await search.fill("Recip");
+  await page.locator("#recent").click();
+  await page.locator("#return").click();
+  await page.locator("#people-tab[aria-current]").waitFor();
+  assert.equal(await search.inputValue(), "Recip");
+  await search.fill("unsent draft");
+  await page.locator("#no-results").waitFor();
+  await page.locator("#chats-tab").click();
+  assert.equal(await search.inputValue(), "");
   await search.fill("unsent draft");
   await page.locator("#recent").click();
+  assert.ok(await page.locator("#dock").isHidden());
   assert.equal(
     await page.locator("#message-text").inputValue(),
     "Unsent draft",
@@ -1583,6 +2320,122 @@ try {
     "Passed cold online relaunch, stable message identity and refusal handling.",
   );
   if (process.env.PWA_TEST_OFFICE === "1") {
+    // Exercise preflight failures before the desktop is stopped. Neither a
+    // reload nor a second automatic submission may bypass the pause.
+    for (const failure of ["denied", "proof"]) {
+      const marker = "Paused preflight " + failure;
+      assert.equal(
+        await page.evaluate(
+          async ({ failure, marker }) => {
+            const { queueText, deliverPending, localPreference, pendingWork } =
+              await import("./outbox.js");
+            const { GatewayError } = await import("./recipient.js");
+            const target = await localPreference("last-recipient");
+            await queueText(
+              target,
+              marker,
+              undefined,
+              undefined,
+              "test-backup",
+            );
+            const reason =
+              failure === "denied"
+                ? new GatewayError("/v1/challenge", 403)
+                : Error("Gateway identity changed");
+            try {
+              await deliverPending(undefined, target, {
+                probe: async () => {
+                  throw reason;
+                },
+              });
+            } catch (error) {
+              if (error !== reason) throw error;
+            }
+            return pendingWork(target);
+          },
+          { failure, marker },
+        ),
+        "manual",
+      );
+      await page.reload();
+      await page
+        .getByText("Sending paused. Check access and tap Retry.")
+        .waitFor();
+      if (failure === "denied") {
+        const saved = await pending();
+        assert.equal(saved.length, 1);
+        // Stop a read behind the actual conversation lock, then lose the
+        // network before it can issue a challenge. Recovery must still read.
+        await page.evaluate(() => {
+          const locks = navigator.locks;
+          const request = locks.request.bind(locks);
+          const original = window.fetch;
+          window.afterSuspend = [];
+          window.fetch = (...args) => {
+            if (!navigator.onLine)
+              window.afterSuspend.push(
+                new URL(args[0], location.href).pathname,
+              );
+            return original(...args);
+          };
+          window.restoreNetwork = () => {
+            window.fetch = original;
+            delete navigator.onLine;
+            window.dispatchEvent(new Event("online"));
+            return window.afterSuspend;
+          };
+
+          locks.request = (name, ...args) => {
+            if (!name.startsWith("mesh-talk-pwa/dm/"))
+              return request(name, ...args);
+            delete locks.request;
+            void request(name, () => {
+              Object.defineProperty(navigator, "onLine", {
+                value: false,
+                configurable: true,
+              });
+              window.dispatchEvent(new Event("offline"));
+              window.lockSuspended = true;
+            });
+            return request(name, ...args);
+          };
+          document.getElementById("refresh").click();
+        });
+        await page.waitForFunction(
+          () =>
+            window.lockSuspended &&
+            !document.getElementById("refresh").disabled,
+        );
+        assert.deepEqual(
+          await page.evaluate(() => window.restoreNetwork()),
+          [],
+        );
+        console.log(
+          "Passed offline transition while waiting for conversation lock.",
+        );
+        peer.stdin.write("/account-msg " + account + " InboxDuringPause\n");
+        await nextMatch(/from .*: (InboxDuringPause)$/);
+        await page
+          .locator("#reply-list")
+          .getByText("InboxDuringPause", { exact: true })
+          .waitFor({ timeout: 35000 });
+        assert.deepEqual(await pending(), saved);
+        assert.ok(await page.locator("#deliver").isVisible());
+        assert.equal(observed.get(marker) ?? 0, 0);
+        console.log(
+          "Passed automatic inbox reads with the original send still paused.",
+        );
+      }
+      await page.locator("#deliver").click();
+      await page
+        .locator("li.own")
+        .filter({ hasText: marker })
+        .getByText(/Delivered$/)
+        .waitFor();
+      assert.deepEqual(await pending(), []);
+      if (failure === "denied") assert.equal(observed.get(marker), 1);
+    }
+    console.log("Passed durable denial and invalid preflight proof pauses.");
     const { verifyOffice } =
       await import("./validation/pwa-office-fixture.mjs");
     const httpOnly = process.env.PWA_TEST_GATEWAY_OUTAGE === "http-only";
@@ -1648,6 +2501,91 @@ try {
     });
     if (process.env.PWA_TEST_NATIVE_OFFICE !== "1") await restoreGateway();
     else {
+      // The office fixture has switched back to the paired computer and
+      // stopped both relays. Exercise the same conversation without a retry.
+      await page.locator("#close").click();
+      await page.waitForFunction(() => history.state?.view === "chat");
+      child.stdin.write("/probe 127.0.0.1:" + port + "\n");
+      await queue("Return via paired computer");
+      await readMatch(peerLines, /(Return via paired computer)/);
+      const returned = page
+        .locator("#reply-list li.own")
+        .filter({ hasText: "Return via paired computer" });
+      await returned.getByText(/Delivered$/).waitFor();
+      peer.stdin.write(
+        "/account-msg " + account + " Reply after route change\n",
+      );
+      assert.equal(
+        await readMatch(
+          peerLines,
+          /(account message sent|account send failed:.*)/,
+        ),
+        "account message sent",
+      );
+      const reply = page.getByText("Reply after route change", { exact: true });
+      // Record the gateway arrival separately from the foreground timer.
+      const started = Date.now();
+      const reads = [];
+      function recordRead(response) {
+        if (response.url().endsWith("/v1/account-chat"))
+          reads.push([Date.now() - started, response.status()]);
+      }
+      page.on("response", recordRead);
+      try {
+        await nextMatch(/from .*: (Reply after route change)$/);
+        console.log(
+          "Gateway received route change reply after ms",
+          Date.now() - started,
+        );
+        await reply.waitFor({ timeout: 35000 });
+      } finally {
+        page.off("response", recordRead);
+        console.log(
+          "Foreground account reads (ms, status)",
+          JSON.stringify(reads),
+        );
+      }
+      const rounds = Number(process.env.PWA_TEST_RECONNECT_ROUNDS ?? 1);
+      assert.ok(Number.isSafeInteger(rounds) && rounds >= 1 && rounds <= 60);
+      const desktopRead = () =>
+        page.waitForResponse(
+          (response) =>
+            response.url().endsWith("/v1/account-chat") && response.ok(),
+          { timeout: 45000 },
+        );
+      for (let round = 0; round < rounds; round++) {
+        await context.setOffline(true);
+        await page.reload();
+        await page.locator("#compose:visible").waitFor();
+        await reply.waitFor();
+        await Promise.all([desktopRead(), context.setOffline(false)]);
+        // Opt-in soak runs must also see the next automatic foreground read.
+        if (rounds > 1) await desktopRead();
+        await returned.getByText(/Delivered$/).waitFor();
+        const messages = await page.locator("#reply-list li").allTextContents();
+        let previous = -1;
+        for (const text of [
+          "Offline custody via public office",
+          "Direct native office delivery",
+          "Direct native office reply",
+          "Return via paired computer",
+          "Reply after route change",
+        ]) {
+          const matches = messages
+            .map((message, index) => (message.includes(text) ? index : -1))
+            .filter((index) => index >= 0);
+          assert.equal(matches.length, 1, text);
+          assert.ok(matches[0] > previous, text);
+          previous = matches[0];
+        }
+        assert.deepEqual(await pending(), []);
+      }
+      assert.equal(observed.get("Return via paired computer"), 1);
+      console.log(
+        "Passed two-way chat on return to PC and ordered, duplicate-free history across",
+        rounds,
+        "offline reloads.",
+      );
       assert.equal(observed.get("Offline custody via public office"), 1);
       if (httpOnly) assert.equal(observed.get("Upgraded pending message"), 1);
       assert.equal(
@@ -1673,6 +2611,7 @@ try {
   else await page.locator("#reload-contacts").click();
   await page.getByText(/contact permissions.*403/).waitFor();
   assert.deepEqual(errors, []);
+  await verifyPhoneAudit();
   console.log(
     "Passed durable message queue, cross-origin HTTPS enrollment, denied proof, lost response recovery, single use, signed native recipient discovery, two-way native DM delivery, retry after a tampered desktop response, and offline reload.",
   );

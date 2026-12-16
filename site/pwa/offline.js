@@ -1,4 +1,4 @@
-function inspect(worker, repair) {
+function ask(worker, action) {
   return new Promise((resolve) => {
     const { port1, port2 } = new MessageChannel();
     const done = (ok) => {
@@ -6,13 +6,16 @@ function inspect(worker, repair) {
       port1.close();
       resolve(ok);
     };
-    const timer = setTimeout(() => done(false), repair ? 20000 : 4000);
-    port1.onmessage = (event) => done(event.data === true);
-    worker.postMessage(repair ? "repair-shell" : "check-shell", [port2]);
+    const timer = setTimeout(
+      () => done(false),
+      action === "repair-shell" ? 20000 : 4000,
+    );
+    port1.onmessage = (event) => done(event.data);
+    worker.postMessage(action, [port2]);
   });
 }
 
-export async function prepareOfflineLaunch($, t, deviceReady) {
+export async function prepareOfflineLaunch($, t, deviceReady, canReload) {
   const status = $("offline-status"),
     repair = $("repair"),
     update = $("update-status");
@@ -32,6 +35,15 @@ export async function prepareOfflineLaunch($, t, deviceReady) {
   }
   try {
     const registration = await navigator.serviceWorker.register("./sw.js");
+    const apply = $("apply-update"),
+      checkUpdate = $("check-update");
+    const ready = () => {
+      apply.hidden = false;
+      update.textContent = t(
+        "Update ready. Your saved messages will stay on this device.",
+        "新版本已就绪。已保存的消息会保留在本机。",
+      );
+    };
     function watch() {
       const worker = registration.installing || registration.waiting;
       if (!worker) return;
@@ -43,18 +55,88 @@ export async function prepareOfflineLaunch($, t, deviceReady) {
               "Update failed. Your current version is still available.",
               "更新失败，仍可使用当前版本。",
             );
-        } else if (worker.state === "installed" && registration.active) {
-          update.textContent = t(
-            "Update ready. Finish drafts, close all Mesh Talk windows and reopen.",
-            "更新已就绪。请先处理草稿，关闭所有 Mesh Talk 窗口后重新打开。",
-          );
-        }
+        } else if (worker.state === "installed" && registration.active) ready();
       }
       worker.addEventListener("statechange", report);
       report();
     }
     registration.onupdatefound = watch;
     watch();
+    checkUpdate.hidden = false;
+    checkUpdate.onclick = async () => {
+      checkUpdate.disabled = true;
+      update.textContent = t("Checking for updates…", "正在检查更新…");
+      try {
+        await registration.update();
+        if (registration.waiting) ready();
+        else if (!registration.installing)
+          update.textContent = t("Up to date.", "已是最新版本。");
+      } catch {
+        update.textContent = t(
+          "Could not check. Reconnect and try again.",
+          "检查失败，请联网后重试。",
+        );
+      } finally {
+        checkUpdate.disabled = false;
+      }
+    };
+    apply.onclick = async () => {
+      const worker = registration.waiting;
+      if (!worker) return checkUpdate.click();
+      apply.disabled = true;
+      let timer;
+      function finish() {
+        clearTimeout(timer);
+        navigator.serviceWorker.removeEventListener(
+          "controllerchange",
+          changed,
+        );
+        apply.disabled = false;
+      }
+      function changed() {
+        if (navigator.serviceWorker.controller !== worker) return;
+        finish();
+        if (canReload()) location.reload();
+        else
+          update.textContent = t(
+            "Reopen after saving your work.",
+            "请保存当前内容后重新打开。",
+          );
+      }
+      try {
+        if (!canReload()) {
+          update.textContent = t(
+            "Finish editing or sending before updating.",
+            "请先完成编辑或发送，再更新。",
+          );
+          return finish();
+        }
+        navigator.serviceWorker.addEventListener("controllerchange", changed);
+        if (!(await ask(worker, "activate-alone"))) {
+          update.textContent = t(
+            "Close other Mesh Talk windows and try again.",
+            "请先关闭其他 Mesh Talk 窗口，再重试。",
+          );
+          return finish();
+        }
+        if (apply.disabled) {
+          timer = setTimeout(() => {
+            finish();
+            update.textContent = t(
+              "Reopen to finish updating.",
+              "请重新打开以完成更新。",
+            );
+          }, 10000);
+          changed();
+        }
+      } catch {
+        finish();
+        update.textContent = t(
+          "Reopen to retry the update.",
+          "请重新打开以重试更新。",
+        );
+      }
+    };
     let busy = false;
     async function check(repairing = false) {
       if (busy || !registration.active) return;
@@ -63,7 +145,12 @@ export async function prepareOfflineLaunch($, t, deviceReady) {
         status.textContent = repairing
           ? t("Repairing offline launch…", "正在修复离线启动…")
           : t("Checking offline launch…", "正在检查离线启动…");
-        if (await inspect(registration.active, repairing)) {
+        if (
+          await ask(
+            registration.active,
+            repairing ? "repair-shell" : "check-shell",
+          )
+        ) {
           status.textContent = deviceReady
             ? t("Ready to open offline.", "可离线打开。")
             : t(
@@ -80,9 +167,18 @@ export async function prepareOfflineLaunch($, t, deviceReady) {
     }
     repair.onclick = () =>
       registration.active ? check(true) : location.reload();
-    $("settings").addEventListener("click", () => check());
-    $("forwarding").addEventListener("click", () => check());
+    $("details").addEventListener("check-offline", () => check());
     await navigator.serviceWorker.ready;
+    const build = await ask(registration.active, "build");
+    if (typeof build === "string")
+      $("app-build").textContent = t("Build ", "版本 ") + build;
+    $("details").addEventListener("language-changed", () => {
+      if (typeof build === "string")
+        $("app-build").textContent = t("Build ", "版本 ") + build;
+      if (registration.waiting) ready();
+      else if (!registration.installing) update.textContent = "";
+      if (!busy) void check();
+    });
     await check();
   } catch {
     fail();

@@ -26,6 +26,12 @@
     <script type="module" src="./app.js"></script>
   </head>
   <body>
+    <dialog id="privacy-gate">
+      <h2>Mesh Talk</h2>
+      <p id="privacy-status" role="status"></p>
+      <button id="privacy-action" data-zh="重新打开">Reopen</button
+      ><button id="privacy-cancel" hidden data-zh="取消">Cancel</button>
+    </dialog>
     <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
       <symbol id="back" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7" /></symbol>
       <symbol id="lock" viewBox="0 0 24 24">
@@ -109,8 +115,13 @@
           <svg><path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6" /></svg>
         </button>
       </div>
-      <div id="launch" role="status" data-zh="正在打开聊天…">
-        Opening chats…
+      <div id="launch" role="status">
+        <span lang="en">Opening chats…</span>
+        <span lang="zh-Hans">正在打开聊天…</span>
+        <a href="./recover.html">
+          <span lang="en">Trouble opening? Repair online</span>
+          <span lang="zh-Hans">无法打开？联网修复</span>
+        </a>
       </div>
       <section class="setup" id="link" hidden>
         <div id="unsupported" hidden>
@@ -196,6 +207,7 @@
               </button>
               <p id="install-feedback" role="status"></p>
               <p
+                data-platform="ios"
                 data-zh="iPhone 或 iPad：在 Safari 点「分享 → 添加到主屏幕」。如有「作为网页 App 打开」，请开启后点「添加」。找不到入口可检查「编辑操作」。"
               >
                 iPhone or iPad · In Safari, choose Share → Add to Home Screen.
@@ -203,17 +215,24 @@
                 Actions if missing.
               </p>
               <p
-                data-zh="Android：在 Chrome 菜单点「安装应用」或「添加到主屏幕」。从图标启动后再扫码。"
+                data-platform="android"
+                data-zh="Android：在 Chrome 菜单点「安装应用」或「添加到主屏幕」。从图标启动后再扫码。如果仍有地址栏，请在 Chrome 菜单选择安装应用。"
               >
                 Android · In Chrome’s menu, choose Install app or Add to Home
-                screen. Launch from the icon before scanning.
+                screen. Launch from the icon before scanning. If a shortcut
+                opens a browser tab, use Install app in Chrome.
               </p>
               <p
-                data-zh="电脑：在 Chrome 地址栏点安装图标。在 macOS 14 或更高版本的 Safari 中选「文件 → 添加到程序坞」。"
+                data-platform="desktop"
+                data-zh="电脑：点 Chrome 地址栏安装图标，或在菜单的「投放、保存和分享」中选择安装网页。在 macOS 14 或更高版本的 Safari 中选「文件 → 添加到程序坞」。"
               >
-                Desktop · Use Chrome’s address bar install icon or Safari’s File
-                → Add to Dock on macOS 14 or later.
+                Desktop · Use Chrome’s address bar install icon or Cast, save,
+                and share → Install page as app. In Safari choose File → Add to
+                Dock on macOS 14 or later.
               </p>
+              <button id="all-platforms" data-zh="其他设备的安装方式">
+                Other devices
+              </button>
               <p
                 data-zh="内置浏览器中请通过右上角菜单复制应用链接，在系统浏览器中打开。也可以继续在这里配对。"
               >
@@ -293,6 +312,104 @@
         <div id="contacts"></div>
         <p id="recipient-status" role="status"></p>
       </section>
+      <section id="preferences" class="setup" hidden>
+        <h2 data-zh="已配对电脑">Paired computer</h2>
+        <div class="pref-group">
+          <button data-detail="device-settings">
+            <svg aria-hidden="true" viewBox="0 0 24 24">
+              <rect x="2" y="4" width="20" height="14" rx="3" />
+              <path d="M8 21h8m-4-3v3" />
+            </svg>
+            <span
+              ><strong id="computer-name" dir="auto"></strong
+              ><small data-zh="设备信息与重新配对"
+                >Devices and pairing</small
+              ></span
+            >
+          </button>
+          <button data-detail="nodes">
+            <svg aria-hidden="true" viewBox="0 0 24 24">
+              <use href="#route-icon" />
+            </svg>
+            <span data-zh="转发节点">Forwarding nodes</span>
+          </button>
+        </div>
+        <h2 data-zh="应用">App</h2>
+        <div class="pref-group">
+          <button id="app-lock" data-zh="应用锁">App lock</button>
+          <label hidden class="language-row"
+            ><span data-zh="离开后锁定">Lock after leaving</span
+            ><select id="lock-delay">
+              <option value="0" data-zh="立即">Immediately</option>
+              <option value="60" data-zh="1 分钟">1 min</option>
+              <option value="300" data-zh="5 分钟">5 min</option>
+              <option value="900" data-zh="15 分钟">15 min</option>
+            </select></label
+          >
+          <button id="text-switch" role="switch" aria-checked="false">
+            <svg aria-hidden="true" viewBox="0 0 24 24">
+              <path d="M2 18 8 5l6 13M4 14h8m3 4 3.5-8 3.5 8m-6-2h5" />
+            </svg>
+            <span data-zh="放大文字">Larger text</span>
+          </button>
+          <label class="language-row">
+            <span data-common="settings.language" data-zh="语言">Language</span>
+            <select id="language">
+              <option value="system" data-zh="跟随系统">System default</option>
+              <option value="en" lang="en">English</option>
+              <option value="zh-Hans" lang="zh-Hans">简体中文</option>
+            </select>
+          </label>
+          <small id="language-status" role="status"></small>
+          <button data-detail="app-updates">
+            <svg aria-hidden="true" viewBox="0 0 24 24">
+              <path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6" /></svg
+            ><span data-zh="版本与离线资源">Updates and offline access</span>
+          </button>
+          <button data-detail="public-link">
+            <svg aria-hidden="true" viewBox="0 0 24 24">
+              <path
+                d="M12 15V2m-4 4 4-4 4 4M7 10H5a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2h-2"
+              />
+            </svg>
+            <span data-zh="分享应用链接">Share app link</span>
+          </button>
+        </div>
+      </section>
+      <nav id="dock" aria-label="Main" hidden>
+        <div id="destinations">
+          <button id="chats-tab" aria-current="page">
+            <svg aria-hidden="true" viewBox="0 0 24 24">
+              <use href="#bubble" /></svg
+            ><span data-zh="聊天">Chats</span>
+          </button>
+          <button id="people-tab">
+            <svg aria-hidden="true" viewBox="0 0 24 24">
+              <circle cx="9" cy="8" r="4" />
+              <path
+                d="M2 21v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1M16 4a4 4 0 0 1 0 8m2 3q4 1 4 6"
+              /></svg
+            ><span data-common="contactVisibility.section" data-zh="联系人"
+              >Contacts</span
+            >
+          </button>
+          <button id="prefs-tab">
+            <svg aria-hidden="true" viewBox="0 0 24 24">
+              <path
+                d="m10 2-.6 2.2-2.3 1.3L5 5 3 8.5 4.6 10v4L3 15.5 5 19l2.1-.5 2.3 1.3L10 22h4l.6-2.2 2.3-1.3 2.1.5 2-3.5-1.6-1.5v-4L21 8.5 19 5l-2.1.5-2.3-1.3L14 2Z"
+              />
+              <circle cx="12" cy="12" r="3.5" /></svg
+            ><span data-common="settings.title" data-zh="设置">Settings</span>
+          </button>
+        </div>
+        <button id="new-chat" aria-label="New chat">
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path
+              d="M12 4H6a3 3 0 0 0-3 3v11a3 3 0 0 0 3 3h11a3 3 0 0 0 3-3v-6M9 15l1-4L19 2l3 3-9 9-4 1Zm8-11 3 3"
+            />
+          </svg>
+        </button>
+      </nav>
       <section id="chat" hidden>
         <div id="lookup" hidden>
           <input
@@ -324,7 +441,11 @@
               </p>
               <button id="greet" data-zh="你好 👋">Hi 👋</button>
             </div>
-            <ul id="reply-list" aria-label="Recent messages" role="log"></ul>
+            <ul
+              id="reply-list"
+              aria-label="Recent messages"
+              aria-live="polite"
+            ></ul>
           </div>
           <button id="latest" hidden>
             <svg aria-hidden="true"><use href="#arrow" /></svg
@@ -333,7 +454,14 @@
         </div>
         <div class="notice">
           <span id="send-status" role="status"></span
-          ><button id="deliver" hidden data-zh="重试">Retry</button>
+          ><button
+            id="deliver"
+            hidden
+            data-common="common.retry"
+            data-zh="重试"
+          >
+            Retry
+          </button>
         </div>
         <div id="quote" role="status" hidden>
           <div>
@@ -342,6 +470,7 @@
           </div>
           <button class="icon" id="discard">×</button>
         </div>
+        <small id="draft-warning" role="status"></small>
         <form id="compose">
           <textarea
             id="message-text"
@@ -374,7 +503,9 @@
         Quote reply
       </button>
       <button id="copy-message" data-zh="复制消息">Copy message</button>
-      <button id="cancel-action" data-zh="取消">Cancel</button>
+      <button id="cancel-action" data-common="common.cancel" data-zh="取消">
+        Cancel
+      </button>
     </dialog>
     <dialog id="camera" aria-labelledby="camera-title">
       <strong id="camera-title" data-zh="将电脑二维码放入取景框"
@@ -384,7 +515,9 @@
       <small data-zh="仅扫描这台电脑上的 Mesh Talk 二维码"
         >Scan only a Mesh Talk code from your computer</small
       >
-      <button id="stop-scan" data-zh="取消">Cancel</button>
+      <button id="stop-scan" data-common="common.cancel" data-zh="取消">
+        Cancel
+      </button>
     </dialog>
     <dialog id="details" aria-labelledby="details-title">
       <div class="bar">
@@ -416,6 +549,31 @@
       </section>
       <details id="office-settings" hidden>
         <summary data-zh="邮局设置">Post-office access</summary>
+        <details id="alerts">
+          <summary data-zh="公网邮局提醒与通行密钥">
+            Public office alerts and passkeys
+          </summary>
+          <p
+            data-zh="仅提醒本次聊天的邮箱活动，可能包含回执。通知隐藏内容。通行密钥保护此设备在该邮局的通知设置。"
+          >
+            Private alerts for this chat’s mailbox activity, including receipts.
+            A passkey protects notification setup on this device at this office.
+          </p>
+          <button data-op="status" data-zh="查看状态">Check status</button>
+          <button data-op="subscribe" data-zh="开启提醒">Enable alerts</button>
+          <button data-op="unsubscribe" data-zh="关闭提醒">Mute alerts</button>
+          <button data-op="test" data-zh="发送测试通知">Send test</button>
+          <button data-op="switch" data-zh="停用原邮局推送">
+            Stop previous push subscription
+          </button>
+          <button data-op="register" data-zh="添加邮局通行密钥">
+            Add office passkey
+          </button>
+          <button data-op="remove" data-zh="移除邮局通行密钥">
+            Remove office passkey
+          </button>
+          <p id="alert-status" role="status"></p>
+        </details>
         <p id="route-status" role="status"></p>
         <button
           type="button"
@@ -547,11 +705,19 @@
         <p role="status" id="office-status"></p>
         <aside class="connection-guide" hidden id="office-guide"></aside>
       </details>
-      <p id="update-status" role="status"></p>
-      <p id="offline-status" role="status"></p>
-      <button id="repair" hidden data-zh="联网修复离线启动">
-        Repair offline launch online
-      </button>
+      <section id="app-updates">
+        <h2 data-zh="版本与离线资源">Updates and offline access</h2>
+        <small id="app-build"></small>
+        <button id="check-update" hidden data-zh="检查更新">
+          Check for updates
+        </button>
+        <button id="apply-update" hidden data-zh="立即更新">Update now</button>
+        <p id="update-status" role="status"></p>
+        <p id="offline-status" role="status"></p>
+        <button id="repair" hidden data-zh="联网修复离线启动">
+          Repair offline launch online
+        </button>
+      </section>
       <label id="reading"
         ><span data-zh="放大文字">Larger text</span
         ><input type="checkbox" id="large-text"
@@ -563,6 +729,13 @@
             >Home page only, without a pairing invitation</span
           ><input id="public-address" readonly dir="ltr"
         /></label>
+        <figure id="install-qr" hidden>
+          <img width="225" height="225" alt="" draggable="false" />
+          <figcaption data-zh="扫码打开应用并按提示安装。此码不含账号授权。">
+            Scan to open and follow the installation steps. This code cannot
+            link an account.
+          </figcaption>
+        </figure>
         <button id="copy-home" data-zh="复制链接">Copy link</button>
         <button id="share-home" hidden data-zh="分享链接">Share link</button>
         <p role="status" id="share-feedback"></p>

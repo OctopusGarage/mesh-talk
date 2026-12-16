@@ -192,6 +192,12 @@ setting. Suppress selection on controls and expose selectable message text
 in the action sheet. Repair only missing public files of the active revision.
 Never clear identity or outbox data to repair offline launch.
 
+Keep Chats, Contacts and Settings local to the paired home screen. Reuse the
+verified directory and keep search and scroll state in memory per tab.
+Switching tabs must not start directory requests or chat timers. Hide the
+bottom navigation during pairing and conversation entry to leave room for the
+keyboard. Keep route selection scoped to the open conversation.
+
 ## Resolve the local AI evaluator once per run
 
 Different installed Codex versions can expose different catalogs for the same
@@ -782,15 +788,42 @@ Restore pending sends from the outbox even when the app missed the online
 event. Retry transport failures and temporary gateway failures after 1.5,
 3, 6 and 12 seconds. A hidden chat makes no new attempts. Preserve the
 original delivery path and message ID. Authorization and proof errors stop
-automatic retries in the current chat. Keep manual retry available.
+automatic submissions of the affected message. The same timer continues
+authorized foreground reads while manual retry is available.
 
 ## Keep phone message actions compatible with desktop text chat
 
 Search only the visible conversation previews and the loaded message window.
-Keep draft quotes in the tab, keyed by account and device. Submit an excerpt
+Store quotes with the encrypted draft, keyed by account and device. Submit an excerpt
 as ordinary message text through the existing encrypted queue. A quote is
 removable context before sending, never a verified attribution or a separate
 delivery event. Retry only the original queued message.
+
+## Keep mobile reading state private to the installed client
+
+Use the existing encrypted IndexedDB identity store for up to 32 unsent
+text drafts and a derived index of 32 recent chats per linked account.
+Key by account and recipient device. Preserve a newer draft in another
+window through revision checks. Only a successful queue transaction
+can consume the matching draft during submission. A reading anchor and
+a local new-message count never acknowledge delivery or mark remote
+messages read. A missing anchor falls back to the latest message.
+The verified directory remains authoritative for contact selection.
+Keep the online recovery entry independent from the offline shell. Verify
+an evicted asset against the active version before serving its replacement.
+Verify every cached digest before reporting offline readiness. Concurrent checks
+share the same work. Idle clients do no work.
+Version changes require explicit activation or the normal worker lifecycle.
+Do not replace an active editor or force a different window to reload.
+
+## Commit phone work before choosing a network route
+
+The PWA stores text and quotes together under the installation key. Other windows
+observe revision changes without sharing draft bodies. A send with a configured
+backup starts as a durable desktop intent. Only before the first submission may it
+be sealed for that backup with the same logical ID. Once a route can have received
+the message, retries stay with that owner. Only verified custody permits a manual
+copy of the signed event to another office. See the [phone recovery rules](ai-coding-reliability.md).
 
 ## Test the mobile PWA on Cloudflare before opening its integration PR
 
@@ -1377,7 +1410,10 @@ replies arrive without exposing restricted content or fetching artwork.
 
 The paired desktop opens authenticated, sealed phone requests and uses its
 ordinary account outbox. Bind each request ID to the phone key and reuse it
-after response loss. Return only recent eligible text and delivery evidence.
+after response loss. The desktop delivery worker owns the first attempt even
+if the phone disconnects. Advance the desktop history revision once per new
+acceptance so the open conversation can refresh without a restart. Return only
+recent eligible text and delivery evidence.
 A recipient needs no browser RPC. Test with an independently built older node
 because two matching development builds can hide a protocol dependency.
 
@@ -1401,6 +1437,15 @@ only. Keep ambiguous submissions with their original delivery owner. Publish
 short-lived signed device presence through the approved directory while the
 conversation is active. Directory visibility, custody and delivery are
 independent. See [office setup](post-office-federation.md#browser-access-and-public-post-office).
+
+An expired office introduction removes the route. It must not erase an
+authenticated browser mailbox binding. When an account DM is accepted, include
+a route-less recipient with an exact, unambiguous current account binding and
+an established DM session or a signed browser identity. Apply current privacy
+policy and deduplicate by device before committing the existing outbox. Never
+turn this evidence into a dial address, live presence or a delivery receipt.
+This also covers prior office-only contacts whose last proof carries the
+office port. Do not replay completed account messages to newly learned devices.
 
 ## Keep nearby publishing in Mesh Talk
 
@@ -1704,3 +1749,12 @@ receipt reports attachment retention separately. Use the transfer size limit for
 streaming, the inline limit for preview and the archive limit for backup. Keep
 the logical capacity budget optional and never evict live files automatically.
 See [Favorite lifetime and storage](favorites.md#lifetime-and-files).
+
+## Separate local unlock from office access
+
+Keep desktop pairing authoritative. Scope WebAuthn verification to the configured
+PWA origin and an authorized device. Persist the local PRF gate separately from
+the office credential. Rotate encrypted records on an exclusive maintenance
+launch before admitting writers. Trigger private mailbox alerts only from new
+bridge deposits. Treat notification delivery as advisory. See
+[mobile alerts and verification](post-office-federation.md#mobile-alerts-and-verification).

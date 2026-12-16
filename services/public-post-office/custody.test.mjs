@@ -32,6 +32,15 @@ test("custody survives process replacement, retries and account revocation", asy
   const mailbox = "4d544633" + "ab".repeat(28);
   const admin = crypto.randomUUID();
   const hash = hex(await digest(text("Bearer " + admin)));
+  const push = process.env.PWA_TEST_AUTHENTICATOR === "1";
+  const keys = await crypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" },
+    true,
+    ["sign", "verify"],
+  );
+  const pubKey = Buffer.from(
+    await crypto.subtle.exportKey("raw", keys.publicKey),
+  ).toString("base64url");
   const source = await officeModules();
   function start() {
     return new Miniflare({
@@ -44,6 +53,13 @@ test("custody survives process replacement, retries and account revocation", asy
         NODE_SIGNING_PKCS8: nodePkcs8,
         ACCOUNT_KEYS: [...roots, owner].join(","),
         PWA_ORIGIN: "https://example.org",
+        ...(push
+          ? {
+              VAPID_PUBLIC_KEY: pubKey,
+              VAPID_PRIVATE_KEY: "disabled-for-test",
+              VAPID_SUBJECT: "https://example.org",
+            }
+          : {}),
       },
     });
   }
@@ -189,6 +205,47 @@ test("custody survives process replacement, retries and account revocation", asy
         .status,
       200,
     );
+    async function mobileProof(op, response) {
+      return signed("mobile", owner, {
+        certificate,
+        packet: JSON.stringify({ op, response }),
+      });
+    }
+    const mobileStatus = await mobileProof("status");
+    const status = await call("mobile", owner, mobileStatus);
+    assert.equal(status.status, 200);
+    assert.deepEqual(await status.json(), {
+      version: 1,
+      passkeys: true,
+      pushKey: push ? pubKey : null,
+      id: null,
+      enabled: false,
+    });
+    assert.equal((await call("mobile", owner, mobileStatus)).status, 403);
+    const register = await call("mobile", owner, await mobileProof("register"));
+    assert.match((await register.json()).challenge, /^[a-zA-Z0-9_-]{43}$/);
+    assert.equal(
+      (await call("mobile", owner, await mobileProof("register", {}))).status,
+      403,
+    );
+    assert.equal(
+      (await call("mobile", owner, await mobileProof("subscribe"))).status,
+      400,
+    );
+    if (process.env.PWA_TEST_AUTHENTICATOR === "1") {
+      const { checkMobile } =
+        await import("../../scripts/validation/pwa-mobile.mjs");
+      await checkMobile(async (data) => {
+        const packet = JSON.stringify(data);
+        const result = await call(
+          "mobile",
+          owner,
+          await signed("mobile", owner, { packet, certificate }),
+        );
+        assert.equal(result.status, 200, data.op);
+        return result.json();
+      });
+    }
     const now = Math.floor(Date.now() / 1000);
     async function announce(account, expires, signatureOverride) {
       const lease = JSON.stringify({
@@ -461,4 +518,101 @@ test("idle bridge detects silent proxy loss and never treats pong as mail", asyn
   await assert.rejects(second, { status: 403 });
   t.mock.timers.tick(60000);
   assert.equal(frames.length, 3);
+});
+
+test("bridge notifications coalesce, encrypt, retry, expire and revoke", async (t) => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { setup, enqueue, mobile, drain, clear } = await import("./mobile.mjs");
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  const sql = {
+    exec(q, ...params) {
+      if (!params.length && q.includes(";")) return db.exec(q);
+      const rows = db.prepare(q).all(...params);
+      return { toArray: () => rows };
+    },
+  };
+  setup(sql);
+  db.exec(
+    "CREATE TABLE settings(disabled INTEGER);CREATE TABLE bridges(device TEXT,mailbox TEXT);INSERT INTO bridges VALUES('bridge','box')",
+  );
+  const ctx = {
+    storage: {
+      sql,
+      getAlarm: async () => null,
+      setAlarm: async () => {},
+      transactionSync: (fn) => fn(),
+    },
+  };
+  const pair = async () => {
+    const keys = await crypto.subtle.generateKey(
+      { name: "ECDSA", namedCurve: "P-256" },
+      true,
+      ["sign", "verify"],
+    );
+    return {
+      publicKey: Buffer.from(
+        await crypto.subtle.exportKey("raw", keys.publicKey),
+      ).toString("base64url"),
+      privateKey: (await crypto.subtle.exportKey("jwk", keys.privateKey)).d,
+    };
+  };
+  const vapid = await pair();
+  const env = {
+    VAPID_PRIVATE_KEY: vapid.privateKey,
+    VAPID_PUBLIC_KEY: vapid.publicKey,
+    VAPID_SUBJECT: "https://example.org",
+  };
+  const b = { device: "phone", mailbox: "box" };
+  const p = {
+    op: "subscribe",
+    token: "ab".repeat(16),
+    subscription: {
+      endpoint: "https://localhost/test",
+      keys: {
+        auth: Buffer.alloc(16).toString("base64url"),
+        p256dh: (await pair()).publicKey,
+      },
+    },
+  };
+  const call = () => mobile(ctx, env, b, p, () => true);
+  assert.equal((await call())[0], 400);
+  p.subscription.endpoint = "https://web.push.apple.com/fake";
+  assert.equal((await call())[0], 200);
+  const get = () => db.prepare("SELECT * FROM alerts").get();
+  enqueue(sql, b);
+  assert.equal(get().due, null);
+  const bridge = { ...b, device: "bridge" };
+  enqueue(sql, bridge);
+  const due = get().due;
+  enqueue(sql, bridge);
+  assert.equal(get().due, due);
+  let status = 503;
+  const send = t.mock.method(
+    globalThis,
+    "fetch",
+    async () => new Response(null, { status }),
+  );
+  const run = async () => {
+    db.exec("UPDATE alerts SET due=0");
+    await drain(ctx, env);
+  };
+  await run();
+  assert.equal(send.mock.callCount(), 1);
+  const { body, headers, redirect } = send.mock.calls[0].arguments[1];
+  assert.equal(body.byteLength, 4096);
+  assert.equal(redirect, "error");
+  assert.match(headers.authorization, /^vapid /);
+  assert.equal(get().attempts, 1);
+  status = 201;
+  await run();
+  assert.equal(get().due, null);
+  status = 410;
+  await run();
+  assert.equal(get(), undefined);
+  await call();
+  enqueue(sql, bridge);
+  clear(sql, "phone");
+  await run();
+  assert.equal(send.mock.callCount(), 3);
 });

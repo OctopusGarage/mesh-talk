@@ -33,31 +33,35 @@ export function addressScope(url) {
   return "public";
 }
 
-export function routePanel(t) {
+export function routePanel(t, locale = navigator.language) {
   const bar = document.getElementById("forwarding");
   const list = document.getElementById("nodes");
-  const format = new Intl.DateTimeFormat(navigator.language, {
-    hour: "numeric",
-    minute: "2-digit",
-    second: "2-digit",
-  });
-  const scope = {
-    local: t("Loopback", "本机"),
-    lan: t("LAN", "内网"),
-    public: t("Public", "外网"),
-    unknown: t("Scope unknown", "范围未知"),
-  };
-  const labels = {
-    unknown: t("Not checked", "未检测"),
-    checking: t("Checking…", "检测中…"),
-    reachable: t("Reachable", "可达"),
-    failed: t("Unreachable", "不可达"),
-    invalid: t("Unverified", "验证失败"),
-    denied: t("Access denied", "无权限"),
-    offline: t("Phone offline", "手机离线"),
-    stale: t("Recheck", "待复查"),
-    error: t("Service error", "服务异常"),
-  };
+  let format, scope, labels;
+  function localize(locale) {
+    format = new Intl.DateTimeFormat(locale, {
+      hour: "numeric",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+    scope = {
+      local: t("Loopback", "本机"),
+      lan: t("LAN", "内网"),
+      public: t("Public", "外网"),
+      unknown: t("Scope unknown", "范围未知"),
+    };
+    labels = {
+      unknown: t("Not checked", "未检测"),
+      checking: t("Checking…", "检测中…"),
+      reachable: t("Reachable", "可达"),
+      failed: t("Unreachable", "不可达"),
+      invalid: t("Unverified", "验证失败"),
+      denied: t("Access denied", "无权限"),
+      offline: t("Phone offline", "手机离线"),
+      stale: t("Recheck", "待复查"),
+      error: t("Service error", "服务异常"),
+    };
+  }
+  localize(locale);
   const id = (office) => (office ? office.url + "|" + office.key : "desktop");
   let owner,
     chat,
@@ -114,6 +118,8 @@ export function routePanel(t) {
         status: element("small", ""),
         button: element("button", t("Check", "检测")),
       };
+      row.scope = scope[addressScope(url)];
+      row.button.textContent = t("Check", "检测");
       entries.set(key, row);
       row.active = active;
       const heading = element("strong", name + " · " + row.scope);
@@ -186,5 +192,5 @@ export function routePanel(t) {
     }
     refresh();
   }
-  return { configure, watch, refresh, reset };
+  return { configure, watch, refresh, reset, localize };
 }

@@ -3,7 +3,7 @@ use super::{BrowserAccess, PublicIdentity};
 use crate::node::{DeliveryStatus, MessageDestination, NodeError, OutgoingMessageRequest};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 const DOMAIN: &[u8] = b"mesh-talk-phone-account-v1";
 
@@ -156,6 +156,24 @@ impl BrowserAccess {
         Ok(())
     }
 
+    async fn enqueue_phone_text(
+        &self,
+        request: &OutgoingMessageRequest,
+        authorize: impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
+    ) -> Result<crate::eventlog::event::EventId, NodeError> {
+        // WAL acceptance already wakes the delivery worker. An HTTP deadline
+        // must never cancel a destination after taking its first attempt.
+        let result = self
+            .node
+            .enqueue_message_once_if(request, authorize)
+            .await?;
+        if !result.duplicate {
+            // No desktop composer ran to refresh this account conversation.
+            self.node.note_account_history_change();
+        }
+        Ok(result.message_id)
+    }
+
     pub(crate) async fn account_command(
         &self,
         device: PublicIdentity,
@@ -201,20 +219,13 @@ impl BrowserAccess {
                 reply_to: None,
                 expires_at_ms: None,
             };
-            let result = self
-                .node
-                .enqueue_message_once_if(&request, |accept| {
+            accepted = Some(
+                self.enqueue_phone_text(&request, |accept| {
                     self.authorize_target(&device, &command)?;
                     accept()
                 })
-                .await?;
-            accepted = Some(result.message_id);
-            // The durable delivery owner continues after this bounded initial attempt.
-            let _ = tokio::time::timeout(
-                Duration::from_secs(4),
-                self.node.flush_delivery(result.message_id),
-            )
-            .await;
+                .await?,
+            );
         }
         let _privacy = self.node.privacy.gate.read().await;
         self.authorize_target(&device, &command)?;
@@ -360,6 +371,61 @@ fn sent_copies(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn phone_send_refreshes_desktop_once_and_leaves_first_attempt_to_worker() {
+        use crate::identity::{account::Account, device::DeviceIdentity};
+        let dir = tempfile::tempdir().unwrap();
+        let peer = Account::generate();
+        let proof = crate::discovery::Announce::new_with_account(
+            &DeviceIdentity::generate(),
+            &peer,
+            "recipient",
+            47475,
+        );
+        let (node, _, _) = crate::node::test_support::node_with_files(
+            dir.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &proof,
+        );
+        let access = BrowserAccess::open(node.clone(), dir.path(), "pw").unwrap();
+        let request = OutgoingMessageRequest {
+            request_id: [42; 32],
+            destination: MessageDestination::Account(peer.account_id()),
+            text: b"gateway text".to_vec(),
+            reply_to: None,
+            expires_at_ms: None,
+        };
+        let before = node.account_history_revision();
+        let mut ui = node.subscribe_ui_changes();
+        let id = access
+            .enqueue_phone_text(&request, |accept| accept())
+            .await
+            .unwrap();
+        assert!(ui.has_changed().unwrap());
+        ui.borrow_and_update();
+        let history = node.account_history(&peer.account_id(), 10).unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].id, id);
+        assert_eq!(history[0].text, request.text);
+        assert_eq!(
+            access
+                .enqueue_phone_text(&request, |accept| accept())
+                .await
+                .unwrap(),
+            id
+        );
+        assert!(
+            access
+                .enqueue_phone_text(&request, |_| Err(NodeError::Authorization("denied".into())))
+                .await
+                .is_err()
+        );
+        assert_eq!(node.account_history_revision(), before + 1);
+        assert!(!ui.has_changed().unwrap());
+        assert!(node.delivery.lock().unwrap().has_first_attempt(id));
+    }
+
     #[test]
     fn phone_history_version_tracks_scope_delivery_content_and_removal() {
         let mut rows = [serde_json::json!({"id":"a","text":"hi","delivered":false})];

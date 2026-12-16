@@ -1,3 +1,5 @@
+import { privacy } from "./privacy.js";
+import { alerts } from "./alerts.js";
 import { prepareOfflineLaunch } from "./offline.js";
 import { installControls } from "./install.js";
 import { chatTools } from "./chat-tools.js";
@@ -11,11 +13,14 @@ import {
 } from "./connection.js";
 import {
   deliverPending,
+  pendingWork,
+  temporaryDeliveryFailure,
   openHistory,
   resumeSentHistory,
   verifySentHistory,
   hasOfficeWork,
   queueText,
+  saveDraft,
   replies,
   localPreference,
 } from "./outbox.js";
@@ -38,6 +43,12 @@ if (history.state?.view === "details") history.replaceState(null, "");
 if (history.state?.sheet)
   history.replaceState({ view: history.state.view }, "");
 let scan = location.hash;
+const notification = /^#alert=([a-f0-9]{32})$/.exec(scan)?.[1];
+if (notification) {
+  scan = "";
+  history.replaceState(null, "", location.pathname);
+}
+
 if (scan) history.replaceState(null, "", location.pathname + location.search);
 async function scannedInvitation(fragment) {
   if (fragment.length > 2048) throw Error("Invalid desktop invitation");
@@ -50,6 +61,17 @@ async function scannedInvitation(fragment) {
   if (!fields || new URL(fields[5]).origin !== fields[5])
     throw Error("Invalid desktop invitation");
   const [, code, account, ed, x, gateway, tls, ca, target] = fields;
+  // All incoming links, including camera and paste, share this identity gate.
+  // Read the stored binding even if the initial UI restore is still in flight.
+  const binding = target && (linked || (await savedBinding()));
+  if (
+    binding &&
+    (gateway !== binding.gateway ||
+      account !== hex(binding.certificate.account_ed25519_pub) ||
+      ed !== hex(binding.source.ed25519_pub) ||
+      x !== hex(binding.source.x25519_pub))
+  )
+    throw Error("Gateway identity changed");
   if (tls && tls !== "none") {
     const [, , start, end] = tls.split(".");
     if (Number(start) >= Number(end)) throw Error("Invalid desktop invitation");
@@ -72,34 +94,58 @@ async function scannedInvitation(fragment) {
   };
 }
 const $ = (id) => document.getElementById(id);
-const zh = /^zh/i.test(navigator.language);
+const language = $("language");
+try {
+  const choice = localStorage.getItem("mesh-talk.language");
+  if (["en", "zh-Hans"].includes(choice)) language.value = choice;
+} catch {}
+const systemLocale = () =>
+  navigator.languages?.find((code) => /^(zh|en)(-|$)/i.test(code)) ??
+  navigator.language;
+let locale = language.value === "system" ? systemLocale() : language.value,
+  zh = /^zh/i.test(locale);
 const t = (en, cn) => (zh ? cn : en);
-if (zh) {
-  document.documentElement.lang = "zh-Hans";
-  for (const element of document.querySelectorAll("[data-zh]"))
-    element.textContent = element.dataset.zh;
-  for (const [id, label] of Object.entries({
-    return: "返回",
-    settings: "连接详情",
-    close: "关闭",
-    send: "发送",
-    refresh: "检查回复",
-    "reload-contacts": "刷新联系人",
-    "grant-data": "邮箱授权信息",
-    "reply-list": "最近消息",
-    "message-text": "消息",
-  }))
-    $(id).setAttribute("aria-label", label);
-  $("invitation").placeholder = "粘贴完整邀请";
-  $("message-text").placeholder = "输入消息";
+const captions = [...document.querySelectorAll("[data-zh]")].map((node) => [
+  node,
+  node.textContent,
+]);
+const labels = Object.entries({
+  dock: "主导航",
+  "new-chat": "发起聊天",
+  return: "返回",
+  settings: "连接详情",
+  close: "关闭",
+  send: "发送",
+  refresh: "检查回复",
+  "reload-contacts": "刷新联系人",
+  "grant-data": "邮箱授权信息",
+  "reply-list": "最近消息",
+  "message-text": "消息",
+}).map(([id, cn]) => [$(id), $(id).getAttribute("aria-label"), cn]);
+const placeholders = [
+  $("invitation").placeholder,
+  $("message-text").placeholder,
+];
+function applyLanguage() {
+  document.documentElement.lang = zh ? "zh-Hans" : "en";
+  for (const [node, en] of captions) {
+    // Leave populated previews, errors and dynamic actions to their owners.
+    if (node.textContent === en || node.textContent === node.dataset.zh)
+      node.textContent = t(en, node.dataset.zh);
+  }
+  for (const [node, en, cn] of labels)
+    node.setAttribute("aria-label", t(en, cn));
+  $("invitation").placeholder = t(placeholders[0], "粘贴完整邀请");
+  $("message-text").placeholder = t(placeholders[1], "输入消息");
 }
+applyLanguage();
 installControls($, t);
 const dialog = $("details"),
   field = $("message-text"),
   status = $("send-status");
 const retry = $("deliver"),
   refresh = $("refresh");
-const panel = routePanel(t);
+const panel = routePanel(t, locale);
 let savedOffices = [];
 function updateNodes() {
   const peer = screen === "chat" ? recipient : undefined;
@@ -136,43 +182,186 @@ function rememberSheet(sheet) {
     { once: true },
   );
 }
-const tools = chatTools($, t, field, rememberSheet);
-const dayFormat = new Intl.DateTimeFormat(navigator.language, {
-  dateStyle: "medium",
-});
-const timeFormat = new Intl.DateTimeFormat(navigator.language, {
-  hour: "numeric",
-  minute: "2-digit",
-});
+const tools = chatTools($, t, field, rememberSheet, schedulePosition);
+let dayFormat, timeFormat;
+function dateFormats() {
+  dayFormat = new Intl.DateTimeFormat(locale, {
+    dateStyle: "medium",
+  });
+  timeFormat = new Intl.DateTimeFormat(locale, {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+dateFormats();
+let viewportFrame;
+function scheduleViewport() {
+  if (!viewportFrame) viewportFrame = requestAnimationFrame(viewport);
+}
 function viewport() {
+  viewportFrame = undefined;
   const viewport = window.visualViewport;
   if (!viewport || viewport.scale !== 1) return;
+  const messages = $("history");
+  const pinned = !messages.closest("[hidden]") && tools.nearEnd();
   const root = document.documentElement.style;
   root.setProperty("--visible-height", viewport.height + "px");
   root.setProperty(
     "--keyboard-gap",
     Math.max(0, innerHeight - viewport.height - viewport.offsetTop) + "px",
   );
-  const messages = $("history");
-  const pinned =
-    !messages.closest("[hidden]") &&
-    messages.scrollHeight - messages.scrollTop - messages.clientHeight < 60;
   document.querySelector("main").style.height = viewport.height + "px";
   document.querySelector("main").style.top = viewport.offsetTop + "px";
   if (pinned) messages.scrollTop = messages.scrollHeight;
   tools.update();
 }
-window.visualViewport?.addEventListener("resize", viewport);
-window.visualViewport?.addEventListener("scroll", viewport);
+window.visualViewport?.addEventListener("resize", scheduleViewport);
+window.visualViewport?.addEventListener("scroll", scheduleViewport);
 viewport();
+window.addEventListener("pageshow", scheduleViewport);
+document.addEventListener("focusin", scheduleViewport);
+// A short standalone swipe starts inside the screen, leaving the outer
+// system gesture strip and interactive controls to their native owners.
+let edge;
+const chatView = $("chat");
+chatView.addEventListener(
+  "touchstart",
+  (event) => {
+    edge = undefined;
+    if (
+      !document.documentElement.hasAttribute("data-standalone") ||
+      event.touches.length !== 1 ||
+      event.target.closest("input,textarea,button,a,select,dialog") ||
+      !$("lookup").hidden ||
+      sending
+    )
+      return;
+    const { clientX: x, clientY: y } = event.touches[0];
+    if (x >= 16 && x <= 40) edge = { x, y, at: event.timeStamp };
+  },
+  { passive: true },
+);
+chatView.addEventListener(
+  "touchmove",
+  (event) => {
+    if (
+      edge &&
+      (event.touches.length !== 1 ||
+        Math.abs(event.touches[0].clientY - edge.y) > 26)
+    )
+      edge = undefined;
+  },
+  { passive: true },
+);
+chatView.addEventListener("touchcancel", () => {
+  edge = undefined;
+});
+chatView.addEventListener("touchend", (event) => {
+  const start = edge;
+  edge = undefined;
+  const touch = event.changedTouches[0];
+  if (
+    start &&
+    touch &&
+    !event.touches.length &&
+    screen === "chat" &&
+    !sending &&
+    !document.querySelector("dialog[open]") &&
+    event.timeStamp - start.at < 550 &&
+    touch.clientX - start.x > 80 &&
+    Math.abs(touch.clientY - start.y) < 26
+  )
+    $("return").click();
+});
+// Root destinations share the verified directory. Switching tabs stays local.
+const destinations = [...$("destinations").children];
+const rootViews = [$("choose"), $("choose"), $("preferences")];
+const searches = ["", ""],
+  offsets = [0, 0, 0];
+let rootIndex = 0;
+function selectRoot(index, reset = false) {
+  if (screen !== "choose" || $("contacts").inert) return;
+  const search = $("chat-search");
+  if (reset) {
+    searches.fill("");
+    offsets.fill(0);
+  } else if (index !== rootIndex || !returning) {
+    offsets[rootIndex] = rootViews[rootIndex].scrollTop;
+    if (rootIndex !== 2) searches[rootIndex] = search.value;
+    if (rootIndex === index) offsets[index] = 0;
+  }
+  rootIndex = index;
+  destinations.forEach((button, i) => {
+    if (i === index) button.setAttribute("aria-current", "page");
+    else button.removeAttribute("aria-current");
+  });
+  $("destinations").style.setProperty("--tab", index);
+  $("title").textContent = destinations[index].textContent.trim();
+  $("preferences").hidden = index !== 2;
+  $("choose").hidden =
+    $("reload-contacts").hidden =
+    $("settings").hidden =
+      index === 2;
+  if (index === 2) {
+    $("computer-name").textContent = new URL(linked.gateway).host;
+    $("text-switch").setAttribute("aria-checked", String(largeText.checked));
+  } else {
+    $("choose").classList.toggle("directory", index === 1);
+    search.placeholder =
+      index === 1
+        ? t("Search contacts", "搜索联系人")
+        : t("Search names and previews", "搜索联系人和消息预览");
+    search.setAttribute("aria-label", search.placeholder);
+    search.value = searches[index];
+    tools.filter();
+  }
+  rootViews[index].scrollTop = offsets[index];
+}
+destinations.forEach((button, i) => (button.onclick = () => selectRoot(i)));
+$("new-chat").onclick = () => {
+  if ($("contacts").inert) return;
+  selectRoot(1);
+  $("chat-search").value = "";
+  tools.filter();
+  $("chat-search").focus();
+};
+$("text-switch").onclick = () => largeText.click();
+for (const button of $("preferences").querySelectorAll("[data-detail]")) {
+  button.onclick = () => {
+    const target = $(button.dataset.detail);
+    openDetails(button);
+    if (target instanceof HTMLDetailsElement) target.open = true;
+    target.scrollIntoView({ block: "nearest" });
+  };
+}
+let returning = false,
+  returnDevice;
 function show(next) {
+  returning = screen === "chat" && next === "choose";
+  if (screen === "choose" && next === "chat" && rootIndex !== 2) {
+    offsets[rootIndex] = $("choose").scrollTop;
+    searches[rootIndex] = $("chat-search").value;
+    returnDevice = recipient?.device;
+  }
+  if (screen === "chat" && next !== "chat") {
+    savePosition();
+    void flushDraft();
+  }
+
   clearTimeout(timer);
-  if (next === "chat" && history.state?.view !== "chat")
+  if (
+    next === "chat" &&
+    history.state?.view !== "chat" &&
+    !history.state?.preferences
+  )
     history.pushState({ view: "chat" }, "");
   screen = next;
   tools.enter(recipient && chatKey(recipient));
   updateNodes();
   for (const id of ["link", "choose", "chat"]) $(id).hidden = next !== id;
+  $("settings").hidden = false;
+  $("dock").hidden = next !== "choose";
+  $("preferences").hidden = true;
   const chatting = next === "chat";
   $("return").hidden = !(chatting || (next === "link" && linked));
   $("brand").hidden = chatting;
@@ -233,6 +422,11 @@ function show(next) {
     $("pair-guide").hidden = true;
     $("invitation").value = "";
   }
+  if (next === "choose") {
+    selectRoot(returning ? rootIndex : 0, !returning);
+    if (!returning) returnDevice = undefined;
+  }
+  returning = false;
   if (chatting) {
     resize();
     tools.update();
@@ -332,6 +526,7 @@ function describe(error, office = false) {
   if (!zh) return reason;
   return (
     {
+      "Retry the saved message first": "发送已暂停，请先重试已保存的消息。",
       "Post-office identity changed": "邮局身份验证失败，请核对签名公钥。",
       "Enter an HTTPS origin for the post office":
         "请输入邮局的 HTTPS 地址，不要包含路径。",
@@ -366,12 +561,20 @@ try {
   const missing = [];
   if (!globalThis.indexedDB?.open) missing.push("IndexedDB");
   if (!navigator.locks?.request) missing.push("Web Locks");
+  if (
+    !globalThis.isSecureContext ||
+    !globalThis.crypto?.subtle ||
+    !globalThis.crypto?.getRandomValues
+  )
+    missing.push("Web Crypto");
   if (missing.length) {
     message.textContent =
       "This browser session blocks " +
       missing.join(" and ") +
-      ". Allow site storage and open this page in a recent version of Safari or Chrome. Then reload.";
+      ". Allow site storage and open this page over HTTPS in a recent version of Safari or Chrome. Then reload.";
   } else {
+    await privacy(t);
+    alerts(t, () => ({ peer: recipient, office: officeRoute }));
     identity.textContent = await deviceId(await loadDevice());
     deviceReady = true;
   }
@@ -390,13 +593,30 @@ if (!deviceReady) {
   if (zh)
     message.textContent = t(
       "",
-      "当前浏览器无法安全保存设备或使用所需的加密功能。请检查网站存储权限，或在新版 Safari 或 Chrome 中重新打开。",
+      "当前浏览器无法安全保存设备或使用所需的加密功能。请检查网站存储权限，并使用新版 Safari 或 Chrome 通过 HTTPS 重新打开。",
     );
   identity.textContent = t("Unavailable", "不可用");
   pair.hidden = true;
   document.getElementById("pair-intro").hidden = true;
 }
-prepareOfflineLaunch($, t, deviceReady);
+prepareOfflineLaunch(
+  $,
+  t,
+  deviceReady,
+  () =>
+    !sending &&
+    !restoring &&
+    !field.value &&
+    !$("invitation").value &&
+    !urlField.readOnly &&
+    urlField.value === (selectedOffice?.url ?? "") &&
+    keyField.value === (selectedOffice?.key ?? "") &&
+    !field.hasAttribute("data-saving") &&
+    $("quote").hidden &&
+    !editor?.dirty &&
+    !draftWarning.textContent &&
+    dialog.open,
+);
 function bind(binding) {
   linked = binding;
   $("linked").textContent =
@@ -490,19 +710,24 @@ async function checkSentCopy() {
             );
   }
 }
-function openDetails() {
+function openDetails(opener) {
   if (dialog.open || sending) return;
   clearTimeout(timer);
   showRoute();
   panel.refresh();
+  // WebKit taps may leave focus on the body. Let the native dialog
+  // remember the actual trigger without scrolling or retaining it ourselves.
+  opener?.focus({ preventScroll: true });
   dialog.showModal();
+  dialog.dispatchEvent(new Event("check-offline"));
   void checkSentCopy();
   if (officeRoute && $("office-settings").open) void refreshSuggestions();
   dialog.scrollTop = 0;
   if (history.state?.view !== "details")
     history.pushState({ view: "details" }, "");
 }
-$("settings").onclick = $("forwarding").onclick = openDetails;
+$("settings").onclick = $("forwarding").onclick = (event) =>
+  openDetails(event.currentTarget);
 $("close").onclick = () => dialog.close();
 dialog.onclose = () => {
   detailsSession++;
@@ -559,9 +784,18 @@ $("return").onclick = () => {
   show("choose");
   loadContacts();
 };
-$("recent").onclick = () => {
+$("recent").onclick = async () => {
+  const target = recipient;
   show("chat");
-  checkOnOpen();
+  clearTimeout(timer);
+  try {
+    await restoreRetry(target);
+    if (screen !== "chat" || recipient !== target || sending) return;
+    if (retry.hidden) checkOnOpen();
+    else schedule();
+  } catch (error) {
+    if (recipient === target) status.textContent = describe(error);
+  }
 };
 let scanned, displayedRoot, releaseRoot;
 const manual = $("manual"),
@@ -619,7 +853,10 @@ function displayScan() {
   $("rescan").hidden = !scanned && !$("link").classList.contains("diagnosing");
   $("link").classList.toggle("confirming", !!scanned);
   linkButton.hidden = !scanned && !manual.open;
-  if (!scanned) linkButton.textContent = t("Link this phone", "连接此设备");
+  if (linked && scanned?.target)
+    linkButton.textContent = t("Open chat", "打开对话");
+  else if (!scanned)
+    linkButton.textContent = t("Link this phone", "连接此设备");
   $("scan-host").textContent = scanned
     ? t("Confirm this is your computer\n", "请确认这是你自己的电脑\n") +
       scanned.invitation.gateway
@@ -645,6 +882,7 @@ $("rescan").onclick = () => {
 const largeText = $("large-text");
 largeText.checked = document.documentElement.hasAttribute("data-large-text");
 largeText.onchange = () => {
+  $("text-switch").setAttribute("aria-checked", String(largeText.checked));
   document.documentElement.toggleAttribute(
     "data-large-text",
     largeText.checked,
@@ -659,6 +897,7 @@ largeText.onchange = () => {
 $("scan").onclick = async () => {
   message.textContent = "";
   try {
+    $("scan").focus({ preventScroll: true });
     const scanning = scanCode($("camera"), t);
     if ($("camera").open) rememberSheet($("camera"));
     const text = await scanning;
@@ -784,6 +1023,7 @@ function avatarTone(peer) {
   return String(peer.account.charCodeAt(0) % 4);
 }
 let contactView = 0;
+const contactPeers = new WeakMap();
 const contactList = $("contacts"),
   reloadContacts = $("reload-contacts");
 reloadContacts.onclick = loadContacts;
@@ -795,6 +1035,9 @@ async function loadContacts() {
   $("clear-search").hidden = $("no-results").hidden = true;
   $("recipient-status").textContent = "";
   const hint = $("contact-hint");
+  hint.dataset.state = "loading";
+  hint.classList.remove("directory-label");
+  hint.hidden = false;
   hint.textContent = t("Loading contacts…", "正在加载联系人…");
   try {
     let contacts,
@@ -809,11 +1052,20 @@ async function loadContacts() {
       if (!contacts?.length) throw error;
       cached = true;
     }
+    await loadRecents();
     const peers = contacts.filter((peer) => peer.device !== recipient?.device);
+    peers.sort(
+      (a, b) =>
+        (recents.get(chatKey(b))?.clock ?? 0) -
+        (recents.get(chatKey(a))?.clock ?? 0),
+    );
     if (view !== contactView) return;
+    hint.dataset.cached = String(cached);
+    hint.dataset.state = contacts.length ? "ready" : "empty";
+    hint.classList.toggle("directory-label", !!peers.length && !cached);
     hint.textContent = peers.length
-      ? t("Contacts", "联系人")
-      : recipient
+      ? t("Start a chat", "发起聊天")
+      : recipient && contacts.length
         ? ""
         : t(
             "No contacts available. Keep your computer and a contact online, then refresh.",
@@ -825,6 +1077,9 @@ async function loadContacts() {
         "Computer offline · saved contacts",
         "电脑离线 · 已保存的联系人",
       );
+    const counts = new Map();
+    for (const { name } of peers)
+      counts.set(name.trim(), (counts.get(name.trim()) ?? 0) + 1);
     for (const peer of peers) {
       const row = document.createElement("button");
       const initial = document.createElement("span");
@@ -839,7 +1094,8 @@ async function loadContacts() {
         peer.name.trim() || t("Unnamed contact", "未命名联系人");
       const summary = document.createElement("div");
       summary.append(name);
-      if (drafts.has(chatKey(peer)) || previews.has(chatKey(peer))) {
+      if (drafts.has(chatKey(peer)) || recents.has(chatKey(peer))) {
+        row.classList.add("has-preview");
         const preview = document.createElement("small");
         preview.dir = "auto";
         row.classList.toggle("draft", drafts.has(chatKey(peer)));
@@ -847,21 +1103,19 @@ async function loadContacts() {
         summary.append(preview);
       }
       row.append(initial, summary);
-      if (
-        peers.some(
-          (other) => other !== peer && other.name.trim() === peer.name.trim(),
-        )
-      ) {
+      if (counts.get(peer.name.trim()) > 1) {
         const suffix = document.createElement("small");
         suffix.textContent = peer.account.slice(-6);
         row.append(suffix);
       }
+      contactPeers.set(row, peer);
       row.onclick = () =>
         cached ? openChat(peer) : selectRecipient(peer.device, peer);
       contactList.append(row);
     }
   } catch (error) {
     if (view !== contactView) return;
+    hint.dataset.state = "failed";
     hint.textContent = t(
       "Your phone is linked. Check your computer and refresh.",
       "手机已连接。请检查电脑是否在线，然后刷新。",
@@ -872,6 +1126,22 @@ async function loadContacts() {
       reloadContacts.disabled = false;
       $("contacts").removeAttribute("aria-busy");
       tools.filter();
+      if (returnDevice && screen === "choose" && rootIndex !== 2) {
+        if (
+          document.activeElement === document.body ||
+          document.activeElement === $("return")
+        ) {
+          $("choose").scrollTop = offsets[rootIndex];
+          const previous = Array.from(contactList.children).find(
+            (row) =>
+              contactPeers.get(row)?.device === returnDevice && !row.hidden,
+          );
+          const destination =
+            previous ?? (!$("recent").hidden ? $("recent") : $("chat-search"));
+          destination.focus({ preventScroll: true });
+        }
+        returnDevice = undefined;
+      }
     }
   }
 }
@@ -901,9 +1171,253 @@ async function selectRecipient(id, expected) {
         false;
   }
 }
-// Only this tab owns unsent edits. Never put text or contact IDs in history.
-const drafts = new Map(),
-  previews = new Map();
+// Only the current editor writes. Serialize changes with local queue commits.
+let editor,
+  draftTimer,
+  writes = Promise.resolve();
+const draftWarning = $("draft-warning");
+function flushDraft() {
+  clearTimeout(draftTimer);
+  const owner = editor;
+  if (!owner?.dirty) return writes;
+  const { text, quote, generation } = owner;
+  owner.dirty = false;
+  writes = writes
+    .then(async () => {
+      // A lifecycle flush can queue behind the transaction that sends this edit.
+      // Drop that snapshot only after the transaction has committed.
+      if (generation !== owner.generation) return;
+      if (owner.saved === text && owner.savedQuote === quote) {
+        if (owner === editor) draftWarning.textContent = "";
+        return;
+      }
+      owner.revision = await saveDraft(owner.name, owner.revision, text, quote);
+      owner.savedQuote = quote;
+      announceDraft(owner);
+      owner.saved = text;
+      if (owner === editor) draftWarning.textContent = "";
+    })
+    .catch((error) => {
+      owner.dirty = true;
+      if (owner === editor) draftWarning.textContent = draftError(error);
+    });
+  const pending = writes;
+  pending.then(() => {
+    if (owner === editor && pending === writes && !owner.dirty)
+      field.removeAttribute("data-saving");
+  });
+  return writes;
+}
+window.addEventListener("pagehide", flushDraft);
+field.addEventListener("blur", flushDraft);
+async function restoreEditor(peer) {
+  await flushDraft();
+  if (editor?.dirty)
+    throw Error(
+      t(
+        "Return to your previous chat to save the draft.",
+        "请返回原对话处理未保存的草稿。",
+      ),
+    );
+  const name =
+    "draft/" +
+    hex(linked.certificate.account_ed25519_pub) +
+    "/" +
+    chatKey(peer);
+  const saved = await localPreference(name);
+  editor = { name, peer, generation: 0 };
+  applyDraft(editor, saved);
+  watchDraft();
+}
+
+function draftError(error) {
+  switch (error.name) {
+    case "VersionError":
+      return t(
+        "Another window changed this draft. Copy your text before reopening.",
+        "另一窗口已更改草稿。请先复制当前内容再重新打开。",
+      );
+    case "ConstraintError":
+      return t(
+        "32 drafts saved. Clear another draft to save this one.",
+        "已保存 32 份草稿，请清空其他草稿后再保存。",
+      );
+    case "QuotaExceededError":
+      return t(
+        "Storage full. Free space and edit to retry.",
+        "存储空间不足。请释放空间后编辑重试。",
+      );
+    default:
+      return t(
+        "Draft not saved. Keep this window open and check storage.",
+        "草稿未保存。请保持窗口打开并检查存储空间。",
+      );
+  }
+}
+function applyDraft(owner, saved) {
+  clearEditError();
+  const text = saved?.text ?? "",
+    quote = saved?.quote ?? "";
+  Object.assign(owner, {
+    revision: saved?.revision,
+    saved: text,
+    text,
+    savedQuote: quote,
+    quote,
+    dirty: false,
+  });
+  draftWarning.textContent = "";
+  tools.restoreQuote(chatKey(owner.peer), quote);
+  remember(drafts, owner.peer, text || quote);
+  field.removeAttribute("data-saving");
+  field.value = text;
+  resize();
+}
+// Notifications carry only a revision. Re-read the encrypted record for the
+// current editor, never accept draft content or commit authority from a peer.
+let channel;
+function announceDraft(owner) {
+  if (owner === editor) {
+    try {
+      channel?.postMessage(owner.revision ?? null);
+    } catch {
+      /* closing window */
+    }
+  }
+}
+function watchDraft() {
+  channel?.close();
+  channel = undefined;
+  if (!editor || !window.BroadcastChannel) return;
+  try {
+    channel = new BroadcastChannel("mesh-talk/" + editor.name);
+    channel.onmessage = (event) => {
+      if ((editor.revision ?? null) !== event.data) void refreshDraft();
+    };
+  } catch {
+    /* Revision checks also protect browsers without channels. */
+  }
+}
+async function refreshDraft() {
+  const owner = editor;
+  if (!owner || document.hidden) return;
+  if (sending || owner.refreshing) {
+    owner.pendingRefresh = true;
+    return;
+  }
+  owner.pendingRefresh = false;
+  owner.refreshing = true;
+  try {
+    const revision = owner.revision;
+    const saved = await localPreference(owner.name);
+    if (
+      owner !== editor ||
+      sending ||
+      revision !== owner.revision ||
+      saved?.revision === revision
+    )
+      return;
+    if (owner.dirty || field.hasAttribute("data-saving")) return;
+    applyDraft(owner, saved);
+    if (screen === "choose" && recipient) {
+      $("preview").textContent = previewFor(recipient);
+      $("recent").classList.toggle("draft", drafts.has(chatKey(recipient)));
+      if (rootIndex === 0 && $("chat-search").value.trim()) tools.filter();
+    }
+  } catch (error) {
+    if (owner === editor) draftWarning.textContent = draftError(error);
+  } finally {
+    owner.refreshing = false;
+    if (editor === owner && owner.pendingRefresh) void refreshDraft();
+  }
+}
+window.addEventListener("pagehide", () => channel?.close());
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted) {
+    watchDraft();
+    void refreshDraft();
+  }
+});
+
+const drafts = new Map();
+let recents = new Map(),
+  recentName,
+  readingState,
+  readingTimer;
+async function loadRecents() {
+  const name = "recents/" + hex(linked.certificate.account_ed25519_pub);
+  if (recentName === name) return;
+  const list = await localPreference(name).catch(() => []);
+  if (recentName === name) return;
+  recentName = name;
+  recents = new Map(list);
+}
+// A disposable, sealed projection. Never query other chats or advance receipts.
+function project(entry) {
+  const key = chatKey(recipient),
+    name = recentName;
+  if (!name || JSON.stringify(recents.get(key)) === JSON.stringify(entry))
+    return;
+  remember(recents, recipient, entry);
+  void navigator.locks
+    .request("mesh-talk-pwa/" + name, async () => {
+      const entries = new Map(await localPreference(name));
+      const old = entries.get(key);
+      if (old?.clock > entry.clock) return;
+      entries.delete(key);
+      entries.set(key, entry);
+      await localPreference(name, [...entries].slice(-32));
+    })
+    .catch(() => {});
+}
+function anchor() {
+  const top = $("history").getBoundingClientRect().top;
+  for (const node of $("reply-list").children) {
+    if (!node.dataset.message) continue;
+    const rect = node.getBoundingClientRect();
+    if (rect.bottom > top)
+      return { id: node.dataset.message, offset: Math.round(rect.top - top) };
+  }
+}
+function savePosition() {
+  clearTimeout(readingTimer);
+  if (
+    screen !== "chat" ||
+    !readingState ||
+    !$("lookup").hidden ||
+    readingState.key !== chatKey(recipient)
+  )
+    return;
+  const pinned = tools.nearEnd();
+  if (pinned) readingState.unread = [];
+  project({
+    ...readingState.last,
+    incoming: readingState.incoming,
+    unread: readingState.unread,
+    anchor: pinned ? undefined : anchor(),
+  });
+  showUnread();
+}
+function showUnread() {
+  const count = readingState?.unread.length ?? 0;
+  $("latest").classList.toggle("unread", count > 0);
+  $("latest").querySelector("span").textContent = count
+    ? t(count + " new", count + " 条新消息")
+    : t("Latest", "最新消息");
+}
+$("history").addEventListener("scroll", () => {
+  if (!readingState || screen !== "chat" || !$("lookup").hidden) return;
+  if (tools.nearEnd()) {
+    readingState.unread = [];
+    showUnread();
+  }
+  schedulePosition();
+});
+function schedulePosition() {
+  clearTimeout(readingTimer);
+  readingTimer = setTimeout(savePosition, 200);
+}
+window.addEventListener("pagehide", savePosition);
 const chatKey = (peer) => peer.account + "/" + peer.device;
 function remember(map, peer, value) {
   map.delete(chatKey(peer));
@@ -911,43 +1425,66 @@ function remember(map, peer, value) {
   if (map.size > 32) map.delete(map.keys().next().value);
 }
 function previewFor(peer) {
-  const draft = drafts.get(chatKey(peer));
+  const draft = drafts.get(chatKey(peer)),
+    last = recents.get(chatKey(peer));
   return draft
     ? t("Draft: ", "草稿：") + draft.slice(0, 120)
-    : (previews.get(chatKey(peer)) ?? t("Resume chat", "继续上次对话"));
+    : last
+      ? (last.own ? t("You: ", "我：") : "") + last.text
+      : t("Resume chat", "继续上次对话");
 }
 // Reopening the same chat must not keep resetting its next network read.
 // Keep only the latest successful route. Explicit refresh, network recovery,
 // a changed route and queued sends bypass this short UI-only window.
 let lastRead;
 async function openChat(peer, restore = false) {
+  await loadRecents();
   const rows = await openHistory(peer);
-  if (!restore) await localPreference("last-recipient", peer);
+
   if (!recipient || chatKey(recipient) !== chatKey(peer)) {
-    field.value = drafts.get(chatKey(peer)) ?? "";
-    resize();
     const choice = await localPreference(
       "route/" + peer.account + "/" + peer.device,
     );
+    const hints = await localPreference(hintKey());
+    await restoreEditor(peer);
     routeEpoch++;
     nextProbe = 0;
     officeRoute = choice?.office;
     backupOffice = choice?.backup;
-    renderHints(await localPreference(hintKey()));
+    renderHints(hints);
     hideGrant();
     $("office-guide").hidden = true;
     $("office-status").textContent = "";
   }
+  if (!restore) await localPreference("last-recipient", peer).catch(() => {});
   recipient = peer;
-  retry.hidden = !rows.some((row) => row.state === "queued");
-  recoveryStep = retry.hidden ? null : 0;
-  status.textContent = retry.hidden
-    ? ""
-    : t("Saved messages are waiting to send.", "还有消息待发送。");
+  await restoreRetry(peer);
   delay = 5000;
   show("chat");
-  paint(rows, true);
-  checkOnOpen();
+  if (!document.hidden) void navigator.clearAppBadge?.().catch(() => {});
+  paint(rows, true, true);
+  if (!history.state?.preferences) checkOnOpen();
+}
+async function restoreRetry(peer) {
+  const via = officeRoute;
+  const work = await pendingWork(peer, via);
+  if (peer !== recipient || via !== officeRoute) return;
+  retry.hidden = !work;
+  recoveryStep = work === "ready" ? 0 : null;
+  status.textContent =
+    work === "route"
+      ? t(
+          "Retry pending messages using their original route.",
+          "请切回原来的发送路径重试待发消息。",
+        )
+      : work === "manual"
+        ? t(
+            "Sending paused. Check access and tap Retry.",
+            "发送已暂停。请检查权限后点重试。",
+          )
+        : work
+          ? t("Saved messages are waiting to send.", "还有消息待发送。")
+          : "";
 }
 function checkOnOpen() {
   if (retry.hidden && recipient) {
@@ -960,7 +1497,7 @@ function checkOnOpen() {
     } else check();
   }
 }
-function paint(rows, bottom = false) {
+function paint(rows, bottom = false, opening = false) {
   const changed =
     deliveredCopy?.id !== rows.lastDelivery ||
     deliveredCopy?.peer !== recipient;
@@ -971,17 +1508,33 @@ function paint(rows, bottom = false) {
   const follow = bottom || tools.nearEnd();
   $("empty").hidden = !!rows.length;
   const last = rows.at(-1);
-  if (last && recipient)
-    remember(
-      previews,
-      recipient,
-      (last.own ? t("You: ", "我：") : "") + last.text.slice(0, 120),
-    );
+  const saved = opening ? recents.get(chatKey(recipient)) : undefined;
+  const position = opening ? saved?.anchor : !follow ? anchor() : undefined;
+  // Count arrivals by verified identity. An older message can arrive late,
+  // and a sent row can change projection during desktop reconciliation.
+  const previous = opening ? saved : readingState;
+  const incoming = rows.filter((row) => !row.own).map((row) => row.id);
+  const prior = new Set(previous?.incoming ?? incoming);
+  const pending = new Set(previous?.unread);
+  readingState = last
+    ? {
+        key: chatKey(recipient),
+        last: {
+          id: last.id,
+          text: last.text.slice(0, 120),
+          own: !!last.own,
+          clock: last.clock,
+        },
+        incoming,
+        unread: incoming.filter((id) => pending.has(id) || !prior.has(id)),
+      }
+    : undefined;
   const items = [];
   let previousDay;
-  for (const { text, own, state, clock } of rows) {
+  for (const { id, text, own, state, clock } of rows) {
     const row = document.createElement("li"),
       body = document.createElement("button");
+    if (id) row.dataset.message = id;
     body.setAttribute("aria-haspopup", "dialog");
     body.textContent = text;
     body.dir = "auto";
@@ -1031,8 +1584,28 @@ function paint(rows, bottom = false) {
     items.every((node, i) => node.isEqualNode(list.children[i]))
   )
     return;
+  const focused = document.activeElement;
+  const focusId = list.contains(focused)
+    ? focused.closest("li")?.dataset.message
+    : null;
   list.replaceChildren(...items);
-  if (follow) history.scrollTop = history.scrollHeight;
+  if (focusId) {
+    const replacement = items.find((node) => node.dataset.message === focusId);
+    (replacement?.querySelector("button") ?? $("find")).focus({
+      preventScroll: true,
+    });
+  }
+  const target =
+    position && items.find((node) => node.dataset.message === position.id);
+  if (target)
+    history.scrollTop +=
+      target.getBoundingClientRect().top -
+      history.getBoundingClientRect().top -
+      position.offset;
+  else if (follow) history.scrollTop = history.scrollHeight;
+  if (readingState && tools.nearEnd()) readingState.unread = [];
+  showUnread();
+  savePosition();
   tools.update();
 }
 function hintKey() {
@@ -1286,19 +1859,40 @@ async function refreshSuggestions() {
   }
 }
 refreshOffices.onclick = refreshSuggestions;
-async function renderReplies(peer, remote, office, foreground = false) {
+// A lock wait, signing operation or earlier page can outlive its chat.
+function inboxGuard(peer, via, epoch) {
+  return () => {
+    if (
+      !active() ||
+      sending ||
+      recipient !== peer ||
+      officeRoute !== via ||
+      routeEpoch !== epoch
+    )
+      throw new DOMException("Conversation suspended", "AbortError");
+  };
+}
+async function renderReplies(peer, remote, office, foreground = false, guard) {
   const epoch = routeEpoch;
   const rows = remote
     ? await panel.watch(office, () =>
-        replies(peer, true, office, false, foreground, (committed) => {
-          if (
-            recipient === peer &&
-            epoch === routeEpoch &&
-            officeRoute === office &&
-            screen === "chat"
-          )
-            paint(committed);
-        }),
+        replies(
+          peer,
+          true,
+          office,
+          false,
+          foreground,
+          (committed) => {
+            if (
+              recipient === peer &&
+              epoch === routeEpoch &&
+              officeRoute === office &&
+              screen === "chat"
+            )
+              paint(committed);
+          },
+          guard,
+        ),
       )
     : await replies(peer, false);
   if (
@@ -1341,8 +1935,13 @@ function schedule(readAfter = delay) {
     document.hidden
   )
     return;
-  if (!retry.hidden) {
-    if (recoveryStep === null || recoveryStep >= recoveryDelays.length) return;
+  // A paused or exhausted send cannot monopolize the foreground inbox.
+  // Keep one deadline. Reads never grant permission to retry a paused row.
+  if (
+    !retry.hidden &&
+    recoveryStep !== null &&
+    recoveryStep < recoveryDelays.length
+  ) {
     const target = recipient,
       epoch = routeEpoch;
     timer = setTimeout(() => {
@@ -1382,7 +1981,17 @@ async function restoreDesktop(target, via, epoch, now) {
   // A TLS response or an identity challenge alone is insufficient.
   let rows;
   try {
-    rows = await panel.watch(undefined, () => replies(target, true));
+    rows = await panel.watch(undefined, () =>
+      replies(
+        target,
+        true,
+        undefined,
+        false,
+        false,
+        undefined,
+        inboxGuard(target, via, epoch),
+      ),
+    );
   } catch {
     return;
   }
@@ -1404,7 +2013,13 @@ async function check(now = false) {
   const last = $("reply-list").lastElementChild;
   try {
     try {
-      await renderReplies(target, true, via, now);
+      await renderReplies(
+        target,
+        true,
+        via,
+        now,
+        inboxGuard(target, via, epoch),
+      );
       await restoreDesktop(target, via, epoch, now);
     } catch (error) {
       if (
@@ -1425,8 +2040,24 @@ async function check(now = false) {
         !active()
       )
         return;
+      const backup = backupOffice;
       if (!(await failover(error))) throw error;
-      await renderReplies(target, true, officeRoute);
+      // Saving the route yields to navigation, sends and connectivity changes.
+      if (
+        !active() ||
+        sending ||
+        recipient !== target ||
+        routeEpoch !== epoch + 1 ||
+        officeRoute !== backup
+      )
+        return;
+      await renderReplies(
+        target,
+        true,
+        backup,
+        false,
+        inboxGuard(target, backup, routeEpoch),
+      );
     }
     if (recipient === target) {
       if (epoch === routeEpoch && via === officeRoute)
@@ -1438,8 +2069,13 @@ async function check(now = false) {
       if (retry.hidden && !sending) status.textContent = "";
     }
   } catch (error) {
+    if (error.name === "AbortError") return;
     if (recipient === target && retry.hidden && !sending && active()) {
       connection();
+      if (error.retryRequired) {
+        retry.hidden = false;
+        recoveryStep = null;
+      }
       status.textContent = describe(error, !!officeRoute);
     }
     delay = 30000;
@@ -1450,8 +2086,8 @@ async function check(now = false) {
 }
 function resumeChat(now = false) {
   if (!active() || sending || reading || !recipient) return;
-  if (retry.hidden) check(now);
-  else if (recoveryStep !== null) {
+  if (retry.hidden || recoveryStep === null) check(now);
+  else {
     recoveryStep = 0;
     send(undefined, true);
   }
@@ -1462,9 +2098,14 @@ refresh.onclick = () => {
 };
 document.addEventListener("visibilitychange", () => {
   historyCheck = undefined;
+  if (document.hidden) {
+    savePosition();
+    void flushDraft();
+  }
   connection();
   if (!document.hidden) {
     resumeLink();
+    void refreshDraft();
     void resumeSentHistory(linked).catch(() => {});
   }
   clearTimeout(timer);
@@ -1498,8 +2139,23 @@ $("greet").onclick = () => {
   }
   field.focus();
 };
+let rejectedEdit;
+function clearEditError() {
+  if (rejectedEdit && status.textContent === rejectedEdit)
+    status.textContent = "";
+  rejectedEdit = undefined;
+}
 field.oninput = () => {
-  if (recipient) remember(drafts, recipient, field.value);
+  clearEditError();
+  if (recipient && editor) {
+    editor.quote = $("quote").hidden ? "" : $("excerpt").textContent;
+    remember(drafts, recipient, field.value || editor.quote);
+    field.setAttribute("data-saving", "");
+    editor.text = field.value;
+    editor.dirty = true;
+    clearTimeout(draftTimer);
+    draftTimer = setTimeout(flushDraft, 200);
+  }
   resize();
 };
 field.onkeydown = (event) => {
@@ -1530,26 +2186,56 @@ async function send(text, automatic = false) {
   let queued = !text;
   try {
     if (text) {
+      // Keep the text and quote a single edit until the local transaction
+      // settles. Unlock before any network await so a new draft can start.
+      field.readOnly =
+        $("discard").disabled =
+        $("quote-message").disabled =
+          true;
       const submission = tools.submission(text);
-      if (!officeRoute && backupOffice) {
-        if (!navigator.onLine) await useBackup();
-        else
-          try {
-            await panel.watch(undefined, () => gatewayChallenge(linked));
-          } catch (error) {
-            if (!(await failover(error))) throw error;
-          }
-      }
-      await queueText(target, submission.text, officeRoute);
+      await flushDraft();
+      const owner = editor;
+      const submit = writes.then(async () => {
+        // A failed flush can leave an older revision of this same edit.
+        // queueText compares that revision inside its enqueue transaction.
+        const clear = owner?.text === text;
+        await queueText(
+          target,
+          submission.text,
+          officeRoute,
+          clear ? owner : undefined,
+          backupOffice?.key,
+        );
+        if (clear) {
+          owner.generation++;
+          if (owner.dirty) owner.pendingRefresh = true;
+          owner.revision = undefined;
+          owner.saved = owner.savedQuote = "";
+          announceDraft(owner);
+          owner.dirty = field.value !== text;
+        }
+      });
+      writes = submit.catch(() => {});
+      await submit;
       submission.committed();
+      if ($("quote").hidden) editor.quote = "";
       queued = true;
       if (field.value === text) {
         field.value = "";
         drafts.delete(chatKey(target));
+        editor.text = editor.quote = "";
+        editor.dirty = false;
+        field.removeAttribute("data-saving");
+        draftWarning.textContent = "";
       }
+      field.readOnly =
+        $("discard").disabled =
+        $("quote-message").disabled =
+          false;
       resize();
       paint(await replies(target, false), true);
     }
+    if (!officeRoute && backupOffice && !navigator.onLine) await useBackup();
     if (!navigator.onLine) {
       waitingForNetwork = true;
       throw Error(
@@ -1559,9 +2245,28 @@ async function send(text, automatic = false) {
         ),
       );
     }
-    await panel.watch(officeRoute, () => deliverPending(officeRoute, target));
-    const waiting = await replies(target, false);
-    if (waiting.some((row) => row.state === "queued"))
+    const via = officeRoute;
+    const explicitRetry = !automatic && !text;
+    const probe =
+      !via && backupOffice
+        ? async () => {
+            try {
+              await gatewayChallenge(linked);
+              return true;
+            } catch (error) {
+              if (!(await failover(error))) throw error;
+              return false;
+            }
+          }
+        : undefined;
+    await panel.watch(via, () =>
+      deliverPending(via, target, { explicitRetry, probe }),
+    );
+    if (probe && officeRoute)
+      await panel.watch(officeRoute, () =>
+        deliverPending(officeRoute, target, { explicitRetry }),
+      );
+    if (await pendingWork(target, officeRoute))
       throw Error(
         t(
           "Retry pending messages using their original route.",
@@ -1571,11 +2276,9 @@ async function send(text, automatic = false) {
     delay = 5000;
   } catch (error) {
     status.textContent = describe(error, !!officeRoute);
+    if (!queued) rejectedEdit = status.textContent;
     retry.hidden = !queued;
-    const transient =
-      waitingForNetwork ||
-      (error instanceof ConnectionProblem && !error.status) ||
-      (error instanceof GatewayError && [502, 503, 504].includes(error.status));
+    const transient = waitingForNetwork || temporaryDeliveryFailure(error);
     if (!queued || !transient) recoveryStep = null;
     else if (
       error instanceof ConnectionProblem &&
@@ -1592,6 +2295,11 @@ async function send(text, automatic = false) {
       $("forwarding").disabled =
       $("settings").disabled =
         false;
+    field.readOnly =
+      $("discard").disabled =
+      $("quote-message").disabled =
+        false;
+    if (editor?.pendingRefresh) void refreshDraft();
     resize();
     try {
       await renderReplies(target, false);
@@ -1670,11 +2378,13 @@ async function route(office, backup = false) {
   dialog.close();
   try {
     await saveRoute();
+    await restoreRetry(recipient);
   } catch (error) {
     status.textContent = describe(error);
     return;
   }
-  check();
+  if (retry.hidden) check();
+  else schedule();
 }
 $("use-office").onclick = () => route(selectedOffice);
 $("use-backup").onclick = () => route(selectedOffice, true);
@@ -1860,17 +2570,26 @@ for (const action of [
         if (!office) throw Error("Verify the post office first");
         if (action === "deposit") {
           const count = await panel.watch(office, () =>
-            deliverPending(office, recipient),
+            deliverPending(office, recipient, {
+              explicitRetry: true,
+              transfer: true,
+            }),
           );
           if (count) {
             retry.hidden = true;
             status.textContent = "";
           }
           if (recipient) await renderReplies(recipient, false);
-          officeStatus.textContent = t(
-            "Post office confirmed custody of " + count + " message(s).",
-            "邮局已确认暂存 " + count + " 条消息。",
-          );
+          officeStatus.textContent =
+            !count && (await pendingWork(recipient, office)) === "route"
+              ? t(
+                  "Retry pending messages using their original route.",
+                  "请切回原来的发送路径重试待发消息。",
+                )
+              : t(
+                  "Post office confirmed custody of " + count + " message(s).",
+                  "邮局已确认暂存 " + count + " 条消息。",
+                );
         } else {
           if (!recipient) throw Error("Choose a verified recipient first");
 
@@ -1943,20 +2662,13 @@ async function restore() {
       // or replace its gateway merely because a URL was opened.
       const next = pending ? await scannedInvitation(pending) : null;
       if (next?.target) {
-        const { gateway, account, source } = next.invitation;
-        if (
-          gateway !== binding.gateway ||
-          hex(account) !== hex(binding.certificate.account_ed25519_pub) ||
-          hex(source.ed25519_pub) !== hex(binding.source.ed25519_pub) ||
-          hex(source.x25519_pub) !== hex(binding.source.x25519_pub)
-        )
-          throw Error("Gateway identity changed");
         show("link");
         scanned = next;
         displayScan();
-        linkButton.textContent = t("Open chat", "打开对话");
       } else {
-        const peer = await localPreference("last-recipient");
+        const peer = notification
+          ? await localPreference("push-target/" + notification)
+          : await localPreference("last-recipient");
         if (peer) await openChat(peer, true);
         else await loadContacts();
       }
@@ -1969,4 +2681,83 @@ async function restore() {
     restoring = false;
   }
 }
-if (deviceReady) await restore();
+if (deviceReady) {
+  await restore();
+  performance.mark("chat-ready");
+}
+if (linked && history.state?.preferences) {
+  history.replaceState(null, "");
+  show("choose");
+  selectRoot(2);
+  void loadContacts();
+}
+let originalLanguage = language.value;
+function changeLanguage() {
+  locale = language.value === "system" ? systemLocale() : language.value;
+  zh = /^zh/i.test(locale);
+  const scroll = $("preferences").scrollTop;
+  applyLanguage();
+  dateFormats();
+  tools.localize();
+  panel.localize(locale);
+  updateNodes();
+  if (linked)
+    $("linked").textContent =
+      t("Paired computer · ", "已配对电脑 · ") + linked.gateway;
+  if (selectedOffice)
+    $("use-office").textContent =
+      t("Use for this chat · ", "本次聊天使用 · ") +
+      new URL(selectedOffice.url).host;
+  if (!dialog.open) {
+    if (shownHints) renderHints(JSON.parse(shownHints));
+    showRoute();
+    hideGrant();
+    $("share-feedback").textContent = "";
+    $("install-feedback").textContent = "";
+  }
+  if (screen === "choose") {
+    $("title").textContent = destinations[rootIndex].textContent.trim();
+    if (recipient) $("preview").textContent = previewFor(recipient);
+    for (const row of contactList.children) {
+      const preview = row.querySelector("div small");
+      if (preview) preview.textContent = previewFor(contactPeers.get(row));
+    }
+    if (rootIndex === 0 && $("chat-search").value.trim()) tools.filter();
+    const hint = $("contact-hint");
+    if (hint.dataset.state === "ready" && hint.textContent)
+      hint.textContent =
+        hint.dataset.cached === "true"
+          ? t("Computer offline · saved contacts", "电脑离线 · 已保存的联系人")
+          : t("Start a chat", "发起聊天");
+    if (hint.dataset.state === "empty")
+      hint.textContent = t(
+        "No contacts available. Keep your computer and a contact online, then refresh.",
+        "暂无可用联系人。请保持电脑和对方在线，然后点刷新。",
+      );
+    if (hint.dataset.state === "failed")
+      hint.textContent = t(
+        "Your phone is linked. Check your computer and refresh.",
+        "手机已连接。请检查电脑是否在线，然后刷新。",
+      );
+  }
+  $("preferences").scrollTop = scroll;
+  $("language-status").textContent = "";
+  $("details").dispatchEvent(new Event("language-changed"));
+}
+language.onchange = () => {
+  try {
+    localStorage.setItem("mesh-talk.language", language.value);
+  } catch {
+    language.value = originalLanguage;
+    $("language-status").textContent = t(
+      "Could not save language.",
+      "无法保存语言设置。",
+    );
+    return;
+  }
+  originalLanguage = language.value;
+  changeLanguage();
+};
+window.addEventListener("languagechange", () => {
+  if (language.value === "system") changeLanguage();
+});

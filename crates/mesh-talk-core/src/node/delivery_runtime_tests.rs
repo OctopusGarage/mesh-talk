@@ -11071,6 +11071,82 @@ fn expired_received_attachment_loses_readiness_after_cleanup() {
 }
 
 #[tokio::test]
+async fn account_reply_keeps_established_mailbox_after_office_presence_expires() {
+    let dir = tempfile::tempdir().unwrap();
+    let account = Account::generate();
+    let desktop = Announce::new_with_account(&DeviceIdentity::generate(), &account, "PC", 47475);
+    let (sender, _) = node(
+        dir.path(),
+        DeviceIdentity::generate(),
+        Account::generate(),
+        &desktop,
+    );
+    sender
+        .configure_privacy(
+            dir.path(),
+            "pw",
+            &sender.signed_announce("sender", 1),
+            Arc::new(crate::discovery::visibility::DiscoveryVisibility::new(
+                false,
+            )),
+        )
+        .unwrap();
+    let phone = DeviceIdentity::generate();
+    let other = DeviceIdentity::generate();
+    // An office introduction persists a certified identity but never a dialable IP.
+    {
+        let mut guard = sender.privacy.state.write().unwrap();
+        let proofs = &mut guard.as_mut().unwrap().proofs;
+        for device in [&phone, &other] {
+            proofs
+                .record(&Announce::new_with_account(device, &account, "mobile", 443))
+                .unwrap();
+        }
+    }
+    let mut receiver = super::dm_ratchet::DmRatchet::new(
+        super::ratchet_sessions::RatchetSessions::open(&dir.path().join("phone"), "pw").unwrap(),
+    );
+    let earlier = receiver
+        .encrypt(&phone, &sender.identity.public(), b"earlier")
+        .unwrap();
+    sender
+        .dm_ratchet
+        .lock()
+        .unwrap()
+        .decrypt(&sender.identity, &phone.public(), &earlier)
+        .unwrap();
+    assert!(sender.routing_peer(&phone.user_id()).is_none());
+    for text in [b"A", b"B", b"C"] {
+        let id = sender
+            .enqueue_to_account(&account.account_id(), text, None)
+            .await
+            .unwrap();
+        let store = sender.delivery.lock().unwrap();
+        let destinations = &store.message(id).unwrap().destinations;
+        assert_eq!(destinations.len(), 2);
+        let copy = destinations
+            .iter()
+            .find(|d| d.device == phone.public())
+            .unwrap();
+        let plain = receiver
+            .decrypt(&phone, &sender.identity.public(), &copy.event.ciphertext)
+            .unwrap();
+        let envelope = super::dm_envelope::DmEnvelope::decode(&plain).unwrap();
+        assert_eq!(
+            super::message::MessageBody::decode(&envelope.body).text,
+            text
+        );
+        for recipient in [desktop.public(), phone.public()] {
+            assert!(
+                destinations
+                    .iter()
+                    .any(|d| d.device == recipient && d.receipt_eligible)
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn online_retry_delivers_parked_dm_on_recipient_return() {
     online_retry_fixture(false).await;
 }

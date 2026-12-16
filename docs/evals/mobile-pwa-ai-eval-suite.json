@@ -6,7 +6,11 @@
       "name": "First launch and return",
       "subject_file": "site/pwa/index.html",
       "context_files": [
-        "site/pwa/app.js"
+        "site/pwa/app.js",
+        "site/pwa/root-setup.js",
+        "site/pwa/enroll.js",
+        "site/pwa/device.js",
+        "site/pwa/outbox.js"
       ],
       "min_score": 0.85,
       "scenario": "A new phone links to an existing account and later reopens the same app. Review only the supplied client behavior. Do not infer runtime, cryptographic or physical device acceptance.",
@@ -26,17 +30,25 @@
       "subject_file": "site/pwa/chat-tools.js",
       "context_files": [
         "site/pwa/app.js",
-        "site/pwa/index.html"
+        "site/pwa/index.html",
+        "site/pwa/outbox.js",
+        "site/pwa/device.js"
       ],
       "min_score": 0.85,
       "scenario": "Search a verified contact list with and without an active draft. Review only the supplied client behavior. Do not infer runtime, cryptographic or physical device acceptance.",
       "rubric": [
+        "Chats, Contacts and Settings keep a single selected destination. Contact search excludes hidden previews. The compose shortcut focuses a fresh contact search and the dock leaves the conversation clear.",
         "Names and visible previews are filtered locally, including the recent row. Clearing restores the list.",
         "No matches are distinct from loading. A failed directory request cannot create a recipient from search text.",
-        "Drafts use account and device identity, not the visible name, and are bounded."
+        "Drafts use account and device identity, not the visible name, and are bounded. A stale writer cannot delete a newer revision.",
+        "Restoring a conversation preserves its reading position when the message remains available. Returning to Contacts restores the search."
       ],
       "captures": [
         "choose",
+        "contacts-tab",
+        "settings-tab",
+        "settings-large",
+        "settings-tab-zh",
         "no-match"
       ]
     },
@@ -53,12 +65,13 @@
       "scenario": "Move between several hits while reviewing recent messages. Review only the supplied client behavior. Do not infer runtime, cryptographic or physical device acceptance.",
       "rubric": [
         "Search covers message bodies rather than timestamps, handles zero and multiple hits, and has labelled navigation.",
-        "A highlighted match can be brought into view and the latest shortcut does not cover it during search.",
+        "Incoming replies preserve the reading anchor and show a local count on compact screens. A highlighted match can be brought into view and the latest shortcut does not cover it during search.",
         "Leaving the conversation clears the query. Search does not add a network request or durable index."
       ],
       "captures": [
         "find",
-        "latest"
+        "latest",
+        "unread"
       ]
     },
     {
@@ -94,7 +107,8 @@
       "rubric": [
         "Quotes are bounded by conversation and visibly removable. A plain text excerpt precedes the authored message.",
         "Failed queue insertion retains draft and quote. Only successful insertion can consume them.",
-        "Retrying a queued message calls delivery without inserting another copy or appending a new quote."
+        "Retrying a queued message calls delivery without inserting another copy or appending a new quote.",
+        "Restore encrypted text with its quoted excerpt, including quote-only edits."
       ],
       "captures": [
         "quote",
@@ -148,7 +162,8 @@
       "context_files": [
         "site/pwa/index.html",
         "site/pwa/app.js",
-        "site/pwa/chat-tools.js"
+        "site/pwa/chat-tools.js",
+        "site/pwa/shell.js"
       ],
       "min_score": 0.85,
       "scenario": "Review English and Chinese layouts with dark mode and a small viewport. Review only the supplied client behavior. Do not infer runtime, cryptographic or physical device acceptance.",
@@ -167,7 +182,9 @@
       "name": "Blocked startup and storage recovery",
       "subject_file": "site/pwa/app.js",
       "context_files": [
-        "site/pwa/index.html"
+        "site/pwa/index.html",
+        "site/pwa/device.js",
+        "site/pwa/wire.js"
       ],
       "min_score": 0.85,
       "scenario": "Opening a restricted browser or one with missing crypto support. Review the supplied client source only. Describe runtime checks separately.",
@@ -177,7 +194,8 @@
       ],
       "captures": [
         "blocked-IndexedDB",
-        "blocked-Web-Locks"
+        "blocked-Web-Locks",
+        "blocked-Web-Crypto"
       ]
     },
     {
@@ -224,7 +242,12 @@
       "subject_file": "site/pwa/app.js",
       "context_files": [
         "site/pwa/index.html",
-        "site/pwa/connection.js"
+        "site/pwa/connection.js",
+        "site/pwa/enroll.js",
+        "site/pwa/recipient.js",
+        "site/pwa/device.js",
+        "site/pwa/root-setup.js",
+        "site/pwa/wire.js"
       ],
       "min_score": 0.85,
       "scenario": "Inspect a computer link with a target and a certificate hint. Review the supplied client source only. Describe runtime checks separately.",
@@ -281,7 +304,10 @@
       "subject_file": "site/pwa/app.js",
       "context_files": [
         "site/pwa/index.html",
-        "site/pwa/chat-tools.js"
+        "site/pwa/chat-tools.js",
+        "site/pwa/recipient.js",
+        "site/pwa/connection.js",
+        "site/pwa/device.js"
       ],
       "min_score": 0.85,
       "scenario": "Load contacts, then simulate an empty or rejected directory. Review the supplied client source only. Describe runtime checks separately.",
@@ -318,13 +344,16 @@
       "subject_file": "site/pwa/chat-tools.js",
       "context_files": [
         "site/pwa/app.js",
-        "site/pwa/index.html"
+        "site/pwa/index.html",
+        "site/pwa/outbox.js"
       ],
       "min_score": 0.85,
       "scenario": "Switch recipients while composing a multiline message. Review the supplied client source only. Describe runtime checks separately.",
       "rubric": [
         "Draft and quote keys include account and device, the maps have bounded lifetimes and issuing a new search never persists query text.",
-        "A multiline composer can grow and retain input on failed queue insertion. Sending without content is blocked."
+        "A multiline composer can grow and retain input on failed queue insertion. Sending without content is blocked.",
+        "Bound drafts and distinguish quota, revision conflicts and the entry cap. A second window can refresh a clean editor without overwriting dirty input.",
+        "If saving an edit fails but enqueue succeeds, retire only the previous matching draft revision. Do not resurrect sent text or erase a competing writer."
       ],
       "captures": [
         "draft",
@@ -337,14 +366,21 @@
       "subject_file": "site/pwa/app.js",
       "context_files": [
         "site/pwa/index.html",
-        "site/pwa/outbox.js"
+        "site/pwa/outbox.js",
+        "site/pwa/connection.js",
+        "site/pwa/recipient.js",
+        "site/pwa/office.js",
+        "site/pwa/message.js",
+        "site/pwa/receipt.js"
       ],
       "min_score": 0.85,
       "scenario": "Go offline and retry without duplicating a pending message. Review the supplied client source only. Describe runtime checks separately.",
       "rubric": [
         "Connectivity feedback preserves the distinction between saved, accepted, held and delivered.",
         "A reopened chat can drain its outbox without an online event. Temporary network failure has bounded recovery. Denied authorization and invalid proofs stop automatic retries.",
-        "Retry uses saved work and does not consume a new draft. Back or route changes cannot redirect an in-flight send."
+        "Retry uses saved work and does not consume a new draft. Back or route changes cannot redirect an in-flight send.",
+        "Persist before probing a backup. When the first submission might have succeeded, retries must retain that route.",
+        "When a send needs manual retry, foreground inbox checks continue without resubmitting the paused event. Hidden and offline chats never poll the inbox."
       ],
       "captures": [
         "offline"
@@ -356,7 +392,10 @@
       "subject_file": "site/pwa/app.js",
       "context_files": [
         "site/pwa/index.html",
-        "site/pwa/routes.js"
+        "site/pwa/routes.js",
+        "site/pwa/office.js",
+        "site/pwa/connection.js",
+        "site/pwa/mailbox.js"
       ],
       "min_score": 0.85,
       "scenario": "A suggested office is shown for a paired computer. Review the supplied client source only. Describe runtime checks separately.",
@@ -375,7 +414,11 @@
       "subject_file": "site/pwa/app.js",
       "context_files": [
         "site/pwa/index.html",
-        "site/pwa/connection.js"
+        "site/pwa/connection.js",
+        "site/pwa/office.js",
+        "site/pwa/wire.js",
+        "site/pwa/envelope.js",
+        "site/pwa/device.js"
       ],
       "min_score": 0.85,
       "scenario": "Add an office manually and view its grant. Review the supplied client source only. Describe runtime checks separately.",
@@ -395,7 +438,12 @@
       "subject_file": "site/pwa/app.js",
       "context_files": [
         "site/pwa/index.html",
-        "site/pwa/routes.js"
+        "site/pwa/routes.js",
+        "site/pwa/connection.js",
+        "site/pwa/recipient.js",
+        "site/pwa/outbox.js",
+        "site/pwa/device.js",
+        "site/pwa/office.js"
       ],
       "min_score": 0.85,
       "scenario": "Choose between a saved office, a backup and the computer. Review the supplied client source only. Describe runtime checks separately.",
@@ -462,7 +510,8 @@
       "scenario": "Use Back over the camera, message actions, settings and search in compact mode. Review the supplied client source only. Describe runtime checks separately.",
       "rubric": [
         "Closing an overlay should not silently send or abandon the chat. Back paths cover camera and message actions and close an active lookup.",
-        "Motion can be reduced. Keyboard and safe-area accommodations preserve usable controls with localized labels."
+        "Motion can be reduced. Keyboard and safe-area accommodations preserve usable controls with localized labels.",
+        "A horizontal edge gesture excludes editable controls and competing gestures. Keyboard focus remains usable."
       ],
       "captures": [
         "settings-zh",
@@ -478,7 +527,9 @@
       "context_files": [
         "site/pwa/shell.css",
         "site/pwa/chat.css",
-        "site/pwa/index.html"
+        "site/pwa/index.html",
+        "site/pwa/app.js",
+        "site/pwa/chat-tools.js"
       ],
       "min_score": 0.85,
       "scenario": "Compare a tab with an installed window and edit text in landscape. Review the supplied client source only. Describe runtime checks separately.",
@@ -499,13 +550,15 @@
       "subject_file": "site/pwa/install.js",
       "context_files": [
         "site/pwa/index.html",
-        "site/pwa/manifest.webmanifest"
+        "site/pwa/manifest.webmanifest",
+        "site/pwa/shell.js"
       ],
       "min_score": 0.85,
       "scenario": "Dismiss installation, cancel sharing, then deny clipboard access from an invitation URL. Review the supplied client source only. Describe runtime checks separately.",
       "rubric": [
         "Manual platform guidance remains available in a tab and install controls disappear in standalone mode.",
-        "Only a public directory may leave the client. Cancellation is quiet and denied copying exposes selectable text."
+        "Only a public directory may leave the client. Cancellation is quiet and denied copying exposes selectable text.",
+        "Only recognized public origins display their matching installation artwork. Private pairing URLs never form the code."
       ],
       "captures": [
         "install",
@@ -518,18 +571,29 @@
       "name": "Offline repair",
       "subject_file": "site/pwa/offline.js",
       "context_files": [
+        "site/pwa/shell.js",
+        "site/pwa/shell.css",
+        "site/pwa/recover.html",
+        "site/pwa/recover.js",
+        "tools/help/build-site.mjs",
         "site/pwa/sw.js",
-        "site/pwa/index.html"
+        "site/pwa/index.html",
+        "site/pwa/app.js",
+        "site/pwa/device.js"
       ],
       "min_score": 0.85,
       "scenario": "Evict one shell asset, reconnect and repair with the same device. Review the supplied client source only. Describe runtime checks separately.",
       "rubric": [
         "Readiness depends on the active cache. An unsuccessful update cannot force a running client to reload.",
-        "Repair checks revision integrity and never deletes private storage. A failed repair has an actionable retry."
+        "An open second window or unfinished edit blocks manual activation. An update preserves local device identity.",
+        "A damaged app module cannot block the independent recovery entry or prevent the startup status from using the selected language. Missing assets from a different release must not execute.",
+        "Repair checks revision integrity and never deletes private storage. A failed repair has an actionable retry.",
+        "A present cache entry with corrupt bytes must fail readiness before explicit repair."
       ],
       "captures": [
         "repair",
-        "repaired"
+        "repaired",
+        "recovery-entry"
       ]
     }
   ]

@@ -826,3 +826,60 @@ for each directly routed device. The addresses share one UDP allocation and
 port. Only a successful authenticated binding starts delivery to that listener.
 Clients probe directly reachable offices for enrollment when joining a distributed
 meeting. `MESH_TALK_CALL_FANOUT_OFFICE` can prioritize a known site office.
+
+### Mobile alerts and verification
+
+Both the Worker and the single-process Node host use the same office handler.
+Keep the existing account and mailbox admission policy. A phone sends a signed
+`mobile` operation to the selected office with the same nonce, account,
+device and mailbox binding as reads. Its signed payload digest covers the JSON
+packet. Ask for `status` before enrollment. An older office may reject this
+operation and continue serving normal mail.
+
+For private alerts configure three additional office secrets. Use a dedicated
+P-256 VAPID pair per notification provider and preserve it across updates.
+Set `VAPID_PUBLIC_KEY` to the uncompressed point and `VAPID_PRIVATE_KEY` to the
+32-byte private scalar, both unpadded base64url. Set `VAPID_SUBJECT` to an
+operator contact HTTPS URL or mailto URI. Never reuse the office signing key.
+Protect database files and backups as secrets, including subscription URLs.
+
+From a chat on the public route, open connection details, Post-office access,
+then Public office alerts and passkeys. Enable alerts per chat. On iOS, open
+the installed Home Screen app first. Notifications reveal mailbox activity
+only. An opaque bridge deposit can include a receipt. The office cannot infer
+unread chat counts. A notification tap resolves a random token locally after
+unlock. To change providers, stop the previous subscription before enabling
+each chat with the new office. Mute each old mailbox first if reachable.
+Browser subscription loss requires enabling alerts again.
+
+The queue coalesces new bridge deposits by device and mailbox. A duplicate
+custody response creates no work. The existing alarm drains four rows per
+turn with eight-second request deadlines, bounded retries and removal on
+404 or 410. Revocation drops queued subscriptions. Already submitted alerts
+can still arrive. Allow outbound HTTPS to the supported Apple, Mozilla and
+FCM hosts. A failed push never changes delivery state.
+
+Adding a passkey protects subsequent notification enrollment, tests and
+passkey removal. Verification requires the configured PWA origin, its exact
+host as RP ID, a single-use challenge and user verification. Muting remains
+available with the device signature. A passkey grants no mailbox access on
+its own. Revoke a lost phone through office administration.
+
+For an independent host, run `npm ci --omit=dev` in
+`services/public-post-office` with Node 24. Run
+`node server.mjs /private/bindings.json /private/mail 8787` under a dedicated
+unprivileged account. Use a private persistent directory for exactly one
+process. The JSON object uses the same settings as the Worker. Front the
+loopback listener with an HTTPS reverse proxy preserving Origin, Authorization,
+WebSocket upgrade and subprotocol headers on /v1/wake. Enforce request limits
+and disable sensitive header logging. Stop the service before copying its
+SQLite directory. Restore the original secrets with the database.
+
+The PWA app lock is independent. Enable it in Settings and keep the local
+passkey available. A platform authenticator with PRF is required. Close other
+app windows for key rotation. Each store is limited to 8192 keys and migration
+to 32 MiB of ciphertext total. Oversized or damaged records abort rotation.
+Losing this passkey can make local history unrecoverable. A new pairing cannot
+decrypt that history. The app lock protects encrypted records including drafts
+and sessions. It does not rotate the nonextractable device identity or erase
+all device metadata.

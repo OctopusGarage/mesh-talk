@@ -201,9 +201,14 @@ test("the PWA development label follows the build and changes its offline revisi
   const asset = (file) => readFile(join(out, "pwa", file), "utf8");
   await buildPublicSite({ out });
   const worker = await asset("sw.js");
+  const precache = JSON.parse(worker.match(/^const files = (.+);$/m)[1]);
   for (const file of ["scan-worker.js", "jsqr.js", "jsqr-license.txt"]) {
-    assert.ok(worker.includes(JSON.stringify(file)));
+    assert.match(precache[file], /^[0-9a-f]{64}$/);
     assert.ok((await asset(file)).length);
+  }
+  for (const recovery of ["recover.html", "recover.js"]) {
+    assert.ok((await asset(recovery)).length);
+    assert.ok(!Object.hasOwn(precache, recovery));
   }
   const original = JSON.parse(await asset("manifest.webmanifest"));
   assert.doesNotMatch(await asset("index.html"), /id="dev-badge"/);

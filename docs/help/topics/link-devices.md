@@ -175,13 +175,27 @@ and verify the root fingerprint again.
 
 ### Reading, sharing and offline launch
 
-Open **Connection details** to turn on **Larger text**. The installed app keeps
+Turn on **Larger text** in **Settings** or **Connection details**. The installed app keeps
 a steady page scale. Tap a message to select or copy its text. **Share app link**
-shares the public starting page and leaves out your private invitation.
+shares the public starting page and leaves out your private invitation. The installation QR on supported public sites opens the same address. Only a private code from your computer can authorize the phone.
 
+Choose **Settings → Language** to follow the system or use English or
+Simplified Chinese. The language changes in place. The System default option uses the first supported browser language. Chinese variants use Simplified Chinese and unsupported lists use English.
+
+Unsent text and its quoted excerpt are saved together in encrypted local storage for up to 32 conversations. Leave the app
+open if it reports an unsaved draft. Check other windows and available
+storage first. Other open windows on the same installation can refresh the saved draft. An unsaved edit stays in its own window. Scrolling up
+keeps your place when possible. Tap **Latest** or the new-message count
+to jump to the bottom. The count covers arrivals in the open chat.
+
+Open **Settings → Updates and offline access** to check for a new version.
+Finish editing and close other windows before tapping **Update now**.
 If offline setup fails, reconnect and choose **Repair offline launch online**.
-This checks the app files and preserves the device link. If the app cannot
-open at all, reopen it online. Finish drafts before closing all windows for
+This checks the app files and preserves the device link. If startup stops at **Opening chats**, reconnect and tap **Repair online**.
+The independent `recover.html` page beside the app checks the active version
+and replaces missing or damaged files. Return to the app after verification.
+If that version is no longer available, close all windows and reopen online.
+Use the original installation to keep your local data. Finish drafts before closing all windows for
 an update. Offline launch alone does not guarantee message delivery.
 
 ### If the phone cannot connect
@@ -270,8 +284,14 @@ The account signing key and desktop login credentials stay on the native node.
 
 ### Send and receive text
 
-Select a name in **Chats**. Your computer supplies recent contacts. If it is
-unreachable, the phone can reopen saved conversations. No device ID is needed.
+Open a recent conversation in **Chats**. To start another, tap the pencil
+beside the bottom tabs and search **Contacts** by name. Your computer supplies
+the contacts. If it is unreachable, the phone can reopen saved conversations.
+No device ID is needed. Inside a conversation, tap Back to show the tabs again.
+
+Open **Settings** to check forwarding nodes, view the paired computer or
+share the app link. To change the route for one chat, open the connection
+bar inside that conversation.
 
 Search **Chats** by name or visible preview. Tap a greeting in an empty
 chat to edit it before sending. In a conversation, tap the
@@ -280,8 +300,7 @@ between matches. Close search and tap **Latest** to return to the bottom.
 
 Tap a message to copy it or choose **Quote reply**. The excerpt travels as
 plain text inside the encrypted message, so older clients can display it.
-Tap × to remove it before sending. Drafts and quotes stay in this tab until
-reload, with up to 32 conversations retained for each.
+Tap × to remove it before sending. Wait for the draft to save before closing. Sending a reply clears only the matching saved revision.
 
 Tap the strip under the contact name to see **Forwarding nodes**.
 **Current** shows the route selected for this chat. A saved office is not
@@ -304,8 +323,11 @@ The phone keeps up to 256 pending messages. Open the original chat and keep
 it in the foreground after reconnecting. Mesh Talk retries saved messages
 automatically, including after a restart. If your gateway is still unreachable
 after several attempts, check its connection and tap **Retry** on the original
-message. You can leave a new draft in the composer. Each retry reuses the
-saved message identifier. For 403, check phone and contact permissions.
+message. While you wait to retry, the open chat still checks for replies
+when the connection and your access allow it. You can leave a new draft in the composer. Each retry reuses the
+saved message identifier. A denial or invalid response pauses automatic
+sending even after restart. For 403, check phone and contact permissions.
+After verifying access, tap **Retry** in that chat on the original route.
 
 To revoke this gateway's access for a lost phone, enter
 `/pwa-revoke <full-phone-device-id>` on the pairing node. This removes its
@@ -326,7 +348,7 @@ when done. Closing the sheet also clears the displayed grant.
 
 Selecting a saved office identifies the target for manual transfers. Check
 the host under **Manual transfer** before depositing messages or checking
-replies. Use the route buttons to change how the chat normally sends.
+replies. Automatic retries stay with the original office. After a lost response, retry at the original office first. After confirmed custody, **Deposit pending messages** can copy the same signed envelope to another office. Use the route buttons to change how the chat normally sends.
 
 The phone remembers your choice for this chat. When the computer becomes
 unreachable, the phone uses the backup. Keep the chat open to switch back

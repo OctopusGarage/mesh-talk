@@ -1,26 +1,28 @@
 // All interaction state belongs to this tab. Only queueText persists a send.
-export function chatTools($, t, field, rememberSheet) {
+export function chatTools($, t, field, rememberSheet, onSearchClosed) {
   const search = $("chat-search"),
     latest = $("latest"),
     scroller = $("history"),
     actions = $("message-actions"),
     quote = $("quote"),
     excerpt = $("excerpt");
-  search.placeholder = t("Search names and previews", "搜索联系人和消息预览");
-  search.setAttribute("aria-label", search.placeholder);
-  $("discard").setAttribute("aria-label", t("Remove quote", "取消引用"));
+
   const lookup = $("lookup"),
     query = $("query"),
     list = $("reply-list");
-  for (const [id, label] of Object.entries({
-    find: t("Find in chat", "查找聊天消息"),
-    older: t("Previous match", "上一个结果"),
-    newer: t("Next match", "下一个结果"),
-    "end-find": t("Close search", "关闭查找"),
-    query: t("Search recent messages", "搜索近期消息"),
-  }))
-    $(id).setAttribute("aria-label", label);
-  query.placeholder = t("Recent messages", "近期消息");
+  function localize() {
+    $("discard").setAttribute("aria-label", t("Remove quote", "取消引用"));
+    for (const [id, label] of Object.entries({
+      find: t("Find in chat", "查找聊天消息"),
+      older: t("Previous match", "上一个结果"),
+      newer: t("Next match", "下一个结果"),
+      "end-find": t("Close search", "关闭查找"),
+      query: t("Search recent messages", "搜索近期消息"),
+    }))
+      $(id).setAttribute("aria-label", label);
+    query.placeholder = t("Recent messages", "近期消息");
+  }
+  localize();
   let offset = 0;
   function match(rows, scroll = false) {
     const term = query.value.trim().toLocaleLowerCase();
@@ -53,7 +55,10 @@ export function chatTools($, t, field, rememberSheet) {
     offset = 0;
     match(list.children);
     if (open) query.focus();
-    else $("find").focus();
+    else {
+      $("find").focus();
+      onSearchClosed();
+    }
     update();
   }
   $("find").onclick = () => toggle(lookup.hidden);
@@ -75,21 +80,44 @@ export function chatTools($, t, field, rememberSheet) {
     if (event.key === "Escape") toggle(false);
     if (event.key === "Enter") step(event.shiftKey ? -1 : 1);
   };
-  const quotes = new Map();
+  // Only the active editor owns a quote. Encrypted drafts own inactive chats.
+  let quoted;
+  const quoteFor = (target) =>
+    quoted?.target === target ? quoted?.value : undefined;
+  function setQuote(target, value) {
+    quoted = value ? { target, value } : undefined;
+    if (target === key) renderQuote();
+  }
   let key, selected;
   function filter() {
     const term = search.value.trim().toLocaleLowerCase();
     const contacts = [...$("contacts").children];
+    const directory = $("choose").classList.contains("directory");
     const matches = (row) =>
-      [...row.querySelectorAll("strong, small")].some((part) =>
-        part.textContent.toLocaleLowerCase().includes(term),
+      !term ||
+      [...row.querySelectorAll(directory ? "strong" : "strong, small")].some(
+        (part) => part.textContent.toLocaleLowerCase().includes(term),
       );
-    for (const row of contacts) row.hidden = !matches(row);
+    // A fresh pairing offers the whole directory until the first chat opens.
+    for (const row of contacts)
+      row.hidden =
+        !matches(row) ||
+        (!directory && key && !term && !row.classList.contains("has-preview"));
     $("recent").hidden = !key || !matches($("recent"));
     const missing = contacts.every((row) => row.hidden);
-    $("contact-hint").hidden = !!term && missing;
-    $("clear-search").hidden = $("no-results").hidden =
-      !term || !missing || !$("recent").hidden || $("reload-contacts").disabled;
+    const ready = $("contact-hint").dataset.state === "ready";
+    $("contact-hint").hidden =
+      ready &&
+      ((!!term && missing) ||
+        ($("contact-hint").classList.contains("directory-label") &&
+          (directory || !!key || !!term)));
+    $("clear-search").hidden = !term;
+    $("no-results").hidden =
+      !ready ||
+      !term ||
+      !missing ||
+      !$("recent").hidden ||
+      $("reload-contacts").disabled;
   }
   search.oninput = filter;
   $("clear-search").onclick = () => {
@@ -109,31 +137,30 @@ export function chatTools($, t, field, rememberSheet) {
   };
   function renderQuote() {
     const pinned = nearEnd();
-    const text = quotes.get(key);
+    const text = quoteFor(key);
     quote.hidden = !text;
     excerpt.textContent = text ?? "";
     if (pinned) scroller.scrollTop = scroller.scrollHeight;
     update();
   }
   function removeQuote() {
-    quotes.delete(key);
-    renderQuote();
+    setQuote(key, "");
   }
   $("discard").onclick = () => {
     removeQuote();
+    field.oninput();
     field.focus();
   };
   $("quote-message").onclick = () => {
     const chars = Array.from(selected.replace(/\s+/gu, " ").trim());
-    quotes.delete(key);
-    quotes.set(
+    setQuote(
       key,
       chars.slice(0, 120).join("") + (chars.length > 120 ? "…" : ""),
     );
-    if (quotes.size > 32) quotes.delete(quotes.keys().next().value);
+
     actions.close();
     if (!lookup.hidden) toggle(false);
-    renderQuote();
+    field.oninput();
     field.focus();
   };
   $("cancel-action").onclick = () => actions.close();
@@ -163,6 +190,7 @@ export function chatTools($, t, field, rememberSheet) {
     if (!bubble || !key) return;
     selected = bubble.textContent;
     $("selection").value = selected;
+    bubble.focus({ preventScroll: true });
     actions.showModal();
     rememberSheet(actions);
   };
@@ -180,6 +208,7 @@ export function chatTools($, t, field, rememberSheet) {
     filter,
     match,
     nearEnd,
+    localize,
     update,
     enter(nextKey) {
       if (!lookup.hidden) toggle(false);
@@ -189,13 +218,14 @@ export function chatTools($, t, field, rememberSheet) {
       $("contact-hint").hidden = false;
       renderQuote();
     },
+    restoreQuote: setQuote,
     submission(text) {
-      const original = quotes.get(key),
+      const original = quoteFor(key),
         owner = key;
       return {
         text: original ? "> " + original + "\n" + text : text,
         committed() {
-          if (owner === key && original === quotes.get(owner)) removeQuote();
+          if (owner === key && original === quoteFor(owner)) removeQuote();
         },
       };
     },

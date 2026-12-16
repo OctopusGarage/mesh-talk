@@ -488,14 +488,14 @@ outside the repository. A source review cannot certify an OS gesture.
 | LICENSE | MIT reference. Keep attribution with any redistributed material. |
 | docs/app-like-experience.md §§1–3 | Check the scoped start URL and standalone state. Use the interaction matrix below on every view, including sheets, errors and empty states. |
 | docs/app-like-experience.md §§4–7 and desktop | Rotate with a keyboard open, scroll each panel, check safe areas and persistent controls. Back closes camera, actions, details or find before leaving the chat. Check focus, previous list position, unsent drafts within a tab, queued sends after relaunch, sharing and offline fallback. |
-| docs/distribution-and-installation.md §§1–5 | Share only the stable HTTPS directory. Test cancellation and denied clipboard. Decode the desktop's private single-use QR locally. Never distribute it as an install QR. Inspect scope, icons, maskable crop and installed launch. Check Safari, Android, desktop and embedded-browser instructions, prompt dismissal and suppression once installed. |
-| docs/local-data-and-sync.md §§1–2 | Inspect IndexedDB device ownership, same-origin reload, separate storage containers, multi-tab exclusion, replay and retry deduplication. Keep presentation preferences local. Distinguish temporary drafts, saved sends, custody and delivery. No file import or cloud backup in this preview. |
-| docs/localization.md §§1–4 | Test English, Chinese and unsupported locales. Chinese locales share Simplified Chinese. Other locales fall back to English. Check date formatting, mixed-direction content, wrapping, install and recovery text, and offline strings. No runtime language picker, RTL interface or notification catalog. |
-| docs/offline-updates-and-recovery.md §§1–3 | Start online, reload offline, reject a bad revision, keep live drafts during an update, close all clients and reopen. Evict a public asset, check readiness and repair online without deleting the binding. Loss of essential startup code while offline requires reconnecting. |
+| docs/distribution-and-installation.md §§1–5 | Share only the stable HTTPS directory. Test cancellation and denied clipboard. Decode the desktop's private single-use QR locally. Never distribute it as an install QR. Decode both static installation cards independently, match the public URL and verify four modules of white margin. Inspect scope, icons, maskable crop and installed launch. Check Safari, Android, desktop and embedded-browser instructions, prompt dismissal and suppression once installed. |
+| docs/local-data-and-sync.md §§1–2 | Inspect IndexedDB device ownership, same-origin reload, separate storage containers, multi-tab exclusion, replay and retry deduplication. Keep presentation preferences local. Check encrypted text and quote restoration, quota errors, draft limit, other-window refresh, stale-window writes, reading anchors, saved sends, custody and delivery. No file import or cloud backup in this preview. |
+| docs/localization.md §§1–4 | Test English, Chinese and unsupported locales. Chinese locales share Simplified Chinese. Other locales fall back to English. Check date formatting, mixed-direction content, wrapping, install and recovery text, and offline strings. Switch languages in place and return to the system setting. No RTL interface or notification catalog. |
+| docs/offline-updates-and-recovery.md §§1–3 | Start online, reload offline, reject a bad revision, keep live drafts during an update, block activation with a second window or active edit, then apply and reopen. Corrupt a present public asset, evict another one, check readiness and repair online without deleting the binding. Corrupt a cached startup module, reconnect and use the independent recovery page. Return offline with the same device and unsent draft. |
 | docs/performance.md §§1–6 | Compare cold and warm launch, transfer bytes and cache size on the same device. Inspect image sizes and script loading, scan only on demand, release tracks on exit, check input responsiveness and return to idle. No video playback or export pipeline. |
 | docs/testing-and-debugging.md §§1–3 | Isolate browser storage, worker revision, TLS, gateway and peer failures. Record Chrome and WebKit separately. Repeat on installed physical iOS and Android before release. |
-| docs/passkeys-and-face-id.md §§1–7 | Out of scope. The desktop authorizes a new device via a signed invitation. No WebAuthn relying party, biometric challenge or passkey recovery. Revisit before adding an independent sign-in path. |
-| docs/push-notifications.md §§1–2 | Foreground inbox only. Verify no notification prompt, subscription or background delivery promise. Revisit permission, revocation and tap routing if push is added. |
+| docs/passkeys-and-face-id.md §§1–7 | Verify cancellation, denied user verification, local PRF rotation, unlock and removal, plus office registration and assertion. Build the development site into `tmp/site` and run `PWA_TEST_AUTHENTICATOR=1 node --test services/public-post-office/custody.test.mjs`. Virtual authentication cannot certify Face ID. |
+| docs/push-notifications.md §§1–2 | Verify opt-in, per-chat mute, private alerts, tap after lock, provider switch, expiry and revocation. The custody suite tests encrypted dispatch with a simulated push service. Require physical background delivery evidence separately. |
 | docs/ai-integration.md §§1–3 | Evaluation is external to the product. No assistant handoff, client entry or model call. Keep private user messages and pairing data out of evaluations. |
 
 ### Interaction matrix
@@ -504,6 +504,17 @@ Run the enrollment fixture with a fresh PWA_EVAL_DIR per engine. Its
 pwa-shell.mjs probes use emulated display modes, synthetic installation and
 sharing events, and Chromium touch input. Its pwa-capture.mjs checks control
 sizes, horizontal overflow and selection on every captured screen.
+
+For a full accessibility run, set both office flags, a fresh
+`PWA_EVAL_DIR` and a distinct `PWA_A11Y_REPORT` JSONL path per engine.
+The run requires every named suite capture and checks WCAG A/AA rules
+through 2.2 after short transitions finish. Reports contain rule counts,
+not DOM content. Review incomplete rules manually. The standalone-only
+fixed viewport warning remains in the report per the installed scale decision.
+For sustained checks, set `PWA_TEST_TAB_CYCLES=200` (three changes per
+cycle), `PWA_TEST_RECONNECT_ROUNDS=10` and `PWA_TEST_DENIAL_ROUNDS=20`.
+Each denial requires an actual challenge 403 and a fresh visible warning.
+Use the local Worker for repetition. Keep live grants separate.
 
 - In standalone mode try double tap, pinch, trackpad zoom, Ctrl/Cmd plus,
   minus and reset. Expect scale 1 where the browser allows cancellation.

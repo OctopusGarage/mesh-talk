@@ -1,0 +1,284 @@
+import {
+  verifyRegistrationResponse,
+  verifyAuthenticationResponse,
+} from "@simplewebauthn/server";
+import { buildPushPayload } from "@block65/webcrypto-web-push";
+
+const first = (sql, q, ...args) => sql.exec(q, ...args).toArray()[0];
+export function setup(sql) {
+  sql.exec(`CREATE TABLE IF NOT EXISTS passkey(device TEXT PRIMARY KEY,credential TEXT);
+ CREATE TABLE IF NOT EXISTS ceremony(device TEXT PRIMARY KEY,mailbox TEXT,op TEXT,challenge TEXT,expires INTEGER);
+ CREATE TABLE IF NOT EXISTS alerts(device TEXT, mailbox TEXT, subscription TEXT, token TEXT, due INTEGER, attempts INTEGER, revision TEXT, PRIMARY KEY(device,mailbox));
+ CREATE INDEX IF NOT EXISTS alerts_due ON alerts(due);`);
+}
+export function clear(sql, device) {
+  for (const table of ["alerts", "passkey", "ceremony"]) {
+    if (device) sql.exec("DELETE FROM " + table + " WHERE device=?", device);
+    else sql.exec("DELETE FROM " + table);
+  }
+}
+export function capabilities(env) {
+  return {
+    version: 1,
+    passkeys: true,
+    pushKey:
+      (env.VAPID_PRIVATE_KEY && env.VAPID_SUBJECT && env.VAPID_PUBLIC_KEY) ||
+      null,
+  };
+}
+function subscriptionValid(s) {
+  try {
+    const u = new URL(s.endpoint);
+    return (
+      typeof s.endpoint === "string" &&
+      typeof s.keys.p256dh === "string" &&
+      typeof s.keys.auth === "string" &&
+      s.endpoint.length <= 2048 &&
+      u.protocol === "https:" &&
+      !u.port &&
+      !u.username &&
+      !u.password &&
+      !u.hash &&
+      [
+        "fcm.googleapis.com",
+        "updates.push.services.mozilla.com",
+        "web.push.apple.com",
+      ].includes(u.hostname) &&
+      /^B[\w-]{86}$/.test(s.keys.p256dh) &&
+      /^[\w-]{22}$/.test(s.keys.auth)
+    );
+  } catch {
+    return false;
+  }
+}
+const random = () => crypto.randomUUID();
+export async function mobile(ctx, env, b, p, allowed) {
+  const sql = ctx.storage.sql,
+    device = b.device,
+    box = b.mailbox;
+  const purpose =
+    p.op === "subscribe"
+      ? JSON.stringify([
+          p.op,
+          p.token,
+          p.subscription?.endpoint,
+          p.subscription?.keys?.auth,
+          p.subscription?.keys?.p256dh,
+        ])
+      : p.op;
+  const saved = () =>
+    first(sql, "SELECT credential FROM passkey WHERE device=?", device)
+      ?.credential;
+  const existing = saved();
+  const info = () => ({
+    ...capabilities(env),
+    id: existing ? JSON.parse(existing).id : null,
+    enabled: !!first(
+      sql,
+      "SELECT 1 FROM alerts WHERE device=? AND mailbox=?",
+      device,
+      box,
+    ),
+  });
+  if (p.op === "status") return [200, info()];
+  if (p.op === "unsubscribe") {
+    sql.exec("DELETE FROM alerts WHERE device=? AND mailbox=?", device, box);
+    return [200, {}];
+  }
+  if (!["register", "remove", "subscribe", "test"].includes(p.op))
+    return [400, {}];
+  if ((p.op === "register" && existing) || (p.op === "remove" && !existing))
+    return [409, {}];
+  if (
+    p.op === "subscribe" &&
+    (!capabilities(env).pushKey ||
+      !subscriptionValid(p.subscription) ||
+      typeof p.token !== "string" ||
+      !/^[a-f0-9]{32}$/.test(p.token))
+  )
+    return [400, {}];
+  let key;
+  if (p.op === "register" || existing) {
+    if (!p.response) {
+      sql.exec("DELETE FROM ceremony WHERE expires<=?", Date.now());
+      if (first(sql, "SELECT COUNT(*) AS n FROM ceremony").n >= 256)
+        return [429, {}];
+      const challenge = btoa(
+        String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))),
+      )
+        .replaceAll("+", "-")
+        .replaceAll("/", "_")
+        .replaceAll("=", "");
+      sql.exec(
+        "INSERT OR REPLACE INTO ceremony VALUES(?,?,?,?,?)",
+        device,
+        box,
+        purpose,
+        challenge,
+        Date.now() + 120000,
+      );
+      return [200, { ...info(), challenge }];
+    }
+    const row = first(
+      sql,
+      "DELETE FROM ceremony WHERE device=? AND mailbox=? AND op=? AND expires>? RETURNING challenge",
+      device,
+      box,
+      purpose,
+      Date.now(),
+    );
+    if (!row) return [403, {}];
+    const options = {
+      response: p.response,
+      expectedChallenge: row.challenge,
+      expectedOrigin: env.PWA_ORIGIN,
+      expectedRPID: new URL(env.PWA_ORIGIN).hostname,
+      requireUserVerification: true,
+    };
+    try {
+      if (!existing) {
+        const r = await verifyRegistrationResponse(options);
+        if (!r.verified) return [403, {}];
+        const c = r.registrationInfo.credential;
+        key = JSON.stringify({
+          id: c.id,
+          publicKey: Array.from(c.publicKey),
+          counter: c.counter,
+        });
+      } else {
+        const c = JSON.parse(existing);
+        const r = await verifyAuthenticationResponse({
+          ...options,
+          credential: { ...c, publicKey: Uint8Array.from(c.publicKey) },
+        });
+        if (!r.verified) return [403, {}];
+        key = JSON.stringify({
+          ...c,
+          counter: r.authenticationInfo.newCounter,
+        });
+      }
+    } catch {
+      return [403, {}];
+    }
+  }
+  if (p.op === "test") await arm(ctx, Date.now() + 1000);
+  return ctx.storage.transactionSync(() => {
+    if (
+      !allowed() ||
+      saved() !== existing ||
+      first(sql, "SELECT 1 FROM settings")
+    )
+      return [403, {}];
+    if (p.op === "remove")
+      sql.exec("DELETE FROM passkey WHERE device=?", device);
+    else if (key) {
+      if (!existing && first(sql, "SELECT COUNT(*) AS n FROM passkey").n >= 256)
+        return [507, {}];
+      sql.exec("INSERT OR REPLACE INTO passkey VALUES(?,?)", device, key);
+    }
+    if (p.op === "subscribe") {
+      if (
+        !info().enabled &&
+        first(sql, "SELECT COUNT(*) AS n FROM alerts").n >= 256
+      )
+        return [507, {}];
+      sql.exec(
+        "INSERT OR REPLACE INTO alerts VALUES(?,?,?,?,NULL,0,?)",
+        device,
+        box,
+        JSON.stringify(p.subscription),
+        p.token,
+        random(),
+      );
+    }
+    if (p.op === "test") {
+      if (!info().enabled) return [404, {}];
+      sql.exec(
+        "UPDATE alerts SET due=?,attempts=-1,revision=? WHERE device=? AND mailbox=? AND due IS NULL",
+        Date.now(),
+        random(),
+        device,
+        box,
+      );
+    }
+    return [200, { ok: true }];
+  });
+}
+export async function arm(ctx, due) {
+  const alarm = await ctx.storage.getAlarm();
+  if (alarm === null || alarm > due) await ctx.storage.setAlarm(due);
+}
+export function enqueue(sql, b) {
+  if (
+    !first(
+      sql,
+      "SELECT 1 FROM bridges WHERE device=? AND mailbox=?",
+      b.device,
+      b.mailbox,
+    )
+  )
+    return;
+  sql.exec(
+    "UPDATE alerts SET due=COALESCE(due,?),revision=?,attempts=0 WHERE mailbox=? AND device<>?",
+    Date.now() + 1500,
+    random(),
+    b.mailbox,
+    b.device,
+  );
+}
+export async function drain(ctx, env) {
+  const sql = ctx.storage.sql;
+  const rows = sql
+    .exec("SELECT * FROM alerts WHERE due<=? ORDER BY due LIMIT 4", Date.now())
+    .toArray();
+  await Promise.all(
+    rows.map(async (r) => {
+      let status = 0;
+      try {
+        const s = JSON.parse(r.subscription);
+        const payload = await buildPushPayload(
+          {
+            data: JSON.stringify({ token: r.token }),
+            options: { ttl: 300 },
+          },
+          s,
+          {
+            subject: env.VAPID_SUBJECT,
+            privateKey: env.VAPID_PRIVATE_KEY,
+            publicKey: env.VAPID_PUBLIC_KEY,
+          },
+        );
+        if (
+          !first(
+            sql,
+            "SELECT 1 FROM alerts WHERE revision=? AND device=?",
+            r.revision,
+            r.device,
+          )
+        )
+          return;
+        const res = await fetch(s.endpoint, {
+          ...payload,
+          redirect: "error",
+          signal: AbortSignal.timeout(8000),
+        });
+        status = res.status;
+        await res.body?.cancel();
+      } catch {}
+      const match = [r.device, r.mailbox, r.revision];
+      if ([404, 410].includes(status))
+        sql.exec(
+          "DELETE FROM alerts WHERE device=? AND mailbox=? AND revision=?",
+          ...match,
+        );
+      else
+        sql.exec(
+          "UPDATE alerts SET due=?,attempts=attempts+1 WHERE device=? AND mailbox=? AND revision=?",
+          (status >= 200 && status < 300) || r.attempts >= 4
+            ? null
+            : Date.now() + 5000 * 2 ** r.attempts,
+          ...match,
+        );
+    }),
+  );
+}

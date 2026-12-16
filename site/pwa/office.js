@@ -6,6 +6,7 @@ async function request(office, action, body) {
   const url = new URL(office.url);
   if (url.protocol !== "https:" || url.href !== url.origin + "/")
     throw Error("Enter an HTTPS origin for the post office");
+  office.beforeRequest?.();
   const response = await contact(new URL("/v1/" + action, url), {
     method: "POST",
     cache: "no-store",
@@ -71,7 +72,10 @@ export async function mailProof(
   const batch = action === "read" && readPage && supported === 1;
   unhex(nonce, 32);
   const deposit = action === "deposit";
-  const presence = action === "presence" || action === "presence-bridge";
+  const presence =
+    action === "mobile" ||
+    action === "presence" ||
+    action === "presence-bridge";
   const payload = presence
     ? hex(new Uint8Array(await crypto.subtle.digest("SHA-256", utf8(value))))
     : deposit

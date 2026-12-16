@@ -392,6 +392,20 @@ and retain current policy/revocation fences. The
 actual verifier calls through `Node::certified_sibling` while rejecting forged
 admission/reopen records and substituted exchange keys.
 
+A request that commits an outgoing message outside the desktop composer must
+invalidate the desktop history projection on first acceptance. Keep the
+first delivery attempt with the durable worker when an HTTP request can end
+earlier. The [phone submission test](../crates/mesh-talk-core/src/node/browser_access/account.rs)
+checks the pending claim, visible history and unchanged revision on retry.
+
+Test lease expiry before account fanout separately from retry after sibling
+confirmation. A durable mailbox destination must survive the loss of a live
+route without authorizing a new device from discovery alone. The
+[account reply test](../crates/mesh-talk-core/src/node/delivery_runtime_tests.rs)
+checks the offline device can decrypt each copy and excludes a sessionless
+introduction. The [directory tests](../crates/mesh-talk-core/src/node/peer_directory.rs)
+cover presence renewal, restart and conflicting account roots.
+
 Async discovery observers must use the existing owned asynchronous peer-cache
 snapshot and preserve persistence errors. The synchronous desktop convenience
 snapshot writes storage and converts errors to an empty roster; polling it can
@@ -1768,6 +1782,10 @@ separate from hint activation. In the [dialog tests](../frontend/src/components/
 exercise deferred close with the real trigger and assert both restored focus
 and a closed tooltip. In the [shell audit](../frontend/e2e/ui-audit-shell.spec.ts),
 verify that subsequent hover and keyboard navigation still disclose the hint.
+For native phone dialogs, a tap can leave focus on the document body.
+Focus the actual trigger without scrolling before opening the dialog. Test
+touch and keyboard separately, including browser Back, in the
+[phone enrollment scenario](../scripts/e2e-pwa-enrollment.mjs).
 
 <a id="desktop-choice-rows"></a>
 **Desktop choice rows.** Popovers can autofocus a checked radio even when a
@@ -2009,12 +2027,36 @@ renderer disappeared immediately after reporting success.
 | A disposable copy, such as a refetchable catalog or thumbnail | A bounded renderer cache when caching has a concrete benefit | Which source rebuilds it, how is a stale copy invalidated, and is eviction safe for privacy and correctness? |
 | A temporary interaction, such as an open menu, selection, or current hover | Component or session memory by default | At what point should it reset? If the user expects it back after restart, reassess its lifetime and owner. |
 
-For an offline app shell, HTTP success does not establish a consistent
+The standalone phone PWA has no native profile IPC. Its local encrypted
+IndexedDB records belong to that installation. Compare a draft revision
+inside the same transaction that consumes it. A stale window must never
+delete a newer edit. If a final draft write fails but enqueue succeeds,
+retire the superseded revision in the enqueue transaction. Invalidate lifecycle
+flushes queued behind that commit for the same edit. Verify a clean
+relaunch and a competing edit. Treat a paused submission separately from
+inbox eligibility. Test a new inbound message before tapping Retry and
+check the original outbox ID and recipient count. For reload tests, wait for the exact committed value
+or anchor and offset. A prior record may already exist. Check the restored
+UI and a second writer in `scripts/e2e-pwa-enrollment.mjs`. When a preview
+changes under an active search, verify both row visibility and the empty
+state after an external create, edit and deletion. Reconstruct
+retry eligibility from the durable queue including any explicit pause.
+Save the send intent before any route probe. Only an unattempted intent
+can switch to its authorized backup. Freeze the desktop route before sending,
+or atomically replace the pending entry with its office envelope and ratchet
+checkpoint. Exercise page loss during route selection as well as response loss.
+A recent-message display window can evict pending rows. Test a hidden
+queued item, a denied submission and a forged response across reloads.
+
+For an offline app shell, a matching cache key or HTTP success does not establish a consistent
 release. The site builder records each asset digest before publication.
 The service worker validates the complete candidate cache before activation
 and preserves the active cache on failure. Exercise a stale asset served
 with HTTP 200 and recovery on the next load in
 `scripts/e2e-pwa-enrollment.mjs`. Never clear device keys to repair the shell.
+Keep the recovery entry and its dependencies outside the failing cache.
+Test a damaged boot module while the worker is still active, a cache miss
+during rollout and an offline return with the original draft and identity.
 
 Choose the scope separately from durability. A “hide on this device” decision
 survives restart in the matching native profile and stays on that device. Use

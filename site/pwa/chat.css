@@ -993,9 +993,10 @@ main .avatar[data-tone="3"] {
   margin-top: -5px;
 }
 #latest {
-  position: absolute;
-  bottom: 12px;
-  right: 14px;
+  /* Keep the jump target outside the readable and tappable message area. */
+  flex: none;
+  align-self: center;
+  margin-block: 2px;
   display: flex;
   gap: 5px;
   align-items: center;
@@ -1116,6 +1117,11 @@ main .avatar[data-tone="3"] {
 #reply-list .match button {
   outline: 3px solid #dd9322;
   outline-offset: 2px;
+}
+#reply-list .match button:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 4px;
+  box-shadow: 0 0 0 2px #dd9322;
 }
 #reply-list .grouped small {
   position: absolute;
@@ -1629,14 +1635,14 @@ main[data-view="choose"] #title {
   #refresh {
     margin-right: 2px;
   }
-  #latest span {
+  #latest:not(.unread) span {
     position: absolute;
     clip-path: inset(50%);
     height: 1px;
     width: 1px;
     overflow: hidden;
   }
-  #latest {
+  #latest:not(.unread) {
     width: 44px;
     padding: 0;
     justify-content: center;
@@ -1668,4 +1674,37 @@ select,
   border-width: 0 2px 2px 0;
   transform: rotate(45deg);
   pointer-events: none;
+}
+#draft-warning:empty {
+  display: none;
+}
+#draft-warning:not(:empty) {
+  padding: 0.5rem 1rem;
+  background: var(--paper);
+  color: inherit;
+}
+#app-updates h2 {
+  font-size: 1rem;
+  margin-block: 1rem 0.5rem;
+}
+#app-build {
+  display: block;
+  overflow-wrap: anywhere;
+  margin-block: 0.5rem;
+}
+
+#launch a {
+  display: block;
+  min-height: 44px;
+  padding: 12px;
+  color: inherit;
+  animation: reveal-repair 0s 4s backwards;
+}
+@keyframes reveal-repair {
+  from {
+    visibility: hidden;
+  }
+  to {
+    visibility: visible;
+  }
 }
