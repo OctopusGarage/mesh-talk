@@ -513,3 +513,45 @@ it("retains profile retry after copying the account ID", async () => {
     else Reflect.deleteProperty(navigator, "clipboard");
   }
 });
+
+it("can resume or discard an edited status without changing the saved profile", async () => {
+  mocks.get.mockResolvedValue({ ...card("self"), status: activeStatus() });
+  await act(async () =>
+    root.render(
+      createElement(AccountProfilePanel, { accountId: "self", own: true }),
+    ),
+  );
+  const open = () =>
+    act(async () =>
+      host
+        .querySelector<HTMLButtonElement>(
+          '[data-testid="personal-status-profile"]',
+        )!
+        .click(),
+    );
+  await open();
+  await clickStatusButton("Edit");
+  await clickStatusButton("Coffee");
+  await clickStatusButton("Cancel");
+  const confirm = async (label: string) => {
+    const dialog = [...document.querySelectorAll('[role="dialog"]')].find((d) =>
+      d.textContent?.includes("Discard unsaved profile changes?"),
+    );
+    expect(dialog).toBeDefined();
+    await act(async () =>
+      [...dialog!.querySelectorAll("button")]
+        .find((b) => b.textContent === label)!
+        .click(),
+    );
+  };
+  await confirm("Cancel");
+  expect(
+    document.querySelector('[aria-pressed="true"]')?.textContent,
+  ).toContain("Coffee");
+  await clickStatusButton("Cancel");
+  await confirm("Discard");
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  await open();
+  expect(document.body.textContent).toContain("Hiking");
+  expect(mocks.setStatus).not.toHaveBeenCalled();
+});

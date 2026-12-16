@@ -878,3 +878,129 @@ it("reports local read, partial refresh and recovery separately and scopes a kep
   await click("New moment");
   expect(document.querySelector("textarea")?.value).toBe("");
 });
+
+async function openMomentsPage(posts: object[]) {
+  const { MomentsDialog } = await import("./MomentsDialog");
+  vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+    if (cmd !== "moment_feed") return;
+    const { offset } = args as { offset: number };
+    return {
+      readers: 1,
+      peers: [],
+      posts: offset ? [] : posts,
+      more: offset === 0 && posts.length === 8,
+    };
+  });
+  await act(async () =>
+    root.render(createElement(MomentsDialog, { ready: true })),
+  );
+  await act(async () => {
+    button("Moments").click();
+    await import("./MomentsContents");
+  });
+}
+
+it("keeps only the chosen photo after an invalid image, removal and Escape", async () => {
+  await openMomentsPage([]);
+  await click("New moment");
+  const media = await import("./forumContent");
+  const prepare = vi
+    .spyOn(media, "prepareForumImage")
+    .mockRejectedValueOnce(new Error("invalid"))
+    .mockResolvedValueOnce({ data: "YQ==", bytes: 1, digest: "a" })
+    .mockResolvedValueOnce({ data: "Yg==", bytes: 1, digest: "b" });
+  try {
+    const input =
+      document.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const choose = async () => {
+      await click(i18n.t("nearby.addImage"));
+      Object.defineProperty(input, "files", {
+        configurable: true,
+        value: [new File(["x"], "test.jpg")],
+      });
+      await act(async () => {
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    };
+    await choose();
+    expect(document.body.textContent).toContain(i18n.t("nearby.imageError"));
+    await choose();
+    await choose();
+    expect(button(i18n.t("nearby.addImage")).disabled).toBe(true);
+    await click(
+      i18n.t("common.remove") + " · " + i18n.t("moments.photo", { number: 1 }),
+    );
+    await act(async () => {
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    expect(invoke).not.toHaveBeenCalledWith("moment_write", expect.anything());
+    await click("Resume draft");
+    await click("Publish");
+    expect(invoke).toHaveBeenCalledWith(
+      "moment_write",
+      expect.objectContaining({ body: { text: "", images: ["Yg=="] } }),
+    );
+  } finally {
+    prepare.mockRestore();
+  }
+});
+
+it("pages through Moments, previews a photo and retries a confirmed deletion", async () => {
+  await openMomentsPage(
+    Array.from({ length: 8 }, (_, i) => ({
+      ...post,
+      id: String(i),
+      owned: true,
+      stamp: 1,
+      text: "Photo " + i,
+      images: ["YQ=="],
+    })),
+  );
+  await click(i18n.t("nearby.next"));
+  expect(invoke).toHaveBeenCalledWith(
+    "moment_feed",
+    expect.objectContaining({ offset: 8 }),
+  );
+  await click(i18n.t("nearby.previous"));
+  expect(document.body.textContent).toContain("Photo 0");
+  const image = document.querySelector<HTMLImageElement>("article img[alt]")!;
+  await act(async () => image.closest("button")!.click());
+  const preview = document.querySelectorAll('[role="dialog"]');
+  expect(preview).toHaveLength(2);
+  expect(preview[1].querySelector("img")?.src).toBe(image.src);
+  await act(async () => {
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  await click("Delete moment");
+  await click("Cancel");
+  expect(invoke).not.toHaveBeenCalledWith("moment_write", expect.anything());
+  await click("Delete moment");
+  vi.mocked(invoke).mockRejectedValueOnce(new Error("offline"));
+  const confirm = async () =>
+    act(async () => {
+      const buttons = [
+        ...document.querySelectorAll<HTMLButtonElement>("button"),
+      ];
+      buttons.find((b) => b.textContent === "Delete moment")!.click();
+    });
+  await confirm();
+  expect(document.body.textContent).toContain(i18n.t("moments.deleteFailed"));
+  await confirm();
+  expect(invoke).toHaveBeenCalledWith(
+    "moment_write",
+    expect.objectContaining({ owner: "owner", body: null, remove: "0" }),
+  );
+  expect(document.body.textContent).toContain(i18n.t("moments.deleted"));
+});

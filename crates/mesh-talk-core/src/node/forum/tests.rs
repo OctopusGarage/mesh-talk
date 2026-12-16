@@ -530,3 +530,49 @@ async fn moments_private_snapshot_and_withdrawal() {
     assert!(reader.moment_page(0, None).unwrap().0.is_empty());
     server.abort();
 }
+
+#[test]
+fn moments_reject_invalid_bodies_and_reclaim_a_full_page_slot_after_deletion() {
+    use crate::node::MomentBody;
+    let dir = tempfile::tempdir().unwrap();
+    let peer = Announce::new_with_account(
+        &DeviceIdentity::generate(),
+        &Account::generate(),
+        "peer",
+        12345,
+    );
+    let (node, _, _) = node_with_files(
+        dir.path(),
+        DeviceIdentity::generate(),
+        Account::generate(),
+        &peer,
+    );
+    let publish = |text: String, images| node.publish_moment(MomentBody { text, images });
+    for (text, images) in [
+        ("  ".into(), vec![]),
+        ("x".repeat(8193), vec![]),
+        ("bad encoding".into(), vec!["!".into()]),
+        ("not an image".into(), vec!["YQ==".into()]),
+        ("too many".into(), vec![String::new(); 3]),
+        ("too large".into(), vec!["A".repeat(262145)]),
+    ] {
+        assert!(publish(text, images).is_err());
+    }
+    assert!(node.moment_page(0, None).unwrap().0.is_empty());
+    for i in 0..64 {
+        publish(format!("post {i}"), vec![]).unwrap();
+    }
+    assert!(publish("overflow".into(), vec![]).is_err());
+    let (first, more) = node.moment_page(0, Some("me")).unwrap();
+    assert!(more);
+    assert_eq!(first.len(), 8);
+    assert!(first.iter().all(|post| post.owned));
+    let (last, more) = node.moment_page(56, None).unwrap();
+    assert!(!more);
+    assert_eq!(last.len(), 8);
+    assert!(node.moment_page(0, Some("other")).unwrap().0.is_empty());
+    node.delete_moment(&first[0].id).unwrap();
+    publish("replacement".into(), vec![]).unwrap();
+    assert!(publish("still full".into(), vec![]).is_err());
+    assert!(node.nearby_page(0).unwrap().0.is_empty());
+}
