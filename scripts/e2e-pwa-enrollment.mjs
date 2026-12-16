@@ -1542,9 +1542,30 @@ try {
   await page.waitForFunction(
     () => !document.getElementById("refresh").disabled,
   );
-  await page.evaluate(() =>
-    document.dispatchEvent(new Event("visibilitychange")),
-  );
+  // Measure the visible chat's next paint independently of network latency.
+  // Headless tabs need a simulated lifecycle transition.
+  const resumeMs = await page.evaluate(async () => {
+    Object.defineProperty(document, "hidden", {
+      configurable: true,
+      value: true,
+    });
+    try {
+      document.dispatchEvent(new Event("visibilitychange"));
+    } finally {
+      delete document.hidden;
+    }
+    if (document.hidden) throw Error("Chat must be in the foreground");
+    const start = performance.now();
+    document.dispatchEvent(new Event("visibilitychange"));
+    await new Promise((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve)),
+    );
+    if (!document.getElementById("message-text").getClientRects().length)
+      throw Error("Composer missing on resume");
+    return performance.now() - start;
+  });
+  console.log("Simulated foreground chat paint (ms)", resumeMs);
+  assert.ok(resumeMs < 300);
   await page.getByText("Native reply for phone", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Check replies" }).click();
   await page.waitForFunction(
@@ -1656,6 +1677,18 @@ try {
       .first()
       .evaluate((el) => document.activeElement === el),
   );
+  const jumpFits = await page.locator("#latest").evaluate((button) => {
+    const jump = button.getBoundingClientRect();
+    const history = document.querySelector("#history").getBoundingClientRect();
+    const compose = document.querySelector("#compose").getBoundingClientRect();
+    return (
+      history.height >= 44 &&
+      history.bottom <= jump.top &&
+      jump.bottom <= compose.top &&
+      compose.bottom <= innerHeight + 1
+    );
+  });
+  assert.ok(jumpFits, "Unread control must not cover messages or composer");
   await capture("unread");
   await page.locator("#latest").click();
   await page.locator("#latest").waitFor({ state: "hidden" });
@@ -1904,14 +1937,38 @@ try {
   try {
     await other.goto(origin + "/mesh-talk/pwa/");
     await other.locator("#message-text").waitFor();
+    await page.locator("#return").click();
+    await page.locator("#chats-tab").click();
+    await search.fill("another window");
+    const none = page.locator("#no-results");
+    const recent = page.locator("#recent");
+    await none.waitFor();
     await other.locator("#message-text").fill("From another window");
     await page.waitForFunction(
       () =>
         document.querySelector("#message-text").value === "From another window",
     );
+    await recent.waitFor();
+    assert.ok(await none.isHidden());
+    await other.locator("#message-text").fill("Replacement draft");
+    await none.waitFor();
+    assert.ok(await recent.isHidden());
+    await search.fill("replacement");
+    await recent.waitFor();
+    await page.locator("#people-tab").click();
+    await search.fill("replacement");
+    await none.waitFor();
+    await page.locator("#chats-tab").click();
+    await recent.waitFor();
     await other.locator("#message-text").fill("");
-    await page.waitForFunction(
-      () => !document.querySelector("#message-text").value,
+    await none.waitFor();
+    assert.ok(await recent.isHidden());
+    await page.locator("#clear-search").click();
+    await recent.click();
+    await page.locator("#message-text").waitFor();
+    assert.equal(await page.locator("#message-text").inputValue(), "");
+    console.log(
+      "Passed live draft search across two windows and Contacts isolation.",
     );
   } finally {
     await other.close();

@@ -993,9 +993,10 @@ main .avatar[data-tone="3"] {
   margin-top: -5px;
 }
 #latest {
-  position: absolute;
-  bottom: 12px;
-  right: 14px;
+  /* Keep the jump target outside the readable and tappable message area. */
+  flex: none;
+  align-self: center;
+  margin-block: 2px;
   display: flex;
   gap: 5px;
   align-items: center;

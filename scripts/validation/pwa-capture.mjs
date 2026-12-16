@@ -41,14 +41,17 @@ export async function capturePhone(page, name) {
     [],
     name + " has undersized controls: " + small.join(", "),
   );
+  // A moving dialog can outpace a coordinate mask. Hide the actual fields
+  // for the duration of capture, including content in the browser top layer.
+  const privateFields =
+    "#invitation,#grant-data,#camera video,#office-key,#device-id,#peer-details";
   await page.screenshot({
     animations: "disabled",
     path: join(process.env.PWA_EVAL_DIR, name + ".png"),
-    mask: [
-      page.locator(
-        "#invitation:visible,#grant-data:visible,#camera video:visible,#office-key:visible,#device-id:visible,#peer-details:visible",
-      ),
-    ],
+    style:
+      privateFields +
+      " { opacity: 0 !important; transition: none !important; }",
+    mask: [page.locator(privateFields).filter({ visible: true })],
     maskColor: "#284742",
   });
 }

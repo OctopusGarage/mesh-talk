@@ -1307,6 +1307,7 @@ async function refreshDraft() {
     if (screen === "choose" && recipient) {
       $("preview").textContent = previewFor(recipient);
       $("recent").classList.toggle("draft", drafts.has(chatKey(recipient)));
+      if (rootIndex === 0 && $("chat-search").value.trim()) tools.filter();
     }
   } catch (error) {
     if (owner === editor) draftWarning.textContent = draftError(error);
@@ -2703,6 +2704,7 @@ function changeLanguage() {
       const preview = row.querySelector("div small");
       if (preview) preview.textContent = previewFor(contactPeers.get(row));
     }
+    if (rootIndex === 0 && $("chat-search").value.trim()) tools.filter();
     const hint = $("contact-hint");
     if (hint.dataset.state === "ready" && hint.textContent)
       hint.textContent =

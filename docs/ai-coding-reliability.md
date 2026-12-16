@@ -1886,7 +1886,9 @@ relaunch and a competing edit. Treat a paused submission separately from
 inbox eligibility. Test a new inbound message before tapping Retry and
 check the original outbox ID and recipient count. For reload tests, wait for the exact committed value
 or anchor and offset. A prior record may already exist. Check the restored
-UI and a second writer in `scripts/e2e-pwa-enrollment.mjs`. Reconstruct
+UI and a second writer in `scripts/e2e-pwa-enrollment.mjs`. When a preview
+changes under an active search, verify both row visibility and the empty
+state after an external create, edit and deletion. Reconstruct
 retry eligibility from the durable queue including any explicit pause.
 Save the send intent before any route probe. Only an unattempted intent
 can switch to its authorized backup. Freeze the desktop route before sending,
