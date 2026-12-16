@@ -315,6 +315,27 @@ export async function verifyNativeOffice({
     console.log(
       "Passed phone directory introduction with the paired account name while the desktop gateway is unavailable.",
     );
+    // Observe the DOM at the exact point the browser starts the receipt
+    // upload. A successful final render alone would hide a slow receipt.
+    await page.evaluate((office) => {
+      const original = window.fetch;
+      window.replyProbe = { original, batch: false, visible: false };
+      window.fetch = (...args) => {
+        if (
+          String(args[0]) === office + "/v1/read" &&
+          JSON.parse(args[1].body).batch
+        )
+          window.replyProbe.batch = true;
+        if (
+          String(args[0]) === office + "/v1/deposit" &&
+          document
+            .querySelector("#reply-list")
+            .textContent.includes("Reply through native post office")
+        )
+          window.replyProbe.visible = true;
+        return original(...args);
+      };
+    }, office);
     peer.stdin.write(
       "/account-msg " + account + " Reply through native post office\n",
     );
@@ -326,6 +347,16 @@ export async function verifyNativeOffice({
       exact: true,
     });
     await checkRepliesUntil(page, () => federatedReply.isVisible(), bridge);
+    const observed = await page.evaluate(() => {
+      const { original, batch, visible } = window.replyProbe;
+      window.fetch = original;
+      delete window.replyProbe;
+      return { batch, visible };
+    });
+    assert.deepEqual(observed, { batch: true, visible: true });
+    console.log(
+      "Passed negotiated mailbox page and reply visible before receipt upload.",
+    );
     assert.equal(await federatedReply.count(), 1);
     await checkRepliesUntil(page, () => sawPeer, bridge);
     console.log("Passed native contact presence through the public office.");

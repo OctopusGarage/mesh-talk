@@ -620,6 +620,17 @@ Switching away on the phone stops presence renewal but leaves the bridge
 active. Stop the bridge and revoke its grants to end forwarding.
 Without this option the operator requests the entire retained backlog.
 
+Phone reads negotiate a bounded page through the existing challenge.
+Only when the office advertises `readPage: 1` may the phone set `batch: true`
+and sign `page-v1:<after>` in place of the decimal cursor. Older clients and
+offices retain signed single-envelope reads. A page carries up to eight
+envelopes and 64 KiB of binary wire data before hex encoding. The server
+checks at most one extra row for `more`. A phone pass still processes at
+most eight envelopes. Verify and checkpoint each item in order. If a later
+item fails, resume from the last committed cursor. Display the first saved
+reply before awaiting the receipt upload. The durable pending receipt
+remains eligible for retry even if that upload fails.
+
 Run one `node office-cli.mjs watch /path/to/bridge.json` process per
 configured mailbox. Use a dedicated bridge key. Both offices must support
 notifications. The public office accepts a single-use signed bridge proof

@@ -1287,9 +1287,18 @@ async function refreshSuggestions() {
 }
 refreshOffices.onclick = refreshSuggestions;
 async function renderReplies(peer, remote, office, foreground = false) {
+  const epoch = routeEpoch;
   const rows = remote
     ? await panel.watch(office, () =>
-        replies(peer, true, office, false, foreground),
+        replies(peer, true, office, false, foreground, (committed) => {
+          if (
+            recipient === peer &&
+            epoch === routeEpoch &&
+            officeRoute === office &&
+            screen === "chat"
+          )
+            paint(committed);
+        }),
       )
     : await replies(peer, false);
   if (

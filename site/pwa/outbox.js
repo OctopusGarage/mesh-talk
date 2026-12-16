@@ -899,6 +899,36 @@ async function mirrorSent(peer, binding, scope, lock, legacy, wait = false) {
   );
 }
 
+async function visibleMessages(db, inbox) {
+  const store = db.transaction("outbox").objectStore("outbox");
+  const rows = await Promise.all(
+    inbox.messages.map(async (row) => {
+      if (row.native)
+        return {
+          text: row.text,
+          clock: row.clock,
+          own: row.own,
+          state: row.delivered ? "delivered" : "accepted",
+        };
+      if (!row.outgoing) return { text: row.text, clock: row.clock };
+      const pending = await result(store.get(row.outgoing));
+      const state = !pending
+        ? "delivered"
+        : pending.custody?.receipt.expires > Date.now()
+          ? "held"
+          : "queued";
+      return {
+        text: row.text,
+        clock: row.clock,
+        state,
+        own: true,
+      };
+    }),
+  );
+  rows.lastDelivery = inbox.lastDelivery;
+  return rows;
+}
+
 // One volatile hint. A fresh AES-GCM IV identifies the exact authenticated
 // local checkpoint, including writes by another tab or an office receipt.
 // Never reuse a version after eviction, relinking or a failed local commit.
@@ -910,6 +940,7 @@ export async function replies(
   office,
   opening = false,
   foreground = false,
+  onFirstReply,
 ) {
   const binding = await savedBinding();
   if (!binding) throw Error("Link this phone first");
@@ -1091,21 +1122,28 @@ export async function replies(
           );
           if (!head || head.custody) delete inbox.recoveryHead;
         }
+        // Consume a bounded page in order. A later failure leaves the last
+        // authenticated cursor durable and the unprocessed tail retrievable.
+        let page;
         for (let i = 0; i < 8; i++) {
           let sequence = inbox.sequence;
           let wire, confirmed, replacements;
           if (office) {
             const after = inbox.cursors[office.key] ?? 0;
-            const page = await mailRequest(
-              office,
-              device,
-              hex(binding.certificate.account_ed25519_pub),
-              hex(box.id),
-              "read",
-              after,
-            );
+            if (!page?.items.length) {
+              if (page && !page.more) break;
+              page = await mailRequest(
+                office,
+                device,
+                hex(binding.certificate.account_ed25519_pub),
+                hex(box.id),
+                "read",
+                after,
+                true,
+              );
+            }
             if (page.items.length === 0) break;
-            const item = page.items[0];
+            const item = page.items.shift();
             if (
               !Number.isSafeInteger(item.cursor) ||
               item.cursor <= after ||
@@ -1272,34 +1310,16 @@ export async function replies(
               );
           }
           await save(confirmed, replacements);
+          // Present once per pass after the durable commit, before a slow
+          // or lost receipt upload. The checkpoint still owns receipt retry.
+          if (wire && onFirstReply) {
+            onFirstReply(await visibleMessages(db, inbox));
+            onFirstReply = undefined;
+          }
           await flushReceipt();
         }
       }
-      const store = db.transaction("outbox").objectStore("outbox");
-      const rows = await Promise.all(
-        inbox.messages.map(async (row) => {
-          if (row.native)
-            return {
-              text: row.text,
-              clock: row.clock,
-              own: row.own,
-              state: row.delivered ? "delivered" : "accepted",
-            };
-          if (!row.outgoing) return { text: row.text, clock: row.clock };
-          const pending = await result(store.get(row.outgoing));
-          const state = !pending
-            ? "delivered"
-            : pending.custody?.receipt.expires > Date.now()
-              ? "held"
-              : "queued";
-          return {
-            text: row.text,
-            clock: row.clock,
-            state,
-            own: true,
-          };
-        }),
-      );
+      const rows = await visibleMessages(db, inbox);
       if (
         wake &&
         binding.source.x25519_pub &&
@@ -1324,7 +1344,6 @@ export async function replies(
       }
       rows.recover =
         refresh && office && inbox.recoveryHead?.office === office.key;
-      rows.lastDelivery = inbox.lastDelivery;
       rows.presence = presence;
       rows.offices = offices;
       return rows;
