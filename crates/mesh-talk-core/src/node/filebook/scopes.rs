@@ -25,6 +25,13 @@ pub(in crate::node) const FILE_SCOPE_REVISIONS_SQL: &str =
     "SELECT b.revision, coalesce(s.revision,0) FROM file_book_owners b
      LEFT JOIN sent_file_scope_revision s ON s.account=b.account WHERE b.account=CAST(?1 AS BLOB)";
 
+// One pair per captured file book. Reopening after account adoption creates
+// a new owner. No permission decision, event body or remote result is retained.
+pub(super) struct ScopeRevisions {
+    source: crate::storage::database::CommittedSource,
+    revisions: (u64, u64),
+}
+
 const SCHEMA: &str = "
 CREATE TABLE sent_file_scope_revision(account BLOB PRIMARY KEY CHECK(length(account)=32),revision INTEGER NOT NULL CHECK(revision>=0)) WITHOUT ROWID;
 CREATE TABLE sent_file_scopes(account BLOB NOT NULL CHECK(length(account)=32),file BLOB NOT NULL CHECK(length(file)=32),event BLOB NOT NULL CHECK(length(event)=32),parent BLOB NOT NULL CHECK(length(parent)=32),author BLOB NOT NULL CHECK(length(author)=32),PRIMARY KEY(account,file,event)) WITHOUT ROWID;
@@ -175,15 +182,35 @@ impl IndexedManifestScopes {
             return Err(LogError::StaleCursor);
         }
         profile.database().read(|c| {
+            // Only published books on this exact leased connection can reuse
+            // the pair. Observe under the SQL guard, never across a network await.
+            let source = if book.receive_owner.is_some() {
+                profile.database().committed_source_on(c)?
+            } else {
+                None
+            };
+            if let Some(source) = source
+                && let Ok(last) = book.scope_revisions.try_lock()
+                && let Some(saved) = last.as_ref()
+                && saved.source == source
+            {
+                return Ok(saved.revisions);
+            }
             // The file book checks the active account and its adoption generation.
             book.check(c)?;
             let (offers, scopes): (i64, i64) = c
                 .prepare_cached(FILE_SCOPE_REVISIONS_SQL)?
                 .query_row([self.account.as_slice()], |r| Ok((r.get(0)?, r.get(1)?)))?;
-            Ok((
+            let revisions = (
                 u64::try_from(offers).map_err(|_| invalid("invalid file eligibility revision"))?,
                 u64::try_from(scopes).map_err(|_| invalid("invalid file scope revision"))?,
-            ))
+            );
+            if let Some(source) = source
+                && let Ok(mut last) = book.scope_revisions.try_lock()
+            {
+                *last = Some(ScopeRevisions { source, revisions });
+            }
+            Ok(revisions)
         })
     }
     pub(in crate::node) fn page(

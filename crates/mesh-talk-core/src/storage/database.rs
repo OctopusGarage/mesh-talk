@@ -206,6 +206,14 @@ impl MaintenanceWake {
     }
 }
 
+/// Short-lived evidence from the single leased MAIN connection. The source
+/// epoch also invalidates ordinary writes that leave the file version unchanged.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CommittedSource {
+    epoch: u64,
+    main_version: u32,
+}
+
 pub(crate) struct EncryptedDatabase {
     connection: Mutex<work_clock::OwnedConnection>,
     path: PathBuf,
@@ -528,6 +536,20 @@ impl EncryptedDatabase {
     /// Restricted derived transactions cannot feed their own receive loop.
     pub(crate) fn subscribe_source_changes(&self) -> tokio::sync::watch::Receiver<u64> {
         self.source_changes.subscribe()
+    }
+    pub(crate) fn committed_source_on(
+        &self,
+        c: &Connection,
+    ) -> Result<Option<CommittedSource>, LogError> {
+        if !c.is_autocommit() {
+            return Ok(None);
+        }
+        Ok(
+            EncryptedDatabase::main_data_version_on(c)?.map(|main_version| CommittedSource {
+                epoch: self.source_epoch(),
+                main_version,
+            }),
+        )
     }
     pub(crate) fn source_epoch(&self) -> u64 {
         self.source_epoch.load(Ordering::Acquire)

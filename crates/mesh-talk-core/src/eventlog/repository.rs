@@ -2,7 +2,7 @@
 //! Runtime repositories retain the exclusive profile lease. Raw Lamport order
 //! never claims causal order.
 use super::{AppendOutcome, Author, ConversationId, Event, EventId, EventKind, LogError};
-use crate::storage::database::EncryptedDatabase;
+use crate::storage::database::{CommittedSource, EncryptedDatabase};
 use bincode::Options;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use std::sync::Arc;
@@ -94,14 +94,6 @@ struct RankedHeader {
     header: EventHeader,
 }
 
-/// Short-lived evidence from the single leased MAIN connection. The source
-/// epoch also invalidates ordinary writes that leave the file version unchanged.
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct CommittedSource {
-    epoch: u64,
-    main_version: u32,
-}
-
 type NetworkAuthorityRevisions = (i64, i64, Option<[i64; 32]>);
 
 struct PublishedOrder {
@@ -161,15 +153,7 @@ impl std::ops::Deref for RepositoryOwner {
 }
 impl EventRepository {
     fn committed_source_on(&self, c: &Connection) -> Result<Option<CommittedSource>, LogError> {
-        if !c.is_autocommit() {
-            return Ok(None);
-        }
-        Ok(
-            EncryptedDatabase::main_data_version_on(c)?.map(|main_version| CommittedSource {
-                epoch: self.database.source_epoch(),
-                main_version,
-            }),
-        )
+        self.database.committed_source_on(c)
     }
     #[cfg(test)]
     pub(crate) fn ancestry_vertex_reads(&self) -> usize {

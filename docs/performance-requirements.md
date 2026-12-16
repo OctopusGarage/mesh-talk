@@ -1350,6 +1350,13 @@ newly observed storage. A real route or authorization change still fences the hi
 Accepted account-group devices retain signed-control retry eligibility separately
 from legacy post-invitation message cutoffs; retry must not invent such a cutoff.
 
+Measure SQL execution separately from statement preparation. After warming
+the file book, 32 unchanged history checks must take zero SQL VM steps in
+both the owner and file revision statements. A changed offer, sent scope or
+account generation invalidates the pair. Missing storage fails closed and
+restoring it allows the next read to retry. See
+`participant_network_file_scope_revisions_follow_each_owner_and_reject_stale_account`.
+
 History replay must not copy the peer directory for each event. In legacy
 channels, look up the exact signing author only when a valid candidate for
 unpinned genesis needs a current owner policy decision. Check ordinary rows,

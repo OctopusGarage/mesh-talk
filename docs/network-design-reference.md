@@ -3371,7 +3371,10 @@ source epoch. Each finite view applies its own commit cutoff.
 A standalone validation may reuse its own successful repository check on the
 same leased connection. Each repository retains the last conversation's
 scalar history binding, one published causal order and one set of network
-authority revisions. These observations require both
+authority revisions. A published file book retains one pair of offer and sent
+scope revisions after checking its account and adoption generation. Clones
+of that book share the pair. Migration handles always query the database.
+These observations require both
 the same committed MAIN file version and the same source epoch. Reads inside
 transactions inspect the current SQL rows. Runtime authorization, file consent
 and the exact relay custody probe still use their respective owners. The participant requests

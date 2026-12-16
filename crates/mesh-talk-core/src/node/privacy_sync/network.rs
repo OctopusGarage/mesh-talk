@@ -4664,25 +4664,56 @@ mod tests {
             .unwrap();
         let initial = node.file_scope_revision().unwrap();
         use crate::node::filebook::scopes::FILE_SCOPE_REVISIONS_SQL;
+        use crate::storage::profile::participant::event_ownership::CHECK_EVENT_OWNER_SQL;
+        use rusqlite::StatementStatus::{RePrepare, VmStep};
+        let queries = [CHECK_EVENT_OWNER_SQL, FILE_SCOPE_REVISIONS_SQL];
         database
             .read(|c| {
-                c.prepare_cached(FILE_SCOPE_REVISIONS_SQL)?
-                    .reset_status(rusqlite::StatementStatus::RePrepare);
+                for sql in queries {
+                    let query = c.prepare_cached(sql)?;
+                    query.reset_status(RePrepare);
+                    query.reset_status(VmStep);
+                }
+                Ok(())
+            })
+            .unwrap();
+        for _ in 0..32 {
+            assert_eq!(node.file_scope_revision().unwrap(), initial);
+        }
+        database
+            .read(|c| {
+                for sql in queries {
+                    let query = c.prepare_cached(sql)?;
+                    assert_eq!(query.get_status(RePrepare), 0);
+                    assert_eq!(
+                        query.get_status(VmStep),
+                        0,
+                        "unchanged history probes repeated {sql}"
+                    );
+                }
+                Ok(())
+            })
+            .unwrap();
+        // A warmed pair must not mask a missing owner table. Restoration
+        // allows recovery without reopening the node or trusting an error.
+        database
+            .transaction(|c| {
+                c.execute_batch(
+                    "ALTER TABLE sent_file_scope_revision RENAME TO unavailable_revision",
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(node.file_scope_revision().is_err());
+        database
+            .transaction(|c| {
+                c.execute_batch(
+                    "ALTER TABLE unavailable_revision RENAME TO sent_file_scope_revision",
+                )?;
                 Ok(())
             })
             .unwrap();
         assert_eq!(node.file_scope_revision().unwrap(), initial);
-        database
-            .read(|c| {
-                assert_eq!(
-                    c.prepare_cached(FILE_SCOPE_REVISIONS_SQL)?
-                        .get_status(rusqlite::StatementStatus::RePrepare),
-                    0,
-                    "unchanged file authorization must reuse the compiled revision lookup"
-                );
-                Ok(())
-            })
-            .unwrap();
         let account = node.account.public().ed25519_pub;
         node.storage
             .database()

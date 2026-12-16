@@ -1591,6 +1591,12 @@ payloads alone as unchanged permission. The eight-offer reopen, legacy-marker
 and publication-rollback controls in the
 [consent owner](../crates/mesh-talk-core/src/node/file_consent_store/indexed.rs)
 exercise this boundary.
+A cached SQL statement can still execute on every packet. Measure VM steps
+for repeated unchanged lookups as well as recompilations. In the
+[history validation tests](../crates/mesh-talk-core/src/node/privacy_sync/network.rs),
+exercise independent owner mutations, unavailable tables and recovery
+before relying on a versioned scalar read.
+
 Keep costly permission lookups inside the branch that consumes them.
 The [legacy membership reducer](../crates/mesh-talk-core/src/node/privacy_sync/principal/legacy.rs)
 uses a deferred decision and tests that ordinary rows never request a genesis

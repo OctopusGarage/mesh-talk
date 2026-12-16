@@ -98,6 +98,7 @@ pub(crate) struct IndexedFileBook {
     pub(super) receive_owner: Option<ParticipantEventOwner>,
     // Bounded volatile retry order; clones share one scheduling owner.
     pub(super) receive_order: Arc<std::sync::Mutex<Vec<EventId>>>,
+    pub(super) scope_revisions: Arc<std::sync::Mutex<Option<super::scopes::ScopeRevisions>>>,
     consent_offers: Arc<std::sync::Mutex<std::collections::VecDeque<AuthorOffers>>>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -453,6 +454,7 @@ impl IndexedFileBook {
             receive_owner,
             receive_order: Arc::default(),
             consent_offers: Arc::default(),
+            scope_revisions: Arc::default(),
         })
     }
     pub(super) fn check(&self, c: &Connection) -> Result<(), LogError> {
