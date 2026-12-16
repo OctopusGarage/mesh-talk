@@ -1683,6 +1683,14 @@ keys by role as well as session identity. The [linked PC settings cases](../fron
 mount both the capture and media check controls, check for duplicate keys
 and verify focus returns to the originating device list button.
 
+When cancellation can overtake asynchronous admission, checking only the
+active slot loses an early cancellation. Have the commit owner remember
+the canceled operation in the same bounded replay set used for admission.
+Release that state with its parent grant. The [native visit tests](../src-tauri/src/linked_input.rs)
+cover both orderings, duplicate cancellation, exhaustion and an unrelated
+active drag. The [controller tests](../frontend/src/store/linkedControl.test.ts)
+check closure before either a successful or rejected reply.
+
 When a grant depends on a live source and a per-session copy, check both
 before committing queued work and before reusing the grant. A missing or
 delayed change notification cannot extend authority. Detach callbacks

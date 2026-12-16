@@ -305,8 +305,15 @@ unavailable, release any owned drag and retire the visit, even if the
 WebView has yet to process a disconnect. An obsolete session or sequence
 cannot release a replacement visit. These checks add no timer or idle work.
 
-On normal release,
-use the final pointer coordinates even if the controller skipped a move.
+An end command can reach the native grant before a pending begin command
+finishes runtime admission. Under the same grant lock, consume the visit ID
+on the first begin or cancellation. A delayed begin must fail before
+creating a watchdog or taking the active slot. Duplicate cancellations
+consume no additional capacity. Keep at most 128 distinct 36-byte IDs
+per grant, with no eviction or carryover to a new grant. Ending a different
+visit must leave the active drag and its watchdog intact.
+
+On normal release, use the final pointer coordinates even if the controller skipped a move.
 Before sending a primary press, the controller must confirm that the
 viewer captured the pointer. Refusal ends the visit without sending the
 press. End the visit if capture is lost mid-drag, the window loses focus

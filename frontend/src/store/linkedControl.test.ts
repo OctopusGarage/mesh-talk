@@ -114,12 +114,35 @@ it("cancels a late native admission and expires a silent channel", async () => {
   );
   const first = host();
   first.control.close();
+  expect(linkedInput.end).toHaveBeenCalledExactlyOnceWith("private", "visit");
   finish();
   await vi.advanceTimersByTimeAsync(1);
+  expect(linkedInput.end).toHaveBeenCalledTimes(2);
+  expect(linkedInput.end).toHaveBeenLastCalledWith("private", "visit");
   expect(first.send).not.toHaveBeenCalled();
   const second = host();
   await vi.advanceTimersByTimeAsync(4100);
   expect(second.failed).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("ignores a delayed native refusal after ending the exact pending visit", async () => {
+  let reject!: (error: Error) => void;
+  vi.mocked(linkedInput.deliver).mockImplementationOnce(
+    () =>
+      new Promise<void>((_, fail) => {
+        reject = fail;
+      }),
+  );
+  const { control, ready, failed, send } = host();
+  control.close();
+  expect(linkedInput.end).toHaveBeenCalledExactlyOnceWith("private", "visit");
+  reject(new Error("Retired visit"));
+  await vi.advanceTimersByTimeAsync(1);
+  expect(linkedInput.end).toHaveBeenCalledOnce();
+  expect(ready).not.toHaveBeenCalled();
+  expect(failed).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
   expect(vi.getTimerCount()).toBe(0);
 });
 

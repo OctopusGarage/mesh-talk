@@ -228,9 +228,58 @@ struct Grant {
     admission: RuntimeAdmission,
     display: u64,
     started: TimeSample,
-    seen: Vec<String>,
+    visits: Visits,
+}
+
+#[derive(Default)]
+struct Visits {
+    seen: Vec<[u8; 36]>,
     active: Option<Visit>,
 }
+
+impl Visits {
+    // End can take the grant lock while Begin still awaits runtime admission.
+    // Whichever arrives first consumes the ID for the lifetime of this grant.
+    fn remember(&mut self, id: &str) -> bool {
+        let Ok(id) = <[u8; 36]>::try_from(id.as_bytes()) else {
+            return false;
+        };
+        if self.seen.len() >= 128 || self.seen.contains(&id) {
+            return false;
+        }
+        self.seen.push(id);
+        true
+    }
+
+    fn begin(
+        &mut self,
+        id: &str,
+        now: TimeSample,
+    ) -> Result<tokio::sync::oneshot::Receiver<()>, CommandError> {
+        if self.active.is_some() || !self.remember(id) {
+            return Err(denied());
+        }
+        let (retired, cancelled) = tokio::sync::oneshot::channel();
+        self.active = Some(Visit {
+            _retired: retired,
+            id: id.to_owned(),
+            next: 1,
+            started: now,
+            last: now,
+            dragging: false,
+        });
+        Ok(cancelled)
+    }
+
+    fn end(&mut self, id: &str) {
+        if self.active.as_ref().is_some_and(|v| v.id == id) {
+            self.active = None;
+        } else {
+            self.remember(id);
+        }
+    }
+}
+
 struct Visit {
     id: String,
     next: u64,
@@ -473,8 +522,7 @@ pub(crate) async fn authorize_linked_input(
                     admission: admission.clone(),
                     display: screen,
                     started,
-                    seen: Vec::new(),
-                    active: None,
+                    visits: Visits::default(),
                 });
                 Ok(())
             })
@@ -490,9 +538,7 @@ pub(crate) fn end_linked_input(token: String, session: Option<String>) {
         return;
     };
     if let Some(id) = session {
-        if g.active.as_ref().is_some_and(|v| v.id == id) {
-            g.active = None
-        }
+        g.visits.end(&id);
     } else {
         *slot = None;
     }
@@ -560,29 +606,14 @@ pub(crate) async fn linked_input(
                 let screen = screen.filter(|&display| display == g.display && now.fresh_packet(at));
                 if let Input::Begin { width, height } = input {
                     let screen = screen.ok_or_else(denied)?;
-                    if seq != 0
-                        || session.len() != 36
-                        || g.active.is_some()
-                        || g.seen.len() >= 128
-                        || g.seen.contains(&session)
-                        || !matches_screen(screen, width, height)
-                    {
+                    if seq != 0 || !matches_screen(screen, width, height) {
                         return Err(denied());
                     }
-                    g.seen.push(session.clone());
-                    let (retired, cancelled) = tokio::sync::oneshot::channel();
+                    let cancelled = g.visits.begin(&session, now)?;
                     watchdog = Some((cancelled, now, g.started));
-                    g.active = Some(Visit {
-                        _retired: retired,
-                        id: session.clone(),
-                        next: 1,
-                        started: now,
-                        last: now,
-                        dragging: false,
-                    });
                     return Ok(());
                 }
-                apply_to_visit(&mut g.active, &session, seq, now, input, screen)
+                apply_to_visit(&mut g.visits.active, &session, seq, now, input, screen)
             })
         })
         .await?;
@@ -601,7 +632,7 @@ pub(crate) async fn linked_input(
                 let Some(g) = slot.as_mut().filter(|g| g.token == token) else {
                     return;
                 };
-                let Some(v) = g.active.as_ref().filter(|v| v.id == session) else {
+                let Some(v) = g.visits.active.as_ref().filter(|v| v.id == session) else {
                     return;
                 };
                 let now = TimeSample::now();
@@ -612,7 +643,7 @@ pub(crate) async fn linked_input(
                 }
                 delay = v.remaining(now).min(grant_left);
                 if delay.is_zero() {
-                    g.active = None;
+                    g.visits.active = None;
                     return;
                 }
             }
@@ -624,6 +655,62 @@ pub(crate) async fn linked_input(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cancellation_before_begin_cannot_reserve_the_next_visit() {
+        let mut visits = Visits::default();
+        let old = "11111111-1111-4111-8111-111111111111";
+        let next = "22222222-2222-4222-8222-222222222222";
+        let now = TimeSample::now();
+        visits.end(old);
+        visits.end(old);
+        assert!(visits.begin(old, now).is_err());
+        assert!(visits.active.is_none());
+        let mut watchdog = visits.begin(next, now).unwrap();
+        visits.end(old);
+        assert_eq!(visits.active.as_ref().unwrap().id, next);
+        assert!(matches!(
+            watchdog.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+        ));
+        visits.end(next);
+        assert!(matches!(
+            watchdog.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+        ));
+        assert!(visits.begin(next, now).is_err());
+        assert_eq!(visits.seen.len(), 2);
+    }
+
+    #[test]
+    fn early_cancellation_is_bounded_and_cannot_release_another_drag() {
+        let mut visits = Visits::default();
+        let now = TimeSample::now();
+        let active = "11111111-1111-4111-8111-111111111111";
+        let cancelled = "22222222-2222-4222-8222-222222222222";
+        visits.end("bad");
+        assert!(visits.seen.is_empty());
+        let _watchdog = visits.begin(active, now).unwrap();
+        visits.active.as_mut().unwrap().dragging = true;
+        POINTER.with_borrow_mut(Vec::clear);
+        visits.end(cancelled);
+        assert!(POINTER.with_borrow(Vec::is_empty));
+        visits.end(active);
+        visits.end(active);
+        POINTER.with_borrow_mut(|events| assert_eq!(std::mem::take(events), [-1]));
+        assert!(visits.begin(cancelled, now).is_err());
+        for i in 0..200 {
+            visits.end(&format!("aaaaaaaa-aaaa-4aaa-aaaa-{i:012x}"));
+        }
+        assert_eq!(visits.seen.len(), 128);
+        assert!(
+            visits
+                .begin("33333333-3333-4333-8333-333333333333", now)
+                .is_err()
+        );
+        let mut replacement = Visits::default();
+        assert!(replacement.begin(cancelled, now).is_ok());
+    }
+
     #[test]
     fn rejects_other_visits_duplicate_input_and_silence() {
         let now = TimeSample::now();
