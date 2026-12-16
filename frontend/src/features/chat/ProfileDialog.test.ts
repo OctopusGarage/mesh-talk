@@ -121,6 +121,9 @@ it("cancels inline editing and keeps a rejected nickname available for retry", a
     await key("Enter");
     await key("Enter");
     await key("Escape");
+    await act(async () => field().blur());
+    await keyOnDialog();
+    expect(close).not.toHaveBeenCalled();
     expect(field().readOnly).toBe(true);
     expect(account.rename).toHaveBeenCalledOnce();
     await act(async () => finish(false));
@@ -132,6 +135,23 @@ it("cancels inline editing and keeps a rejected nickname available for retry", a
     await key("Enter");
     expect(field()).toBeNull();
     expect(document.querySelector('[role="alert"]')).toBeNull();
+    await edit();
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(field(), "Unsaved");
+      field().dispatchEvent(new Event("input", { bubbles: true }));
+      field().blur();
+    });
+    await keyOnDialog();
+    expect(close).not.toHaveBeenCalled();
+    await act(async () =>
+      [...document.querySelectorAll("button")]
+        .find((b) => b.textContent === "Discard")!
+        .click(),
+    );
+    expect(close).toHaveBeenCalledWith(false);
   } finally {
     await act(async () => root.unmount());
     vi.unstubAllGlobals();

@@ -922,6 +922,10 @@ it("keeps only the chosen photo after an invalid image, removal and Escape", asy
         input.dispatchEvent(new Event("change", { bubbles: true }));
       });
     };
+    await act(async () => {
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(prepare).not.toHaveBeenCalled();
     await choose();
     expect(document.body.textContent).toContain(i18n.t("nearby.imageError"));
     await choose();
@@ -1003,4 +1007,151 @@ it("pages through Moments, previews a photo and retries a confirmed deletion", a
     expect.objectContaining({ owner: "owner", body: null, remove: "0" }),
   );
   expect(document.body.textContent).toContain(i18n.t("moments.deleted"));
+});
+
+it("does not read or publish Moments without an active owner", async () => {
+  const ownership = await import("@/store/ownership");
+  const lease = ownership.captureRuntimeOwner();
+  const capture = vi
+    .spyOn(ownership, "captureRuntimeOwner")
+    .mockReturnValue({ ...lease, owner: null });
+  try {
+    await openMomentsPage([]);
+    expect(invoke).not.toHaveBeenCalled();
+    await click("New moment");
+    expect(button("New moment").disabled).toBe(true);
+  } finally {
+    capture.mockRestore();
+  }
+});
+
+it.each(["initial", "failed", "refresh", "reread", "write"])(
+  "retires an outstanding Moments %s when the view closes",
+  async (stage) => {
+    const { MomentsDialog } = await import("./MomentsDialog");
+    let finish!: () => void;
+    const feed = { posts: [], peers: ["peer"], readers: 1, more: false };
+    const pending = new Promise((resolve, reject) => {
+      finish = () =>
+        stage === "failed" ? reject(new Error("retired")) : resolve(feed);
+    });
+    let reads = 0;
+    vi.mocked(invoke).mockImplementation(async (cmd) => {
+      if (cmd === "moment_feed") {
+        reads++;
+        if (
+          stage === "initial" ||
+          stage === "failed" ||
+          (stage === "reread" && reads === 2)
+        )
+          return pending;
+        return feed;
+      }
+      if (
+        (stage === "refresh" && cmd === "moment_refresh") ||
+        (stage === "write" && cmd === "moment_write")
+      )
+        return pending;
+    });
+    await act(async () =>
+      root.render(createElement(MomentsDialog, { ready: true })),
+    );
+    await act(async () => {
+      button("Moments").click();
+      await import("./MomentsContents");
+    });
+    if (stage === "write") {
+      await click("New moment");
+      await setText(document.querySelector("textarea")!, "Still pending");
+      await click("Publish");
+      expect(invoke).toHaveBeenCalledWith("moment_write", expect.anything());
+    }
+    expect(reads).toBe(stage === "reread" || stage === "write" ? 2 : 1);
+    await act(async () =>
+      root.render(createElement(MomentsDialog, { ready: false })),
+    );
+    expect(invoke).toHaveBeenCalledWith(
+      "nearby_close",
+      expect.objectContaining({ owner: "owner" }),
+    );
+    const before = vi.mocked(invoke).mock.calls.length;
+    await act(async () => finish());
+    expect(invoke).toHaveBeenCalledTimes(before);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  },
+);
+
+it("expands a long Moment and switches between the author and own feeds", async () => {
+  const { useAuth } = await import("@/store/auth");
+  const previous = useAuth.getState().user;
+  try {
+    useAuth.setState({
+      user: { id: "owner", username: "writer", display_name: "" },
+    });
+    const entry = {
+      ...post,
+      stamp: 1,
+      images: [],
+      text: "🌱".repeat(320) + "tail",
+    };
+    await openMomentsPage([
+      entry,
+      { ...entry, id: "own", owned: true, text: "My story" },
+    ]);
+    expect(document.body.textContent).toContain("writer");
+    expect(document.body.textContent).not.toContain("tail");
+    await click(i18n.t("moments.more"));
+    expect(document.body.textContent).toContain("tail");
+    await click(i18n.t("moments.less"));
+    expect(document.body.textContent).not.toContain("tail");
+    for (const [i, author] of ["Author", "me"].entries()) {
+      const authors = document.querySelectorAll<HTMLButtonElement>(
+        "article button[title]",
+      );
+      await act(async () => authors[i].click());
+      expect(invoke).toHaveBeenCalledWith(
+        "moment_feed",
+        expect.objectContaining({ author }),
+      );
+      await click(i18n.t("common.back"));
+      const calls = vi.mocked(invoke).mock.calls;
+      expect(calls[calls.length - 1][1]).toMatchObject({
+        author: null,
+      });
+    }
+  } finally {
+    useAuth.setState({ user: previous });
+  }
+});
+
+it("prevents duplicate submission and preserves a failed publication for retry", async () => {
+  await openMomentsPage([]);
+  await click("New moment");
+  await setText(document.querySelector("textarea")!, "Retry me");
+  let fail!: () => void;
+  vi.mocked(invoke).mockReturnValueOnce(
+    new Promise((_, reject) => {
+      fail = () => reject(new Error("write failed"));
+    }),
+  );
+  await click("Publish");
+  await act(async () => {
+    document.querySelector("form")!.requestSubmit();
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  expect(
+    vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "moment_write"),
+  ).toHaveLength(1);
+  await act(async () => fail());
+  expect(document.body.textContent).toContain(i18n.t("moments.publishFailed"));
+  expect(document.querySelector("textarea")?.value).toBe("Retry me");
+  await click("Publish");
+  expect(document.body.textContent).toContain(i18n.t("moments.published"));
+  expect(document.querySelector("textarea")).toBeNull();
 });

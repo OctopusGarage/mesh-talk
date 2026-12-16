@@ -448,6 +448,8 @@ it("accepts a single compound emoji and limits custom text by Unicode code point
     });
   await type(name, "🌱".repeat(14));
   await type(message, "好".repeat(41));
+  await act(async () => emoji.focus());
+  expect(emoji.selectionEnd).toBe(emoji.value.length);
   await type(emoji, "xy");
   expect(
     document.querySelector<HTMLButtonElement>('form button[type="submit"]')
@@ -464,6 +466,13 @@ it("accepts a single compound emoji and limits custom text by Unicode code point
     name.dispatchEvent(
       new CompositionEvent("compositionstart", { bubbles: true }),
     );
+    const enter = new KeyboardEvent("keydown", {
+      key: "Enter",
+      bubbles: true,
+      cancelable: true,
+    });
+    name.dispatchEvent(enter);
+    expect(enter.defaultPrevented).toBe(true);
     name.form!.requestSubmit();
     name.dispatchEvent(
       new CompositionEvent("compositionend", { bubbles: true }),
@@ -555,3 +564,84 @@ it("can resume or discard an edited status without changing the saved profile", 
   expect(document.body.textContent).toContain("Hiking");
   expect(mocks.setStatus).not.toHaveBeenCalled();
 });
+
+it.each(["save", "failure", "refresh"])(
+  "ignores a status %s completed after the owner generation changes",
+  async (phase) => {
+    let finish!: () => void;
+    const pending = new Promise((resolve, reject) => {
+      finish = () =>
+        phase === "failure"
+          ? reject(new Error("retired"))
+          : resolve(card("self"));
+    });
+    mocks.get.mockResolvedValue(card("self"));
+    await act(async () =>
+      root.render(
+        createElement(AccountProfilePanel, { accountId: "self", own: true }),
+      ),
+    );
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>(
+          '[data-testid="personal-status-profile"]',
+        )!
+        .click(),
+    );
+    await clickStatusButton("Coffee");
+    if (phase === "refresh") mocks.get.mockReturnValueOnce(pending);
+    else mocks.setStatus.mockReturnValueOnce(pending);
+    await clickStatusButton("Set status");
+    expect(mocks.setStatus).toHaveBeenCalledOnce();
+    await act(async () => {
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    expect(document.querySelector('[role="dialog"]')).toBeTruthy();
+    await act(async () => {
+      useAuth.setState({ generation: 2 });
+    });
+    const before = mocks.get.mock.calls.length;
+    await act(async () => finish());
+    expect(mocks.get).toHaveBeenCalledTimes(before);
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+  },
+);
+
+it.each([true, false])(
+  "reconciles a missing profile without overwriting a dirty About field (dirty=%s)",
+  async (dirty) => {
+    const { useAccountProfiles } = await import("@/store/accountProfiles");
+    useAccountProfiles.getState().clear();
+    mocks.get.mockResolvedValue(card("self"));
+    await act(async () =>
+      root.render(
+        createElement(AccountProfilePanel, { accountId: "self", own: true }),
+      ),
+    );
+    const area = host.querySelector("textarea")!;
+    if (dirty)
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(
+          HTMLTextAreaElement.prototype,
+          "value",
+        )!.set!.call(area, "Draft");
+        area.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    mocks.get.mockResolvedValue(null);
+    await act(async () => useAccountProfiles.getState().invalidate("self"));
+    if (dirty) {
+      expect(area.value).toBe("Draft");
+      await act(async () =>
+        host.querySelector<HTMLButtonElement>('[role="alert"] button')!.click(),
+      );
+    }
+    expect(area.value).toBe("");
+    expect(mocks.saveBio).not.toHaveBeenCalled();
+  },
+);
