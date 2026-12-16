@@ -713,6 +713,14 @@ while disconnecting the browser gateway.
 Verify the installed Safari app in its default configuration before release.
 Keep Lockdown Mode enabled on devices testing the restricted-session behavior.
 
+## Select phone routes per capability
+
+Target [interchangeable phone access nodes](roadmap.md#interchangeable-phone-access-nodes).
+The paired computer, LAN offices and public offices should serve the same
+foreground workflows within their grants. Keep account authority on linked
+devices and push registration independent of chat routing. Count a verified
+foreground phone lease toward account presence even with no open conversation.
+
 ## Browser enrollment certifies a device without exporting the account secret
 
 The browser holds its own signing and exchange keys. A browser-scoped invitation
