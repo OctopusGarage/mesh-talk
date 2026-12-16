@@ -174,6 +174,28 @@ async function officeName(binding, peer, guard) {
 
 // Only a selected office may publish a short-lived directory introduction.
 // Its HTTPS port describes the ingress. No LAN address is published for a phone.
+let introduction;
+function presenceFor(office, device, binding, peer, box) {
+  const key = JSON.stringify([
+    office.url,
+    office.key,
+    hex(box.id),
+    hex(binding.certificate.signature),
+  ]);
+  if (
+    office.beforeRequest &&
+    office.presence &&
+    introduction?.key === key &&
+    performance.now() < introduction.until
+  )
+    return introduction.pending;
+  const pending = announceAtOffice(office, device, binding, peer, box).catch(
+    () => undefined,
+  );
+  if (office.presence)
+    introduction = { key, pending, until: performance.now() + 5000 };
+  return pending;
+}
 async function announceAtOffice(office, device, binding, peer, box) {
   if (!office.presence) return;
   const account = hex(binding.certificate.account_ed25519_pub),
@@ -453,10 +475,7 @@ export async function queueText(
     Uint8Array.from(binding.certificate.account_ed25519_pub),
   );
   const scope = account + "/" + peer.device;
-  if (
-    intent &&
-    (intent.account !== account || intent.fallbackKey !== office?.key)
-  )
+  if (intent && (intent.account !== account || !canSubmit(intent, office)))
     throw Error("Send route changed");
   const device = await loadDevice();
   return navigator.locks.request("mesh-talk-pwa/dm/" + scope, async () => {
@@ -531,7 +550,7 @@ export async function queueText(
         const previous = await result(outbox.get(intent.eventId));
         if (
           !previous ||
-          previous.fallbackKey !== office.key ||
+          !canSubmit(previous, office) ||
           previous.route !== "desktop" ||
           previous.account !== account ||
           previous.recipient !== peer.device
@@ -568,7 +587,14 @@ export async function queueText(
       tx.objectStore("sessions").put(saved, scope);
       if (intent) outbox.delete(intent.eventId);
       const row = {
-        ...(fallbackKey && !office ? { fallbackKey } : {}),
+        ...(fallbackKey && !office
+          ? Array.isArray(fallbackKey)
+            ? {
+                fallbackKey: fallbackKey[0],
+                alternates: fallbackKey.slice(1, 8),
+              }
+            : { fallbackKey }
+          : {}),
         ...(office?.key ? { officeKey: office.key } : {}),
         eventId: prepared.eventId,
         logicalId: prepared.logicalId,
@@ -720,7 +746,10 @@ export function temporaryDeliveryFailure(error) {
 function canSubmit(row, office, transfer = false) {
   if (!office) return row.route !== "office" && !row.custody && !row.officeKey;
   if (row.route === "desktop")
-    return !!row.fallbackKey && row.fallbackKey === office.key;
+    return (
+      !!row.fallbackKey &&
+      (row.fallbackKey === office.key || row.alternates?.includes(office.key))
+    );
   // Previous builds retained the office only after custody or chain repair.
   const owner = row.officeKey ?? row.custody?.office ?? row.recoveryOffice;
   // A verified custody receipt authorizes a deliberate copy of the signed
@@ -748,6 +777,7 @@ async function pinRoute(db, row, office, transfer) {
     return;
   }
   delete current.fallbackKey;
+  delete current.alternates;
   if (office) current.officeKey = office.key;
   else current.route = "desktop";
   store.put(current);
@@ -1201,7 +1231,7 @@ export async function replies(
       const inbox = inboxForPeer(current, peer);
       if (opening)
         await repairFirstOfficeMessage(db, key, scope, current, peer, account);
-      let presence, offices;
+      let presence, offices, listen;
       let wake = opening || foreground;
       if (refresh && !office) {
         const owner = profileKey(binding) + "/" + scope + "/" + peer.account;
@@ -1286,19 +1316,29 @@ export async function replies(
       }
       if (refresh && office) {
         // Attach the guard to this read only. Never persist it on the route.
-        const readOffice = guard ? { ...office, beforeRequest: guard } : office;
+        let kind;
+        const readOffice = {
+          ...office,
+          beforeRequest: guard,
+          capability: (value) => {
+            kind = value;
+          },
+        };
         const device = {
           ...(await loadDevice()),
           certificate: binding.certificate,
         };
         const box = await federatedMailbox(device, peer);
-        presence = await announceAtOffice(
-          readOffice,
-          device,
-          binding,
-          peer,
-          box,
-        ).catch(() => undefined);
+        listen = (listener) =>
+          listener.start(
+            office,
+            device,
+            hex(binding.certificate.account_ed25519_pub),
+            hex(box.id),
+            kind,
+            inbox.cursors[office.key] ?? 0,
+          );
+        presence = presenceFor(readOffice, device, binding, peer, box);
         inbox.cursors ??= {};
         inbox.ahead ??= [];
         async function save(confirmed, replacements = []) {
@@ -1575,7 +1615,8 @@ export async function replies(
       }
       rows.recover =
         refresh && office && inbox.recoveryHead?.office === office.key;
-      rows.presence = presence;
+      rows.listen = listen;
+      rows.presence = await presence;
       rows.offices = offices;
       return rows;
     } finally {
@@ -1615,6 +1656,7 @@ export async function replies(
   if (history.recover) {
     await deliverPending(office, peer, { recoveryOnly: true });
     const updated = await replies(peer, false);
+    updated.listen = history.listen;
     updated.presence = history.presence;
     return updated;
   }

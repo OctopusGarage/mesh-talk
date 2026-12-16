@@ -63,6 +63,21 @@ export async function bridgeSettings(path) {
 async function bridge(path, watch) {
   const { config, device, statePath } = await bridgeSettings(path);
   const { account, mailbox, local, remote } = config;
+  // Bound sustained work below the 60 challenge/minute limit. A short burst
+  // can drain immediately. Queue only operation admission, never network I/O.
+  const admissions = [];
+  remote.admit = async () => {
+    for (;;) {
+      const now = performance.now();
+      while (admissions.length && admissions[0] <= now - 60000)
+        admissions.shift();
+      if (admissions.length < 54) {
+        admissions.push(now);
+        return;
+      }
+      await delay(admissions[0] + 60001 - now);
+    }
+  };
   const sources = [account, mailbox, local.key, remote.key];
   const gated = Object.hasOwn(config, "startOnPhone");
   if (gated) {
@@ -169,15 +184,19 @@ async function bridge(path, watch) {
       ["inbound", remote, local],
     ]) {
       let cursor = state[direction];
+      let page;
       for (let n = 0; n < 32; n++) {
-        const { items } = await mailRequest(
-          source,
-          device,
-          account,
-          mailbox,
-          "read",
-          cursor,
-        );
+        if (!page?.items.length && (!page || page.more))
+          page = await mailRequest(
+            source,
+            device,
+            account,
+            mailbox,
+            "read",
+            cursor,
+            true,
+          );
+        const items = page.items;
         if (!items.length) {
           if (starting && direction === "outbound") {
             await commit({
@@ -190,7 +209,7 @@ async function bridge(path, watch) {
           }
           break;
         }
-        const item = items[0];
+        const item = items.shift();
         if (
           typeof item.event !== "string" ||
           item.event.length > 128 * 1024 ||
@@ -292,7 +311,7 @@ async function bridge(path, watch) {
       wake = undefined;
       if (next > Date.now()) await delay(next - Date.now());
       pending = false;
-      next = Date.now() + 6000;
+      next = Date.now() + 150;
       if (await round()) changed();
       ready();
       advance?.();

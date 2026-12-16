@@ -107,14 +107,14 @@ export class GatewayError extends Error {
   }
 }
 
-async function post(gateway, path, body) {
+async function post(gateway, path, body, timeout = 15000) {
   const response = await contact(new URL(path, gateway), {
     method: "POST",
     redirect: "error",
     credentials: "omit",
     cache: "no-store",
     referrerPolicy: "no-referrer",
-    signal: AbortSignal.timeout(15000),
+    signal: AbortSignal.timeout(timeout),
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
@@ -127,10 +127,15 @@ async function post(gateway, path, body) {
   return response.json();
 }
 
-export async function gatewayChallenge(binding) {
+export async function gatewayChallenge(binding, timeout) {
   const gatewayKey = bytes(binding.source.ed25519_pub, 32);
   const client = crypto.getRandomValues(new Uint8Array(32));
-  const challenge = await post(binding.gateway, "/v1/challenge", [...client]);
+  const challenge = await post(
+    binding.gateway,
+    "/v1/challenge",
+    [...client],
+    timeout,
+  );
   const nonce = bytes(challenge.nonce, 32);
   if (
     !(await verify(

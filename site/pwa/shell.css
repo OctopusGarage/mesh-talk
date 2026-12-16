@@ -562,3 +562,38 @@ html.private body {
 #alerts button {
   margin-block: 0.25rem;
 }
+
+#update-banner:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.4rem 0.75rem;
+  background: var(--paper);
+  border-bottom: 1px solid currentColor;
+  font-size: 0.9rem;
+  flex: none;
+}
+#update-note {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+#update-banner button {
+  min-height: 44px;
+  padding: 0.5rem 0.7rem;
+  width: auto;
+}
+#later {
+  background: transparent;
+  color: inherit;
+}
+
+#setup-offices {
+  flex: none;
+  padding: 10px 16px;
+  background: var(--paper);
+  color: var(--accent);
+  font-size: 0.9rem;
+}
+#setup-result {
+  overflow-wrap: anywhere;
+}

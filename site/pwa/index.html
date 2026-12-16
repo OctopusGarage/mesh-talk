@@ -100,6 +100,11 @@
           <svg><use href="#dots" /></svg>
         </button>
       </header>
+      <aside id="update-banner" hidden aria-live="polite">
+        <span id="update-note"></span>
+        <button id="later" data-zh="稍后">Later</button>
+        <button id="upgrade" data-zh="立即更新">Update now</button>
+      </aside>
       <div id="route-bar">
         <button
           id="forwarding"
@@ -115,6 +120,9 @@
           <svg><path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6" /></svg>
         </button>
       </div>
+      <button id="setup-offices" hidden data-zh="离开电脑也能聊 · 设置自动选路">
+        Chat away from your PC · Set up automatic routing
+      </button>
       <div id="launch" role="status">
         <span lang="en">Opening chats…</span>
         <span lang="zh-Hans">正在打开聊天…</span>
@@ -575,6 +583,9 @@
           <p id="alert-status" role="status"></p>
         </details>
         <p id="route-status" role="status"></p>
+        <button type="button" id="auto-route" hidden data-zh="恢复自动选路">
+          Resume automatic routing
+        </button>
         <button
           type="button"
           id="refresh-offices"
@@ -593,6 +604,10 @@
             presence while chatting. Once your computer reconnects and mail is
             confirmed, chat switches back.
           </p>
+          <button id="verify-all" data-zh="验证以下全部邮局并自动选路">
+            Verify all listed offices and route automatically
+          </button>
+          <p id="setup-result" role="status" hidden></p>
           <div id="office-options"></div>
         </div>
 

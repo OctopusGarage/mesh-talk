@@ -134,6 +134,7 @@ export async function verifyNativeOffice({
       body: JSON.stringify({ ...grant, certificate: "00".repeat(64) }),
     });
     assert.equal(denied.status, 403);
+    let phoneWatch = false;
     let rejectPresence = true,
       loseDeposit = false;
     const local = await listen(
@@ -141,6 +142,12 @@ export async function verifyNativeOffice({
         const chunks = [];
         try {
           for await (const b of req) chunks.push(b);
+          if (
+            req.url === "/v1/watch" &&
+            req.method === "POST" &&
+            JSON.parse(Buffer.concat(chunks)).device === grant.device
+          )
+            phoneWatch = true;
           if (rejectPresence && req.url === "/v1/presence") {
             rejectPresence = false;
             res.writeHead(503).end();
@@ -193,6 +200,13 @@ export async function verifyNativeOffice({
         env: { ...process.env, NODE_EXTRA_CA_CERTS: cert },
       });
     };
+    await page.locator("#close").click();
+    await page.locator("#refresh").click();
+    const until = Date.now() + 12000;
+    while (!endpoint.subscribed && Date.now() < until)
+      await new Promise((r) => setTimeout(r, 100));
+    assert.ok(endpoint.subscribed, "authenticated phone WebSocket");
+    await page.locator("#settings").click();
     const phoneId = (await page.locator("#device-id").textContent()).trim();
     assert.match(phoneId, /^[a-f0-9]{32}$/);
     let sawPeer = false;
@@ -535,6 +549,12 @@ export async function verifyNativeOffice({
     await page.locator("#refresh").click();
     const online = page.locator("#subtitle").filter({ hasText: /^Online$/ });
     await online.waitFor({ timeout: 25000 });
+    // Presence paints before the separate signed subscription handshake.
+    const watchDeadline = Date.now() + 10000;
+    while (!phoneWatch && Date.now() < watchDeadline)
+      await new Promise((r) => setTimeout(r, 100));
+    assert.ok(phoneWatch, "phone long poll at native office");
+    console.log("Passed authenticated browser WebSocket and LAN long poll.");
     await page.locator("#settings").click();
     await page
       .locator("#history-sync")

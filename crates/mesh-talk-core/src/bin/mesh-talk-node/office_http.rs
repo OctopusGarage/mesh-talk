@@ -48,6 +48,7 @@ struct Office {
     revoked: HashSet<Scope>,
     directory: Option<FederationDirectory>,
     watch_capacity: tokio::sync::Semaphore,
+    phone_capacity: tokio::sync::Semaphore,
     watchers: HashMap<Scope, tokio::sync::Semaphore>,
     challenges: Mutex<HashMap<String, (Scope, Instant)>>,
 }
@@ -145,6 +146,7 @@ pub(super) fn router(
             identity,
             store,
             watch_capacity: tokio::sync::Semaphore::new(4),
+            phone_capacity: tokio::sync::Semaphore::new(4),
             watchers,
             grants: allowed,
             devices,
@@ -203,7 +205,7 @@ async fn handler(
         OsRng.fill_bytes(&mut random);
         let nonce = hex::encode(random);
         nonces.insert(nonce.clone(), (scope, now + Duration::from_secs(30)));
-        return Ok(Json(json!({"nonce":nonce})));
+        return Ok(Json(json!({"nonce":nonce,"watch":1})));
     }
     let wire = match action.as_str() {
         "deposit" => {
@@ -269,15 +271,19 @@ async fn handler(
         return office.presence(&scope, field(&body, "packet")?);
     }
     if action == "watch" {
-        let _permit = office
-            .watchers
-            .get(&scope)
-            .ok_or(StatusCode::FORBIDDEN)?
-            .try_acquire()
+        // Authenticated phones share a separate budget. Preserve four bridge
+        // slots and at least eight short connections even under phone load.
+        let watcher = office.watchers.get(&scope);
+        let _permit = watcher
+            .map(|s| s.try_acquire())
+            .transpose()
             .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
-        // Reserve the rest of the 16 LAN connections for short operations.
-        let _capacity = office
-            .watch_capacity
+        let capacity = if watcher.is_some() {
+            &office.watch_capacity
+        } else {
+            &office.phone_capacity
+        };
+        let _capacity = capacity
             .try_acquire()
             .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
         // Subscribe before the indexed read so a commit cannot fall in the gap.

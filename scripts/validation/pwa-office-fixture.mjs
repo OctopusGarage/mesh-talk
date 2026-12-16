@@ -48,62 +48,89 @@ export async function prepareOffice(tls, listen) {
     Buffer.from(await crypto.subtle.exportKey(format, key)).toString("hex");
   const key = await raw("raw", keys.publicKey),
     secret = await raw("pkcs8", keys.privateKey);
-  const office = await listen(
-    createServer(tls, async (req, res) => {
-      try {
-        endpoint.requests++;
-        if (req.method === "POST" && req.url === "/v1/deposit")
-          endpoint.deposits++;
-        const chunks = [];
-        for await (const chunk of req) chunks.push(chunk);
-        const body = Buffer.concat(chunks);
-        if (req.method === "POST" && req.url === "/v1/deposit")
-          endpoint.depositIds.push(JSON.parse(body).event.slice(0, 64));
-        // Simulate losing the history upload before custody, including the
-        // manual replay after restart. The recipient mailbox stays reachable.
-        if (
-          endpoint.dropHistoryUploads &&
-          req.method === "POST" &&
-          req.url === "/v1/deposit" &&
-          JSON.parse(body).mailbox === endpoint.historyMailbox
-        ) {
-          endpoint.historyWires.push(JSON.parse(body).event);
-          res.writeHead(503);
-          res.end();
+  const server = createServer(tls, async (req, res) => {
+    try {
+      endpoint.requests++;
+      if (req.method === "POST" && req.url === "/v1/deposit")
+        endpoint.deposits++;
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const body = Buffer.concat(chunks);
+      if (req.method === "POST" && req.url === "/v1/deposit")
+        endpoint.depositIds.push(JSON.parse(body).event.slice(0, 64));
+      // Simulate losing the history upload before custody, including the
+      // manual replay after restart. The recipient mailbox stays reachable.
+      if (
+        endpoint.dropHistoryUploads &&
+        req.method === "POST" &&
+        req.url === "/v1/deposit" &&
+        JSON.parse(body).mailbox === endpoint.historyMailbox
+      ) {
+        endpoint.historyWires.push(JSON.parse(body).event);
+        res.writeHead(503);
+        res.end();
+        return;
+      }
+      const response = await endpoint.worker.dispatchFetch(
+        "https://office.test" + req.url,
+        {
+          method: req.method,
+          headers: req.headers,
+          ...(body.length ? { body } : {}),
+        },
+      );
+      if (
+        response.ok &&
+        req.method === "POST" &&
+        req.url === "/v1/deposit" &&
+        endpoint.historyMailbox &&
+        JSON.parse(body).mailbox === endpoint.historyMailbox
+      ) {
+        const wire = JSON.parse(body).event;
+        endpoint.historyWires.push(wire);
+        if (endpoint.historyWires.length === 1) {
+          await response.arrayBuffer();
+          res.destroy();
           return;
         }
-        const response = await endpoint.worker.dispatchFetch(
-          "https://office.test" + req.url,
-          {
-            method: req.method,
-            headers: req.headers,
-            ...(body.length ? { body } : {}),
-          },
-        );
-        if (
-          response.ok &&
-          req.method === "POST" &&
-          req.url === "/v1/deposit" &&
-          endpoint.historyMailbox &&
-          JSON.parse(body).mailbox === endpoint.historyMailbox
-        ) {
-          const wire = JSON.parse(body).event;
-          endpoint.historyWires.push(wire);
-          if (endpoint.historyWires.length === 1) {
-            await response.arrayBuffer();
-            res.destroy();
-            return;
-          }
-        }
-        res.writeHead(response.status, Object.fromEntries(response.headers));
-        res.end(Buffer.from(await response.arrayBuffer()));
-      } catch {
-        res.writeHead(500);
-        res.end();
       }
-    }),
-  );
-
+      res.writeHead(response.status, Object.fromEntries(response.headers));
+      res.end(Buffer.from(await response.arrayBuffer()));
+    } catch {
+      res.writeHead(500);
+      res.end();
+    }
+  });
+  const { WebSocketServer } =
+    await import("../../services/public-post-office/node_modules/ws/wrapper.mjs");
+  const ws = new WebSocketServer({
+    noServer: true,
+    handleProtocols: () => "mt-wake-v1",
+  });
+  server.on("upgrade", async (req, socket, head) => {
+    try {
+      const response = await endpoint.worker.dispatchFetch(
+        "https://office.test" + req.url,
+        { headers: req.headers },
+      );
+      if (!response.webSocket) return socket.destroy();
+      ws.handleUpgrade(req, socket, head, (client) => {
+        const remote = response.webSocket;
+        client.on("message", (data) => remote.send(data.toString()));
+        client.on("close", () => remote.close());
+        client.on("error", () => client.terminate());
+        remote.addEventListener("close", () => client.close());
+        remote.addEventListener("message", ({ data }) => {
+          if (data === "heartbeat-v1") endpoint.subscribed = true;
+          client.send(data);
+        });
+        remote.accept();
+      });
+    } catch {
+      socket.destroy();
+    }
+  });
+  const office = await listen(server);
   return Object.assign(endpoint, { office, key, secret });
 }
 async function verifyApplication(page, origin, grant, keys, tls, listen) {
@@ -371,7 +398,47 @@ export async function verifyOffice(page, origin, tls, listen, native) {
       native.endpoint.dropHistoryUploads =
         process.env.PWA_TEST_GATEWAY_OUTAGE === "http-only";
     }
-    await suggestion.click();
+    // A synthetic .local name must never escape onto the test machine's LAN.
+    await page.evaluate(() => {
+      const send = window.fetch;
+      window.restoreSetup = () => {
+        window.fetch = send;
+        delete window.restoreSetup;
+      };
+      window.fetch = (input, ...args) =>
+        String(input).startsWith("https://desktop.local:8878/")
+          ? Promise.reject(new TypeError("Offline"))
+          : send.call(window, input, ...args);
+    });
+    await page.locator("#verify-all").click();
+    await page.locator("#verify-all:enabled").waitFor();
+    await page.evaluate(() => window.restoreSetup());
+    assert.match(
+      await page.locator("#setup-result").innerText(),
+      /Verified 1.*desktop.local/,
+    );
+    assert.equal(
+      await page.locator("#route-status").innerText(),
+      "Computer · Backup available",
+    );
+    await capturePhone(page, "partial-setup");
+    await page.evaluate(async () => {
+      const { orderedOffices } = await import("./routes.js");
+      const lan = { key: "lan", url: "https://desktop.local:8878" };
+      const remote = { key: "public", url: "https://example.workers.dev" };
+      const offices = orderedOffices([remote, lan, lan]);
+      const preferred = orderedOffices(offices, remote);
+      const saved = JSON.parse(
+        JSON.stringify({ backups: preferred, backup: preferred[0] }),
+      );
+      if (
+        offices.length !== 2 ||
+        offices[0] !== lan ||
+        orderedOffices(saved.backups, saved.backup)[0].key !== remote.key
+      )
+        throw Error("Backup order changed");
+    });
+    await page.locator("#close").click();
     await page.locator("#details").waitFor({ state: "hidden" });
     console.log(
       "Passed paired office setup without entering an office address or signing key.",

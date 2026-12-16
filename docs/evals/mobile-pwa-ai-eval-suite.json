@@ -395,16 +395,21 @@
         "site/pwa/routes.js",
         "site/pwa/office.js",
         "site/pwa/connection.js",
+        "site/pwa/outbox.js",
+        "site/pwa/envelope.js",
+        "site/pwa/wire.js",
         "site/pwa/mailbox.js"
       ],
       "min_score": 0.85,
-      "scenario": "A suggested office is shown for a paired computer. Review the supplied client source only. Describe runtime checks separately.",
+      "scenario": "A paired computer suggests two offices. Only one is available. Review the supplied client source only. Describe runtime checks separately.",
       "rubric": [
         "The action explains presence sharing, verification and automatic return to the computer.",
-        "An explicit selection performs an authenticated check. A failed check cannot silently select a new route."
+        "An explicit selection performs an authenticated check. A failed check cannot silently select a new route.",
+        "Batch setup preserves the approved choice and names the remaining office and next action."
       ],
       "captures": [
         "suggested",
+        "partial-setup",
         "office-denied"
       ]
     },

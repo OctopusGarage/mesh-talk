@@ -141,9 +141,10 @@ const ws = new WebSocketServer({
 server.on("upgrade", async (req, socket, head) => {
   socket.on("error", () => socket.destroy());
   try {
-    if (req.url !== "/v1/wake" || req.method !== "GET") return socket.destroy();
+    if (!["/v1/wake", "/v1/events"].includes(req.url) || req.method !== "GET")
+      return socket.destroy();
     const answer = await office.fetch(
-      new Request("http://localhost/v1/wake", { headers: req.headers }),
+      new Request("http://localhost" + req.url, { headers: req.headers }),
       env,
     );
     if (!answer.accept) return socket.destroy();

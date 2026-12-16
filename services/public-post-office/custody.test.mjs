@@ -269,24 +269,28 @@ test("custody survives process replacement, retries and account revocation", asy
         packet: JSON.stringify({ lease, signature }),
       });
     }
-    async function subscribe() {
+    async function subscribe(events = false) {
       const proof = {
         account: owner,
         device: pub,
         mailbox,
-        ...(await signed("presence-bridge", owner, {
+        ...(await signed(events ? "events" : "presence-bridge", owner, {
           packet: '{"subscribe":true}',
         })),
       };
-      return () =>
-        runtime.dispatchFetch("https://office.test/v1/wake", {
-          headers: {
-            Upgrade: "websocket",
-            "Sec-WebSocket-Protocol":
-              "mt-wake-v1, " +
-              Buffer.from(JSON.stringify(proof)).toString("base64url"),
+      return (origin = "https://example.org") =>
+        runtime.dispatchFetch(
+          "https://office.test/v1/" + (events ? "events" : "wake"),
+          {
+            headers: {
+              ...(events ? { Origin: origin } : {}),
+              Upgrade: "websocket",
+              "Sec-WebSocket-Protocol":
+                "mt-wake-v1, " +
+                Buffer.from(JSON.stringify(proof)).toString("base64url"),
+            },
           },
-        });
+        );
     }
     assert.equal((await (await subscribe())()).status, 403);
     const phone = { device, pub };
@@ -302,6 +306,32 @@ test("custody survives process replacement, retries and account revocation", asy
       (await call("grant", owner, { role: "bridge" }, true)).status,
       200,
     );
+    const sender = { device, pub };
+    ({ device, pub } = phone);
+    const listen = await subscribe(true);
+    assert.equal((await listen("https://other.test")).status, 403);
+    const events = await listen();
+    assert.equal(events.status, 101);
+    assert.equal((await listen()).status, 403);
+    const receiver = events.webSocket;
+    const greeting = once(receiver, "message", {
+      signal: AbortSignal.timeout(5000),
+    });
+    receiver.accept();
+    assert.equal((await greeting)[0].data, "heartbeat-v1");
+    const notification = once(receiver, "message", {
+      signal: AbortSignal.timeout(5000),
+    });
+    ({ device, pub } = sender);
+    assert.equal(
+      (await call("deposit", owner, await signed("deposit", owner, { event })))
+        .status,
+      201,
+    );
+    assert.equal((await notification)[0].data, "changed");
+    const revokePhone = once(receiver, "close", {
+      signal: AbortSignal.timeout(20000),
+    });
     const connect = await subscribe();
     const upgraded = await connect();
     assert.equal(upgraded.status, 101);
@@ -331,6 +361,8 @@ test("custody survives process replacement, retries and account revocation", asy
       200,
     );
     assert.equal((await closed)[0].code, 1008);
+    assert.equal((await revokePhone)[0].code, 1008);
+    receiver.close();
     socket.close();
     for (const invalid of [
       await announce(owner, now - 1),

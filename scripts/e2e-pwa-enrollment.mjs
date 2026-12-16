@@ -303,7 +303,8 @@ try {
     await sibling.goto(origin + "/mesh-talk/pwa/");
     await sibling.locator("#scan").waitFor();
     nextBuild = true;
-    await page.locator("#check-update").click();
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await page.locator("#update-banner").waitFor();
     await page.locator("#apply-update").waitFor();
     await page.locator("#apply-update").click();
     await page.getByText(/Close other Mesh Talk/).waitFor();
@@ -312,7 +313,8 @@ try {
     await page.locator("#apply-update").click();
     await page.getByText(/Finish editing/).waitFor();
     await page.locator("#invitation").evaluate((el) => (el.value = ""));
-    await page.locator("#apply-update").click();
+    await page.locator("#close").click();
+    await page.locator("#upgrade").click();
     await page
       .locator("#app-build")
       .filter({ hasText: "next-" })

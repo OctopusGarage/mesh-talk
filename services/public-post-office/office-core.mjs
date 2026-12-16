@@ -86,12 +86,15 @@ function subscription(request) {
 }
 export default {
   async fetch(request, env) {
-    if (new URL(request.url).pathname === "/v1/wake") {
+    const phone = new URL(request.url).pathname === "/v1/events";
+    if (phone || new URL(request.url).pathname === "/v1/wake") {
       const proof = subscription(request);
       if (
         request.method !== "GET" ||
         request.headers.get("Upgrade")?.toLowerCase() !== "websocket" ||
-        request.headers.has("Origin") ||
+        (phone
+          ? !env.PWA_ORIGIN || request.headers.get("Origin") !== env.PWA_ORIGIN
+          : request.headers.has("Origin")) ||
         !proof ||
         !(env.ACCOUNT_KEYS ?? "").split(",").includes(proof.account)
       )
@@ -213,33 +216,39 @@ export function accountClass(Base) {
     }
     async fetch(request) {
       const b = subscription(request);
+      const phone = new URL(request.url).pathname === "/v1/events";
       if (
         !b ||
-        (await this.handle("presence-bridge", b))[0] !== 200 ||
-        !this.sql
-          .exec(
-            "SELECT 1 FROM bridges WHERE device=? AND mailbox=?",
-            b.device,
-            b.mailbox,
-          )
-          .toArray().length
+        (await this.handle(phone ? "events" : "presence-bridge", b))[0] !==
+          (phone ? 202 : 200)
       )
         return response({}, 403);
       const tag = b.device + "/" + b.mailbox;
-      for (const socket of this.ctx.getWebSockets(tag))
-        socket.close(1000, "Replaced");
-      if (this.ctx.upgrade)
-        return this.ctx.upgrade([
-          tag,
-          "mail/" + b.mailbox,
-          "device/" + b.device,
-        ]);
+      const tags = [tag, "mail/" + b.mailbox, "device/" + b.device];
+      if (phone) {
+        if (
+          this.ctx.getWebSockets("phone").length >= 32 ||
+          this.ctx.getWebSockets("device/" + b.device).length >= 4
+        )
+          return response({}, 429);
+        tags.push("phone");
+      } else {
+        if (
+          !this.sql
+            .exec(
+              "SELECT 1 FROM bridges WHERE device=? AND mailbox=?",
+              b.device,
+              b.mailbox,
+            )
+            .toArray().length
+        )
+          return response({}, 403);
+        for (const socket of this.ctx.getWebSockets(tag))
+          socket.close(1000, "Replaced");
+      }
+      if (this.ctx.upgrade) return this.ctx.upgrade(tags);
       const [client, server] = Object.values(new WebSocketPair());
-      this.ctx.acceptWebSocket(server, [
-        tag,
-        "mail/" + b.mailbox,
-        "device/" + b.device,
-      ]);
+      this.ctx.acceptWebSocket(server, tags);
       server.send("heartbeat-v1");
       return new Response(null, {
         status: 101,
@@ -295,6 +304,8 @@ export function accountClass(Base) {
           sql.exec("DELETE FROM challenge WHERE device=?", b.device);
           sql.exec("DELETE FROM rate WHERE device=?", b.device);
         });
+        for (const socket of this.ctx.getWebSockets("phone"))
+          socket.close(1008, "Reauthorize");
         for (const socket of this.ctx.getWebSockets("device/" + b.device))
           socket.close(1008, "Revoked");
         return [200, {}];
@@ -330,6 +341,9 @@ export function accountClass(Base) {
           sql.exec(
             "DELETE FROM alerts WHERE NOT EXISTS (SELECT 1 FROM grants g WHERE g.device=alerts.device AND g.mailbox=alerts.mailbox) AND NOT EXISTS (SELECT 1 FROM paired_access p WHERE p.mailbox=alerts.mailbox)",
           );
+          for (const socket of this.ctx.getWebSockets("mail/" + b.mailbox))
+            if (this.ctx.getTags(socket).includes("phone"))
+              socket.close(1008, "Reauthorize");
           sql.exec(
             "INSERT OR IGNORE INTO bridges VALUES(?,?)",
             b.device,
@@ -391,10 +405,10 @@ export function accountClass(Base) {
           b.device,
           now + 30000,
         );
-        return [200, { nonce, readPage: 1 }];
+        return [200, { nonce, readPage: 1, events: 1 }];
       }
       let payload, wire, packet;
-      if (action === "mobile") {
+      if (action === "mobile" || action === "events") {
         if (typeof b.packet !== "string" || b.packet.length > 16384)
           return [400, {}];
         payload = hex(await digest(text(b.packet)));
@@ -493,7 +507,7 @@ export function accountClass(Base) {
             .toArray().length
         )
           return [403, {}];
-        if (action === "mobile") {
+        if (action === "mobile" || action === "events") {
           if (
             sql
               .exec(
@@ -600,7 +614,7 @@ export function accountClass(Base) {
         enqueue(sql, b);
         return [201, { id, ...receipt }];
       });
-      if (answer[0] === 202) {
+      if (action === "mobile" && answer[0] === 202) {
         let data;
         try {
           data = JSON.parse(b.packet);
@@ -614,6 +628,8 @@ export function accountClass(Base) {
         for (const socket of this.ctx.getWebSockets("mail/" + b.mailbox)) {
           if (
             socket.readyState !== 1 ||
+            (action === "presence" &&
+              this.ctx.getTags(socket).includes("phone")) ||
             this.ctx.getTags(socket).includes("device/" + b.device)
           )
             continue;

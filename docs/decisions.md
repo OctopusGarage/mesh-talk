@@ -1625,3 +1625,12 @@ the office credential. Rotate encrypted records on an exclusive maintenance
 launch before admitting writers. Trigger private mailbox alerts only from new
 bridge deposits. Treat notification delivery as advisory. See
 [mobile alerts and verification](post-office-federation.md#mobile-alerts-and-verification).
+
+## Keep foreground wakeups separate from message delivery
+
+Reuse mailbox proofs, cursor reads and the existing bridge writer. A public
+WebSocket or LAN long poll only wakes the active chat. Keep legacy HTTPS
+reconciliation available. Select alternatives from the conversation's
+consented routes, never the global picker or a suggestion alone. Pin before
+an ambiguous submission and preserve that owner on retry. See
+[foreground notifications](post-office-federation.md#foreground-phone-notifications).
