@@ -1542,6 +1542,7 @@
     "unknown": "Unknown",
     "answeredElsewhere": "Answered on another device",
     "declined": "Call declined",
+    "peerCallsDisabled": "This contact hasn’t enabled voice and video calls",
     "busy": "Contact is busy",
     "failed": "Call failed",
     "voice": "Voice call",

@@ -300,15 +300,23 @@ describe("onSignal — incoming offer", () => {
     }
   });
 
-  it("does NOT ring when the calls feature is disabled; declines the caller instead", () => {
-    useSettings.setState({ callsEnabled: false });
-    useCalls.getState().onSignal(offer("bob", "c1"));
-    expect(useCalls.getState().phase).toBe("idle"); // never rang
-    expect(invoke).toHaveBeenCalledWith("send_call_signal", {
-      target: "bob",
-      payload: JSON.stringify({ callId: "c1", kind: "bye", reason: "decline" }),
-    });
-  });
+  it.each([true, false])(
+    "reports disabled calling without ringing (video=%s)",
+    (video) => {
+      useSettings.setState({ callsEnabled: false });
+      useCalls.getState().onSignal(offer("bob", "c1", video));
+      expect(useCalls.getState().phase).toBe("idle");
+      expect(invoke).toHaveBeenCalledWith("send_call_signal", {
+        target: "bob",
+        payload: JSON.stringify({
+          callId: "c1",
+          kind: "bye",
+          reason: "failed",
+          callsDisabled: true,
+        }),
+      });
+    },
+  );
 });
 
 describe("onSignal — busy", () => {
@@ -1074,6 +1082,57 @@ describe("multi-device fan-out", () => {
     });
     expect(useCalls.getState().phase).toBe("idle"); // all devices gone
     expect(useCalls.getState().endedReason).toBe("decline");
+  });
+
+  it.each([
+    ["disabled", "disabled", "disabled"],
+    ["failed", "disabled", "disabled"],
+    ["disabled", "busy", "busy"],
+    ["decline", "disabled", "decline"],
+  ])("combines %s and %s as %s", async (first, second, expected) => {
+    await useCalls.getState().startCall(target, false);
+    const callId = useCalls.getState().callId;
+    function reply(from: string, outcome: string) {
+      const result =
+        outcome === "disabled"
+          ? { reason: "failed", callsDisabled: true }
+          : { reason: outcome };
+      useCalls.getState().onSignal({
+        from,
+        payload: JSON.stringify({ callId, kind: "bye", ...result }),
+      });
+    }
+    reply("d1", first);
+    expect(useCalls.getState().phase).toBe("outgoing");
+    reply("d2", second);
+    expect(useCalls.getState()).toMatchObject({
+      phase: "idle",
+      endedReason: expected,
+    });
+  });
+
+  it("lets another device answer a video call when calling is disabled on its sibling", async () => {
+    await useCalls.getState().startCall(target, true);
+    const callId = useCalls.getState().callId;
+    useCalls.getState().onSignal({
+      from: "d1",
+      payload: JSON.stringify({
+        callId,
+        kind: "bye",
+        reason: "failed",
+        callsDisabled: true,
+      }),
+    });
+    useCalls.getState().onSignal({
+      from: "d2",
+      payload: JSON.stringify({ callId, kind: "answer", sdp: "ANSWER" }),
+    });
+    await flush();
+    expect(useCalls.getState()).toMatchObject({
+      phase: "connecting",
+      peerId: "d2",
+      endedReason: null,
+    });
   });
 
   it("finishes immediately when the only reachable device declines", async () => {

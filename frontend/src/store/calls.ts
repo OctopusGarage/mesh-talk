@@ -46,6 +46,7 @@ type Signal =
       callId: string;
       kind: "bye";
       reason: ByeReason;
+      callsDisabled?: boolean;
       answeredElsewhere?: boolean;
     };
 
@@ -523,18 +524,16 @@ export const useCalls = create<CallState>((set, get) => {
       });
   }
 
-  let branchOutcome: ByeReason | null = null;
-  function finishBranch(device: string, reason: ByeReason) {
+  const priority = { hangup: 0, failed: 1, disabled: 2, busy: 3, decline: 4 };
+  type BranchOutcome = ByeReason | "disabled";
+  let branchOutcome: BranchOutcome | null = null;
+  function finishBranch(device: string, reason: BranchOutcome) {
     if (!ringingPeers.includes(device)) return;
     ringingPeers = ringingPeers.filter((id) => id !== device);
     acknowledged.delete(device);
     // Prefer an explicit user decision over busy or unreachable siblings,
     // regardless of the order in which the transport reports their outcomes.
-    if (
-      reason === "decline" ||
-      !branchOutcome ||
-      (reason === "busy" && branchOutcome !== "decline")
-    )
+    if (!branchOutcome || priority[reason] > priority[branchOutcome])
       branchOutcome = reason;
     set({ remoteRinging: acknowledged.size > 0 });
     if (!ringingPeers.length)
@@ -1066,13 +1065,13 @@ export const useCalls = create<CallState>((set, get) => {
         )
           return;
         if (msg.callId === callId && peerId === e.from) return;
-        // Opt-out: if calling is disabled, don't ring at all —
-        // decline so the caller gets immediate feedback instead of a 20s timeout.
+        // Older callers recognize "failed" and stop ringing immediately.
         if (!useSettings.getState().callsEnabled) {
           void send(e.from, {
             callId: msg.callId,
             kind: "bye",
-            reason: "decline",
+            reason: "failed",
+            callsDisabled: true,
           });
           return;
         }
@@ -1186,7 +1185,12 @@ export const useCalls = create<CallState>((set, get) => {
         // A still-ringing device declined / was busy / unreachable: drop just that device,
         // and only end the call once NONE remain (the others may still pick up).
         if (phase === "outgoing") {
-          finishBranch(e.from, msg.reason);
+          finishBranch(
+            e.from,
+            msg.reason === "failed" && msg.callsDisabled === true
+              ? "disabled"
+              : msg.reason,
+          );
           return;
         }
         // Otherwise it's the connected / locked peer (or the caller, for an incoming call)

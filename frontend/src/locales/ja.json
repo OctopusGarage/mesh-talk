@@ -1542,6 +1542,7 @@
     "unknown": "不明",
     "answeredElsewhere": "別の端末で応答しました",
     "declined": "通話が拒否されました",
+    "peerCallsDisabled": "相手は音声通話とビデオ通話を有効にしていません",
     "busy": "相手は通話中です",
     "failed": "通話に失敗しました",
     "voice": "音声通話",

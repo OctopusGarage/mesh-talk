@@ -1542,6 +1542,7 @@
     "unknown": "Desconocido",
     "answeredElsewhere": "Respondida en otro dispositivo",
     "declined": "Llamada rechazada",
+    "peerCallsDisabled": "Este contacto no ha activado las llamadas de voz y vídeo",
     "busy": "El contacto está ocupado",
     "failed": "La llamada falló",
     "voice": "Llamada de voz",

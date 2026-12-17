@@ -10,6 +10,9 @@ Calling is on by default. If the call buttons are missing, check **More → Sett
 ## Answer on any device
 
 Calling a contact rings their known, reachable devices with calling enabled.
+On supported versions, a device with calling turned off reports that setting
+without ringing. If all reachable devices report this setting, the caller sees
+that calling is disabled.
 The call shows the same account photo as the conversation when a photo is
 available. It stays with the contact whichever device answers.
 Choose **Accept** on the device you want to use. The first answer received by

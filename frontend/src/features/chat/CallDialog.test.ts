@@ -236,6 +236,7 @@ it("shows remote ringing for an outgoing call with only a device identity", asyn
 it.each([
   ["answeredElsewhere", "call.answeredElsewhere"],
   ["decline", "call.declined"],
+  ["disabled", "call.peerCallsDisabled"],
   ["busy", "call.busy"],
 ] as const)(
   "explains the %s outcome without presenting it as a connection failure",

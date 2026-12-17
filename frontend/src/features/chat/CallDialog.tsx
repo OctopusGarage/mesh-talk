@@ -286,7 +286,9 @@ export function CallDialog() {
         ? t("call.declined")
         : endedReason === "busy"
           ? t("call.busy")
-          : t("call.failed");
+          : endedReason === "disabled"
+            ? t("call.peerCallsDisabled")
+            : t("call.failed");
 
   useEffect(() => {
     if (phase === "connected") void CallWhiteboard.warm();

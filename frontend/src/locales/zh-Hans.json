@@ -1542,6 +1542,7 @@
     "unknown": "未知",
     "answeredElsewhere": "已在其他设备接听",
     "declined": "对方已拒绝",
+    "peerCallsDisabled": "对方未开启语音和视频通话",
     "busy": "对方忙线中",
     "failed": "通话失败",
     "voice": "语音通话",
