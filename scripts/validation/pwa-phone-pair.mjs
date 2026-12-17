@@ -267,6 +267,8 @@ export async function phoneProfiles(browser, origin) {
             { office, account: grants[i].account },
           );
           await page.reload();
+          await page.locator("#recent").click();
+          await page.locator("#compose:visible").waitFor();
           await page.waitForFunction(
             async ({ peer, key }) => {
               const { localPreference } = await import("./outbox.js");
