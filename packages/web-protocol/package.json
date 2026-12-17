@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "setup:wasm": "node build-wasm.mjs --install-tools",
     "build:wasm": "node build-wasm.mjs"
   }
 }

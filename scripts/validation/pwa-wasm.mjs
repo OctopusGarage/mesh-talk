@@ -1,4 +1,4 @@
-// Run against a --pwa-wasm site without opening a listening socket.
+// Check the published PWA bindings without opening a listening socket.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";

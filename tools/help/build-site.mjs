@@ -22,7 +22,7 @@ import {
 export async function buildPublicSite({
   root = repositoryRoot,
   pwaDev = false,
-  pwaWasm = false,
+  pwaWasm = true,
   out,
   url = "https://octopusgarage.github.io/mesh-talk/",
 } = {}) {
@@ -36,6 +36,21 @@ export async function buildPublicSite({
     destination.startsWith(source + sep)
   )
     throw Error("Output must not overwrite site sources");
+  const bindings = join(root, "packages/web-protocol/generated");
+  const bindingAssets = new Map();
+  if (pwaWasm) {
+    for (const name of ["mesh_talk_protocol.js", "mesh_talk_protocol_bg.wasm"]) {
+      try {
+        bindingAssets.set(name, await readFile(join(bindings, name)));
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+        throw Error(
+          "Missing PWA protocol binding. Run npm run build:wasm --prefix packages/web-protocol.",
+          { cause: error },
+        );
+      }
+    }
+  }
   const data = await buildHelp({
     root,
     out: join(destination, "help"),
@@ -139,9 +154,8 @@ export async function buildPublicSite({
     files.push(name);
   }
   if (pwaWasm) {
-    const bindings = join(root, "packages/web-protocol/generated");
-    for (const file of ["mesh_talk_protocol.js", "mesh_talk_protocol_bg.wasm"]) {
-      await cp(join(bindings, file), join(pwa, file));
+    for (const [file, bytes] of bindingAssets) {
+      await writeFile(join(pwa, file), bytes);
       files.push(file);
     }
     await cp(join(pwa, "envelope.js"), join(pwa, "web-envelope.js"));
@@ -257,12 +271,11 @@ if (
       (!args[urlIndex + 1] || args[urlIndex + 1].startsWith("--")))
   )
     throw Error(
-      "Usage: node tools/help/build-site.mjs --out <directory> [--url <https-directory-url>] [--pwa-dev] [--pwa-wasm]",
+      "Usage: node tools/help/build-site.mjs --out <directory> [--url <https-directory-url>] [--pwa-dev]",
     );
   await buildPublicSite({
     out: args[outIndex + 1],
     pwaDev: args.includes("--pwa-dev"),
-    pwaWasm: args.includes("--pwa-wasm"),
     url: urlIndex >= 0 ? args[urlIndex + 1] : undefined,
   });
 }

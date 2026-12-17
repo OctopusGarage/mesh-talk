@@ -161,9 +161,7 @@ jobs:
         run: |
           npm ci --prefix frontend
           npm ci --prefix services/public-post-office
-          rustup target add wasm32-unknown-unknown
-          binding=$(cargo pkgid --locked -p wasm-bindgen)
-          cargo install --locked wasm-bindgen-cli --version "=${binding##*@}"
+          npm run setup:wasm --prefix packages/web-protocol
           npm run build --prefix services/public-post-office
           frontend/node_modules/.bin/playwright install --with-deps chromium
       - name: Execute the exact archive cohort

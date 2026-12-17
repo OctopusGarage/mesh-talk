@@ -184,7 +184,7 @@ test("Linux archives preserve the sole native cache writer and strict required a
   assert.ok(producer.includes(`cargo-llvm-cov@${versions.llvmCov},cargo-nextest@${versions.nextest}`));
   const pwa = step(consumer, "Prepare Chromium and the packaged PWA Worker");
   assert.match(pwa, /if: \$\{\{ steps\.scope\.outputs\.full == 'true' && inputs\.kind == 'ignored' \}\}/u);
-  assert.match(pwa, /cargo pkgid --locked -p wasm-bindgen/u);
+  assert.match(pwa, /npm run setup:wasm --prefix packages\/web-protocol/u);
   assert.match(pwa, /npm run build --prefix services\/public-post-office/u);
   assert.match(consumer, /ignored\) .*PWA_TEST_OFFICE_BUNDLE=1 bash scripts\/ci\/linux-workspace\.sh ignored/u);
   assert.doesNotMatch(consumer, /rust-cache|cargo (?:build|test|clippy)/u);

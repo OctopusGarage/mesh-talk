@@ -10,6 +10,7 @@ Requires Node.js 22 or newer. From the repository root:
 npm ci --prefix tools/help --ignore-scripts
 node --test tools/help/*.test.mjs
 node tools/help/build.mjs --out /tmp/mesh-talk-help
+npm run build:wasm --prefix packages/web-protocol
 node tools/help/build-site.mjs --out /tmp/mesh-talk-public
 node tools/help/server.mjs
 ```
@@ -30,7 +31,9 @@ published Stable release. Topic metadata uses distinct current/version canonical
 URLs; aggregate Markdown links retain their source scope.
 
 Use `build-site.mjs` for the complete deployable site, as Pages and browser
-fixtures do. It generates the project overview from `about-mesh-talk`, a project
+acceptance do. It requires the current PWA protocol binding. Install the Rust
+target and locked tool with `npm run setup:wasm --prefix packages/web-protocol`
+before generating that binding on a new development machine. The site builder generates the project overview from `about-mesh-talk`, a project
 documentation index/full manual, structured application metadata and a sitemap
 covering the landing page and current help. Its `--url` defaults to
 `https://octopusgarage.github.io/mesh-talk/` and requires an HTTPS directory URL

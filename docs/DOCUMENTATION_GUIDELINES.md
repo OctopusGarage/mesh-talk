@@ -77,7 +77,8 @@ reachability requirements. Link to [the glossary](../CONTEXT.md),
 
 The [public discovery contract](help-system.md#public-discovery-and-factual-accuracy)
 owns canonical URLs, Markdown exports, sitemaps, application metadata and product
-fact consistency. Generate these with `node tools/help/build-site.mjs --out <dir>`;
+fact consistency. Generate the [PWA protocol binding](../tools/help/README.md)
+before building the site with `node tools/help/build-site.mjs --out <dir>`;
 do not maintain separate AI-only instructions or infer Stable availability from
 the documentation source version.
 

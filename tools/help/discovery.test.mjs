@@ -153,7 +153,7 @@ test("public site builds share the manual and honor a custom project subpath", a
   const out = await mkdtemp(join(tmpdir(), "mesh-discovery-"));
   t.after(() => rm(out, { recursive: true, force: true }));
   const url = "https://example.test/products/chat-$$/";
-  const data = await buildPublicSite({ out, url });
+  const data = await buildPublicSite({ out, url, pwaWasm: false });
   await checkPublishedLinks(out, url);
   for (const [prefix, relative] of [
     ["", "../"],
@@ -373,7 +373,7 @@ test("the PWA development label follows the build and changes its offline revisi
   const out = await mkdtemp(join(tmpdir(), "mesh-pwa-channel-"));
   t.after(() => rm(out, { recursive: true, force: true }));
   const asset = (file) => readFile(join(out, "pwa", file), "utf8");
-  await buildPublicSite({ out });
+  await buildPublicSite({ out, pwaWasm: false });
   const worker = await asset("sw.js");
   const precache = JSON.parse(worker.match(/^const files = (.+);$/m)[1]);
   for (const file of [
@@ -402,7 +402,7 @@ test("the PWA development label follows the build and changes its offline revisi
   const original = JSON.parse(await asset("manifest.webmanifest"));
   assert.doesNotMatch(await asset("index.html"), /id="dev-badge"/);
   assert.equal(original.name, "Mesh Talk");
-  await buildPublicSite({ out, pwaDev: true });
+  await buildPublicSite({ out, pwaDev: true, pwaWasm: false });
   const dev = JSON.parse(await asset("manifest.webmanifest"));
   assert.equal(dev.id, original.id);
   assert.equal(dev.short_name, "Mesh Talk Dev");

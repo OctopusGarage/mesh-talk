@@ -10,6 +10,8 @@ on:
       - "site/**"
       - "pwa/**"
       - "packages/web-protocol/**"
+      - "crates/mesh-talk-protocol/**"
+      - "Cargo.lock"
       - "docs/help/**"
       - "docs/*.md"
       - "specifications/*.md"
@@ -43,6 +45,11 @@ jobs:
           cache-dependency-path: tools/help/package-lock.json
       - run: npm ci --prefix tools/help --ignore-scripts --no-audit --no-fund --prefer-offline
       - run: node --test tools/help/*.test.mjs
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build the PWA protocol binding
+        run: |
+          npm run setup:wasm --prefix packages/web-protocol
+          npm run build:wasm --prefix packages/web-protocol
       - run: node tools/help/build-site.mjs --out public-site
       - id: identity
         run: echo "name=github-pages-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"

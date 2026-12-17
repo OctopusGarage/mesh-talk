@@ -6,6 +6,22 @@ const cwd = resolve(import.meta.dirname, "../..");
 const target = "wasm32-unknown-unknown";
 const options = { cwd, encoding: "utf8" };
 const cargo = process.env.CARGO || "cargo";
+if (process.argv[2] === "--install-tools") {
+  const packageId = execFileSync(
+    cargo,
+    ["pkgid", "--locked", "-p", "wasm-bindgen"],
+    options,
+  ).trim();
+  const version = packageId.match(/#wasm-bindgen@(\d+\.\d+\.\d+)$/u)?.[1];
+  if (!version) throw Error("Cannot resolve the locked wasm-bindgen version");
+  execFileSync("rustup", ["target", "add", target], { ...options, stdio: "inherit" });
+  execFileSync(
+    cargo,
+    ["install", "--locked", "wasm-bindgen-cli", "--version", "=" + version],
+    { ...options, stdio: "inherit" },
+  );
+  process.exit(0);
+}
 const { target_directory } = JSON.parse(
   execFileSync(
     cargo,

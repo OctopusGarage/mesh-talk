@@ -161,10 +161,13 @@ signing key stays with the browser. Rust bindings receive the verification and
 request inputs. Use the current-build conformance fixtures to check valid and
 invalid envelopes, one-time proofs, custody, and offline repair.
 
-Build the shared binding with `npm run build:wasm --prefix packages/web-protocol`.
-For the browser conformance run, use
-`node tools/help/build-site.mjs --pwa-wasm --out tmp/wasm-site` followed by
-`node scripts/validation/pwa-wasm.mjs tmp/wasm-site`. The current Worker
+Pages and development publishing require the current Rust binding. From a
+source checkout, install the locked tools with
+`npm run setup:wasm --prefix packages/web-protocol` and generate the binding
+with `npm run build:wasm --prefix packages/web-protocol`.
+For browser conformance, run `node tools/help/build-site.mjs --out tmp/wasm-site`
+followed by `node scripts/validation/pwa-wasm.mjs tmp/wasm-site`. The browser
+enrollment scenario uses this same PWA build. The current Worker
 bundle is built with
 `npm run build --prefix services/public-post-office` and exercised with
 `PWA_TEST_OFFICE_BUNDLE=1 npm test --prefix services/public-post-office`.

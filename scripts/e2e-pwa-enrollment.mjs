@@ -140,7 +140,6 @@ try {
   await buildPublicSite({
     out: join(dir, "site"),
     pwaDev: !!process.env.PWA_EVAL_DIR,
-    pwaWasm: process.env.PWA_TEST_CLIENT_WASM === "1",
   });
   const key = join(dir, "key.pem");
   const cert = join(dir, "cert.pem");
@@ -264,6 +263,16 @@ try {
         };
       });
     const cold = await launch();
+    assert.ok(
+      await page.evaluate(async () => {
+        const cache = await caches.open((await caches.keys())[0]);
+        return (
+          (await cache.match("./mesh_talk_protocol.js"))?.ok &&
+          (await cache.match("./mesh_talk_protocol_bg.wasm"))?.ok
+        );
+      }),
+      "The published protocol binding must be available offline",
+    );
     await page.reload();
     await page.locator("#scan").waitFor();
     const warm = await launch();

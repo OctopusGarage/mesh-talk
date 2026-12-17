@@ -1213,7 +1213,8 @@ The Worker and Node host use the same Rust rules as the native public office
 for request signing input, device certificates, envelopes and custody
 admission. Install the Rust `wasm32-unknown-unknown` target and the
 `wasm-bindgen-cli` version resolved for `wasm-bindgen` in `Cargo.lock`.
-`cargo pkgid --locked -p wasm-bindgen` prints the exact version.
+Use `npm run setup:wasm --prefix packages/web-protocol` from the repository
+root to install both. The setup reads the exact version from Cargo.
 
 From `services/public-post-office`, `npm run build` and `npm run dev`
 generate the binding before invoking Cloudflare. Run `npm run build:protocol`

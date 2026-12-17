@@ -18,6 +18,7 @@ pwa-dev-deploy:
 	mkdir -p tmp; \
 	stage=$$(mktemp -d tmp/pwa-dev.XXXXXX); \
 	trap 'rm -rf "$$stage"' EXIT; \
+	npm run build:wasm --prefix packages/web-protocol; \
 	node tools/help/build-site.mjs --out "$$stage/site" --pwa-dev; \
 	mkdir -p "$$stage/assets/mesh-talk"; \
 	mv "$$stage/site/pwa" "$$stage/assets/mesh-talk/pwa"; \
