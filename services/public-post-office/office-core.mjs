@@ -71,7 +71,7 @@ const actions = [
 // The socket carries invalidations only. Every read still needs a fresh proof.
 function subscription(request) {
   const header = request.headers.get("Sec-WebSocket-Protocol") ?? "";
-  if (header.length > 1536 || !/^mt-wake-v1, *[a-zA-Z0-9_-]+$/.test(header))
+  if (header.length > 4096 || !/^mt-wake-v1, *[a-zA-Z0-9_-]+$/.test(header))
     return;
   try {
     const proof = JSON.parse(
@@ -227,6 +227,24 @@ export function accountClass(Base) {
       const tag = b.device + "/" + b.mailbox;
       const tags = [tag, "mail/" + b.mailbox, "device/" + b.device];
       if (phone) {
+        if (b.also !== undefined) {
+          if (!Array.isArray(b.also) || b.also.length > 2)
+            return response({}, 403);
+          for (const extra of b.also) {
+            if (
+              extra?.device !== b.device ||
+              extra.account !== b.account ||
+              extra.packet !== b.packet ||
+              tags.includes("mail/" + extra.mailbox) ||
+              (await this.handle("events", extra))[0] !== 202
+            )
+              return response({}, 403);
+            tags.push(
+              "mail/" + extra.mailbox,
+              "slot/" + (b.also.indexOf(extra) + 1) + "/" + extra.mailbox,
+            );
+          }
+        }
         if (
           this.ctx.getWebSockets("phone").length >= 32 ||
           this.ctx.getWebSockets("device/" + b.device).length >= 4
@@ -408,7 +426,7 @@ export function accountClass(Base) {
           b.device,
           now + 30000,
         );
-        return [200, { nonce, directory: 1, readPage: 1, events: 1 }];
+        return [200, { nonce, directory: 1, readPage: 1, events: 1, multi: 1 }];
       }
       let payload, wire, packet;
       if (
@@ -693,7 +711,14 @@ export function accountClass(Base) {
           )
             continue;
           try {
-            socket.send("changed");
+            const index = this.ctx
+              .getTags(socket)
+              .find(
+                (tag) =>
+                  tag.startsWith("slot/") && tag.endsWith("/" + b.mailbox),
+              )
+              ?.split("/")[1];
+            socket.send(index > 0 ? "changed/" + index : "changed");
           } catch {
             /* Reconnect drains committed mail. */
           }

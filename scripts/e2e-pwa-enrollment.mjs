@@ -94,6 +94,41 @@ async function readMatch(lines, pattern) {
   }
 }
 
+function forwardUpgrade(server, port, connected) {
+  server.on("upgrade", (req, socket, head) => {
+    const upstreamPort = port();
+    if (!upstreamPort) return socket.destroy();
+    const upstream = request({
+      hostname: "127.0.0.1",
+      port: upstreamPort,
+      path: req.url,
+      headers: req.headers,
+    });
+    upstream.on("upgrade", (reply, remote, buffer) => {
+      connected();
+      socket.on("error", () => remote.destroy());
+      remote.on("error", () => socket.destroy());
+      socket.on("close", () => remote.destroy());
+      remote.on("close", () => socket.destroy());
+      socket.write(
+        "HTTP/1.1 101 Switching Protocols\r\n" +
+          Object.entries(reply.headers)
+            .map(([k, v]) => k + ": " + v)
+            .join("\r\n") +
+          "\r\n\r\n",
+      );
+      if (buffer.length) socket.write(buffer);
+      if (head.length) remote.write(head);
+      remote.pipe(socket).pipe(remote);
+    });
+    upstream.on("response", (r) => {
+      r.resume();
+      socket.destroy();
+    });
+    upstream.on("error", () => socket.destroy());
+    upstream.end();
+  });
+}
 async function listen(server) {
   servers.push(server);
   server.listen(0, "127.0.0.1");
@@ -432,94 +467,97 @@ try {
   let missingRecipient = false;
   const alteredReplies = new Map();
   let loseNextConfirmation = true;
-  const gateway = await listen(
-    createServer(tls, (req, res) => {
-      if (["/v1/submit", "/v1/pull"].includes(req.url)) browserExchanges++;
-      if (req.method === "POST" && req.url === "/v1/enroll") enrollRequests++;
-      if (
-        req.method === "POST" &&
-        req.url === "/v1/challenge" &&
-        challengeStatus
-      ) {
-        res
-          .writeHead(challengeStatus, { "Access-Control-Allow-Origin": origin })
-          .end();
-        return;
-      }
-      if (
-        missingRecipient &&
-        req.url === "/v1/recipient" &&
-        req.method === "POST"
-      ) {
-        res.writeHead(404, { "Access-Control-Allow-Origin": origin }).end();
-        return;
-      }
-      if (
-        submitStatus &&
-        req.url === "/v1/account-chat" &&
-        req.method === "POST"
-      ) {
-        res
-          .writeHead(submitStatus, { "Access-Control-Allow-Origin": origin })
-          .end();
-        return;
-      }
-      if (
-        dropReconnect &&
-        req.url === "/v1/account-chat" &&
-        req.method === "POST"
-      ) {
-        dropReconnect = false;
-        req.socket.destroy();
-        return;
-      }
-      if (httpUnavailable) {
-        req.socket.destroy();
-        return;
-      }
-      const upstream = request(
-        {
-          hostname: "127.0.0.1",
-          port: upstreamPort,
-          path: req.url,
-          method: req.method,
-          headers: req.headers,
-        },
-        async (reply) => {
-          if (
-            loseNextConfirmation &&
-            req.url === "/v1/enroll" &&
-            req.method === "POST" &&
-            reply.statusCode === 200
-          ) {
-            loseNextConfirmation = false;
-            reply.resume();
-            res.writeHead(503, { "Access-Control-Allow-Origin": origin }).end();
-            return;
-          }
-          const alter = alteredReplies.get(req.url);
-          if (alter && req.method !== "OPTIONS" && reply.statusCode === 200) {
-            const chunks = [];
-            for await (const chunk of reply) chunks.push(chunk);
-            const body = JSON.stringify(
-              alter(JSON.parse(Buffer.concat(chunks))),
-            );
-            res
-              .writeHead(200, {
-                ...reply.headers,
-                "content-length": Buffer.byteLength(body),
-              })
-              .end(body);
-            return;
-          }
-          res.writeHead(reply.statusCode, reply.headers);
-          reply.pipe(res);
-        },
-      );
-      upstream.on("error", () => res.writeHead(502).end());
-      req.pipe(upstream);
-    }),
+  const gatewayServer = createServer(tls, (req, res) => {
+    if (["/v1/submit", "/v1/pull"].includes(req.url)) browserExchanges++;
+    if (req.method === "POST" && req.url === "/v1/enroll") enrollRequests++;
+    if (
+      req.method === "POST" &&
+      req.url === "/v1/challenge" &&
+      challengeStatus
+    ) {
+      res
+        .writeHead(challengeStatus, { "Access-Control-Allow-Origin": origin })
+        .end();
+      return;
+    }
+    if (
+      missingRecipient &&
+      req.url === "/v1/recipient" &&
+      req.method === "POST"
+    ) {
+      res.writeHead(404, { "Access-Control-Allow-Origin": origin }).end();
+      return;
+    }
+    if (
+      submitStatus &&
+      req.url === "/v1/account-chat" &&
+      req.method === "POST"
+    ) {
+      res
+        .writeHead(submitStatus, { "Access-Control-Allow-Origin": origin })
+        .end();
+      return;
+    }
+    if (
+      dropReconnect &&
+      req.url === "/v1/account-chat" &&
+      req.method === "POST"
+    ) {
+      dropReconnect = false;
+      req.socket.destroy();
+      return;
+    }
+    if (httpUnavailable) {
+      req.socket.destroy();
+      return;
+    }
+    const upstream = request(
+      {
+        hostname: "127.0.0.1",
+        port: upstreamPort,
+        path: req.url,
+        method: req.method,
+        headers: req.headers,
+      },
+      async (reply) => {
+        if (
+          loseNextConfirmation &&
+          req.url === "/v1/enroll" &&
+          req.method === "POST" &&
+          reply.statusCode === 200
+        ) {
+          loseNextConfirmation = false;
+          reply.resume();
+          res.writeHead(503, { "Access-Control-Allow-Origin": origin }).end();
+          return;
+        }
+        const alter = alteredReplies.get(req.url);
+        if (alter && req.method !== "OPTIONS" && reply.statusCode === 200) {
+          const chunks = [];
+          for await (const chunk of reply) chunks.push(chunk);
+          const body = JSON.stringify(alter(JSON.parse(Buffer.concat(chunks))));
+          res
+            .writeHead(200, {
+              ...reply.headers,
+              "content-length": Buffer.byteLength(body),
+            })
+            .end(body);
+          return;
+        }
+        res.writeHead(reply.statusCode, reply.headers);
+        reply.pipe(res);
+      },
+    );
+    upstream.on("error", () => res.writeHead(502).end());
+    req.pipe(upstream);
+  });
+  let desktopEvents = 0;
+  forwardUpgrade(
+    gatewayServer,
+    () => (httpUnavailable ? 0 : upstreamPort),
+    () => desktopEvents++,
   );
+  const gateway = await listen(gatewayServer);
   let lines;
   const nextMatch = (pattern) => readMatch(lines, pattern);
   const endpoint =
@@ -1215,8 +1253,10 @@ try {
   await page.locator("#forwarding").tap();
   const desktop = page.locator("#nodes li.current");
   await desktop.getByText("Same-account PC · Loopback").waitFor();
-  await desktop.getByRole("button").click();
+  assert.equal(await desktop.getByRole("button").count(), 0);
   await desktop.locator('[data-state="reachable"]').waitFor();
+  await desktop.getByText(/^Connected/).waitFor();
+  assert.ok(desktopEvents > 0);
   await capture("routes");
   await page.locator("#device-settings summary").click();
   await page.getByText(/Recipient · Account [a-f0-9]{32}/).waitFor();
@@ -1567,7 +1607,7 @@ try {
     assert.ok(wire.length > 128);
     return wire.slice(0, -2) + (wire.endsWith("00") ? "ff" : "00");
   });
-  await page.getByRole("button", { name: "Check replies" }).click();
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await page.getByText("Invalid desktop response", { exact: true }).waitFor();
   alteredReplies.delete("/v1/account-chat");
   await page.waitForFunction(
@@ -1598,7 +1638,7 @@ try {
   console.log("Simulated foreground chat paint (ms)", resumeMs);
   assert.ok(resumeMs < 300);
   await page.getByText("Native reply for phone", { exact: true }).waitFor();
-  await page.getByRole("button", { name: "Check replies" }).click();
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await page.waitForFunction(
     () => !document.getElementById("refresh").disabled,
   );
@@ -2566,6 +2606,7 @@ try {
     await verifyOffice(page, origin, tls, listen, {
       endpoint,
       restoreGateway,
+      forwardUpgrade,
       peer,
       peerLines,
       readMatch,

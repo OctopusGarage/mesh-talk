@@ -1,6 +1,4 @@
 import { ConnectionProblem, element } from "./connection.js";
-import { gatewayChallenge } from "./recipient.js";
-import { checkOffice } from "./office.js";
 
 // Classify the configured address only. DNS names may use split DNS or a VPN.
 export function addressScope(url) {
@@ -51,7 +49,7 @@ export function routePanel(t, locale = navigator.language) {
     };
     labels = {
       unknown: t("Not checked", "未检测"),
-      checking: t("Checking…", "检测中…"),
+
       reachable: t("Reachable", "可达"),
       failed: t("Unreachable", "不可达"),
       invalid: t("Unverified", "验证失败"),
@@ -65,24 +63,37 @@ export function routePanel(t, locale = navigator.language) {
   const id = (office) => (office ? office.url + "|" + office.key : "desktop");
   let owner,
     chat,
-    entries = new Map(),
-    pending;
+    entries = new Map();
+  function live(office, ready, rtt) {
+    const row = entries.get(id(office));
+    if (!row) return;
+    row.connected = ready;
+    row.rtt = ready && rtt !== undefined ? Math.round(rtt) : undefined;
+    if (ready && row.state !== "denied" && row.state !== "invalid") {
+      row.state = "reachable";
+      row.time = Date.now();
+    } else if (row.state === "unknown" || row.state === "stale") {
+      row.state = "failed";
+      row.time = Date.now();
+    }
+    paint(row);
+  }
   function paint(row) {
     const state = !navigator.onLine
       ? "offline"
-      : pending === row
-        ? "checking"
-        : row.time && Date.now() - row.time > 60000
-          ? "stale"
-          : row.state;
+      : row.time && Date.now() - row.time > 60000
+        ? "stale"
+        : row.state;
     const label = labels[state];
     row.status.textContent =
       label +
-      (row.time && state !== "offline" && state !== "checking"
-        ? " · " + format.format(row.time)
-        : "");
+      (row.time && state !== "offline" ? " · " + format.format(row.time) : "");
+    if (row.connected && state === "reachable")
+      row.status.textContent =
+        t("Connected", "已连接") +
+        (row.rtt === undefined ? "" : " · " + row.rtt + " ms");
     row.status.dataset.state = state;
-    row.button.disabled = !!pending || !navigator.onLine;
+
     if (chat && row.active) {
       bar.dataset.state = state;
       bar.querySelector("strong").textContent =
@@ -116,37 +127,16 @@ export function routePanel(t, locale = navigator.language) {
         scope: scope[addressScope(url)],
         node: element("li", ""),
         status: element("small", ""),
-        button: element("button", t("Check", "检测")),
       };
       row.scope = scope[addressScope(url)];
-      row.button.textContent = t("Check", "检测");
+
       entries.set(key, row);
       row.active = active;
       const heading = element("strong", name + " · " + row.scope);
       const host = element("bdi", new URL(url).host);
       const info = element("div", "");
       info.append(heading, host, row.status);
-      row.button.type = "button";
-      row.button.setAttribute(
-        "aria-label",
-        t("Check ", "检测 ") + name + " " + host.textContent,
-      );
-      row.button.onclick = async () => {
-        if (pending || !navigator.onLine) return;
-        pending = row;
-        refresh();
-        try {
-          await watch(office, () =>
-            office ? checkOffice(office) : gatewayChallenge(binding),
-          );
-        } catch {
-          /* The result is shown on this node. */
-        } finally {
-          pending = undefined;
-          refresh();
-        }
-      };
-      row.node.replaceChildren(element("span", role), info, row.button);
+      row.node.replaceChildren(element("span", role), info);
       row.node.classList.toggle("current", active);
       paint(row);
     }
@@ -180,19 +170,18 @@ export function routePanel(t, locale = navigator.language) {
       else if (error.status >= 400) record("error");
       else if (error instanceof ConnectionProblem && !error.status)
         record("failed");
-      else if (pending === row || error.message?.includes("identity changed"))
-        record("invalid");
+      else if (error.message?.includes("identity changed")) record("invalid");
       throw error;
     }
   }
   function reset() {
     for (const row of entries.values()) {
-      row.token = row.time = undefined;
+      row.token = row.time = row.connected = row.rtt = undefined;
       row.state = "unknown";
     }
     refresh();
   }
-  return { configure, watch, refresh, reset, localize };
+  return { live, configure, watch, refresh, reset, localize };
 }
 
 // Only callers that already have consent for this conversation may add rows.

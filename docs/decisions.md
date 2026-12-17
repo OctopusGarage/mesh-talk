@@ -3,6 +3,14 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Separate foreground phone subscriptions from submission ownership
+
+Keep approved routes warm and coalesce mailbox hints at the existing
+foreground read owner. Choose one route for each submission. Preserve a
+pinned route after ambiguous acceptance, even if a faster socket appears.
+Only authenticated reads and verified receipts advance durable state.
+See [foreground phone notifications](post-office-federation.md#foreground-phone-notifications).
+
 ## Attribute recurring desktop work before tuning intervals
 
 Use [bounded local work windows](ARCHITECTURE.md#operational-logging-and-diagnostic-exports)

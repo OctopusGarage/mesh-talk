@@ -48,6 +48,7 @@ export async function verifyNativeOffice({
   peer,
   peerLines,
   restoreGateway,
+  forwardUpgrade,
   readMatch,
   account,
   cert,
@@ -137,46 +138,52 @@ export async function verifyNativeOffice({
     let phoneWatch = false;
     let rejectPresence = true,
       loseDeposit = false;
-    const local = await listen(
-      tlsServer(tls, async (req, res) => {
-        const chunks = [];
-        try {
-          for await (const b of req) chunks.push(b);
-          if (
-            req.url === "/v1/watch" &&
-            req.method === "POST" &&
-            JSON.parse(Buffer.concat(chunks)).device === grant.device
-          )
-            phoneWatch = true;
-          if (rejectPresence && req.url === "/v1/presence") {
-            rejectPresence = false;
-            res.writeHead(503).end();
-            return;
-          }
-          const reply = await fetch(url + req.url, {
-            method: req.method,
-            headers: req.headers,
-            ...(chunks.length ? { body: Buffer.concat(chunks) } : {}),
-          });
-          if (
-            loseDeposit &&
-            req.method === "POST" &&
-            req.url === "/v1/deposit" &&
-            reply.ok
-          ) {
-            loseDeposit = false;
-            await reply.arrayBuffer();
-            res.destroy();
-            return;
-          }
-          res.writeHead(reply.status, Object.fromEntries(reply.headers));
-          res.end(Buffer.from(await reply.arrayBuffer()));
-        } catch {
-          res.writeHead(502);
-          res.end();
+    const localServer = tlsServer(tls, async (req, res) => {
+      const chunks = [];
+      try {
+        for await (const b of req) chunks.push(b);
+        if (
+          req.url === "/v1/watch" &&
+          req.method === "POST" &&
+          JSON.parse(Buffer.concat(chunks)).device === grant.device
+        )
+          phoneWatch = true;
+        if (rejectPresence && req.url === "/v1/presence") {
+          rejectPresence = false;
+          res.writeHead(503).end();
+          return;
         }
-      }),
-    );
+        const reply = await fetch(url + req.url, {
+          method: req.method,
+          headers: req.headers,
+          ...(chunks.length ? { body: Buffer.concat(chunks) } : {}),
+        });
+        if (
+          loseDeposit &&
+          req.method === "POST" &&
+          req.url === "/v1/deposit" &&
+          reply.ok
+        ) {
+          loseDeposit = false;
+          await reply.arrayBuffer();
+          res.destroy();
+          return;
+        }
+        res.writeHead(reply.status, Object.fromEntries(reply.headers));
+        res.end(Buffer.from(await reply.arrayBuffer()));
+      } catch {
+        res.writeHead(502);
+        res.end();
+      }
+    });
+    let sockets = 0;
+    if (!process.env.PWA_TEST_WATCH)
+      forwardUpgrade(
+        localServer,
+        () => http,
+        () => sockets++,
+      );
+    const local = await listen(localServer);
     await writeFile(
       configFile,
       JSON.stringify({
@@ -201,7 +208,7 @@ export async function verifyNativeOffice({
       });
     };
     await page.locator("#close").click();
-    await page.locator("#refresh").click();
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
     const until = Date.now() + 12000;
     while (!endpoint.subscribed && Date.now() < until)
       await new Promise((r) => setTimeout(r, 100));
@@ -416,6 +423,12 @@ export async function verifyNativeOffice({
     await page.locator("#office-picker").scrollIntoViewIfNeeded();
     await capturePhone(page, "office-picker");
     await page.locator("#use-backup").click();
+    await page.locator("#details").waitFor({ state: "hidden" });
+    await page.waitForFunction(
+      (host) =>
+        document.querySelector("#nodes li.current bdi")?.textContent === host,
+      new URL(local).host,
+    );
     // Drop a real custody response and replay via the other office.
     const envelopes = [];
     const track = (req) => {
@@ -546,15 +559,21 @@ export async function verifyNativeOffice({
     });
     assert.equal(await reply.count(), 1);
     await page.locator("#close").click();
-    await page.locator("#refresh").click();
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
     const online = page.locator("#subtitle").filter({ hasText: /^Online$/ });
     await online.waitFor({ timeout: 25000 });
     // Presence paints before the separate signed subscription handshake.
     const watchDeadline = Date.now() + 10000;
-    while (!phoneWatch && Date.now() < watchDeadline)
+    while (
+      !(process.env.PWA_TEST_WATCH ? phoneWatch : sockets) &&
+      Date.now() < watchDeadline
+    )
       await new Promise((r) => setTimeout(r, 100));
-    assert.ok(phoneWatch, "phone long poll at native office");
-    console.log("Passed authenticated browser WebSocket and LAN long poll.");
+    assert.ok(
+      process.env.PWA_TEST_WATCH ? phoneWatch : sockets,
+      "authenticated native subscription",
+    );
+    console.log("Passed public WSS and native", sockets ? "WSS" : "long poll");
     await page.locator("#settings").click();
     await page
       .locator("#history-sync")
@@ -621,11 +640,7 @@ export async function verifyNativeOffice({
       .locator("#nodes li.current")
       .getByText("Post office · Loopback")
       .waitFor();
-    await page
-      .locator("#nodes li")
-      .filter({ hasText: "Same-account PC" })
-      .getByRole("button")
-      .click();
+
     await page
       .locator("#nodes li")
       .filter({ hasText: "Same-account PC" })
@@ -856,7 +871,7 @@ export async function verifyNativeOffice({
       "Passed account nickname recovery while still using the native office.",
     );
     await page.locator("#close").click();
-    await page.locator("#refresh").click();
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await page.waitForFunction(
       () => !document.querySelector("#refresh").disabled,
     );
@@ -897,7 +912,7 @@ export async function verifyNativeOffice({
       .waitFor();
     assert.equal(
       await page.locator("#route-status").innerText(),
-      "Computer · Backup available",
+      "Automatic · My computer",
     );
     await page.locator("#close").click();
     // Closing the sheet pops its same-document entry before reload.
@@ -908,7 +923,7 @@ export async function verifyNativeOffice({
     await page.locator("#office-settings > summary").click();
     assert.equal(
       await page.locator("#route-status").innerText(),
-      "Computer · Backup available",
+      "Automatic · My computer",
     );
     await capturePhone(page, "backup");
     // Exercise two real saved grants after reload, with no route button clicks.
@@ -932,7 +947,7 @@ export async function verifyNativeOffice({
       };
     }, local);
     try {
-      await page.locator("#refresh").click();
+      await page.evaluate(() => window.dispatchEvent(new Event("online")));
       await page.waitForFunction(
         (host) =>
           !document.querySelector("#refresh").disabled &&
@@ -951,7 +966,7 @@ export async function verifyNativeOffice({
     } finally {
       await page.evaluate(() => window.restorePrimary());
     }
-    await page.locator("#refresh").click();
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await page.waitForFunction(
       () => !document.querySelector("#refresh").disabled,
     );
@@ -1008,81 +1023,92 @@ export async function verifyNativeOffice({
     console.log(
       "Passed offline transition during backup persistence without a late request.",
     );
-    await page.locator("#settings").click();
-    if (!(await page.locator("#use-office").isVisible()))
-      await page.locator("#office-settings > summary").click();
-    for (const [action, expected] of [
-      ["use-office", "Post office · Loopback"],
-      ["use-desktop", "Same-account PC · Loopback"],
-      ["use-backup", "Same-account PC · Loopback"],
-    ]) {
-      await page.locator("#" + action).click();
+    // The interruption persisted an office route. Reopen it without a
+    // manual override. Keep the desktop unavailable until the sheet opens.
+    await page.route("**/v1/account-chat", (route) => route.abort());
+    // Model a phone that saved the LAN list before a public office was added.
+    await page.evaluate(async () => {
+      const { savedBinding } = await import("./device.js");
+      const { localPreference } = await import("./outbox.js");
+      const { hex } = await import("./wire.js");
+      const b = await savedBinding();
+      const key =
+        "paired-offices/" +
+        hex(b.certificate.account_ed25519_pub) +
+        "/" +
+        hex(b.source.ed25519_pub);
+      const hints = await localPreference(key);
+      if (hints.length !== 2) throw Error("Expected two desktop hints");
+      await localPreference(key, hints.slice(1));
+    });
+    await page.reload();
+    await page.locator("#compose:visible").waitFor();
+    await page.locator("#forwarding").click();
+    await page.unroute("**/v1/account-chat");
+    await page
+      .locator("#nodes li.current")
+      .getByText("Post office · Loopback")
+      .waitFor();
+    await capturePhone(page, "use-office");
+    const choices = page.locator("#office-options > button");
+    assert.equal(await choices.count(), 1);
+    await page.locator("#office-settings > summary").click();
+    await page.getByText("Office list updated.", { exact: true }).waitFor();
+    assert.equal(await choices.count(), 2);
+    assert.equal(
+      await choices.first().innerText(),
+      "Connect · " + new URL(office).host,
+    );
+    await page.evaluate(() => {
+      const original = window.fetch;
+      window.fetch = (...args) => {
+        if (String(args[0]).endsWith("/v1/account-chat")) {
+          window.fetch = original;
+          return Promise.reject(new TypeError("PC unavailable"));
+        }
+        return original(...args);
+      };
+    });
+    await page.locator("#refresh-offices").click();
+    await page
+      .locator("#hint-status")
+      .filter({ hasText: "Couldn’t update" })
+      .waitFor();
+    assert.equal(await choices.count(), 2);
+    await page.locator("#refresh-offices").click();
+    await page.getByText("Office list updated.", { exact: true }).waitFor();
+    console.log(
+      "Passed stale office list recovery, offline retention and retry without leaving the selected office.",
+    );
+    await page.locator("#close").click();
+    await page.waitForFunction(
+      () =>
+        history.state?.view === "chat" &&
+        !document.querySelector("#refresh").disabled,
+    );
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await page.waitForFunction(() =>
+      document
+        .querySelector("#nodes li.current strong")
+        ?.textContent.includes("Same-account PC"),
+    );
+    await page.locator("#forwarding").click();
+    await capturePhone(page, "use-desktop");
+    if (!process.env.PWA_TEST_WATCH) {
       await page.waitForFunction(
         () =>
-          history.state?.view === "chat" &&
-          !document.getElementById("details").open,
+          Array.from(document.querySelectorAll("#nodes small")).filter((el) =>
+            el.textContent.startsWith("Connected"),
+          ).length >= 3,
       );
-      if (action === "use-office") {
-        // Model a phone that saved the LAN list before a public office was added.
-        await page.evaluate(async () => {
-          const { savedBinding } = await import("./device.js");
-          const { localPreference } = await import("./outbox.js");
-          const { hex } = await import("./wire.js");
-          const b = await savedBinding();
-          const key =
-            "paired-offices/" +
-            hex(b.certificate.account_ed25519_pub) +
-            "/" +
-            hex(b.source.ed25519_pub);
-          const hints = await localPreference(key);
-          if (hints.length !== 2) throw Error("Expected two desktop hints");
-          await localPreference(key, hints.slice(1));
-        });
-        await page.reload();
-        await page.locator("#compose:visible").waitFor();
-      }
-      await page.locator("#forwarding").click();
-      if (action === "use-office") {
-        const choices = page.locator("#office-options > button");
-        assert.equal(await choices.count(), 1);
-        await page.locator("#office-settings > summary").click();
-        await page.getByText("Office list updated.", { exact: true }).waitFor();
-        assert.equal(await choices.count(), 2);
-        assert.equal(
-          await choices.first().innerText(),
-          "Use backup · " + new URL(office).host,
-        );
-        await page.evaluate(() => {
-          const original = window.fetch;
-          window.fetch = (...args) => {
-            if (String(args[0]).endsWith("/v1/account-chat")) {
-              window.fetch = original;
-              return Promise.reject(new TypeError("PC unavailable"));
-            }
-            return original(...args);
-          };
-        });
-        await page.locator("#refresh-offices").click();
-        await page
-          .locator("#hint-status")
-          .filter({ hasText: "Couldn’t update" })
-          .waitFor();
-        assert.equal(await choices.count(), 2);
-        await page.locator("#refresh-offices").click();
-        await page.getByText("Office list updated.", { exact: true }).waitFor();
-        console.log(
-          "Passed stale office list recovery, offline retention and retry without leaving the selected office.",
-        );
-      }
-      await page
-        .locator("#nodes li.current")
-        .getByText(expected, { exact: true })
-        .waitFor();
-      await capturePhone(page, action);
+      console.log(
+        "Passed simultaneous authenticated desktop, LAN and public WSS.",
+      );
     }
+    await capturePhone(page, "use-backup");
     assert.equal(
       await page.locator("#route-status").innerText(),
-      "Computer · Backup available",
+      "Automatic · My computer",
     );
     console.log(
       "Passed desktop recovery after office delivery with fallback retained across reload.",

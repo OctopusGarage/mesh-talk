@@ -120,6 +120,9 @@ fn valid_root(root: &[u8], cert: &[u8], host: &str) -> bool {
         && leaf.verify_signature(Some(ca.public_key())).is_ok()
 }
 
+#[derive(Clone)]
+pub struct SocketLifetime(pub tokio::sync::watch::Receiver<()>);
+
 pub async fn serve(
     listener: TcpListener,
     tls: TlsAcceptor,
@@ -128,6 +131,8 @@ pub async fn serve(
 ) {
     tokio::pin!(stopped);
     let mut requests = JoinSet::new();
+    let (_lifetime, shutdown) = tokio::sync::watch::channel(());
+    let router = router.layer(axum::Extension(SocketLifetime(shutdown)));
     loop {
         tokio::select! {
             biased;
@@ -141,7 +146,7 @@ pub async fn serve(
                 requests.spawn(async move {
                     let Ok(Ok(stream)) = tokio::time::timeout(Duration::from_secs(4), tls.accept(socket)).await else {return};
                     let connection = hyper::server::conn::http1::Builder::new().keep_alive(false)
-                        .serve_connection(TokioIo::new(stream),service);
+                        .serve_connection(TokioIo::new(stream),service).with_upgrades();
                     let _ = tokio::time::timeout(Duration::from_secs(30),connection).await;
                 });
             }
@@ -183,7 +188,20 @@ mod tests {
         );
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
-        let router = Router::new().route("/v1/challenge", axum::routing::post(|| async { "ok" }));
+        let router = Router::new()
+            .route("/v1/challenge", axum::routing::post(|| async { "ok" }))
+            .route(
+                "/v1/events",
+                axum::routing::get(
+                    |lifetime: axum::Extension<SocketLifetime>,
+                     ws: axum::extract::ws::WebSocketUpgrade| async move {
+                        ws.on_upgrade(move |socket| async move {
+                            let (_tx, rx) = tokio::sync::mpsc::channel(1);
+                            crate::browser_gateway::serve_events(socket, Some(lifetime), rx).await;
+                        })
+                    },
+                ),
+            );
         let (send, stop) = tokio::sync::oneshot::channel();
         let task = tokio::spawn(serve(listener, tls, router, stop));
         let client = reqwest::Client::builder()
@@ -213,11 +231,34 @@ mod tests {
                 .unwrap(),
             "ok"
         );
+        // Exercise the actual LAN TLS stack, including Hyper upgrade support.
+        use tokio::io::AsyncReadExt;
+        let response = client
+            .get("https://desktop.local/v1/events")
+            .header("Connection", "Upgrade")
+            .header("Upgrade", "websocket")
+            .header("Sec-WebSocket-Version", "13")
+            .header("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status().as_u16(), 101);
+        let mut stream = response.upgrade().await.unwrap();
+        let mut frame = [0u8; 14];
+        tokio::time::timeout(Duration::from_secs(2), stream.read_exact(&mut frame))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(&frame, b"\x81\x0cheartbeat-v1");
         send.send(()).unwrap();
         tokio::time::timeout(Duration::from_secs(2), task)
             .await
             .unwrap()
             .unwrap();
+        let end = tokio::time::timeout(Duration::from_secs(2), stream.read(&mut frame))
+            .await
+            .expect("upgraded connection survived shutdown");
+        assert!(matches!(end, Ok(0) | Err(_)));
         drop(stalled);
         assert!(tokio::net::TcpStream::connect(addr).await.is_err());
         fs::remove_file(dir.join(KEY)).unwrap();

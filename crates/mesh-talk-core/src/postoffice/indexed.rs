@@ -80,7 +80,7 @@ impl IndexedPostOffice {
     pub fn subscribe_changes(&self) -> tokio::sync::watch::Receiver<u64> {
         self.state.subscribe_changes()
     }
-    pub(crate) fn mailbox_watch_snapshot(
+    pub fn mailbox_watch_snapshot(
         &self,
         scopes: &[ConversationId],
     ) -> Result<Vec<MailboxWatchToken>, LogError> {

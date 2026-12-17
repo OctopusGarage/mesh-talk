@@ -149,6 +149,7 @@ export async function gatewayChallenge(binding, timeout) {
   return {
     nonce,
     gatewayKey,
+    events: challenge.events === 1,
     conditionalHistory: challenge.conditionalHistory === true,
   };
 }
@@ -249,6 +250,37 @@ export async function listContacts(previous = [], online = new Set()) {
   return peers.sort((a, b) => a.name.localeCompare(b.name));
 }
 
+export async function desktopProof(binding) {
+  const { nonce, gatewayKey, events } = await gatewayChallenge(binding, 3000);
+  if (!events) return;
+  const device = await loadDevice();
+  const signature = await crypto.subtle.sign(
+    "Ed25519",
+    device.signing.privateKey,
+    join(utf8("mesh-talk-browser-events-v1"), gatewayKey, nonce),
+  );
+  return {
+    device: await publicDevice(device),
+    nonce: [...nonce],
+    signature: hex(new Uint8Array(signature)),
+  };
+}
+
+async function publicDevice(device) {
+  return {
+    ed25519_pub: [
+      ...new Uint8Array(
+        await crypto.subtle.exportKey("raw", device.signing.publicKey),
+      ),
+    ],
+    x25519_pub: [
+      ...new Uint8Array(
+        await crypto.subtle.exportKey("raw", device.exchange.publicKey),
+      ),
+    ],
+  };
+}
+
 async function lookup(target, avatars) {
   const listing = target === undefined;
   const { binding, device, nonce, signature } = await authorized(
@@ -262,18 +294,7 @@ async function lookup(target, avatars) {
     binding.gateway,
     listing ? "/v1/contacts" : "/v1/recipient",
     {
-      device: {
-        ed25519_pub: [
-          ...new Uint8Array(
-            await crypto.subtle.exportKey("raw", device.signing.publicKey),
-          ),
-        ],
-        x25519_pub: [
-          ...new Uint8Array(
-            await crypto.subtle.exportKey("raw", device.exchange.publicKey),
-          ),
-        ],
-      },
+      device: await publicDevice(device),
       nonce,
       avatars,
       target,

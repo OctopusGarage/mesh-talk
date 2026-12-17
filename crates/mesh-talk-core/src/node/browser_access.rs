@@ -93,6 +93,39 @@ impl BrowserAccess {
             .remove(fingerprint);
         Ok(true)
     }
+    pub(crate) async fn subscribe_phone(
+        &self,
+        device: &PublicIdentity,
+        nonce: [u8; 32],
+        signature: [u8; 64],
+    ) -> Result<
+        (
+            tokio::sync::watch::Receiver<super::DesktopUiRevisions>,
+            tokio::sync::watch::Receiver<u64>,
+        ),
+        super::NodeError,
+    > {
+        self.authenticate(
+            device,
+            nonce,
+            b"mesh-talk-browser-events-v1",
+            &[],
+            signature,
+        )?;
+        self.phone_authorized(device).await?;
+        Ok((
+            self.node.subscribe_desktop_ui_changes(),
+            self.node.subscribe_roster_changes(),
+        ))
+    }
+
+    pub(crate) async fn phone_authorized(
+        &self,
+        device: &PublicIdentity,
+    ) -> Result<(), super::NodeError> {
+        let _grant = self.granted(device).await?;
+        self.require_certified(device)
+    }
     async fn granted(
         &self,
         device: &PublicIdentity,

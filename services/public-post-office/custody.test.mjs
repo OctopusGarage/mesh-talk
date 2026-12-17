@@ -29,7 +29,7 @@ test("custody survives process replacement, retries and account revocation", asy
   const owner = hex(
     new Uint8Array(await crypto.subtle.exportKey("raw", nodeKeys.publicKey)),
   );
-  const mailbox = "4d544633" + "ab".repeat(28);
+  let mailbox = "4d544633" + "ab".repeat(28);
   const admin = crypto.randomUUID();
   const hash = hex(await digest(text("Bearer " + admin)));
   const push = process.env.PWA_TEST_AUTHENTICATOR === "1";
@@ -288,11 +288,12 @@ test("custody survives process replacement, retries and account revocation", asy
         packet: JSON.stringify({ lease, signature }),
       });
     }
-    async function subscribe(events = false) {
+    async function subscribe(events = false, also) {
       const proof = {
         account: owner,
         device: pub,
         mailbox,
+        also,
         ...(await signed(events ? "events" : "presence-bridge", owner, {
           packet: '{"subscribe":true}',
         })),
@@ -326,6 +327,74 @@ test("custody survives process replacement, retries and account revocation", asy
       200,
     );
     const sender = { device, pub };
+    ({ device, pub } = phone);
+    const original = mailbox;
+    mailbox = "4d544633" + "7a".repeat(28);
+    assert.equal(
+      (await call("grant", owner, { role: "device", certificate }, true))
+        .status,
+      200,
+    );
+    const extra = {
+      account: owner,
+      device: pub,
+      mailbox,
+      ...(await signed("events", owner, { packet: '{"subscribe":true}' })),
+    };
+    const other = await makeEnvelope();
+    mailbox = original;
+    assert.equal(
+      (await (await subscribe(true, [{ ...extra, device: listener }]))())
+        .status,
+      403,
+    );
+    const combined = await (await subscribe(true, [extra]))();
+    assert.equal(combined.status, 101);
+    const combinedSocket = combined.webSocket;
+    const helloMulti = once(combinedSocket, "message", {
+      signal: AbortSignal.timeout(5000),
+    });
+    combinedSocket.accept();
+    assert.equal((await helloMulti)[0].data, "heartbeat-v1");
+    // A separate authorized writer must wake the correct additional mailbox.
+    mailbox = extra.mailbox;
+    ({ device, pub } = sender);
+    assert.equal(
+      (await call("grant", owner, { role: "bridge" }, true)).status,
+      200,
+    );
+    // A grant change closes existing subscriptions. Reauthorize the complete set.
+    ({ device, pub } = phone);
+    Object.assign(
+      extra,
+      await signed("events", owner, { packet: '{"subscribe":true}' }),
+    );
+    mailbox = original;
+    const renewed = await (await subscribe(true, [extra]))();
+    const second = renewed.webSocket;
+    const greetingMulti = once(second, "message", {
+      signal: AbortSignal.timeout(5000),
+    });
+    second.accept();
+    await greetingMulti;
+    const changedMulti = once(second, "message", {
+      signal: AbortSignal.timeout(5000),
+    });
+    mailbox = extra.mailbox;
+    ({ device, pub } = sender);
+    assert.equal(
+      (
+        await call(
+          "deposit",
+          owner,
+          await signed("deposit", owner, { event: other }),
+        )
+      ).status,
+      201,
+    );
+    assert.equal((await changedMulti)[0].data, "changed/1");
+    second.close();
+    mailbox = original;
     ({ device, pub } = phone);
     const listen = await subscribe(true);
     assert.equal((await listen("https://other.test")).status, 403);
@@ -666,4 +735,82 @@ test("bridge notifications coalesce, encrypt, retry, expire and revoke", async (
   clear(sql, "phone");
   await run();
   assert.equal(send.mock.callCount(), 3);
+});
+
+test("foreground nodes reuse sockets, bound subscriptions and retire stale callbacks", async (t) => {
+  const { officeListener } = await import("../../site/pwa/office.js");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const sockets = [],
+    changes = [];
+  class Socket {
+    constructor(url) {
+      this.url = url;
+      sockets.push(this);
+    }
+    close() {
+      this.closed = true;
+    }
+    receive(data) {
+      this.onmessage({ data });
+    }
+  }
+  t.mock.property(globalThis, "WebSocket", Socket);
+  const pool = officeListener(
+    (office, event, box) => changes.push([office.key, event, box]),
+    () => {},
+  );
+  t.after(() => pool.reset());
+  const routes = Array.from({ length: 8 }, (_, i) => ({
+    office: { key: String(i) },
+    url: "https://office" + i + ".test",
+    scope: "owner/a/b",
+    mailbox: "a",
+    proof: async () => ({ mailbox: "a", also: [{ mailbox: "b" }] }),
+  }));
+  pool.sync(routes);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(sockets.length, 6);
+  for (const socket of sockets) socket.receive("heartbeat-v1");
+  assert.equal(changes.length, 12);
+  pool.sync(routes.map((route) => ({ ...route, mailbox: "b" })));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(sockets.length, 6);
+  sockets[0].receive("changed/1");
+  assert.deepEqual(changes.at(-1), ["0", "changed/1", "b"]);
+  pool.result(routes[0].office, false);
+  assert.equal(
+    pool.rank(routes.slice(0, 2).map((row) => row.office))[0].key,
+    "1",
+  );
+  pool.retryRead(routes[0].office, "b");
+  pool.retryRead(routes[0].office, "b");
+  pool.retryRead(routes[0].office, "unknown");
+  sockets[0].receive("pong");
+  sockets[0].receive("pong");
+  assert.equal(changes.length, 14);
+  assert.deepEqual(changes.at(-1), ["0", "retry", "b"]);
+  const stale = sockets[0].onmessage;
+  sockets[0].onclose();
+  t.mock.timers.tick(1600);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(sockets.length, 7);
+  assert.ok(sockets[0].closed);
+  assert.ok(sockets.slice(1).every((s) => !s.closed));
+  sockets[6].receive("heartbeat-v1");
+  assert.deepEqual(changes.slice(-2), [
+    ["0", "ready", "a"],
+    ["0", "ready", "b"],
+  ]);
+  pool.reset();
+  stale({ data: "changed" });
+  assert.equal(changes.length, 16);
+  assert.ok(sockets.every((s) => s.closed));
+  let finish;
+  pool.sync([
+    { ...routes[0], proof: () => new Promise((resolve) => (finish = resolve)) },
+  ]);
+  pool.reset();
+  finish({ mailbox: "a" });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(sockets.length, 7);
 });

@@ -72,11 +72,14 @@ export async function mailProof(
     directory,
     readPage: supported,
     events,
+    multi,
     watch,
   } = await request(office, "challenge", context);
+  if (action === "events" && events !== 1) return;
+  if (action === "events") office.multiplex?.(multi === 1);
   if (action === "read")
     office.capability?.(
-      events === 1 ? "events" : watch === 1 ? "watch" : undefined,
+      watch === 1 ? "watch" : events === 1 ? "events" : undefined,
     );
   if (action === "directory" && directory !== 1)
     throw Error("Directory unavailable");
@@ -188,105 +191,203 @@ export async function mailRequest(
 }
 
 // A notification has no delivery authority. Only replies() advances a cursor.
-export function officeListener(changed) {
-  let current,
-    retryAt = 0,
-    failures = 0;
-  function stop() {
-    const old = current;
-    current = undefined;
-    if (!old) return;
-    clearTimeout(old.timer);
-    old.controller.abort();
-    old.socket?.close();
+export function officeListener(changed, status) {
+  const links = new Map();
+  const key = (office) => office?.key ?? "desktop";
+  function stop(link) {
+    clearTimeout(link.timer);
+    link.controller?.abort();
+    if (link.socket) {
+      link.socket.onclose = link.socket.onerror = link.socket.onmessage = null;
+      link.socket.close();
+    }
+    link.socket = undefined;
+    link.ready = false;
+    link.retry?.clear();
   }
   function reset() {
-    stop();
-    retryAt = failures = 0;
+    for (const link of links.values()) stop(link);
+    links.clear();
   }
-  function start(office, device, account, mailbox, kind, after) {
-    const key = JSON.stringify([
-      office.url,
-      office.key,
-      account,
-      mailbox,
-      kind,
-    ]);
-    if (current?.key === key) return;
-    stop();
-    if (!kind || Date.now() < retryAt) return;
-    const state = (current = { key, controller: new AbortController() });
-    const route = { ...office, signal: state.controller.signal };
-    function failed() {
-      if (current !== state) return;
-      stop();
-      retryAt =
-        Date.now() +
-        Math.min(60000, 3000 * 2 ** failures++) +
-        Math.random() * 1000;
+  function connect(link) {
+    stop(link);
+    const controller = (link.controller = new AbortController());
+    const current = () =>
+      !controller.signal.aborted && links.get(key(link.office)) === link;
+    const started = performance.now();
+    function fail() {
+      if (!current()) return;
+      stop(link);
+      status(link.office, false);
+      link.timer = setTimeout(
+        () => connect(link),
+        Math.min(60000, 1000 * 2 ** Math.min(6, link.failures++)) +
+          Math.random() * 500,
+      );
     }
     async function listen() {
-      if (kind === "watch") {
-        while (current === state) {
-          const page = await mailRequest(
-            route,
-            device,
-            account,
-            mailbox,
-            "watch",
-            after,
-          );
-          if (current !== state) return;
-          if (!Array.isArray(page.items)) return failed();
-          failures = 0;
-          if (page.items.length) {
-            stop();
-            changed();
-            return;
-          }
-          // A broken proxy must not turn empty immediate answers into a spin loop.
-          await new Promise((resolve) => {
-            state.timer = setTimeout(resolve, 1000);
-          });
-        }
+      const proof = await link.proof(controller.signal);
+      if (!current()) return;
+      if (!proof) {
+        clearTimeout(link.timer);
         return;
       }
-      const proof = await mailProof(
-        route,
-        device,
-        account,
-        mailbox,
-        "events",
-        '{"subscribe":true}',
-      );
-      if (current !== state) return;
-      const url = new URL("/v1/events", office.url);
+      link.mailboxes = [
+        proof.mailbox,
+        ...(proof.also ?? []).map((item) => item.mailbox),
+      ];
+      const url = new URL("/v1/events", link.url);
+      if (url.protocol !== "https:") throw Error("HTTPS required");
       url.protocol = "wss:";
-      const socket = (state.socket = new WebSocket(url, [
+      const socket = (link.socket = new WebSocket(url, [
         "mt-wake-v1",
         btoa(JSON.stringify(proof))
           .replaceAll("+", "-")
           .replaceAll("/", "_")
           .replace(/=+$/, ""),
       ]));
-      state.timer = setTimeout(failed, 10000);
-      socket.onclose = socket.onerror = failed;
+      socket.onclose = socket.onerror = fail;
+      let ping;
       socket.onmessage = ({ data }) => {
-        if (current !== state) return;
-        if (data === "changed") return changed();
-        if (data !== "heartbeat-v1" && data !== "pong") return failed();
-        clearTimeout(state.timer);
-        failures = 0;
-        state.timer = setTimeout(() => {
-          if (current !== state || socket.readyState !== 1) return failed();
-          state.timer = setTimeout(failed, 10000);
+        if (!current()) return;
+        if (
+          link.ready &&
+          (data === "changed" ||
+            data === "directory" ||
+            data === "changed/1" ||
+            data === "changed/2")
+        ) {
+          const index = data === "changed/1" ? 1 : data === "changed/2" ? 2 : 0;
+          const mailbox = index
+            ? proof.also?.[index - 1]?.mailbox
+            : proof.mailbox;
+          if (index && !mailbox) return fail();
+          return changed(link.office, data, mailbox);
+        }
+        if (data !== (link.ready ? "pong" : "heartbeat-v1")) return fail();
+        const elapsed = performance.now() - (ping ?? started);
+        link.ready = true;
+        link.failures = 0;
+        link.rtt =
+          ping === undefined
+            ? elapsed
+            : link.samples
+              ? link.rtt * 0.75 + elapsed * 0.25
+              : elapsed;
+        if (ping !== undefined) link.samples = true;
+        status(link.office, true, ping === undefined ? undefined : link.rtt);
+        clearTimeout(link.timer);
+        link.timer = setTimeout(() => {
+          if (!current() || socket.readyState !== 1) return fail();
+          ping = performance.now();
+          link.timer = setTimeout(fail, 10000);
           socket.send("ping");
         }, 30000);
-        // Close the race between the previous read and subscription.
-        if (data === "heartbeat-v1") changed();
+        if (data === "pong" && link.retry?.size) {
+          const retry = [...link.retry];
+          link.retry.clear();
+          for (const box of retry) changed(link.office, "retry", box);
+        }
+        if (data === "heartbeat-v1") {
+          changed(link.office, "ready", proof.mailbox);
+          for (const extra of proof.also ?? [])
+            changed(link.office, "ready", extra.mailbox);
+        }
       };
     }
-    void listen().catch(failed);
+    link.timer = setTimeout(fail, 10000);
+    void listen().catch(fail);
+  }
+  function sync(routes) {
+    const desired = new Map(routes.slice(0, 6).map((r) => [key(r.office), r]));
+    for (const [id, link] of links) {
+      const route = desired.get(id);
+      if (
+        route?.scope === link.scope &&
+        route.url === link.url &&
+        (route.mailbox === link.mailbox ||
+          link.mailboxes?.includes(route.mailbox))
+      ) {
+        link.proof = route.proof;
+        link.mailbox = route.mailbox;
+        continue;
+      }
+      stop(link);
+      links.delete(id);
+    }
+    for (const [id, route] of desired) {
+      if (links.has(id)) continue;
+      const link = { ...route, failures: 0 };
+      links.set(id, link);
+      connect(link);
+    }
+  }
+  function ready(office) {
+    return !!links.get(key(office))?.ready;
+  }
+  function cost(office) {
+    const link = links.get(key(office));
+    if (!link?.ready) return link?.failures ? 10000 : 5000;
+    return Math.min(3000, link.rtt) + (link.penalty ?? 0) + (link.bias ?? 0);
+  }
+  function result(office, ok) {
+    const link = links.get(key(office));
+    if (link)
+      link.penalty = ok
+        ? (link.penalty ?? 0) / 2
+        : Math.min(3000, (link.penalty ?? 0) + 750);
+  }
+  function rank(routes) {
+    return [...routes].sort((a, b) => cost(a) - cost(b));
+  }
+  function report() {
+    for (const link of links.values())
+      if (link.ready)
+        status(link.office, true, link.samples ? link.rtt : undefined);
+  }
+  // Reuse the heartbeat deadline for failed HTTPS reads on live standbys.
+  function retryRead(office, mailbox) {
+    const link = links.get(key(office));
+    if (link?.ready && link.mailboxes.includes(mailbox))
+      (link.retry ??= new Set()).add(mailbox);
+  }
+  return { sync, reset, ready, rank, cost, result, report, retryRead };
+}
+
+// A proxy may pass HTTPS but reject upgrades. Keep one cancellable long poll.
+export function legacyListener(changed) {
+  let current;
+  function reset() {
+    current?.abort();
+    current = undefined;
+  }
+  function start(office, device, account, mailbox, kind, after) {
+    if (kind !== "watch" || current) return;
+    const controller = (current = new AbortController());
+    const route = { ...office, signal: controller.signal };
+    void (async () => {
+      while (!controller.signal.aborted) {
+        const page = await mailRequest(
+          route,
+          device,
+          account,
+          mailbox,
+          "watch",
+          after,
+        );
+        if (controller.signal.aborted) return;
+        if (!Array.isArray(page.items)) break;
+        if (page.items.length) {
+          changed();
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+      }
+    })()
+      .catch(() => {})
+      .finally(() => {
+        if (current === controller) current = undefined;
+      });
   }
   return { start, reset };
 }

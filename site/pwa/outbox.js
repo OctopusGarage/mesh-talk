@@ -626,7 +626,7 @@ export async function queueText(
 
 // The visible history is capped at 32. Check all durable submissions before
 // leaving an office, including a pending receipt outside the visible window.
-export async function hasOfficeWork(target) {
+export async function hasOfficeWork(target, office) {
   const binding = await savedBinding();
   const account = await fingerprint(
     "mesh-talk-account-v1",
@@ -651,7 +651,10 @@ export async function hasOfficeWork(target) {
       return true;
     if (!record) return false;
     const session = await restore(await storageKey(db), scope, record);
-    return !!session.inbox?.pendingReceipt;
+    return (
+      !!session.inbox?.pendingReceipt ||
+      !!session.inbox?.pendingReceipts?.[office?.key]
+    );
   } finally {
     db.close();
   }
@@ -1206,6 +1209,7 @@ export async function replies(
   foreground = false,
   onFirstReply,
   guard,
+  standby = false,
 ) {
   const binding = await savedBinding();
   if (!binding) throw Error("Link this phone first");
@@ -1239,7 +1243,10 @@ export async function replies(
       const inbox = inboxForPeer(current, peer);
       if (opening)
         await repairFirstOfficeMessage(db, key, scope, current, peer, account);
-      let presence, offices, listen;
+      let presence,
+        offices,
+        listen,
+        more = false;
       let wake = opening || foreground;
       if (refresh && !office) {
         const owner = profileKey(binding) + "/" + scope + "/" + peer.account;
@@ -1374,12 +1381,19 @@ export async function replies(
           }
           await done;
         }
+        // A failed standby upload must not stall another office's inbox.
+        // Older checkpoints have one unscoped receipt for the primary.
+        const pending = (inbox.pendingReceipts ??= {});
         async function flushReceipt() {
-          if (!inbox.pendingReceipt) return;
-          const wire = unhex(
-            inbox.pendingReceipt,
-            inbox.pendingReceipt.length / 2,
-          );
+          if (inbox.pendingReceipt) {
+            if (standby)
+              throw new DOMException("Primary receipt pending", "AbortError");
+            pending[office.key] = inbox.pendingReceipt;
+            delete inbox.pendingReceipt;
+          }
+          const receipt = pending[office.key];
+          if (!receipt) return;
+          const wire = unhex(receipt, receipt.length / 2);
           await mailRequest(
             readOffice,
             device,
@@ -1388,7 +1402,7 @@ export async function replies(
             "deposit",
             await wrapMail(box, wire),
           );
-          delete inbox.pendingReceipt;
+          delete pending[office.key];
           await save();
         }
         await flushReceipt();
@@ -1568,7 +1582,7 @@ export async function replies(
                 reply,
                 inbox.receiptChain,
               );
-              inbox.pendingReceipt = hex(receipt.event);
+              pending[office.key] = hex(receipt.event);
               inbox.receiptChain = receipt.next;
             }
             current.state = reply.state;
@@ -1596,6 +1610,8 @@ export async function replies(
             onFirstReply = undefined;
           }
           await flushReceipt();
+          // A coalesced wake may cover more than one bounded page.
+          if (i === 7 && page) more = page.more || page.items.length > 0;
         }
       }
       const rows = await visibleMessages(db, inbox);
@@ -1623,6 +1639,7 @@ export async function replies(
       }
       rows.recover =
         refresh && office && inbox.recoveryHead?.office === office.key;
+      rows.more = more;
       rows.listen = listen;
       rows.presence = await presence;
       rows.offices = offices;
@@ -1664,6 +1681,7 @@ export async function replies(
   if (history.recover) {
     await deliverPending(office, peer, { recoveryOnly: true });
     const updated = await replies(peer, false);
+    updated.more = history.more;
     updated.listen = history.listen;
     updated.presence = history.presence;
     return updated;

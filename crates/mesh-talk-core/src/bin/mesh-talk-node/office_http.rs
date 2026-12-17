@@ -48,7 +48,7 @@ struct Office {
     revoked: HashSet<Scope>,
     directory: Option<FederationDirectory>,
     watch_capacity: tokio::sync::Semaphore,
-    phone_capacity: tokio::sync::Semaphore,
+    phone_capacity: Arc<tokio::sync::Semaphore>,
     watchers: HashMap<Scope, tokio::sync::Semaphore>,
     snapshots: Mutex<HashMap<Scope, (u64, String)>>,
     challenges: Mutex<HashMap<String, (Scope, Instant)>>,
@@ -135,6 +135,10 @@ pub(super) fn router(
     }
     Ok(Router::new()
         .route("/v1/{action}", post(handler))
+        .route(
+            "/v1/events",
+            axum::routing::get(events).layer(axum::Extension(origin.clone())),
+        )
         .layer(DefaultBodyLimit::max(128 * 1024))
         .layer(
             CorsLayer::new()
@@ -147,7 +151,7 @@ pub(super) fn router(
             identity,
             store,
             watch_capacity: tokio::sync::Semaphore::new(4),
-            phone_capacity: tokio::sync::Semaphore::new(4),
+            phone_capacity: Arc::new(tokio::sync::Semaphore::new(4)),
             watchers,
             grants: allowed,
             devices,
@@ -158,6 +162,86 @@ pub(super) fn router(
             challenges: Mutex::default(),
         })))
 }
+async fn events(
+    State(office): State<Arc<Office>>,
+    axum::Extension(origin): axum::Extension<HeaderValue>,
+    lifetime: Option<axum::Extension<mesh_talk_core::lan_https::SocketLifetime>>,
+    headers: axum::http::HeaderMap,
+    ws: axum::extract::ws::WebSocketUpgrade,
+) -> Result<axum::response::Response, Error> {
+    use mesh_talk_core::browser_gateway::{event_proof, serve_events};
+    let mut proof: Value = event_proof(&headers, &origin)?;
+    let primary = request_scope(&proof)?;
+    let more = proof
+        .as_object_mut()
+        .and_then(|obj| obj.remove("also"))
+        .unwrap_or(json!([]));
+    let extra = more
+        .as_array()
+        .filter(|rows| rows.len() <= 2)
+        .ok_or(StatusCode::BAD_REQUEST)?;
+    let mut scopes = Vec::new();
+    for item in std::iter::once(&proof).chain(extra) {
+        let scope = request_scope(item)?;
+        let conversation = ConversationId::new(decode::<32>(&scope.mailbox)?);
+        if scope.device != primary.device
+            || scope.account != primary.account
+            || scopes.contains(&conversation)
+        {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        let _ = handler(
+            State(office.clone()),
+            Path("events".into()),
+            Json(item.clone()),
+        )
+        .await?;
+        scopes.push(conversation);
+    }
+    let permit = office
+        .phone_capacity
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
+    let mut changes = office.store.subscribe_changes();
+    let snapshot = move || {
+        let store = office.store.clone();
+        let scopes = scopes.clone();
+        tokio::task::spawn_blocking(move || store.mailbox_watch_snapshot(&scopes))
+    };
+    let mut last = snapshot()
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    Ok(ws
+        .protocols(["mt-wake-v1"])
+        .max_frame_size(128)
+        .max_message_size(128)
+        .on_upgrade(move |socket| async move {
+            let _permit = permit;
+            let (tx, rx) = tokio::sync::mpsc::channel(1);
+            let publish = async move {
+                while changes.changed().await.is_ok() {
+                    tokio::time::sleep(Duration::from_millis(150)).await;
+                    changes.borrow_and_update();
+                    let Ok(Ok(now)) = snapshot().await else { break };
+                    for (i, (before, after)) in last.iter().zip(&now).enumerate() {
+                        if before != after
+                            && tx
+                                .send(["changed", "changed/1", "changed/2"][i])
+                                .await
+                                .is_err()
+                        {
+                            return;
+                        }
+                    }
+                    last = now;
+                }
+            };
+            tokio::select! {_=publish=>{},_=serve_events(socket,lifetime,rx)=>{}}
+        }))
+}
+
 async fn handler(
     State(office): State<Arc<Office>>,
     Path(action): Path<String>,
@@ -207,13 +291,15 @@ async fn handler(
         OsRng.fill_bytes(&mut random);
         let nonce = hex::encode(random);
         nonces.insert(nonce.clone(), (scope, now + Duration::from_secs(30)));
-        return Ok(Json(json!({"nonce":nonce,"watch":1,"directory":1})));
+        return Ok(Json(
+            json!({"nonce":nonce,"watch":1,"events":1,"multi":1,"directory":1}),
+        ));
     }
     let wire = match action.as_str() {
         "deposit" => {
             Some(hex::decode(field(&body, "event")?).map_err(|_| StatusCode::BAD_REQUEST)?)
         }
-        "read" | "watch" | "directory" | "presence" | "apply" => None,
+        "read" | "watch" | "events" | "directory" | "presence" | "apply" => None,
         _ => return Err(StatusCode::NOT_FOUND),
     };
     let after = if matches!(action.as_str(), "read" | "watch") {
@@ -224,7 +310,7 @@ async fn handler(
     } else {
         0
     };
-    let payload = if action == "presence" || action == "directory" {
+    let payload = if matches!(action.as_str(), "presence" | "directory" | "events") {
         hex::encode(Sha256::digest(field(&body, "packet")?.as_bytes()))
     } else {
         wire.as_ref()
@@ -268,6 +354,14 @@ async fn handler(
         })
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    }
+    if action == "events" {
+        if field(&body, "packet")? != r#"{"subscribe":true}"#
+            || (office.grants.contains(&scope) && !office.devices.contains(&scope))
+        {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        return Ok(Json(Value::Null));
     }
     if action == "directory" {
         if office.grants.contains(&scope) && !office.devices.contains(&scope) {

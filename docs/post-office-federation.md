@@ -621,9 +621,7 @@ Without this option the operator requests the entire retained backlog.
 ### Phone directory replicas
 
 An unlocked phone may renew a signed 15-second lease while viewing contacts,
-settings or the inbox. Use the foreground chat read on its current route
-and one additional renewal cycle for approved backups every seven seconds
-after completion. Stop on hide. Keep the device proof separate from the
+settings or the inbox. Renew approved routes together seven seconds after the preceding cycle completes. A foreground read reuses a recent introduction. Stop on hide. Keep the device proof separate from the
 optional account lookup hint and verify the returned device certificate.
 A relay may return a sibling of the contact for presence only.
 
@@ -654,22 +652,34 @@ remains eligible for retry even if that upload fails.
 
 ### Foreground phone notifications
 
-The challenge advertises `events: 1` on public offices or `watch: 1` on LAN
-offices. The active conversation owns at most one listener. The public
-`/v1/events` upgrade requires the configured PWA origin, the exact mailbox
-grant and a single-use device proof signed for `events`. The browser supplies
-the proof as the second WebSocket subprotocol. Exclude that header from proxy
-logs. Keep the originless bridge endpoint separate. Limit phone sockets to four
-per device and 32 per account. A greeting triggers catch-up. A change hint
-coalesces into the foreground read timer. Ping after 30 seconds, close on
-10 seconds without a pong and back off failed upgrades to about one minute.
-LAN long polling starts from the committed cursor. Discard its advisory page
-and consume through the existing authenticated read and receipt transaction.
-Hide, navigation, settings and loss of connectivity release the listener.
-The ordinary foreground reconciliation path covers missed events, old nodes
-and failed upgrades. Neither socket state nor a hint proves delivery.
-Standalone HTTPS servers can run the same WebSocket protocol without a
-second public TCP listener. Background alerts remain a separate opt-in.
+The unlocked foreground application maintains up to six WSS connections,
+including the paired desktop and approved offices for the current chat.
+Changing the sending route does not tear down healthy listeners.
+Hide, account replacement and offline transitions retire them. The desktop
+signs its challenge. The enrolled phone signs `mesh-talk-browser-events-v1`
+with the gateway key and single-use nonce. Desktop UI revisions and roster
+changes invalidate history and directory views. Authorization is rechecked
+before publication. LAN offices compare scoped indexed mailbox watch tokens
+after coalescing commits for 150 ms. Unrelated writes never wake the phone.
+
+An office advertises `events: 1` for a signed `/v1/events` upgrade. Check the
+configured PWA origin and a fresh proof for each mailbox. Keep the proof
+in the second WebSocket subprotocol and exclude it from logs. With `multi: 1`,
+the primary proof can include `also`, an array of up to two independently
+signed proofs for distinct mailboxes of the same device and account.
+Only recently opened chats with matching office consent participate.
+A greeting triggers catch-up. The only mail hints are `changed`, `changed/1`
+and `changed/2`, referring to the subscription order. Neither socket state
+nor a hint proves delivery. Maintain an independent cursor per office and
+checkpoint a pending receipt with its originating office before upload.
+
+Ping after 30 seconds and close after ten more seconds without a pong.
+Reconnect with jittered exponential backoff capped near one minute.
+Keep one cancellable LAN long poll when `watch: 1` is available and upgrades
+fail. A healthy subscription retains a one-minute reconciliation check.
+Old gateways use conditional HTTPS reads. Public offices limit phone sockets
+to four per device and 32 per account. Native offices share four phone slots
+with long polling. Background alerts require separate opt-in.
 
 Run one `node office-cli.mjs watch /path/to/bridge.json` process per
 configured mailbox. Use a dedicated bridge key. Both offices must support

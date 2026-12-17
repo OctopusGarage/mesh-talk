@@ -50,7 +50,7 @@ async fn challenge(
         .challenge(&client)
         .ok_or(StatusCode::TOO_MANY_REQUESTS)?;
     Ok(Json(
-        serde_json::json!({ "nonce": nonce, "signature": hex::encode(signature), "conditionalHistory": true }),
+        serde_json::json!({ "nonce": nonce, "signature": hex::encode(signature), "conditionalHistory": true, "events": 1 }),
     ))
 }
 
@@ -210,8 +210,140 @@ async fn account_command(
     })
 }
 
+use crate::lan_https::SocketLifetime;
+use axum::{
+    Extension,
+    extract::ws::{Message, WebSocket, WebSocketUpgrade},
+    http::HeaderMap,
+};
+use std::time::Duration;
+
+pub fn event_proof<T: serde::de::DeserializeOwned>(
+    headers: &HeaderMap,
+    origin: &HeaderValue,
+) -> Result<T, StatusCode> {
+    use base64::Engine;
+    if headers.get(header::ORIGIN) != Some(origin) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let (_, proof) = headers
+        .get(header::SEC_WEBSOCKET_PROTOCOL)
+        .and_then(|h| h.to_str().ok())
+        .and_then(|v| v.split_once(','))
+        .filter(|(p, b)| *p == "mt-wake-v1" && b.len() <= 4096)
+        .ok_or(StatusCode::BAD_REQUEST)?;
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(proof.trim())
+        .map_err(|_| StatusCode::BAD_REQUEST)?;
+    serde_json::from_slice(&bytes).map_err(|_| StatusCode::BAD_REQUEST)
+}
+
+/// The producer and socket share one lifetime. Dropping either stops both.
+pub async fn serve_events(
+    mut socket: WebSocket,
+    lifetime: Option<Extension<SocketLifetime>>,
+    mut events: tokio::sync::mpsc::Receiver<&'static str>,
+) {
+    let shutdown = async move {
+        if let Some(Extension(SocketLifetime(mut stop))) = lifetime {
+            let _ = stop.changed().await;
+        } else {
+            std::future::pending::<()>().await
+        }
+    };
+    tokio::pin!(shutdown);
+    let mut deadline = tokio::time::Instant::now() + Duration::from_secs(55);
+    let mut next = "heartbeat-v1";
+    loop {
+        if !matches!(
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                socket.send(Message::Text(next.into()))
+            )
+            .await,
+            Ok(Ok(()))
+        ) {
+            break;
+        }
+        next = tokio::select! {
+            _=&mut shutdown=>break,
+            _=tokio::time::sleep_until(deadline)=>break,
+            msg=socket.recv()=>match msg {
+                Some(Ok(Message::Text(text))) if text=="ping"=>{deadline=tokio::time::Instant::now()+Duration::from_secs(55);"pong"},
+                _=>break
+            },
+            change=events.recv()=>match change{Some(value)=>value,None=>break}
+        };
+    }
+}
+
+async fn desktop_events(
+    State(access): State<Arc<BrowserAccess>>,
+    Extension(origin): Extension<HeaderValue>,
+    lifetime: Option<Extension<SocketLifetime>>,
+    headers: HeaderMap,
+    ws: WebSocketUpgrade,
+) -> Result<axum::response::Response, StatusCode> {
+    static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(16);
+    let proof: ContactLookup = event_proof(&headers, &origin)?;
+    let mut signature = [0; 64];
+    hex::decode_to_slice(proof.signature, &mut signature).map_err(|_| StatusCode::BAD_REQUEST)?;
+    let (mut changes, mut roster) = access
+        .subscribe_phone(&proof.device, proof.nonce, signature)
+        .await
+        .map_err(|_| StatusCode::FORBIDDEN)?;
+    let permit = SLOTS
+        .try_acquire()
+        .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
+    let weak = Arc::downgrade(&access);
+    let mut previous = *changes.borrow_and_update();
+    Ok(ws
+        .protocols(["mt-wake-v1"])
+        .max_frame_size(128)
+        .max_message_size(128)
+        .on_upgrade(move |socket| async move {
+            let _permit = permit;
+            let (tx, rx) = tokio::sync::mpsc::channel(2);
+            let publish = async move {
+                loop {
+                    let event = tokio::select! {
+                        r = changes.changed() => {
+                            if r.is_err() { break }
+                            let now = *changes.borrow_and_update();
+                            let old = std::mem::replace(&mut previous, now);
+                            if old.state == now.state
+                                && old.private_delivery == now.private_delivery
+                                && old.delivery == now.delivery
+                                && old.reception == now.reception
+                                && old.read_receipts == now.read_receipts
+                            {
+                                continue;
+                            }
+                            "changed"
+                        },
+                        r = roster.changed() => { if r.is_err() { break } "directory" },
+                        _ = tokio::time::sleep(Duration::from_secs(30)) => ""
+                    };
+                    let Some(access) = weak.upgrade() else { break };
+                    if access.phone_authorized(&proof.device).await.is_err() {
+                        break;
+                    }
+                    if !event.is_empty() && tx.send(event).await.is_err() {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                }
+            };
+            tokio::select! {_=publish=>{},_=serve_events(socket,lifetime,rx)=>{}}
+        }))
+}
+
 pub fn router(access: Arc<BrowserAccess>, origin: HeaderValue) -> Router {
     Router::new()
+        .route(
+            "/v1/events",
+            axum::routing::get(desktop_events).layer(Extension(origin.clone())),
+        )
         .route("/v1/enroll", post(enroll))
         .route("/v1/pull", post(pull))
         .route("/v1/challenge", post(challenge))
@@ -375,6 +507,46 @@ impl NodeRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn phone_upgrade_requires_exact_origin_protocol_and_bounded_proof() {
+        use base64::Engine;
+        let origin = HeaderValue::from_static("https://chat.test");
+        let mut headers = HeaderMap::new();
+        let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(br#"{"proof":true}"#);
+        headers.insert(
+            header::SEC_WEBSOCKET_PROTOCOL,
+            format!("mt-wake-v1, {encoded}").parse().unwrap(),
+        );
+        assert_eq!(
+            event_proof::<serde_json::Value>(&headers, &origin),
+            Err(StatusCode::FORBIDDEN)
+        );
+        headers.insert(
+            header::ORIGIN,
+            HeaderValue::from_static("https://chat.test.invalid"),
+        );
+        assert_eq!(
+            event_proof::<serde_json::Value>(&headers, &origin),
+            Err(StatusCode::FORBIDDEN)
+        );
+        headers.insert(header::ORIGIN, origin.clone());
+        assert_eq!(
+            event_proof::<serde_json::Value>(&headers, &origin).unwrap()["proof"],
+            true
+        );
+        for bad in [
+            format!("other, {encoded}"),
+            format!("mt-wake-v1, {encoded}, extra"),
+            format!("mt-wake-v1, {}", "a".repeat(4097)),
+        ] {
+            headers.insert(header::SEC_WEBSOCKET_PROTOCOL, bad.parse().unwrap());
+            assert_eq!(
+                event_proof::<serde_json::Value>(&headers, &origin),
+                Err(StatusCode::BAD_REQUEST)
+            );
+        }
+    }
 
     #[test]
     fn submission_failure_keeps_authorization_route_and_timeout_distinct() {

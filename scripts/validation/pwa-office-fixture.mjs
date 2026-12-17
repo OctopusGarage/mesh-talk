@@ -331,7 +331,7 @@ export async function verifyOffice(page, origin, tls, listen, native) {
     const suggestion = page.locator("#office-options > button").first();
     assert.equal(
       await suggestion.innerText(),
-      "Use backup · " + new URL(office).host,
+      "Connect · " + new URL(office).host,
     );
     const attempts = Number(process.env.PWA_TEST_DENIAL_ROUNDS ?? 1);
     assert.ok(Number.isInteger(attempts) && attempts >= 1 && attempts <= 50);
@@ -419,7 +419,7 @@ export async function verifyOffice(page, origin, tls, listen, native) {
     );
     assert.equal(
       await page.locator("#route-status").innerText(),
-      "Computer · Backup available",
+      "Automatic · My computer",
     );
     await capturePhone(page, "partial-setup");
     await page.evaluate(async () => {

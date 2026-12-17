@@ -556,10 +556,10 @@
         <h2 data-zh="转发节点">Forwarding nodes</h2>
         <ul></ul>
         <p
-          data-zh="按地址判断网络范围。检测只验证节点身份与连接，不代表对方在线或消息已送达。"
+          data-zh="自动选择发送节点。已连接表示可接收通知，联系人在线和消息送达状态单独显示。"
         >
-          Network scope is estimated from the address. A check verifies the
-          node, not contact presence or delivery.
+          The sending route is automatic. Connected nodes can signal changes.
+          Contact presence and delivery are shown separately.
         </p>
       </section>
       <button
@@ -604,9 +604,7 @@
           <p id="alert-status" role="status"></p>
         </details>
         <p id="route-status" role="status"></p>
-        <button type="button" id="auto-route" hidden data-zh="恢复自动选路">
-          Resume automatic routing
-        </button>
+
         <button
           type="button"
           id="refresh-offices"
@@ -616,14 +614,13 @@
         </button>
         <p id="hint-status" role="status" hidden></p>
         <div id="suggested-offices" hidden>
-          <h3 data-zh="电脑推荐的备用邮局">Suggested backup</h3>
+          <h3 data-zh="电脑推荐的邮局">Suggested offices</h3>
           <p
-            data-zh="来自已配对电脑。点选后验证并设为备用。局域网邮局未授权时，会向管理员提交此设备和本次聊天的邮箱申请。通过邮局聊天时会共享在线状态。电脑恢复且邮件确认后自动切回。"
+            data-zh="接入后自动选路。局域网邮局可能需要管理员批准本设备和会话邮箱。应用在前台时会向已接入的邮局共享在线状态。"
           >
-            Tap to verify and save a backup. If needed, a LAN office receives a
-            request for this device and chat mailbox. Using it shares your
-            presence while chatting. Once your computer reconnects and mail is
-            confirmed, chat switches back.
+            Mesh Talk selects a route automatically. LAN offices may require
+            approval for this device and chat. Connected offices receive your
+            presence while the app is open.
           </p>
           <button id="verify-all" data-zh="验证以下全部邮局并自动选路">
             Verify all listed offices and route automatically
@@ -637,33 +634,21 @@
           <select id="offices"></select>
         </label>
         <div id="office-actions" hidden>
-          <h3 data-zh="此聊天的转发方式">Route for this chat</h3>
-          <p
-            data-zh="选择邮局后，此会话将使用该邮局，前台聊天时会向其目录共享在线状态。切回电脑可停止续期。"
-          >
-            Selecting an office saves this route for this chat and shares your
-            presence with its directory while chatting. Switch to the computer
-            to stop renewing it.
+          <h3 data-zh="自动选路">Automatic routing</h3>
+          <p data-zh="已授权的节点会自动连接。每条消息只通过一个节点发送。">
+            Authorized nodes connect automatically. Each message uses one
+            sending route.
           </p>
-          <button
-            id="use-office"
-            hidden
-            type="button"
-            data-zh="本次聊天通过此邮局收发"
-          >
-            Use this office for this chat
-          </button>
+
           <button
             id="use-backup"
             hidden
             type="button"
-            data-zh="电脑失联时自动使用此邮局"
+            data-zh="将此邮局加入自动选路"
           >
-            Use this office if my computer is offline
+            Add this office to automatic routing
           </button>
-          <button id="use-desktop" hidden type="button" data-zh="改用我的电脑">
-            Use my computer
-          </button>
+
           <h3 data-zh="手动收发">Manual transfer</h3>
           <small id="transfer-host"></small>
           <button id="deposit" data-zh="将待发送消息交给邮局" type="button">

@@ -34,7 +34,7 @@ hyper = { version = "1", features = ["server", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio", "service"] }
 time = "0.3"
 rcgen = "0.14"
-axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "ws"] }
 tower-http = { version = "0.6", features = ["cors"] }
 url = "2"
 mesh-identity = { version = "=0.1.0-alpha.7", package = "mesh-foundation-identity", features = ["ratchet-responder"] }

@@ -291,7 +291,7 @@ the contacts. If it is unreachable, the phone can reopen saved conversations.
 No device ID is needed. Inside a conversation, tap Back to show the tabs again.
 
 Open **Settings** to check forwarding nodes, view the paired computer or
-share the app link. To change the route for one chat, open the connection
+share the app link. To see the automatic route for a chat, open the connection
 bar inside that conversation.
 
 Search **Chats** by name or visible preview. Tap a greeting in an empty
@@ -304,9 +304,9 @@ plain text inside the encrypted message, so older clients can display it.
 Tap × to remove it before sending. Wait for the draft to save before closing. Sending a reply clears only the matching saved revision.
 
 Tap the strip under the contact name to see **Forwarding nodes**.
-**Current** shows the route selected for this chat. A saved office is not
-necessarily your backup. **Check** verifies the selected node’s identity
-without sending a message or changing routes. The network label estimates
+**Current** shows the sending route. **Connected** means a node can signal
+changes. The time in milliseconds measures a heartbeat round trip.
+The network label estimates
 scope from the address. A custom domain may have unknown scope.
 A reachable node can still deny mailbox access. Contact presence appears
 separately under the name.
@@ -341,7 +341,7 @@ new suggestions without changing the route. If an office is missing, open
 Mesh Talk on that computer, join its Wi-Fi and tap **Refresh offices from my PC**.
 An unavailable computer leaves the last verified list in place.
 Tap the route under the contact name, then **Set up automatic routing** if offered. Review the addresses suggested by
-your paired computer. Verify all listed offices at once or tap **Use backup**
+your paired computer. Verify all listed offices at once or tap **Connect**
 beside one address. This checks access for this chat and can submit a LAN
 mailbox request. An unavailable office does not remove working backups.
 If certificate setup is required, tap that office and follow the device
@@ -354,14 +354,12 @@ when done. Closing the sheet also clears the displayed grant.
 
 Selecting a saved office identifies the target for manual transfers. Check
 the host under **Manual transfer** before depositing messages or checking
-replies. Automatic retries stay with the original office. After a lost response, retry at the original office first. After confirmed custody, **Deposit pending messages** can copy the same signed envelope to another office. Use the route buttons to change how the chat normally sends.
+replies. Automatic retries stay with the original office. After a lost response, retry at the original office first. After confirmed custody, **Deposit pending messages** can copy the same signed envelope to another office.
 
-The phone remembers your choice for this chat. When the computer becomes
-unreachable, the phone prefers an available local office over a public one.
-A manual choice overrides automatic routing until you tap **Resume automatic routing**. Keep the chat open to switch back
-automatically after pending office work finishes and your computer responds.
-Tap refresh to check sooner. Retry an unconfirmed computer submission on
-the original route to avoid sending twice.
+Mesh Talk remembers approved offices for this chat. It checks available
+routes automatically and can use another office if your computer goes
+offline. Pending transfers may keep the original route until confirmed.
+No manual switch is required.
 
 While the chat is open, a compatible office can share your online status
 and the public account name last synced from your computer with its directory.
@@ -369,7 +367,7 @@ The private device name stays separate. If the phone has no saved account
 name after an update, it checks once with the paired computer while the
 office chat is open. Messages can still travel through the office while the
 computer is offline. After changing your account name, open
-a chat through **My PC** to refresh it. Closing the chat stops renewal. **Held by post office**
+a chat through **My PC** to refresh it. Putting the app in the background stops renewal. **Held by post office**
 means the office has a copy and delivery is still pending. If both people sent
 before either received the first message, keep the chat open while it recovers.
 After an interruption, reopen the same app and chat. Keep the existing pairing
