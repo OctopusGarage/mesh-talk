@@ -362,8 +362,19 @@ test("repeated switches through personal storage, a DM and a group reuse the tra
   await page.getByTestId("conversation-more").click();
   await expect(entry).toHaveAttribute("aria-description", /unavailable/);
   await entry.click();
-  await page.getByRole("button", { name: "Retry", exact: true }).click();
-  await expect(page.getByTestId("translation-provider")).toBeVisible();
+  const retry = page.getByRole("button", { name: "Retry", exact: true });
+  await page.evaluate(() => {
+    document.body.dataset.pausePolicy = "fail";
+  });
+  await retry.focus();
+  await retry.press("Enter");
+  await expect(page.locator("body")).not.toHaveAttribute(
+    "data-pause-policy",
+    "fail",
+  );
+  await expect(retry).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("translation-provider")).toBeFocused();
   await expect(result).toBeVisible();
   await expect(page.locator("body")).toHaveAttribute("data-translations", "1");
 });
@@ -886,11 +897,16 @@ test("compare translations only on confirmation, retry one service and reveal bl
       return invoke(cmd, args);
     };
   });
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await openBobDm(page);
   const message = page.getByText("hey, welcome to the mesh");
   await message.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Compare translations" }).click();
   const dialog = page.getByRole("dialog");
+  await expect(dialog).toHaveCSS("animation-name", "none");
+  await expect(
+    page.locator("body > .fixed.inset-0[data-state=open]"),
+  ).toHaveCSS("animation-name", "none");
   await expect(dialog.getByRole("checkbox", { name: /Apple/ })).toBeChecked();
   await dialog.getByRole("checkbox", { name: "Google Translate" }).check();
   await dialog.getByRole("checkbox", { name: /3425/ }).check();

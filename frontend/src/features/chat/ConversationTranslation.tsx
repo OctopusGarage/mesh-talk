@@ -154,6 +154,9 @@ function Options({
   }, [state.provider]);
   const busy = state.saving || !!prepare;
   useLayoutEffect(() => {
+    // A retry renders the error button again before the host starts loading.
+    // Keep the focus request until the service selector is mounted.
+    if (state.retryLoad) return;
     if (!busy && !reloading && returnToLanguage.current) {
       if (
         document.activeElement === document.body ||
