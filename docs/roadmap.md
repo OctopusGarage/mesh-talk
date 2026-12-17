@@ -95,23 +95,15 @@ with peers that lack a plugin. Coordinate the App SDK with the
 
 ## Replaceable clients and community marketplace
 
-**Status:** Future product design. The official app and independently built
-apps should use a common Mesh Talk backend service. Developers should be able
-to build a complete Mesh Talk app with their own interface and workflows using
-a public Mesh Talk App SDK. The SDK should expose Mesh Talk operations while
-the backend owns their shared behavior. The underlying Mesh Foundation SDK
-supplies [protocol and storage primitives](sdk-business-boundary.md).
+**Status:** Future product design. See the
+[independent background service and multi-client requirements](background-service-requirements.md)
+for priorities and acceptance scenarios. Let users quit the desktop client
+while communication and approved tasks continue, or run a headless service
+for terminal clients and AI agents. Developers should be able to connect a
+custom client to that service or embed the engine in a standalone app.
 
-- **Client and integration boundaries:** Define how custom frontends, CLI and
-  TUI clients, skills and MCP integrations access the common backend. Specify
-  the supported operations, permissions and version compatibility. The backend
-  deployment model and SDK language bindings remain open.
-- **Acceptance:** Choose a concrete second client. From a fresh project, use
-  the documented App SDK to build a custom interface that exchanges messages
-  with the official app without importing its UI or reimplementing backend
-  behavior. Define the workflows needed to demonstrate coverage for a full app.
-- **Frontend marketplace:** Define how authors contribute custom clients and
-  how those clients are reviewed and distributed.
+For a future community marketplace, define how authors contribute custom
+clients and how those clients are reviewed and distributed.
 
 ## Forum post and comment forwarding
 

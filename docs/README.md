@@ -151,6 +151,10 @@ batch retry and merged chat-record behavior.
 
 ## Design boundaries
 
+[Independent background service and multiple clients](background-service-requirements.md)
+covers future requirements for headless operation, agent access, custom
+clients and embedding the communication engine in another application.
+
 [Personal messaging and synchronization](multi-device-sync-design.md) retains the
 product contract and distinguishes proposed private-state and authority extensions
 from current behavior. The architecture and feature guides own shipped behavior. Completed first-release
