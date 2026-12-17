@@ -1,48 +1,8 @@
 //! Opt-in, keyless Google Translate. Only text and language parameters leave the host.
-use super::{Direction, Policy, Provider};
+use super::online::{bounded, target};
 use std::{sync::OnceLock, time::Duration};
 
 const ENDPOINT: &str = "https://translate.google.com/translate_a/single";
-const LIMIT: usize = 256 * 1024;
-const TARGETS: &str = "af am ar az be bg bn bs ca ceb co cs cy da de el en eo es et eu fa fi fil fr fy ga gd gl gu ha haw he hi hmn hr ht hu hy id ig is it ja jv ka kk km kn ko ku ky la lb lo lt lv mg mi mk ml mn mr ms mt my ne nl no ny pa pl ps pt ro ru sd si sk sl sm sn so sq sr st su sv sw ta te tg th tk tr uk ur uz vi xh yi yo zh-CN zh-TW zu";
-
-pub(super) fn target(code: &str) -> Option<&str> {
-    let code = match code {
-        "zh" | "zh-Hans" => "zh-CN",
-        "zh-Hant" => "zh-TW",
-        "pt-BR" | "pt-PT" => "pt",
-        other => other,
-    };
-    TARGETS.split_ascii_whitespace().find(|&item| item == code)
-}
-
-pub(super) fn inventory() -> String {
-    let languages: std::collections::BTreeMap<_, _> = TARGETS
-        .split_ascii_whitespace()
-        .map(|code| (code, true))
-        .collect();
-    serde_json::to_string(&languages).unwrap_or_default()
-}
-
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum Purpose {
-    Manual,
-    Incoming,
-    Outgoing,
-    Draft,
-}
-
-pub(super) fn authorized(policy: &Policy, code: &str, purpose: Purpose) -> bool {
-    policy.provider == Provider::Google
-        && policy.target == code
-        && match purpose {
-            Purpose::Manual => true,
-            Purpose::Draft => policy.preview,
-            Purpose::Incoming => policy.enabled && !matches!(policy.direction, Direction::Outgoing),
-            Purpose::Outgoing => policy.enabled && !matches!(policy.direction, Direction::Incoming),
-        }
-}
 
 #[derive(serde::Deserialize)]
 struct Translation {
@@ -77,7 +37,7 @@ async fn request(text: &str, code: &str) -> Option<(i32, String)> {
             .ok()?;
         let _ = CLIENT.set(client);
     }
-    let mut response = CLIENT
+    let response = CLIENT
         .get()?
         .post(ENDPOINT)
         .form(&[
@@ -92,18 +52,7 @@ async fn request(text: &str, code: &str) -> Option<(i32, String)> {
         .send()
         .await
         .ok()?;
-    if !response.status().is_success()
-        || response.content_length().is_some_and(|n| n > LIMIT as u64)
-    {
-        return None;
-    }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.ok()? {
-        if chunk.len() > LIMIT - bytes.len() {
-            return None;
-        }
-        bytes.extend_from_slice(&chunk);
-    }
+    let bytes = bounded(response).await?;
     parse(&bytes, text)
 }
 

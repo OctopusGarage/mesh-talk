@@ -844,6 +844,7 @@ it("reuses only exact unlocked session results across full page unmounts, includ
   });
   let requests = 0;
   let provider = "google";
+  let revision = "first";
   let target = "en";
   let generation = 1;
   let text = "明天见";
@@ -857,6 +858,14 @@ it("reuses only exact unlocked session results across full page unmounts, includ
           target,
           direction: "both",
           provider,
+          relay:
+            provider === "relay"
+              ? {
+                  revision,
+                  model: "demo",
+                  endpoint: "https://relay.example/v1",
+                }
+              : null,
           preview: false,
         };
       requests++;
@@ -952,6 +961,24 @@ it("reuses only exact unlocked session results across full page unmounts, includ
     await render("bob", false);
     await render("bob");
     expect(host.textContent).toBe("result-9");
+    expiring = false;
+    provider = "relay";
+    await render("other-page");
+    await render("bob");
+    expect(host.textContent).toBe("result-10");
+    await render("other-page");
+    await render("bob");
+    expect(requests).toBe(10);
+    revision = "second";
+    await render("other-page");
+    await render("bob");
+    expect(host.textContent).toBe("result-11");
+    expect(invoke).toHaveBeenLastCalledWith(
+      "translate_message",
+      expect.objectContaining({
+        online: { peer: "bob", purpose: "incoming", relay_revision: "second" },
+      }),
+    );
   } finally {
     lock.locked = false;
     act(() => root.unmount());
@@ -1013,6 +1040,71 @@ it("retires the cache even if an old account's translation completes on another 
   } finally {
     finish([0, "late"]);
     act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("retries the exact paused relay draft explicitly without applying it", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.useFakeTimers();
+  const ipc = vi
+    .mocked(invoke)
+    .mockReset()
+    .mockResolvedValueOnce({
+      provider: "relay",
+      relay: {
+        endpoint: "https://relay.example/v1",
+        model: "demo",
+        revision: "one",
+      },
+      native_available: false,
+      enabled: false,
+      preview: true,
+      target: "en",
+      direction: "both",
+      inherited: false,
+    })
+    .mockResolvedValueOnce([3, ""])
+    .mockResolvedValueOnce([0, "Good morning"]);
+  const { DraftTranslation } = await import("./ConversationTranslation");
+  const apply = vi.fn();
+  function Editor() {
+    const value = useConversationTranslation({
+      owner: "u",
+      account: "a",
+      peer: "bob",
+      generation: 1,
+    });
+    return createElement(
+      TranslationContext.Provider,
+      { value },
+      createElement(DraftTranslation, { text: "早上好", apply }),
+    );
+  }
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(createElement(Editor)));
+    await act(async () => vi.advanceTimersByTimeAsync(450));
+    const check = (purpose: string) =>
+      expect(ipc).toHaveBeenLastCalledWith(
+        "translate_message",
+        expect.objectContaining({
+          text: "早上好",
+          online: { peer: "bob", purpose, relay_revision: "one" },
+        }),
+      );
+    check("draft");
+    const retry = host.querySelector("button")!;
+    expect(retry.textContent).toBe("translation.retry");
+    await act(async () => retry.click());
+    await act(async () => vi.advanceTimersByTimeAsync(450));
+    check("draft_retry");
+    expect(host.textContent).toContain("Good morning");
+    expect(apply).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+    vi.useRealTimers();
     vi.unstubAllGlobals();
   }
 });

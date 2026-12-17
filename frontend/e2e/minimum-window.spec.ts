@@ -1,3 +1,4 @@
+import { selectSettingsCategory } from "./helpers/settings";
 import { expect, test } from "./tauri-mock";
 import { BOB, CAROL, CHANNEL, enterChat, openBobDm } from "./helpers/session";
 import {
@@ -405,9 +406,16 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
               ...policy,
               native_available: native,
               inherited: false,
+              relay: native
+                ? {
+                    endpoint: "https://translator.example/v1",
+                    model: "demo",
+                    revision: "one",
+                  }
+                : null,
               device_defaults: {
                 ...policy,
-                provider: "google",
+                provider: native ? "relay" : "google",
                 enabled: false,
                 preview: true,
               },
@@ -442,9 +450,17 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
       await expect(panel.getByRole("switch")).toHaveCount(
         platform === "Macintosh" ? 2 : 0,
       );
-      await expect(panel.getByRole("button", { name: /Google/ })).toContainText(
-        /Preview draft translation On/,
-      );
+      const reset = panel.getByRole("button", {
+        name: platform === "Macintosh" ? /translator\.example/ : /Google/,
+      });
+      await expect(reset).toContainText(/Preview draft translation On/);
+      if (platform === "Macintosh") {
+        await expect(reset).toContainText("including drafts");
+        await expect(reset).toContainText("Auto-translate messages Off");
+        expect(
+          await reset.evaluate((el) => el.scrollWidth - el.clientWidth),
+        ).toBeLessThanOrEqual(1);
+      }
       if (platform === "Macintosh") {
         const language = panel.getByRole("combobox").nth(1);
         await language.selectOption("ja");
@@ -537,3 +553,79 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
     });
   });
 }
+
+test("Custom Relay tests a fresh key before saving and fits General settings", async ({
+  page,
+}) => {
+  await enterChat(page);
+  await page.evaluate(() => {
+    const api = (
+      window as unknown as {
+        __TAURI_INTERNALS__: {
+          invoke: (cmd: string, args: unknown) => Promise<unknown>;
+        };
+      }
+    ).__TAURI_INTERNALS__;
+    const invoke = api.invoke.bind(api);
+    let policy = {
+      provider: "system",
+      enabled: false,
+      preview: false,
+      direction: "both",
+      target: "en",
+    };
+    let relay: unknown = null;
+    api.invoke = async (cmd, args) => {
+      const input = args as {
+        policy?: typeof policy;
+        change: {
+          key: string;
+          model: string;
+          endpoint: string;
+          action: string;
+        };
+      };
+      if (cmd === "configure_translation_relay") {
+        const { key, model, endpoint, action } = input.change;
+        if (action === "save" && key !== "test-key") throw "denied";
+        relay = action === "save" ? { endpoint, model, revision: "r1" } : null;
+      } else if (cmd !== "conversation_translation") {
+        if (cmd === "translate_message") return [0, '{"en":true}'];
+        return invoke(cmd, args);
+      }
+      if (input.policy) policy = input.policy;
+      return {
+        ...policy,
+        relay,
+        native_available: false,
+        inherited: true,
+        device_defaults: policy,
+      };
+    };
+  });
+  await openSidebarMenuAction(page, "sidebar-nav-settings");
+  await selectSettingsCategory(page, "general");
+  const panel = page.getByTestId("settings-page-general");
+  await panel.getByTestId("translation-provider").selectOption("relay");
+  const url = panel.getByLabel("API URL");
+  const secret = panel.getByLabel("API Key", { exact: true });
+  await url.fill("https://relay.example/v1");
+  await panel.getByPlaceholder("gpt-4o-mini").fill("test-model");
+  await secret.fill("old");
+  await url.fill("https://second.example/v1");
+  await expect(secret).toHaveValue("");
+  await secret.fill("bad");
+  const submit = panel.getByRole("button", { name: "Test & save" });
+  await submit.click();
+  await expect(panel.getByRole("alert")).toContainText("API key rejected");
+  await expect(secret).toHaveValue("");
+  await secret.fill("test-key");
+  await submit.click();
+  await expect(panel.getByText(/second\.example receives/)).toBeVisible();
+  await expect(secret).toHaveCount(0);
+  await panel.getByRole("button", { name: /Custom Relay.*test-model/ }).click();
+  await expect(secret).toHaveValue("");
+  expect(
+    await panel.evaluate((el) => el.scrollWidth - el.clientWidth),
+  ).toBeLessThanOrEqual(1);
+});

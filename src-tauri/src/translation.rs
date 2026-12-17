@@ -1,5 +1,7 @@
 //! Per-device translation preferences. Neither source text nor translations go to disk.
 mod google;
+mod online;
+pub(crate) mod relay;
 static WRITER: Mutex<()> = Mutex::new(());
 use crate::{
     chat_commands::NodeState, commands::CommandError, config_store, contact_policy::valid_account,
@@ -25,6 +27,7 @@ enum Provider {
     #[default]
     System,
     Google,
+    Relay,
 }
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -51,6 +54,8 @@ impl Default for Policy {
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct Preferences {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    relay: Option<relay::Config>,
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     peers: BTreeSet<String>,
     defaults: Policy,
@@ -58,6 +63,7 @@ struct Preferences {
 }
 #[derive(serde::Serialize)]
 pub(crate) struct Effective {
+    relay: Option<relay::Config>,
     #[serde(flatten)]
     policy: Policy,
     inherited: bool,
@@ -93,6 +99,7 @@ fn update(
             .iter()
             .all(|(id, p)| valid_peer(id) && valid_target(&p.target))
         || !valid_target(&settings.defaults.target)
+        || settings.relay.as_ref().is_some_and(|c| !c.valid())
         || policy.as_ref().is_some_and(|p| !valid_target(&p.target))
         || (reset && policy.is_some())
     {
@@ -105,8 +112,14 @@ fn update(
             next.enabled = false;
             next.preview = false;
         }
-        if next.provider == Provider::Google {
-            next.target = match google::target(&next.target) {
+        if next.provider == Provider::Relay
+            && settings.relay.is_none()
+            && (next.enabled || next.preview)
+        {
+            return Err(invalid());
+        }
+        if next.provider != Provider::System {
+            next.target = match online::target(&next.target) {
                 Some(code) => code.into(),
                 None if previous.provider != next.provider => "en".into(),
                 None => return Err(invalid()),
@@ -138,6 +151,7 @@ fn update(
     }
     let local = settings.overrides.get(&peer);
     Ok(Effective {
+        relay: settings.relay.clone(),
         policy: local.unwrap_or(&settings.defaults).clone(),
         native_available: native::available(),
         device_defaults: settings.defaults.clone(),
@@ -146,6 +160,7 @@ fn update(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn conversation_translation(
     auth: tauri::State<'_, AppState>,
     node: tauri::State<'_, NodeState>,
@@ -154,6 +169,7 @@ pub(crate) async fn conversation_translation(
     peer: String,
     policy: Option<Policy>,
     reset: Option<bool>,
+    relay_revision: Option<String>,
 ) -> Result<Option<Effective>, CommandError> {
     let profile = DeviceProfile::capture(&auth, &node, &owner, account)?;
     tokio::task::spawn_blocking(move || {
@@ -161,7 +177,15 @@ pub(crate) async fn conversation_translation(
         let _writer = WRITER
             .lock()
             .map_err(|_| CommandError::Internal("Translation settings unavailable".into()))?;
-        let mut peers = config_store::read_account_bounded(&path, 512 * 1024)?;
+        let mut peers: Preferences = config_store::read_account_bounded(&path, 512 * 1024)?;
+        if (policy
+            .as_ref()
+            .is_some_and(|p| p.provider == Provider::Relay)
+            || reset == Some(true) && peers.defaults.provider == Provider::Relay)
+            && peers.relay.as_ref().map(|r| &r.revision) != relay_revision.as_ref()
+        {
+            return Err(CommandError::Authorization("Relay changed".into()));
+        }
         let write = policy.is_some() || reset == Some(true);
         let value = update(&mut peers, peer, policy, reset.unwrap_or(false))?;
         let prepared = write
@@ -182,7 +206,8 @@ pub(crate) async fn conversation_translation(
 #[derive(serde::Deserialize)]
 pub(crate) struct OnlineRequest {
     peer: String,
-    purpose: google::Purpose,
+    purpose: online::Purpose,
+    relay_revision: Option<String>,
 }
 
 #[tauri::command]
@@ -210,7 +235,7 @@ pub(crate) async fn translate_message(
     }
     if let Some(request) = online {
         if mode == 1 {
-            return profile.with_current(|| Ok((0, google::inventory())));
+            return profile.with_current(|| Ok((0, online::inventory())));
         }
         if mode != 0 || !valid_peer(&request.peer) {
             return Err(CommandError::Validation(
@@ -222,24 +247,57 @@ pub(crate) async fn translate_message(
             return Ok((3, String::new()));
         };
         // Re-read the effective permission at dispatch, including after queue waits.
-        let (profile, target) = tokio::task::spawn_blocking(move || {
-            let _writer = WRITER
-                .lock()
-                .map_err(|_| CommandError::Internal("Translation settings unavailable".into()))?;
-            let path = profile.directory.join("english-translation.json");
-            let mut settings = config_store::read_account_bounded(&path, 512 * 1024)?;
-            let effective = update(&mut settings, request.peer, None, false)?;
-            if !google::authorized(&effective.policy, &target, request.purpose) {
-                return Err(CommandError::Authorization(
-                    "Online translation disabled".into(),
-                ));
-            }
-            Ok((profile, target))
+        let (profile, target, credentials) = tokio::task::spawn_blocking(move || {
+            let check = || {
+                let _writer = WRITER.lock().map_err(|_| {
+                    CommandError::Internal("Translation settings unavailable".into())
+                })?;
+                let mut settings = config_store::read_account_bounded(
+                    &profile.directory.join("english-translation.json"),
+                    512 * 1024,
+                )?;
+                let effective = update(&mut settings, request.peer.clone(), None, false)?;
+                let provider = if request.relay_revision.is_some() {
+                    Provider::Relay
+                } else {
+                    Provider::Google
+                };
+                if !online::authorized(&effective.policy, provider, &target, request.purpose) {
+                    return Err(CommandError::Authorization(
+                        "Online translation disabled".into(),
+                    ));
+                }
+                match &request.relay_revision {
+                    None => Ok(None),
+                    Some(rev) => effective
+                        .relay
+                        .filter(|r| &r.revision == rev)
+                        .map(Some)
+                        .ok_or_else(|| CommandError::Authorization("Relay changed".into())),
+                }
+            };
+            let credentials = if let Some(config) = check()? {
+                profile.with_current(|| Ok(()))?;
+                if config.paused(request.purpose) {
+                    return Err(CommandError::Authorization("Retry relay manually".into()));
+                }
+                let key = config.read_key(&profile)?;
+                if check()?.as_ref() != Some(&config) {
+                    return Err(CommandError::Authorization("Relay changed".into()));
+                }
+                Some((config, key))
+            } else {
+                None
+            };
+            Ok((profile, target, credentials))
         })
         .await
         .map_err(|_| CommandError::Internal("Translation worker stopped".into()))??;
         profile.with_current(|| Ok(()))?;
-        let result = google::translate(&text, &target).await;
+        let result = match credentials {
+            Some((config, key)) => config.message(&key, &text, &target).await,
+            None => google::translate(&text, &target).await,
+        };
         return profile.with_current(|| Ok(result));
     }
     let result = native::translate(text, target, mode).await;
@@ -340,29 +398,30 @@ mod tests {
     }
     #[test]
     fn online_requires_explicit_conversation_policy_and_matching_purpose() {
-        use google::Purpose::*;
+        use online::Purpose::*;
         let mut prefs = Preferences::default();
         let id = "b".repeat(32);
         let mut policy: Policy = serde_json::from_str(
             r#"{"enabled":true,"preview":true,"target":"en","direction":"incoming"}"#,
         )
         .unwrap();
-        assert!(!google::authorized(&policy, "en", Manual));
+        assert!(!online::authorized(&policy, Provider::Google, "en", Manual));
         policy.provider = Provider::Google;
         let mut enabled = update(&mut prefs, id.clone(), Some(policy), false)
             .unwrap()
             .policy;
         assert!(!enabled.enabled && !enabled.preview);
-        assert!(google::authorized(&enabled, "en", Manual));
+        assert!(online::authorized(&enabled, Provider::Google, "en", Manual));
         enabled.enabled = true;
         update(&mut prefs, id.clone(), Some(enabled), false).unwrap();
         let p = update(&mut prefs, id.clone(), None, false).unwrap().policy;
-        assert!(google::authorized(&p, "en", Incoming));
-        assert!(!google::authorized(&p, "en", Outgoing));
-        assert!(!google::authorized(&p, "en", Draft));
-        assert!(!google::authorized(&p, "ja", Manual));
-        assert!(!google::authorized(
+        assert!(online::authorized(&p, Provider::Google, "en", Incoming));
+        assert!(!online::authorized(&p, Provider::Google, "en", Outgoing));
+        assert!(!online::authorized(&p, Provider::Google, "en", Draft));
+        assert!(!online::authorized(&p, Provider::Google, "ja", Manual));
+        assert!(!online::authorized(
             &update(&mut prefs, id, None, true).unwrap().policy,
+            Provider::Google,
             "en",
             Manual
         ));

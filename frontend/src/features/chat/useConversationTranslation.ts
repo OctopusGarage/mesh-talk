@@ -14,6 +14,8 @@ import {
   refreshDefaults,
   useTranslationSession,
   type Display,
+  type RelayInfo,
+  type RelayChange,
   type Policy,
   type TranslationCache,
 } from "./translationSession";
@@ -28,6 +30,7 @@ type Effective = Policy & {
   inherited: boolean;
   native_available?: boolean;
   device_defaults?: Policy;
+  relay?: RelayInfo | null;
 };
 const queue = new TranslationQueue();
 export const TranslationRestoreContext = createContext<{
@@ -48,12 +51,14 @@ export function useConversationTranslation(scope: Scope | null) {
       displays.delete(key);
       if (
         !value.enabled ||
-        (value.provider !== "google" && value.native_available === false)
+        (value.provider === "relay"
+          ? !value.relay
+          : value.provider !== "google" && value.native_available === false)
       )
         return;
       if (displays.size >= 512) displays.delete(displays.keys().next().value!);
       const { provider, target, direction } = value;
-      displays.set(key, { provider, target, direction });
+      displays.set(key, { provider, target, direction, relay: value.relay });
     },
     [displays, key],
   );
@@ -134,6 +139,7 @@ export function useConversationTranslation(scope: Scope | null) {
     try {
       const value = await invoke<Effective | null>("conversation_translation", {
         ...args,
+        relayRevision: setting.relay?.revision,
         ...(patch
           ? {
               policy: {
@@ -173,6 +179,25 @@ export function useConversationTranslation(scope: Scope | null) {
       if (current === lifetime.current) save(false);
     }
   };
+  const configureRelay = async (change: RelayChange) => {
+    if (!key || saving || setting?.scope !== key || scope?.peer !== "defaults")
+      throw new Error();
+    const current = ++lifetime.current;
+    save(true);
+    setFailedSave(undefined);
+    try {
+      const value = await invoke<Effective>("configure_translation_relay", {
+        owner: scope.owner,
+        account: scope.account,
+        revision: setting.relay?.revision,
+        change,
+      });
+      refreshDefaults.forEach((load) => load());
+      if (current === lifetime.current) set({ ...value, scope: key });
+    } finally {
+      if (current === lifetime.current) save(false);
+    }
+  };
   const active = setting?.scope === key ? setting : null;
   const fallback: Effective = {
     enabled: false,
@@ -201,9 +226,13 @@ export function useConversationTranslation(scope: Scope | null) {
         failed: !!failedSave,
         attempted: failedSave?.patch,
         update,
+        ...(scope?.peer === "defaults" && { configureRelay }),
         visible,
         recent,
-        missing: active?.provider !== "google" && missing.size > 0,
+        missing:
+          active?.provider !== "google" &&
+          active?.provider !== "relay" &&
+          missing.size > 0,
         markMissing,
       }
     : null;
@@ -223,8 +252,9 @@ export function nativeRequest(
   mode: number,
   done: (status: number, value: string) => void,
   priority = true,
-  purpose?: "draft" | "manual" | "incoming" | "outgoing",
+  purpose?: "draft" | "draft_retry" | "manual" | "incoming" | "outgoing",
   reuse?: { cache: TranslationCache; key: string },
+  relayRevision?: string,
 ) {
   let live = true;
   const epoch = reuse?.cache.epoch;
@@ -242,7 +272,15 @@ export function nativeRequest(
       const args = JSON.parse(scope);
       result = await invoke<[number, string]>("translate_message", {
         ...args,
-        ...(purpose ? { online: { peer: args.peer, purpose } } : {}),
+        ...(purpose
+          ? {
+              online: {
+                peer: args.peer,
+                purpose,
+                ...(relayRevision && { relay_revision: relayRevision }),
+              },
+            }
+          : {}),
         target,
         text,
         mode,
@@ -293,13 +331,18 @@ export function useMessageTranslation(
       (context?.enabled ?? true) &&
       (source.direction === "both" ||
         source.direction === (mine ? "outgoing" : "incoming"));
-  const online = source?.provider === "google";
+  const relay = source?.provider === "relay";
+  const relayRevision = relay ? source.relay?.revision : undefined;
+  const service = relay
+    ? "relay:" + relayRevision
+    : (source?.provider ?? "system");
+  const online = relay || service === "google";
   const lookup =
     source &&
-    (online || context?.native_available !== false) &&
+    (relay ? !!relayRevision : online || context?.native_available !== false) &&
     !context?.retryLoad &&
     eligibleText(text)
-      ? JSON.stringify([scope, online, target, enabled, mine, kind, id, text])
+      ? JSON.stringify([scope, service, target, enabled, mine, kind, id, text])
       : "";
   const hidden =
     !draft &&
@@ -320,7 +363,7 @@ export function useMessageTranslation(
   // message. A new service, edit, dismissal or chat change retires the intent.
   const correcting = useRef<{
     scope: string;
-    online: boolean;
+    service: string;
     id: string;
     text: string;
     target: string;
@@ -332,7 +375,7 @@ export function useMessageTranslation(
       !context?.picking ||
       !key ||
       scope !== prior.scope ||
-      online !== prior.online ||
+      service !== prior.service ||
       id !== prior.id ||
       text !== prior.text
     ) {
@@ -341,7 +384,7 @@ export function useMessageTranslation(
       correcting.current = null;
       choose({ key, show: true });
     }
-  }, [context?.picking, key, scope, online, id, text, target]);
+  }, [context?.picking, key, scope, service, id, text, target]);
   const manual = choice?.key === key && choice.show;
   const download = manual && !online ? choice.download : undefined;
   const consumed = useRef<symbol | undefined>(undefined);
@@ -413,7 +456,9 @@ export function useMessageTranslation(
         manual || draft,
         online
           ? draft
-            ? "draft"
+            ? manual && relayRevision
+              ? "draft_retry"
+              : "draft"
             : manual
               ? "manual"
               : mine
@@ -421,6 +466,7 @@ export function useMessageTranslation(
                 : "incoming"
           : undefined,
         cache ? { cache, key } : undefined,
+        relayRevision,
       );
     };
     if (!draft) return run();
@@ -447,6 +493,7 @@ export function useMessageTranslation(
     mine,
     download,
     online,
+    relayRevision,
     installation,
     prepared,
     draft,
@@ -463,7 +510,7 @@ export function useMessageTranslation(
     available: !!key,
     changeTarget: () => {
       if (manual && !draft && scope && target)
-        correcting.current = { scope, online, id, text, target };
+        correcting.current = { scope, service, id, text, target };
       context?.pickTarget(true);
     },
     autoPending:
@@ -475,6 +522,7 @@ export function useMessageTranslation(
       context?.visible &&
       !current,
     online,
+    relay,
     downloading: !!download && !current,
     target,
     manual,

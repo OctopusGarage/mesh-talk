@@ -1,3 +1,4 @@
+import { RelaySettings } from "./RelaySettings";
 import { useTranslationSession, type Policy } from "./translationSession";
 import { languageName } from "./translationQueue";
 import {
@@ -113,15 +114,16 @@ function Options({
       targetControl.current?.focus();
   }, [languages]);
   const { scope, target, update } = state;
-  const online = state.provider === "google";
+  const relay = state.provider === "relay";
+  const online = relay || state.provider === "google";
   const native = state.native_available !== false;
-  const available = online || native;
+  const available = relay ? !!state.relay : online || native;
   useEffect(() => {
     set({});
     setReloading(false);
     fail(null);
     select("");
-  }, [online]);
+  }, [state.provider]);
   const busy = state.saving || !!prepare;
   useLayoutEffect(() => {
     if (!busy && !reloading && returnToLanguage.current) {
@@ -182,7 +184,16 @@ function Options({
       true,
       online ? "manual" : undefined,
     );
-  }, [scope, prepare, target, reload, state.retryLoad, online, available]);
+  }, [
+    scope,
+    prepare,
+    target,
+    reload,
+    state.retryLoad,
+    online,
+    available,
+    state.provider,
+  ]);
   if (state.retryLoad)
     return (
       <div
@@ -225,11 +236,13 @@ function Options({
     if (!attempted) return t("translation.reset");
     if (attempted.provider)
       return t(
-        attempted.provider === "google"
-          ? "translation.google"
-          : native
-            ? "translation.apple"
-            : "translation.off",
+        attempted.provider === "relay"
+          ? "translation.relay"
+          : attempted.provider === "google"
+            ? "translation.google"
+            : native
+              ? "translation.apple"
+              : "translation.off",
       );
     if (attempted.target)
       return t("translation.translate", {
@@ -271,16 +284,18 @@ function Options({
         {t("translation.provider")}
         <Choice
           display={t(
-            online
-              ? "translation.google"
-              : native
-                ? "translation.apple"
-                : "translation.off",
+            relay
+              ? "translation.relay"
+              : online
+                ? "translation.google"
+                : native
+                  ? "translation.apple"
+                  : "translation.off",
           )}
           ref={provider}
           aria-describedby={visibilityId}
           data-testid="translation-provider"
-          value={online ? "google" : "system"}
+          value={state.provider ?? "system"}
           onChange={(e) => {
             restoreProviderFocus.current = true;
             void update({
@@ -294,12 +309,34 @@ function Options({
             {t(native ? "translation.apple" : "translation.off")}
           </option>
           <option value="google">{t("translation.google")}</option>
+          <option value="relay">{t("translation.relay")}</option>
         </Choice>
       </label>
-      <p id={visibilityId} className="mb-2 text-xs text-muted-foreground">
+      <p
+        id={visibilityId}
+        className="[overflow-wrap:anywhere] mb-2 text-xs text-muted-foreground"
+      >
         {available && t("translation.local") + " "}
-        {t("translation.onlineNotice")}
+        {relay
+          ? state.relay
+            ? t("translation.relayNotice", {
+                host: new URL(state.relay.endpoint).host,
+              })
+            : !defaults &&
+              t("translation.relaySetup", {
+                category: t("settings.categories.general"),
+                section: t("translation.title"),
+              })
+          : t("translation.onlineNotice")}
       </p>
+      {defaults && state.configureRelay && (
+        <RelaySettings
+          key={(state.relay?.revision ?? "new") + state.provider}
+          config={state.relay}
+          selected={relay}
+          configure={state.configureRelay}
+        />
+      )}
       {available && (
         <>
           <label className={row}>
@@ -414,9 +451,20 @@ function Options({
           }}
         >
           {t("translation.reset")}
-          {state.device_defaults?.provider === "google" && (
+          {(state.device_defaults?.provider === "google" ||
+            state.device_defaults?.provider === "relay") && (
             <span className="block">
-              Google · {t("translation.auto")}{" "}
+              {state.device_defaults.provider === "relay" && state.relay && (
+                <span className="block [overflow-wrap:anywhere]">
+                  {t("translation.relayNotice", {
+                    host: new URL(state.relay.endpoint).host,
+                  })}
+                </span>
+              )}
+              {state.device_defaults.provider === "relay"
+                ? t("translation.relay")
+                : "Google"}{" "}
+              · {t("translation.auto")}{" "}
               {t(
                 state.device_defaults.enabled
                   ? "translation.on"
@@ -442,11 +490,13 @@ function Options({
               })}{" "}
               · {t("translation." + state.direction)} ·{" "}
               {t(
-                online
-                  ? "translation.google"
-                  : native
-                    ? "translation.apple"
-                    : "translation.off",
+                relay
+                  ? "translation.relay"
+                  : online
+                    ? "translation.google"
+                    : native
+                      ? "translation.apple"
+                      : "translation.off",
               )}{" "}
               · {t("translation.auto")}{" "}
               {t(state.enabled ? "translation.on" : "translation.off")} ·{" "}

@@ -1943,10 +1943,14 @@ at the end, outside the roster. See [channels](help/topics/channels.md).
 ## Require explicit selection for online chat translation
 
 Use Apple on supported Macs and leave translation off elsewhere by default.
-Never silently fall back to Google. Switching services clears automatic
+Never silently fall back to another service. Switching services clears automatic
 translation and draft previews. Check the effective device policy before
-dispatching online text, including the peer, target and purpose. Keep Google
+dispatching online text, including the peer, target and purpose. Keep online
 requests in the desktop host and exclude them from messaging and sync.
+Support one Custom Relay per device profile using Chat Completions and a
+Bearer key. Keep the key in the OS credential store. Bind credentials, queued
+requests and cache eligibility to the configuration revision. Replacing the
+relay revokes automatic and draft permissions across affected chats.
 
 Link the Swift bridge into the desktop executable. Hardened ad-hoc builds lack
 a signing team and cannot load a separately signed custom translation library.

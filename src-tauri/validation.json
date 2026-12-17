@@ -5,6 +5,8 @@
       "id": "desktop-chat-translation",
       "paths": [
         "src-tauri/src/translation.rs",
+        "src-tauri/src/translation/online.rs",
+        "src-tauri/src/translation/relay.rs",
         "src-tauri/src/translation/google.rs",
         "src-tauri/macos/TranslationBridge.swift",
         "src-tauri/macos/build_translation.rs",
@@ -17,7 +19,8 @@
           "package": "mesh-talk",
           "filters": [
             "translation::tests::",
-            "translation::google::tests::"
+            "translation::google::tests::",
+            "translation::relay::tests::"
           ]
         }
       ],
@@ -25,11 +28,11 @@
         "frontend-chat-translation"
       ],
       "capability": {
-        "summary": "Offer on-device Apple translation and opt-in Google Translate on desktop.",
+        "summary": "Offer on-device Apple translation and opt-in Google Translate or one OpenAI-compatible relay on desktop.",
         "guide": "docs/settings.md#desktop-chat-translation",
         "invariants": [
           {
-            "name": "Google requires an explicit choice. Switching providers turns off automatic translation and draft previews. Only device preferences persist. Visible ordinary text and draft previews share one native slot. Applying a preview requires an explicit action and never sends it.",
+            "name": "Online services require explicit selection. Replacing the relay resets relay automation and separates cached results. Store credentials only in the OS credential store. Switching providers turns off automatic translation and draft previews. Only device preferences persist. Visible ordinary text and draft previews share one native slot. Applying a preview requires an explicit action and never sends it.",
             "reference": "docs/settings.md#desktop-chat-translation"
           }
         ]

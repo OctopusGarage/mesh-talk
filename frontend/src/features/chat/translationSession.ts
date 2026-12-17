@@ -1,14 +1,20 @@
 import { createContext, useContext } from "react";
 
 export type Policy = {
-  provider?: "system" | "google";
+  provider?: "system" | "google" | "relay";
   enabled: boolean;
   target: string;
   direction: "both" | "incoming" | "outgoing";
   preview: boolean;
 };
 
-export type Display = Pick<Policy, "provider" | "target" | "direction">;
+export type RelayInfo = { endpoint: string; model: string; revision: string };
+export type RelayChange =
+  | { action: "save"; endpoint: string; model: string; key: string }
+  | { action: "remove" };
+export type Display = Pick<Policy, "provider" | "target" | "direction"> & {
+  relay?: RelayInfo | null;
+};
 export const refreshDefaults = new Set<() => void>();
 
 export type Identity = { owner: string; account: string; generation: number };

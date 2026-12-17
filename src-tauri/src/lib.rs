@@ -460,6 +460,7 @@ pub fn run_tauri_configured(
                 owner_commands::owner_reveal_image,
                 image_text::owner_recognize_image_text,
                 translation::conversation_translation,
+                translation::relay::configure_translation_relay,
                 translation::translate_message,
                 #[cfg(target_os = "macos")]
                 sensitive_clipboard::copy_expiring_text,

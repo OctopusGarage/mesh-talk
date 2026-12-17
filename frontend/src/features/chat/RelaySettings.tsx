@@ -1,0 +1,173 @@
+import { useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import type { RelayInfo, RelayChange } from "./translationSession";
+
+export function RelaySettings({
+  config,
+  selected,
+  configure,
+}: {
+  config?: RelayInfo | null;
+  selected: boolean;
+  configure: (change: RelayChange) => Promise<void>;
+}) {
+  const { t } = useTranslation();
+  const url = useRef<HTMLInputElement>(null);
+  const model = useRef<HTMLInputElement>(null);
+  const secret = useRef<HTMLInputElement>(null);
+  const [open, expand] = useState(selected && !config);
+  const [error, fail] = useState("");
+  const [testing, test] = useState(false);
+  const [removing, remove] = useState(false);
+  async function submit(clear: boolean) {
+    if (testing || !secret.current) return;
+    const change: RelayChange = clear
+      ? { action: "remove" }
+      : {
+          action: "save",
+          endpoint: url.current!.value.trim(),
+          model: model.current!.value.trim(),
+          key: secret.current.value.trim(),
+        };
+    if (
+      change.action === "save" &&
+      (!change.key || !change.model || !change.endpoint)
+    ) {
+      fail("invalid");
+      return;
+    }
+    secret.current.value = "";
+    test(true);
+    fail("");
+    try {
+      await configure(change);
+    } catch (e) {
+      fail(
+        typeof e === "string" &&
+          ["invalid", "denied", "credential", "limited"].includes(e)
+          ? e
+          : "network",
+      );
+    } finally {
+      test(false);
+      remove(false);
+    }
+  }
+  return (
+    <div className="min-w-0 space-y-2 py-1">
+      <button
+        type="button"
+        className="flex w-full items-center gap-2 text-left text-sm"
+        aria-expanded={open}
+        onClick={() => {
+          expand(!open);
+          remove(false);
+          fail("");
+        }}
+      >
+        <span aria-hidden="true">{open ? "▾" : "▸"}</span>
+        <span>{t("translation.relay")}</span>
+        <span
+          className="ml-auto min-w-0 max-w-[50%] truncate text-xs text-muted-foreground"
+          title={config?.model}
+        >
+          {config?.model ?? "OpenAI"}
+        </span>
+      </button>
+      {open && (
+        <div className="min-w-0 space-y-2 text-xs">
+          <label className="block">
+            API URL
+            <Input
+              ref={url}
+              type="url"
+              autoComplete="off"
+              spellCheck={false}
+              maxLength={1024}
+              defaultValue={config?.endpoint}
+              placeholder="https://api.openai.com/v1"
+              onChange={() => {
+                if (secret.current) secret.current.value = "";
+              }}
+            />
+          </label>
+          <label className="block">
+            {t("translation.model")}
+            <Input
+              ref={model}
+              autoComplete="off"
+              spellCheck={false}
+              maxLength={200}
+              defaultValue={config?.model}
+              placeholder="gpt-4o-mini"
+            />
+          </label>
+          <label className="block">
+            API Key
+            <Input
+              ref={secret}
+              type="password"
+              autoComplete="new-password"
+              spellCheck={false}
+              maxLength={1024}
+              placeholder={config ? "••••••••" : "sk-…"}
+            />
+          </label>
+          <p className="text-muted-foreground">
+            {t("translation.relayTestInfo")}
+          </p>
+          {error && (
+            <p role="alert" className="text-destructive">
+              {t("translation.relayError_" + error)}
+            </p>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {removing ? (
+              <>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  size="sm"
+                  onClick={() => void submit(true)}
+                >
+                  {t("common.remove")}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => remove(false)}
+                >
+                  {t("common.cancel")}
+                </Button>
+              </>
+            ) : (
+              <>
+                <Button
+                  type="button"
+                  className="h-auto max-w-full whitespace-normal"
+                  size="sm"
+                  onClick={() => void submit(false)}
+                >
+                  {t(testing ? "common.loading" : "translation.relaySave")}
+                </Button>
+                {config && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    type="button"
+                    onClick={() => remove(true)}
+                  >
+                    {t("common.remove")}
+                  </Button>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
