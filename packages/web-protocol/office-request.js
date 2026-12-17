@@ -21,6 +21,9 @@ export function attachOfficeSession(office, proof, socket, signal, fail) {
       route.url !== office.url ||
       body.account !== proof.account ||
       body.device !== proof.device ||
+      (proof.inventoryDuplex === 2
+        ? action !== "presence-bridge" || body.packet !== '{"discover":true}'
+        : action !== "read" && action !== "deposit") ||
       !boxes.includes(body.mailbox)
     )
       return;
@@ -78,7 +81,7 @@ async function request(office, action, body) {
     throw Error("Enter an HTTPS origin for the post office");
   office.beforeRequest?.();
   const exchange =
-    action === "read" || action === "deposit"
+    action === "read" || action === "deposit" || action === "presence-bridge"
       ? sessions.get(office.key)?.(office, action, body)
       : undefined;
   const response = await (exchange ??
@@ -154,6 +157,7 @@ export async function mailProof(
     events,
     duplex,
     bridgeDuplex,
+    inventoryDuplex,
     multi,
     watch,
   } = await request(office, "challenge", context);
@@ -203,6 +207,12 @@ export async function mailProof(
   );
   return {
     ...context,
+    ...(action === "presence-bridge" &&
+    inventoryDuplex === 2 &&
+    mailbox === "4d544633" + "00".repeat(28) &&
+    value === '{"subscribe":true}'
+      ? { inventoryDuplex: 2 }
+      : {}),
     ...((action === "events" && duplex === 2) ||
     (action === "presence-bridge" &&
       bridgeDuplex === 2 &&

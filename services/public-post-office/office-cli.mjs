@@ -640,8 +640,11 @@ export async function listen(office, device, account, mailbox, changed, ready) {
   if (office.directional) proof.directional = true;
   const url = new URL("/v1/wake", office.url);
   url.protocol = "wss:";
-  // Inventory subscriptions span changing mailboxes. Keep them hint-only.
-  const duplex = !office.directional && proof.duplex === 2;
+  // An inventory session carries only signed discovery requests. Individual
+  // mailbox transfers keep their own scope and use HTTPS in account mode.
+  const duplex = office.directional
+    ? proof.inventoryDuplex === 2
+    : proof.duplex === 2;
   const socket = new WebSocket(url, [
     duplex ? "mt-mail-v2" : "mt-wake-v1",
     Buffer.from(JSON.stringify(proof)).toString("base64url"),

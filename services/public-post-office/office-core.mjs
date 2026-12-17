@@ -42,16 +42,18 @@ async function readBody(request) {
 const validId = (value) =>
   typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 const mailboxId = (value) => validId(value) && value.startsWith("4d544633");
-async function nodeSignature(env, message) {
+async function signingKey(env) {
   const secret = env.NODE_SIGNING_PKCS8;
   if (!secret) throw Error("Post-office identity unavailable");
-  const key = await crypto.subtle.importKey(
+  return crypto.subtle.importKey(
     "pkcs8",
     bytes(secret, secret.length / 2),
     "Ed25519",
     false,
     ["sign"],
   );
+}
+async function nodeSignature(key, message) {
   return hex(
     new Uint8Array(await crypto.subtle.sign("Ed25519", key, text(message))),
   );
@@ -145,7 +147,7 @@ export default {
     if (action === "identity") {
       if (!validId(body?.client)) return response({}, 400, cors);
       const signature = await nodeSignature(
-        env,
+        await signingKey(env),
         ["mesh-talk-public-office-identity-v1", body.client].join("\n"),
       );
       return Response.json(
@@ -161,19 +163,7 @@ export default {
       return response({}, 403, cors);
     const box = env.MAIL.getByName(body.account);
     const [status, value] = await box.handle(action, body);
-    if (action === "presence-bridge" && status === 200 && value.denied) {
-      value.denied = await Promise.all(
-        value.denied.map(async (device) => ({
-          account: body.account,
-          device,
-          signature: await nodeSignature(
-            env,
-            ["mesh-talk-office-deny-v1", body.account, device].join("\n"),
-          ),
-        })),
-      );
-    }
-    await signCustody(env, action, body, status, value);
+    await signReply(env, action, body, status, value);
     return Response.json(value, {
       status,
       headers: { ...cors, "Cache-Control": "no-store" },
@@ -181,10 +171,23 @@ export default {
   },
 };
 
-async function signCustody(env, action, body, status, value) {
+async function signReply(env, action, body, status, value) {
+  if (action === "presence-bridge" && status === 200 && value.denied?.length) {
+    const key = await signingKey(env);
+    value.denied = await Promise.all(
+      value.denied.map(async (device) => ({
+        account: body.account,
+        device,
+        signature: await nodeSignature(
+          key,
+          ["mesh-talk-office-deny-v1", body.account, device].join("\n"),
+        ),
+      })),
+    );
+  }
   if (action === "deposit" && (status === 200 || status === 201)) {
     value.signature = await nodeSignature(
-      env,
+      await signingKey(env),
       [
         "mesh-talk-public-office-custody-v1",
         body.account,
@@ -252,7 +255,6 @@ export function accountClass(
         ?.startsWith("mt-mail-v2,");
       if (
         !b ||
-        (!phone && duplex && b.mailbox === control) ||
         (await this.handle(phone ? "events" : "presence-bridge", b))[0] !==
           (phone ? 202 : 200)
       )
@@ -296,6 +298,8 @@ export function accountClass(
             .toArray().length
         )
           return response({}, 403);
+        if (duplex && b.mailbox === control && !this.bridge(b))
+          return response({}, 403);
         if (this.bridge(b) && b.mailbox === control) {
           tags.push("inventory");
           if (b.directional === true) tags.push("directional");
@@ -332,7 +336,11 @@ export function accountClass(
         if (
           !Number.isSafeInteger(id) ||
           id < 1 ||
-          !["read", "deposit"].includes(action) ||
+          (tags.includes("inventory")
+            ? action !== "presence-bridge" ||
+              body?.packet !== '{"discover":true}' ||
+              body?.mailbox !== control
+            : !["read", "deposit"].includes(action)) ||
           !validId(body?.account) ||
           !validId(body.device) ||
           !validId(body.mailbox) ||
@@ -344,7 +352,7 @@ export function accountClass(
         )
           return socket.close(1008, "Invalid scope");
         const [status, value] = await this.handle(action, body);
-        await signCustody(this.config, action, body, status, value);
+        await signReply(this.config, action, body, status, value);
         if (socket.readyState === 1)
           socket.send(JSON.stringify({ id, status, value }));
       } catch {
@@ -576,7 +584,11 @@ export function accountClass(
             readPage: 1,
             events: 1,
             duplex: 2,
-            ...(b.mailbox === control ? {} : { bridgeDuplex: 2 }),
+            ...(b.mailbox === control
+              ? this.bridge(b)
+                ? { inventoryDuplex: 2 }
+                : {}
+              : { bridgeDuplex: 2 }),
             multi: 1,
             accountAccess: !this.bridge(b) && accountAccess(),
           },

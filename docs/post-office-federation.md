@@ -771,11 +771,15 @@ challenge. A foreground phone can select `mt-mail-v2` on the same endpoint.
 Worker and Node separately advertise `bridgeDuplex: 2` for the single-mailbox
 watch CLI on `/v1/wake`. It signs a bridge subscription without a browser
 Origin. Reuse this connection only for its exact remote mailbox. Account
-inventory subscriptions, the desktop and older listeners keep receive-only
-`mt-wake-v1`. Inventory hints do not authorize mailbox operations. Local
-bridge watches and presence exchange continue to use HTTPS.
+bridges can separately negotiate `inventoryDuplex: 2` on the control mailbox.
+That socket accepts only `presence-bridge` with the exact signed
+`{"discover":true}` packet. Each lookup consumes a new nonce. HTTPS and
+WSS return the same signed revocation notices. Inventory hints never grant
+read or deposit access. Account-mode transfers, local watches and presence
+exchange continue over HTTPS. The desktop and older listeners retain
+receive-only `mt-wake-v1`.
 Allow both subprotocols at the reverse proxy. Identity checks and fresh nonces
-still use HTTPS. A socket can carry a JSON request with a positive integer
+still use HTTPS. A mailbox socket can carry a JSON request with a positive integer
 `id`, an `action` of `read` or `deposit` and the same signed `body` as HTTPS.
 Correlate the reply by ID and pass its status and value through the same page
 and signed custody checks. Hints and heartbeats can interleave with replies.

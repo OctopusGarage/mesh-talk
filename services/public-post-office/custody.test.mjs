@@ -355,7 +355,7 @@ test("custody survives process replacement, retries and account revocation", asy
       mailbox: undefined,
     };
     assert.equal((await call("grant", owner, policy, true)).status, 200);
-    const { mailRequest, mailProof } =
+    const { mailRequest, mailProof, attachOfficeSession } =
       await import("../../packages/web-protocol/office-request.js");
     const remote = { url: "https://office.test", key: owner },
       control = "4d544633" + "00".repeat(28);
@@ -390,7 +390,8 @@ test("custody survives process replacement, retries and account revocation", asy
         "presence-bridge",
         '{"subscribe":true}',
       );
-      assert.equal(proof.duplex, undefined, "Inventory is hint-only");
+      assert.equal(proof.duplex, undefined, "Inventory never authorizes mail");
+      assert.equal(proof.inventoryDuplex, 2);
       proof.directional = true;
       const subscription = await runtime.dispatchFetch(
         "https://office.test/v1/wake",
@@ -445,7 +446,93 @@ test("custody survives process replacement, retries and account revocation", asy
       );
       assert.equal((await revoked)[0].data, "changed");
       wake.close();
-      const notice = (await query()).denied.find((x) => x.device === victim);
+      // Reconnect using negotiated v2 after a v1 watcher. The same signed
+      // inventory must include verifiable denial notices on both transports.
+      const snapshot = await query();
+      const ticket = await mailProof(
+        remote,
+        { signing: transport },
+        owner,
+        control,
+        "presence-bridge",
+        '{"subscribe":true}',
+      );
+      ticket.directional = true;
+      const upgrade = await runtime.dispatchFetch(
+        "https://office.test/v1/wake",
+        {
+          headers: {
+            Upgrade: "websocket",
+            "Sec-WebSocket-Protocol":
+              "mt-mail-v2, " +
+              Buffer.from(JSON.stringify(ticket)).toString("base64url"),
+          },
+        },
+      );
+      assert.equal(upgrade.status, 101);
+      const inventory = upgrade.webSocket;
+      const controller = new AbortController();
+      const receive = attachOfficeSession(
+        remote,
+        ticket,
+        inventory,
+        controller.signal,
+        () => controller.abort(),
+      );
+      function receiveInventory(event) {
+        if (event.data.startsWith("{")) receive(event.data);
+      }
+      inventory.addEventListener("message", receiveInventory);
+      inventory.accept();
+      const before = calls.length;
+      let listing;
+      try {
+        listing = await query();
+        assert.deepEqual(listing, snapshot);
+        assert.ok(
+          !calls.slice(before).includes("office.test/v1/presence-bridge"),
+        );
+        inventory.removeEventListener("message", receiveInventory);
+        const discover = await mailProof(
+          remote,
+          { signing: transport },
+          owner,
+          control,
+          "presence-bridge",
+          '{"discover":true}',
+        );
+        for (const [id, status] of [
+          [2, 200],
+          [3, 403],
+        ]) {
+          const frame = once(inventory, "message", {
+            signal: AbortSignal.timeout(5000),
+          });
+          inventory.send(
+            JSON.stringify({ id, action: "presence-bridge", body: discover }),
+          );
+          const answer = JSON.parse((await frame)[0].data);
+          assert.equal(answer.id, id);
+          assert.equal(answer.status, status);
+        }
+        const closed = once(inventory, "close", {
+          signal: AbortSignal.timeout(5000),
+        });
+        const read = await mailProof(
+          remote,
+          { signing: transport },
+          owner,
+          control,
+          "read",
+          0,
+        );
+        inventory.send(JSON.stringify({ id: 4, action: "read", body: read }));
+        assert.equal((await closed)[0].code, 1008);
+      } finally {
+        controller.abort();
+        inventory.close();
+      }
+      const notice = listing.denied.find((x) => x.device === victim);
       assert.ok(
         await crypto.subtle.verify(
           "Ed25519",

@@ -31,7 +31,9 @@ and Node server share office-core.mjs. The two families overlap on signed
 mailbox custody. The JS service lacks native live call signaling and TURN
 issuance. The standalone watch CLI owns account bridging. A single-mailbox watch
 can reuse its public connection for signed reads and deposits. Dynamic
-inventory uses HTTPS for transfers and a hint-only subscription.
+inventory can query the control mailbox over WSS and reconcile signed
+revocations. Its per-mailbox transfers still use HTTPS. Older offices
+support hints and HTTPS reconciliation.
 The v1 public wake socket carries hints only. The
 [duplex browser path](post-office-federation.md#foreground-phone-notifications)
 covers signed mailbox reads and deposits on native offices, Worker and Node. Retain the LAN fallback,
