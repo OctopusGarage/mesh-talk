@@ -408,6 +408,7 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
               policy = {
                 ...policy,
                 provider: native ? "relay" : "google",
+                direction: "incoming",
                 enabled: false,
                 preview: true,
               };
@@ -426,6 +427,7 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
               device_defaults: {
                 ...policy,
                 provider: native ? "relay" : "google",
+                direction: "incoming",
                 enabled: false,
                 preview: true,
               },
@@ -618,6 +620,8 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
       await expect(editor).toHaveValue("keep this draft");
       await page.getByTestId("conversation-more").click();
       await translationEntry.click();
+      await panel.getByRole("combobox").nth(2).selectOption("outgoing");
+      await expect(reset).toHaveAccessibleDescription(/Received only/);
       await reset.focus();
       await reset.press("Enter");
       await expect(reset).toHaveCount(0);
@@ -625,6 +629,7 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
       await expect(provider).toHaveValue(
         platform === "Macintosh" ? "relay" : "google",
       );
+      await expect(panel.getByRole("combobox").nth(2)).toHaveValue("incoming");
       await expect(editor).toHaveValue("keep this draft");
     });
   });

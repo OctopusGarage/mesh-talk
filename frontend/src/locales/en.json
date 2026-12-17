@@ -30,6 +30,7 @@
     "model": "Model (optional)",
     "relayProbe": "Test destination · {{host}}",
     "relayError_storage": "Could not save on this device. Check disk space and permissions.",
+    "relayError_echo": "The relay repeated the test text. Check the model and try again.",
     "relayError_session": "The session or relay changed. Reopen settings and try again.",
     "relayError_endpoint": "Use HTTPS or a local HTTP address without credentials, query or fragment.",
     "relayDefault": "Relay default",

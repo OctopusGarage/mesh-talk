@@ -61,7 +61,12 @@ fn endpoint(raw: &str) -> Option<Url> {
 
 fn missing_model(error: &serde_json::Value) -> bool {
     let problem = &error["error"];
-    if problem["param"] == "model" || problem["code"] == "missing_model" {
+    if problem["param"] == "model"
+        || matches!(
+            problem["code"].as_str(),
+            Some("missing_model" | "model_not_found" | "invalid_model")
+        )
+    {
         return true;
     }
     if error["detail"].as_array().is_some_and(|issues| {
@@ -194,9 +199,9 @@ impl Config {
     // Discovery is confined to the synthetic save probe. Never retry a chat or pick
     // the first billable model in an arbitrary catalog.
     async fn test_and_resolve(&mut self, key: &str) -> Result<(), &'static str> {
-        match self.translate(key, "Hello", "zh-CN").await {
+        match self.probe(key).await {
             Err("model") if self.model.is_empty() => (),
-            result => return result.map(|_| ()),
+            result => return result,
         }
         let url = endpoint(&self.endpoint)
             .ok_or("invalid")?
@@ -216,7 +221,12 @@ impl Config {
             .find(|id| models.iter().any(|m| m["id"] == *id))
             .ok_or("model")?
             .to_owned();
-        self.translate(key, "Hello", "zh-CN").await.map(|_| ())
+        self.probe(key).await
+    }
+
+    async fn probe(&self, key: &str) -> Result<(), &'static str> {
+        let (status, _) = self.translate(key, "Hello", "zh-CN").await?;
+        if status == 0 { Ok(()) } else { Err("echo") }
     }
 
     pub(super) async fn translate(
@@ -245,7 +255,7 @@ impl Config {
             .await
             .map_err(|_| "network")?;
         match response.status().as_u16() {
-            400 | 422 if self.model.is_empty() => {
+            400 | 404 | 422 => {
                 let bytes = online::bounded_body(response).await.ok_or("network")?;
                 let error: serde_json::Value =
                     serde_json::from_slice(&bytes).map_err(|_| "network")?;
@@ -487,7 +497,7 @@ mod tests {
         };
         assert!(config.valid());
         let server = std::thread::spawn(move || {
-            for step in 0..5 {
+            for step in 0..7 {
                 let (mut stream, _) = listener.accept().unwrap();
                 stream
                     .set_read_timeout(Some(Duration::from_secs(3)))
@@ -517,7 +527,17 @@ mod tests {
                     } else {
                         assert_eq!(json["model"], "auto/auto");
                     }
-                    if step == 1 {
+                    if step == 5 {
+                        (
+                            422,
+                            r#"{"detail":[{"loc":["body","model"],"type":"missing"}]}"#,
+                        )
+                    } else if step == 6 {
+                        (
+                            200,
+                            r#"{"choices":[{"finish_reason":"stop","message":{"content":"Hello"}}]}"#,
+                        )
+                    } else if step == 1 {
                         (
                             400,
                             r#"{"error":{"message":"invalid request: model must be a nonempty string"}}"#,
@@ -540,6 +560,8 @@ mod tests {
             config.translate("demo", "hey", "zh").await.unwrap().1,
             "你好"
         );
+        assert_eq!(config.test_and_resolve("demo").await, Err("model"));
+        assert_eq!(config.test_and_resolve("demo").await, Err("echo"));
         server.join().unwrap();
     }
 

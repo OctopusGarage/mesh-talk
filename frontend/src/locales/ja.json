@@ -30,6 +30,7 @@
     "model": "モデル（任意）",
     "relayProbe": "テスト送信先 · {{host}}",
     "relayError_storage": "保存できません。空き容量と書き込み権限を確認してください。",
+    "relayError_echo": "テスト文がそのまま返されました。モデルを確認してください。",
     "relayError_session": "セッションまたは中継設定が変わりました。設定を開き直してください。",
     "relayError_endpoint": "認証情報、クエリ、フラグメントを含まない HTTPS またはローカル HTTP の URL を入力してください。",
     "relayDefault": "中継の既定モデル",

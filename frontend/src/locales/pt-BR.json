@@ -30,6 +30,7 @@
     "model": "Modelo (opcional)",
     "relayProbe": "Destino do teste · {{host}}",
     "relayError_storage": "Não foi possível salvar. Verifique o espaço em disco e as permissões.",
+    "relayError_echo": "O relay retornou o texto sem traduzir. Verifique o modelo.",
     "relayError_session": "A sessão ou o relay mudou. Reabra as configurações e tente novamente.",
     "relayError_endpoint": "Use HTTPS ou HTTP local sem credenciais, consulta ou fragmento.",
     "relayDefault": "Padrão do relay",

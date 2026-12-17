@@ -30,6 +30,7 @@
     "model": "모델(선택 사항)",
     "relayProbe": "테스트 대상 · {{host}}",
     "relayError_storage": "저장할 수 없습니다. 디스크 공간과 쓰기 권한을 확인하세요.",
+    "relayError_echo": "테스트 문구가 그대로 반환되었습니다. 모델을 확인하세요.",
     "relayError_session": "세션 또는 릴레이 설정이 변경되었습니다. 설정을 다시 여세요.",
     "relayError_endpoint": "인증 정보, 쿼리, 프래그먼트 없이 HTTPS 또는 로컬 HTTP 주소를 사용하세요.",
     "relayDefault": "릴레이 기본 모델",

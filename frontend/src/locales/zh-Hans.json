@@ -30,6 +30,7 @@
     "model": "模型（可选）",
     "relayProbe": "测试目标 · {{host}}",
     "relayError_storage": "无法保存到本机，请检查磁盘空间和写入权限。",
+    "relayError_echo": "中转原样返回了测试文本，请检查模型后重试。",
     "relayError_session": "会话或中转配置已变更，请重新打开设置再试。",
     "relayError_endpoint": "请用 HTTPS 或本机 HTTP 地址，去掉用户名、密码、查询参数和片段。",
     "relayDefault": "使用中转默认模型",

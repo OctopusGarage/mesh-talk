@@ -95,6 +95,7 @@ export function RelaySettings({
             "endpoint",
             "storage",
             "session",
+            "echo",
           ].includes(e)
           ? e
           : "network",

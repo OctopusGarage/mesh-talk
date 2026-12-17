@@ -582,9 +582,9 @@ function DefaultSummary({
     >
       <p>
         {service && service + " · "}
-        {active
-          ? languageName(policy.target, i18n.language)
-          : t("translation.off")}
+        {languageName(policy.target, i18n.language)} ·{" "}
+        {t("translation." + policy.direction)}
+        {!active && " · " + t("translation.off")}
       </p>
       {active && (
         <p>

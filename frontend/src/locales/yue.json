@@ -30,6 +30,7 @@
     "model": "模型（選填）",
     "relayProbe": "測試目標 · {{host}}",
     "relayError_storage": "儲存唔到，請檢查磁碟空間同寫入權限。",
+    "relayError_echo": "中轉直接傳返原文，請檢查模型再試。",
     "relayError_session": "登入狀態或中轉設定有變，請重新開啟設定再試。",
     "relayError_endpoint": "請用 HTTPS 或本機 HTTP 網址，移除帳密、查詢參數同片段。",
     "relayDefault": "用中轉預設模型",
