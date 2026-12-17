@@ -28,6 +28,7 @@
     "off": "끄기",
     "google": "Google 번역",
     "onlineNotice": "Google을 선택하면 번역할 텍스트가 Google에 전송됩니다. 미리보기를 켜면 초안도 전송됩니다.",
+    "retryDownload": "{{language}} 다시 다운로드",
     "download": "언어 다운로드",
     "retry": "다시 시도",
     "installed": "사용 가능",

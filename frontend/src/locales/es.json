@@ -28,6 +28,7 @@
     "off": "Desactivado",
     "google": "Traductor de Google",
     "onlineNotice": "Si eliges Google, se le envía el texto y, con la vista previa activa, también los borradores.",
+    "retryDownload": "Reintentar la descarga de {{language}}",
     "download": "Descargar idiomas",
     "retry": "Reintentar",
     "installed": "Disponible",

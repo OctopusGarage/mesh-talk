@@ -28,6 +28,7 @@
     "off": "Desativado",
     "google": "Google Tradutor",
     "onlineNotice": "Ao usar o Google, o texto e, se ativada a prévia, os rascunhos são enviados ao Google.",
+    "retryDownload": "Tentar baixar {{language}} novamente",
     "download": "Baixar idiomas",
     "retry": "Tentar novamente",
     "installed": "Disponível",

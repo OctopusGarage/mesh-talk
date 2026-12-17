@@ -459,6 +459,7 @@ function Options({
             <button
               type="button"
               ref={retryControl}
+              className="max-w-full text-left underline [overflow-wrap:anywhere]"
               aria-busy={reloading}
               aria-disabled={reloading}
               onClick={(event) => {
@@ -472,7 +473,11 @@ function Options({
                 }
               }}
             >
-              {t(error ? "translation.download" : "translation.retry")}
+              {error
+                ? t("translation.retryDownload", {
+                    language: languageName(error, i18n.language),
+                  })
+                : t("translation.retry")}
             </button>
           )}
         </p>

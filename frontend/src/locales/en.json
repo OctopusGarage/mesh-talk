@@ -28,6 +28,7 @@
     "off": "Off",
     "google": "Google Translate",
     "onlineNotice": "With Google, text goes to Google, including drafts if preview is on.",
+    "retryDownload": "Retry downloading {{language}}",
     "download": "Download languages",
     "retry": "Retry",
     "installed": "Ready",

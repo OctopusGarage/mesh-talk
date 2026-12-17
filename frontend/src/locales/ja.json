@@ -28,6 +28,7 @@
     "off": "オフ",
     "google": "Google 翻訳",
     "onlineNotice": "Google を選ぶと翻訳するテキストが送信されます。プレビュー時は下書きも送信されます。",
+    "retryDownload": "{{language}}を再ダウンロード",
     "download": "言語をダウンロード",
     "retry": "再試行",
     "installed": "利用可能",

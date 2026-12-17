@@ -28,6 +28,7 @@
     "off": "关闭",
     "google": "谷歌翻译",
     "onlineNotice": "选用谷歌后，待译文本会发给 Google，开启预览还会发送草稿。",
+    "retryDownload": "重新下载{{language}}语言包",
     "download": "下载语言包",
     "retry": "重试",
     "installed": "可用",

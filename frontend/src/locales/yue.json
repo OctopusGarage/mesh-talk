@@ -28,6 +28,7 @@
     "off": "關閉",
     "google": "Google 翻譯",
     "onlineNotice": "揀 Google 會將要翻譯嘅文字傳畀 Google。開咗預覽亦會傳送草稿。",
+    "retryDownload": "重新下載{{language}}語言包",
     "download": "下載語言包",
     "retry": "重試",
     "installed": "可用",

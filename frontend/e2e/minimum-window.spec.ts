@@ -265,6 +265,7 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
           }
         ).__TAURI_INTERNALS__;
         const invoke = api.invoke.bind(api);
+        let japaneseAttempts = 0;
         let policy = {
           provider: "system",
           enabled: native,
@@ -276,6 +277,7 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
           const input = args as {
             policy?: typeof policy;
             online?: { purpose: string };
+            target: string;
             mode: number;
           };
           if (cmd === "conversation_translation") {
@@ -294,7 +296,15 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
           }
           if (cmd === "translate_message") {
             if (input.mode === 1)
-              return [0, JSON.stringify({ en: true, ja: true })];
+              return [
+                0,
+                JSON.stringify({
+                  en: true,
+                  ja: !!input.online || japaneseAttempts > 1,
+                }),
+              ];
+            if (input.mode === 2 && input.target === "ja")
+              return [++japaneseAttempts === 1 ? 2 : 0, ""];
             if (input.online)
               document.body.dataset.onlinePurpose = input.online.purpose;
             return input.online ? [4, ""] : [1, ""];
@@ -316,6 +326,24 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
       await expect(panel.getByRole("button", { name: /Google/ })).toContainText(
         /Preview draft translation On/,
       );
+      if (platform === "Macintosh") {
+        const language = panel.getByRole("combobox").nth(1);
+        await language.selectOption("ja");
+        const retry = panel.getByRole("button", {
+          name: "Retry downloading Japanese",
+          exact: true,
+        });
+        await expect(retry).toBeVisible();
+        await expect(language).toHaveValue("en");
+        await retry.click();
+        await expect(retry).toHaveCount(0);
+        await expect(language).toHaveValue("ja");
+        await expect(language).toBeEnabled();
+        await expect(language).toBeFocused();
+        await language.selectOption("en");
+        await expect(language).toHaveValue("en");
+        await provider.focus();
+      }
       await provider.selectOption("google");
       await expect(provider).toHaveValue("google");
       await expect(provider).toBeFocused();
