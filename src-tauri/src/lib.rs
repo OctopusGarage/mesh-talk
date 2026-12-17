@@ -78,6 +78,7 @@ pub mod settings;
 mod shared_account_login;
 pub mod state;
 mod tailscale_discovery;
+mod translation;
 pub mod tray;
 pub mod trust;
 pub mod updates;
@@ -458,6 +459,8 @@ pub fn run_tauri_configured(
                 owner_commands::owner_reveal_message,
                 owner_commands::owner_reveal_image,
                 image_text::owner_recognize_image_text,
+                translation::conversation_translation,
+                translation::translate_message,
                 #[cfg(target_os = "macos")]
                 sensitive_clipboard::copy_expiring_text,
                 owner_commands::owner_enqueue_channel_text,

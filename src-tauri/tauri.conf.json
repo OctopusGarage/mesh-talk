@@ -51,7 +51,7 @@
       }
     },
     "macOS": {
-      "frameworks": [],
+      "frameworks": ["../tmp/mac-translation/libMeshTranslation.dylib"],
       "files": {
         "PlugIns/MeshTalkTile.docktileplugin": "../tmp/macos-default-icons/PlugIns/MeshTalkTile.docktileplugin",
         "Resources/icon.icns": "../tmp/macos-default-icons/Resources/icon.icns"

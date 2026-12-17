@@ -1922,3 +1922,10 @@ reconciliation available. Select alternatives from the conversation's
 consented routes, never the global picker or a suggestion alone. Pin before
 an ambiguous submission and preserve that owner on retry. See
 [foreground notifications](post-office-federation.md#foreground-phone-notifications).
+
+## Keep chat translation local to the Mac
+
+Use Apple Translation through a lazily loaded Swift library because the macOS
+15 session needs a SwiftUI host. Keep device preferences and authorization in
+the Rust desktop host. Translations are disposable reading aids and never
+become events or outgoing text. See [direct chat translation](settings.md#english-translation-in-direct-chats).

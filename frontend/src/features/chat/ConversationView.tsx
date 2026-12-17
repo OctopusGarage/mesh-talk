@@ -1,3 +1,4 @@
+import { ConversationMain, TranslationToggle } from "./ConversationTranslation";
 import {
   ForwardDialog,
   CameraCaptureDialog,
@@ -611,7 +612,22 @@ export function ConversationView() {
     // min-w-0 lets this flex child shrink below its content's intrinsic width, so a wide
     // message/image wraps within the pane instead of pushing it past the window edge (and
     // getting clipped under the shell's overflow-hidden / behind the sidebar).
-    <main
+    <ConversationMain
+      scope={
+        owner &&
+        myAccountId &&
+        active.kind === "account" &&
+        !isPersonal &&
+        !readOnly &&
+        !exactContext
+          ? {
+              owner,
+              account: myAccountId,
+              peer: active.id,
+              generation: authGeneration,
+            }
+          : null
+      }
       className="conversation-canvas relative flex min-w-0 flex-1 flex-col"
       onPointerDownCapture={() => {
         if (!exactContext) useChat.getState().markLegacyActiveRead();
@@ -697,6 +713,7 @@ export function ConversationView() {
             <RecallIcon className="size-4" />
           </Button>
         )}
+        <TranslationToggle />
         <ConversationHistoryDialog
           conversation={{ ...active, name: headerName }}
         />
@@ -1496,6 +1513,6 @@ export function ConversationView() {
           openConversation({ kind: "account", id: accountId, name });
         }}
       />
-    </main>
+    </ConversationMain>
   );
 }

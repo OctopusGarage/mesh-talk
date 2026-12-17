@@ -1,4 +1,13 @@
 {
+  "translation": {
+    "auto": "在此 Mac 上自動將雙方訊息翻譯成英文",
+    "translate": "翻譯成英文",
+    "copy": "複製譯文",
+    "hide": "收起譯文",
+    "pack": "請在系統設定 → 一般 → 語言與地區下載翻譯語言。",
+    "failed": "翻譯暫時無法使用，請重試。",
+    "unsupported": "不支援此語言"
+  },
   "personalStatus": {
     "changed": "狀態已變更。儲存將覆寫目前狀態，取消則保留最新狀態。",
     "oneEmoji": "請輸入一個表情。",

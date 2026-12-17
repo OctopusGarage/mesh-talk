@@ -2,6 +2,34 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "frontend-chat-translation",
+      "paths": [
+        "frontend/src/features/chat/ConversationTranslation.tsx",
+        "frontend/src/features/chat/useConversationTranslation.ts",
+        "frontend/src/features/chat/translationQueue.ts",
+        "frontend/src/features/chat/translationQueue.test.ts",
+        "frontend/src/features/chat/useConversationTranslation.test.ts",
+        "frontend/src/features/chat/MessageBubble.tsx",
+        "frontend/src/features/chat/ConversationView.tsx"
+      ],
+      "frontend": [
+        "src/features/chat/translationQueue.test.ts",
+        "src/features/chat/useConversationTranslation.test.ts",
+        "src/features/chat/MessageBubble.test.ts",
+        "src/lib/localeParity.test.ts"
+      ],
+      "capability": {
+        "summary": "Show optional on-device English translations for both sides of a direct chat.",
+        "guide": "docs/settings.md#english-translation-in-direct-chats",
+        "invariants": [
+          {
+            "name": "Only peer preferences persist. Visible ordinary text requests share one native session slot and never replace outgoing text.",
+            "reference": "docs/settings.md#english-translation-in-direct-chats"
+          }
+        ]
+      }
+    },
+    {
       "id": "frontend-linked-view",
       "escalation": [
         "Run the opt-in Xvfb display check in docs/remote-control-requirements.md. Confirm a stationary monitor, scaled drag, typed text, returned pixels and view-only reconnect on an isolated display.",

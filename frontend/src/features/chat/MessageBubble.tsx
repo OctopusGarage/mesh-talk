@@ -1,3 +1,4 @@
+import { useMessageTranslation } from "./useConversationTranslation";
 import { isGroupOperationComplete } from "@/store/accountGroupOperations";
 import { PersonalDownload } from "./PersonalTransfer";
 import { visibleRelayNotice } from "./attachmentCustody";
@@ -1000,6 +1001,21 @@ export function MessageBubble({
       : undefined,
   );
   const isSticker = !!presentation;
+  const translation = useMessageTranslation(
+    m.clientId || m.id || "",
+    hidden ||
+      m.protection ||
+      m.recalled ||
+      isSticker ||
+      isFile ||
+      codeBlock ||
+      readOnly ||
+      isChannel ||
+      isPersonal
+      ? ""
+      : displayedText,
+  );
+  const translated = translation.result;
   const originalId =
     mine &&
     !masked &&
@@ -1042,12 +1058,12 @@ export function MessageBubble({
   };
   const [pickerOpen, setPickerOpen] = useState(false);
   // Copy the message text to the clipboard. File messages have no text → no-op.
-  const copyText = async () => {
+  const copyText = async (translationText?: string) => {
     const lease = captureChatOwnership();
     if (!m.text || m.protection) return;
     try {
       await copySensitiveText(
-        codeBlock?.code ?? displayedText,
+        translationText ?? codeBlock?.code ?? displayedText,
         t("settings.confirmCopyPrompt"),
       );
     } catch (e) {
@@ -1363,8 +1379,25 @@ export function MessageBubble({
                     onCopy={() => void copyText()}
                   />
                 ) : (
-                  <span className="cursor-text select-text whitespace-pre-wrap [overflow-wrap:anywhere]">
+                  <span
+                    ref={translation.ref}
+                    className="cursor-text select-text whitespace-pre-wrap [overflow-wrap:anywhere]"
+                  >
                     {renderWithMentions(displayedText, { ownBubble: mine })}
+                    {translated && translated.status !== 1 && (
+                      <span
+                        lang={translated.status === 0 ? "en" : undefined}
+                        className="mt-2 block border-t border-current/20 pt-2 text-[0.95em] opacity-90"
+                      >
+                        {translated.status === 0
+                          ? translated.text
+                          : translated.status === 2
+                            ? t("translation.pack")
+                            : translated.status === 4
+                              ? t("translation.unsupported")
+                              : t("translation.failed")}
+                      </span>
+                    )}
                   </span>
                 )}
               </div>
@@ -1372,6 +1405,29 @@ export function MessageBubble({
             <ContextMenuContent data-testid="message-context-menu">
               {!masked && (
                 <>
+                  {translation.available && (
+                    <>
+                      {translated?.text && (
+                        <ContextMenuItem
+                          onSelect={() => void copyText(translated.text)}
+                        >
+                          {t("translation.copy")}
+                        </ContextMenuItem>
+                      )}
+                      {translated && (
+                        <ContextMenuItem
+                          onSelect={() => translation.request(false)}
+                        >
+                          {t("translation.hide")}
+                        </ContextMenuItem>
+                      )}
+                      <ContextMenuItem
+                        onSelect={() => translation.request(true)}
+                      >
+                        {t("translation.translate")}
+                      </ContextMenuItem>
+                    </>
+                  )}
                   {original && (
                     <>
                       <ContextMenuItem onSelect={() => original()}>

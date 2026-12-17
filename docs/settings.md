@@ -607,3 +607,26 @@ Regression owners are `events::presentation::tests::`,
 `events::notification_policy_tests::` and `reception_host::`. Native OS rendering
 and delivery still require an installed application check on each supported OS;
 unit tests do not certify system banner appearance.
+
+## English translation in direct chats
+
+On macOS 15 or later, use the language button in an ordinary direct chat to
+show English below incoming and outgoing text. The button applies to this peer
+on this Mac. It starts off. Right-click a message to translate it individually,
+hide the result or copy the translation. Sending, quoting, copying the original
+and forwarding continue to use the original. Install missing languages in
+System Settings → General → Language & Region and retry from the message menu.
+
+The desktop device profile stores only the enabled peer IDs. The virtualized
+list requests visible rows while the document is visible. A single native job
+runs at a time with a 4,000-character input limit and a 15-second Swift deadline.
+Unmounted rows withdraw pending work and discard late results. No history scan,
+polling, durable translation cache or cloud fallback is involved. Protected,
+locally hidden, recalled, attachment, sticker and structured code rows are excluded.
+Language detection can skip or misidentify short phrases. Review the original
+before relying on a translation.
+
+For native acceptance, verify the signed app loads its bundled library on both
+architectures, opens on older systems, and translates offline with installed
+languages. Check missing languages, lock and account changes, scrolling while
+results arrive, pinned bottom and return to idle with a populated profile.

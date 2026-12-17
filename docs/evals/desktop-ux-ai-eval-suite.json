@@ -1024,6 +1024,28 @@
           "messageFavorites"
         ]
       }
+    },
+    {
+      "id": "MT-UX-068",
+      "name": "Read both sides of a direct chat in English on Mac",
+      "subject_file": "frontend/src/features/chat/ConversationTranslation.tsx",
+      "min_score": 0.85,
+      "scenario": "Enable automatic translation, compare both speakers' messages, copy or hide a translation and switch peers while translation is pending.",
+      "rubric": [
+        "Keep the original readable and unchanged when sending or copying. Show the local scope and active state of the toggle.",
+        "Exclude protected and concealed content. Never display another peer's pending result. Keep missing-language recovery actionable."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/useConversationTranslation.ts",
+        "frontend/src/features/chat/MessageBubble.tsx",
+        "frontend/src/features/chat/ConversationView.tsx",
+        "frontend/src/locales/en.json"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "translation"
+        ]
+      }
     }
   ]
 }

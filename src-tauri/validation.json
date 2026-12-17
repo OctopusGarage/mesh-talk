@@ -2,6 +2,38 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "desktop-chat-translation",
+      "paths": [
+        "src-tauri/src/translation.rs",
+        "src-tauri/macos/TranslationBridge.swift",
+        "src-tauri/macos/build_translation.rs",
+        "src-tauri/build.rs",
+        "src-tauri/tauri.conf.json",
+        "docs/settings.md"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk",
+          "filters": [
+            "translation::tests::"
+          ]
+        }
+      ],
+      "consumers": [
+        "frontend-chat-translation"
+      ],
+      "capability": {
+        "summary": "Show optional on-device English translations for both sides of a direct chat.",
+        "guide": "docs/settings.md#english-translation-in-direct-chats",
+        "invariants": [
+          {
+            "name": "Only peer preferences persist. Visible ordinary text requests share one native session slot and never replace outgoing text.",
+            "reference": "docs/settings.md#english-translation-in-direct-chats"
+          }
+        ]
+      }
+    },
+    {
       "id": "desktop-linked-input",
       "paths": ["src-tauri/src/linked_controller.rs", "src-tauri/src/linked_input.rs", "src-tauri/src/linked_input/desktop.rs", "src-tauri/macos/LinkedDesktop.m", "src-tauri/macos/LinkedInput.m", "src-tauri/macos/LinkedInputTests.m", "src-tauri/windows/LinkedInput.c", "src-tauri/windows/LinkedInputTests.c", "src-tauri/build.rs"],
       "rust": [{"package": "mesh-talk", "filters": ["linked_input::tests::", "linked_input::desktop::tests::", "linked_controller::tests::", "app_lock::tests::sensitive_"]}],

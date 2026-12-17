@@ -1129,7 +1129,7 @@ impl Default for HiddenContactsState {
     }
 }
 
-fn valid_account(account: &str) -> bool {
+pub(crate) fn valid_account(account: &str) -> bool {
     account.len() == 32
         && account
             .bytes()

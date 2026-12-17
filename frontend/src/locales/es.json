@@ -1,4 +1,13 @@
 {
+  "translation": {
+    "auto": "Traducir automáticamente al inglés los mensajes de ambos en este Mac",
+    "translate": "Traducir al inglés",
+    "copy": "Copiar traducción",
+    "hide": "Ocultar traducción",
+    "pack": "Descarga los idiomas en Ajustes del Sistema → General → Idioma y región.",
+    "failed": "Traducción no disponible. Inténtalo de nuevo.",
+    "unsupported": "Idioma no compatible"
+  },
   "personalStatus": {
     "changed": "El estado cambió. Guarda para reemplazarlo o cancela para conservar el actual.",
     "oneEmoji": "Introduce un emoji.",

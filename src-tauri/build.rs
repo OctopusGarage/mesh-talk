@@ -1,3 +1,6 @@
+#[cfg(target_os = "macos")]
+#[path = "macos/build_translation.rs"]
+mod build_translation;
 fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         println!("cargo:rerun-if-changed=windows/LinkedInput.c");
@@ -18,6 +21,7 @@ fn main() {
                 println!("cargo:rustc-link-arg-bin=mesh-talk=-Wl,-unexported_symbol,{prefix}*");
             }
         }
+        build_translation::build();
         println!("cargo:rerun-if-changed=macos/MediaPicker.m");
         println!("cargo:rerun-if-changed=macos/LinkedInput.m");
         println!("cargo:rerun-if-changed=macos/LinkedDesktop.m");
