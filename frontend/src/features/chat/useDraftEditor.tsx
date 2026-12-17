@@ -67,7 +67,6 @@ export function useDraftEditor({
     enabled &&
     context?.visible &&
     !context.retryLoad &&
-    !context.saving &&
     (isRelay(provider)
       ? !!config
       : provider === "google" || context.native_available !== false);
@@ -173,7 +172,15 @@ export function useDraftEditor({
   });
   function translate() {
     const el = editor.current;
-    if (!scope || !el || composing || waiting || el.value !== text) return;
+    if (
+      !scope ||
+      context?.saving ||
+      !el ||
+      composing ||
+      waiting ||
+      el.value !== text
+    )
+      return;
     const selected = el.selectionStart !== el.selectionEnd;
     const start = selected ? el.selectionStart : 0,
       end = selected ? el.selectionEnd : text.length;
@@ -245,7 +252,7 @@ export function useDraftEditor({
       setIntent(undefined);
       return true;
     }
-    if (!scope) return false;
+    if (!scope || context?.saving) return false;
     if (
       plain &&
       e.key === "Escape" &&
@@ -314,6 +321,7 @@ export function useDraftEditor({
         data-testid="draft-translate"
         aria-label={waiting ? t("common.cancel") : label}
         title={waiting ? t("common.cancel") : label}
+        disabled={context?.saving && !waiting}
         aria-keyshortcuts={ariaShortcut(shortcut)}
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => {

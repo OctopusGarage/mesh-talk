@@ -51,11 +51,7 @@ export function profileLabel(
   t: (key: string) => string,
 ) {
   const fallback = t("translation.relay");
-  const name = profile(source, slot)?.name;
-  const number = relaySlots.indexOf(slot) + 1;
-  // A custom recipient must never masquerade as a built-in service.
-  if (
-    name &&
+  const reserved = new Set(
     [
       t("translation.google"),
       t("translation.apple"),
@@ -64,18 +60,38 @@ export function profileLabel(
       "Google",
       "Google Translate",
       "Apple",
-    ].some((label) => label.toLowerCase() === name.toLowerCase())
-  )
-    return name + " · " + fallback + " " + number;
-  if (name)
-    return relaySlots.some(
-      (other) => other !== slot && profile(source, other)?.name === name,
+    ].map((label) => label.toLowerCase()),
+  );
+  // Reserve generated labels even before a profile is configured. A user
+  // name can also collide with a disambiguated label from an earlier slot.
+  const used = new Set(
+    relaySlots.map((_, i) =>
+      (i ? fallback + " " + (i + 1) : fallback).toLowerCase(),
+    ),
+  );
+  for (const [i, other] of relaySlots.entries()) {
+    const name = profile(source, other)?.name?.trim();
+    if (!name) {
+      if (other === slot) return i ? fallback + " " + (i + 1) : fallback;
+      continue;
+    }
+    const key = name.toLowerCase();
+    let label = name;
+    if (reserved.has(key) || used.has(key))
+      label += " · " + fallback + " " + (i + 1);
+    else if (
+      relaySlots.some(
+        (candidate) =>
+          candidate !== other &&
+          profile(source, candidate)?.name?.trim().toLowerCase() === key,
+      )
     )
-      ? name + " · " + (relaySlots.indexOf(slot) + 1)
-      : name;
-  return slot === "relay"
-    ? fallback
-    : fallback + " " + (relaySlots.indexOf(slot) + 1);
+      label += " · " + (i + 1);
+    while (used.has(label.toLowerCase())) label += " · " + (i + 1);
+    if (other === slot) return label;
+    used.add(label.toLowerCase());
+  }
+  return fallback;
 }
 export function revisions(source?: Profiles) {
   return Object.fromEntries(

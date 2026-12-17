@@ -707,7 +707,16 @@ test("AI Translation saves ten profiles but dispatches only three selected sourc
     ).__TAURI_INTERNALS__;
     const invoke = api.invoke.bind(api);
     const config = (n: number) => ({
-      name: n === 9 ? "Google Translate" : n === 2 ? "Google" : "Model " + n,
+      name:
+        n === 6
+          ? ""
+          : n === 7
+            ? "AI Translation 6"
+            : n === 9
+              ? "Google Translate"
+              : n === 2
+                ? "Google"
+                : "Model " + n,
       endpoint: "http://127.0.0.1:3425",
       model: "m" + n,
       revision: "r" + n,
@@ -778,7 +787,13 @@ test("AI Translation saves ten profiles but dispatches only three selected sourc
   await expect(add).toHaveCount(0);
   await expect(
     panel.getByTestId("translation-provider").locator("option[value=relay9]"),
-  ).toHaveText("Google Translate · AI Translation 9");
+  ).toHaveText("Google Translate · AI Translation 9 · 127.0.0.1:3425");
+  await expect(
+    panel.getByTestId("translation-provider").locator("option[value=relay6]"),
+  ).toHaveText("AI Translation 6 · 127.0.0.1:3425");
+  await expect(
+    panel.getByTestId("translation-provider").locator("option[value=relay7]"),
+  ).toHaveText("AI Translation 6 · AI Translation 7 · 127.0.0.1:3425");
   await expect(
     panel.getByTestId("translation-provider").locator("option"),
   ).toHaveCount(12);
@@ -1542,6 +1557,18 @@ for (const preview of [false, true]) {
           "data-draft-requests",
           "draft:你好:en|draft:慢预览:en",
         );
+        await page.getByTestId("conversation-more").click();
+        const menu = page.getByTestId("translation-menu");
+        await expect(menu).toHaveAccessibleDescription(
+          /Japanese.*Draft language.*English/,
+        );
+        await menu.click();
+        const direction = page.locator('select:has(option[value="incoming"])');
+        await direction.selectOption("incoming");
+        await expect(direction).toHaveValue("incoming");
+        await page.keyboard.press("Escape");
+        await page.keyboard.press("Escape");
+        await input.focus();
         await translate();
         await expect(page.getByTestId("composer-send")).toBeDisabled();
         await expect(

@@ -450,7 +450,8 @@ function Options({
           <option value="google">{t("translation.google")}</option>
           {configured.map((slot) => (
             <option key={slot} value={slot}>
-              {profileLabel(state, slot, t)}
+              {profileLabel(state, slot, t)} ·{" "}
+              {new URL(profile(state, slot)!.endpoint).host}
             </option>
           ))}
           {(!configured.length || (relay && !config)) && (
@@ -909,6 +910,14 @@ function TranslationMenuItem({ onSetup }: { onSetup: () => void }) {
         t("translation.preview") +
           " · " +
           t(state.preview ? "translation.on" : "translation.off"),
+        state.draft_target && state.draft_target !== state.target
+          ? [
+              t("translation.target"),
+              languageName(state.target, i18n.language),
+              t("translation.draftTarget"),
+              languageName(state.draft_target, i18n.language),
+            ].join(" · ")
+          : "",
         state.missing
           ? t("translation.pairHelp", { action: t("translation.download") })
           : "",
