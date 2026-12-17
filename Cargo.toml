@@ -130,3 +130,6 @@ opt-level = 3
 # Test and mutation profiles inherit this; release settings remain independent.
 [profile.dev.package.mesh-talk-core]
 opt-level = 1
+
+[workspace.metadata.hotfix]
+revision = "1"

@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { pendingSuccessfulChecks, releaseSourceChecks, releaseSourceWorkflows } from "../ci/required-checks.mjs";
+import { execFileSync } from "node:child_process";
+import { readStableVersion } from "./version.mjs";
+import { approvedHotfix } from "./maintenance.mjs";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -8,7 +11,7 @@ import { pathToFileURL } from "node:url";
 export function pendingSourceChecks(
   checks,
   openAlerts,
-  { repo, sha, runs } = {},
+  { repo, sha, runs, branch = "main" } = {},
   { allowUnsuccessful = false } = {},
 ) {
   assert.ok(Array.isArray(openAlerts) && openAlerts.length === 0, "main has unresolved code scanning alerts");
@@ -25,7 +28,7 @@ export function pendingSourceChecks(
     { allowUnsuccessful },
   );
   for (const path of new Set(Object.values(releaseSourceWorkflows))) {
-    const latest = runs.filter(run => run.path === path && run.event === "push" && run.head_branch === "main"
+    const latest = runs.filter(run => run.path === path && run.event === "push" && run.head_branch === branch
       && run.head_sha === sha && run.repository?.full_name === repo && run.head_repository?.full_name === repo)
       .sort((a, b) => b.id - a.id || b.run_attempt - a.run_attempt)[0];
     const names = releaseSourceChecks.filter(name => releaseSourceWorkflows[name] === path);
@@ -86,16 +89,26 @@ async function readPages(endpoint) {
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 
+export function approvedSourceBranch(repo, sha, version = readStableVersion()) {
+  if (version.split(".").length === 3) return "main";
+  const tag = "v" + version;
+  const record = execFileSync("gh", ["api", "-H", "Accept: application/vnd.github.raw+json", "-H", "Cache-Control: no-cache", "repos/" + repo + "/contents/.github/hotfix.json?ref=main"], {encoding:"utf8"});
+  assert.equal(approvedHotfix(tag, JSON.parse(record)), sha, "unapproved hotfix source");
+  return "maintenance/" + tag;
+}
+
 async function main() {
   const [repo, sha, mode, ...extra] = process.argv.slice(2);
   assert.ok((mode === undefined || mode === "--wait") && extra.length === 0, "usage: check-source-checks.mjs REPO SHA [--wait]");
   assert.match(repo, /^[\w.-]+\/[\w.-]+$/);
   assert.match(sha, /^[a-f\d]{40}$/);
+  const branch = approvedSourceBranch(repo, sha);
   const readState = async () => {
     const pages = await readPages(`repos/${repo}/commits/${sha}/check-runs?per_page=100&filter=all`);
     const alerts = await readPages(`repos/${repo}/code-scanning/alerts?state=open&ref=refs%2Fheads%2Fmain&per_page=100`);
+    if (branch !== "main") alerts.push(...await readPages("repos/" + repo + "/code-scanning/alerts?state=open&ref=" + encodeURIComponent("refs/heads/" + branch) + "&per_page=100"));
     const runPages = await readPages(`repos/${repo}/actions/runs?head_sha=${sha}&per_page=100`);
-    return { repo, sha, runs: runPages.flatMap(page => page.workflow_runs), checks: pages.flatMap((page) => page.check_runs), openAlerts: alerts.flat() };
+    return { repo, sha, branch, runs: runPages.flatMap(page => page.workflow_runs), checks: pages.flatMap((page) => page.check_runs), openAlerts: alerts.flat() };
   };
   if (mode === "--wait") await waitForSourceChecks(readState);
   else {
