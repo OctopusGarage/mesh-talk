@@ -1,7 +1,7 @@
 //! Offline verification and restore for the logical account snapshot shared by the public hosts.
 use clap::Parser;
 use mesh_talk_core::postoffice::public_custody::directory::DirectoryEntry;
-use mesh_talk_core::postoffice::public_custody::restore::{Authority, RetainedMail};
+use mesh_talk_core::postoffice::public_custody::restore::{Authority, RetainedMail, RetainedRows};
 use mesh_talk_protocol::{
     device::DeviceIdentity,
     mailbox::browser::{public_custody_allows, verify_envelope},
@@ -139,6 +139,28 @@ fn verify_snapshot(bytes: &[u8], expected: &Verify) -> std::io::Result<(Value, A
     {
         return Err(invalid());
     }
+    if state.routes.len() > mesh_talk_protocol::mailbox::browser::account_route_limit() as usize
+        || state.account_bridges.len() > 4
+    {
+        return Err(invalid());
+    }
+    let mut bridge_ids = HashSet::new();
+    for (device,) in &state.account_bridges {
+        if !bridge_ids.insert(decode::<32>(device)?) {
+            return Err(invalid());
+        }
+    }
+    let mut route_ids = HashSet::new();
+    for (mailbox, expires) in &state.routes {
+        let id = decode::<32>(mailbox)?;
+        if !id.starts_with(b"MTF3")
+            || id[4..] == [0; 28]
+            || !(1..=MAX_CURSOR).contains(expires)
+            || !route_ids.insert(id)
+        {
+            return Err(invalid());
+        }
+    }
     let mut scopes = HashSet::new();
     if state.directory.len() > mesh_talk_protocol::mailbox::browser::directory_max_rows() as usize {
         return Err(invalid());
@@ -221,10 +243,8 @@ fn restore(
 ) -> std::io::Result<()> {
     let state = snapshot.state;
     if snapshot.push_key.is_some()
-        || !state.account_bridges.is_empty()
         || !state.alerts.is_empty()
         || !state.passkey.is_empty()
-        || !state.routes.is_empty()
         || !state.settings.is_empty()
         || !matches!(state.account_access.as_slice(), [] | [(1,)])
     {
@@ -250,6 +270,7 @@ fn restore(
     };
     let mut policy = Authority {
         account_access: !state.account_access.is_empty(),
+        account_bridges: keys(state.account_bridges)?,
         revoked: keys(state.revoked)?,
         grants: scopes(state.grants)?,
         bridges: scopes(state.bridges)?,
@@ -267,6 +288,11 @@ fn restore(
         return Err(invalid());
     }
     policy.grants.retain(|pair| !bridges.contains(pair));
+    let routes = state
+        .routes
+        .into_iter()
+        .map(|(mailbox, expires)| Ok((decode(&mailbox)?, expires)))
+        .collect::<std::io::Result<Vec<_>>>()?;
     let directory = state
         .directory
         .into_iter()
@@ -335,8 +361,11 @@ fn restore(
             &snapshot.origin,
             snapshot.cursor,
             policy,
-            mail,
-            directory,
+            RetainedRows {
+                mail,
+                directory,
+                routes,
+            },
         )
         .map_err(std::io::Error::other)
 }

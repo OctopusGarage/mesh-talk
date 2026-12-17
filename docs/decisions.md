@@ -2074,6 +2074,9 @@ Store sealed phone directories in the public account's encrypted profile.
 Keep the device and mailbox in the key. Commit a signed device denial and
 directory deletion together. A delegated grant retains its issuing bridge
 so revoking that bridge also withdraws the authority it supplied.
+An account bridge may discover routes but cannot create or refresh them
+by forwarding mail. Retain absolute route deadlines in the public profile
+and snapshot. Keep short-lived signed presence packets out of both.
 The dedicated relay owns separate import and export checkpoints in its leased
 profile. Scope each checkpoint to the pinned office, account and mailbox.
 Commit local custody and the import checkpoint together. Enable export

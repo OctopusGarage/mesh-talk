@@ -11,10 +11,18 @@ type Key = [u8; 32];
 #[serde(deny_unknown_fields)]
 pub struct Authority {
     pub account_access: bool,
+    pub account_bridges: Vec<Key>,
     pub revoked: Vec<Key>,
     pub grants: Vec<(Key, Key)>,
     pub bridges: Vec<(Key, Key)>,
     pub paired_access: Vec<(Key, Key)>,
+}
+
+#[derive(Default)]
+pub struct RetainedRows {
+    pub mail: Vec<RetainedMail>,
+    pub directory: Vec<DirectoryEntry>,
+    pub routes: Vec<(Key, u64)>,
 }
 
 pub struct RetainedMail {
@@ -37,15 +45,26 @@ impl IndexedPostOffice {
         origin: &str,
         high_water: u64,
         policy: Authority,
-        mail: Vec<RetainedMail>,
-        directory: Vec<DirectoryEntry>,
+        rows: RetainedRows,
     ) -> Result<(), LogError> {
+        let RetainedRows {
+            mail,
+            directory,
+            routes,
+        } = rows;
         if std::sync::Arc::strong_count(&self.state) != 1
             || self
                 .public_custody
                 .as_ref()
                 .is_some_and(|store| store.changes.sender_count() != 1)
             || high_water >= MAX_WIRE_CURSOR as u64
+            || policy.account_bridges.len() > 4
+            || routes.len() > super::routes::account_route_limit() as usize
+            || routes.iter().any(|(key, expires)| {
+                !key.starts_with(b"MTF3")
+                    || key[4..] == [0; 28]
+                    || !(1..=MAX_WIRE_CURSOR as u64).contains(expires)
+            })
             || directory.len() > mesh_talk_protocol::mailbox::browser::directory_max_rows() as usize
             || directory
                 .iter()
@@ -87,6 +106,7 @@ impl IndexedPostOffice {
             // still owns authority. Bound all startup policy reads together.
             let occupied: bool = db.query_row(
                 "SELECT EXISTS(SELECT 1 FROM public_custody_cursor WHERE account=?1)
+                 OR EXISTS(SELECT 1 FROM public_routes WHERE account=?1)
                  OR EXISTS(SELECT 1 FROM public_directory WHERE account=?1)
                 OR EXISTS(SELECT 1 FROM public_denials WHERE account=?1)
                 OR EXISTS(SELECT 1 FROM public_custody_authority WHERE account=?1 OR origin<>?2)
@@ -101,6 +121,9 @@ impl IndexedPostOffice {
                 "INSERT INTO public_custody_authority VALUES(?1,?2,?3)",
                 params![account.as_slice(), origin, encoded],
             )?;
+            for (mailbox,expires) in routes {
+                db.execute("INSERT INTO public_routes VALUES(?1,?2,?3)",params![account,mailbox,expires as i64])?;
+            }
             for row in directory {
                 db.execute("INSERT INTO public_directory VALUES(?1,?2,?3,?4,?5)",
                     params![account,row.device,row.mailbox,row.revision as i64,row.data])?;
@@ -158,6 +181,7 @@ impl IndexedPostOffice {
 
 #[cfg(test)]
 mod tests {
+    use super::super::Access;
     use super::*;
     use crate::{
         eventlog::{ConversationId, Event, EventKind},
@@ -215,13 +239,16 @@ mod tests {
                     origin,
                     42,
                     Authority::default(),
-                    vec![first, next],
-                    vec![DirectoryEntry {
-                        device: [4; 32],
-                        mailbox: box_id,
-                        revision: 1,
-                        data: "uncommitted".into()
-                    }]
+                    RetainedRows {
+                        mail: vec![first, next],
+                        routes: vec![(box_id, 1)],
+                        directory: vec![DirectoryEntry {
+                            device: [4; 32],
+                            mailbox: box_id,
+                            revision: 1,
+                            data: "uncommitted".into()
+                        }]
+                    }
                 )
                 .is_err()
         );
@@ -236,8 +263,11 @@ mod tests {
                 origin,
                 42,
                 Authority::default(),
-                vec![first],
-                vec![],
+                RetainedRows {
+                    mail: vec![first],
+                    routes: vec![(mailbox, 4_000_000_000_000)],
+                    ..Default::default()
+                },
             )
             .unwrap();
         assert!(
@@ -247,32 +277,52 @@ mod tests {
         );
         assert!(
             open()
-                .restore_public_account(account, origin, 0, Authority::default(), vec![], vec![])
+                .restore_public_account(
+                    account,
+                    origin,
+                    0,
+                    Authority::default(),
+                    Default::default()
+                )
                 .is_err()
         );
         open()
-            .restore_public_account([2; 32], origin, 0, Authority::default(), vec![], vec![])
+            .restore_public_account([2; 32], origin, 0, Authority::default(), Default::default())
             .unwrap();
         assert!(
             open()
-                .restore_public_account([2; 32], origin, 0, Authority::default(), vec![], vec![])
+                .restore_public_account(
+                    [2; 32],
+                    origin,
+                    0,
+                    Authority::default(),
+                    Default::default()
+                )
                 .is_err()
         );
         let mut store = open();
         assert_eq!(store.restored_authorities(origin).unwrap().len(), 2);
         let public = store.enable_public_custody().unwrap();
+        assert_eq!(public.inventory(&account).unwrap(), vec![mailbox]);
+        assert!(public.inventory(&[2; 32]).unwrap().is_empty());
         assert_eq!(
-            public.read_page(&account, &mailbox, 0).unwrap().items.len(),
+            public
+                .read_page(&account, &mailbox, 0, Access::Scoped)
+                .unwrap()
+                .items
+                .len(),
             1
         );
         assert_eq!(
-            public.deposit(&account, &mailbox, &wire).unwrap(),
+            public
+                .deposit(&account, &mailbox, &wire, Access::Scoped)
+                .unwrap(),
             (7, 4_000_000_000_000)
         );
         let next = row(4);
         assert_eq!(
             public
-                .deposit(&account, &next.mailbox, &next.wire)
+                .deposit(&account, &next.mailbox, &next.wire, Access::Scoped)
                 .unwrap()
                 .0,
             43

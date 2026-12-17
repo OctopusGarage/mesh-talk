@@ -1,4 +1,6 @@
 //! Opt-in HTTP adapter over the existing indexed post-office storage owner.
+#[path = "office_http/public_presence.rs"]
+mod public_presence;
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path, State},
@@ -10,8 +12,10 @@ use mesh_talk_core::{
     eventlog::{ConversationId, Event, LogError, sync::network::NetworkSyncStore},
     identity::device::DeviceIdentity,
     postoffice::{
-        IndexedPostOffice, browser_mail_page::BrowserMailPage, federation::FederationDirectory,
-        public_custody::PublicCustody,
+        IndexedPostOffice,
+        browser_mail_page::BrowserMailPage,
+        federation::FederationDirectory,
+        public_custody::{PublicCustody, routes::Access},
     },
 };
 use mesh_talk_protocol::mailbox::{
@@ -78,7 +82,13 @@ impl Accounts {
     fn insert(&mut self, rule: AccountRule) -> Result<(), Error> {
         match rule {
             AccountRule::Bridge { account, device } => {
-                self.bridges.insert((decode(&account)?, decode(&device)?));
+                let pair = (decode(&account)?, decode(&device)?);
+                if !self.bridges.contains(&pair)
+                    && self.bridges.iter().filter(|(id, _)| id == &pair.0).count() >= 4
+                {
+                    return Err(StatusCode::BAD_REQUEST);
+                }
+                self.bridges.insert(pair);
             }
             AccountRule::Source { account, key } => {
                 self.sources.insert(decode(&account)?, decode(&key)?);
@@ -128,6 +138,7 @@ pub(super) struct Office {
     watch_capacity: tokio::sync::Semaphore,
     phone_capacity: Arc<tokio::sync::Semaphore>,
     watchers: HashMap<Scope, tokio::sync::Semaphore>,
+    leases: Mutex<HashMap<(String, String), public_presence::Packet>>,
     snapshots: Mutex<HashMap<Scope, (u64, String)>>,
     challenges: Mutex<HashMap<String, (Scope, Instant)>>,
 }
@@ -257,6 +268,12 @@ pub(super) fn router(
         {
             return Err(invalid());
         }
+        accounts.bridges.extend(
+            policy
+                .account_bridges
+                .into_iter()
+                .map(|device| (account, device)),
+        );
         if policy.account_access {
             accounts.allowed.insert(account);
         }
@@ -328,6 +345,7 @@ pub(super) fn router(
         paired,
         revoked,
         directory,
+        leases: Mutex::default(),
         snapshots: Mutex::default(),
         challenges: Mutex::default(),
     });
@@ -520,6 +538,10 @@ async fn handler(
         }
     }
     let bridge = office.accounts.bridge(&scope);
+    let control = office.public_custody.is_some() && decode::<32>(&scope.mailbox)?[4..] == [0; 28];
+    if control && (!bridge || !matches!(action.as_str(), "challenge" | "presence-bridge")) {
+        return Err(StatusCode::FORBIDDEN);
+    }
     let explicit = bridge || office.grants.contains(&scope);
     let account_access = office.accounts.admits(&scope);
     if !applying
@@ -551,7 +573,9 @@ async fn handler(
         "deposit" => {
             Some(hex::decode(field(&body, "event")?).map_err(|_| StatusCode::BAD_REQUEST)?)
         }
-        "read" | "watch" | "events" | "directory" | "presence" | "apply" => None,
+        "read" | "watch" | "events" | "directory" | "presence" | "presence-bridge" | "apply" => {
+            None
+        }
         _ => return Err(StatusCode::NOT_FOUND),
     };
     let after = if matches!(action.as_str(), "read" | "watch") {
@@ -562,7 +586,10 @@ async fn handler(
     } else {
         0
     };
-    let payload = if matches!(action.as_str(), "presence" | "directory" | "events") {
+    let payload = if matches!(
+        action.as_str(),
+        "presence" | "presence-bridge" | "directory" | "events"
+    ) {
         hex::encode(Sha256::digest(field(&body, "packet")?.as_bytes()))
     } else if action == "read" {
         if body.get("batch").is_some() || after > 9_007_199_254_740_991 {
@@ -610,6 +637,21 @@ async fn handler(
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     }
+    if control {
+        if field(&body, "packet")? != r#"{"discover":true}"# {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        return tokio::task::spawn_blocking(move || office.inventory(&scope))
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    }
+    if action == "presence-bridge" || (action == "presence" && office.public_custody.is_some()) {
+        return tokio::task::spawn_blocking(move || {
+            office.public_presence(&scope, field(&body, "packet")?, action == "presence-bridge")
+        })
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    }
     if bridge && !matches!(action.as_str(), "watch" | "read" | "deposit" | "presence") {
         return Err(StatusCode::FORBIDDEN);
     }
@@ -647,7 +689,12 @@ async fn handler(
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     }
     if action == "presence" {
-        return office.presence(&scope, field(&body, "packet")?, None);
+        return tokio::task::spawn_blocking(move || {
+            let _authority = office.denial_writer.lock().expect("denial writer");
+            office.presence(&scope, field(&body, "packet")?, None)
+        })
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     }
     if action == "watch" {
         // Authenticated phones share a separate budget. Preserve four bridge
@@ -963,7 +1010,6 @@ impl Office {
         packet: &str,
         phone: Option<&str>,
     ) -> Result<Json<Value>, Error> {
-        let directory = self.directory.as_ref().ok_or(StatusCode::NOT_FOUND)?;
         if packet.len() > 8192 {
             return Err(StatusCode::BAD_REQUEST);
         }
@@ -1004,6 +1050,7 @@ impl Office {
         {
             return Err(StatusCode::FORBIDDEN);
         }
+        let directory = self.directory.as_ref().ok_or(StatusCode::NOT_FOUND)?;
         let peer = directory.register_phone(
             a,
             lease.expires,
@@ -1048,6 +1095,45 @@ impl Office {
         }
     }
 
+    fn inventory(&self, scope: &Scope) -> Result<Json<Value>, StatusCode> {
+        let _authority = self.denial_writer.lock().expect("denial writer");
+        let public = self.public_custody.as_ref().ok_or(StatusCode::FORBIDDEN)?;
+        if !self.bridge_allowed(scope) {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        let account = decode::<32>(&scope.account)?;
+        let mailboxes = public
+            .inventory(&account)
+            .map_err(public_rejection)?
+            .into_iter()
+            .map(hex::encode)
+            .collect::<Vec<_>>();
+        let mut devices = self
+            .accounts
+            .revoked
+            .iter()
+            .filter(|(a, _)| a == &account)
+            .map(|(_, d)| hex::encode(d))
+            .collect::<HashSet<_>>();
+        devices.extend(
+            self.accounts
+                .denied
+                .lock()
+                .expect("device exclusions")
+                .iter()
+                .filter(|(a, _)| a == &scope.account)
+                .map(|(_, d)| d.clone()),
+        );
+        if devices.len() > 256 {
+            return Err(StatusCode::INSUFFICIENT_STORAGE);
+        }
+        let denied=devices.into_iter().map(|device|{
+            let proof=format!("mesh-talk-office-deny-v1\n{}\n{device}",scope.account);
+            json!({"account":scope.account,"device":device,"signature":hex::encode(self.identity.sign(proof.as_bytes()))})
+        }).collect::<Vec<_>>();
+        Ok(Json(json!({"mailboxes":mailboxes,"denied":denied})))
+    }
+
     fn public_exchange(
         &self,
         custody: &PublicCustody,
@@ -1057,15 +1143,22 @@ impl Office {
     ) -> Result<Json<Value>, StatusCode> {
         let account = decode::<32>(&scope.account)?;
         let mailbox = decode::<32>(&scope.mailbox)?;
+        let access = if self.accounts.bridge(scope) {
+            Access::AccountBridge
+        } else if self.accounts.admits(scope) && !self.bridge_allowed(scope) {
+            Access::AccountPhone
+        } else {
+            Access::Scoped
+        };
         if let Some(wire) = wire {
             let (cursor, expires) = custody
-                .deposit(&account, &mailbox, &wire)
+                .deposit(&account, &mailbox, &wire, access)
                 .map_err(public_rejection)?;
             return Ok(self.receipt(scope, &hex::encode(&wire[..32]), cursor, expires));
         }
         let page = custody
-            .read_page(&account, &mailbox, after)
-            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+            .read_page(&account, &mailbox, after, access)
+            .map_err(public_rejection)?;
         Ok(mail_page_response(page))
     }
 
@@ -1143,6 +1236,7 @@ fn mail_page_response(page: BrowserMailPage) -> Json<Value> {
 
 fn public_rejection(error: LogError) -> StatusCode {
     match error {
+        LogError::RelayMailboxUnavailable => StatusCode::FORBIDDEN,
         LogError::AdmissionRejected(_) => StatusCode::BAD_REQUEST,
         LogError::RelayCapacityUnavailable => StatusCode::INSUFFICIENT_STORAGE,
         _ => StatusCode::SERVICE_UNAVAILABLE,

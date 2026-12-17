@@ -209,6 +209,22 @@ export async function importOfficeSnapshot(
     record.cursor === Number.MAX_SAFE_INTEGER
   )
     throw Error("Office snapshot does not match destination configuration");
+  const routes = record.state?.routes;
+  const bridges = record.state?.account_bridges;
+  if (
+    !Array.isArray(bridges) ||
+    bridges.length > 4 ||
+    bridges.some((row) => !Array.isArray(row) || !accountKey(row[0])) ||
+    !Array.isArray(routes) ||
+    routes.length > checks.accountRouteLimit ||
+    routes.some((row) =>
+      !Array.isArray(row) ||
+      !accountKey(row[0]) ||
+      !row[0].startsWith("4d544633") ||
+      row[0] === "4d544633" + "00".repeat(28) ||
+      !positiveInteger(row[1]))
+  )
+    throw Error("Invalid office account routes");
   const directory = record.state?.directory;
   if (!Array.isArray(directory) || directory.length > checks.directoryMaxRows)
     throw Error("Invalid office directory size");

@@ -128,6 +128,10 @@ again under the denial writer before publishing a phone directory or
 committing mail. The [custody fixture](../services/public-post-office/custody.test.mjs)
 issues a signed request, withdraws its bridge, then checks refusal before
 and after restart while a separate direct grant continues to work.
+When a role requires a live route, verify it at the storage boundary even
+for duplicate requests. Exercise both read and deposit before phone
+activation. The public custody route tests advance past expiry after a
+bridge read and verify that only the phone can renew the route.
 
 ## Use on every change
 

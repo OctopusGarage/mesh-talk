@@ -1,9 +1,11 @@
 //! Public browser custody inside the relay's leased, encrypted profile.
 pub mod directory;
 pub mod restore;
+pub mod routes;
 use super::browser_mail_page::BrowserMailPage;
 use crate::{eventlog::LogError, storage::profile::context::ProfileStorage};
 use mesh_talk_protocol::mailbox::browser::{public_custody_allows, verify_envelope};
+use routes::Access;
 use rusqlite::{OptionalExtension, params};
 use std::sync::Arc;
 use tokio::sync::watch;
@@ -56,7 +58,8 @@ impl PublicCustody {
                  CREATE INDEX IF NOT EXISTS public_custody_expiry
                  ON public_custody_mail(expires,account,id);",
         )?;
-        directory::create_tables(db)
+        directory::create_tables(db)?;
+        routes::create_tables(db)
     }
 
     fn new(profile: Arc<ProfileStorage>) -> Self {
@@ -77,6 +80,7 @@ impl PublicCustody {
         account: &[u8; 32],
         mailbox: &[u8; 32],
         wire: &[u8],
+        access: Access,
     ) -> Result<(i64, u64), LogError> {
         if !verify_envelope(wire, mailbox) {
             return Err(LogError::AdmissionRejected(
@@ -84,8 +88,9 @@ impl PublicCustody {
             ));
         }
         let id = &wire[..32];
-        let now = sql_timestamp(super::plain_custody::unix_ms())?;
         let (cursor, expires, appended) = self.profile.database().transaction(|db| {
+            let now = sql_timestamp(super::plain_custody::unix_ms())?;
+            routes::authorize(db, account, mailbox, access, now)?;
             let existing = db
                 .prepare_cached(
                     "SELECT cursor,expires FROM public_custody_mail
@@ -154,9 +159,13 @@ impl PublicCustody {
         account: &[u8; 32],
         mailbox: &[u8; 32],
         after: i64,
+        access: Access,
     ) -> Result<BrowserMailPage, LogError> {
-        let now = sql_timestamp(super::plain_custody::unix_ms())?;
         self.profile.database().read(|db| {
+            let now = sql_timestamp(super::plain_custody::unix_ms())?;
+            if access == Access::AccountBridge {
+                routes::authorize(db, account, mailbox, access, now)?;
+            }
             let mut statement = db.prepare_cached(
                 "SELECT id,cursor,wire FROM public_custody_mail
                  WHERE account=?1 AND mailbox=?2 AND cursor>?3 AND expires>?4
@@ -302,36 +311,43 @@ mod tests {
         let mut invalid = wire.clone();
         invalid[0] ^= 1;
         assert!(matches!(
-            public.deposit(&first, box_id, &invalid),
+            public.deposit(&first, box_id, &invalid, Access::Scoped),
             Err(LogError::AdmissionRejected(_))
         ));
-        let (cursor, expires) = public.deposit(&first, box_id, &wire).unwrap();
+        let (cursor, expires) = public
+            .deposit(&first, box_id, &wire, Access::Scoped)
+            .unwrap();
         assert_eq!(cursor, 1);
         for sequence in 2..=256 {
             let wire = bincode::serialize(&envelope(sequence)).unwrap();
             assert_eq!(
-                public.deposit(&first, box_id, &wire).unwrap().0,
+                public
+                    .deposit(&first, box_id, &wire, Access::Scoped)
+                    .unwrap()
+                    .0,
                 sequence as i64
             );
         }
-        let page = public.read_page(&first, box_id, 0).unwrap();
+        let page = public.read_page(&first, box_id, 0, Access::Scoped).unwrap();
         assert_eq!(page.items.len(), 8);
         assert_eq!(page.items[0].cursor, 1);
         assert_eq!(page.items[7].cursor, 8);
         assert!(page.more);
-        let tail = public.read_page(&first, box_id, 254).unwrap();
+        let tail = public
+            .read_page(&first, box_id, 254, Access::Scoped)
+            .unwrap();
         assert_eq!(tail.items.len(), 2);
         assert_eq!(tail.items[0].cursor, 255);
         assert_eq!(tail.items[1].cursor, 256);
         assert!(!tail.more);
         let overflow = bincode::serialize(&envelope(257)).unwrap();
         assert!(matches!(
-            public.deposit(&first, box_id, &overflow),
+            public.deposit(&first, box_id, &overflow, Access::Scoped),
             Err(LogError::RelayCapacityUnavailable)
         ));
         assert!(
             public
-                .read_page(&second, box_id, 0)
+                .read_page(&second, box_id, 0, Access::Scoped)
                 .unwrap()
                 .items
                 .is_empty()
@@ -345,10 +361,18 @@ mod tests {
                 .is_empty()
         );
         assert_eq!(
-            public.deposit(&first, box_id, &wire).unwrap(),
+            public
+                .deposit(&first, box_id, &wire, Access::Scoped)
+                .unwrap(),
             (cursor, expires)
         );
-        assert_eq!(public.deposit(&second, box_id, &wire).unwrap().0, 1);
+        assert_eq!(
+            public
+                .deposit(&second, box_id, &wire, Access::Scoped)
+                .unwrap()
+                .0,
+            1
+        );
         public
             .profile
             .database()
@@ -362,12 +386,16 @@ mod tests {
             .unwrap();
         let now = super::super::plain_custody::unix_ms();
         assert_eq!(
-            public.read_page(&second, box_id, 0).unwrap().items[0].wire,
+            public
+                .read_page(&second, box_id, 0, Access::Scoped)
+                .unwrap()
+                .items[0]
+                .wire,
             wire
         );
         assert!(
             public
-                .read_page(&first, box_id, 0)
+                .read_page(&first, box_id, 0, Access::Scoped)
                 .unwrap()
                 .items
                 .is_empty()
@@ -392,7 +420,13 @@ mod tests {
         let mut office = open();
         assert!(office.public_custody.is_some());
         let public = office.enable_public_custody().unwrap();
-        assert_eq!(public.deposit(&first, box_id, &overflow).unwrap().0, 257);
+        assert_eq!(
+            public
+                .deposit(&first, box_id, &overflow, Access::Scoped)
+                .unwrap()
+                .0,
+            257
+        );
         assert_eq!(
             public.watch_cursors(&first, &[*box_id]).unwrap(),
             [Some(257)]

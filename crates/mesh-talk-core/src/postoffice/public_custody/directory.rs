@@ -202,8 +202,7 @@ mod tests {
                     "https://example.org",
                     0,
                     Default::default(),
-                    vec![],
-                    vec![]
+                    Default::default()
                 )
                 .is_err()
         );

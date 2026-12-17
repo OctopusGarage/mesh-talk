@@ -65,6 +65,15 @@ pub fn public_custody_allows(rows: u32, bytes: u32, incoming_bytes: u32) -> bool
         .is_ok_and(|decision| decision == Admission::Accept)
 }
 
+/// Maximum number of forwarding routes per public account.
+#[cfg_attr(
+    all(target_arch = "wasm32", target_os = "unknown"),
+    wasm_bindgen::prelude::wasm_bindgen
+)]
+pub fn account_route_limit() -> u32 {
+    256
+}
+
 /// Retain one sealed contact list per device and mailbox within this account budget.
 #[cfg_attr(
     all(target_arch = "wasm32", target_os = "unknown"),

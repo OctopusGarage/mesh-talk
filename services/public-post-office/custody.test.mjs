@@ -240,9 +240,11 @@ test("custody survives process replacement, retries and account revocation", asy
     account,
     params,
     challengeMailbox = params.mailbox ?? mailbox,
+    actor = { pub, device },
   ) {
     const challenge = await call("challenge", account, {
       certificate: params.certificate,
+      device: actor.pub,
       mailbox: challengeMailbox,
     });
     assert.equal(challenge.status, 200);
@@ -257,13 +259,13 @@ test("custody survives process replacement, retries and account revocation", asy
       new Uint8Array(
         await crypto.subtle.sign(
           "Ed25519",
-          device.privateKey,
+          actor.device.privateKey,
           text(
             [
               "mesh-talk-public-office-v1",
               action,
               account,
-              pub,
+              actor.pub,
               params.mailbox ?? mailbox,
               nonce,
               payload,
@@ -354,6 +356,30 @@ test("custody survives process replacement, retries and account revocation", asy
     ),
   );
 
+  async function announce(account, expires, signatureOverride, certificate) {
+    const lease = JSON.stringify({
+      account,
+      device: pub,
+      mailbox,
+      expires,
+    });
+    const signature =
+      signatureOverride ??
+      hex(
+        new Uint8Array(
+          await crypto.subtle.sign(
+            "Ed25519",
+            device.privateKey,
+            text("mesh-talk-office-presence-v1\n" + lease),
+          ),
+        ),
+      );
+    return signed("presence", account, {
+      certificate,
+      packet: JSON.stringify({ lease, signature }),
+    });
+  }
+
   async function checkProviderMigration() {
     const original = runtime;
     const from = await mkdtemp(pathJoin(dir, "from-"));
@@ -378,6 +404,17 @@ test("custody survives process replacement, retries and account revocation", asy
     });
     const account = owner;
     const contacts = "4d544633" + "4b".repeat(28);
+    const inventoryKey = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
+    const inventoryId = hex(new Uint8Array(await crypto.subtle.exportKey("raw", inventoryKey.publicKey)));
+    const checkInventory = async () => {
+      const control = "4d544633" + "00".repeat(28);
+      const proof = await signed("presence-bridge", account, {
+        device: inventoryId, mailbox: control, packet: '{"discover":true}',
+      }, control, { device: inventoryKey, pub: inventoryId });
+      const result = await call("presence-bridge", account, proof);
+      assert.equal(result.status, 200);
+      assert.deepEqual((await result.json()).mailboxes, [contacts]);
+    };
     const delegates = ["32".repeat(32), "33".repeat(32)];
     const delegated = "4d544633" + "4c".repeat(28);
     const directory = async (body, box = contacts) =>
@@ -470,6 +507,7 @@ test("custody survives process replacement, retries and account revocation", asy
           }
           assert.equal((await identity?.json())?.publicKey, owner);
           assert.equal((await call("challenge", account, { device: revoked })).status, 403);
+          await checkInventory();
           await check();
         } finally {
           runtime = previous;
@@ -601,6 +639,18 @@ test("custody survives process replacement, retries and account revocation", asy
         }
         assert.equal((await directory(initial)).status, 200);
         await checkDirectory(initial);
+        const accountGrant = { role: "account", device: undefined, mailbox: undefined };
+        assert.equal((await call("grant", account, accountGrant, true)).status, 200);
+        assert.equal((await call("grant", account, {
+          role: "account-bridge", device: inventoryId, mailbox: undefined,
+        }, true)).status, 200);
+        const savedMailbox = mailbox;
+        mailbox = contacts;
+        const lease = await announce(account, Math.floor(Date.now() / 1000) + 14, undefined, certificate);
+        assert.equal((await call("presence", account, lease)).status, 200);
+        mailbox = savedMailbox;
+        assert.equal((await call("revoke", account, accountGrant, true)).status, 200);
+        await checkInventory();
         receipt = await deposit(account, event, 201);
         retired = await deposit(account, await makeEnvelope(), 201);
         pending = await signed("read", account, { after: 0 });
@@ -702,6 +752,9 @@ test("custody survives process replacement, retries and account revocation", asy
         )));
         assert.equal((await rpc("import", { payload, signature })).status, 409);
       }
+      await rejectRows(({ routes }) => { routes[0][1] = 0; });
+      await rejectRows(({ routes }) => { routes[0][0] = "4d544633" + "00".repeat(28); });
+      await rejectRows(({ account_bridges }) => { account_bridges[0][0] = "invalid"; });
       await rejectRows(({ revoked }) => revoked.push(...revoked));
       await rejectRows(({ directory }) => { directory[0][2] = 0; });
       await rejectRows(({ directory }) => { directory[0][3] = "x".repeat(120 * 1024 + 1); });
@@ -720,6 +773,7 @@ test("custody survives process replacement, retries and account revocation", asy
       assert.equal((await rpc("export")).status, 409);
       assert.equal((await rpc("rearm")).status, 200);
       await checkDirectory(initial);
+      await checkInventory();
       assert.equal((await call("read", account, pending)).status, 403);
       assert.equal(
         (await call("challenge", account, { device: revoked })).status,
@@ -1145,6 +1199,26 @@ test("custody survives process replacement, retries and account revocation", asy
               });
             if (attempt === 0) {
               assert.equal((await denied()).status, 200);
+              if (publicProfile) {
+                const bridge = { signing: transport };
+                for (const [action, value] of [["read", 0], ["deposit", Buffer.from(wire, "hex")]]) {
+                  const proof = await mailProof(local, bridge, owner, secondBox, action, value);
+                  assert.equal((await post(action, proof)).status, 403);
+                }
+                assert.deepEqual((await query(local)).mailboxes, []);
+                const admitted = { signing: device, certificate: { signature: bytes(certificate, 64) } };
+                await mailRequest(local, admitted, owner, secondBox, "deposit", Buffer.from(wire, "hex"));
+                assert.deepEqual((await query(local)).mailboxes, [secondBox]);
+                const exchange = (packet) =>
+                  mailRequest(local, admitted, owner, old, "presence", packet);
+                const expired = await announce(owner, Math.floor(Date.now()/1000)-1, undefined, certificate);
+                await assert.rejects(exchange(expired.packet));
+                assert.deepEqual((await query(local)).mailboxes, [secondBox]);
+                const request = await announce(owner, Math.floor(Date.now()/1000)+14, undefined, certificate);
+                assert.deepEqual(await exchange(request.packet), {});
+                const lookup = () => mailRequest(local, bridge, owner, old, "presence-bridge", "{}");
+                assert.equal((await lookup()).packet, request.packet);
+              }
               await runBridge(pathJoin(dir, "ac.json"), false);
               const page = await mailRequest(
                 local,
@@ -1403,6 +1477,11 @@ test("custody survives process replacement, retries and account revocation", asy
               const bridge = { signing: transport };
               const read = () =>
                 mailRequest(local, bridge, owner, secondBox, "read", 0);
+              if (publicProfile) {
+                const inventory = await query(local);
+                assert.deepEqual(inventory.mailboxes.sort(), [old, secondBox].sort());
+                assert.ok(inventory.denied.some((entry) => entry.device === pub));
+              }
               const retained = await read();
               assert.deepEqual(
                 retained.items
@@ -1592,29 +1671,6 @@ test("custody survives process replacement, retries and account revocation", asy
       });
     }
     const now = Math.floor(Date.now() / 1000);
-    async function announce(account, expires, signatureOverride, certificate) {
-      const lease = JSON.stringify({
-        account,
-        device: pub,
-        mailbox,
-        expires,
-      });
-      const signature =
-        signatureOverride ??
-        hex(
-          new Uint8Array(
-            await crypto.subtle.sign(
-              "Ed25519",
-              device.privateKey,
-              text("mesh-talk-office-presence-v1\n" + lease),
-            ),
-          ),
-        );
-      return signed("presence", account, {
-        certificate,
-        packet: JSON.stringify({ lease, signature }),
-      });
-    }
     async function subscribe(
       events = false,
       also,

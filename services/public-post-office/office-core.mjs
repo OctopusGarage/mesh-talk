@@ -896,7 +896,7 @@ export function accountClass(Base, checks) {
             sql.exec("DELETE FROM routes WHERE expires<=?", now);
             if (
               sql.exec("SELECT COUNT(*) AS n FROM routes").one().n >=
-              maximumRows
+              checks.accountRouteLimit
             )
               return [429, {}];
             discovered = true;

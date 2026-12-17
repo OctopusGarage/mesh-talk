@@ -756,8 +756,10 @@ mailbox.
 The native connector owns one authenticated account WSS session. It refreshes
 the pinned inventory at startup, on directory changes and on reconnect. The
 same session carries separately signed read and deposit requests for the
-discovered mailboxes. The Worker rechecks the account-bridge grant and the
-active mailbox route before committing an operation. One request occupies the
+discovered mailboxes. Both public hosts check the account bridge grant and the active mailbox
+route before reading or depositing mail. The native public host serves
+signed inventory and presence over HTTPS. It still needs the account WSS
+wake stream for immediate change notices. One request occupies the
 session at a time. On a lost reply, the connector retires the socket and
 retries the original envelope ID over HTTPS with a fresh proof.
 LAN commits wake the existing scoped mailbox watch and schedule one page
@@ -1266,8 +1268,20 @@ deadline and cursor. The existing relay maintenance owner wakes on new
 custody or the nearest expiry and deletes up to 64 expired rows per turn.
 Read authorization, duplicate custody and wake scope use the account key.
 [Offline native restore](#restore-a-public-account-into-a-stopped-native-relay)
-supports custody, scoped access and sealed phone contact lists. Public
-cutover still requires credential, notification and account routing parity.
+supports custody, scoped access, sealed phone contact lists, account
+bridges and their route deadlines. Public cutover still requires credential,
+notification and account WSS parity.
+
+Up to four account bridges can discover the account's active routes and
+signed device denials. Only a certified phone using account access may
+activate a route by depositing valid mail or presenting a signed lease.
+Each account retains at most 256 routes for seven days. Renew an active
+route at most once per hour. New admissions reclaim expired rows in that
+account. Reads, watches and bridge deposits cannot extend a deadline.
+The native profile reads routes on demand without a startup scan or timer.
+It holds up to 256 short-lived presence packets across accounts in memory.
+These expire within 15 seconds and are discarded on restart. Inventory
+and mail authorization survive restart independently of those packets.
 
 Public hosts keep up to 64 sealed contact lists per account, each at most
 120 KiB of UTF-8 data. A device can update its own mailbox entry at capacity.
@@ -1366,8 +1380,7 @@ Keep the source offline. Use a private snapshot, a separate password file
 and the original pinned office identity. Run the native preflight above.
 The verifier reports counts even for accounts that need additional host
 capabilities. Restore rejects accounts with passkeys, push settings or
-alerts, disabled settings, account bridges or route
-records. Leave such accounts on their current host. Never strip rows to
+alerts or disabled settings. Leave such accounts on their current host. Never strip rows to
 make a snapshot pass.
 
 For the first import into a new profile, put the WebCrypto Ed25519
