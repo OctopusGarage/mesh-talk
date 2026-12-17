@@ -16,6 +16,8 @@ import {
 import { build } from "esbuild";
 import { Miniflare } from "miniflare";
 import { sendNodeOfficeFrame } from "./node-socket-output.mjs";
+import { openOfficeStorage } from "./node-office-storage.mjs";
+import { accountClass } from "./office-core.mjs";
 import {
   bytes,
   digest,
@@ -119,6 +121,43 @@ async function withNodeOffice(dir, verifier, run) {
     await stop();
   }
 }
+
+test("office migration pauses expiry only for the selected account", async () => {
+  const directory = await mkdtemp(pathJoin(tmpdir(), "mesh-office-alarm-"));
+  const Account = accountClass(
+    class {
+      constructor(ctx) {
+        this.ctx = ctx;
+      }
+    },
+  );
+  try {
+    for (const id of ["moving", "other"]) {
+      const storage = openOfficeStorage(pathJoin(directory, id + ".sqlite"));
+      try {
+        const office = new Account(
+          { storage, id: { equals: (selected) => selected === id } },
+          {
+            OFFICE_MIGRATION_ACCOUNT: "moving",
+            MAIL: { idFromName: (name) => name },
+          },
+        );
+        storage.sql.exec(
+          "INSERT INTO mail(mailbox,id,wire,expires) VALUES('','',X'01',1)",
+        );
+        await office.alarm();
+        assert.equal(
+          storage.sql.exec("SELECT COUNT(*) AS n FROM mail").one().n,
+          id === "moving" ? 1 : 0,
+        );
+      } finally {
+        storage.close();
+      }
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 test("custody survives process replacement, retries and account revocation", async () => {
   const dir = await mkdtemp(pathJoin(tmpdir(), "mesh-office-"));

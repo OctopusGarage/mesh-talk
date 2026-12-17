@@ -1018,7 +1018,15 @@ export function accountClass(
       return answer;
     }
     async alarm() {
-      if (this.config.OFFICE_MIGRATION_ACCOUNT) return;
+      const migrating = this.config.OFFICE_MIGRATION_ACCOUNT;
+      // Alarms are scheduled per account. Other accounts keep their expiry
+      // and push deadlines while public ingress is paused for the handoff.
+      if (
+        migrating &&
+        (!this.ctx.id ||
+          this.ctx.id.equals(this.config.MAIL.idFromName(migrating)))
+      )
+        return;
       this.sql.exec("DELETE FROM mail WHERE expires<=?", Date.now());
       await drain(this.ctx, this.config);
       await this.#armStoredWork();

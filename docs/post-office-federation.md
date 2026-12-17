@@ -1155,7 +1155,8 @@ this with two local directories.
    offline before enabling its maintenance deployment. Keep the source offline
    through verification and cutover. On the Worker, set
    `OFFICE_MIGRATION_ACCOUNT` to the exact allowlisted account during the move.
-   This pauses public traffic and alarms for the entire Worker deployment.
+   This pauses public traffic for the Worker deployment and alarms for the
+   selected account.
 2. On Node, from `services/public-post-office`, run
    `node office-snapshot-cli.mjs export BINDINGS DIRECTORY ACCOUNT OFFICE_KEY SNAPSHOT`
    against the stopped source. Use `import` with the same arguments on an empty
