@@ -136,6 +136,10 @@ it("debounces drafts, drops stale translations after a target change and cancels
             recent: [],
             missing: false,
             markMissing: vi.fn(),
+            installation: 0,
+            prepared: vi.fn(),
+            retryLoad: undefined,
+            retrySave: undefined,
           },
         },
         createElement(Preview, { text }),
@@ -228,6 +232,10 @@ it("limits automatic translation to the selected side and allows manual translat
               recent: [],
               missing: false,
               markMissing: vi.fn(),
+              installation: 0,
+              prepared: vi.fn(),
+              retryLoad: undefined,
+              retrySave: undefined,
             },
           },
           createElement(Message, { mine: true }),
@@ -324,6 +332,16 @@ it("keeps the acknowledged target on download cancellation and updates an inheri
     expect(select.value).toBe("en");
     expect(writes).toEqual([]);
     expect(host.querySelector('[role="alert"]')).toBeTruthy();
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[role="alert"] button')!.click(),
+    );
+    expect(
+      ipc.mock.calls.filter(
+        ([cmd, args]) =>
+          cmd === "translate_message" && (args as { mode: number }).mode === 2,
+      ),
+    ).toHaveLength(2);
+    expect(writes).toEqual([]);
     await change("zh");
     expect(writes).toEqual(["defaults"]);
     expect(host.querySelector("output")?.textContent).toBe("zh");

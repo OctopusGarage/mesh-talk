@@ -1,5 +1,7 @@
 {
   "translation": {
+    "unchanged": "无需翻译或未识别出语言。",
+    "translating": "翻译中…",
     "auto": "自动翻译消息",
     "translate": "译为{{language}}",
     "copy": "复制译文",
@@ -12,11 +14,11 @@
     "both": "双方消息",
     "incoming": "仅收到的消息",
     "outgoing": "仅发出的消息",
-    "preview": "输入时预览译文",
+    "preview": "预览草稿译文",
     "apply": "使用译文",
     "listen": "朗读译文",
-    "reset": "恢复默认设置",
-    "local": "仅在此 Mac 上翻译，发送时保留输入框中的内容。",
+    "reset": "跟随全局设置",
+    "local": "译文仅自己可见。",
     "download": "下载语言包",
     "retry": "重试",
     "installed": "可用",
@@ -1337,6 +1339,7 @@
     "storageFull": "磁盘空间不足。请清理空间或更换保存位置后重试。",
     "approvalFailed": "无法更新附件接收决定：{{error}}",
     "globalReceiveMode": "接收文件和文件夹",
+    "receiveAction": "文件接收",
     "contactReceiveMode": "来自此联系人的文件和文件夹",
     "contactSettings": "联系人设置",
     "receiveModeDesc": "选择是否自动开始传输附件。图片和消息仍会正常接收。",
@@ -1719,6 +1722,9 @@
     "noDeviceChanges": "没有已记录的设备变更。"
   },
   "members": {
+    "rosterFailed": "成员列表可能已过期。",
+    "activityFailed": "无法加载群动态。",
+    "noInvites": "暂无可邀请的联系人。",
     "declareSharing": "声明愿意共享",
     "declareHelp": "告诉本群成员你愿意用这台设备协助共享。部分成员只向声明者提供缓存附件。",
     "sharingDeclared": "本设备已在此群声明愿意共享。",
@@ -1779,6 +1785,7 @@
     "savedLeaveOptions": "退出正在处理中，将使用本次请求保存的选项。"
   },
   "temporary": {
+    "settings": "临时聊天设置",
     "alone": "目前只有你一人，可以邀请其他人或结束会话。",
     "unavailable": "已选联系人暂不可用，请重新打开窗口选择。",
     "optionalTitle": "会话标题（可选）",

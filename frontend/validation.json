@@ -5,6 +5,8 @@
       "id": "frontend-chat-translation",
       "paths": [
         "frontend/src/features/chat/ConversationTranslation.tsx",
+        "frontend/src/features/chat/AttachmentReceiveSettings.tsx",
+        "frontend/e2e/minimum-window.spec.ts",
         "frontend/src/features/chat/Composer.tsx",
         "frontend/src/features/chat/settings/GeneralSettings.tsx",
         "frontend/src/features/chat/useConversationTranslation.ts",
@@ -27,7 +29,7 @@
         "guide": "docs/settings.md#chat-translation-on-mac",
         "invariants": [
           {
-            "name": "Only device preferences persist. Visible ordinary text and draft previews share one native slot. Applying a preview requires an explicit action and never sends it.",
+            "name": "More is the shared entry in direct and group chats. Enabled translation never adds a header control. Only device preferences persist. Visible ordinary text and draft previews share one native slot. Applying a preview requires an explicit action and never sends it.",
             "reference": "docs/settings.md#chat-translation-on-mac"
           }
         ]

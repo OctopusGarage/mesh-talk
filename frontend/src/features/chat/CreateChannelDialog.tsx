@@ -43,8 +43,8 @@ export function TemporaryLauncher({ account }: { account?: string }) {
     <>
       <Button
         variant="ghost"
-        size="icon"
-        className="h-8 w-8"
+        size={account ? "sm" : "icon"}
+        className={account ? undefined : "h-8 w-8"}
         title={t("temporary.title")}
         aria-label={t("temporary.title")}
         onClick={() => setOpen(true)}

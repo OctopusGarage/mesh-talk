@@ -1312,6 +1312,7 @@ export function Composer({
             <DraftTranslation
               text={text}
               apply={(next) => {
+                setMentionQuery(null);
                 setDraftText(next);
                 onDraftChange?.(next);
                 ref.current?.focus();

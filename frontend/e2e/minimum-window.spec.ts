@@ -1,5 +1,5 @@
 import { expect, test } from "./tauri-mock";
-import { enterChat, openBobDm } from "./helpers/session";
+import { CHANNEL, enterChat, openBobDm } from "./helpers/session";
 import { openSidebarMenuAction } from "./helpers/sidebar-actions";
 import {
   expectDialogFitsViewport,
@@ -64,4 +64,136 @@ test("conversation controls stay inside a narrow pane after sidebar resize", asy
   );
   await expectElementsWithin(page, '[data-testid="composer-input"]', "main");
   await expectNoHorizontalOverflow(page, "narrow conversation pane");
+});
+
+test.describe("conversation actions on Mac", () => {
+  test.use({
+    userAgent:
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15",
+  });
+  for (const locale of [
+    "en",
+    "zh-Hans",
+    "zh-Hant",
+    "yue",
+    "es",
+    "pt-BR",
+    "ja",
+    "ko",
+  ]) {
+    test(`More fits the conversation without clipping actions in ${locale}`, async ({
+      page,
+    }, testInfo) => {
+      await page.addInitScript(
+        (lang) => localStorage.setItem("mesh-talk-lang", lang),
+        locale,
+      );
+      await enterChat(page);
+      await page.evaluate(() => {
+        const api = (
+          window as unknown as {
+            __TAURI_INTERNALS__: {
+              invoke: (cmd: string, args: unknown) => Promise<unknown>;
+            };
+          }
+        ).__TAURI_INTERNALS__;
+        const invoke = api.invoke.bind(api);
+        api.invoke = async (cmd, args) =>
+          cmd === "conversation_translation"
+            ? {
+                enabled: true,
+                target: "zh-TW",
+                direction: "both",
+                preview: false,
+                inherited: false,
+              }
+            : cmd === "translate_message"
+              ? (args as { mode: number }).mode === 1
+                ? [0, JSON.stringify({ "zh-TW": true, en: true })]
+                : [1, ""]
+              : invoke(cmd, args);
+      });
+      await openBobDm(page);
+      await expect(page.locator("html")).toHaveAttribute("lang", locale);
+      const trigger = page.getByTestId("conversation-more");
+      const menu = page.getByTestId("conversation-actions");
+      const headerTranslation = page
+        .getByTestId("conversation-header")
+        .locator('[data-testid^="translation-"],svg.lucide-languages');
+      if (locale === "en") {
+        const message = page
+          .locator('[aria-keyshortcuts="Shift+F10"]')
+          .filter({ hasText: "hey, welcome to the mesh" })
+          .first();
+        await message.focus();
+        await page.keyboard.press("Shift+F10");
+        await expect(page.getByTestId("message-context-menu")).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(message).toBeFocused();
+      }
+      for (const width of [960, 760]) {
+        await page.setViewportSize({ width, height: 600 });
+
+        await trigger.click();
+        await expect(menu).toBeVisible();
+        await expect(menu.getByTestId("translation-menu")).toContainText(
+          "ZH-TW",
+        );
+        await expect(headerTranslation).toHaveCount(0);
+        if (width === 760)
+          await page.addStyleTag({
+            content:
+              'html {font-size:20px!important} [role="dialog"] button {font-size:17px!important}',
+          });
+        await expect(menu.getByRole("button")).toHaveCount(5);
+        await page.evaluate(() => document.fonts.ready);
+        await testInfo.attach(`menu-${width}`, {
+          body: await menu.screenshot({
+            path: testInfo.outputPath(`menu-${width}.png`),
+            animations: "disabled",
+          }),
+          contentType: "image/png",
+        });
+        const overflow = await menu.evaluate((el) =>
+          [el, ...el.querySelectorAll("button,span")]
+            .filter(
+              (node) =>
+                node.scrollWidth > node.clientWidth + 1 ||
+                node.scrollHeight > node.clientHeight + 1,
+            )
+            .map((node) => [
+              node.textContent,
+              node.scrollWidth,
+              node.clientWidth,
+            ]),
+        );
+        expect.soft(overflow).toEqual([]);
+        const icons = await menu
+          .locator("button svg")
+          .evaluateAll((icons) =>
+            icons.map((svg) => svg.getBoundingClientRect().left),
+          );
+        expect(Math.max(...icons) - Math.min(...icons)).toBeLessThan(1);
+        await menu.getByTestId("translation-menu").click();
+        const panel = page.getByTestId("translation-options");
+        await expect(panel).toBeVisible();
+        await expect(panel.getByRole("switch").first()).toBeChecked();
+        expect(
+          await panel.evaluate((el) => el.scrollWidth - el.clientWidth),
+        ).toBe(0);
+        await page.keyboard.press("Escape");
+        await expect(panel).toBeHidden();
+        await page.keyboard.press("Escape");
+        await expect(menu).toBeHidden();
+      }
+      await page.getByTestId(`conversation-row-${CHANNEL.id}`).click();
+
+      await trigger.click();
+      await expect(menu.getByTestId("translation-menu")).toContainText("ZH-TW");
+      await expect(headerTranslation).toHaveCount(0);
+      expect(await menu.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(
+        0,
+      );
+    });
+  }
 });

@@ -499,11 +499,14 @@
       "name": "Review invitations and manage members",
       "subject_file": "frontend/src/features/chat/MembersDialog.tsx",
       "min_score": 0.85,
-      "scenario": "Review the desktop flow to review invitations and manage members.",
+      "scenario": "Open Members to inspect people and invite someone. Open More to manage group settings. Check a regular member, owner and read-only reference.",
       "rubric": [
-        "Separate joining, viewing, messaging and membership changes with role-appropriate controls."
+        "Separate joining, viewing, messaging and membership changes with role-appropriate controls. Keep settings, departure and dissolution outside the roster. Distinguish shared settings from personal preferences and confirm destructive actions."
       ],
       "context_files": [
+        "frontend/src/features/chat/ConversationView.tsx",
+        "frontend/src/features/chat/ConversationTranslation.tsx",
+        "frontend/src/features/chat/GroupPreferences.tsx",
         "frontend/src/features/chat/MemberProfileDialog.tsx",
         "frontend/src/features/chat/PendingChannelInvite.tsx",
         "frontend/src/features/chat/VirtualRosterList.tsx",
@@ -1032,10 +1035,19 @@
       "min_score": 0.85,
       "scenario": "Open More in a direct chat and a group. Choose a target and direction, copy or hide a result, switch chats during translation, then preview and explicitly apply a draft. Reset the chat to device defaults.",
       "rubric": [
-        "Keep the original readable and unchanged when sending or copying. Show the local scope and active state of the toggle.",
+        "Use More as the only chat-level translation entry in both direct and group chats. Enabling translation must not add a header button or sentence. The More menu must have short localized action labels, aligned icons, no clipped labels and no horizontal scrolling at minimum width, with larger type and long target names. Preserve full accessible names. A width cap or hiding overflow alone does not count.",
+        "Keep the original readable and unchanged when sending or copying. Show the private display scope and active state of the toggle.",
         "Exclude protected and concealed content. Never display another peer's pending result. Keep missing-language recovery actionable."
       ],
       "context_files": [
+        "frontend/src/features/chat/VerifyContactDialog.tsx",
+        "frontend/src/features/chat/CreateChannelDialog.tsx",
+        "frontend/src/features/chat/MembersDialog.tsx",
+        "frontend/src/features/chat/Composer.tsx",
+        "frontend/src/features/chat/translationQueue.ts",
+        "frontend/src/features/chat/AttachmentReceiveSettings.tsx",
+        "frontend/src/components/ui/button.tsx",
+        "frontend/src/components/ui/popover.tsx",
         "frontend/src/features/chat/useConversationTranslation.ts",
         "frontend/src/features/chat/MessageBubble.tsx",
         "frontend/src/features/chat/ConversationView.tsx",
@@ -1043,7 +1055,8 @@
       ],
       "context_json_sections": {
         "frontend/src/locales/en.json": [
-          "translation"
+          "translation",
+          "files", "members", "temporary", "verify", "recallMode"
         ]
       }
     }

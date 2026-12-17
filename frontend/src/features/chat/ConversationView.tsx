@@ -1,9 +1,5 @@
 import { Close as CloseMore } from "@radix-ui/react-popover";
-import {
-  ConversationMain,
-  TranslationToggle,
-  ConversationMore,
-} from "./ConversationTranslation";
+import { ConversationMain, ConversationMore } from "./ConversationTranslation";
 import {
   ForwardDialog,
   CameraCaptureDialog,
@@ -216,6 +212,7 @@ export function ConversationView() {
     },
     [conversationScope],
   );
+  const moreTrigger = useRef<HTMLButtonElement>(null);
   const [recallDialog, setRecallDialog] = useState<string | null>(null);
   const [selection, selectExpiry] = useState<{
     scope: string;
@@ -612,9 +609,10 @@ export function ConversationView() {
   const recipient =
     peer && peerName ? { account: peer, name: peerName } : undefined;
 
-  const more = (verify: React.ReactNode) =>
-    !isPersonal && (recipient || (owner && myAccountId && !readOnly)) ? (
-      <ConversationMore key={conversationScope}>
+  const more = (verify: React.ReactNode, settings?: React.ReactElement) =>
+    !isPersonal &&
+    (settings || recipient || (owner && myAccountId && !readOnly)) ? (
+      <ConversationMore key={conversationScope} triggerRef={moreTrigger}>
         {recipient && <AttachmentReceiveSettings account={recipient.account} />}
         {owner && myAccountId && !readOnly && (
           <CloseMore asChild>
@@ -632,6 +630,12 @@ export function ConversationView() {
         {recipient && active.kind === "account" && (
           <TemporaryLauncher account={active.id} />
         )}
+        {settings && (
+          <>
+            {(recipient || !readOnly) && <div className="my-1 border-t" />}
+            <CloseMore asChild>{settings}</CloseMore>
+          </>
+        )}
         {verify && (
           <>
             <div className="my-1 border-t" />
@@ -640,6 +644,17 @@ export function ConversationView() {
         )}
       </ConversationMore>
     ) : null;
+  const actions = (settings?: React.ReactElement) =>
+    recipient ? (
+      <VerifyContactDialog
+        key={`verify:${conversationScope}`}
+        accountId={recipient.account}
+        name={recipient.name}
+        actions={(verify) => more(verify, settings)}
+      />
+    ) : (
+      more(null, settings)
+    );
   return (
     // min-w-0 lets this flex child shrink below its content's intrinsic width, so a wide
     // message/image wraps within the pane instead of pushing it past the window edge (and
@@ -737,7 +752,6 @@ export function ConversationView() {
         ) : (
           <div className="flex-1" />
         )}
-        <TranslationToggle status />{" "}
         <ConversationHistoryDialog
           conversation={{ ...active, name: headerName }}
         />
@@ -757,19 +771,16 @@ export function ConversationView() {
           />
         )}
         {isChannel &&
-          !previousAccount &&
-          (sharedReference || (!archived && !pendingInvite)) && (
-            <MembersDialog key={key} dissolved={dissolved} />
-          )}
-        {recipient ? (
-          <VerifyContactDialog
-            key={`verify:${conversationScope}`}
-            accountId={recipient.account}
-            name={recipient.name}
-            actions={more}
+        !previousAccount &&
+        (sharedReference || (!archived && !pendingInvite)) ? (
+          <MembersDialog
+            key={conversationScope}
+            dissolved={dissolved}
+            renderActions={actions}
+            moreTrigger={moreTrigger}
           />
         ) : (
-          more(null)
+          actions()
         )}
       </header>
       {activeChannel?.temporary && (

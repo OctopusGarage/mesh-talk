@@ -1,5 +1,7 @@
 {
   "translation": {
+    "unchanged": "번역이 필요 없거나 언어를 감지하지 못했습니다.",
+    "translating": "번역 중…",
     "auto": "메시지 자동 번역",
     "translate": "{{language}}(으)로 번역",
     "copy": "번역 복사",
@@ -12,11 +14,11 @@
     "both": "주고받은 메시지",
     "incoming": "받은 메시지만",
     "outgoing": "보낸 메시지만",
-    "preview": "입력 중 번역 미리 보기",
+    "preview": "초안 번역 미리 보기",
     "apply": "번역 사용",
     "listen": "소리 내어 읽기",
-    "reset": "기본값 복원",
-    "local": "이 Mac에서만 번역하며 입력란의 내용을 그대로 전송합니다.",
+    "reset": "전체 설정 따르기",
+    "local": "번역은 나에게만 표시됩니다.",
     "download": "언어 다운로드",
     "retry": "다시 시도",
     "installed": "사용 가능",
@@ -1337,6 +1339,7 @@
     "storageFull": "디스크 공간이 부족합니다. 공간을 확보하거나 다른 저장 위치를 선택하고 다시 시도하세요.",
     "approvalFailed": "첨부 파일 수신 승인을 변경하지 못했습니다: {{error}}",
     "globalReceiveMode": "파일 및 폴더 수신",
+    "receiveAction": "파일 받기",
     "contactReceiveMode": "이 연락처의 파일 및 폴더",
     "contactSettings": "연락처 설정",
     "receiveModeDesc": "첨부 파일 전송을 자동으로 시작할지 선택합니다. 이미지, 스티커 및 메시지는 정상적으로 수신됩니다.",
@@ -1719,6 +1722,9 @@
     "noDeviceChanges": "기록된 기기 변경 사항이 없습니다."
   },
   "members": {
+    "rosterFailed": "멤버 목록이 최신이 아닐 수 있습니다.",
+    "activityFailed": "활동을 불러오지 못했습니다.",
+    "noInvites": "초대할 다른 연락처가 없습니다.",
     "declareSharing": "공유 의사 밝히기",
     "declareHelp": "이 기기로 공유할 의사가 있음을 그룹에 알립니다. 일부 멤버는 이 의사를 밝힌 경우에만 캐시 파일을 제공합니다.",
     "sharingDeclared": "이 기기는 그룹에 공유 의사를 밝혔습니다.",
@@ -1779,6 +1785,7 @@
     "savedLeaveOptions": "나가는 중입니다. 이 요청에 저장된 옵션이 적용됩니다."
   },
   "temporary": {
+    "settings": "임시 채팅 설정",
     "alone": "현재 나만 참여 중입니다. 다른 사람을 초대하거나 대화를 종료하세요.",
     "unavailable": "선택한 연락처를 사용할 수 없습니다. 창을 다시 열고 선택하세요.",
     "optionalTitle": "제목(선택 사항)",

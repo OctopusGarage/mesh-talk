@@ -1,5 +1,7 @@
 {
   "translation": {
+    "unchanged": "翻訳が不要か、言語を検出できませんでした。",
+    "translating": "翻訳中…",
     "auto": "メッセージを自動翻訳",
     "translate": "{{language}}に翻訳",
     "copy": "訳文をコピー",
@@ -12,11 +14,11 @@
     "both": "送受信",
     "incoming": "受信のみ",
     "outgoing": "送信のみ",
-    "preview": "入力中に翻訳をプレビュー",
+    "preview": "下書きの翻訳をプレビュー",
     "apply": "翻訳を使用",
     "listen": "読み上げる",
-    "reset": "デフォルトに戻す",
-    "local": "この Mac でのみ翻訳し、入力欄の内容をそのまま送信します。",
+    "reset": "全体設定に戻す",
+    "local": "翻訳は自分にのみ表示されます。",
     "download": "言語をダウンロード",
     "retry": "再試行",
     "installed": "利用可能",
@@ -1337,6 +1339,7 @@
     "storageFull": "空き容量が不足しています。容量を確保するか、保存先を変更して再試行してください。",
     "approvalFailed": "受信設定を更新できませんでした: {{error}}",
     "globalReceiveMode": "ファイルとフォルダーの受信",
+    "receiveAction": "ファイル受信",
     "contactReceiveMode": "この連絡先からのファイルとフォルダー",
     "contactSettings": "連絡先の設定",
     "receiveModeDesc": "添付ファイルの自動受信を選択します。画像やメッセージは通常どおり届きます。",
@@ -1719,6 +1722,9 @@
     "noDeviceChanges": "デバイス変更の記録はありません。"
   },
   "members": {
+    "rosterFailed": "メンバー一覧が古い可能性があります。",
+    "activityFailed": "履歴を読み込めませんでした。",
+    "noInvites": "招待できる連絡先がありません。",
     "declareSharing": "共有を表明する",
     "declareHelp": "この端末から共有する意思をグループに伝えます。キャッシュの提供にこの表明を求めるメンバーもいます。",
     "sharingDeclared": "この端末はグループで共有を表明済みです。",
@@ -1779,6 +1785,7 @@
     "savedLeaveOptions": "退出処理中です。このリクエストに保存された設定を適用します。"
   },
   "temporary": {
+    "settings": "一時チャット設定",
     "alone": "参加者はあなただけです。他の人を招待するか、チャットを終了できます。",
     "unavailable": "選択した連絡先が利用できません。画面を開き直して選択してください。",
     "optionalTitle": "タイトル（任意）",

@@ -6,7 +6,7 @@ import {
   type ComponentProps,
   useEffectEvent,
 } from "react";
-import { ChevronDown, Ellipsis, Download, Languages } from "lucide-react";
+import { Ellipsis, Download, Languages } from "lucide-react";
 import {
   Popover,
   PopoverTrigger,
@@ -50,13 +50,15 @@ function Options({
   const { t, i18n } = useTranslation();
   const [languages, set] = useState<Record<string, boolean>>({});
   const [prepare, select] = useState("");
-  const [error, fail] = useState(false);
+  const [error, fail] = useState<string | null>(null);
   const [reload, retry] = useState(0);
   const { scope, target, update } = state;
-  const accept = useEffectEvent(
-    (code: string) => void update({ target: code }),
-  );
+  const accept = useEffectEvent((code: string) => {
+    state.prepared();
+    if (code !== target) void update({ target: code });
+  });
   useEffect(() => {
+    if (state.retryLoad) return;
     return nativeRequest(
       scope,
       prepare || target,
@@ -66,19 +68,31 @@ function Options({
         if (prepare) {
           select("");
           if (!status) accept(prepare);
-          else fail(true);
+          else fail(prepare);
         } else {
           try {
             set(JSON.parse(value));
           } catch {
-            fail(true);
+            fail("");
           }
         }
       },
     );
-  }, [scope, prepare, target, reload]);
+  }, [scope, prepare, target, reload, state.retryLoad]);
+  if (state.retryLoad)
+    return (
+      <div
+        role="alert"
+        className="flex items-center justify-between gap-2 text-sm"
+      >
+        {t("translation.failed")}
+        <Button size="sm" variant="ghost" onClick={state.retryLoad}>
+          {t("translation.retry")}
+        </Button>
+      </div>
+    );
   const chooseLanguage = (code: string) => {
-    fail(false);
+    fail(null);
     select(code);
   };
   const rank = (code: string) =>
@@ -115,18 +129,21 @@ function Options({
         <select
           className={control}
           value={prepare || target}
+          aria-busy={!names.length && error === null}
           disabled={!names.length}
           onChange={(e) => {
             const code = e.target.value;
             if (languages[code]) {
-              fail(false);
+              fail(null);
               void update({ target: code });
             } else chooseLanguage(code);
           }}
         >
           {!(target in languages) && (
             <option value={target}>
-              {languageName(target, i18n.language)}
+              {!names.length && error === null
+                ? t("common.loading")
+                : languageName(target, i18n.language)}
             </option>
           )}
           {names.map(({ code, label }) => (
@@ -182,21 +199,37 @@ function Options({
         />
       </label>
       {!defaults && !state.inherited && (
-        <Button size="sm" variant="ghost" onClick={() => void update(null)}>
+        <Button
+          size="sm"
+          variant="ghost"
+          className="h-auto max-w-full px-0 py-1.5 text-xs text-muted-foreground whitespace-normal hover:bg-transparent hover:text-foreground"
+          onClick={() => void update(null)}
+        >
           {t("translation.reset")}
         </Button>
       )}
-      {(state.failed || error) && (
+      {(state.failed || error !== null) && (
         <p role="alert" className="text-xs text-destructive">
           {t("translation.failed")}{" "}
-          {error && (
+          {state.retrySave && (
             <button
+              className="mr-2 underline"
+              type="button"
+              onClick={state.retrySave}
+            >
+              {t("common.save")}
+            </button>
+          )}
+          {error !== null && (
+            <button
+              type="button"
               onClick={() => {
-                fail(false);
-                retry(reload + 1);
+                fail(null);
+                if (error) select(error);
+                else retry(reload + 1);
               }}
             >
-              {t("translation.retry")}
+              {t(error ? "translation.download" : "translation.retry")}
             </button>
           )}
         </p>
@@ -217,10 +250,10 @@ export function TranslationDefaults() {
     </div>
   ) : null;
 }
-export function TranslationToggle({ status = false }: { status?: boolean }) {
+function TranslationMenuItem() {
   const state = useContext(TranslationContext);
   const { t, i18n } = useTranslation();
-  if (!state || (status && !state.enabled)) return null;
+  if (!state) return null;
   const name = languageName(state.target, i18n.language);
   const label = t("translation.translate", { language: name });
   return (
@@ -229,41 +262,48 @@ export function TranslationToggle({ status = false }: { status?: boolean }) {
         <Button
           variant="ghost"
           size="sm"
-          title={label}
-          aria-label={status ? label : t("translation.title")}
-          className={
-            status
-              ? "max-w-36 gap-1 truncate text-xs text-signal"
-              : "w-full justify-start gap-3"
+          data-testid="translation-menu"
+          aria-description={state.missing ? t("translation.pack") : undefined}
+          title={state.enabled ? label : t("translation.title")}
+          aria-label={
+            state.enabled
+              ? t("translation.title") + " · " + label
+              : t("translation.title")
           }
         >
           <Languages className="size-4" />
-          {status ? (
-            <>
-              <span className="hidden truncate @[480px]:inline">{label}</span>
-              {state.missing ? (
-                <Download className="size-3" />
-              ) : (
-                <ChevronDown className="size-3" />
-              )}
-            </>
-          ) : (
-            <>
-              {t("translation.title")}
-              <span className="ml-auto truncate text-xs text-muted-foreground">
-                {state.enabled ? name : ""}
-              </span>
-            </>
+          <span className="min-w-0">{t("translation.title")}</span>
+          {state.missing && (
+            <Download className="size-3 text-muted-foreground" />
+          )}
+          {state.enabled && (
+            <span
+              className="ml-auto min-w-0 text-xs font-medium text-muted-foreground"
+              aria-hidden="true"
+            >
+              {state.target.toUpperCase()}
+            </span>
           )}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-80 p-4">
+      <PopoverContent
+        align="end"
+        data-testid="translation-options"
+        className="w-80 p-4"
+      >
         <Options key={state.scope} state={state} />
       </PopoverContent>
     </Popover>
   );
 }
-export function ConversationMore({ children }: { children: React.ReactNode }) {
+export function ConversationMore({
+  children,
+  triggerRef,
+}: {
+  children: React.ReactNode;
+  triggerRef?: React.Ref<HTMLButtonElement>;
+}) {
+  const state = useContext(TranslationContext);
   const { t } = useTranslation();
   return (
     <Popover>
@@ -271,7 +311,9 @@ export function ConversationMore({ children }: { children: React.ReactNode }) {
         <Button
           variant="ghost"
           size="icon"
+          ref={triggerRef}
           data-testid="conversation-more"
+          aria-description={state?.missing ? t("translation.pack") : undefined}
           aria-label={t("sidebar.moreActions")}
           title={t("sidebar.moreActions")}
         >
@@ -280,9 +322,10 @@ export function ConversationMore({ children }: { children: React.ReactNode }) {
       </PopoverTrigger>
       <PopoverContent
         align="end"
-        className="flex w-64 flex-col [&_button]:w-full [&_button]:justify-start [&_button]:gap-3 [&_button]:px-3"
+        data-testid="conversation-actions"
+        className="flex w-60 flex-col [&_button]:h-auto [&_button]:min-h-9 [&_button]:w-full [&_button]:min-w-0 [&_button]:shrink-0 [&_button]:justify-start [&_button]:gap-2.5 [&_button]:px-2.5 [&_button]:py-2 [&_button]:text-left [&_button]:leading-snug [&_button]:whitespace-normal [&_button]:[overflow-wrap:anywhere]"
       >
-        <TranslationToggle />
+        <TranslationMenuItem />
         {children}
       </PopoverContent>
     </Popover>
@@ -295,7 +338,12 @@ export function DraftTranslation({
   text: string;
   apply: (v: string) => void;
 }) {
-  const { result, target } = useMessageTranslation("draft", text, true, true);
+  const { result, target, request } = useMessageTranslation(
+    "draft",
+    text,
+    true,
+    true,
+  );
   const { t } = useTranslation();
   if (result && result.status > 1)
     return (
@@ -306,6 +354,15 @@ export function DraftTranslation({
             : result.status === 4
               ? "translation.unsupported"
               : "translation.failed",
+        )}{" "}
+        {result.status !== 4 && (
+          <button
+            type="button"
+            className="text-signal underline"
+            onClick={() => request(true)}
+          >
+            {t("translation.retry")}
+          </button>
         )}
       </p>
     );
@@ -315,6 +372,7 @@ export function DraftTranslation({
       <Languages className="size-4 shrink-0 text-muted-foreground" />
       <span
         lang={target}
+        tabIndex={0}
         dir="auto"
         className="max-h-24 flex-1 overflow-auto whitespace-pre-wrap break-words"
       >

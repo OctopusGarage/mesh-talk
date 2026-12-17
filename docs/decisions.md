@@ -1925,6 +1925,13 @@ consented routes, never the global picker or a suggestion alone. Pin before
 an ambiguous submission and preserve that owner on retry. See
 [foreground notifications](post-office-federation.md#foreground-phone-notifications).
 
+## Separate the group roster from group settings
+
+Members owns profile lookup, invitations, removal and ownership transfer.
+More opens group settings directly. Keep shared information and history
+before device preferences and activity. Put confirmed departure and dissolution
+at the end, outside the roster. See [channels](help/topics/channels.md).
+
 ## Keep chat translation local to the Mac
 
 Link the Swift bridge into the desktop executable. Hardened ad-hoc builds lack
@@ -1933,7 +1940,8 @@ Keep system Translation frameworks weakly linked and create the SwiftUI host
 on demand on macOS 15. Keep device preferences and authorization in
 the Rust desktop host. Conversation overrides take precedence over device
 defaults. Only an explicit action can copy a draft preview into the editor.
-Keep identity-change warnings visible when other controls move to More.
+Keep chat translation in More for direct and group chats, even when enabled.
+Show the target there and keep identity-change warnings visible in the header.
 See [chat translation](settings.md#chat-translation-on-mac).
 
 ## Share protocol code below the browser and office entry points

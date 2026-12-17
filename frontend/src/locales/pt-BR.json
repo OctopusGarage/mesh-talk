@@ -1,5 +1,7 @@
 {
   "translation": {
+    "unchanged": "Tradução desnecessária ou idioma não detectado.",
+    "translating": "Traduzindo…",
     "auto": "Traduzir automaticamente",
     "translate": "Traduzir para {{language}}",
     "copy": "Copiar tradução",
@@ -12,11 +14,11 @@
     "both": "Ambos os sentidos",
     "incoming": "Só recebidas",
     "outgoing": "Só enviadas",
-    "preview": "Prévia ao digitar",
+    "preview": "Prévia da tradução do rascunho",
     "apply": "Usar tradução",
     "listen": "Ler em voz alta",
-    "reset": "Restaurar padrões",
-    "local": "Somente neste Mac. O texto é enviado como digitado.",
+    "reset": "Usar ajustes globais",
+    "local": "Só você vê as traduções.",
     "download": "Baixar idiomas",
     "retry": "Tentar novamente",
     "installed": "Disponível",
@@ -1337,6 +1339,7 @@
     "storageFull": "Espaço em disco insuficiente. Libere espaço ou escolha outro destino e tente novamente.",
     "approvalFailed": "Não foi possível atualizar a aprovação do anexo: {{error}}",
     "globalReceiveMode": "Receber arquivos e pastas",
+    "receiveAction": "Receber arquivos",
     "contactReceiveMode": "Arquivos e pastas deste contato",
     "contactSettings": "Configurações do contato",
     "receiveModeDesc": "Escolha se a transferência de anexos começa automaticamente. Imagens, figurinhas e mensagens chegam normalmente.",
@@ -1719,6 +1722,9 @@
     "noDeviceChanges": "Nenhuma alteração de dispositivo registrada."
   },
   "members": {
+    "rosterFailed": "A lista de membros pode estar desatualizada.",
+    "activityFailed": "Não foi possível carregar a atividade.",
+    "noInvites": "Não há outros contatos para convidar.",
     "declareSharing": "Oferecer compartilhamento",
     "declareHelp": "Avise ao grupo que você quer compartilhar neste dispositivo. Alguns membros exigem isso para fornecer arquivos em cache.",
     "sharingDeclared": "Este dispositivo já se ofereceu para compartilhar neste grupo.",
@@ -1779,6 +1785,7 @@
     "savedLeaveOptions": "Saindo do grupo. As opções salvas para esta solicitação serão aplicadas."
   },
   "temporary": {
+    "settings": "Ajustes do chat temporário",
     "alone": "Só você está aqui. Convide alguém ou encerre a conversa.",
     "unavailable": "Um contato selecionado não está disponível. Reabra a janela para atualizar a seleção.",
     "optionalTitle": "Título (opcional)",

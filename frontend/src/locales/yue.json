@@ -1,5 +1,7 @@
 {
   "translation": {
+    "unchanged": "唔使翻譯或辨識唔到語言。",
+    "translating": "翻譯緊…",
     "auto": "自動翻譯訊息",
     "translate": "譯做{{language}}",
     "copy": "複製譯文",
@@ -12,11 +14,11 @@
     "both": "雙方訊息",
     "incoming": "只限收到嘅訊息",
     "outgoing": "只限發出嘅訊息",
-    "preview": "輸入時預覽譯文",
+    "preview": "預覽草稿譯文",
     "apply": "使用譯文",
     "listen": "讀出譯文",
-    "reset": "還原預設值",
-    "local": "只喺呢部 Mac 翻譯，會照輸入框嘅內容發送。",
+    "reset": "跟隨全域設定",
+    "local": "譯文得你睇到。",
     "download": "下載語言包",
     "retry": "重試",
     "installed": "可用",
@@ -1337,6 +1339,7 @@
     "storageFull": "磁碟空間唔夠。請清理空間或者揀另一個儲存位置再試。",
     "approvalFailed": "更新附件接收決定失敗：{{error}}",
     "globalReceiveMode": "接收檔案同資料夾",
+    "receiveAction": "接收檔案",
     "contactReceiveMode": "呢位聯絡人嘅檔案同資料夾",
     "contactSettings": "聯絡人設定",
     "receiveModeDesc": "選擇附件係咪自動開始傳送。圖片同訊息照常接收。",
@@ -1719,6 +1722,9 @@
     "noDeviceChanges": "冇已記錄嘅裝置變更。"
   },
   "members": {
+    "rosterFailed": "成員名單可能已經過時。",
+    "activityFailed": "載入唔到群組動態。",
+    "noInvites": "暫時冇其他聯絡人可以邀請。",
     "declareSharing": "聲明願意共享",
     "declareHelp": "話畀群組成員知你願意用呢部裝置幫手共享。部分成員只向聲明者提供快取附件。",
     "sharingDeclared": "呢部裝置已喺本群組聲明願意共享。",
@@ -1779,6 +1785,7 @@
     "savedLeaveOptions": "退出正在處理中，將使用本次要求儲存的選項。"
   },
   "temporary": {
+    "settings": "臨時聊天設定",
     "alone": "而家得你一個，可以邀請其他人或者結束對話。",
     "unavailable": "已揀嘅聯絡人暫時唔可用，請重新開啟視窗再揀。",
     "optionalTitle": "對話標題（可選）",

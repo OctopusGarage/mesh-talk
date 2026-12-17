@@ -11,7 +11,8 @@ test("owner can dissolve a channel and keep its history read-only", async ({
   await page.getByTestId("login-submit").click();
   await waitForChatShell(page);
   await page.getByTestId("conversation-row-chan_team_dddd4444").click();
-  await page.getByTestId("members-trigger").click();
+  await page.getByTestId("conversation-more").click();
+  await page.getByTestId("group-settings-trigger").click();
   await page.getByTestId("dissolve-channel-trigger").click();
   await expect(page.getByTestId("dissolve-channel-dialog")).toBeVisible();
   await page.getByTestId("dissolve-channel-confirm").click();
@@ -31,7 +32,8 @@ test("owner can dissolve a channel and keep its history read-only", async ({
   ).toBeVisible();
   await expect(page.getByTestId("members-trigger")).toBeVisible();
   await expect(page.getByTestId("dissolve-channel-trigger")).toHaveCount(0);
-  await page.getByTestId("members-trigger").click();
+  await page.getByTestId("conversation-more").click();
+  await page.getByTestId("group-settings-trigger").click();
   await expect(
     page.getByRole("dialog").getByText(/owner dissolved this channel/i),
   ).toBeVisible();

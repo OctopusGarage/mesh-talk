@@ -52,6 +52,9 @@ test("the owner transfers ownership before leaving", async ({ page }) => {
   await page
     .getByRole("button", { name: "Transfer ownership", exact: true })
     .click();
+  await page.keyboard.press("Escape");
+  await page.getByTestId("conversation-more").click();
+  await page.getByTestId("group-settings-trigger").click();
   await page.getByRole("button", { name: "Leave channel" }).click();
   await expect(
     page.getByText(/Your account will leave this group/),
@@ -76,6 +79,9 @@ test("left channel history can be retained then deleted from the chat list", asy
   await page
     .getByRole("button", { name: "Transfer ownership", exact: true })
     .click();
+  await page.keyboard.press("Escape");
+  await page.getByTestId("conversation-more").click();
+  await page.getByTestId("group-settings-trigger").click();
   await page.getByRole("button", { name: "Leave channel" }).click();
   await expect(page.getByRole("checkbox")).not.toBeChecked();
   await page
@@ -127,6 +133,9 @@ test("leave and delete history removes the chat only after leaving", async ({
   await page
     .getByRole("button", { name: "Transfer ownership", exact: true })
     .click();
+  await page.keyboard.press("Escape");
+  await page.getByTestId("conversation-more").click();
+  await page.getByTestId("group-settings-trigger").click();
   await page.getByRole("button", { name: "Leave channel" }).click();
   await page.getByRole("checkbox").check();
   await page

@@ -123,14 +123,31 @@ export function GroupPreferences({
 
   return (
     <div className="space-y-4">
+      {showHistory && !referenceOnly && (
+        <ChannelHistorySettings
+          channelId={channelId}
+          myId={myId}
+          channelOwner={channelOwner}
+          dissolved={dissolved}
+          canManage={canManage}
+          selfAccepted={selfAccepted}
+        />
+      )}
       {localSharing && (
-        <section
-          className="space-y-2"
+        <details
+          open={
+            !showHistory ||
+            !replicaEnabled ||
+            !!fileOverrideEnabled ||
+            !!fileSharing?.paused ||
+            error
+          }
+          className="space-y-2 border-t pt-3"
           aria-label={t("members.yourPreferences")}
         >
-          <h3 className="text-sm font-medium">
+          <summary className="cursor-pointer py-1 text-sm font-medium">
             {t("members.yourPreferences")}
-          </h3>
+          </summary>
           <p className="text-xs text-muted-foreground">
             {t("members.replicaHelp")}
           </p>
@@ -226,17 +243,7 @@ export function GroupPreferences({
               {t("members.replicaError")}
             </p>
           )}
-        </section>
-      )}
-      {showHistory && !referenceOnly && (
-        <ChannelHistorySettings
-          channelId={channelId}
-          myId={myId}
-          channelOwner={channelOwner}
-          dissolved={dissolved}
-          canManage={canManage}
-          selfAccepted={selfAccepted}
-        />
+        </details>
       )}
     </div>
   );

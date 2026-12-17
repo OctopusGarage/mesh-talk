@@ -1,5 +1,7 @@
 {
   "translation": {
+    "unchanged": "No translation needed or language not detected.",
+    "translating": "Translating…",
     "auto": "Auto-translate messages",
     "translate": "Translate to {{language}}",
     "copy": "Copy translation",
@@ -12,11 +14,11 @@
     "both": "Both sides",
     "incoming": "Received only",
     "outgoing": "Sent only",
-    "preview": "Preview as I type",
+    "preview": "Preview draft translation",
     "apply": "Use translation",
     "listen": "Read aloud",
-    "reset": "Use defaults",
-    "local": "On this Mac only. Messages are sent as written.",
+    "reset": "Use global settings",
+    "local": "Only you see translations.",
     "download": "Download languages",
     "retry": "Retry",
     "installed": "Ready",
@@ -1337,6 +1339,7 @@
     "storageFull": "Not enough disk space. Free up space or choose another save location, then retry.",
     "approvalFailed": "Couldn't update attachment approval: {{error}}",
     "globalReceiveMode": "Receive files and folders",
+    "receiveAction": "Receive files",
     "contactReceiveMode": "Files and folders from this contact",
     "contactSettings": "Contact settings",
     "receiveModeDesc": "Choose whether attachments start transferring automatically. Images, stickers, and messages arrive normally.",
@@ -1719,6 +1722,9 @@
     "noDeviceChanges": "No recorded device changes."
   },
   "members": {
+    "rosterFailed": "Member list may be outdated.",
+    "activityFailed": "Couldn’t load activity.",
+    "noInvites": "No other contacts to invite.",
     "declareSharing": "Declare sharing",
     "declareHelp": "Tell the group you’re willing to share from this device. Some members require this for cached files.",
     "sharingDeclared": "This device has declared sharing in this group.",
@@ -1779,6 +1785,7 @@
     "savedLeaveOptions": "Leaving is in progress. The saved options for this request will apply."
   },
   "temporary": {
+    "settings": "Temporary chat settings",
     "alone": "You’re the only member. Invite someone or end this chat.",
     "unavailable": "A selected contact is unavailable. Reopen the dialog to update the selection.",
     "optionalTitle": "Title (optional)",

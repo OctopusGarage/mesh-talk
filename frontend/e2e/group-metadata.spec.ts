@@ -6,7 +6,7 @@ test("owner previews, publishes and deletes a durable group announcement", async
 }) => {
   await enterChat(page);
   await page.getByTestId(`conversation-row-${CHANNEL.id}`).click();
-  await page.getByTestId("members-trigger").click();
+  await page.getByTestId("conversation-more").click();
   await page.getByTestId("group-settings-trigger").click();
   const dialog = page.getByRole("dialog");
   await dialog
@@ -28,7 +28,7 @@ test("owner previews, publishes and deletes a durable group announcement", async
   });
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("announcement-publication")).toHaveCount(1);
-  await page.getByTestId("members-trigger").click();
+  await page.getByTestId("conversation-more").click();
   await page.getByTestId("group-settings-trigger").click();
   await expect(dialog.getByTestId("group-announcement-content")).toContainText(
     "Welcome to the group.",
@@ -55,7 +55,7 @@ test("group information fits a narrow window and cancels an unpublished draft", 
   await page.setViewportSize({ width: 700, height: 650 });
   await enterChat(page);
   await page.getByTestId(`conversation-row-${CHANNEL.id}`).click();
-  await page.getByTestId("members-trigger").click();
+  await page.getByTestId("conversation-more").click();
   await page.getByTestId("group-settings-trigger").click();
   const dialog = page.getByRole("dialog");
   await expect(
@@ -194,7 +194,7 @@ test("owner publishes and removes the shared group photo through the crop flow",
 }) => {
   await enterChat(page);
   await page.getByTestId(`conversation-row-${CHANNEL.id}`).click();
-  await page.getByTestId("members-trigger").click();
+  await page.getByTestId("conversation-more").click();
   await page.getByTestId("group-settings-trigger").click();
   const [chooser] = await Promise.all([
     page.waitForEvent("filechooser"),
@@ -212,7 +212,7 @@ test("owner publishes and removes the shared group photo through the crop flow",
     .locator('img[alt="team"]');
   await expect(headerPhoto).toBeVisible();
   await expect(headerPhoto).toHaveAttribute("src", /^data:image\/jpeg;base64,/);
-  await page.getByTestId("members-trigger").click();
+  await page.getByTestId("conversation-more").click();
   await page.getByTestId("group-settings-trigger").click();
   await page
     .getByRole("button", { name: "Remove group photo", exact: true })

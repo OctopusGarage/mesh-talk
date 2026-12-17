@@ -1320,8 +1320,34 @@ export function MessageBubble({
                 // Marks this region so the prod global contextmenu-disable lets our
                 // custom menu open here (see main.tsx).
                 data-context-menu=""
+                tabIndex={translation.available ? 0 : undefined}
+                aria-keyshortcuts={
+                  translation.available ? "Shift+F10" : undefined
+                }
+                onKeyDown={(event) => {
+                  if (
+                    !translation.available ||
+                    event.target !== event.currentTarget ||
+                    !(
+                      event.key === "ContextMenu" ||
+                      (event.shiftKey && event.key === "F10")
+                    )
+                  )
+                    return;
+                  event.preventDefault();
+                  const { left, top } =
+                    event.currentTarget.getBoundingClientRect();
+                  event.currentTarget.dispatchEvent(
+                    new MouseEvent("contextmenu", {
+                      bubbles: true,
+                      cancelable: true,
+                      clientX: left + 12,
+                      clientY: Math.max(8, top + 12),
+                    }),
+                  );
+                }}
                 className={cn(
-                  "min-w-0 leading-[1.55]",
+                  "min-w-0 leading-[1.55] focus-visible:outline-2 focus-visible:outline-ring",
                   chatTextClass[layout.chat_text_size],
                   // Stickers retain their original unframed artwork stage.
                   isSticker
@@ -1416,8 +1442,44 @@ export function MessageBubble({
                   >
                     {renderWithMentions(displayedText, { ownBubble: mine })}
                     {translated &&
-                      (translated.status === 0 ||
-                        (translation.manual && translated.status !== 1)) && (
+                      translated.status > 1 &&
+                      translated.status !== 4 &&
+                      !translation.manual && (
+                        <button
+                          type="button"
+                          className="ml-2 inline-flex align-middle opacity-75 hover:opacity-100"
+                          title={t(
+                            translated.status === 2
+                              ? "translation.pack"
+                              : "translation.failed",
+                          )}
+                          aria-label={
+                            t("translation.retry") +
+                            " · " +
+                            t(
+                              translated.status === 2
+                                ? "translation.pack"
+                                : "translation.failed",
+                            )
+                          }
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            translation.request(true);
+                          }}
+                        >
+                          <RotateCw className="size-3.5" />
+                        </button>
+                      )}
+                    {translation.manual && !translated && (
+                      <span
+                        role="status"
+                        className="mt-1 block text-xs opacity-80"
+                      >
+                        {t("translation.translating")}
+                      </span>
+                    )}
+                    {translated &&
+                      (translated.status === 0 || translation.manual) && (
                         <span
                           dir="auto"
                           lang={
@@ -1429,11 +1491,13 @@ export function MessageBubble({
                         >
                           {translated.status === 0
                             ? translated.text
-                            : translated.status === 2
-                              ? t("translation.pack")
-                              : translated.status === 4
-                                ? t("translation.unsupported")
-                                : t("translation.failed")}
+                            : translated.status === 1
+                              ? t("translation.unchanged")
+                              : translated.status === 2
+                                ? t("translation.pack")
+                                : translated.status === 4
+                                  ? t("translation.unsupported")
+                                  : t("translation.failed")}
                         </span>
                       )}
                   </span>
@@ -1463,27 +1527,35 @@ export function MessageBubble({
                             {t("translation.listen")}
                           </ContextMenuItem>
                         )}
-                      {translated && translated.status !== 1 && (
-                        <ContextMenuItem
-                          onSelect={() => translation.request(false)}
-                        >
-                          {t("translation.hide")}
+                      {translated &&
+                        (translated.status === 0 || translation.manual) && (
+                          <ContextMenuItem
+                            onSelect={() => translation.request(false)}
+                          >
+                            {t("translation.hide")}
+                          </ContextMenuItem>
+                        )}
+                      {translated?.status === 4 && (
+                        <ContextMenuItem disabled>
+                          {t("translation.unsupported")}
                         </ContextMenuItem>
                       )}
-                      {!translated?.text && (
-                        <ContextMenuItem
-                          onSelect={() => translation.request(true)}
-                        >
-                          {translated && translated.status > 1
-                            ? t("translation.retry")
-                            : t("translation.translate", {
-                                language: languageName(
-                                  translation.target ?? "en",
-                                  i18n.language,
-                                ),
-                              })}
-                        </ContextMenuItem>
-                      )}
+                      {!translated?.text &&
+                        translated?.status !== 4 &&
+                        (!translation.manual || translated) && (
+                          <ContextMenuItem
+                            onSelect={() => translation.request(true)}
+                          >
+                            {translated && translated.status > 1
+                              ? t("translation.retry")
+                              : t("translation.translate", {
+                                  language: languageName(
+                                    translation.target ?? "en",
+                                    i18n.language,
+                                  ),
+                                })}
+                          </ContextMenuItem>
+                        )}
                     </>
                   )}
                   {original && (

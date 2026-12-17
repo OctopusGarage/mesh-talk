@@ -26,7 +26,11 @@ export function useConversationTranslation(scope: Scope | null) {
   const [setting, set] = useState<(Effective & { scope: string }) | null>(null);
   const [recent, remember] = useState<string[]>([]);
   const [missing, markMissing] = useState("");
+  const [reload, retry] = useState(0);
+  const [installation, installed] = useState(0);
+  const [loadError, setLoadError] = useState("");
   const [saving, save] = useState(false);
+  const [failedPatch, setFailedPatch] = useState<Partial<Policy> | null>();
   const [failed, fail] = useState(false);
   const [visible, show] = useState(true);
   const lifetime = useRef(0);
@@ -36,6 +40,8 @@ export function useConversationTranslation(scope: Scope | null) {
     };
     invalidate();
     set(null);
+    setLoadError("");
+    setFailedPatch(undefined);
     remember([]);
     markMissing("");
     save(false);
@@ -50,11 +56,15 @@ export function useConversationTranslation(scope: Scope | null) {
       const revision = lifetime.current;
       void invoke<Effective | null>("conversation_translation", JSON.parse(key))
         .then((value) => {
-          if (ticket === read && revision === lifetime.current && value)
+          if (ticket === read && revision === lifetime.current && value) {
+            setLoadError("");
             set({ ...value, scope: key });
+          }
         })
         .catch(() => {
-          if (ticket === read && revision === lifetime.current) fail(true);
+          if (ticket === read && revision === lifetime.current) {
+            setLoadError(key);
+          }
         });
     };
     load();
@@ -64,7 +74,7 @@ export function useConversationTranslation(scope: Scope | null) {
       refreshDefaults.delete(load);
       document.removeEventListener("visibilitychange", changed);
     };
-  }, [key]);
+  }, [key, reload]);
   const update = async (patch: Partial<Policy> | null) => {
     if (!key || saving || setting?.scope !== key) return;
     const current = ++lifetime.current;
@@ -94,29 +104,57 @@ export function useConversationTranslation(scope: Scope | null) {
         }
         set({ ...value, scope: key });
       }
+      setFailedPatch(undefined);
       fail(false);
     } catch {
-      if (current === lifetime.current) fail(true);
+      if (current === lifetime.current) {
+        setFailedPatch(patch);
+        fail(true);
+      }
     } finally {
       if (current === lifetime.current) save(false);
     }
   };
-  return key && setting?.scope === key
+  const active = setting?.scope === key ? setting : null;
+  const fallback: Effective = {
+    enabled: false,
+    target: "en",
+    preview: false,
+    direction: "both",
+    inherited: true,
+  };
+  return key && (active || loadError === key)
     ? {
-        ...setting,
+        ...(active ?? fallback),
+        scope: key,
+        retryLoad: loadError === key ? () => retry((n) => n + 1) : undefined,
+        retrySave:
+          failedPatch !== undefined
+            ? () => void update(failedPatch)
+            : undefined,
+        installation,
+        prepared: () => {
+          markMissing("");
+          installed((n) => n + 1);
+        },
         saving,
         failed,
         update,
         visible,
         recent,
-        missing: missing === setting.target,
+        missing: missing === active?.target,
         markMissing,
       }
     : null;
 }
 export const TranslationContext =
   createContext<ReturnType<typeof useConversationTranslation>>(null);
-type Result = { key: string; status: number; text: string };
+type Result = {
+  installation: number | undefined;
+  key: string;
+  status: number;
+  text: string;
+};
 export function nativeRequest(
   scope: string,
   target: string,
@@ -165,7 +203,7 @@ export function useMessageTranslation(
       (context.direction === "both" ||
         context.direction === (mine ? "outgoing" : "incoming"));
   const key =
-    context && eligibleText(text)
+    context && !context.retryLoad && eligibleText(text)
       ? JSON.stringify([scope, target, enabled, id, text])
       : "";
   const manual = choice?.key === key && choice.show;
@@ -185,7 +223,12 @@ export function useMessageTranslation(
     };
   }, [key, wanted, draft]);
   const markMissing = context?.markMissing;
-  const current = result?.key === key ? result : undefined;
+  const installation = context?.installation;
+  const current =
+    result?.key === key &&
+    (result.status !== 2 || result.installation === installation)
+      ? result
+      : undefined;
   useEffect(() => {
     if (
       !scope ||
@@ -205,7 +248,9 @@ export function useMessageTranslation(
         0,
         (status, value) => {
           if (status === 2) markMissing?.(target);
-          set({ key, status, text: value });
+          if (status === 0)
+            markMissing?.((current) => (current === target ? "" : current));
+          set({ key, status, text: value, installation });
         },
         manual || draft,
       );
@@ -229,6 +274,7 @@ export function useMessageTranslation(
     text,
     manual,
     markMissing,
+    installation,
     draft,
   ]);
   return {

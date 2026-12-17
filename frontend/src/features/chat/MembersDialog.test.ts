@@ -476,9 +476,9 @@ it("keeps post office nodes out of the Add a peer picker", () => {
   expect(html).not.toContain("mac2015-post-office");
 });
 
-it("offers dissolution to the owner of an active channel", () => {
+it("keeps dissolution out of the member list even for the owner", () => {
   const html = renderToStaticMarkup(createElement(MembersDialog));
-  expect(html).toContain('data-testid="dissolve-channel-trigger"');
+  expect(html).not.toContain('data-testid="dissolve-channel-trigger"');
 });
 
 it("keeps another member's sharing preference out of the member list", () => {
@@ -643,9 +643,9 @@ it("loads live replica state, toggles the local replica, and preserves it on a f
     await act(async () => root.render(createElement(MembersDialog)));
     await act(async () => dialog.onOpenChange?.(true));
     expect(channelApi.channelMembers).toHaveBeenCalledWith("channel");
-    expect(channelApi.channelActivity).toHaveBeenCalledWith("channel");
-
+    expect(channelApi.channelActivity).not.toHaveBeenCalled();
     await openGroupSettings(container);
+    expect(channelApi.channelActivity).toHaveBeenCalledWith("channel");
     const toggle = () =>
       Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
         (button) => button.textContent?.includes("sharing"),
@@ -672,21 +672,30 @@ it("loads live replica state, toggles the local replica, and preserves it on a f
   }
 });
 
-it("explains read-only dissolution and offers personal chat deletion", () => {
-  const html = renderToStaticMarkup(
-    createElement(MembersDialog, { dissolved: true }),
-  );
-  expect(html).not.toContain('data-testid="dissolve-channel-trigger"');
-  expect(html).toContain("The owner dissolved this channel.");
-  expect(html).toContain("Delete chat");
+it("offers personal chat deletion only in settings after dissolution", async () => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(createElement(MembersDialog, { dissolved: true })),
+    );
+    await openGroupSettings(host);
+    expect(
+      host.querySelector('[data-testid="dissolve-channel-trigger"]'),
+    ).toBeNull();
+    expect(host.textContent).toContain("The owner dissolved this channel.");
+    expect(host.textContent).toContain("Delete chat");
+  } finally {
+    act(() => root.unmount());
+  }
 });
-
 it("requires confirmation and closes the dialog after successful dissolution", async () => {
   const container = document.createElement("div");
   const root = createRoot(container);
   chatState.dissolveChannel.mockResolvedValue({ kind: "committed" });
   try {
     await act(async () => root.render(createElement(MembersDialog)));
+    await openGroupSettings(container);
     await act(async () =>
       container
         .querySelector<HTMLButtonElement>(
@@ -721,6 +730,7 @@ it("keeps confirmation available after a failed dissolution", async () => {
   });
   try {
     await act(async () => root.render(createElement(MembersDialog)));
+    await openGroupSettings(container);
     await act(async () =>
       container
         .querySelector<HTMLButtonElement>(
@@ -789,6 +799,7 @@ it("does not carry a dissolution confirmation into another channel", async () =>
   const root = createRoot(container);
   try {
     await act(async () => root.render(createElement(MembersDialog)));
+    await openGroupSettings(container);
     await act(async () =>
       container
         .querySelector<HTMLButtonElement>(
@@ -897,6 +908,7 @@ it("allows manual dismissal while dissolution remains pending without requesting
   );
   try {
     await act(async () => root.render(createElement(MembersDialog)));
+    await openGroupSettings(container);
     act(() =>
       container
         .querySelector<HTMLButtonElement>(
@@ -925,6 +937,7 @@ it("allows manual dismissal while dissolution remains pending without requesting
     );
     expect(chatState.dissolveChannel).toHaveBeenCalledOnce();
     act(() => dialog.onOpenChange!(false));
+    await openGroupSettings(container);
     expect(
       container.querySelector('[data-testid="dissolve-channel-trigger"]'),
     ).not.toBeNull();
@@ -992,7 +1005,7 @@ it("shows owner controls and authoritative account badge for a linked owner devi
     { user_id: "linked-owner-device", account_id: "owner-account", name: "Me" },
   ];
   const html = renderToStaticMarkup(createElement(MembersDialog));
-  expect(html).toContain('data-testid="dissolve-channel-trigger"');
+  expect(html).not.toContain('data-testid="dissolve-channel-trigger"');
   expect(html).toContain('data-testid="member-owner-badge"');
 });
 it("does not infer management from account roster identity or matching display names", () => {
@@ -1113,6 +1126,11 @@ it("keeps unknown cost explicit and sends an owner-bound exception without claim
   channelApi.setGroupFileSharingOverride.mockRejectedValueOnce(
     new Error("network changed"),
   );
+  channelApi.channelMembers.mockResolvedValue({
+    owner: "owner-device",
+    history_policy: "off",
+    members: chatState.members,
+  });
   const container = document.createElement("div");
   const root = createRoot(container);
   try {
@@ -1150,6 +1168,11 @@ it("lets the local device revoke an exception while manual share-off hides tempo
       },
     },
   ];
+  channelApi.channelMembers.mockResolvedValue({
+    owner: "owner-device",
+    history_policy: "off",
+    members: chatState.members,
+  });
   const container = document.createElement("div");
   const root = createRoot(container);
   try {
@@ -1198,7 +1221,7 @@ it("labels the owner account on a shared sibling reference even when the origina
   ];
   const html = renderToStaticMarkup(createElement(MembersDialog));
   expect(html.match(/data-testid="member-owner-badge"/g)).toHaveLength(1);
-  expect(html).toContain(
+  expect(html).not.toContain(
     "Transfer ownership to another member before you leave this channel.",
   );
   expect(html).not.toContain("Membership and sending stay on the device");
@@ -1249,6 +1272,7 @@ it("uses refreshed account ownership when the local signer and source owner devi
     expect(
       container.querySelectorAll('[data-testid="member-owner-badge"]'),
     ).toHaveLength(1);
+    await openGroupSettings(container);
     expect(
       container.querySelector('[data-testid="dissolve-channel-trigger"]'),
     ).not.toBeNull();
@@ -1269,6 +1293,7 @@ it("keeps dissolution confirmation open after accepted pending work", async () =
   });
   try {
     await act(async () => root.render(createElement(MembersDialog)));
+    await openGroupSettings(container);
     await act(async () =>
       container
         .querySelector<HTMLButtonElement>(
@@ -1463,7 +1488,7 @@ it("keeps group preferences behind a separate settings view and returns to membe
     ).toBeNull();
     await act(async () =>
       container
-        .querySelector<HTMLButtonElement>('[data-testid="group-members-back"]')!
+        .querySelector<HTMLButtonElement>('[data-testid="members-trigger"]')!
         .click(),
     );
     expect(container.querySelectorAll("[data-member-row]")).toHaveLength(1);
@@ -1573,7 +1598,7 @@ it("lets the temporary owner rename, invite and remove without transferring owne
     ...defaultMembers,
     { user_id: "other", account_id: "other", name: "Other" },
   ];
-  channelApi.channelMembers.mockResolvedValueOnce({
+  channelApi.channelMembers.mockResolvedValue({
     owner: "owner-device",
     history_policy: "off",
     members: chatState.members,
@@ -1583,6 +1608,7 @@ it("lets the temporary owner rename, invite and remove without transferring owne
   try {
     await act(async () => root.render(createElement(MembersDialog)));
     await act(async () => dialog.onOpenChange!(true));
+    await openGroupSettings(host);
     const input = host.querySelector<HTMLInputElement>('input[name="title"]')!;
     expect(input.value).toBe("Generated");
     for (const title of [" Generated ", "  "]) {
@@ -1601,6 +1627,11 @@ it("lets the temporary owner rename, invite and remove without transferring owne
       );
     });
     expect(chatState.renameChannel).toHaveBeenCalledWith("channel", "Updated");
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>('[data-testid="members-trigger"]')!
+        .click(),
+    );
     expect(
       host.querySelector('[data-testid="member-remove-account-other"]'),
     ).not.toBeNull();
@@ -1614,5 +1645,64 @@ it("lets the temporary owner rename, invite and remove without transferring owne
     expect(host.textContent).toContain("You’re the only member");
   } finally {
     await act(async () => root.unmount());
+  }
+});
+
+it("suspends owner actions after refresh failure until an explicit retry succeeds", async () => {
+  channelApi.channelMembers.mockRejectedValue(new Error("offline"));
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(createElement(MembersDialog)));
+    await openGroupSettings(host);
+    expect(
+      host.querySelector('[data-testid="dissolve-channel-trigger"]'),
+    ).toBeNull();
+    expect(host.textContent).toContain("Member list may be outdated.");
+    channelApi.channelMembers.mockResolvedValue({
+      owner: "owner-device",
+      members: defaultMembers,
+      history_policy: "off",
+    });
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[role="alert"] button')!.click(),
+    );
+    expect(
+      host.querySelector('[data-testid="dissolve-channel-trigger"]'),
+    ).not.toBeNull();
+    expect(host.textContent).not.toContain("Member list may be outdated.");
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it("replaces a pending removal with transfer and invalidates it when authority changes", async () => {
+  chatState.members = [
+    ...defaultMembers,
+    { user_id: "peer-device", account_id: "peer-account", name: "Ronaldo" },
+  ];
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const click = (kind: string) =>
+    act(async () =>
+      host
+        .querySelector<HTMLButtonElement>(
+          `[data-testid="member-${kind}-account-peer-account"]`,
+        )!
+        .click(),
+    );
+  try {
+    await act(async () => root.render(createElement(MembersDialog)));
+    await click("remove");
+    await click("transfer");
+    expect(host.textContent).not.toContain("from this channel?");
+    expect(host.textContent).toContain("the channel owner?");
+    chatState.channelOwner = "peer-device";
+    await act(async () => root.render(createElement(MembersDialog)));
+    expect(host.textContent).not.toContain("the channel owner?");
+    expect(chatState.transferChannelOwner).not.toHaveBeenCalled();
+    expect(chatState.removeMemberAccount).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
   }
 });

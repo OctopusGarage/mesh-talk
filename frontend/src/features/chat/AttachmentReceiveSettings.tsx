@@ -213,13 +213,14 @@ export function AttachmentReceiveSettings({
       <PopoverTrigger asChild>
         <Button
           variant="ghost"
-          size="icon"
+          size="sm"
           data-testid="contact-settings-trigger"
           title={t("files.contactReceiveMode")}
-          aria-label={t("files.contactReceiveMode")}
+          aria-label={t("files.receiveAction")}
+          aria-description={t("files.contactReceiveMode")}
         >
           <FileDown className="h-4 w-4" />
-          {t("files.contactReceiveMode")}
+          <span className="min-w-0">{t("files.receiveAction")}</span>
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-72 space-y-3">

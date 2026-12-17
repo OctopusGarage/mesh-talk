@@ -613,8 +613,8 @@ unit tests do not certify system banner appearance.
 On macOS 15 or later, open **Settings → General → Chat translation** for
 defaults on this Mac. In an ordinary direct chat or group, open **More →
 Chat translation** to override those defaults. Choose both sides, received
-messages or sent messages. Use the target beside the chat name to adjust or
-disable active translation. **Use defaults** removes the conversation override.
+messages or sent messages. The More menu shows the active target.
+**Use global settings** removes the conversation override.
 Automatic translation and draft previews start off. Existing enabled direct
 chats retain English for both sides until you change or reset them.
 
@@ -626,7 +626,7 @@ Chinese for English targets. The actual source and target must both be available
 For a missing source, open System Settings → General → Language & Region,
 install the language and retry from the message menu.
 
-Right-click a message to translate it once, hide or copy its translation, or
+Right-click a message or focus it and press Shift+F10 to translate it once, hide or copy its translation, or
 listen to an English result when a local voice is available. The original stays
 above the translation. Copying the original, quoting and forwarding use the
 original. Previewing a draft does not change it. **Use translation** replaces
