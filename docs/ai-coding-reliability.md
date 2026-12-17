@@ -1884,6 +1884,10 @@ the control itself. Preserve forced colors and native keyboard behavior.
 In the [composer browser test](../frontend/e2e/composer-layout.spec.ts), check
 computed row borders, shadows and outlines on open, after a label click and
 after arrow navigation. Check focus on the control and Escape restoration too.
+After an asynchronous retry or reset, verify both keyboard focus and visibility
+inside the scrollable panel. A focused control can remain clipped when focus
+restoration suppresses scrolling. The [minimum window test](../frontend/e2e/minimum-window.spec.ts)
+checks the translation target and service at 760 × 520 with a 20 px root font.
 
 When multiple buttons open the same choices, anchor the popover to the button
 that opened it. A hidden toolbar trigger has no layout box. The

@@ -34,6 +34,7 @@
     "relayError_session": "セッションまたは中継設定が変わりました。設定を開き直してください。",
     "relayError_endpoint": "認証情報、クエリ、フラグメントを含まない HTTPS またはローカル HTTP の URL を入力してください。",
     "relayDefault": "中継の既定モデル",
+    "relayError_rejectedModel": "このモデルは拒否されました。ID を確認するか別のモデルをお試しください。",
     "relayError_model": "この中継にはモデル ID が必要です。",
     "relaySetup": "カスタム中継を設定",
     "relayNotice": "翻訳する文は {{host}} に送信されます。プレビュー時は下書きも対象です。料金が発生する場合があります。",

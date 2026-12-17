@@ -87,6 +87,11 @@ function Choice({
     </span>
   );
 }
+function restoreControl(control: HTMLElement | null) {
+  if (!control) return;
+  control.focus({ preventScroll: true });
+  control.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+}
 const OpenRelayEditor = createContext(false);
 function Options({
   onSetup,
@@ -141,9 +146,7 @@ function Options({
         document.activeElement === document.body ||
         document.activeElement === lastControl.current
       ) {
-        (retryControl.current ?? targetControl.current)?.focus({
-          preventScroll: true,
-        });
+        restoreControl(retryControl.current ?? targetControl.current);
       }
       returnToLanguage.current = false;
     } else if (!busy && (restoreProviderFocus.current || wasBusy.current)) {
@@ -156,7 +159,7 @@ function Options({
           previous?.isConnected && !previous.matches(":disabled")
             ? previous
             : provider.current;
-        destination?.focus({ preventScroll: true });
+        restoreControl(destination);
       }
       restoreProviderFocus.current = false;
     }

@@ -451,6 +451,10 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
           return invoke(cmd, args);
         };
       }, platform === "Macintosh");
+      if (platform === "Macintosh")
+        await page.addStyleTag({
+          content: "html { font-size: 20px !important; }",
+        });
       await openBobDm(page);
       const header = page.getByTestId("conversation-header");
       const originalHeader = await header.innerText();
@@ -519,6 +523,7 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
         await expect(language).toHaveValue("ja");
         await expect(language).toBeEnabled();
         await expect(language).toBeFocused();
+        await expect(language).toBeInViewport();
         await language.selectOption("en");
         await expect(language).toHaveValue("en");
         await provider.focus();
@@ -625,6 +630,7 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
       await reset.focus();
       await reset.press("Enter");
       await expect(reset).toHaveCount(0);
+      await expect(provider).toBeInViewport();
       await expect(provider).toBeFocused();
       await expect(provider).toHaveValue(
         platform === "Macintosh" ? "relay" : "google",
@@ -669,7 +675,7 @@ test("Custom Relay tests a fresh key before saving and accepts a local URL witho
       if (cmd === "configure_translation_relay") {
         const { key, model, endpoint, action } = input.change;
         if (key === "session" || key === "storage") throw key;
-        if (action === "save" && key === "needs-model" && !model) throw "model";
+        if (action === "save" && key === "needs-model") throw "model";
         if (action === "save" && key !== "test-key") throw "denied";
         relay = action === "save" ? { endpoint, model, revision: "r1" } : null;
       } else if (cmd !== "conversation_translation") {
@@ -723,6 +729,13 @@ test("Custom Relay tests a fresh key before saving and accepts a local URL witho
   await submit.click();
   await expect(panel.getByRole("alert")).toContainText("requires a model");
   await expect(panel.getByLabel("Model (optional)")).toBeFocused();
+  const model = panel.getByLabel("Model (optional)");
+  await model.fill("unknown");
+  await secret.fill("needs-model");
+  await submit.click();
+  await expect(model).toHaveAccessibleDescription(/rejected this model/);
+  await expect(model).toBeFocused();
+  await model.fill("");
   await secret.fill("test-key");
   await submit.click();
   await expect(panel.getByText(/127\.0\.0\.1:3425 receives/)).toBeVisible();

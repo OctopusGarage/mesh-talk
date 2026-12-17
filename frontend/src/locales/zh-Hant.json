@@ -34,6 +34,7 @@
     "relayError_session": "工作階段或中轉設定已變更，請重新開啟設定再試。",
     "relayError_endpoint": "請用 HTTPS 或本機 HTTP 網址，移除帳密、查詢參數和片段。",
     "relayDefault": "使用中轉預設模型",
+    "relayError_rejectedModel": "中轉不接受此模型，請檢查模型 ID 或換一個模型。",
     "relayError_model": "此中轉要求指定模型，請填寫模型 ID。",
     "relaySetup": "設定自訂中轉",
     "relayNotice": "待譯文字會傳送至 {{host}}，開啟預覽還會傳送草稿。可能產生費用。",

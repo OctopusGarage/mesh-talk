@@ -34,6 +34,7 @@
     "relayError_session": "La sesión o el relé ha cambiado. Vuelve a abrir los ajustes.",
     "relayError_endpoint": "Usa HTTPS o HTTP local sin credenciales, consulta ni fragmento.",
     "relayDefault": "Predeterminado del relé",
+    "relayError_rejectedModel": "El relé rechazó este modelo. Comprueba el ID o prueba con otro modelo.",
     "relayError_model": "Este relé requiere un ID de modelo.",
     "relaySetup": "Configurar relé personalizado",
     "relayNotice": "El texto se envía a {{host}}, incluidos los borradores con vista previa. Puede tener coste.",

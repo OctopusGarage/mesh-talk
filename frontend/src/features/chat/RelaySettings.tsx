@@ -42,7 +42,7 @@ export function RelaySettings({
   const errorId = useId();
   const [host, showHost] = useState(() => recipient(config?.endpoint ?? ""));
   const addressError = error === "endpoint";
-  const modelError = error === "model";
+  const modelError = error === "model" || error === "rejectedModel";
   useEffect(() => {
     if (selected && !config) expand(true);
   }, [selected, config]);
@@ -51,7 +51,7 @@ export function RelaySettings({
     const input =
       error === "endpoint" || !url.current?.value.trim()
         ? url.current
-        : error === "model"
+        : modelError
           ? model.current
           : secret.current;
     if (
@@ -60,7 +60,7 @@ export function RelaySettings({
       secret.current?.closest("fieldset")?.contains(document.activeElement)
     )
       input?.focus();
-  }, [error, testing, open]);
+  }, [error, testing, open, modelError]);
   async function submit(clear: boolean) {
     if (testing || !secret.current) return;
     const change: RelayChange = clear
@@ -84,6 +84,10 @@ export function RelaySettings({
     try {
       await configure(change);
     } catch (e) {
+      if (e === "model" && change.action === "save" && change.model) {
+        fail("rejectedModel");
+        return;
+      }
       fail(
         typeof e === "string" &&
           [
