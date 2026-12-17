@@ -915,7 +915,7 @@ Root Cargo `workspace.package.version` owns the next numeric product target;
 Tauri inherits Cargo, root private npm metadata is a generated release-tooling projection,
 and the private frontend metadata is versionless. `scripts/release/maintenance.mjs` and
 `prepare-stable.yml` own explicit, main-only draft/tag preparation and build dispatch;
-`release-maintenance.yml` owns only reviewed post-Stable next-target PRs. `CHANGELOG.md` owns
+`release-maintenance.yml` owns reviewed post-Stable next-target PRs and hotfix branch cleanup. `CHANGELOG.md` owns
 curated product notes and the release renderer combines the exact version section with shared
 installation/verification instructions. These owners preserve the final verified Stable publication gate.
 Source/Nightly/Stable logical identities follow SemVer independently of numeric native package

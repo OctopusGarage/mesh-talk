@@ -321,6 +321,7 @@ describes the corresponding office and member routes.
 
 Use a positive fourth public component for a fix on a released base. Keep native
 package versions three-part and approve the exact maintenance SHA on main.
+Keep the published tag and retire the matching temporary branch during release maintenance.
 See [Stable hotfixes](updates.md#stable-hotfixes) for compatibility and review.
 
 ## Release preflight consumes main-push evidence

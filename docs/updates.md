@@ -533,6 +533,13 @@ Keep the approval through publication and next-target maintenance. A moved
 tip or changed source requires renewed review. The existing signed asset,
 attestation, draft and explicit publication gates still apply.
 
+After publication, Release Maintenance retires only the requested latest Stable
+hotfix branch, even when main already targets a newer version. Its tip and the
+remote tag must match the approval on main. Protected branches, moved tips and
+branches referenced by open PRs are retained. Deletion uses an exact SHA lease
+and never removes the tag. If cleanup fails, inspect the refs and rerun Release
+Maintenance on main with the same Stable tag. An absent branch is a no-op.
+
 ## Version ownership and lifecycle
 
 The root `Cargo.toml` field `[workspace.package].version` is the single authoritative numeric
