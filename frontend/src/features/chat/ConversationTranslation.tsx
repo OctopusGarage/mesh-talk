@@ -151,7 +151,7 @@ function Options({
   const relay = isRelay(state.provider);
   const config = profile(state, state.provider);
   const relayLabel = isRelay(state.provider)
-    ? profileLabel(state, state.provider, t("translation.relay"))
+    ? profileLabel(state, state.provider, t)
     : "";
   const configured = relaySlots.filter((slot) => profile(state, slot));
   const online = relay || state.provider === "google";
@@ -333,7 +333,7 @@ function Options({
   function describeChange() {
     if (!attempted) return t("translation.reset");
     if (isRelay(attempted.provider))
-      return profileLabel(state, attempted.provider, t("translation.relay"));
+      return profileLabel(state, attempted.provider, t);
     if (attempted.provider)
       return t(
         attempted.provider === "google"
@@ -431,7 +431,7 @@ function Options({
           <option value="google">{t("translation.google")}</option>
           {configured.map((slot) => (
             <option key={slot} value={slot}>
-              {profileLabel(state, slot, t("translation.relay"))}
+              {profileLabel(state, slot, t)}
             </option>
           ))}
           {(!configured.length || (relay && !config)) && (
@@ -736,7 +736,7 @@ function DefaultSummary({
   const google = policy.provider === "google";
   const active = policy.enabled || policy.preview;
   const service = isRelay(policy.provider)
-    ? profileLabel(profiles, policy.provider, t("translation.relay"))
+    ? profileLabel(profiles, policy.provider, t)
     : google
       ? "Google"
       : native

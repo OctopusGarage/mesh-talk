@@ -1688,7 +1688,7 @@ export function MessageBubble({
                                 ? profileLabel(
                                     translation.source,
                                     translation.relaySlot,
-                                    t("translation.relay"),
+                                    t,
                                   ) + " · "
                                 : "Google · ")}
                             {translated?.status === 2

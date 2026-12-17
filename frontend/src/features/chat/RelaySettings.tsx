@@ -77,7 +77,7 @@ export function RelayProfiles({
           <RelaySettings
             key={slot + ":" + (config?.revision ?? "new")}
             config={config}
-            label={profileLabel(source, slot, t("translation.relay"))}
+            label={profileLabel(source, slot, t)}
             selected={selected === slot || (adding === slot && !config)}
             cancel={
               !config && saved.length && slot !== selected

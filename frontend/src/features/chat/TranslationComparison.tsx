@@ -55,8 +55,7 @@ function serviceName(
   t: (key: string) => string,
   source: Display,
 ) {
-  if (isRelay(service))
-    return profileLabel(source, service, t("translation.relay"));
+  if (isRelay(service)) return profileLabel(source, service, t);
   return t(
     service === "system"
       ? "translation.apple"

@@ -47,9 +47,24 @@ export function profile(source: Profiles | undefined, slot?: Service) {
 export function profileLabel(
   source: Profiles,
   slot: RelaySlot,
-  fallback: string,
+  t: (key: string) => string,
 ) {
+  const fallback = t("translation.relay");
   const name = profile(source, slot)?.name;
+  const number = relaySlots.indexOf(slot) + 1;
+  // A custom recipient must never masquerade as a built-in service.
+  if (
+    name &&
+    [
+      t("translation.google"),
+      t("translation.apple"),
+      t("translation.off"),
+      fallback,
+      "Google Translate",
+      "Apple",
+    ].includes(name)
+  )
+    return name + " · " + fallback + " " + number;
   if (name)
     return relaySlots.some(
       (other) => other !== slot && profile(source, other)?.name === name,

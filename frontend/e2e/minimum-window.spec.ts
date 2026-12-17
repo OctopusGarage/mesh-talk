@@ -483,8 +483,8 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
       await openBobDm(page);
       const header = page.getByTestId("conversation-header");
       const originalHeader = await header.innerText();
-      await page.getByTestId("conversation-more").click();
-      await page.getByTestId("translation-menu").click();
+      await page.getByTestId("conversation-more").press("Enter");
+      await page.getByTestId("translation-menu").press("Enter");
       const panel = page.getByTestId("translation-options");
       const provider = panel.getByTestId("translation-provider");
       await expect(provider).toHaveValue("system");
@@ -511,7 +511,12 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
         }),
       ).toBe(true);
       if (platform !== "Macintosh") {
-        await provider.selectOption("relay");
+        await provider.press("a");
+        await expect(provider).toHaveValue("relay");
+        await expect(page.locator("body")).not.toHaveAttribute(
+          "data-online-purpose",
+          /.+/,
+        );
         await expect(reset).toHaveAccessibleDescription(/including drafts/);
         const setup = panel.getByRole("button", {
           name: "Set up AI Translation",
@@ -688,7 +693,7 @@ test("AI Translation saves ten profiles but dispatches only three selected sourc
     ).__TAURI_INTERNALS__;
     const invoke = api.invoke.bind(api);
     const config = (n: number) => ({
-      name: "Model " + n,
+      name: n === 9 ? "Google Translate" : "Model " + n,
       endpoint: "http://127.0.0.1:3425",
       model: "m" + n,
       revision: "r" + n,
@@ -758,6 +763,9 @@ test("AI Translation saves ten profiles but dispatches only three selected sourc
   await expect(panel.getByText(/10\/10/)).toBeVisible();
   await expect(add).toHaveCount(0);
   await expect(
+    panel.getByTestId("translation-provider").locator("option[value=relay9]"),
+  ).toHaveText("Google Translate · AI Translation 9");
+  await expect(
     panel.getByTestId("translation-provider").locator("option"),
   ).toHaveCount(12);
   await page.keyboard.press("Escape");
@@ -785,11 +793,17 @@ test("AI Translation saves ten profiles but dispatches only three selected sourc
   await expect(
     dialog.getByRole("checkbox", { name: /^Model 1 127\.0\.0\.1/ }),
   ).toBeChecked();
+  await expect(
+    dialog.getByRole("checkbox", {
+      name: "Google Translate · AI Translation 9",
+      exact: true,
+    }),
+  ).toHaveAccessibleDescription("127.0.0.1:3425 · m9");
   await choice(2).press("Space");
   await choice(10).press("Space");
   await expect(choice(3)).toBeDisabled();
   await expect(
-    dialog.getByRole("checkbox", { name: "Google Translate" }),
+    dialog.getByRole("checkbox", { name: "Google Translate", exact: true }),
   ).toBeDisabled();
   await choice(2).press("Space");
   await expect(choice(3)).toBeEnabled();
@@ -1168,6 +1182,15 @@ test("compare translations only on confirmation, retry one service and reveal bl
   await more.click();
   await page.getByRole("button", { name: /Preferred service/ }).click();
   const panel = page.getByTestId("translation-options");
+  // Preferred service delegates to ConversationMore. Only that popover can commit a switch.
+  await expect(page.getByTestId("conversation-more")).toHaveAttribute(
+    "aria-expanded",
+    "true",
+  );
+  await expect(page.getByTestId("conversation-more")).toHaveAttribute(
+    "aria-controls",
+    (await panel.getAttribute("id"))!,
+  );
   await expect(panel.getByRole("button", { name: /Apple/ })).toBeDisabled();
   await expect(
     panel.getByRole("button", { name: "Google Translate" }),
