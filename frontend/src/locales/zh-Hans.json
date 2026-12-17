@@ -1,5 +1,6 @@
 {
   "translation": {
+    "selectText": "请选择不超过 4000 个字符的文字，保留完整的链接和 @提及。",
     "draftAction": "翻译输入内容",
     "draftHint": "翻译选中文字或整段草稿，不会发送消息。",
     "draftTarget": "输入翻译为",

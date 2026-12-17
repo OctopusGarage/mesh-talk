@@ -1,5 +1,6 @@
 {
   "translation": {
+    "selectText": "Selecione até 4.000 caracteres sem cortar links ou @menções.",
     "draftAction": "Traduzir rascunho",
     "draftHint": "Traduz a seleção ou todo o rascunho sem enviar a mensagem.",
     "draftTarget": "Idioma do rascunho",

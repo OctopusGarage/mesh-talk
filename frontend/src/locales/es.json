@@ -1,5 +1,6 @@
 {
   "translation": {
+    "selectText": "Selecciona hasta 4000 caracteres sin cortar enlaces ni @menciones.",
     "draftAction": "Traducir borrador",
     "draftHint": "Traduce la selección o todo el borrador sin enviar el mensaje.",
     "draftTarget": "Idioma del borrador",

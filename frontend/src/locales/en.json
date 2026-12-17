@@ -1,5 +1,6 @@
 {
   "translation": {
+    "selectText": "Select up to 4,000 characters of text. Keep links and @mentions intact.",
     "draftAction": "Translate draft",
     "draftHint": "Translate the selection or the entire draft. Never sends the message.",
     "draftTarget": "Draft language",

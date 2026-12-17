@@ -135,7 +135,13 @@ it("debounces drafts, drops stale translations after a target change and cancels
       useMessageTranslation("draft", text, true, "draft").result?.text,
     );
   }
-  const render = (text: string, target = "en", preview = true) =>
+  const prepared = vi.fn();
+  const render = (
+    text: string,
+    target = "en",
+    preview = true,
+    installation = 0,
+  ) =>
     root.render(
       createElement(
         TranslationContext.Provider,
@@ -155,8 +161,9 @@ it("debounces drafts, drops stale translations after a target change and cancels
             recent: [],
             missing: false,
             markMissing: vi.fn(),
-            installation: 0,
-            prepared: vi.fn(),
+            installation,
+            provider: "google",
+            prepared,
             picking: false,
             pickingDraft: false,
             pickerReturn: { current: undefined },
@@ -193,6 +200,10 @@ it("debounces drafts, drops stale translations after a target change and cancels
       "translate_message",
       expect.objectContaining({ text: "明天", target: "en" }),
     );
+    // Installing an Apple comparison language must not re-upload a pending Google draft.
+    await act(async () => render("明天", "en", true, 1));
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    expect(ipc).toHaveBeenCalledTimes(1);
     await act(async () => render("你好", "ja"));
     await act(async () => finish([0, "tomorrow"]));
     expect(host.textContent).toBe("");

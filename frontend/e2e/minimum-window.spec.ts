@@ -1566,6 +1566,16 @@ for (const preview of [false, true]) {
       );
       await translate();
       await expect(requests).not.toHaveAttribute("data-draft-requests", /.+/);
+      await expect(
+        page.getByRole("alert").filter({ hasText: "Keep links" }),
+      ).toBeVisible();
+      const long = "x".repeat(3999);
+      await input.fill(long + "你好");
+      await input.press("End");
+      await input.press("Shift+ArrowLeft");
+      await input.press("Shift+ArrowLeft");
+      await button.click();
+      await expect(input).toHaveValue(long + "Hello");
       await input.fill("Hi 你好!");
       await input.evaluate((el: HTMLTextAreaElement) =>
         el.setSelectionRange(3, 5),
@@ -1574,10 +1584,29 @@ for (const preview of [false, true]) {
       await expect(input).toHaveValue("Hi Hello!");
       await expect(requests).toHaveAttribute(
         "data-draft-requests",
-        "draft_once:你好:en",
+        "draft_once:你好:en|draft_once:你好:en",
       );
+      for (const hidden of [true, false]) {
+        await page.evaluate((hidden) => {
+          Object.defineProperty(document, "hidden", {
+            configurable: true,
+            value: hidden,
+          });
+          document.dispatchEvent(new Event("visibilitychange"));
+        }, hidden);
+        await expect(button).toHaveCount(hidden ? 0 : 1);
+      }
+      await page.evaluate(() => Reflect.deleteProperty(document, "hidden"));
       await input.press(primary + "+z");
       await expect(input).toHaveValue("Hi 你好!");
+      await expect
+        .poll(() =>
+          input.evaluate((el: HTMLTextAreaElement) => [
+            el.selectionStart,
+            el.selectionEnd,
+          ]),
+        )
+        .toEqual([3, 5]);
       await input.fill("慢翻译");
       await translate();
       await expect(requests).toHaveAttribute(
@@ -1620,7 +1649,7 @@ for (const preview of [false, true]) {
       await expect(input).toBeFocused();
       await expect(requests).toHaveAttribute(
         "data-draft-requests",
-        "draft_once:你好:en|draft_once:慢翻译:en|draft_once:慢取消:en|draft_once:失败:en|draft_once:你好:fr",
+        "draft_once:你好:en|draft_once:你好:en|draft_once:慢翻译:en|draft_once:慢取消:en|draft_once:失败:en|draft_once:你好:fr",
       );
       await expectNoHorizontalOverflow(page, "draft action");
     },

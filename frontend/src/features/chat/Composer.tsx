@@ -1417,6 +1417,7 @@ export function Composer({
             onChange={onInput}
             onKeyDown={onKeyDown}
             onBlur={draft.blur}
+            onSelect={(event) => draft.selectionChanged(event.currentTarget)}
             onCompositionStart={() => draft.composition(true)}
             onCompositionEnd={() => draft.composition(false)}
             onPaste={onPaste}

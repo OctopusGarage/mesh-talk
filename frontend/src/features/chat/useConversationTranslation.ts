@@ -544,7 +544,7 @@ export function useMessageTranslation(
     set(cache?.get(key));
   }, [key, wanted, cache]);
   const markMissing = context?.markMissing;
-  const installation = context?.installation;
+  const installation = online ? undefined : context?.installation;
   const prepared = context?.prepared;
   const current =
     result?.key === key &&

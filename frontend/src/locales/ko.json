@@ -1,5 +1,6 @@
 {
   "translation": {
+    "selectText": "4,000자 이내의 텍스트를 선택하세요. 링크와 @멘션은 전체를 선택하세요.",
     "draftAction": "초안 번역",
     "draftHint": "선택한 부분이나 초안 전체를 번역합니다. 메시지는 보내지 않습니다.",
     "draftTarget": "초안 번역 언어",

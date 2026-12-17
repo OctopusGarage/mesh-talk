@@ -3171,7 +3171,9 @@ unavailable. Also [unmount the entire page](../frontend/src/features/chat/useCon
 with work in flight and prove that changing the account retires pending writes.
 Hold the refresh response while checking the returning view,
 then count work at dispatch. Eventual visibility can hide a blank interval
-or duplicate request. See the [translation navigation test](../frontend/e2e/minimum-window.spec.ts).
+or duplicate request. Keep composer undo scoped to the conversation and draft
+revision, independent of temporary visibility and service availability. Native
+language installation must never restart an online draft request. See the [translation navigation test](../frontend/e2e/minimum-window.spec.ts).
 
 Test connectivity recovery with the observer absent during the transition
 and with the first request after reconnection failing. Browser online state

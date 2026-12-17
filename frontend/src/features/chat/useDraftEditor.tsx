@@ -82,6 +82,8 @@ export function useDraftEditor({
     : "";
   const [intent, setIntent] = useState<Intent>();
   const [dismissed, dismiss] = useState<Snapshot>();
+  const [selection, select] = useState<Range>();
+  const [invalid, reject] = useState(false);
   const [composing, compose] = useState(false);
   const undo = useRef<Undo | undefined>(undefined);
   const serial = useRef(0);
@@ -116,7 +118,8 @@ export function useDraftEditor({
   };
   function replace(range: Range, translated: string) {
     const el = editor.current;
-    if (!el || el.value !== text || !scope || document.hidden) return;
+    if (!el || el.value !== text || !scope || !context || document.hidden)
+      return;
     const original = text.slice(range.start, range.end);
     if (!translated || !intact(original.trim(), translated)) return;
     const insert =
@@ -129,7 +132,7 @@ export function useDraftEditor({
     caret.current = { start: pos, end: pos };
     change(next);
     undo.current = {
-      scope,
+      scope: context.scope,
       text: next,
       original: text,
       revision: revision.current,
@@ -151,7 +154,9 @@ export function useDraftEditor({
     }
     if (
       undo.current &&
-      (!current(undo.current) || undo.current.revision !== revision.current)
+      (undo.current.scope !== context?.scope ||
+        undo.current.text !== text ||
+        undo.current.revision !== revision.current)
     )
       undo.current = undefined;
     if (dismissed && !suppressed) dismiss(undefined);
@@ -171,7 +176,10 @@ export function useDraftEditor({
     const selected = el.selectionStart !== el.selectionEnd;
     const start = selected ? el.selectionStart : 0,
       end = selected ? el.selectionEnd : text.length;
-    if (!eligibleText(text.slice(start, end))) return;
+    if (!eligibleText(text.slice(start, end))) {
+      reject(selected);
+      return;
+    }
     // Never send a fragment of an address, mention or surrogate pair.
     if (selected && (start > 0 || end < text.length)) {
       for (const match of text.matchAll(
@@ -179,9 +187,13 @@ export function useDraftEditor({
       )) {
         const inside = (pos: number) =>
           pos > match.index && pos < match.index + match[0].length;
-        if (inside(start) || inside(end)) return;
+        if (inside(start) || inside(end)) {
+          reject(true);
+          return;
+        }
       }
     }
+    reject(false);
     focus();
     const full = start === 0 && end === text.length;
     if (full && !active && ready) {
@@ -202,7 +214,7 @@ export function useDraftEditor({
   function keyDown(event: KeyboardEvent | globalThis.KeyboardEvent) {
     const e = "nativeEvent" in event ? event.nativeEvent : event;
     if (
-      !scope ||
+      !enabled ||
       composing ||
       e.target !== editor.current ||
       e.defaultPrevented ||
@@ -214,7 +226,8 @@ export function useDraftEditor({
     const previous = undo.current;
     if (
       previous &&
-      current(previous) &&
+      previous.scope === context?.scope &&
+      previous.text === text &&
       previous.revision === revision.current &&
       e.code === "KeyZ" &&
       !e.altKey &&
@@ -231,6 +244,7 @@ export function useDraftEditor({
       setIntent(undefined);
       return true;
     }
+    if (!scope) return false;
     if (plain && e.key === "Escape" && (active || result || tx.pending)) {
       event.preventDefault();
       event.stopPropagation();
@@ -270,8 +284,14 @@ export function useDraftEditor({
           .filter(Boolean)
           .join(" · ")
       : "";
+  const candidate = selection
+    ? text.slice(selection.start, selection.end)
+    : text;
   const button =
-    scope && !composing && !ready && (waiting || eligibleText(text)) ? (
+    scope &&
+    !composing &&
+    (!ready || selection) &&
+    (waiting || eligibleText(candidate)) ? (
       <Button
         type="button"
         size="icon"
@@ -303,9 +323,21 @@ export function useDraftEditor({
     blur: () => {
       if (waiting) cancel();
     },
+    selectionChanged(el: HTMLTextAreaElement) {
+      const { selectionStart: start, selectionEnd: end } = el;
+      if (invalid) reject(false);
+      if (start === end) {
+        if (selection) select(undefined);
+      } else if (selection?.start !== start || selection.end !== end)
+        select({ start, end });
+    },
     composition: compose,
     feedback:
-      scope && !suppressed && !composing && !waiting ? (
+      scope && invalid ? (
+        <p role="alert" className="px-3 py-2 text-xs">
+          {t("translation.selectText")}
+        </p>
+      ) : scope && !suppressed && !composing && !waiting ? (
         <DraftTranslation
           text={input}
           tx={tx}

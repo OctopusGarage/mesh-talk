@@ -1,5 +1,6 @@
 {
   "translation": {
+    "selectText": "請揀最多 4000 個字元，保留完整嘅連結同 @提及。",
     "draftAction": "翻譯輸入內容",
     "draftHint": "翻譯揀咗嘅文字或成段草稿，唔會傳送訊息。",
     "draftTarget": "輸入翻譯做",
