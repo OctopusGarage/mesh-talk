@@ -19,6 +19,11 @@ fn parents_sql(receipts_only: bool) -> &'static str {
     }
 }
 
+const RETAINED_BEFORE_CUTOFF: &str =
+    "SELECT EXISTS(SELECT 1 FROM retained_events WHERE domain=CAST(?1 AS BLOB)
+     AND conversation=CAST(?2 AS BLOB) AND id=CAST(?3 AS BLOB)
+     AND commit_ordinal<CAST(?4 AS INTEGER))";
+
 static RANK_HEADER_SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     let columns = HEADER_COLUMNS
         .split(',')
@@ -415,31 +420,49 @@ impl EventRepository {
         self.database.selection_work_transaction(|c| {
             self.require_selection_on(c, selection)?;
             self.validate_network_on(c, view)?;
-            for row in rows {
-                if row.header.conversation != view.binding.conversation {
-                    return Err(LogError::StaleCursor);
-                }
-                let retained: bool = c.prepare_cached(
-                    "SELECT EXISTS(SELECT 1 FROM retained_events WHERE domain=?1 AND conversation=?2 AND id=?3 AND commit_ordinal<?4)",
-                )?.query_row(
-                    params![self.domain.0.as_slice(), view.binding.conversation.as_bytes().as_slice(), row.header.id.as_bytes().as_slice(), view.binding.cutoff],
-                    |r| r.get(0),
-                )?;
-                if !retained {
-                    return Err(LogError::StaleCursor);
-                }
-                c.prepare_cached(
+            if !rows.is_empty() {
+                let mut retained_before = c.prepare_cached(RETAINED_BEFORE_CUTOFF)?;
+                let mut insert = c.prepare_cached(
                     "INSERT OR IGNORE INTO participant_work.participant_sync_rows(view,id,rank,candidate,selected,own) VALUES(?1,?2,?3,?4,?5,?6)",
-                )?.execute(params![selection.id.as_slice(), row.header.id.as_bytes().as_slice(), row.rank, row.candidate, row.selected, row.own])?;
-                if row.receipt {
-                    c.prepare_cached(
-                        "INSERT OR IGNORE INTO participant_work.participant_sync_receipts VALUES(?1,?2)",
-                    )?.execute(params![selection.id.as_slice(), row.header.id.as_bytes().as_slice()])?;
+                )?;
+                for row in rows {
+                    if row.header.conversation != view.binding.conversation {
+                        return Err(LogError::StaleCursor);
+                    }
+                    let retained: bool = retained_before.query_row(
+                        params![
+                            self.domain.0.as_slice(),
+                            view.binding.conversation.as_bytes().as_slice(),
+                            row.header.id.as_bytes().as_slice(),
+                            view.binding.cutoff,
+                        ],
+                        |r| r.get(0),
+                    )?;
+                    if !retained {
+                        return Err(LogError::StaleCursor);
+                    }
+                    insert.execute(params![
+                        selection.id.as_slice(),
+                        row.header.id.as_bytes().as_slice(),
+                        row.rank,
+                        row.candidate,
+                        row.selected,
+                        row.own,
+                    ])?;
+                    if row.receipt {
+                        c.prepare_cached(
+                            "INSERT OR IGNORE INTO participant_work.participant_sync_receipts VALUES(?1,?2)",
+                        )?.execute(params![selection.id.as_slice(), row.header.id.as_bytes().as_slice()])?;
+                    }
                 }
             }
             // Repeated observation of the same selected page must not publish
             // another durable cursor. Authority/source checks above still run.
-            c.execute("INSERT INTO participant_work.participant_sync_progress VALUES(?1,?2) ON CONFLICT(view) DO UPDATE SET context=excluded.context WHERE participant_work.participant_sync_progress.context IS NOT excluded.context", params![selection.id.as_slice(), context])?;
+            c.prepare_cached(
+                "INSERT INTO participant_work.participant_sync_progress VALUES(?1,?2)
+                 ON CONFLICT(view) DO UPDATE SET context=excluded.context
+                 WHERE participant_work.participant_sync_progress.context IS NOT excluded.context",
+            )?.execute(params![selection.id.as_slice(), context])?;
             Ok(())
         })
     }
@@ -567,6 +590,7 @@ fn selection_lookup_plans_reuse_indexed_statements() {
             RANK_HEADER_SQL.as_str(),
             parents_sql(false),
             parents_sql(true),
+            RETAINED_BEFORE_CUTOFF,
         ]
         .into_iter()
         .enumerate()
@@ -581,7 +605,13 @@ fn selection_lookup_plans_reuse_indexed_statements() {
                 let after = (rank % 2 == 0).then_some([0u8; 32]);
                 let limit = position + 1;
                 let edge_args = params![domain, child, key, after, limit];
-                let args = if i == 0 { header_args } else { edge_args };
+                let cutoff = if rank % 2 == 0 { i64::MAX } else { 0 };
+                let retained_args = params![domain, conv.as_bytes().as_slice(), child, cutoff];
+                let args = match i {
+                    0 => header_args,
+                    3 => retained_args,
+                    _ => edge_args,
+                };
                 if rank == 1 {
                     let mut plan = c.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
                     let details = plan
@@ -590,7 +620,7 @@ fn selection_lookup_plans_reuse_indexed_statements() {
                         .join(" ");
                     assert!(
                         details.contains("SEARCH")
-                            && !details.contains("SCAN")
+                            && !details.replace("SCAN CONSTANT ROW", "").contains("SCAN")
                             && !details.contains("TEMP B-TREE"),
                         "{details}"
                     );
@@ -599,6 +629,8 @@ fn selection_lookup_plans_reuse_indexed_statements() {
                 let row = rows.next()?.unwrap();
                 if i == 0 {
                     assert_eq!(read_header(row)?.id, ids[rank]);
+                } else if i == 3 {
+                    assert_eq!(row.get::<_, bool>(0)?, cutoff > 0);
                 } else {
                     assert_eq!(EventId::new(blob(row, 0)?), ids[rank - 1]);
                 }
@@ -606,7 +638,7 @@ fn selection_lookup_plans_reuse_indexed_statements() {
             }
             counts.push(c.prepare_cached(sql)?.get_status(RePrepare));
         }
-        assert_eq!(counts, [0; 3]);
+        assert_eq!(counts, [0; 4]);
         Ok(())
     })
     .unwrap();

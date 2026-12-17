@@ -60,9 +60,10 @@ changed job, connection or source, or when a committed version is unavailable.
 Check each rank against its requested cutoff and keep recipient policy live.
 Exercise `rank_header_reuse_rechecks_finite_cutoff_and_current_order` with
 a warm view, a mismatched job and removal of the current order.
-For ranked headers and both parent membership checks, run
+For ranked headers, both parent membership checks and the per-row retention
+check in selection batches, run
 `selection_lookup_plans_reuse_indexed_statements` against analyzed tables.
-Changing the bound rank or child must incur zero SQLite reprepares, retain
+Changing the bound rank, child or cutoff must incur zero SQLite reprepares, retain
 indexed searches and return the correct row without a temporary sort.
 Do not retain membership results across policy changes.
 
