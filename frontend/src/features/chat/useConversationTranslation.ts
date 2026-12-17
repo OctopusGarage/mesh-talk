@@ -418,8 +418,9 @@ export function useMessageTranslation(
     }
     const el = ref.current;
     if (!observe || !el) return;
-    const observer = new IntersectionObserver(([entry]) => {
-      show(entry.isIntersecting ? row : null);
+    const observer = new IntersectionObserver((entries) => {
+      // One target per observer. Scrolling may batch both enter and leave.
+      show(entries[entries.length - 1]?.isIntersecting ? row : null);
     });
     observer.observe(el);
     return () => {
@@ -778,7 +779,7 @@ export function useComparison(
               ),
             confirm: (selected: Service[], blindOrder?: Service[]) => {
               if (entry) blindViews.delete(entry);
-              set({ key: current.key, services: selected, blindOrder });
+              set({ key: current.key, services: [...selected], blindOrder });
               if (!tx.wanted) tx.request(true);
             },
           }

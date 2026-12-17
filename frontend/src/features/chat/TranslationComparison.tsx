@@ -264,7 +264,11 @@ function Results(props: Props & { copy: (text: string) => void }) {
   const first = useExtra(props, extra[0]);
   const second = useExtra(props, extra[1]);
   const { blindOrder: blind, shuffle } = props;
-  const [vote, pick] = useState<Service[] | undefined>(props.restoredVote);
+  // Each explicit confirmation owns a fresh selection, even if unchanged.
+  // Reset only the vote so reconfirming cannot restart translation requests.
+  const round = props.once ? extra : undefined;
+  const [preference, pick] = useState({ round, names: props.restoredVote });
+  const vote = preference.round === round ? preference.names : undefined;
   const rows = [tx, first, second];
   const list = [primary, ...extra];
   const ready = rows
@@ -413,7 +417,7 @@ function Results(props: Props & { copy: (text: string) => void }) {
                 aria-pressed={!!vote?.includes(names[0])}
                 className={action}
                 onClick={() => {
-                  pick(names);
+                  pick({ round, names });
                   props.saveVote(names);
                 }}
               >
@@ -473,7 +477,7 @@ function Results(props: Props & { copy: (text: string) => void }) {
                   className="h-auto min-h-9 w-full justify-start whitespace-normal text-left"
                   onClick={() => {
                     showActions(false);
-                    pick(undefined);
+                    pick({ round, names: undefined });
                     panel.current?.focus({ preventScroll: true });
                     shuffle(
                       shuffled(groups.map((group) => group.names)).flat(),

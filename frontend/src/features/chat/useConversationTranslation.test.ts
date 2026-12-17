@@ -1226,8 +1226,10 @@ it("runs comparisons independently, reuses each result and includes visible hist
       ) {}
       private reveal = () => this.notify([{ isIntersecting: true }]);
       observe(el: HTMLElement) {
-        if (el.dataset.history && !historyVisible) observers.add(this.reveal);
-        else this.reveal();
+        if (el.dataset.history && !historyVisible) {
+          this.notify([{ isIntersecting: true }, { isIntersecting: false }]);
+          observers.add(this.reveal);
+        } else this.reveal();
       }
       disconnect() {
         observers.delete(this.reveal);
@@ -1393,6 +1395,19 @@ it("runs comparisons independently, reuses each result and includes visible hist
       host.querySelector("[data-testid=translation-comparison]")?.textContent,
     ).not.toContain("google result");
     expect(host.querySelector("[aria-pressed=true]")).toBeNull();
+    act(() => comparison.results!.shuffle(["system", "relay"]));
+    act(() => button("translation.prefer").click());
+    expect(host.querySelector("[aria-pressed=true]")).not.toBeNull();
+    act(() => comparison.open());
+    act(() =>
+      comparison.dialog!.confirm(comparison.dialog!.initial, [
+        "relay",
+        "system",
+      ]),
+    );
+    expect(host.querySelector("[aria-pressed=true]")).toBeNull();
+    act(() => button("translation.reveal").click());
+    expect(host.textContent).not.toContain("✓");
     expect(requests).toHaveLength(6);
   } finally {
     inspect.mockRestore();
