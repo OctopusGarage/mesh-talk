@@ -86,6 +86,7 @@ export function useConversationTranslation(scope: Scope | null) {
   const [installation, installed] = useState(0);
   const prepared = useCallback(() => installed((n) => n + 1), []);
   const pickerReturn = useRef<(() => void) | undefined>(undefined);
+  const [relayEditor, editRelay] = useState("");
   const [picker, setPicker] = useState("");
   const [preferred, setPreferred] = useState<Service[]>();
   const [loadError, setLoadError] = useState("");
@@ -99,6 +100,7 @@ export function useConversationTranslation(scope: Scope | null) {
   useEffect(() => {
     pickerReturn.current = undefined;
     setPicker("");
+    editRelay("");
     setPreferred(undefined);
   }, [key]);
   useEffect(() => {
@@ -251,6 +253,8 @@ export function useConversationTranslation(scope: Scope | null) {
         installation,
         prepared,
         picking: picker === key,
+        editingRelay: relayEditor === key,
+        editRelay: (open: boolean) => editRelay(open ? key : ""),
         preferred: picker === key ? preferred : undefined,
         pickPreferred: (options: Service[], returnFocus: () => void) => {
           pickerReturn.current = returnFocus;
@@ -581,6 +585,7 @@ export function useMessageTranslation(
     scope,
     wanted: !!lookup && !!wanted,
     automatic: !!enabled,
+    setupRelay: () => context?.editRelay(true),
     pending:
       draft &&
       !!key &&
@@ -653,6 +658,7 @@ export function useComparison(
     key: string;
     services?: Service[];
     editing?: boolean;
+    blindOrder?: Service[];
     correcting?: string;
   }>();
   // A target correction carries only this message's confirmed recipients.
@@ -672,7 +678,7 @@ export function useComparison(
       current?.correcting &&
       (!state?.picking || current.correcting !== tx.target)
     )
-      set({ key, services: current.services });
+      set({ key, services: current.services, blindOrder: current.blindOrder });
   }, [choice, current, key, state?.picking, tx.target]);
   const once = current?.services;
   const extra =
@@ -687,17 +693,32 @@ export function useComparison(
   return {
     available,
     active,
-    open: () => set({ key: identity(), services: once, editing: true }),
+    open: () =>
+      set({
+        key: identity(),
+        services: once,
+        blindOrder: current?.blindOrder,
+        editing: true,
+      }),
     close: () => set(undefined),
     dialog:
       current?.editing && state
         ? {
             state,
             initial: extra,
+            hidden: !!current.blindOrder,
             close: () =>
-              set(once ? { key: current.key, services: once } : undefined),
-            confirm: (selected: Service[]) => {
-              set({ key: current.key, services: selected });
+              set(
+                once
+                  ? {
+                      key: current.key,
+                      services: once,
+                      blindOrder: current.blindOrder,
+                    }
+                  : undefined,
+              ),
+            confirm: (selected: Service[], blindOrder?: Service[]) => {
+              set({ key: current.key, services: selected, blindOrder });
               if (!tx.wanted) tx.request(true);
             },
           }
@@ -715,6 +736,7 @@ export function useComparison(
             primary,
             source,
             once: !!once,
+            blindOrder: current?.blindOrder,
             correctTarget: () => {
               if (once && current) set({ ...current, correcting: tx.target });
               tx.changeTarget();

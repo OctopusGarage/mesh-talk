@@ -571,7 +571,13 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
         "aria-description",
         /messages · On.*translation · On/,
       );
+      await expect(
+        translationEntry.locator("[data-translation-auto]"),
+      ).toBeVisible();
       await toggles.first().click();
+      await expect(
+        translationEntry.locator("[data-translation-auto]"),
+      ).toHaveCount(0);
       await expect(translationEntry).toHaveAttribute(
         "aria-description",
         /messages · Off.*translation · On/,
@@ -1020,4 +1026,90 @@ test("comparison retry names the online recipient, preserves focus and excludes 
     "yes",
   );
   await expectNoHorizontalOverflow(page, "comparison permissions");
+});
+
+test("blind comparison conceals sources from the first result and sends a rejected model to setup", async ({
+  page,
+}) => {
+  await enterChat(page);
+  await page.evaluate(() => {
+    const api = (
+      window as unknown as {
+        __TAURI_INTERNALS__: {
+          invoke: (cmd: string, args: unknown) => Promise<unknown>;
+        };
+      }
+    ).__TAURI_INTERNALS__;
+    const invoke = api.invoke.bind(api);
+    let retry = false;
+    api.invoke = async (cmd, args) => {
+      if (cmd === "conversation_translation")
+        return {
+          enabled: false,
+          target: "ja",
+          direction: "both",
+          preview: false,
+          provider: "google",
+          native_available: false,
+          inherited: false,
+          relay: {
+            revision: "one",
+            endpoint: "http://127.0.0.1:3425",
+            model: "unavailable-model",
+          },
+        };
+      if (cmd === "translate_message") {
+        const input = args as {
+          online?: { relay_revision?: string };
+          mode: number;
+        };
+        if (input.mode === 1) return [0, JSON.stringify({ en: true })];
+        if (input.online?.relay_revision && !retry) {
+          retry = true;
+          return [3, ""];
+        }
+        return input.online?.relay_revision
+          ? [5, ""]
+          : [0, "Welcome to the network"];
+      }
+      return invoke(cmd, args);
+    };
+  });
+  await openBobDm(page);
+  await page.getByText("hey, welcome to the mesh").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Compare translations" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("checkbox", { name: /3425/ }).check();
+  await dialog.getByRole("checkbox", { name: "Hide sources" }).check();
+  await dialog.getByRole("button", { name: "Compare translations" }).click();
+  const results = page.getByTestId("translation-comparison");
+  await expect(results).toContainText("Welcome to the network");
+  await expect(results.getByText("Welcome to the network")).toHaveAttribute(
+    "lang",
+    "ja",
+  );
+  await expect(
+    results.getByText("Translation unavailable. Try again."),
+  ).toHaveAttribute("lang", /^en/);
+  await results.getByRole("button", { name: /Retry · [AB]/ }).click();
+  expect(await results.ariaSnapshot()).not.toMatch(
+    /Google|3425|unavailable-model/,
+  );
+  await results.getByRole("button", { name: "Reveal sources" }).click();
+  await expect(results).toContainText("The relay rejected this model");
+  await results.getByRole("button", { name: /Set up Custom Relay/ }).click();
+  await expect(
+    page.getByTestId("settings-dialog").getByLabel("API URL"),
+  ).toBeVisible();
+  const editor = page.getByTestId("settings-dialog");
+  const remove = editor.getByRole("button", { name: "Remove", exact: true });
+  await remove.focus();
+  await remove.press("Enter");
+  const cancel = editor.getByRole("button", { name: "Cancel", exact: true });
+  await expect(cancel).toBeFocused();
+  await cancel.press("Enter");
+  await expect(remove).toBeFocused();
+  await remove.press("Enter");
+  await cancel.press("Escape");
+  await expect(remove).toBeFocused();
 });

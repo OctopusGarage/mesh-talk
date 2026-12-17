@@ -628,7 +628,8 @@ and draft previews. Turn each back on separately if desired. Check the target
 after switching. Unsupported Apple targets switch to English on Google.
 
 To compare one message, right-click it and choose **Compare translations**.
-Select additional services and confirm. This does not change your chat settings.
+Select additional services and confirm. Select **Hide sources** before confirming
+to start blind, then reveal the sources to inspect any failures. This does not change your chat settings.
 For ongoing comparison, turn on **Auto-translate messages** in that chat and
 expand **Compare translations**. Each checked service also receives visible
 messages in the selected direction dated after you added it, based on the

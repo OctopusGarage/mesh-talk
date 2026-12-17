@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useLayoutEffect, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -35,17 +35,31 @@ export function RelaySettings({
   const url = useRef<HTMLInputElement>(null);
   const model = useRef<HTMLInputElement>(null);
   const secret = useRef<HTMLInputElement>(null);
-  const [open, expand] = useState(selected && !config);
+  const [open, expand] = useState(selected);
   const [error, fail] = useState("");
   const [testing, test] = useState(false);
   const [removing, remove] = useState(false);
+  const cancelButton = useRef<HTMLButtonElement>(null);
+  const removeButton = useRef<HTMLButtonElement>(null);
+  const restoreRemove = useRef(false);
+  const cancelRemoval = () => {
+    restoreRemove.current = true;
+    remove(false);
+  };
+  useLayoutEffect(() => {
+    if (removing) cancelButton.current?.focus();
+    else if (restoreRemove.current) {
+      restoreRemove.current = false;
+      removeButton.current?.focus();
+    }
+  }, [removing]);
   const errorId = useId();
   const [host, showHost] = useState(() => recipient(config?.endpoint ?? ""));
   const addressError = error === "endpoint";
   const modelError = error === "model" || error === "rejectedModel";
   useEffect(() => {
-    if (selected && !config) expand(true);
-  }, [selected, config]);
+    if (selected) expand(true);
+  }, [selected]);
   useEffect(() => {
     if (!error || testing || !open) return;
     const input =
@@ -194,9 +208,28 @@ export function RelaySettings({
             {t("translation.relayError_" + error)}
           </p>
         )}
-        <div className="flex flex-wrap items-center gap-2">
+        <div
+          className="flex flex-wrap items-center gap-2"
+          data-confirming-removal={removing ? "" : undefined}
+          onKeyDown={(event) => {
+            if (removing && event.key === "Escape") {
+              event.stopPropagation();
+              event.preventDefault();
+              cancelRemoval();
+            }
+          }}
+        >
           {removing ? (
             <>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                ref={cancelButton}
+                onClick={cancelRemoval}
+              >
+                {t("common.cancel")}
+              </Button>
               <Button
                 type="button"
                 variant="destructive"
@@ -204,14 +237,6 @@ export function RelaySettings({
                 onClick={() => void submit(true)}
               >
                 {t("common.remove")}
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => remove(false)}
-              >
-                {t("common.cancel")}
               </Button>
             </>
           ) : (
@@ -229,6 +254,7 @@ export function RelaySettings({
                   variant="ghost"
                   size="sm"
                   type="button"
+                  ref={removeButton}
                   onClick={() => remove(true)}
                 >
                   {t("common.remove")}

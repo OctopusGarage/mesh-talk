@@ -103,18 +103,29 @@ export function ComparisonSettings({ state }: { state: State }) {
   );
 }
 
+function shuffled<T>(items: T[]) {
+  const order = [...items];
+  for (let i = order.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [order[i], order[j]] = [order[j], order[i]];
+  }
+  return order;
+}
 export function CompareDialog({
+  hidden,
   initial,
   state,
   close,
   confirm,
 }: {
   state: State;
+  hidden: boolean;
   initial: Service[];
   close: () => void;
-  confirm: (s: Service[]) => void;
+  confirm: (s: Service[], order?: Service[]) => void;
 }) {
   const { t, i18n } = useTranslation();
+  const [blind, hide] = useState(hidden);
   const [selected, set] = useState<Service[]>(initial);
   return (
     <Dialog
@@ -153,7 +164,26 @@ export function CompareDialog({
             }
           />
         </div>
-        <Button disabled={!selected.length} onClick={() => confirm(selected)}>
+        <label className="flex min-h-9 cursor-pointer items-center gap-2 border-t pt-2 text-sm">
+          <input
+            type="checkbox"
+            className="size-4 accent-signal focus-visible:outline-2 focus-visible:outline-signal"
+            checked={blind}
+            onChange={(e) => hide(e.target.checked)}
+          />
+          {t("translation.blind")}
+        </label>
+        <Button
+          disabled={!selected.length}
+          onClick={() =>
+            confirm(
+              selected,
+              blind
+                ? shuffled([state.provider ?? "system", ...selected])
+                : undefined,
+            )
+          }
+        >
           {t("translation.compare")}
         </Button>
       </DialogContent>
@@ -172,6 +202,7 @@ type Props = {
   primary: Service;
   source: Display;
   once: boolean;
+  blindOrder?: Service[];
   correctTarget: () => void;
 };
 function useExtra(
@@ -201,6 +232,7 @@ export function ComparisonResults(
         text,
         extra,
         once,
+        props.blindOrder,
       ])}
       {...props}
     />
@@ -209,17 +241,17 @@ export function ComparisonResults(
 function Results(props: Props & { copy: (text: string) => void }) {
   const { tx, primary, source, extra } = props;
   const state = useContext(TranslationContext);
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const first = useExtra(props, extra[0]);
   const second = useExtra(props, extra[1]);
-  const [order, shuffle] = useState<Service[]>();
+  const [blind, shuffle] = useState<Service[] | undefined>(props.blindOrder);
   const [vote, pick] = useState<string>();
   const rows = [tx, first, second];
   const list = [primary, ...extra];
   const ready = rows
     .slice(0, list.length)
     .every((r) => r.result?.status === 0 && r.result.text);
-  const blind = ready ? order : undefined;
+
   const groups: { names: Service[]; row: Translation }[] = [];
   for (const service of blind ?? list) {
     const row = rows[list.indexOf(service)];
@@ -245,6 +277,15 @@ function Results(props: Props & { copy: (text: string) => void }) {
     >
       {groups.map(({ names, row }, i) => {
         const result = row.result;
+        const recovery = t(
+          result?.status === 2
+            ? "translation.download"
+            : result?.status === 4
+              ? "translation.target"
+              : result?.status === 5
+                ? "translation.relaySetup"
+                : "translation.retry",
+        );
         const label = blind
           ? String.fromCharCode(65 + i)
           : names.map((s) => serviceName(s, source, t)).join(", ");
@@ -276,7 +317,7 @@ function Results(props: Props & { copy: (text: string) => void }) {
               aria-atomic="true"
               className="block whitespace-pre-wrap"
               dir="auto"
-              lang={tx.target}
+              lang={result?.text ? tx.target : i18n.language}
             >
               {result?.text ||
                 t(
@@ -284,48 +325,38 @@ function Results(props: Props & { copy: (text: string) => void }) {
                     ? "translation.translating"
                     : result.status === 1
                       ? "translation.unchanged"
-                      : result.status === 2
+                      : result.status === 2 && !blind
                         ? "translation.pack"
                         : result.status === 4
                           ? "translation.unsupported"
-                          : "translation.failed",
+                          : result.status === 5 && !blind
+                            ? "translation.relayError_rejectedModel"
+                            : "translation.failed",
                 )}
             </span>
-            {state && !blind && result && result.status > 1 && (
-              <button
-                type="button"
-                className={action}
-                aria-label={
-                  t(
-                    result.status === 2
-                      ? "translation.download"
-                      : result.status === 4
-                        ? "translation.target"
-                        : "translation.retry",
-                  ) +
-                  " · " +
-                  label
-                }
-                onClick={(event) => {
-                  event.currentTarget
-                    .closest<HTMLElement>(
-                      '[data-testid="translation-comparison"]',
-                    )
-                    ?.focus({ preventScroll: true });
-                  if (result.status === 4) props.correctTarget();
-                  else row.request(true);
-                }}
-              >
-                {t(
-                  result.status === 2
-                    ? "translation.download"
-                    : result.status === 4
-                      ? "translation.target"
-                      : "translation.retry",
-                )}
-              </button>
-            )}
-            {blind && result?.text && (
+            {state &&
+              result &&
+              result.status > 1 &&
+              (!blind || result.status === 3) && (
+                <button
+                  type="button"
+                  className={action}
+                  aria-label={recovery + " · " + label}
+                  onClick={(event) => {
+                    event.currentTarget
+                      .closest<HTMLElement>(
+                        '[data-testid="translation-comparison"]',
+                      )
+                      ?.focus({ preventScroll: true });
+                    if (result.status === 5) row.setupRelay();
+                    else if (result.status === 4) props.correctTarget();
+                    else row.request(true);
+                  }}
+                >
+                  {recovery}
+                </button>
+              )}
+            {blind && ready && groups.length > 1 && result?.text && (
               <button
                 type="button"
                 aria-label={t("translation.prefer") + " · " + label}
@@ -342,7 +373,7 @@ function Results(props: Props & { copy: (text: string) => void }) {
       })}
       {state && (
         <span className="flex flex-wrap items-center gap-2">
-          {ready && groups.length > 1 && (
+          {(blind || (ready && groups.length > 1)) && (
             <button
               type="button"
               className={action}
@@ -351,11 +382,7 @@ function Results(props: Props & { copy: (text: string) => void }) {
                   shuffle(undefined);
                   return;
                 }
-                const order = groups.map((group) => group.names);
-                for (let i = order.length - 1; i > 0; i--) {
-                  const j = Math.floor(Math.random() * (i + 1));
-                  [order[i], order[j]] = [order[j], order[i]];
-                }
+                const order = shuffled(groups.map((group) => group.names));
                 pick(undefined);
                 shuffle(order.flat());
               }}

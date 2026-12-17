@@ -28,6 +28,7 @@ import {
   Download,
   Languages,
   PencilLine,
+  MessageSquare,
 } from "lucide-react";
 import {
   Popover,
@@ -437,7 +438,7 @@ function Options({
         <RelaySettings
           key={state.relay?.revision ?? "new"}
           config={state.relay}
-          selected={relay || openRelayEditor}
+          selected={openRelayEditor || (relay && !state.relay)}
           configure={state.configureRelay}
         />
       )}
@@ -802,6 +803,9 @@ function TranslationMenuItem({ onSetup }: { onSetup: () => void }) {
               aria-hidden="true"
             >
               {state.missing && <Download className="size-3" />}
+              {state.enabled && (
+                <MessageSquare data-translation-auto="" className="size-3.5" />
+              )}
               {state.preview && <PencilLine className="size-3.5" />}
               {active && state.target.toUpperCase()}
             </span>
@@ -908,11 +912,14 @@ export function ConversationMore({
           </PopoverContent>
         )}
       </Popover>
-      {setup && (
+      {(setup || state?.editingRelay) && (
         <OpenRelayEditor.Provider value={true}>
           <SettingsDialog
             open
-            onOpenChange={showSetup}
+            onOpenChange={(open) => {
+              showSetup(open);
+              if (!open) state?.editRelay(false);
+            }}
             initialTarget={{
               category: "appearance",
               controlId: "setting-chat-translation",
@@ -968,6 +975,20 @@ export function DraftTranslation({
         {t("translation.unchanged")}
       </p>
     );
+  if (result?.status === 5)
+    return (
+      <p role="alert" className="px-3 py-2 text-xs">
+        {t("translation.relayError_rejectedModel")}{" "}
+        <button
+          type="button"
+          ref={recovery}
+          className="text-signal underline"
+          onClick={() => context?.editRelay(true)}
+        >
+          {t("translation.relaySetup")}
+        </button>
+      </p>
+    );
   if (result && result.status > 1)
     return (
       <p role="status" className="px-3 py-2 text-xs text-muted-foreground">
@@ -1008,7 +1029,7 @@ export function DraftTranslation({
     );
   if (!result?.text || result.status !== 0 || result.text === text) return null;
   return (
-    <div className="flex items-center gap-2 border-b px-3 py-2 text-sm">
+    <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2 text-sm">
       <Languages className="size-4 shrink-0 text-muted-foreground" />
       <span
         role="status"
@@ -1016,7 +1037,7 @@ export function DraftTranslation({
         lang={target}
         tabIndex={0}
         dir="auto"
-        className="max-h-24 flex-1 overflow-auto whitespace-pre-wrap break-words"
+        className="max-h-24 min-w-0 flex-[1_1_12rem] overflow-auto whitespace-pre-wrap break-words"
       >
         {result.text}
         <span className="sr-only" lang={i18n.language}>
@@ -1028,7 +1049,7 @@ export function DraftTranslation({
         type="button"
         size="sm"
         variant="ghost"
-        className="text-signal"
+        className="h-auto min-h-8 max-w-full whitespace-normal py-1 text-signal [overflow-wrap:anywhere]"
         ref={recovery}
         onClick={() => apply(result.text)}
       >

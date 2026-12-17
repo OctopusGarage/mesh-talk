@@ -167,7 +167,7 @@ impl Config {
                 _ => (),
             }
         }
-        result.unwrap_or_else(|_| (3, String::new()))
+        result.unwrap_or_else(|error| (if error == "model" { 5 } else { 3 }, String::new()))
     }
 
     fn entry(&self, profile: &DeviceProfile) -> Result<keyring::Entry, &'static str> {
@@ -236,7 +236,9 @@ impl Config {
         target: &str,
     ) -> Result<(i32, String), &'static str> {
         let url = endpoint(&self.endpoint).ok_or("invalid")?;
-        let target = online::target(target).ok_or("invalid")?;
+        let Some(target) = online::target(target) else {
+            return Ok((4, String::new()));
+        };
         let mut body = serde_json::json!({
             "stream":false,
             "messages":[
@@ -584,7 +586,7 @@ mod tests {
             revision: "test".into(),
         };
         let server = std::thread::spawn(move || {
-            for status in [401, 429, 307, 200] {
+            for status in [401, 429, 307, 404, 200] {
                 let (mut stream, _) = listener.accept().unwrap();
                 stream
                     .set_read_timeout(Some(Duration::from_secs(3)))
@@ -620,17 +622,25 @@ mod tests {
                     json["messages"][1],
                     serde_json::json!({"role":"user","content":"Hello"})
                 );
-                let reply =
-                    r#"{"choices":[{"finish_reason":"stop","message":{"content":"你好"}}]}"#;
+                let reply = if status == 404 {
+                    r#"{"error":{"code":"model_not_found"}}"#
+                } else {
+                    r#"{"choices":[{"finish_reason":"stop","message":{"content":"你好"}}]}"#
+                };
                 write!(stream,"HTTP/1.1 {status} Test\r\nLocation: /redirect\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{reply}",reply.len()).unwrap();
             }
         });
+        assert_eq!(
+            config.message("demo-key", "Hello", "unsupported").await.0,
+            4
+        );
         for _ in 0..3 {
             assert_eq!(config.message("demo-key", "Hello", "zh-Hans").await.0, 3);
             assert!(config.paused(online::Purpose::Draft));
             assert!(!config.paused(online::Purpose::Manual));
             assert!(!config.paused(online::Purpose::DraftRetry));
         }
+        assert_eq!(config.message("demo-key", "Hello", "zh-Hans").await.0, 5);
         assert_eq!(
             config.message("demo-key", "Hello", "zh-Hans").await,
             (0, "你好".into())

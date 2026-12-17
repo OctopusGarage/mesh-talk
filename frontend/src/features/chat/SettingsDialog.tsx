@@ -221,7 +221,7 @@ export function SettingsDialog({
           if (
             event.target instanceof Element &&
             event.target.closest(
-              '[data-shortcut-recording], [role="combobox"][aria-expanded="true"]',
+              '[data-shortcut-recording], [data-confirming-removal], [role="combobox"][aria-expanded="true"]',
             )
           )
             event.preventDefault();

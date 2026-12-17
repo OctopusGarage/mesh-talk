@@ -1475,6 +1475,23 @@ export function MessageBubble({
                         {...comparison.results}
                         copy={copyText}
                       />
+                    ) : translated?.status === 5 ? (
+                      <span
+                        role="alert"
+                        className="mt-2 block border-t border-current/20 pt-2 text-sm"
+                      >
+                        {t("translation.relayError_rejectedModel")}{" "}
+                        <button
+                          type="button"
+                          className="underline"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            translation.setupRelay();
+                          }}
+                        >
+                          {t("translation.relaySetup")}
+                        </button>
+                      </span>
                     ) : (
                       <>
                         {!translation.manual && translation.available && (
@@ -1651,6 +1668,7 @@ export function MessageBubble({
                         </ContextMenuItem>
                       )}
                       {!translated?.text &&
+                        translated?.status !== 5 &&
                         translated?.status !== 4 &&
                         (!translation.manual || translated) && (
                           <ContextMenuItem
