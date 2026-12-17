@@ -344,16 +344,18 @@ try {
   await stop(connector);
   const resumedCursors = [];
   endpoint.trackRead = (cursor) => resumedCursors.push(cursor);
+  endpoint.blockUpgrade = true;
+  const third = await deposit();
   const reopened = await start(["--office-upstream", settings]);
   await awaitValue(
     () => resumedCursors.includes(2),
     "Persisted upstream cursor",
   );
-  assert.ok(resumedCursors.every((cursor) => cursor === 2));
-  assert.deepEqual(
-    (await read()).items.map((item) => item.id),
-    [first, second],
-  );
+  assert.equal(resumedCursors[0], 2);
+  await awaitValue(async () => {
+    const page = await read();
+    return page.items[2]?.id === third;
+  }, "HTTPS import with the socket blocked");
   const revoked = await call("revoke", { device: local.key }, true);
   assert.equal(revoked.status, 200);
   assert.equal(
@@ -363,11 +365,11 @@ try {
   await deposit();
   assert.deepEqual(
     (await read()).items.map((item) => item.id),
-    [first, second],
+    [first, second, third],
   );
   await stop(reopened);
   console.log(
-    "Native upstream imported preexisting and newly committed Worker mail and retained its cursor after restart.",
+    "Native upstream imported preexisting and newly committed Worker mail over WSS wakes and recovered through HTTPS from its committed cursor.",
   );
 } finally {
   try {

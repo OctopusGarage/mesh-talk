@@ -161,6 +161,7 @@ export async function prepareOffice(tls, listen) {
   });
   server.on("upgrade", async (req, socket, head) => {
     try {
+      if (endpoint.blockUpgrade) return socket.destroy();
       const response = await endpoint.worker.dispatchFetch(
         "https://office.test" + req.url,
         { headers: req.headers },

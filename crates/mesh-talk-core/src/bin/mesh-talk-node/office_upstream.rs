@@ -30,6 +30,7 @@ use tokio::{
     sync::watch,
     time::{Instant, sleep_until, timeout},
 };
+use tokio_rustls::rustls::{ClientConfig, RootCertStore, crypto::ring, pki_types::CertificateDer};
 use tokio_tungstenite::{
     Connector, MaybeTlsStream, WebSocketStream, connect_async_tls_with_config,
     tungstenite::{Message, client::IntoClientRequest, protocol::WebSocketConfig},
@@ -64,7 +65,7 @@ pub(super) struct OfficeUpstream {
     store: IndexedPostOffice,
     progress: OfficeIngress,
     client: reqwest::Client,
-    socket_tls: Option<Connector>,
+    socket_tls: Connector,
 }
 
 #[derive(Deserialize)]
@@ -133,27 +134,24 @@ impl OfficeUpstream {
             .redirect(reqwest::redirect::Policy::none())
             .no_proxy()
             .timeout(IO_TIMEOUT);
-        let socket_tls = if let Some(path) = settings.ca_der {
-            use tokio_rustls::rustls::{
-                ClientConfig, RootCertStore, crypto::ring, pki_types::CertificateDer,
-            };
-
+        let mut roots = RootCertStore::empty();
+        if let Some(path) = settings.ca_der {
             let bytes = read_file(&path, 16 * 1024)?;
             let certificate = reqwest::Certificate::from_der(&bytes).map_err(io::Error::other)?;
             client = client.tls_certs_only([certificate]);
-            let mut roots = RootCertStore::empty();
             roots
                 .add(CertificateDer::from(bytes))
                 .map_err(io::Error::other)?;
-            let config = ClientConfig::builder_with_provider(Arc::new(ring::default_provider()))
-                .with_safe_default_protocol_versions()
-                .map_err(io::Error::other)?
-                .with_root_certificates(roots)
-                .with_no_client_auth();
-            Some(Connector::Rustls(Arc::new(config)))
         } else {
-            None
-        };
+            roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
+        }
+        // The relay's HTTP stack can enable multiple rustls providers.
+        let config = ClientConfig::builder_with_provider(Arc::new(ring::default_provider()))
+            .with_safe_default_protocol_versions()
+            .map_err(io::Error::other)?
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        let socket_tls = Connector::Rustls(Arc::new(config));
         let client = client.build().map_err(io::Error::other)?;
         let progress = store
             .office_ingress(key, account, mailbox_id)
@@ -260,10 +258,15 @@ impl OfficeUpstream {
             .max_frame_size(Some(4096));
         let (socket, response) = timeout(
             IO_TIMEOUT,
-            connect_async_tls_with_config(request, Some(config), true, self.socket_tls.clone()),
+            connect_async_tls_with_config(
+                request,
+                Some(config),
+                true,
+                Some(self.socket_tls.clone()),
+            ),
         )
         .await
-        .map_err(io::Error::other)?
+        .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))?
         .map_err(|error| match error {
             tokio_tungstenite::tungstenite::Error::Http(response)
                 if response.status().as_u16() == 403 =>
@@ -369,10 +372,24 @@ impl OfficeUpstream {
     }
 
     async fn session(self: &Arc<Self>, stop: &mut watch::Receiver<bool>) -> io::Result<()> {
-        let mut socket = tokio::select! {
+        let subscription = tokio::select! {
             biased;
             _ = stopped(stop) => return Ok(()),
-            socket = self.subscribe() => socket?,
+            result = self.subscribe() => result,
+        };
+        let mut socket = match subscription {
+            Ok(socket) => socket,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::ConnectionRefused | io::ErrorKind::TimedOut
+                ) =>
+            {
+                // A proxy can drop WSS while signed HTTPS reads still succeed.
+                self.catch_up(stop).await?;
+                return Err(error);
+            }
+            Err(error) => return Err(error),
         };
         self.catch_up(stop).await?;
         let mut deadline = Instant::now() + Duration::from_secs(25);

@@ -707,8 +707,9 @@ denied connector parks until the relay restarts with operator-approved access.
 Local LAN service continues during the connector's bounded retry backoff.
 A configured scope keeps one socket and one page in flight. Idle traffic
 consists of an application heartbeat, with reconciliation driven by mail
-notifications and reconnects. The leased profile retains up to 64 scoped
-import checkpoints.
+notifications and reconnects. A blocked WSS upgrade triggers an HTTPS
+catch-up under the same bounded reconnect schedule. The leased profile
+retains up to 64 scoped import checkpoints.
 
 Run the [native upstream acceptance](../scripts/validation/pwa-office-upstream.mjs)
 with a current test binary and Worker bundle to verify WSS notification,
