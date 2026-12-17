@@ -195,3 +195,199 @@ test("failed previews retain the current image and can be retried", async ({
   );
   await expect(page.locator(".preview-status")).toHaveText("");
 });
+
+test("tour clips load only on selection and release playback on dismissal", async ({
+  page,
+}) => {
+  const requests: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith(".mp4")) requests.push(request.url());
+  });
+  await page.goto(new URL("zh-hans/", hosted.url).href);
+  const links = page.locator(".tour-clips a");
+  const clips = [
+    "overview",
+    "messages",
+    "calls",
+    "capture",
+    "files",
+    "devices",
+    "offline",
+    "privacy",
+    "temporary",
+    "style",
+  ];
+  await expect(links).toHaveCount(clips.length);
+  await expect(page.locator("#reel-calls")).toContainText("群语音会议");
+  expect(requests).toEqual([]);
+  const video = page.locator(".reel video");
+  const posters = page.locator(".reel-strip button");
+  await expect(posters).toHaveCount(clips.length);
+  for (const [i, link] of (await links.all()).entries()) {
+    const url = await link.evaluate((a: HTMLAnchorElement) => a.href);
+    expect(url.endsWith(`/tour-${clips[i]}.mp4`)).toBe(true);
+    await posters.nth(i).click();
+    await expect(posters.nth(i)).toHaveAttribute("aria-pressed", "true");
+    await link.focus();
+    await page.keyboard.press("Enter");
+    await expect.poll(() => requests.includes(url)).toBe(true);
+    if (await video.count()) await page.keyboard.press("Escape");
+    await expect(video).toHaveCount(0);
+    await expect(link).toBeFocused();
+  }
+});
+
+test("tour subtitles stay in English on localized pages and clear on dismissal", async ({
+  page,
+}) => {
+  await page.goto(new URL("zh-hans/", hosted.url).href);
+  await page.locator('.reel-strip [data-clip="temporary"]').click();
+  // Inspect cues before media decoding so this works without an H.264 codec.
+  const result = await page.evaluate(() => {
+    const stage = document.querySelector(".tour-clips")!;
+    const play = () => {
+      stage.querySelector<HTMLAnchorElement>('[data-position="0"] a')!.click();
+      return stage.querySelector("video")!;
+    };
+    const video = play();
+    const track = video.textTracks[0];
+    const notes = Array.from(track.cues!, (cue) => (cue as VTTCue).text);
+    stage.querySelector<HTMLButtonElement>(".reel-close")!.click();
+    const cleared = track.cues?.length;
+    document
+      .querySelector<HTMLButtonElement>('.reel-strip [data-clip="offline"]')!
+      .click();
+    const next = play();
+    return {
+      notes,
+      language: track.language,
+      cleared,
+      tracks: next.textTracks.length,
+      first: (next.textTracks[0].cues![0] as VTTCue).text,
+    };
+  });
+  expect(result.language).toBe("en");
+  expect(result.notes).toEqual([
+    "This chat expires three days after creation.",
+    "Three days later, the chat disappears for everyone.",
+  ]);
+  expect(result.cleared).toBe(0);
+  expect(result.tracks).toBe(1);
+  expect(result.first).toContain("The post office holds a copy");
+});
+
+test("tour arrows, drag and keyboard wrap without fetching media", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 375, height: 780 });
+  await page.goto(hosted.url);
+  const active = page.locator('.reel-slide[data-position="0"] a');
+  await page.locator(".reel").scrollIntoViewIfNeeded();
+  await page.getByRole("button", { name: "Previous video" }).click();
+  await expect(active).toHaveAttribute("href", /tour-style/);
+  await expect(page.locator(".reel-strip button").last()).toBeInViewport({
+    ratio: 0.95,
+  });
+  await page.keyboard.press("ArrowRight");
+  await expect(active).toHaveAttribute("href", /tour-overview/);
+  await active.scrollIntoViewIfNeeded();
+  const box = await active.boundingBox();
+  const x = box!.x + box!.width / 2,
+    y = box!.y + box!.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 135, y, { steps: 8 });
+  await page.mouse.up();
+  await expect(active).toHaveAttribute("href", /tour-messages/);
+  await expect(page.locator(".reel video")).toHaveCount(0);
+});
+
+test("a failed tour restores its direct file link", async ({ page }) => {
+  await page.route("**/*.mp4", (route) => route.abort());
+  await page.goto(hosted.url);
+  const first = page.locator(".tour-clips a").first();
+  await first.click();
+  await expect(page.locator(".reel-slide").first()).toHaveAttribute(
+    "data-failed",
+    "true",
+  );
+  await expect(first).toHaveAttribute("href", /tour-overview\.mp4$/);
+  await expect(first).toBeFocused();
+});
+
+test("a horizontal trackpad gesture advances once and vertical scrolling does not", async ({
+  page,
+}) => {
+  await page.goto(hosted.url);
+  const stage = page.locator(".tour-clips");
+  const active = stage.locator('[data-position="0"] a');
+  await stage.evaluate((el) => {
+    for (const deltaX of [18, 33, 68, 44, 8])
+      el.dispatchEvent(new WheelEvent("wheel", { deltaX }));
+    el.dispatchEvent(new WheelEvent("wheel", { deltaY: 148 }));
+  });
+  await expect(active).toHaveAttribute("href", /tour-messages/);
+  await expect(page.locator(".reel video")).toHaveCount(0);
+});
+
+test("offline simulation distinguishes custody, missing sources and delivery", async ({
+  page,
+}) => {
+  await page.goto(hosted.url + "#recovery");
+  const demo = page.locator(".delivery");
+  const [alice, office, bob, carol] = await demo.locator(".peers button").all();
+  const send = demo.getByRole("button", { name: "Send file" });
+  await send.click();
+  await expect(office).toContainText("Encrypted copy");
+  await expect(bob).not.toContainText("Received");
+  await alice.click();
+  await office.click();
+  await bob.click();
+  await expect(demo.locator("output")).toContainText("No copy is reachable");
+  await expect(bob).not.toContainText("Received");
+  await office.click();
+  await expect(bob).toContainText("Received");
+  await expect(carol).not.toContainText("Received");
+  await carol.click();
+  await expect(demo.locator("output")).toContainText("Both recipients");
+  await demo.getByRole("button", { name: "Reset" }).click();
+  await expect(send).toBeEnabled();
+  await expect(demo.locator("[data-copy]")).toHaveCount(0);
+  await page.locator("#path-recovery").focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.locator("#how")).toBeVisible();
+  await expect(page).toHaveURL(/#how$/);
+});
+
+test("clip fragments select the poster without starting playback", async ({
+  page,
+}) => {
+  await page.goto(hosted.url + "#tour-devices");
+  const current = page.locator('.reel-strip [aria-pressed="true"]');
+  await expect(current).toHaveText("My devices");
+  await expect(page.locator(".reel video")).toHaveCount(0);
+  await page.locator(".duet").click();
+  await expect(current).toHaveText("Messages");
+  await expect(page).toHaveURL(/#tour-messages$/);
+});
+
+test("theme comparison follows keyboard and pointer without opening zoom", async ({
+  page,
+}) => {
+  await page.goto(hosted.url);
+  const preview = page.locator(".customization-link");
+  await preview.scrollIntoViewIfNeeded();
+  const range = page.getByRole("slider", { name: "Compare with default" });
+  await range.press("ArrowRight");
+  await expect(range).toHaveValue("47");
+  await preview.hover();
+  await expect(preview).toHaveCSS("--split", "47%");
+  const box = (await preview.boundingBox())!;
+  await page.mouse.move(box.x + box.width * 0.47, box.y + 60);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.7, box.y + 60);
+  await page.mouse.up();
+  expect(Number(await range.inputValue())).toBeGreaterThan(65);
+  await expect(page.locator(".image-viewer")).toBeHidden();
+});

@@ -215,3 +215,94 @@
   stroke-linecap: round;
   opacity: 0;
 }
+
+@media (prefers-reduced-motion: no-preference) and (hover: hover) and (pointer: fine) {
+  .hero .btn--primary {
+    position: relative;
+    overflow: hidden;
+  }
+  .hero .btn--primary::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(110deg, transparent 20%, #fff8, transparent 80%);
+    transform: translateX(-110%);
+  }
+  .hero .btn--primary:hover::after {
+    transform: translateX(110%);
+    transition: transform 520ms ease-out;
+  }
+  .hero .btn--ghost span {
+    transition: transform 180ms ease-out;
+  }
+  .hero .btn--ghost:hover span {
+    transform: translateY(3px);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .reel-strip { scroll-behavior: smooth; }
+  .is-ready .reel-slide {
+    transition: transform 520ms cubic-bezier(.16, 1, .3, 1), opacity 240ms ease-out;
+  }
+  .reel-strip button, .reel-bar button, .reel-slide a::after {
+    transition: transform 180ms ease-out, background-color 180ms ease-out, opacity 180ms ease-out;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .reel-strip button:hover {
+      opacity: 1;
+      transform: translateY(-4px);
+    }
+    .is-ready .reel-slide[data-position="0"] a:hover::after {
+      transform: translate(-50%, -50%) scale(1.08);
+    }
+    .reel-slide:is([data-position="1"], [data-position="-1"]):hover {
+      opacity: .82;
+    }
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .reel.is-ready .tour-clips {
+    translate: var(--drag, 0) 0;
+    transition: translate 320ms cubic-bezier(.16, 1, .3, 1);
+  }
+  .reel.is-ready .tour-clips.dragging {
+    transition: none;
+    cursor: grabbing;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .reel::before, .reel-bar small { transition: color 280ms ease-out; }
+  .peers button { transition: background-color 220ms, border-color 220ms; }
+  .peers [data-copy] small, .resources[open] div, .section[role=tabpanel]:not([hidden]) {
+    animation: settle 260ms cubic-bezier(.16,1,.3,1);
+  }
+  @keyframes settle {
+    from { opacity: .65; transform: translateY(8px); }
+  }
+  .nav::after {
+    content: "";
+    position: absolute;
+    inset: auto 14px -1px;
+    height: 2px;
+    background: linear-gradient(90deg, var(--signal), #74bafa);
+    transform-origin: left;
+    transform: scaleX(var(--progress, 0));
+  }
+  @media (min-width: 960px) {
+    .duet span { transform: rotate(calc(-4deg * var(--tilt, 1))) rotateY(calc(9deg * var(--tilt, 1))); }
+    .duet span + span { transform: rotate(calc(4deg * var(--tilt, 1))) rotateY(calc(-9deg * var(--tilt, 1))); }
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .duet { transition: transform 260ms ease-out; transform: perspective(950px) rotateX(var(--rx,0deg)) rotateY(var(--ry,0deg)); }
+    .cap:hover {
+      background: radial-gradient(circle at var(--x,50%) var(--y,50%), #2960555c, transparent 180px), var(--ink-2);
+      border-color: var(--line-2);
+    }
+    .customization-link { transition: transform 200ms ease-out; }
+    .customization-link:hover { transform: scale(1.012); }
+    .hero .btn:hover { transform: translateY(-2px); }
+  }
+}

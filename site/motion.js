@@ -42,6 +42,53 @@
     if (document.hidden) cancelAll();
   });
 
+  const duet = document.querySelector(".duet");
+  const nav = document.querySelector(".nav");
+  function updateScroll() {
+    if (preference.matches || document.hidden) return;
+    const y = Math.max(0, window.scrollY);
+    const height = Math.max(1, document.documentElement.scrollHeight - innerHeight);
+    nav.style.setProperty("--progress", Math.min(1, y / height));
+    duet.style.setProperty("--tilt", Math.max(0, 1 - y / 430));
+  }
+  window.addEventListener("scroll", updateScroll, { passive: true });
+  preference.addEventListener("change", updateScroll);
+  document.addEventListener("visibilitychange", updateScroll);
+  if ("ResizeObserver" in window) new ResizeObserver(updateScroll).observe(document.body);
+  updateScroll();
+
+  const precise = matchMedia("(hover: hover) and (pointer: fine)");
+  for (const card of document.querySelectorAll(".duet, .cap")) {
+    const paired = card.classList.contains("duet");
+    card.addEventListener("pointermove", (event) => {
+      if (preference.matches || !precise.matches) return;
+      const box = card.getBoundingClientRect();
+      const x = event.clientX - box.left;
+      const y = event.clientY - box.top;
+      if (paired) {
+        card.style.setProperty("--rx", (0.5 - y / box.height) * 4 + "deg");
+        card.style.setProperty("--ry", (x / box.width - 0.5) * 4 + "deg");
+      } else {
+        card.style.setProperty("--x", x + "px");
+        card.style.setProperty("--y", y + "px");
+      }
+    });
+    card.addEventListener("pointerleave", () => {
+      card.style.removeProperty("--rx");
+      card.style.removeProperty("--ry");
+    });
+  }
+  if ("IntersectionObserver" in window && !location.hash) {
+    const reveal = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        reveal.unobserve(entry.target);
+        play(entry.target, [{ opacity: 0.68, transform: "translateY(14px)" }, { opacity: 1, transform: "none" }], 360);
+      }
+    });
+    document.querySelectorAll(".section__head").forEach((el) => reveal.observe(el));
+  }
+
   // The ownership statement resolves first; the real app settles into its
   // frame. Run once at the top of a visit, never on section navigation.
   if (!location.hash && window.scrollY < 100) {
@@ -51,7 +98,13 @@
       520,
     );
     play(
-      document.querySelector(".preview-link"),
+      document.querySelector(".hero__cta"),
+      [{ transform: "translateY(8px)", opacity: 0.7 }, { transform: "none", opacity: 1 }],
+      240,
+      60,
+    );
+    play(
+      document.querySelector(".duet"),
       [
         { transform: "scale(0.985)", opacity: 0.72 },
         { transform: "scale(1)", opacity: 1 },

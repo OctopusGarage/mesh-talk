@@ -15,7 +15,7 @@ const locales = [
 type Locale = (typeof locales)[number];
 const storageKey = "mesh-talk-site-language";
 const subtitle =
-  "Mesh-Talk is an open-source, decentralized LAN messenger for macOS, Windows and Linux. Send end-to-end encrypted direct messages, group chats and files on a reachable LAN without internet or a central server. Connect across subnets and offices through existing routes.";
+  "Mesh-Talk is an open-source, decentralized LAN messenger. Chat, call and share files without internet or a central server.";
 let hosted: Awaited<ReturnType<typeof servePublicSite>>;
 
 async function dictionary(locale: Locale): Promise<Record<string, string>> {
@@ -402,6 +402,7 @@ test("blocked storage still supports URL language and internal navigation", asyn
   const guide = page.locator('.nav__links a[href*="help/index.html"]');
   const guideUrl = new URL((await guide.getAttribute("href"))!, page.url());
   expect(guideUrl.searchParams.get("lang")).toBe("yue");
+  await page.locator(".resources summary").click();
   await page.locator('.nav__links a[href="#faq"]').click();
   expect(new URL(page.url()).hash).toBe("#faq");
   expect(new URL(page.url()).searchParams.get("lang")).toBe("yue");

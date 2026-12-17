@@ -96,17 +96,23 @@
         >
           <a href="#tour">Tour</a>
           <a href="#features">Features</a>
-          <a href="#download">Download</a>
           <a href="#marketplace">Marketplace</a>
-          <a href="#faq">FAQ</a>
-          <a href="help/index.html">User guide</a>
-          <a href="architecture/index.html">Architecture</a>
-          <a hreflang="en" href="blog/">Blog</a>
+          <details class="resources">
+            <summary>Resources</summary>
+            <div>
+              <a href="#faq">FAQ</a>
+              <a href="help/index.html">User guide</a>
+              <a href="architecture/index.html">Architecture</a>
+              <a hreflang="en" href="blog/">Blog</a>
+              <a href="#release-notes">Release notes &amp; verification</a>
+            </div>
+          </details>
           <a
             class="nav__github"
             href="https://github.com/OctopusGarage/mesh-talk"
             >GitHub <span aria-hidden="true">↗</span></a
           >
+          <a class="nav-download" href="#download">Download</a>
         </nav>
         <label class="language-control" hidden
           ><span class="sr-only">Language</span
@@ -131,7 +137,7 @@
           <div class="hero__copy">
             <h1>Serverless LAN chat <br /><span>Decentralized. Encrypted.</span></h1>
             <p class="hero__sub">
-              Mesh-Talk is an open-source, decentralized LAN messenger for macOS, Windows and Linux. Send end-to-end encrypted direct messages, group chats and files on a reachable LAN without internet or a central server. Connect across subnets and offices through existing routes.
+              Mesh-Talk is an open-source, decentralized LAN messenger. Chat, call and share files without internet or a central server.
             </p>
             <div class="hero__cta">
               <a class="btn btn--primary" data-download-primary href="#download"
@@ -141,53 +147,178 @@
                 >Explore the app <span aria-hidden="true">↓</span></a
               >
             </div>
+            <small id="hero-package" hidden></small>
             <a class="other-platforms" href="#download"
               >Other platforms and architectures</a
             >
           </div>
+          <a class="duet" href="#tour-messages" aria-label="Text, voice &amp; video messages">
+            <span><img src="screenshots/tour-messages.webp" alt="" width="1280" height="800" /></span>
+            <span><img src="screenshots/tour-messages.webp" alt="" width="1280" height="800" /></span>
+          </a>
         </div>
       </section>
       <section class="product-tour wrap" id="tour" aria-labelledby="tour-title">
         <h2 class="sr-only" id="tour-title">A closer look at Mesh-Talk</h2>
-        <figure class="product-preview">
-          <div id="preview-panel">
-            <a
-              href="screenshots/app-conversations@2x.webp"
-              class="preview-link"
-              aria-label="Enlarge app preview"
-              data-zoom
-            >
-              <img
-                id="preview-image"
-                src="screenshots/app-conversations.webp"
-                srcset="
-                  screenshots/app-conversations.webp    1280w,
-                  screenshots/app-conversations@2x.webp 2560w
-                "
-                sizes="(max-width: 400px) calc(100vw - 40px), (max-width: 960px) 90vw, (max-width: 1200px) calc(100vw - 96px), 1104px"
-                width="1280"
-                height="800"
-                fetchpriority="high"
-                alt="Mesh-Talk desktop app with encrypted group conversations and a device roster. Demo data."
-              />
-              <span class="preview-enlarge" aria-hidden="true"
-                >View full size ↗</span
-              >
-            </a>
+        <div class="reel">
+          <div class="reel-bar" hidden>
+            <button type="button" aria-label="Previous video">←</button>
+            <div aria-live="polite" aria-atomic="true">
+              <small></small>
+              <strong></strong>
+            </div>
+            <button type="button" aria-label="Next video">→</button>
           </div>
-          <figcaption>
-            <p id="preview-caption">
-              Group chat and contacts
-              <span>Demo data</span>
-            </p>
-          </figcaption>
-        </figure>
+          <div class="tour-clips">
+            <div class="reel-slide">
+              <a href="screenshots/tour-overview.mp4">
+                <img src="screenshots/tour-overview.webp" width="1280" height="800" alt="" draggable="false" />
+                <span id="reel-overview">Watch the tour</span><small>0:43</small>
+              </a>
+            </div>
+            <div class="reel-slide">
+              <a id="tour-messages" href="screenshots/tour-messages.mp4">
+                <img src="screenshots/tour-messages.webp" width="1280" height="800" alt="" draggable="false" />
+                <span id="reel-messages">Text, voice &amp; video messages</span><small>0:15</small>
+              </a>
+            </div>
+            <div class="reel-slide">
+              <a href="screenshots/tour-calls.mp4">
+                <img src="screenshots/tour-calls.webp" width="1280" height="800" alt="" draggable="false" />
+                <span id="reel-calls">Voice, video &amp; group calls</span><small>0:25</small>
+              </a>
+            </div>
+            <div class="reel-slide">
+              <a href="screenshots/tour-capture.mp4">
+                <img src="screenshots/tour-capture.webp" width="1280" height="800" alt="" draggable="false" />
+                <span id="reel-capture">Capture, annotate &amp; send</span><small>0:13</small>
+              </a>
+            </div>
+            <div class="reel-slide">
+              <a href="screenshots/tour-files.mp4">
+                <img src="screenshots/tour-files.webp" width="1280" height="800" alt="" draggable="false" />
+                <span id="reel-files">Files &amp; folders in DMs and groups</span><small>0:20</small>
+              </a>
+            </div>
+            <div class="reel-slide">
+              <a id="tour-devices" href="screenshots/tour-devices.mp4">
+                <img src="screenshots/tour-devices.webp" width="1280" height="800" alt="" draggable="false" />
+                <span id="reel-devices">Message yourself across devices</span><small>0:18</small>
+              </a>
+            </div>
+            <div class="reel-slide">
+              <a id="tour-offline" href="screenshots/tour-offline.mp4">
+                <img src="screenshots/tour-offline.webp" width="1280" height="800" alt="" draggable="false" />
+                <span id="reel-offline">Offline group delivery via a post office</span><small>0:19</small>
+              </a>
+            </div>
+            <div class="reel-slide">
+              <a href="screenshots/tour-privacy.mp4">
+                <img src="screenshots/tour-privacy.webp" width="1280" height="800" alt="" draggable="false" />
+                <span id="reel-privacy">Protected &amp; expiring messages</span><small>0:20</small>
+              </a>
+            </div>
+            <div class="reel-slide">
+              <a href="screenshots/tour-temporary.mp4">
+                <img src="screenshots/tour-temporary.webp" width="1280" height="800" alt="" draggable="false" />
+                <span id="reel-temporary">Temporary chats</span><small>0:18</small>
+              </a>
+            </div>
+            <div class="reel-slide">
+              <a href="screenshots/tour-style.mp4">
+                <img src="screenshots/tour-style.webp" width="1280" height="800" alt="" draggable="false" />
+                <span id="reel-style">Themes, avatars &amp; stickers</span><small>0:15</small>
+              </a>
+            </div>
+          </div>
+          <div class="reel-strip" hidden></div>
+          <p class="reel-note">Demo data</p>
+        </div>
         <p class="product-principles">
           No central server required
           <span aria-hidden="true">/</span> End-to-end encrypted
           <span aria-hidden="true">/</span> Open source
         </p>
       </section>
+      <section class="section features-section" id="features">
+        <div class="wrap">
+          <div class="section__head">
+            <h2>Messaging and desktop features</h2>
+          </div>
+          <div class="caps">
+            <div class="cap">
+              <b>DMs and channels</b>
+              <p>
+                One-to-one and group conversations with replies, reactions,
+                mentions, and search.
+              </p>
+              <a class="cap-guide" href="help/channels.html"
+                >Explore conversations <span aria-hidden="true">↗</span></a
+              >
+            </div>
+            <div class="cap">
+              <b>Encrypted files</b>
+              <p>
+                Send media and files in encrypted chunks. Interrupted transfers
+                can resume when an authorized source retains the content and
+                receiving is approved.
+              </p>
+              <a class="cap-guide" href="help/send-files.html"
+                >Understand file sharing <span aria-hidden="true">↗</span></a
+              >
+            </div>
+            <div class="cap">
+              <b>Linked devices</b>
+              <p>
+                Link certified devices to one account. Choose which history,
+                file cards and attachment contents synchronize over reachable
+                device-to-device paths.
+              </p>
+              <a class="cap-guide" href="help/link-devices.html"
+                >Link your devices <span aria-hidden="true">↗</span></a
+              >
+            </div>
+            <div class="cap">
+              <b>Manual backup</b>
+              <p>
+                Export an encrypted backup with a separate recovery key for
+                restoring an account.
+              </p>
+              <a class="cap-guide" href="help/backup.html"
+                >Back up your account <span aria-hidden="true">↗</span></a
+              >
+            </div>
+            <div class="cap">
+              <b>Privacy choices</b>
+              <p>
+                Choose notification, app lock, visibility, and local retention
+                settings.
+              </p>
+              <a class="cap-guide" href="help/privacy.html"
+                >Review privacy choices <span aria-hidden="true">↗</span></a
+              >
+            </div>
+            <div class="cap">
+              <b>Bots and AI assistants</b>
+              <p>
+                Send text or replies to approved chats through a local MCP server or desktop HTTP API. The assistant runs separately and cannot read chat history.
+              </p>
+              <a class="cap-guide" href="help/local-agent-access.html"
+                >Connect an assistant <span aria-hidden="true">↗</span></a
+              >
+            </div>
+          </div>
+          <p>
+            <a href="help/favorites.html#save-one-message-or-a-discussion">Save searchable discussions</a>
+            · <a href="help/history.html#keep-an-unfinished-message">Continue a draft on another device</a>
+            · <a href="help/notifications.html#mute-a-group">Mute a group and keep mentions</a>
+            · <a href="help/calls.html#sketch-together-on-a-whiteboard">Sketch during voice and video calls</a>
+            ·
+            <a href="help/about-mesh-talk.html#what-can-a-team-do-inside-a-conversation">More ways to use Mesh-Talk</a>
+          </p>
+        </div>
+      </section>
+
       <section class="section introduction" aria-labelledby="intro-title">
         <div class="wrap intro-layout">
           <div class="section__head">
@@ -200,6 +331,39 @@
             <a class="text-link" href="#how"
               >See how it connects <span aria-hidden="true">↗</span></a
             >
+            <figure class="product-preview">
+              <div id="preview-panel">
+                <a
+                  href="screenshots/app-conversations@2x.webp"
+                  class="preview-link"
+                  aria-label="Enlarge app preview"
+                  data-zoom
+                >
+                  <img
+                    id="preview-image"
+                    src="screenshots/app-conversations.webp"
+                    srcset="
+                      screenshots/app-conversations.webp    1280w,
+                      screenshots/app-conversations@2x.webp 2560w
+                    "
+                    sizes="(max-width: 400px) calc(100vw - 40px), (max-width: 960px) 90vw, (max-width: 1200px) calc(100vw - 96px), 1104px"
+                    width="1280"
+                    height="800"
+                    loading="lazy"
+                    alt="Mesh-Talk desktop app with encrypted group conversations and a device roster. Demo data."
+                  />
+                  <span class="preview-enlarge" aria-hidden="true"
+                    >View full size ↗</span
+                  >
+                </a>
+              </div>
+              <figcaption>
+                <p id="preview-caption">
+                  Group chat and contacts
+                  <span>Demo data</span>
+                </p>
+              </figcaption>
+            </figure>
           </div>
           <figure class="network-proof" id="network-demo">
             <svg
@@ -367,6 +531,12 @@
         </div>
       </section>
 
+      <div class="wrap routes" role="tablist" aria-label="Discovery, delivery and sync" hidden>
+        <button role="tab" id="path-recovery" aria-controls="recovery">Offline delivery</button>
+        <button role="tab" id="path-how" aria-controls="how">Same network</button>
+        <button role="tab" id="path-networks" aria-controls="networks">Across networks</button>
+        <button role="tab" id="path-devices" aria-controls="devices">My devices</button>
+      </div>
       <!-- ===== communication paths ===== -->
       <section class="section" id="how">
         <div class="wrap">
@@ -480,6 +650,27 @@
       </section>
 
       <section class="section" id="recovery">
+        <div class="wrap">
+          <div class="delivery" hidden>
+            <div class="delivery-top">
+              <strong>Offline delivery</strong>
+              <small>Local simulation</small>
+            </div>
+            <p>In this simulation, group members accept transfers and share retained copies.</p>
+            <div class="peers">
+              <button aria-pressed="true"><b>Alice</b><span></span></button>
+              <button aria-pressed="true"><b>Post office</b><span></span></button>
+              <button aria-pressed="false"><b>Bob</b><span></span></button>
+              <button aria-pressed="false"><b>Carol</b><span></span></button>
+            </div>
+            <div class="delivery-actions">
+              <button class="btn btn--primary">Send file</button>
+              <button class="btn btn--ghost">Reset</button>
+              <output aria-live="polite"></output>
+            </div>
+            <a href="#tour-offline">Offline group delivery via a post office</a>
+          </div>
+        </div>
         <div class="wrap recovery-layout">
           <div class="section__head">
             <h2>Recover missed group messages</h2>
@@ -528,6 +719,18 @@
         </div>
       </section>
 
+      <section class="section" id="devices">
+        <div class="wrap intro-layout">
+          <div class="section__head">
+            <h2>Message yourself across devices</h2>
+            <p>Link certified devices to one account. Choose which history, file cards and attachment contents synchronize over reachable device-to-device paths.</p>
+          </div>
+          <a class="device-demo" href="#tour-devices">
+            <img width="1280" height="800" loading="lazy" src="screenshots/tour-devices.webp" alt="" />
+            <span>Watch the tour</span> ↗
+          </a>
+        </div>
+      </section>
       <!-- ===== security: verification in the app ===== -->
       <section class="section" id="security">
         <div class="wrap secure">
@@ -573,85 +776,6 @@
       </section>
 
       <!-- ===== capabilities ===== -->
-      <section class="section features-section" id="features">
-        <div class="wrap">
-          <div class="section__head">
-            <h2>Messaging and desktop features</h2>
-          </div>
-          <div class="caps">
-            <div class="cap">
-              <b>DMs and channels</b>
-              <p>
-                One-to-one and group conversations with replies, reactions,
-                mentions, and search.
-              </p>
-              <a class="cap-guide" href="help/channels.html"
-                >Explore conversations <span aria-hidden="true">↗</span></a
-              >
-            </div>
-            <div class="cap">
-              <b>Encrypted files</b>
-              <p>
-                Send media and files in encrypted chunks. Interrupted transfers
-                can resume when an authorized source retains the content and
-                receiving is approved.
-              </p>
-              <a class="cap-guide" href="help/send-files.html"
-                >Understand file sharing <span aria-hidden="true">↗</span></a
-              >
-            </div>
-            <div class="cap">
-              <b>Linked devices</b>
-              <p>
-                Link certified devices to one account. Choose which history,
-                file cards and attachment contents synchronize over reachable
-                device-to-device paths.
-              </p>
-              <a class="cap-guide" href="help/link-devices.html"
-                >Link your devices <span aria-hidden="true">↗</span></a
-              >
-            </div>
-            <div class="cap">
-              <b>Manual backup</b>
-              <p>
-                Export an encrypted backup with a separate recovery key for
-                restoring an account.
-              </p>
-              <a class="cap-guide" href="help/backup.html"
-                >Back up your account <span aria-hidden="true">↗</span></a
-              >
-            </div>
-            <div class="cap">
-              <b>Privacy choices</b>
-              <p>
-                Choose notification, app lock, visibility, and local retention
-                settings.
-              </p>
-              <a class="cap-guide" href="help/privacy.html"
-                >Review privacy choices <span aria-hidden="true">↗</span></a
-              >
-            </div>
-            <div class="cap">
-              <b>Bots and AI assistants</b>
-              <p>
-                Send text or replies to approved chats through a local MCP server or desktop HTTP API. The assistant runs separately and cannot read chat history.
-              </p>
-              <a class="cap-guide" href="help/local-agent-access.html"
-                >Connect an assistant <span aria-hidden="true">↗</span></a
-              >
-            </div>
-          </div>
-          <p>
-            <a href="help/favorites.html#save-one-message-or-a-discussion">Save searchable discussions</a>
-            · <a href="help/history.html#keep-an-unfinished-message">Continue a draft on another device</a>
-            · <a href="help/notifications.html#mute-a-group">Mute a group and keep mentions</a>
-            · <a href="help/calls.html#sketch-together-on-a-whiteboard">Sketch during voice and video calls</a>
-            ·
-            <a href="help/about-mesh-talk.html#what-can-a-team-do-inside-a-conversation">More ways to use Mesh-Talk</a>
-          </p>
-        </div>
-      </section>
-
       <!-- ===== showcase ===== -->
       <section
         class="section marketplace-section"
@@ -704,6 +828,10 @@
                     alt="An optional Messi theme installed in Mesh-Talk. Demo data."
                 /></a>
               </div>
+              <label class="comparison" hidden>
+                <span>Compare with default</span>
+                <input type="range" min="0" max="100" value="46" />
+              </label>
               <p class="preview-status" role="status"></p>
               <div
                 class="preview-tabs"

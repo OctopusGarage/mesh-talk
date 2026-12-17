@@ -36,3 +36,77 @@ and uses reduced motion for stable frames. It asserts the native PNG dimensions.
 Review every image before committing it, and keep descriptions accurate. Public
 browser tests check Retina image selection, mobile candidates, decoded theme
 switches and full-resolution viewer links.
+
+## Landing page clips
+
+Reuse the two halves of the messaging poster in the hero. Keep the sender on
+the left and the recipient on the right. A `#tour-<clip>` link selects a poster.
+Wait for explicit playback before requesting an MP4 and release the player when
+the visitor leaves the clip. Keep direct MP4 links usable without JavaScript.
+
+For theme comparison, frame the default and themed captures around the same
+conversation. Support both dragging the divider and adjusting the range by
+keyboard. Keep the selected theme available at full resolution.
+
+The offline simulation assumes approved transfers and copy sharing. Distinguish
+a retained encrypted copy from receipt by each member. With every source offline,
+leave the file unavailable until a holder reconnects. Reset restores the initial
+devices and clears all simulated copies.
+
+Lead the single-row video carousel with a short montage, then show messaging,
+calls, annotated screenshots, file and folder transfers,
+Message Yourself, offline group delivery, protected and expiring messages,
+temporary chats and customization in that order.
+Keep the overview and nine silent clips in `site/screenshots/tour-*.mp4`.
+Export the recorded React interface at 1280 × 800 with demo data, a visible pointer
+and normal motion. Trim startup and teardown. Show the outcome of each action.
+Keep detailed work such as annotation and customization full size. Pair
+sender and recipient for video delivery, the annotated image and protected
+message reveal. Show playback of the animated chart. Pair both call windows
+for the avatars, invitation, answer, connected state and hang-up. Use
+synthetic camera feeds. Continue in the same clip with a three-way voice
+meeting. Show participants joining, muting, leaving and ending the meeting.
+Verify that each participant receives both remote audio tracks before
+recording the connected state.
+
+Label each device and dim offline windows. In Message Yourself, send a note
+and file while the other device is offline. Show the file card arriving after
+reconnection, then download from the available source and show the saved
+path. For group delivery, show post office custody before the sender goes
+offline. Bring two members back separately and verify each message appears
+once on all three devices. The status strips are video annotations.
+
+Start transfers in a direct chat, then show the sender and two group members
+side by side. Identify each view and show independent progress and matching
+saved names for the file and folder. Keep completed items complete. For
+temporary chats, show the selected participants, lifetime, all three
+perspectives and automatic expiry. Advance the demo clock to the last four
+seconds and let the app close the conversation on all three devices. The
+countdown is a video annotation. Keep it separate from manual closure.
+
+Use the player's native subtitle track for short explanations of time jumps,
+custody and device roles. Keep the English cues in `site/site.js` aligned
+with the edited clips. The captions match the recorded English interface
+across all site languages. Localize the carousel titles and navigation.
+Avoid covering the message bubbles and controls. Check language switching,
+seeking and dismissal with a clip open.
+
+Apply the theme and avatar and show the sent sticker in the conversation.
+Choose **Verify to view** for the privacy demo. Show masked demo password
+entry on the recipient device, then reveal and hide the body while the sender
+view stays concealed. Keep the password flow distinct from native macOS
+authentication. Show the expiry timer starting at send time and skip ahead
+to the last seconds. Temporary concealment after viewing is reversible.
+The clips demonstrate UI behavior with simulated connectivity, custody,
+synchronization and transfer progress.
+Use H.264, 4:2:0 and fast start. Update the durations in the tour links after
+trimming. Export a matching WebP cover for each clip from a clear action
+frame. Keep the covers and direct links usable without JavaScript.
+Use Nature landscapes and Cat Acrylic portraits with fictional studio
+conversations. Keep names, profile descriptions and messages consistent.
+
+Publish these small files with Pages. Load only the chosen clip on activation,
+pause offscreen or on tab hide and release the source on dismissal or slide change. Check the built localized
+links and actual playback separately. Reassess a dedicated public R2 bucket
+on a custom domain if repeated media downloads pressure the Pages bandwidth
+budget or frequent replacements materially grow repository history.

@@ -25,7 +25,24 @@
   const menu = header.querySelector(".menu-toggle");
   menu.hidden = false;
   header.dataset.enhanced = "";
-  const closeMenu = () => menu.setAttribute("aria-expanded", "false");
+  const resources = header.querySelector(".resources");
+  const closeMenu = () => {
+    resources.open = false;
+    menu.setAttribute("aria-expanded", "false");
+  };
+  header.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && resources.open) {
+      resources.open = false;
+      resources.querySelector("summary").focus();
+      event.stopImmediatePropagation();
+    }
+  });
+  document.addEventListener("click", (event) => {
+    if (!resources.contains(event.target)) resources.open = false;
+  });
+  resources.addEventListener("focusout", (event) => {
+    if (event.relatedTarget && !resources.contains(event.relatedTarget)) resources.open = false;
+  });
   menu.addEventListener("click", () => {
     menu.setAttribute(
       "aria-expanded",
@@ -129,6 +146,87 @@
     return select;
   }
 
+  // Keep all four sections readable without JS and preserve incoming anchors.
+  const routes = document.querySelector(".routes");
+  const paths = [...routes.querySelectorAll("button")];
+  const panels = paths.map((button) => document.getElementById(button.getAttribute("aria-controls")));
+  const chooseRoute = tabs(routes, (item) => {
+    document.querySelector(".network-proof").dataset.path = item.getAttribute("aria-controls");
+    panels.forEach((panel, i) => {
+      panel.hidden = paths[i] !== item;
+      panel.setAttribute("role", "tabpanel");
+      panel.setAttribute("aria-labelledby", paths[i].id);
+      panel.tabIndex = 0;
+    });
+  });
+  function followRoute() {
+    const i = panels.findIndex((panel) => location.hash === "#" + panel.id);
+    if (i < 0) return;
+    chooseRoute(paths[i]);
+    routes.scrollIntoView({ block: "start", behavior: "instant" });
+  }
+  followRoute();
+  window.addEventListener("hashchange", followRoute);
+  function saveRoute() {
+    const selected = paths.find((button) => button.getAttribute("aria-selected") === "true");
+    history.replaceState(history.state, "", "#" + selected.getAttribute("aria-controls"));
+  }
+  routes.addEventListener("click", saveRoute);
+  routes.addEventListener("keydown", (event) => {
+    if (event.defaultPrevented) saveRoute();
+  });
+
+  // One file, two authorized recipients. Only an online holder can serve a copy.
+  const demo = document.querySelector(".delivery");
+  const peers = [...demo.querySelectorAll(".peers button")];
+  const [send, reset] = demo.querySelectorAll(".delivery-actions button");
+  const online = () => peers.map((peer) => peer.getAttribute("aria-pressed") === "true");
+  const copies = new Set();
+  function renderDelivery() {
+    const connected = online();
+    const available = connected.some((on, i) => on && copies.has(i));
+    if (available) {
+      connected.forEach((on, i) => {
+        if (on) copies.add(i);
+      });
+    }
+    peers.forEach((peer, i) => {
+      peer.toggleAttribute("data-copy", copies.has(i));
+      put(peer.querySelector("span"), connected[i] ? "Online" : "Offline");
+      put(peer.querySelector("small"), copies.has(i) ? (i > 1 ? "Received" : "Encrypted copy") : "—");
+    });
+    send.disabled = !connected[0] || copies.size > 0;
+    const count = Number(copies.has(2)) + Number(copies.has(3));
+    let hint = "Send a file, then toggle each device to bring it online or offline.";
+    if (!connected[0] && !copies.size) hint = "Reconnect Alice to send a file.";
+    if (copies.size) {
+      if (count === 2) hint = "Both recipients received the file.";
+      else if (!available) hint = "No copy is reachable. Reconnect a source.";
+      else if (!count && connected[0] && connected[1])
+        hint = "Take Alice offline, then reconnect Bob and Carol.";
+      else hint = "Received by {count} of 2. Reconnect the remaining devices.";
+    }
+    put(demo.querySelector("output"), hint, { count });
+  }
+  peers.forEach((peer) => {
+    peer.append(document.createElement("small"));
+    peer.onclick = () => {
+      peer.setAttribute("aria-pressed", String(peer.getAttribute("aria-pressed") !== "true"));
+      renderDelivery();
+    };
+  });
+  send.onclick = () => {
+    copies.add(0);
+    renderDelivery();
+  };
+  reset.onclick = () => {
+    copies.clear();
+    peers.forEach((peer, i) => peer.setAttribute("aria-pressed", String(i < 2)));
+    renderDelivery();
+  };
+  renderDelivery();
+  demo.hidden = false;
+
   const assetPrefix =
     document.documentElement.dataset.landing &&
     document.documentElement.dataset.landing !== "en"
@@ -137,6 +235,57 @@
   const preview = document.querySelector(".customization-link");
   const previewImage = document.querySelector("#customization-image");
   const imagePanel = document.querySelector("#customization-panel");
+  const comparison = document.querySelector(".comparison");
+  const divider = comparison.querySelector("input");
+  const original = document.querySelector("#preview-image");
+  function compare() {
+    preview.style.setProperty("--split", divider.value + "%");
+  }
+  function enableComparison() {
+    if (!original.naturalWidth) return;
+    preview.style.setProperty("--original", 'url("' + original.currentSrc + '")');
+    comparison.hidden = false;
+    compare();
+  }
+  // A deep link can skip the lazy app preview entirely (notably in Firefox).
+  if ("IntersectionObserver" in window) {
+    const nearThemes = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return;
+      nearThemes.disconnect();
+      original.loading = "eager";
+    }, { rootMargin: "300px" });
+    nearThemes.observe(preview);
+  } else original.loading = "eager";
+  original.addEventListener("load", enableComparison);
+  enableComparison();
+  divider.addEventListener("input", compare);
+
+  // Let the seam itself be dragged while keeping ordinary clicks for zoom.
+  let dragging = false, dividerPointer;
+  preview.addEventListener("pointerdown", (event) => {
+    if (!event.isPrimary || event.button) return;
+    dragging = false;
+    dividerPointer = undefined;
+    if (comparison.hidden) return;
+    const box = preview.getBoundingClientRect();
+    if (Math.abs(event.clientX - box.left - box.width * divider.valueAsNumber / 100) > 20) return;
+    event.preventDefault();
+    dividerPointer = event.pointerId;
+    preview.setPointerCapture(event.pointerId);
+  });
+  preview.addEventListener("pointermove", (event) => {
+    if (event.pointerId !== dividerPointer || !preview.hasPointerCapture(event.pointerId)) return;
+    const box = preview.getBoundingClientRect();
+    dragging = true;
+    divider.valueAsNumber = 100 * (event.clientX - box.left) / box.width;
+    compare();
+  });
+  preview.addEventListener("click", (event) => {
+    if (!dragging || !event.detail) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    dragging = false;
+  });
   const themeNames = {
     messi: "Messi",
     barcelona: "Barcelona",
@@ -280,6 +429,248 @@
       }
     });
   });
+
+  // Keep the posters and file links usable even without inline playback.
+  const reel = document.querySelector(".reel");
+  if (reel) {
+    const stage = reel.querySelector(".tour-clips");
+    const slides = [...stage.children];
+    // With JS the stage owns fragment positioning, even for an inert neighbor.
+    stage.querySelectorAll("a[id]").forEach((link) => link.removeAttribute("id"));
+    const strip = reel.querySelector(".reel-strip");
+    const bar = reel.querySelector(".reel-bar");
+    const [previous, next] = bar.querySelectorAll("button");
+    const video = document.createElement("video");
+    video.controls = video.playsInline = video.muted = true;
+    // Use a single native track so seeking and fullscreen follow the video clock.
+    const expiryNote = "Three days later, the chat disappears for everyone.";
+    const subtitles = {
+      "reel-overview": [[35.4, 39.7, expiryNote]],
+      "reel-calls": [[15, 18.8, "Next, three people join a voice meeting."]],
+      "reel-files": [[8.2, 12.5, "Each group member receives a separate copy."]],
+      "reel-devices": [
+        [0.2, 5, "Both devices use the same account. The laptop is offline."],
+        [9, 15.4, "The laptop syncs the note, then downloads the file from the Mac."],
+      ],
+      "reel-offline": [
+        [3.6, 8.1, "The post office holds a copy while both recipients are offline."],
+        [9, 16.5, "The sender is offline. Each member catches up on reconnect."],
+      ],
+      "reel-privacy": [
+        [5.6, 11.5, "Verify each time to view the message for up to 30 seconds."],
+        [14.5, 19.9, "The timer starts at send time. Fast-forward to the final seconds."],
+      ],
+      "reel-temporary": [
+        [5.1, 9.4, "This chat expires three days after creation."],
+        [11.84, 18.3, expiryNote],
+      ],
+    };
+    let track;
+    const cues = [];
+    function clearCues() {
+      for (const cue of cues) track.removeCue(cue);
+      cues.length = 0;
+    }
+    function showCues(id) {
+      if (!subtitles[id] || !window.VTTCue || !video.addTextTrack) return;
+      if (!track) {
+        track = video.addTextTrack("subtitles", "English", "en");
+        track.mode = "showing";
+      }
+      for (const [start, end, source] of subtitles[id]) {
+        const cue = new VTTCue(start, end, source);
+        cue.snapToLines = false;
+        cue.line = 20;
+        track.addCue(cue);
+        cues.push(cue);
+      }
+    }
+    const close = document.createElement("button");
+    close.className = "reel-close";
+    close.textContent = "×";
+    putAttribute(close, "aria-label", "Close");
+    const styles = {
+      overview: ["Overview", "#77ead1", "M5 4l15 8-15 8Z"],
+      messages: ["Messages", "#80cdff", "M3 4h18v13H9l-6 4Z"],
+      calls: ["Calls", "#c1a0ff", "M2 5h13v14H2ZM15 10l7-4v12l-7-4"],
+      capture: ["Capture", "#ffb878", "M8 3H3v5m13-5h5v5M3 16v5h5m8 0h5v-5M8 8h8v8H8Z"],
+      files: ["Files", "#91adff", "M2 5h8l2 3h10v12H2Z"],
+      devices: ["My devices", "#aaa6ff", "M12 17H2V4h16v4M6 20h5m4-9h7v10h-7Z"],
+      offline: ["Offline", "#85efac", "M12 2v13m-5-5 5 5 5-5M3 15v6h18v-6"],
+      privacy: ["Privacy", "#fcd17b", "M5 10h14v11H5ZM8 10V7a4 4 0 0 1 8 0v3"],
+      temporary: ["Temporary", "#ff9eaf", "M4 3h16M4 21h16M6 3c0 9 12 9 12 18M18 3c0 9-12 9-12 18"],
+      style: ["Style", "#eea5ff", "M12 2l3 7 7 3-7 3-3 7-3-7-7-3 7-3Z"],
+    };
+    let index = 0;
+    const tabs = slides.map((slide, i) => {
+      const link = slide.querySelector("a");
+      const duration = link.querySelector("small");
+      duration.id = link.querySelector("span").id + "-duration";
+      link.setAttribute("aria-labelledby", link.querySelector("span").id + " " + duration.id);
+      const button = document.createElement("button");
+      button.setAttribute("aria-describedby", link.querySelector("span").id);
+      const key = link.querySelector("span").id.slice(5);
+      const [label, color, path] = styles[key];
+      button.dataset.clip = key;
+      button.style.setProperty("--clip", color);
+      button.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="' + path + '"/></svg><span></span>';
+      put(button.querySelector("span"), label);
+      button.prepend(link.querySelector("img").cloneNode());
+      button.onclick = () => select(i);
+      strip.append(button);
+      link.draggable = false;
+      link.onclick = (event) => {
+        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        if (slide.dataset.failed && i === index) return;
+        event.preventDefault();
+        if (i !== index) return select(i);
+        video.setAttribute("aria-labelledby", link.querySelector("span").id);
+        slide.append(video, close);
+        video.src = link.href;
+        showCues(link.querySelector("span").id);
+        video.focus({ preventScroll: true });
+        video.play().catch(() => {}); // Native controls handle playback restrictions.
+      };
+      return button;
+    });
+    function stop() {
+      if (!video.isConnected) return;
+      video.pause();
+      clearCues();
+      video.removeAttribute("src");
+      video.load();
+      video.remove();
+      close.remove();
+    }
+    function dismiss() {
+      stop();
+      slides[index].querySelector("a").focus({ preventScroll: true });
+    }
+    close.onclick = dismiss;
+    video.onerror = () => {
+      if (!video.isConnected || !video.error) return;
+      slides[index].dataset.failed = "true";
+      dismiss();
+    };
+    function caption() {
+      const slide = slides[index];
+      bar.querySelector("small").textContent =
+        String(index + 1).padStart(2, "0") + " / " + String(slides.length).padStart(2, "0");
+      bar.querySelector("strong").textContent = slide.querySelector("span").textContent;
+      tabs.forEach((button, i) => {
+        button.title = slides[i].querySelector("span").textContent;
+      });
+    }
+    function select(n, updateAddress = true) {
+      const focusSlide = stage.contains(document.activeElement);
+      stop();
+      index = (n + slides.length) % slides.length;
+      const key = tabs[index].dataset.clip;
+      reel.style.setProperty("--accent", styles[key][1]);
+      if (updateAddress) history.replaceState(history.state, "", "#tour-" + key);
+      slides.forEach((slide, i) => {
+        let offset = i - index;
+        if (offset > slides.length / 2) offset -= slides.length;
+        if (offset < -slides.length / 2) offset += slides.length;
+        slide.dataset.position = String(Math.max(-2, Math.min(2, offset)));
+        slide.querySelector("a").tabIndex = offset ? -1 : 0;
+        slide.inert = Math.abs(offset) > 1;
+        tabs[i].setAttribute("aria-pressed", String(!offset));
+      });
+      caption();
+      if (strip.scrollWidth > strip.clientWidth) {
+        const tab = tabs[index];
+        strip.scrollLeft = tab.offsetLeft - (strip.clientWidth - tab.offsetWidth) / 2;
+      }
+      if (focusSlide) slides[index].querySelector("a").focus({ preventScroll: true });
+    }
+    // WebKit leaves clicked buttons unfocused. Keep subsequent arrow keys in the reel.
+    for (const button of [previous, next, ...tabs]) {
+      button.addEventListener("click", () => button.focus({ preventScroll: true }));
+    }
+    previous.onclick = () => select(index - 1);
+    next.onclick = () => select(index + 1);
+    document.addEventListener("mesh-language-change", caption);
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) video.pause();
+    });
+    if ("IntersectionObserver" in window)
+      new IntersectionObserver(([entry]) => {
+        if (!entry.isIntersecting) video.pause();
+      }).observe(stage);
+    reel.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && video.isConnected) return dismiss();
+      if (event.target === video || event.altKey || event.metaKey || event.ctrlKey) return;
+      const target = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: slides.length - 1 }[event.key];
+      if (typeof target !== "number") return;
+      event.preventDefault();
+      select(target);
+      if (strip.contains(event.target)) tabs[index].focus({ preventScroll: true });
+    });
+    // One slide per horizontal trackpad gesture, including its momentum tail.
+    let lastWheel = -Infinity, travel = 0;
+    stage.addEventListener("wheel", (event) => {
+      if (event.ctrlKey || Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return;
+      if (event.timeStamp - lastWheel > 180) travel = 0;
+      lastWheel = event.timeStamp;
+      if (travel === null) return;
+      travel += event.deltaX;
+      if (Math.abs(travel) >= 48) {
+        select(index + Math.sign(travel));
+        travel = null;
+      }
+    }, { passive: true });
+
+    let drag, swiped = false;
+    function resetDrag() {
+      drag = null;
+      stage.classList.remove("dragging");
+      stage.style.removeProperty("--drag");
+    }
+    stage.addEventListener("pointerdown", (event) => {
+      resetDrag();
+      swiped = false;
+      if (!event.isPrimary || event.button || event.target.closest("video,button")) return;
+      const link = event.target.closest("a");
+      if (!link) return;
+      link.setPointerCapture(event.pointerId);
+      drag = { x: event.clientX, y: event.clientY, id: event.pointerId };
+    });
+    stage.addEventListener("pointermove", (event) => {
+      if (drag?.id !== event.pointerId) return;
+      const dx = event.clientX - drag.x;
+      if (Math.abs(dx) < 6 && !stage.classList.contains("dragging")) return;
+      stage.classList.add("dragging");
+      stage.style.setProperty("--drag", Math.max(-160, Math.min(160, dx * .65)) + "px");
+    });
+    stage.addEventListener("pointercancel", resetDrag);
+    stage.addEventListener("lostpointercapture", resetDrag);
+    stage.addEventListener("pointerup", (event) => {
+      if (drag?.id !== event.pointerId) return;
+      const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+      resetDrag();
+      swiped = Math.abs(dx) >= 36 && Math.abs(dx) >= Math.abs(dy) * 1.4;
+      if (swiped) select(index - Math.sign(dx));
+    });
+    stage.addEventListener("click", (event) => {
+      if (swiped && event.detail) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      swiped = false;
+    }, true);
+    function followClip() {
+      const i = tabs.findIndex((button) => location.hash === "#tour-" + button.dataset.clip);
+      if (i < 0) return;
+      select(i, false);
+      reel.scrollIntoView({ block: "start", behavior: "instant" });
+    }
+    window.addEventListener("hashchange", followClip);
+    select(0, false);
+    strip.hidden = bar.hidden = false;
+    reel.classList.add("is-ready");
+    followClip();
+  }
 
   const viewer = document.querySelector(".image-viewer");
   if (typeof viewer.showModal === "function") {

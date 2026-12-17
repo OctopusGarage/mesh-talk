@@ -3,6 +3,13 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Keep the public tour usable without loading every video
+
+Use a single on-demand player and localized poster controls. Keep timed
+explanations in English to match the recorded interface. The interactive
+delivery example runs locally with illustrative data and never contacts a
+real account. See [landing page clips](screenshots/README.md#landing-page-clips).
+
 ## Separate foreground phone subscriptions from submission ownership
 
 Keep approved routes warm and coalesce mailbox hints at the existing

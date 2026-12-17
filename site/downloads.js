@@ -103,6 +103,8 @@
     );
 
   function refreshPrimary() {
+    const summary = document.querySelector("#hero-package");
+    summary.hidden = true;
     primary.removeAttribute("data-package");
     primary.href = "#download";
     put(
@@ -119,6 +121,13 @@
     const asset = packages.get(key);
     if (asset && !(asset.os === "linux" && asset.individual.length)) {
       const installer = asset.individual.find((item) => item.format === "EXE");
+      summary.hidden = false;
+      put(summary, "Stable {version} · {label} · {format} · {size} MB", {
+        version: releaseTag.slice(1),
+        label: asset.label,
+        format: installer?.format ?? "ZIP",
+        size: ((installer?.size ?? asset.size) / 1_000_000).toFixed(1),
+      });
       primary.href = installer?.browser_download_url ?? asset.url;
       if (!installer) primary.dataset.package = key;
       putAttribute(primary, "aria-label", "Download for {platform}", {

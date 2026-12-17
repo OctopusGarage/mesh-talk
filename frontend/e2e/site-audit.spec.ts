@@ -32,9 +32,11 @@ for (const width of [320, 390, 721, 1280]) {
     await page.setViewportSize({ width, height: 800 });
     await page.goto(site);
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await page.locator("#path-networks").click();
     await expect(
       page.getByRole("heading", { name: "Chat across subnets and offices" }),
     ).toBeVisible();
+    await page.locator("#path-recovery").click();
     await expect(page.locator(".marketplace-grid img")).toHaveCount(3);
     for (const image of await page
       .locator(".marketplace-grid img, .security-shot img")

@@ -155,6 +155,9 @@ test("Windows offers the published standalone EXE alongside the archive", async 
   );
   await page.goto(site);
   const packages = page.locator('[data-packages="windows"]');
+  await expect(page.locator("#hero-package")).toHaveText(
+    "Stable 9.8.7 · x64 · EXE · 15.7 MB",
+  );
   const exe = packages.getByRole("link", { name: /x64.*EXE/ });
   const zip = packages.getByRole("link", { name: /x64.*ZIP/ });
   await expect(exe).toHaveAttribute(
