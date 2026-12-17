@@ -9,20 +9,16 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/OctopusGarage/mesh-talk/releases/latest"><strong>Download Mesh-Talk</strong></a>
-  &nbsp; · &nbsp; <a href="docs/help/README.md">User guide</a>
+  <a href="https://octopusgarage.github.io/mesh-talk/#download"><strong>Download Mesh-Talk</strong></a>
+  &nbsp; · &nbsp; <a href="https://octopusgarage.github.io/mesh-talk/help/">User guide</a>
   &nbsp; · &nbsp; <a href="https://octopusgarage.github.io/mesh-talk/">Website</a>
-  &nbsp; · &nbsp; <a href="https://octopusgarage.github.io/mesh-talk/blog/">Blog</a>
   &nbsp; · &nbsp; <a href="#build-from-source">Build from source</a>
 </p>
 
 Mesh-Talk is an open-source, decentralized LAN messenger for **macOS, Windows and Linux**.
-Built with Rust and Tauri, it uses local accounts and peer-to-peer (P2P) connections.
-On a LAN where devices can reach each other, direct messages, group chats and file
-sharing are end-to-end encrypted by default. No internet connection or central
-server is required. Across subnets or offices, Mesh-Talk uses existing network
-[routes](docs/help/topics/routed-networks.md)
-or a trusted bridge over a reachable path.
+On the same local network, you can send direct messages, chat in groups and
+share files with end-to-end encryption by default. Each person creates a local
+account. No internet connection or central server is required.
 
 <p align="center">
   <a href="site/screenshots/app-conversations@2x.webp">
@@ -40,82 +36,64 @@ or a trusted bridge over a reachable path.
 
 | Feature | What to try |
 | --- | --- |
-| [Serverless LAN chat](docs/help/topics/offline-office.md) | Disconnect the internet uplink and keep chatting on the office LAN. |
-| [Encrypted group chat](docs/help/topics/channels.md) | Invite teammates and recover missed messages from eligible members. |
-| [P2P file transfer](docs/help/topics/send-files.md) | Share a folder in a conversation and resume from an available source. |
-| [Offline messaging](docs/help/topics/post-offices.md) | Let a peer-operated post office hold encrypted messages for later pickup. |
-| [Multi-device sync](docs/help/topics/link-devices.md) | Link another computer and choose what to sync. |
-| [Disappearing messages](docs/help/topics/delivery.md) | Set an expiry measured from sending. Exported copies may survive. |
-| [Voice and video calls](docs/help/topics/calls.md) | Call a contact or host a group voice meeting. |
-| [Custom stickers](docs/CUSTOMIZATION_PACKS.md) | Install a sticker pack and use it offline. |
+| Group chat | Reply, mention a teammate, search past conversations or save messages with notes. |
+| File sharing | Send a folder and resume an interrupted transfer from an available source. |
+| Voice and video | Call a contact or host a group voice meeting. |
+| Disappearing messages | Set an expiry timer that starts when you send a message. Exported copies may survive. |
+| Customization | Install themes, avatars and stickers from the Marketplace and use them offline. |
+
+[Browse the Marketplace](https://octopusgarage.github.io/marketplace/)
 
 ## Install
 
-Choose the [latest stable release](https://github.com/OctopusGarage/mesh-talk/releases/latest)
-for each computer's operating system and processor.
+Choose the stable installer for each computer’s operating system and processor.
 
 | macOS | Windows | Linux |
 | --- | --- | --- |
 | Open the DMG and drag Mesh-Talk to Applications. | Run the EXE installer or deploy the MSI. | Install the DEB or RPM package, or run the AppImage. |
 
-[Verify a download](SECURITY.md#verifying-a-download) ·
-[Updates and release channels](docs/updates.md) ·
-[Choose an interface language](docs/help/topics/language.md)
+[Verify a download](SECURITY.md#verifying-a-download)
 
 ## Send your first message
 
-1. On each computer, open Mesh-Talk and choose [**Create identity**](docs/help/topics/first-run.md). Each person
-   creates a local account. Keep the password safe. There is no online password reset.
+> [!IMPORTANT]
+> Keep your account password safe. Mesh-Talk has no online password reset.
+
+1. On each computer, open Mesh-Talk and choose **Create identity** to create a local account.
 2. Connect both computers to the same LAN. Open the other person's conversation
    from the sidebar and choose **Verify contact**. Compare the full safety numbers
    in person or over another trusted channel before marking the contact verified.
 3. Send a message. To try a file, open the paperclip menu and leave
    **Encrypted transfer** selected. Ask the recipient to open the file.
 
-If the sidebar is empty, [check local discovery](docs/help/topics/find-people.md).
-If you are setting up an office, [test with the internet disconnected](docs/help/topics/offline-office.md).
-
-## When a teammate goes offline
-
-An internet outage and an offline recipient are different situations.
-Two reachable computers can chat directly during an outage. If a teammate’s
-computer is off, someone needs to retain the message until they return.
-
-Imagine you post a drawing in a group. A colleague receives it, you close your
-laptop, and a third teammate comes online later. **Your colleague can supply
-the missing message** if they're reachable, authorized to share and still
-have the message and keys. The file can resume from an eligible source that
-still has the bytes, subject to the recipient's approval. A file card alone
-doesn't mean the download finished.
-
-[Group history recovery](docs/help/topics/channels.md#share-retained-history) ·
-[Resumable transfers](docs/help/topics/send-files.md) ·
-[Message status](docs/help/topics/delivery.md)
-
-| When you need to… | How it works |
-| --- | --- |
-| [Reach another office](docs/help/topics/routed-networks.md) | Use an existing route or opt into a trusted post-office bridge. Mesh-Talk cannot create a VPN or make an unreachable network reachable. |
-| [Leave a message for later](docs/help/topics/post-offices.md) | An optional peer-operated post office can hold recipient-encrypted messages for up to 30 days, subject to capacity. The recipient must reach it before the copy expires. Storage alone does not confirm delivery. |
-| [Use a second computer](docs/help/topics/link-devices.md) | Link the device and choose what to sync. History and attachments require an eligible direct connection to a linked device that still has the data. Post offices can't replace that source. |
-
-## In a conversation
-
-- **Keep work together.** Reply, mention a teammate, search a conversation or
-  [save related messages with notes](docs/help/topics/favorites.md). You can
-  keep a separate copy of a favorite attachment before clearing the chat.
-- **Talk live.** Start a [voice or video call](docs/help/topics/calls.md) in a direct chat
-  or join a group voice meeting. Calls need a live media path.
-  Group voice supports up to eight devices when everyone supports the updated
-  key exchange, or four in compatibility mode. Both limits include your device.
-- **Make it yours.** Save individual stickers or install themes, avatar libraries
-  and sticker packs from the [Marketplace](https://octopusgarage.github.io/marketplace/).
-  Installed packs work offline. [Create a pack](https://octopusgarage.github.io/marketplace/studio/)
-  or [host your own](docs/CUSTOMIZATION_PACKS.md).
+If the sidebar is empty, [check local discovery](https://octopusgarage.github.io/mesh-talk/help/find-people.html).
 
 <p align="center">
   <a href="site/screenshots/app-verification@2x.webp"><img src="site/screenshots/app-verification.webp" width="48%" alt="Compare a contact’s safety numbers before verifying their identity"></a>
   <a href="site/screenshots/themes@2x.webp"><img src="site/screenshots/themes.webp" width="48%" alt="Appearance settings with a choice of installed themes"></a>
 </p>
+
+## When a teammate goes offline
+
+Two computers on the same LAN can keep chatting if the internet goes down.
+If a teammate shuts down their computer, they can catch up later as long as
+a reachable source still has the messages.
+
+- **Group history.** Suppose you share a drawing and close your laptop. An
+  authorized group member who received it and enabled sharing can supply the
+  message if they still have it and its keys. To download the drawing, the
+  recipient must approve the transfer and reach a source that still has the file.
+- **Offline delivery.** An optional peer-operated post office can hold encrypted
+  messages for up to 30 days, subject to capacity. The recipient must connect
+  before the copy expires. Storage alone does not confirm delivery.
+- **Linked computers.** Choose what to sync. History and attachments require a
+  direct connection to a linked device that still has the data.
+
+## Connecting offices
+
+Across offices, Mesh-Talk can use existing network routes or a trusted
+post-office bridge. It cannot create a VPN or connect isolated networks.
+See the [network guide](https://octopusgarage.github.io/mesh-talk/help/routed-networks.html).
 
 ## Security and privacy
 
@@ -129,17 +107,15 @@ Keep **Encrypted transfer** on for private files. If you explicitly choose
 contents and names. Local history is encrypted at rest, but files you export
 are readable at their destination.
 
-[Verify a contact](docs/help/topics/verify-contact.md) ·
-[Privacy controls](docs/privacy-controls.md) ·
-[Relay metadata](docs/post-office-metadata-privacy.md) ·
-[Known limitations and private reporting](SECURITY.md)
+[Privacy controls](https://octopusgarage.github.io/mesh-talk/help/privacy.html) ·
+[Security policy and private reporting](SECURITY.md)
 
 ## Bots and local agents
 
-[Search the manual through MCP](tools/help/README.md) without connecting to a
-chat account. To send messages, use a [scoped bot or MCP client](docs/bot-integrations.md)
-or grant a [local agent](docs/help/topics/local-agent-access.md) access to selected
-conversations on an unlocked desktop. Sending grants do not expose chat history.
+Search the manual through MCP without a chat account. For messaging, use a
+scoped bot or MCP client, or grant a [local agent](https://octopusgarage.github.io/mesh-talk/help/local-agent-access.html)
+access to selected conversations on an unlocked desktop. Sending grants do
+not expose chat history.
 
 ## Build from source
 
@@ -154,8 +130,7 @@ make tauri-dev
 ```
 
 `make dev` installs dependencies and contributor hooks. `make tauri-dev` starts the
-desktop app. To [package a build](specifications/deployment_guide.md), run
-`make tauri-build` and look in `target/release/bundle/`.
+desktop app. To package a build, run `make tauri-build` and look in `target/release/bundle/`.
 
 <details>
 <summary><strong>Run a headless node</strong></summary>
@@ -180,18 +155,14 @@ through signed announcements on the LAN. Authorized peers synchronize
 signed, content-addressed events. Synchronization depends on retained data
 and available paths.
 
-[![Desktop, headless node and optional post offices](docs/architecture-overview.svg)](docs/architecture-overview.svg)
+[Explore the architecture](https://octopusgarage.github.io/mesh-talk/architecture/)
 
 | Source | Responsibility |
 | --- | --- |
-| [Protocol](crates/mesh-talk-protocol/) | Wire formats and compatibility |
-| [Core](crates/mesh-talk-core/) | Identity, transport, encrypted messaging, sync and the node CLI |
-| [Integrations](crates/mesh-talk-integrations/) and [MCP](crates/mesh-talk-mcp/) | Scoped messaging grants, bot host and adapters |
-| [Desktop](src-tauri/) and [frontend](frontend/) | Tauri 2 shell, React UI and Playwright tests |
-
-[Architecture](docs/ARCHITECTURE.md) · [Network design](docs/network-design-reference.md) · [Network topologies](docs/network-topologies.md) ·
-[Communication channels](docs/communication-channels.md) · [Module boundaries](docs/module-boundaries.md) ·
-[Glossary](CONTEXT.md)
+| `crates/mesh-talk-protocol` | Wire formats and compatibility |
+| `crates/mesh-talk-core` | Identity, transport, encrypted messaging, sync and the node CLI |
+| `crates/mesh-talk-integrations` and `crates/mesh-talk-mcp` | Scoped messaging grants, bot host and adapters |
+| `src-tauri` and `frontend` | Tauri 2 shell, React UI and Playwright tests |
 
 </details>
 
@@ -199,27 +170,4 @@ and available paths.
 
 Start with the [contributor guide](CONTRIBUTING.md) and the
 [documentation map](docs/README.md). Run `make test-plan` to see which tests
-your changes affect, then `make test-changed` to run them. See the
-[validation guide](docs/testing-feedback-loop.md) for broader checks.
-
-<details>
-<summary>Build, quality and security badges</summary>
-
-[![UI E2E](https://github.com/OctopusGarage/mesh-talk/actions/workflows/e2e-ui.yml/badge.svg)](https://github.com/OctopusGarage/mesh-talk/actions/workflows/e2e-ui.yml)
-[![Backend E2E](https://github.com/OctopusGarage/mesh-talk/actions/workflows/e2e-backend.yml/badge.svg)](https://github.com/OctopusGarage/mesh-talk/actions/workflows/e2e-backend.yml)
-[![Sanitizers](https://github.com/OctopusGarage/mesh-talk/actions/workflows/sanitizers.yml/badge.svg)](https://github.com/OctopusGarage/mesh-talk/actions/workflows/sanitizers.yml)
-[![Fuzz](https://github.com/OctopusGarage/mesh-talk/actions/workflows/fuzz.yml/badge.svg)](https://github.com/OctopusGarage/mesh-talk/actions/workflows/fuzz.yml)
-[![Mutation sample](https://github.com/OctopusGarage/mesh-talk/actions/workflows/mutants.yml/badge.svg)](https://github.com/OctopusGarage/mesh-talk/actions/workflows/mutants.yml)
-[![Gitleaks](https://github.com/OctopusGarage/mesh-talk/actions/workflows/gitleaks.yml/badge.svg)](https://github.com/OctopusGarage/mesh-talk/actions/workflows/gitleaks.yml)
-[![Scorecard](https://github.com/OctopusGarage/mesh-talk/actions/workflows/scorecard.yml/badge.svg)](https://github.com/OctopusGarage/mesh-talk/actions/workflows/scorecard.yml)
-[![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/OctopusGarage/mesh-talk/badge)](https://scorecard.dev/viewer/?uri=github.com/OctopusGarage/mesh-talk)
-[![codecov](https://codecov.io/gh/OctopusGarage/mesh-talk/branch/main/graph/badge.svg)](https://codecov.io/gh/OctopusGarage/mesh-talk)
-[![Rust](https://img.shields.io/badge/Rust-2024-000000?logo=rust&logoColor=white)](https://www.rust-lang.org/)
-[![Tauri](https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white)](https://tauri.app/)
-[![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev/)
-[![DeepWiki](https://img.shields.io/badge/DeepWiki-docs-8A2BE2)](https://deepwiki.com/OctopusGarage/mesh-talk)
-
-</details>
-
-[Roadmap](docs/roadmap.md) · [Code of conduct](CODE_OF_CONDUCT.md) ·
-[Report a vulnerability privately](SECURITY.md#reporting-a-vulnerability) · [MIT license](LICENSE)
+your changes affect, then `make test-changed` to run them.
